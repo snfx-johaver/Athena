@@ -115,10 +115,44 @@ async function main() {
   assert.equal(homeSummary(projectSnapshot(home, now)).security, 'disarmed', 'alarm state is not a total home security judgment');
   assert.equal(homeSummary(projectSnapshot(home, now)).windowsOpen, null, 'absent openings coverage must not be reported as zero');
   assert.equal(homeSummary(projectSnapshot(home, now), { environmentOnly: true }).security, null);
+  const profile = fixture();
+  const profileItem = (id, kind, slot, state, controls) => ({
+    ...structuredClone(light), id, kind, state, controls, attributes: {
+      vehicleId: 'v1', cardProfile: 'vehicle_card_v1', cardSlot: slot,
+    },
+  });
+  profile.capabilities = [
+    profileItem('target', 'vehicle.number', 'charge_target', 80,
+      [{ action: 'set_value', parameters: { value: { type: 'number', min: 50, max: 100, step: 5 } } }]),
+    profileItem('mode', 'vehicle.select', 'charge_mode_select', 'manual',
+      [{ action: 'select_option', parameters: { option: { type: 'string', options: ['manual', 'timed'] } } }]),
+    profileItem('lock', 'vehicle.lock', 'lock', 'locked', [{ action: 'unlock', parameters: {} }]),
+    profileItem('command', 'vehicle.command', 'commands', 'unknown',
+      [{ action: 'stop_charger', parameters: {} }]),
+  ];
+  profile.groups.lights = [];
+  profile.groups.vehicles = profile.capabilities.map(item => item.id);
+  const projectedProfile = projectSnapshot(profile, now);
+  const actionFor = (id, action, parameters = {}) => ({ capabilityId: id, action, parameters, expectedRevision: 'revision1' });
+  assert.equal(validateAction(actionFor('target', 'set_value', { value: 85 }), projectedProfile, now).parameters.value, 85);
+  for (const value of [49, 101, 82, '85']) assert.throws(() =>
+    validateAction(actionFor('target', 'set_value', { value }), projectedProfile, now), /invalid-number/);
+  assert.equal(validateAction(actionFor('mode', 'select_option', { option: 'timed' }), projectedProfile, now).parameters.option, 'timed');
+  assert.throws(() => validateAction(actionFor('mode', 'select_option', { option: 'other' }), projectedProfile, now), /invalid-option/);
+  assert.equal(validateAction(actionFor('lock', 'unlock'), projectedProfile, now).action, 'unlock');
+  assert.equal(validateAction(actionFor('command', 'stop_charger'), projectedProfile, now).action, 'stop_charger');
+  projectedProfile.capabilities.find(item => item.id === 'lock').state = 'unknown';
+  assert.throws(() => validateAction(actionFor('lock', 'unlock'), projectedProfile, now), /unavailable/);
+  projectedProfile.capabilities.find(item => item.id === 'target').attributes.cardSlot = 'range';
+  assert.throws(() => validateAction(actionFor('target', 'set_value', { value: 85 }), projectedProfile, now), /not-exposed/);
 
   let stored = null, active = true, calls = 0, actionCalls = 0, nativeCalls = 0;
   const pictureBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYZkAAAAASUVORK5CYII=', 'base64');
   let remote = fixture(), rejectAuthorization = false, pictureReads = 0, afterPicture;
+  let historyResponse = { version: 1, capabilityId: 'position', revision: 'revision1',
+    from: new Date(now - 12 * 3600000).toISOString(), to: stamp, zone: 'Home',
+    samples: [{ observedAt: new Date(now - 3600000).toISOString(), latitude: 52, longitude: 5 },
+      { observedAt: stamp, latitude: 52.1, longitude: 5.1 }] };
   const fetchImpl = async (url, options) => {
     calls++;
     assert.equal(options.redirect, 'error');
@@ -137,6 +171,7 @@ async function main() {
       if (afterPicture) afterPicture();
       return new Response(pictureBytes, { headers: { 'Content-Type': 'image/png' } });
     }
+    if (url.includes('/vehicle-history/')) return Response.json(historyResponse);
     if (url.endsWith('/actions')) {
       actionCalls++;
       const input = JSON.parse(options.body);
@@ -188,6 +223,24 @@ async function main() {
   afterPicture = () => { stored = null; };
   await assert.rejects(service.vehicleImage('picture1', 'revision1'), /connection-changed/);
   stored = savedPairing; afterPicture = null;
+  remote.capabilities.push({ id: 'position', kind: 'vehicle.location', label: 'Location', available: true,
+    observedAt: stamp, state: 'Home', unit: null, attributes: { vehicleId: 'vehicle1',
+      cardProfile: 'vehicle_card_v1', cardSlot: 'location', historyEnabled: true, latitude: 52.1, longitude: 5.1 }, controls: [] });
+  remote.groups.vehicles.push('position');
+  assert.equal((await service.vehicleHistory('position', 'revision1')).samples.length, 2);
+  historyResponse = { ...historyResponse, from: '2025-12-31T12:00:00.123456+00:00',
+    to: '2026-01-01T00:00:00.123456+00:00', samples: [] };
+  await assert.rejects(service.vehicleHistory('position', 'revision1'), /invalid-history/, 'Old history is not current');
+  historyResponse = { ...historyResponse, from: '2026-12-02T12:00:00.123456+00:00',
+    to: '2026-12-03T00:00:00.123456+00:00', samples: [] };
+  assert.equal((await service.vehicleHistory('position', 'revision1')).samples.length, 0,
+    'HA UTC offsets and microsecond timestamps are accepted');
+  historyResponse = { ...historyResponse, from: new Date(now - 12 * 3600000).toISOString(), to: stamp,
+    samples: [{ observedAt: stamp, latitude: 52.1, longitude: 5.1 },
+      { observedAt: new Date(now - 3600000).toISOString(), latitude: 52, longitude: 5 }] };
+  await assert.rejects(service.vehicleHistory('position', 'revision1'), /invalid-history/);
+  remote.capabilities.find(item => item.id === 'position').attributes.historyEnabled = false;
+  await assert.rejects(service.vehicleHistory('position', 'revision1'), /capability-denied/);
   if (process.argv.includes('--integration')) {
     const express = require('express');
     const app = express();

@@ -120,11 +120,19 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
   if (configuration.vectorMapId) await initializeVisuals();
   else visualStatus('unconfigured');
   const api = {
-    update(journey, places = [], { dayPath = [], selectedDayEventId = null, weather } = {}) {
+    update(journey, places = [], { dayPath = [], selectedDayEventId = null, weather, history = [] } = {}) {
       if (disposed) return;
-      latestUpdate = [journey, places, { dayPath, selectedDayEventId, weather }];
+      if (!Array.isArray(history) || history.length > 300 || history.some(point =>
+        !Number.isFinite(point.latitude) || Math.abs(point.latitude) > 90
+        || !Number.isFinite(point.longitude) || Math.abs(point.longitude) > 180)) throw new Error('Invalid vehicle location history.');
+      latestUpdate = [journey, places, { dayPath, selectedDayEventId, weather, history }];
       clear();
       const bounds = new maps.LatLngBounds();
+      if (history.length > 1) {
+        const path = history.map(point => ({ lat: point.latitude, lng: point.longitude }));
+        const line = new maps.Polyline({ map, path, strokeColor: '#50d8ff', strokeWeight: 3, strokeOpacity: .7 });
+        overlays.push(line);
+      }
       const selectedDay = dayPath.find(row => row.id === selectedDayEventId);
       const dayColors = { impossible: '#ff8b89', tight: '#ffd27d', feasible: '#50d8ff' };
       const displayed = [
@@ -175,7 +183,7 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
       const selected = selectedDay ? selectedDay.route : journey?.routeOptions.find(route => route.id === journey.selectedRouteId);
       visuals?.update(selected, markerPoints);
       const signature = JSON.stringify([journey?.id, selected?.id, selectedDayEventId,
-        places.map(place => place.id), dayPath.map(row => [row.id, row.route?.id, row.place?.coordinates])]);
+        places.map(place => [place.id, place.coordinates]), dayPath.map(row => [row.id, row.route?.id, row.place?.coordinates])]);
       if (!bounds.isEmpty() && signature !== fittedJourney) {
         pendingBounds = bounds; fittedJourney = signature; fit();
       } else if (bounds.isEmpty()) {

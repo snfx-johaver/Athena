@@ -28,9 +28,9 @@ optional security category to be mapped.
 | `src/energy-monitor/config.ts`, `data.ts`, renderer and editor | Graphics-first boundary-flow scene; signed grid and battery directions; solar, battery, EV, dedicated solar-to-EV/battery-to-EV readings; measured or verified calculated house power; absent equipment; W/kW/MW conversion; stale, bad-unit and balance warnings; width, units, threshold and animation options | No electrical roles inferred from names. Only explicit absence means zero. EV is not subtracted from house or used to infer source allocation. No history, billing, planning or device control. |
 | `src/car-advanced/config.ts`, `card.ts`, `editor.ts`; engine inspected, not copied | Indicators, Vehicle range, Images, Map, Buttons in configurable order; compact/advanced presets; multiple generic vehicles; item labels/icons/state/badge/bar, selection, visibility and ordering; electric range, charge state and progress; ordered state-selected images; authenticated location details; bounded controls or information/status buttons | No HA Jinja, custom Lovelace cards, arbitrary service/action scripts, template subscriptions, engine bundle, HA media descriptor/upload resolver, tire-card engine or hold/double-tap execution. |
 | Car `layout_config.section_order` | Native `sections:[{id,label,visible}]`; explicit omitted sections stay omitted; `[]` hides all | Shared Athena editor owns general density, appearance, layout, preview and persisted presentation. |
-| Car `mini_map` | Explicit exposed tracker; checked coordinates; configurable height/zoom/interaction; location-details disclosure; optional home-relative reading only when supplied; automatic reuse of the existing Navigator Google map provider | Only existing conversation-authorized map configuration is used. Missing provider configuration displays its concrete prerequisite and a retry button, without an extra privacy/setup disclosure. No new map provider, geocoding, history or HA custom map cards. |
+| Car `mini_map` | Explicit exposed tracker; checked coordinates; configurable height/zoom/interaction; automatic reuse of the existing Navigator Google map provider | The separate map-only configuration route requires no conversation. Generic vehicles have no history; the opt-in profile uses only separately exposed Companion history. No new map provider, geocoding or HA custom map cards. |
 | Car `images` / `images_swipe` | Companion-configured vehicle pictures through authenticated opaque image capabilities; optional ordered same-origin overrides, carousel dots, mouse drag, touch scroll-snap, keyboard navigation, state predicates, height and contain/cover; selection retained across refreshes | Multiple views require multiple exposed pictures or configured same-origin images. No raw HA picture path or token reaches the browser; no remote image tracking. No coverflow, autoplay or HA image-entity/media resolution. |
-| Car range and button layout | Range row/column arrangement, gauge maximum and target annotation; responsive button columns; safe native information views and site navigation | Charge target is presentation only, never a remote command. Commands exist only when Companion supplies an explicit bounded control. |
+| Car range and button layout | Range row/column arrangement, gauge maximum and target annotation; responsive button columns; safe native information views and site navigation | Generic charge targets are presentation only. The opt-in profile can edit a separately approved bounded target. Commands exist only when Companion supplies an explicit bounded control. |
 
 ## Integration contract
 
@@ -44,8 +44,8 @@ Load the script as a side-effect module or a script tag; it publishes
   root. `onAction` receives `{capabilityId,action,parameters,expectedRevision}`.
   The caller posts to the authenticated bounded action route and refreshes
   confirmed state. No optimistic state or retry of real actions is performed.
-  Optional `getMapConfiguration()` returns only the existing authorized Navigator
-  receipt's `mapConfiguration`; it is invoked automatically for valid exposed
+  Optional `getMapConfiguration()` returns only the map-only Navigator
+  configuration; it is invoked automatically for valid exposed
   locations on binding, and after an explicit retry if loading fails.
   Optional `loadMapModule()` permits a test adapter; production dynamically reuses
   `navigatorMap.js` without importing any journey, route or saved-place data.
@@ -73,3 +73,28 @@ fallback for an unpaired Companion, preserving existing Q6 mapping and visuals.
 Companion failures other than explicitly unpaired must not silently restore that
 fallback. Widget-specific tests run with `node tests/home-automation-widgets.js`;
 the integration owner enrolls this test in the repository unit suite.
+
+## Opt-in vehicle card profile
+
+The Companion can explicitly expose `vehicle_card_v1` with opaque vehicle and
+slot identifiers. It selects the reference-style five indicators, expandable
+openings, charge/range bar, two authenticated pictures, map and six inline
+subcards. The dynamic first picture follows the configured HA image entity; the
+second is an independently selected static image. Missing or ambiguous sources
+remain unavailable. Ordinary non-profile vehicles retain their existing UI.
+Indicator more-info is a native Athena dialog, not the HA dialog; it exposes
+lock/unlock only when individually authorized. The six subcards replace the
+main card until closed; opening one never sends a device action.
+
+Companion must explicitly approve every source, switch and bounded native action.
+Number bounds and selection options are checked against the latest snapshot on
+every action. Stop charging requires the configurable confirmation text.
+Commands are accepted by Home Assistant, not proof of a physical effect;
+rejections remain visible. Vehicle location history additionally requires its
+own Companion opt-in. The authenticated endpoint returns at most 300 points for
+the preceding twelve hours; missing history is reported rather than inferred
+from the current position. It never uses Navigator journey data. The map uses
+the separate Navigator map-configuration endpoint and does not require a
+conversation. Provider configuration and the Companion profile must be selected
+and approved by the operator. Exact HA rendering and physical operation remain
+unverified without access to the configured instance.
