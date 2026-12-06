@@ -13,6 +13,7 @@
   border: 1px solid var(--border, #26384d);
   border-radius: 999px;
 }
+.frost-experience-selector[hidden] { display: none; }
 .frost-experience-selector button {
   padding: 8px 22px;
   border: 1px solid transparent;
@@ -23,6 +24,28 @@
   font-weight: 600;
   cursor: pointer;
 }
+.frost-experience-selector button svg {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.15em;
+}
+.frost-code-path-selector select {
+  min-width: 150px;
+  max-width: 220px;
+  padding: 7px 10px;
+  border: 1px solid var(--border, #26384d);
+  border-radius: 999px;
+  color: var(--text, #e5f3ff);
+  background: var(--surface-control, #101722);
+  font: inherit;
+}
+.frost-forge-draft {
+  border: 1px solid var(--border, #26384d);
+  border-inline-start: 3px solid var(--accent, #468dd0);
+  border-radius: 12px;
+  padding: 12px;
+}
+.frost-forge-confirm { margin-top: 10px; }
 .frost-experience-selector button[aria-pressed="true"] {
   color: var(--text, #e5f3ff);
   background: color-mix(in srgb, var(--accent, #468dd0) 20%, var(--surface-control, #18334f));
@@ -52,21 +75,7 @@
 .frost-code-workspace [hidden] {
   display: none !important;
 }
-.frost-code-editor-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px;
-  border-bottom: 1px solid var(--border, #27374b);
-}
-.frost-code-editor-heading span {
-  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
-.frost-code-workspace .frost-code-tabs button,
-.frost-code-editor-heading button {
+.frost-code-workspace .frost-code-tabs button {
   border: 1px solid var(--border, #314862);
   background: var(--surface-control, #182537);
   color: var(--text, #dbeaff);
@@ -98,61 +107,87 @@
   min-height: 0;
   overflow: auto;
 }
-.frost-code-files {
+.frost-code-board {
   display: grid;
-  grid-template-columns: minmax(70px, 28%) minmax(0, 1fr);
-}
-.frost-code-file-list {
+  grid-template-columns: repeat(5, minmax(180px, 1fr));
+  gap: 8px;
+  padding: 8px;
   overflow: auto;
-  border-right: 1px solid var(--border, #27374b);
 }
-.frost-code-file-list button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  border: 0;
-  border-radius: 0;
-  padding: 6px;
-  color: inherit;
-  background: transparent;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-.frost-code-file-list button:hover {
-  background: color-mix(in srgb, var(--accent, #69b9ff) 15%, var(--surface-control, #182f49));
-}
-.frost-code-editor-wrap {
-  display: flex;
-  flex-direction: column;
+.frost-forge-column {
   min-width: 0;
-  min-height: 0;
+  padding: 8px;
+  border: 1px solid var(--border, #27374b);
+  border-radius: 8px;
+  background: var(--surface-control, #101722);
 }
-.frost-code-editor,
-.frost-code-editor-fallback {
-  flex: 1;
+.frost-forge-column h3 {
+  margin: 0 0 8px;
+  font-size: .9em;
+}
+.frost-forge-scoped h3 { color: var(--muted, #a8bed5); }
+.frost-forge-building h3 { color: #58a6ff; }
+.frost-forge-review h3 { color: #d29922; }
+.frost-forge-merged h3 { color: #3fb950; }
+.frost-forge-blocked h3 { color: #f85149; }
+.frost-forge-cards { display: grid; gap: 6px; }
+.frost-forge-card {
+  display: grid;
   width: 100%;
-  min-height: 0;
+  gap: 5px;
+  padding: 9px;
+  border: 1px solid var(--border, #314862);
+  border-radius: 7px;
   color: var(--text, #dbeaff);
-  background: var(--surface-control, #111822);
+  background: var(--surface, #111b29);
+  text-align: left;
+  cursor: pointer;
 }
-.frost-code-editor-fallback {
-  box-sizing: border-box;
-  resize: none;
-  border: 0;
-  padding: 10px;
-  font: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1)))/1.6 monospace;
+.frost-forge-card:hover { border-color: var(--accent, #69b9ff); }
+.frost-forge-repo-badge {
+  width: fit-content;
+  padding: 1px 6px;
+  border: 1px solid var(--border, #314862);
+  border-radius: 999px;
+  color: var(--muted, #a8bed5);
+  font-size: .75em;
 }
+.frost-forge-card-meta { color: var(--muted, #a8bed5); font-size: .8em; }
+.frost-forge-state-icon { display: flex; width: 18px; height: 18px; color: var(--accent, #69b9ff); }
+.frost-forge-status-scoped { color: var(--muted, #a8bed5); }
+.frost-forge-status-building { color: #58a6ff; }
+.frost-forge-status-review { color: #d29922; }
+.frost-forge-status-merged { color: #3fb950; }
+.frost-forge-status-blocked { color: #f85149; }
+.frost-forge-state-icon svg { width: 100%; height: 100%; }
+.frost-forge-pr-panel, .frost-forge-health { display: grid; gap: 10px; padding: 10px; }
+.frost-forge-pr, .frost-forge-health-tile {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border, #27374b);
+  border-radius: 8px;
+  background: var(--surface-control, #101722);
+}
+.frost-forge-repo-health { display: grid; gap: 8px; }
+.frost-forge-repo-health h3 { margin: 4px 0; overflow-wrap: anywhere; }
+.frost-forge-check {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  margin: 2px 6px 2px 0;
+  vertical-align: middle;
+}
+.frost-forge-check svg { width: 100%; height: 100%; }
+.frost-forge-check.success { color: #3fb950; }
+.frost-forge-check.pending { color: #d29922; }
+.frost-forge-check.failing { color: #f85149; }
+.frost-forge-check.unknown { color: var(--muted, #a8bed5); }
+.frost-forge-health-tile span { color: var(--muted, #a8bed5); }
 .frost-code-view pre {
   padding: 10px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.frost-code-preview iframe {
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  background: white;
-  border: 0;
 }
 .native-answer-preview {
   white-space: pre-wrap;

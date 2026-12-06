@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createExperienceStore, safePath, previewDocument, mount } = require('../public/js/frost/codeWorkspace');
+const { createExperienceStore, mount } = require('../public/js/frost/codeWorkspace');
 const { append } = require('../public/js/native-execution-details');
 const first = '392d747b-b4b3-4622-97ee-a9e9b86820c1';
 const second = '415f3dde-30b2-4e36-bbd6-edc9aec35c94';
@@ -19,24 +19,11 @@ assert.equal(alice.model('chat'), 'local/agent');
 const restored = createExperienceStore(storage, 'alice');
 assert.equal(restored.session('chat'), first);
 assert.equal(restored.session('code'), second);
-assert.equal(restored.model('code'), 'cloud/code');
+assert.equal(restored.model('code'), '');
 assert.equal(createExperienceStore(storage, 'bob').session('code'), '');
 assert.equal(createExperienceStore(storage, '').session('code'), '');
 restored.setSession('code', '../private');
 assert.equal(restored.session('code'), '');
-for (const value of ['../secret', '/etc/passwd', 'C:\\secret', 'a/../b', 'a//b', 'a\\b', 'a\u0000b']) {
-  assert.equal(safePath(value), false, value);
-}
-assert.equal(safePath('src/main.js'), true);
-const hostile = previewDocument('<script>parent.location="/logout"</script><form action="/api/private"></form>');
-assert.match(hostile, /script-src 'unsafe-inline' data:/);
-assert.match(hostile, /connect-src 'none'/);
-assert.match(hostile, /form-action 'none'/);
-const fullPreview = '<!--' + 'x'.repeat(700000) + '--><h1>Untruncated tail</h1>';
-assert(previewDocument(fullPreview).endsWith('<h1>Untruncated tail</h1>'), 'preview exceeds the old 512 KiB ceiling without truncation');
-assert.throws(() => previewDocument('x'.repeat(4 * 1024 * 1024 + 1)), /No partial preview/);
-assert.throws(() => previewDocument('😀'.repeat(1024 * 1024 + 1)), /No partial preview/, 'preview bound counts UTF-8 bytes');
-
 class Node {
   constructor(tag) {
     this.tagName = tag; this.children = []; this.listeners = {}; this.attributes = {};
@@ -61,10 +48,18 @@ async function main() {
   const mid = new Node('div');
   const doc = { createElement: tag => new Node(tag), head: new Node('head') };
   const calls = [];
-  let conflict = false;
-  global.window = {};
+  global.window = {
+    SNFXExecutiveBoards: { icon: name => `<svg data-icon="${name}"></svg>` },
+    SNFXForgeBoard: { boardColumn: () => 'Scoped' },
+  };
   const panel = { querySelector: () => mid, dataset: {} };
   let section;
+  const issue = { number: 1, title: 'Search', createdAt: '2026-01-01T00:00:00Z' };
+  const pull = { number: 2, title: 'Search PR', state: 'open', ciState: 'success',
+    issueNumbers: [1], checks: [], url: 'https://github.com/owner/repo/pull/2' };
+  let boardResponse = { status: 'available', repositories: [{
+    repository: 'owner/repo', domain: 'Private', status: 'available', issues: [issue], pullRequests: [pull],
+  }] };
   const workspace = mount(panel, {
     document: doc,
     registerWidget: element => {
@@ -72,73 +67,57 @@ async function main() {
       return { show: () => { element.isConnected = true; return true; },
         hide: () => { element.isConnected = false; } };
     },
-    fetch: async (url, options) => {
-      const body = JSON.parse(options.body);
+    fetch: async (url, options = {}) => {
+      const body = options.body ? JSON.parse(options.body) : {};
       calls.push({ url, body });
-      let data;
-      let ok = true;
-      if (url.endsWith('/list')) data = { entries: [{ path: 'index.html', name: 'index.html', kind: 'file' }], nextOffset: null };
-      else if (url.endsWith('/read')) data = { path: 'index.html', content: 'old', hash: 'hash-old' };
-      else if (url.endsWith('/save')) {
-        ok = !conflict;
-        data = ok ? { path: body.path, content: body.content, hash: 'hash-new' }
-          : { error: 'code_file_conflict', message: 'File changed; refresh before saving.' };
-      } else if (url.endsWith('/preview')) data = { supported: true, content: '<h1>Preview</h1>' };
-      else data = { supported: false, unsupported: true, message: 'Native output is not supported.' };
-      return { ok, status: ok ? 200 : 409, json: async () => data };
+      if (url.startsWith('/api/frost/forge/board')) return { ok: true, json: async () => boardResponse };
+      return { ok: true, json: async () => ({
+        supported: true, files: [{ path: 'index.html' }], additions: 1, deletions: 0, content: '+change',
+      }) };
     },
   });
   assert.equal(calls.length, 0, 'mount does not call Code APIs');
   assert.equal(section.className, 'frost-cc-panel frost-code-workspace');
   assert.equal(doc.head.children.length, 0, 'mount does not load Ace');
+  assert.deepEqual(section.children[1].children.map(button => button.attributes['aria-label']),
+    ['Board', 'PR', 'Changes', 'Health']);
+  workspace.setPath('deliver');
   workspace.show('');
   await tick();
-  assert.equal(calls.length, 0, 'no project means no filesystem requests');
-  assert.equal(doc.head.children[0].src, '/vendor/ace/ace.js');
-  workspace.show(second);
-  await tick();
-  const views = section.children.filter(node => node.className?.startsWith('frost-code-view'));
-  const files = views[0];
-  const [list, editor] = files.children;
-  list.children[0].listeners.click();
-  await tick();
-  assert.equal(workspace.selectedFile(), 'index.html');
-  const save = editor.children[0].children[1];
-  const textarea = editor.children[1];
-  textarea.value = 'draft';
-  textarea.listeners.input();
-  workspace.hide();
-  workspace.show(first);
-  await tick();
-  workspace.hide();
-  workspace.show(second);
-  await tick();
-  list.children[0].listeners.click();
-  await tick();
-  assert.equal(textarea.value, 'draft', 'unsaved edits survive project switching');
-  conflict = true;
-  await save.listeners.click();
-  assert.equal(textarea.value, 'draft', 'save conflict preserves local edits');
-  assert.equal(save.disabled, false, 'failed save is retryable');
-  assert.equal(section.children[2].textContent, 'File changed; refresh before saving.', 'human explanation takes priority over the error code');
-  conflict = false;
-  await save.listeners.click();
-  assert.equal(save.disabled, true, 'successful save clears dirty state');
-  assert.deepEqual(calls.filter(call => call.url.endsWith('/save')).map(call => call.body.hash), ['hash-old', 'hash-old']);
+  assert.equal(calls.length, 1, 'the board reads only the configured GitHub widget connection');
   const tabs = section.children[1];
-  tabs.children[1].listeners.click();
+  section.children[4].children[0].children[1].children[0].listeners.click();
+  const prPanel = section.children[5].children[0];
+  assert.match(prPanel.children.find(node => node.tagName === 'article').children[1].textContent, /CI success/);
+  boardResponse = { ...boardResponse, repositories: [{
+    ...boardResponse.repositories[0], pullRequests: [{ ...pull, ciState: 'failing' }],
+  }] };
+  workspace.refresh();
   await tick();
-  const iframe = views[1].children[0];
-  assert.equal(iframe.attributes.sandbox, 'allow-scripts', 'game scripts run without sharing application origin');
-  assert(!iframe.attributes.sandbox.includes('allow-same-origin'));
-  assert.match(iframe.srcdoc, /<h1>Preview<\/h1>/);
+  assert.match(prPanel.children.find(node => node.tagName === 'article').children[1].textContent, /CI failing/,
+    'refresh replaces selected PR evidence');
   tabs.children[3].listeners.click();
   await tick();
-  assert.match(section.children[2].textContent, /not supported/, 'unsupported output is not invented');
+  assert(calls.some(call => call.url.endsWith('/forge/board?health=1')),
+    'health is loaded on demand without requiring a conversation');
+  boardResponse = { status: 'unavailable', repositories: [] };
+  workspace.refresh();
+  await tick();
+  assert.match(section.children[3].textContent, /unavailable/i, 'missing credentials are not presented as healthy');
+  boardResponse = { status: 'not_configured', repositories: [] };
+  workspace.refresh();
+  await tick();
+  assert.match(section.children[3].textContent, /No scoped repos/, 'missing repo configuration is explicit');
+  workspace.show(second);
+  await tick();
+  await tick();
+  assert.equal(tabs.children[2].disabled, true, 'Changes are Quick-only');
+  workspace.setPath('quick');
+  tabs.children[2].listeners.click();
+  await tick();
+  assert(calls.some(call => call.url.endsWith('/code/changes') && call.body.conversationId === second));
   workspace.clear();
-  assert.equal(textarea.value, '', 'account reset clears private draft');
   assert.equal(workspace.selectedFile(), '');
-  assert(calls.every(call => call.body.conversationId === first || call.body.conversationId === second));
   const message = new Node('div');
   const activity = append(message, { taskId: first, runtimeId: 'openclaw', nativeRootResponse: true }, {
     document: doc, live: true,
@@ -167,6 +146,6 @@ async function main() {
   assert.match(app, /codeContext: \{ projectId: conversationId/);
   assert(!app.includes("contextualObjective += '\\n\\nVisible Navigator context"), 'UI context is not appended to user text');
   assert.match(app, /experience: experience,[\s\S]{0,120}mode: interactionMode/, 'new native session carries experience');
-  console.log('Frost experience isolation, workspace edits, sandbox and envelopes passed');
+  console.log('Frost experience isolation, Forge board, Quick changes and envelopes passed');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

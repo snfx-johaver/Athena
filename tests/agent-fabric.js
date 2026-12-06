@@ -803,6 +803,98 @@ function memoryRepository() {
     reply = { ok: false, status: 409, code: 'native_decision_unconfirmed', error: 'unconfirmed' };
     assert.deepEqual(await call(), { status: 409, error: 'unconfirmed', code: 'native_decision_unconfirmed' });
   });
+  await check('Forge creates no issue without approval and dispatches exactly once after confirmation', async () => {
+    const { createAgentRouter } = require('../lib/agentRouter');
+    const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { PGlite } = require('@electric-sql/pglite');
+    const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+    const db = new PGlite({ extensions: { uuid_ossp } });
+    try {
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+    const repository = createAgentFabricRepository(db);
+    const draft = '# Add search\n\n## Goal\nFind records.\n\n## Acceptance checks\n- Results match the query.'
+      + '\n\n## Out of scope\nSorting.\n\n## Repo\nowner/repo\n\n## Label\nforge';
+    let responseText = draft;
+    const createdIssues = [];
+    const dispatches = [];
+    const adapter = createOpenClawRuntimeAdapter({
+      runAgentTurn: async options => {
+        const prompt = options.messages.at(-1).content;
+        const write = prompt.includes('Operation: github.write');
+        if (write) {
+          assert.equal(options.retryArchivedSession, false);
+          assert.deepEqual(options.allowedTools, ['exec', 'process']);
+          assert.match(prompt, /The owner approved this exact draft/);
+          assert.ok(prompt.includes(draft));
+          createdIssues.push('#1');
+        } else {
+          assert.equal(options.toolPolicy, 'none');
+        }
+        const receipt = { schemaVersion: 1, operation: write ? 'github.write' : 'implementation.plan',
+          status: 'completed', summary: 'Short receipt.', evidence: [], changes: [],
+          validation: write ? ['Issue read back'] : [], handoffs: [], errors: [] };
+        const text = write ? 'Created issue #1.\nCopilot assignment unavailable; issue unassigned.' : responseText;
+        return { ok: true, text: `${text}\n\nSNFX_EXECUTION_RECEIPT\n${JSON.stringify(receipt)}` };
+      },
+    });
+    const service = createAgentFabric({ repository, adapters: new Map([['openclaw', adapter]]) });
+    service.setDispatcher({ enqueue: async id => dispatches.push(id) });
+    const router = createAgentRouter({ service, repository, audit() {},
+      readIntegrations: () => ({ forgeRepositories: [{ repository: 'owner/repo', domain: 'Private' }] }) });
+    const call = (path, body, username = 'alice') => new Promise((resolve, reject) => {
+      const res = { statusCode: 200, status(code) { this.statusCode = code; return this; },
+        set() { return this; }, json(payload) { resolve({ status: this.statusCode, ...payload }); } };
+      router.handle({ method: 'POST', url: path, session: { username }, body },
+        res, error => reject(error || new Error('no response')));
+    });
+    const createDraft = async () => {
+      const created = await call('/forge/draft', { repository: 'owner/repo', request: 'First line.\n- Second line.' });
+      assert.equal(created.status, 202);
+      await service.executeTask(created.task.id);
+      return repository.getTask(created.task.id, 'alice', { includeObjective: true });
+    };
+    const completed = await createDraft();
+    assert.match(completed.objective, /First line\.\n- Second line\.$/);
+    assert.equal(completed.result_summary, draft);
+    assert.equal(completed.approvals[0].status, 'pending');
+    const confirm = (task, username) => call('/forge/confirm', { draftId: task.id }, username);
+    assert.equal((await confirm(completed, 'bob')).status, 404);
+    assert.equal((await call('/forge/confirm', { repository: 'owner/repo', draft })).status, 400);
+    assert.equal((await call('/tasks', { agentId: 'forge-life', objective: 'Bypass the card',
+      execution: { operation: 'github.write', approvalMode: 'execute' } })).status, 403);
+    const unapproved = await repository.createTask({ owner: 'alice', title: 'Old write', objective: 'Do not dispatch',
+      agentId: 'forge', runtimeId: 'openclaw', correlationId: 'old-write', capabilityProfiles: ['conversation-basic'],
+      sensitivity: 'private', repositoryContext: { execution: { operation: 'github.write' } } });
+    await service.executeTask(unapproved.id);
+    const rejected = await createDraft();
+    assert.equal((await call('/forge/reject', { draftId: rejected.id })).status, 200);
+    assert.equal((await confirm(rejected)).status, 409);
+    const expired = await createDraft();
+    await db.query("UPDATE frost_agent_approvals SET expires_at = NOW() - INTERVAL '1 second' WHERE task_id = $1",
+      [expired.id]);
+    assert.equal((await confirm(expired)).status, 409);
+    assert.deepEqual(createdIssues, []);
+    assert.equal(dispatches.length, 3, 'reject, expiry and unapproved requests never enqueue a delivery');
+    const confirmations = await Promise.all([confirm(completed), confirm(completed)]);
+    assert.deepEqual(confirmations.map(result => result.status).sort(), [202, 409]);
+    const delivery = confirmations.find(result => result.task).task;
+    await Promise.all([service.executeTask(delivery.id), service.executeTask(delivery.id)]);
+    await service.executeTask(delivery.id);
+    assert.deepEqual(createdIssues, ['#1']);
+    assert.equal((await repository.getTask(delivery.id, 'alice')).result_summary,
+      'Created issue #1.\nCopilot assignment unavailable; issue unassigned.',
+      'the visible assignment outcome is not replaced by a shorter receipt summary');
+    assert.equal((await call('/forge/draft', { repository: 'owner/repo', request: 'x'.repeat(8000) })).status, 400);
+    responseText = 'Draft ready.';
+    const failed = await createDraft();
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.error_code, 'forge_draft_invalid');
+    } finally {
+      await db.close();
+    }
+  });
   await check('native root answers settle only after authoritative current-turn children, never from unknown submission or historical graph', async () => {
     const crypto = require('crypto');
     for (const state of ['active', 'unavailable', 'settled', 'failed']) {

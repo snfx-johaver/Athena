@@ -105,13 +105,13 @@ Those online pages are rolling documentation, not proof of pinned-version suppor
 
 ### Experience context and Code workspaces
 
-Chat/Agent/Code are Athena presentation envelopes over one native Frost. Code
-uses stock `sessions.create` with an empty managed worktree, native
-`sessions.files.*`, and the existing authorized file/exec/Git tools. Required
-project commands and installed build toolchains run in OpenClaw, not Athena.
-Git commits, pushes and pull requests are not automatic. No coding plugin,
-derived OpenClaw image or additional container is required for these built-ins.
-Git, Node and npm were present in the inspected stock 2026.11.8 image.
+Chat/Agent/Quick are Athena presentation envelopes over one native Frost.
+Quick uses the main native identity and its managed worktree; Athena exposes
+only the stock uncommitted diff as a read-only Changes view. The Files editor,
+Preview bundler, Output view and their native file APIs are not part of the
+Athena Code experience. Deliver is a separate task flow to the existing FORGE
+worker contract and OpenClaw's authenticated `gh` skill; Athena does not write
+to GitHub or create a native workspace for Deliver.
 
 `configure-frost-experiences.cjs` transforms a **resolved private configuration**
 without copying instance values into source. It preserves model selection,
@@ -128,9 +128,9 @@ and main-agent `tools.fs.workspaceOnly`. Native Code Mode is lazy tool
 presentation, not the Athena Code experience or a second coding agent: normal
 tools remain available through the native catalogue, without loading every
 schema into ordinary chat. It does not authorize tools
-or replace native execution approvals. Code worktrees and native configuration
-remain in the normal persistent OpenClaw state volume. Browser file operations
-are relative, owned, bounded, secret-filtered and verified after writes.
+or replace native execution approvals. Quick worktrees and native configuration
+remain in the normal persistent OpenClaw state volume. The browser does not
+perform file reads or writes for Quick.
 
 Inspect the installed schema, review the private candidate and apply supported
 fields through stock `openclaw config set` with conditional revision/value

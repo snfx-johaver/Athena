@@ -29,7 +29,6 @@
         provider && (model.owned_by || model.id.split('/')[0]) === provider ? 1 : 0,
         manual?.dataBoundary && model.dataBoundary === manual.dataBoundary ? 1 : 0,
         model.health === 'degraded' ? 0 : 1,
-        experience === 'code' ? model.codingPriority ?? 0 : 0,
       ];
       const left = rank(a);
       const right = rank(b);

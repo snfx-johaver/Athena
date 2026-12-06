@@ -7959,11 +7959,13 @@
       var experience = 'chat';
       var experienceStore = window.SNFXCodeWorkspace.createExperienceStore(localStorage, window.SNFXAccountScope);
       var codeModelEntries = [];
-      var codeAutoModel = '';
       var codeModelSelection = experienceStore.model('code');
       var codeModelsReady = false;
       var codeModelError = '';
       var codeWorkspace = null;
+      var forgeCodePath = 'deliver';
+      var forgeCodeConfig = null;
+      var forgeCodeConfigPromise = null;
       var experienceSwitching = false;
       var configuredDirectProviders = ['local'];
       var openclawConfigured = false;
@@ -8132,7 +8134,7 @@
           var defaultOption = document.createElement('option');
           defaultOption.value = '';
           var nativeModels = window.SNFXNativeAgentModeEnabled === true && currentProvider === 'openclaw';
-          defaultOption.textContent = experience === 'code' ? 'Auto Code' : nativeModels ? 'Auto (default)' : 'OpenClaw default';
+          defaultOption.textContent = experience === 'code' ? 'Runtime default' : nativeModels ? 'Auto (default)' : 'OpenClaw default';
           modelSelect.appendChild(defaultOption);
           (experience === 'code' ? codeModelEntries : openclawModelEntries).forEach(function(entry) {
             var option = document.createElement('option');
@@ -8178,7 +8180,7 @@
           accountScope: mcpAccountScope,
           experience: experience,
           models: experience === 'code' ? codeModelEntries : openclawModelEntries,
-          autoModel: experience === 'code' ? codeAutoModel : '',
+          autoModel: '',
           error: experience === 'code' ? codeModelError : openclawModelError,
         });
       }
@@ -8754,7 +8756,71 @@
         experienceButtons[name] = button;
       });
       panel.querySelector('.frost-panel-mid').before(experienceSelector);
+      var codePathSelector = document.createElement('nav');
+      codePathSelector.className = 'frost-experience-selector frost-code-path-selector';
+      codePathSelector.setAttribute('aria-label', 'Code path');
+      var codePathButtons = {};
+      [
+        { id: 'quick', label: 'Quick', icon: 'lightning' },
+        { id: 'deliver', label: 'Deliver', icon: 'target' },
+      ].forEach(function(path) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.setAttribute('aria-pressed', String(path.id === forgeCodePath));
+        button.innerHTML = window.SNFXExecutiveBoards.icon(path.icon) + ' ' + path.label;
+        button.addEventListener('click', function() {
+          forgeCodePath = path.id;
+          panel.dataset.codePath = path.id;
+          Object.keys(codePathButtons).forEach(function(key) {
+            codePathButtons[key].setAttribute('aria-pressed', String(key === path.id));
+          });
+          if (nativeProjectSelect) nativeProjectSelect.hidden = path.id === 'deliver' || experience !== 'code';
+          if (codeWorkspace) codeWorkspace.setPath(path.id);
+          if (path.id === 'deliver') loadForgeCodeConfig().catch(function(error) {
+            historyStatus.hidden = false;
+            historyStatus.textContent = 'Forge settings unavailable. Check Admin Forge settings and retry.';
+          });
+          if (path.id === 'quick') {
+            loadForgeCodeConfig().then(loadCodeModels).then(loadNativeProjects).catch(function(error) {
+              historyStatus.hidden = false;
+              historyStatus.textContent = 'Quick settings unavailable. Check Gateway settings and retry.';
+            });
+          }
+        });
+        codePathSelector.appendChild(button);
+        codePathButtons[path.id] = button;
+      });
+      var forgeRepositorySelect = document.createElement('select');
+      forgeRepositorySelect.className = 'frost-code-repository-select';
+      forgeRepositorySelect.setAttribute('aria-label', 'Delivery repository');
+      codePathSelector.appendChild(forgeRepositorySelect);
+      codePathSelector.hidden = true;
+      experienceSelector.after(codePathSelector);
       panel.dataset.experience = experience;
+      panel.dataset.codePath = forgeCodePath;
+      function loadForgeCodeConfig() {
+        if (forgeCodeConfig) return Promise.resolve(forgeCodeConfig);
+        if (forgeCodeConfigPromise) return forgeCodeConfigPromise;
+        forgeCodeConfigPromise = fetch('/api/frost/forge/config', { credentials: 'same-origin', cache: 'no-store' })
+          .then(function(response) {
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return response.json();
+          }).then(function(data) {
+            if (!Array.isArray(data.repositories)) throw new Error('Invalid repository settings.');
+            forgeCodeConfig = data;
+            forgeRepositorySelect.replaceChildren();
+            data.repositories.forEach(function(entry) {
+              if (!entry || typeof entry.repository !== 'string' || !['Private', 'Work'].includes(entry.domain)) return;
+              var option = document.createElement('option');
+              option.value = entry.repository;
+              option.textContent = entry.domain + ': ' + entry.repository;
+              forgeRepositorySelect.appendChild(option);
+            });
+            forgeRepositorySelect.value = data.defaultRepository || '';
+            return data;
+          }).finally(function() { forgeCodeConfigPromise = null; });
+        return forgeCodeConfigPromise;
+      }
       function rememberExperienceSession() {
         experienceStore.setSession(experience, currentConversationId);
         if (experience === 'code' && codeWorkspace) codeWorkspace.show(currentConversationId);
@@ -8768,27 +8834,30 @@
             return response.json();
           }).then(function(data) {
             if (modelScope !== mcpAccountScope) throw new Error('Account changed while loading Code models.');
-            if (!Array.isArray(data.models) || typeof data.selectedModel !== 'string') {
+            if (!Array.isArray(data.models)) {
               throw new Error('Invalid Code model catalogue.');
             }
             codeModelEntries = data.models.filter(function(entry) {
               return entry && typeof entry.id === 'string' && typeof entry.name === 'string';
             });
-            codeAutoModel = data.selectedModel;
             codeModelsReady = true;
             codeModelError = '';
+            var configuredQuickModel = forgeCodeConfig && forgeCodeConfig.quickModel;
+            codeModelSelection = configuredQuickModel
+              && codeModelEntries.some(function(entry) { return entry.id === configuredQuickModel; })
+              ? configuredQuickModel : '';
+            experienceStore.setModel('code', codeModelSelection);
             if (experience === 'code') {
-              selectedOpenclawModel = codeModelSelection || codeAutoModel;
+              selectedOpenclawModel = codeModelSelection;
               renderInteractionMode();
-              if (data.fallback) modelSelect.title = 'Auto Code: ' + data.fallback;
             }
           }).catch(function(error) {
             if (modelScope !== mcpAccountScope) throw error;
-            codeModelError = error.message;
+            codeModelError = 'Quick models unavailable. Check Gateway settings and retry.';
             if (experience === 'code') {
               renderChatModelOptions();
               historyStatus.hidden = false;
-              historyStatus.textContent = error.message + ' Switch back to Chat or retry Code.';
+              historyStatus.textContent = codeModelError;
             }
             throw error;
           });
@@ -8824,7 +8893,9 @@
       async function switchExperience(name) {
         if (!nativeConversationMode || experienceSwitching || chatInFlight || historyClearing
             || pendingConversationCreation) return;
-        if (name === experience && (name !== 'code' || codeModelsReady && nativeProjectsReady)) return;
+        if (name === experience && (name !== 'code'
+            || forgeCodePath === 'deliver' && forgeCodeConfig
+            || forgeCodePath === 'quick' && codeModelsReady && nativeProjectsReady)) return;
         experienceSwitching = true;
         var switchScope = mcpAccountScope;
         Object.keys(experienceButtons).forEach(function(key) { experienceButtons[key].disabled = true; });
@@ -8848,7 +8919,8 @@
           nativeLoadedMessages = [];
           experience = name;
           panel.dataset.experience = name;
-          if (nativeProjectSelect) nativeProjectSelect.hidden = name !== 'code';
+          codePathSelector.hidden = name !== 'code';
+          if (nativeProjectSelect) nativeProjectSelect.hidden = name !== 'code' || forgeCodePath === 'deliver';
           Object.keys(experienceButtons).forEach(function(key) {
             experienceButtons[key].setAttribute('aria-pressed', String(key === name));
           });
@@ -8867,8 +8939,12 @@
               fetch: window.snfxCsrfFetch,
               registerWidget: function(element) { return window.Frost.registerCodeWorkspace(element); },
             });
-            await loadCodeModels();
-            await loadNativeProjects();
+            codeWorkspace.setPath(forgeCodePath);
+            await loadForgeCodeConfig();
+            if (forgeCodePath === 'quick') {
+              await loadCodeModels();
+              await loadNativeProjects();
+            }
           }
           if (switchScope !== mcpAccountScope) return;
           renderInteractionMode();
@@ -8977,7 +9053,7 @@
         renderNativeThinking({});
         nativeLoadedMessages = [];
         selectedOpenclawModel = experience === 'code'
-          ? codeModelSelection || codeAutoModel : experienceStore.model(experience);
+          ? codeModelSelection : experienceStore.model(experience);
         interactionMode = 'agent';
         currentProvider = 'openclaw';
         chatHistory = [{ role: 'system', content: systemPrompt }];
@@ -9051,7 +9127,7 @@
         currentNativeAgentId = nativeFrostAgentId;
         currentConversationTitle = '';
         selectedOpenclawModel = experience === 'code'
-          ? codeModelSelection || codeAutoModel : experienceStore.model(experience);
+          ? codeModelSelection : experienceStore.model(experience);
         nativeLoadedMessages = [];
         activeConversationStore.clear();
         nativeConversationLabel.textContent = assistantText('Frost');
@@ -9427,7 +9503,7 @@
           interactionMode = resumed.mode;
           currentProvider = resumed.provider || (interactionMode === 'agent' ? 'openclaw' : 'local');
           selectedOpenclawModel = typeof conversation.model === 'string' ? conversation.model : '';
-          if (experience === 'code') selectedOpenclawModel = codeModelSelection || codeAutoModel;
+          if (experience === 'code') selectedOpenclawModel = codeModelSelection;
           frostWriteStoredMode(interactionMode);
           frostWriteStoredProvider(currentProvider);
           renderInteractionMode();
@@ -9814,7 +9890,7 @@
         currentModel = modelSelect.value;
         if (experience === 'code') {
           codeModelSelection = currentModel;
-          currentModel = codeModelSelection || codeAutoModel;
+          currentModel = codeModelSelection;
         }
         if (interactionMode === 'agent' && currentProvider === 'openclaw') {
           selectedOpenclawModel = currentModel;
@@ -9897,7 +9973,6 @@
             nativeProjectSelect.hidden = experience !== 'code';
           }
           codeModelEntries = [];
-          codeAutoModel = '';
           if (codeWorkspace) codeWorkspace.clear();
           Object.keys(experienceButtons).forEach(function(key) {
             experienceButtons[key].setAttribute('aria-pressed', String(key === 'chat'));
@@ -11571,6 +11646,35 @@
             }
           }
           if (!text && !attachments.length) return;
+          if (experience === 'code' && forgeCodePath === 'deliver') {
+            if (attachments.length) {
+              nativeComposer.report('Deliver accepts text only. Remove attachments.');
+              return;
+            }
+            loadForgeCodeConfig().then(function(config) {
+              if (!config.repositories.length || !config.repositories.some(function(entry) {
+                return entry.repository === forgeRepositorySelect.value;
+              })) {
+                appendMessage('assistant', 'No scoped repository is configured. Add one in Admin Forge settings.');
+                return;
+              }
+              var objective = text.trim();
+              if (!objective) return;
+              appendMessage('user', objective);
+              chatHistory.push({ role: 'user', content: objective, channel: 'agent' });
+              persistDurableMessage('user', objective, { mode: 'agent', provider: 'openclaw' });
+              inputEl.value = '';
+              inputEl.style.height = 'auto';
+              doAgentTask(objective, 'text', 'openclaw', null, { forgeTask: {
+                action: 'draft',
+                repository: forgeRepositorySelect.value,
+                request: objective,
+              } });
+            }).catch(function(error) {
+              appendMessage('assistant', 'Forge settings unavailable. Check Admin Forge settings and retry.');
+            });
+            return;
+          }
           var navigation = !attachments.length && tryNativeBrowserNavigation(text);
           if (navigation) {
             var draft = inputEl.value;
@@ -11926,7 +12030,9 @@
           return conversationGeneration === browserConversationGeneration && !turn.interrupted;
         };
         var taskRuntime = runtimeId || currentProvider;
-        var nativeTurn = window.SNFXNativeAgentModeEnabled === true && interactionMode === 'agent' && taskRuntime === 'openclaw';
+        var forgeTask = nativeInput && nativeInput.forgeTask;
+        var nativeTurn = !forgeTask && window.SNFXNativeAgentModeEnabled === true
+          && interactionMode === 'agent' && taskRuntime === 'openclaw';
         var taskExperience = experience;
         if (nativeTurn && nativeConversationReadOnly) {
           appendMessage('assistant', 'This native session is active or read-only. Reopen it from Chats to refresh, or start a new conversation.');
@@ -12040,7 +12146,7 @@
             + task.status.replace(/_/g, ' ')
             + '. Effects already executed may not be reversible.');
         }
-        var requestedAgent = nativeTurn ? { id: currentNativeAgentId,
+        var requestedAgent = forgeTask ? { id: 'forge', name: 'FORGE' } : nativeTurn ? { id: currentNativeAgentId,
           name: (nativeAgents.find(function(agent) { return agent.id === currentNativeAgentId; }) || {}).name || assistantText('Frost') }
           : resolveAgentTaskOwner(objective, taskRuntime);
         var taskExecution = agentTaskVisibility({
@@ -12078,13 +12184,17 @@
               uiContext = window.SNFXFrostExperiences.selectNavigatorContext(objective, spatialContext);
             }
           }
-          return window.snfxCsrfFetch('/api/frost/tasks', {
+          var forgeEndpoint = forgeTask && (forgeTask.action === 'draft'
+            ? '/api/frost/forge/draft' : forgeTask.action === 'confirm' ? '/api/frost/forge/confirm' : '');
+          return window.snfxCsrfFetch(forgeEndpoint || '/api/frost/tasks', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
             },
-            body: JSON.stringify({
+            body: JSON.stringify(forgeEndpoint ? (forgeTask.action === 'draft'
+              ? { repository: forgeTask.repository, request: forgeTask.request }
+              : { draftId: forgeTask.draftId }) : {
               title: (requestedAgent.id === 'main' || requestedAgent.id === 'copilot'
                 ? objective
                 : requestedAgent.name + ': ' + objective).slice(0, 120),
@@ -12101,7 +12211,7 @@
               } : {}),
               ...(nativeTurn && nativeInput && nativeInput.attachments.length
                 ? { attachments: nativeInput.attachments } : {}),
-              ...(!nativeTurn && explicitAgentTaskExecution(objective)
+              ...(!nativeTurn && !forgeTask && explicitAgentTaskExecution(objective)
                 ? { execution: explicitAgentTaskExecution(objective) } : {}),
               ...(taskModel ? { model: taskModel } : {}),
               allowedCapabilityProfiles: taskRuntime === 'copilot'
@@ -12607,7 +12717,59 @@
                 if (nativeTurn && taskExperience === 'code' && codeWorkspace) {
                   codeWorkspace.refresh(taskConversationId || currentConversationId);
                 }
+                if (forgeTask && forgeTask.action === 'confirm' && latest.status === 'completed'
+                    && codeWorkspace) codeWorkspace.refresh();
                 if (!nativeTurn) appendExecutionVisibility(taskMessage, taskExecution);
+                if (forgeTask && forgeTask.action === 'draft' && latest.status === 'completed'
+                    && latest.result_summary) {
+                  taskMessage.classList.add('frost-forge-draft');
+                  var confirmIssueButton = document.createElement('button');
+                  confirmIssueButton.type = 'button';
+                  confirmIssueButton.className = 'btn btn-primary frost-forge-confirm';
+                  confirmIssueButton.innerHTML = window.SNFXExecutiveBoards.icon('check') + ' Confirm issue';
+                  var rejectIssueButton = document.createElement('button');
+                  rejectIssueButton.type = 'button';
+                  rejectIssueButton.className = 'btn frost-forge-confirm';
+                  rejectIssueButton.textContent = 'Reject';
+                  var draftId = latest.id || task.id;
+                  rejectIssueButton.addEventListener('click', async function() {
+                    confirmIssueButton.disabled = rejectIssueButton.disabled = true;
+                    try {
+                      var rejected = await window.snfxCsrfFetch('/api/frost/forge/reject', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ draftId: draftId }),
+                      });
+                      if (!rejected.ok) {
+                        var result = await rejected.json();
+                        rejectIssueButton.textContent = result.error || 'Reject failed. Try again.';
+                        if (rejected.status === 409 || rejected.status === 404) return;
+                        throw new Error(rejectIssueButton.textContent);
+                      }
+                      rejectIssueButton.textContent = 'Rejected';
+                    } catch (_) {
+                      rejectIssueButton.textContent = 'Reject failed. Try again.';
+                      rejectIssueButton.disabled = false;
+                    }
+                  });
+                  confirmIssueButton.addEventListener('click', function() {
+                    if (confirmIssueButton.disabled) return;
+                    confirmIssueButton.disabled = rejectIssueButton.disabled = true;
+                    confirmIssueButton.textContent = 'Submitting...';
+                    doAgentTask(
+                      'Create the confirmed Forge issue in ' + forgeTask.repository + '.',
+                      'text',
+                      'openclaw',
+                      null,
+                      { forgeTask: {
+                        action: 'confirm',
+                        repository: forgeTask.repository,
+                        draftId: draftId,
+                      } }
+                    );
+                  });
+                  taskMessage.appendChild(confirmIssueButton);
+                  taskMessage.appendChild(rejectIssueButton);
+                }
                 var durableResult = latest.result_summary
                   || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
                 if (ownsConversation()) {

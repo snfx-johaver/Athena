@@ -95,6 +95,22 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
+  await check('Code turns use the configured Quick budget without changing chat', async () => {
+    const f = fixture({ describe: { session: { key: sessionKeyFor('official-fixture'),
+      sessionId: 'physical-session', workspaceDir: '/fixture', worktree: true } } });
+    f.task.repository_context.nativeAgent.envelope = { experience: 'code',
+      codeContext: { projectId: '00000000-0000-4000-8000-000000000001' } };
+    const result = await f.adapter.startNativeTurn(f.task, { env: { ...f.options.env,
+      OPENCLAW_FORGE_QUICK_TIMEOUT_MS: '720000' } });
+    assert.equal(result.ok, true);
+    assert.equal(f.calls.find(call => call.method === 'chat.send').params.timeoutMs, 720000);
+    const invalid = await f.adapter.startNativeTurn(f.task, { env: { ...f.options.env,
+      OPENCLAW_FORGE_QUICK_TIMEOUT_MS: '900001' } });
+    assert.equal(invalid.code, 'forge_quick_timeout_invalid');
+    const chat = fixture();
+    assert.equal((await chat.run()).ok, true);
+    assert.equal(chat.calls.find(call => call.method === 'chat.send').params.timeoutMs, 20);
+  });
   await check('model selection verifies canonical effective receipts and preserves Auto and identity controls', async () => {
     const key = sessionKeyFor('official-fixture');
     const entry = { sessionId: 'physical-session' };

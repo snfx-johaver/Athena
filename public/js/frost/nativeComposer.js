@@ -174,6 +174,7 @@
       const available = options.filter(option => option.value && !option.disabled);
       const selected = options.find(option => option.value === modelSelect.value && option.value);
       const isManual = Boolean(modelSelect.value);
+      const codeModel = modelContext.experience === 'code';
       if (isManual && selected && !selected.disabled) manualModels[modelContext.experience] = modelSelect.value;
       auto.setAttribute('aria-pressed', String(!isManual));
       manual.setAttribute('aria-pressed', String(isManual));
@@ -183,10 +184,12 @@
       modelTrigger.disabled = busy || modelSelect.disabled || !available.length;
       modelTrigger.textContent = selected?.textContent || 'Choose a model';
       modelTrigger.title = modelContext.error || selected?.title || 'Choose a model for this conversation';
-      if (modelTrigger.disabled || !isManual) closeModelPicker();
-      for (const option of options) if (!option.value) option.hidden = enabled;
-      modelPicker.hidden = !isManual;
-      manual.hidden = isManual;
+      if (modelTrigger.disabled || !isManual && !codeModel) closeModelPicker();
+      for (const option of options) if (!option.value) option.hidden = enabled && !codeModel;
+      modelPicker.hidden = codeModel || !isManual;
+      auto.hidden = codeModel;
+      manual.hidden = codeModel || isManual;
+      if (codeModel && !selected) modelTrigger.textContent = 'Runtime default';
       singleModel.hidden = true;
       singleModel.textContent = selected?.textContent || '';
       singleModel.title = selected?.title || '';

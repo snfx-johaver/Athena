@@ -79,7 +79,7 @@ async function main() {
   let published = 0;
   modelPicker.addEventListener = (_name, handler) => { onChange = handler; };
   const changeContext = {
-    experience: 'chat', experienceStore: { setModel() {} }, codeAutoModel: 'auto/code', codeModelSelection: '',
+    experience: 'chat', experienceStore: { setModel() {} }, codeModelSelection: '',
     nativeConversationMode: true, selectedNativeThinking: 'low',
     modelSelect: modelPicker, interactionMode: 'agent', currentProvider: 'openclaw',
     updateConversationMetadata: () => { saved++; }, publishFrostChatRoute: () => { published++; },
@@ -98,12 +98,12 @@ async function main() {
   pickerContext.codeModelEntries = [{ id: 'auto/code', name: 'Code default', dataBoundary: 'cloud' }];
   pickerContext.currentModel = pickerContext.selectedOpenclawModel = 'auto/code';
   vm.runInNewContext('renderChatModelOptions()', pickerContext);
-  assert.equal(modelPicker.options[0].textContent, 'Auto Code');
+  assert.equal(modelPicker.options[0].textContent, 'Runtime default');
   assert.equal(modelPicker.value, '', 'automatic Code choice stays visually distinct from a manual override');
   changeContext.experience = 'code';
   modelPicker.value = '';
   onChange();
-  assert.equal(changeContext.selectedOpenclawModel, 'auto/code', 'Auto Code uses the backend-resolved model');
+  assert.equal(changeContext.selectedOpenclawModel, '', 'Runtime default does not impose a ranked Code model');
   modelPicker.value = 'manual/code';
   onChange();
   assert.equal(changeContext.selectedOpenclawModel, 'manual/code', 'manual Code choice is retained');
