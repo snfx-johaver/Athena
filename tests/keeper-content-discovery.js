@@ -749,18 +749,24 @@ async function main() {
           toolCallId: `child-${i}`, parentToolCallId: `exec-${i}`,
           toolFailure: { phase: 'input_validation', reason: 'invalid_keeper_write_input' } });
         onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: `exec-${i}`,
-          toolFailure: { code: 'internal_error', phase: 'bridge' } });
+          toolFailure: { code: 'internal_error', phase: 'bridge', reason: 'invalid_keeper_write_input' } });
       }
+      onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'keeper_discovery_complete',
+        toolCallId: 'other-child', parentToolCallId: 'other-exec',
+        toolFailure: { phase: 'input_validation', reason: 'invalid_keeper_write_input' } });
+      onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: 'other-exec',
+        toolFailure: { code: 'internal_error', phase: 'bridge' } });
       onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: 'unrelated',
         toolFailure: { code: 'internal_error', phase: 'guest' } });
       return { nativeSubmission: { state: 'terminal' } };
     });
     assert.equal(failedRun.status, 'failed');
     assert.equal(failedRun.completion_outcome, 'failed');
-    assert.equal(failedRun.failures, 3, 'two nested failures and one independent failure are counted once each');
-    assert.equal(failedRun.native_tool_failures.length, 3);
+    assert.equal(failedRun.failures, 5, 'only matching nested failures are deduplicated');
+    assert.equal(failedRun.native_tool_failures.length, 5);
     assert.equal(failedRun.native_tool_failures[0].reason, 'invalid_keeper_write_input');
-    assert.deepEqual(failedRun.native_tool_failures[0].wrapper, { code: 'internal_error', phase: 'bridge' });
+    assert.deepEqual(failedRun.native_tool_failures[0].wrapper,
+      { code: 'internal_error', phase: 'bridge', reason: 'invalid_keeper_write_input' });
     assert.equal(failedRun.native_code, 'internal_error');
     assert.equal(failedRun.native_code_source, 'tool');
     assert(!JSON.stringify(failedRun.native_tool_failures).includes('child-0'), 'correlation ids are not persisted');
