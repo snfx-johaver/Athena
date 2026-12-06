@@ -156,9 +156,10 @@ const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./li
 const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
 const { loadOpenclawModels, modelRoute: openclawModelRoute, validateModelCatalogue } = require('./lib/openclawModels');
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
+const { forgeReadiness } = require('./lib/forgeReadiness');
 const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/nativeBrowser');
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
-const { createCodeWorkspace, createCodeWorkspaceRouter, editorAssetAllowed } = require('./lib/codeWorkspace');
+const { createCodeWorkspace, createCodeWorkspaceRouter } = require('./lib/codeWorkspace');
 const { createMediaWidgetsRouter } = require('./lib/mediaWidgets');
 const { createMicrosoftTodoRouter } = require('./lib/microsoftTodo');
 const { createCalendarRouter } = require('./lib/frostCalendar');
@@ -281,7 +282,7 @@ const {
   resolveBrowserLifecycleEnabled,
   resolveHomeAssistantLifecycleEnabled,
 } = require('./public/js/frost/widgetCoordinator');
-const { buildWidgetData } = require('./lib/widgetData');
+const { buildWidgetData, forgeBoardData } = require('./lib/widgetData');
 const { deviceSettings: infrastructureDeviceSettings, publicSettings: publicInfrastructureSettings,
   createInfrastructureDevices, nativeDreamWalls: infrastructureDreamWalls } = require('./lib/infrastructureDevices');
 const { marketSnapshot } = require('./lib/marketData');
@@ -801,6 +802,7 @@ function defaultIntegrations(settings = {}) {
     openclawUrl: '',
     openclawPassword: '',
     openclawTimeoutMs: '4000',
+    forgeQuickTimeoutMinutes: 10,
     // Copilot supersedes the Scout presentation name. The legacy Scout keys
     // remain valid inputs and are resolved by lib/copilotIntegrationSettings.
     copilotEnabled: Boolean(process.env.COPILOT_AGENT_URL || process.env.SCOUT_URL),
@@ -1419,20 +1421,6 @@ const requireChatMessageSaveAuth = sessionGuard.createSessionGuard(
   },
 );
 
-app.get('/vendor/ace/:file', requireAuth, (req, res) => {
-  res.set({ 'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff' });
-  if (!editorAssetAllowed(req.params.file)) return res.status(404).json({ error: 'code_editor_asset_not_found' });
-  res.type('application/javascript');
-  return res.sendFile(req.params.file, {
-    root: path.join(__dirname, 'node_modules', 'ace-builds', 'src-min-noconflict'),
-    dotfiles: 'deny',
-  }, error => {
-    if (!error) return;
-    logger.warn('app', 'Code editor asset unavailable', { code: 'code_editor_unavailable' });
-    if (!res.headersSent) res.status(503).json({ error: 'code_editor_unavailable' });
-  });
-});
-
 app.get('/frost', requireAuthOrRedirect, (req, res) => {
   sendNoIndexHtml(res, path.join(__dirname, 'public', 'frost', 'index.html'));
 });
@@ -1495,6 +1483,24 @@ app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, use
 
 const moduleAdministrator = createAdministratorGuard({
   users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+});
+app.get('/api/admin/forge/health', requireAuth, moduleAdministrator, async (req, res) => {
+  try {
+    const integrations = normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {};
+    const health = await forgeReadiness({
+      timeoutMinutes: integrations.forgeQuickTimeoutMinutes ?? 10,
+      connect: () => connectGateway({
+        env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+        scopes: ['operator.read'], clientDisplayName: 'Athena Forge readiness',
+      }),
+      onError: details => logger.warn('app', 'Forge readiness probe failed', details, req.ip),
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ health });
+  } catch {
+    logger.error('app', 'Forge health unavailable', { code: 'forge_health_unavailable' }, req.ip);
+    res.status(503).json({ error: 'Health unavailable. Check settings.' });
+  }
 });
 app.get('/api/admin/modules', requireAuth, moduleAdministrator, async (req, res) => {
   try { await productModules.reconcile('media'); }
@@ -3400,6 +3406,28 @@ app.get('/api/frost/widgets/data', requireAuth, async (req, res) => {
   } catch (err) {
     logger.error('app', 'Frost widget data failed', { message: err.message }, req.ip);
     res.status(503).json({ error: 'Widget data is temporarily unavailable' });
+  }
+});
+
+app.get('/api/frost/forge/board', requireAuth, async (req, res) => {
+  try {
+    const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+    const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+    const widgetSettings = settings.frostWidgets || {};
+    const token = widgetSettings.githubTokenDisabled === true ? ''
+      : String(decrypt(String(widgetSettings.githubTokenEncrypted || '')) || process.env.GITHUB_WIDGET_TOKEN || '').trim();
+    const board = await forgeBoardData({
+      repositories: integrations.forgeRepositories || [],
+      token,
+      label: integrations.forgeIssueLabel || 'forge',
+      includeHealth: req.query.health === '1',
+    });
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Vary', 'Cookie');
+    return res.json(board);
+  } catch (error) {
+    logger.error('app', 'Forge board read failed', { reason: error.message });
+    return res.status(500).json({ error: 'Forge board data could not be read.' });
   }
 });
 
@@ -7340,7 +7368,14 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
     throw err;
   }
 
-  Object.assign(updated, applyGatewaySettings(updated, body));
+  try {
+    Object.assign(updated, applyGatewaySettings(updated, body));
+    Object.assign(updated, require('./lib/forgeSettings').applyForgeSettings(updated, body));
+  } catch (error) {
+    if (error.code === 'FORGE_INVALID_TIMEOUT') return res.status(400).json({ error: error.message });
+    if (String(error.code || '').startsWith('FORGE_INVALID_')) return res.status(400).json({ error: error.message });
+    throw error;
+  }
   Object.assign(updated, applyCopilotSettings(updated, body));
 
   // MCP hub. Per-provider flags are merged PER KEY inside applyMcpSettings so
@@ -10978,6 +11013,8 @@ initData().then(async () => {
   jsonCache.delete('settings.json');
   const instanceSettings = normalizeSettingsStore(readJSON('settings.json'));
   let settingsChanged = instanceSettings.changed;
+  const forgeMigration = require('./lib/forgeSettings').migrateForgeSettings(instanceSettings.settings);
+  if (forgeMigration.changed) settingsChanged = true;
   if (instanceSettings.settings.mainModel === undefined) {
     instanceSettings.settings.mainModel = '';
     settingsChanged = true;
@@ -10987,6 +11024,10 @@ initData().then(async () => {
     settingsChanged = true;
   }
   if (settingsChanged) await writeJSON('settings.json', instanceSettings.settings);
+  for (const key of forgeMigration.removed) console.log(`[MIGRATE] removed legacy Forge setting: ${key}`);
+  if (forgeMigration.changed && !forgeMigration.removed.length) {
+    console.log('[MIGRATE] Forge defaults applied');
+  }
   instancePresentationSettings = await initializeInstanceSettings(settingsRepository, {
     legacyInstance: importLegacySettings,
     legacySettings: legacySettings.settings,

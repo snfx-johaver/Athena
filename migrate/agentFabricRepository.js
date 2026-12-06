@@ -2,6 +2,7 @@
 
 const { nativeContinuation } = require('../lib/nativeAgentProjection');
 const { settleNativeOrphan } = require('../lib/nativeOrphanReconciliation');
+const { FORGE_DRAFT_APPROVAL } = require('../lib/forgeDelivery');
 
 const AGENT_ALIASES = Object.freeze({
   'nexus-life': 'nexus',
@@ -601,6 +602,40 @@ function createAgentFabricRepository(pool) {
       return rows[0];
     },
 
+    async resolveForgeDraft(draftId, owner, decision, draft, fingerprint, write) {
+      const { rows } = await pool.query(
+        `WITH next_delivery AS (
+           SELECT uuid_generate_v4() AS id WHERE $3 = 'approved'
+         ), decided AS (
+           UPDATE frost_agent_approvals a
+           SET status = $3, decision = $3, decided_at = NOW(), decided_by = $2,
+               metadata = CASE WHEN $3 = 'approved'
+                 THEN a.metadata || jsonb_build_object('deliveryTaskId', (SELECT id FROM next_delivery))
+                 ELSE a.metadata END
+           FROM frost_agent_tasks t
+           WHERE t.id = $1 AND t.owner = $2 AND t.status = 'completed'
+             AND t.agent_id = 'forge' AND t.runtime_id = 'openclaw'
+             AND t.repository_context->'execution'->>'operation' = 'implementation.plan'
+             AND t.result_summary = $4 AND a.task_id = t.id
+             AND a.source_kind = $8 AND a.source_id = t.id::text
+             AND a.action_type = 'github.write' AND a.action_fingerprint = $5
+             AND a.status = 'pending' AND a.expires_at > NOW()
+           RETURNING a.id
+         ), delivery AS (
+           INSERT INTO frost_agent_tasks
+             (id, owner, title, objective, runtime_id, agent_id, correlation_id, repository_context)
+           SELECT next_delivery.id, $2, 'FORGE: Create issue', $6, 'openclaw', 'forge', next_delivery.id::text,
+             $7::jsonb || jsonb_build_object('forgeApprovalId', decided.id)
+           FROM decided CROSS JOIN next_delivery
+           RETURNING id
+         )
+         SELECT decided.id AS approval_id, delivery.id AS task_id FROM decided LEFT JOIN delivery ON true`,
+        [draftId, owner, decision, draft, fingerprint, write?.objective ?? null,
+          write ? JSON.stringify(write.context) : null, FORGE_DRAFT_APPROVAL]
+      );
+      return rows[0] || null;
+    },
+
     async claimRun(taskId, runtimeId) {
       const { rows } = await pool.query(
         `WITH claimed AS (
@@ -609,11 +644,23 @@ function createAgentFabricRepository(pool) {
            WHERE t.id = $1 AND t.runtime_id = $2 AND t.status = 'queued'
              AND t.updated_at > NOW() - INTERVAL '30 minutes'
              AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
-           RETURNING t.id
+             AND (NOT (lower(t.agent_id) IN ('forge', 'forge-life')
+                 AND COALESCE(t.repository_context->'execution'->>'operation', '') = 'github.write')
+               OR EXISTS (
+                 SELECT 1 FROM frost_agent_approvals a
+                 JOIN frost_agent_tasks draft ON draft.id = a.task_id
+                 WHERE a.id::text = t.repository_context->>'forgeApprovalId'
+                   AND a.source_kind = $3 AND a.action_type = 'github.write'
+                   AND a.metadata->>'deliveryTaskId' = t.id::text AND a.expires_at > NOW()
+                   AND a.status = 'approved' AND a.decided_by = t.owner AND draft.owner = t.owner
+               ))
+           RETURNING t.id, t.repository_context->>'forgeApprovalId' AS forge_approval_id
+         ), run AS (
+           INSERT INTO frost_agent_runs (task_id, runtime_id)
+           SELECT id, $2 FROM claimed RETURNING *
          )
-         INSERT INTO frost_agent_runs (task_id, runtime_id)
-         SELECT id, $2 FROM claimed RETURNING *`,
-        [taskId, runtimeId]
+         SELECT run.*, claimed.forge_approval_id FROM run JOIN claimed ON run.task_id = claimed.id`,
+        [taskId, runtimeId, FORGE_DRAFT_APPROVAL]
       );
       return rows[0] || null;
     },

@@ -44,7 +44,7 @@ spinning rings and voice response remain; other themes retain their artwork.
 The primary selector chooses an experience, not another agent or runtime.
 All three use the same native Frost identity and stock OpenClaw transport.
 Their conversation selections are separate and account-scoped. Chat and Agent
-share the native model preference; Code keeps an independent selection.
+share the native model preference; Quick uses the Admin Forge model setting.
 An unmapped Chat starts a dedicated conversation instead of adopting the
 historical main transcript; existing conversations remain available in Chats.
 
@@ -60,43 +60,65 @@ a yielded root as a completed reply. Prompt usage includes native context
 tokens, not just the provider's uncached billing partition.
 
 Agent retains native execution, meaningful progress, approvals and completion.
-Code uses a persistent native empty managed worktree associated with the same
-conversation. Its Files/editor, Preview, Changes and Output views present native
-workspace state; Athena never runs a shell or Git command. Ace is loaded only
-when the Code editor is needed. The project uses the standard Frost widget
-registry, controls and persisted layout: move, resize, minimize, detach,
-reattach, close and reopen it like other widgets. Switching experiences and
-reopening the widget preserve unsaved drafts; floating geometry fits narrow
-screens. The shared Chat/Agent/Code selector has one pill-shaped outline.
-Native workspace projections can expose the managed path on the session with
-source-root references on its worktree. Code context respects stock field
-limits: at most four detail strings, each at most 128 characters.
-File saves reuse the paired device's existing native editor grant, as the
-Markdown editor does. Read-only Code views do not request that scope; no
-permissions or capability grants are created.
+Code defaults to **Deliver**, with **Quick** available for a small native edit.
+Quick uses Frost's main native identity and isolated managed worktree, with a
+Code-specific timeout from 2–15 minutes (10 by default). Its Changes view reads
+only the uncommitted native diff; Athena does not run Git or a shell.
+
+Deliver sends the request to FORGE's existing OpenClaw worker contract in
+[`agent-execution-contracts.json`](../integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json).
+FORGE drafts an issue with Goal, testable Acceptance checks, Out of scope,
+Repo and the configured issue label. Confirm approves that saved draft once,
+creating one `github.write` task; Reject and expiry prevent dispatch. Approval
+expires after 30 minutes. FORGE creates the issue and assigns Copilot using the
+Gateway's GitHub skill, subject to any additional OpenClaw approvals. Athena
+does not write to GitHub.
+
+The FORGE widget keeps the standard Frost widget shell and persisted layout.
+Board reads forge-labelled issues, linked pull requests and current CI checks
+through the existing read-only GitHub widget credential. It pages through the
+repository and reports incomplete data rather than treating it as complete.
+PR shows the selected issue's linked PRs, CI state and diff counters. Changes
+is Quick-only. Health reads on demand: first-pass CI uses the first attempt of
+checks on each linked PR's first commit, idea-to-merged is the median
+for linked issues, and rollback rate uses the explicit `rollback` label.
+First-pass results without complete GitHub Actions attempt evidence are
+unknown, not passes. Security alerts count open code-scanning, secret-scanning
+and Dependabot alerts; missing permissions or disabled sources are shown as
+unavailable or partial. The widget credential needs read access to those
+sources and GitHub Actions for the corresponding health evidence. No GitHub
+status is presented as verified when the connection cannot read a repository.
 
 Chats groups existing native worktrees by their native source-root identity,
 displaying only its name, not a host path. Native parent links nest the loaded
 sub-sessions; enable "Include automation and worker sessions" to see workers.
 A parent outside the loaded page is marked explicitly, not inferred from titles.
 The Code drawer also offers registered native repositories/folders as sources
-for new projects, alongside an empty project. Selection passes only the native
-project ID; OpenClaw checks access and creates the isolated worktree. Non-Git
-folders are refused explicitly instead of silently falling back to an empty
-project. This is native project navigation, not a GitHub Projects board.
+for Quick projects, alongside an empty project. Selection passes only the
+native project ID; OpenClaw checks access and creates the isolated worktree.
+Non-Git folders are refused explicitly instead of silently falling back to an
+empty project.
 
-Auto Code deterministically selects from the available native model inventory,
-using health, tool support, coding metadata, context capacity and stable IDs.
-There is no extra model call, provider switch or persona router. Manual model
-selection remains available and does not change Chat/Agent preferences.
-Stock may normalize selecting its current default to Auto; the native effective
-model receipt and readback still verify which model will run.
+### FORGE deployment
 
-The current preview supports bounded static HTML with local text assets in an
-opaque, network-denying sandbox. Dynamic servers, binary assets and unrestricted
-preview URLs are not exposed. Output displays saved native project output, not
-an invented live terminal stream. Unsupported native capabilities are shown
-explicitly rather than falling back to host execution.
+1. Enable the Copilot coding agent on scoped repositories; require PR and CI
+   checks on default branches.
+2. Create `forge`, `blocked`, `rollback` and `escaped-defect` labels in each
+   scoped repository.
+3. Authenticate the OpenClaw `gh` skill on the Gateway host with the intended
+   GitHub account. Enable the existing `OPENCLAW_AGENT_APPROVAL_EVENTS` setting
+   in Athena and pair its `operator.approvals` scope. Verify the Gateway
+   can execute the confirmed draft under its native tool and approval policy.
+   Drafting is tool-free and card approval does not bypass Gateway policy.
+4. Configure scoped repositories and the default repo in Admin → FORGE, then
+   deploy Athena; startup applies Forge defaults and the browser clears any
+   saved per-user Code model choice.
+5. In Admin → FORGE, check the read-only Gateway skill inventory and worker
+   registration. These do not prove `gh` authentication, Copilot access, worker
+   execution or effect approvals; verify those at deploy. Run the Deliver, Quick,
+   and refusal smoke checks.
+
+Rollback: revert the PR and redeploy.
 
 Run `npm run test:frost-experiences` for focused offline checks and
 `npm run test:frost-experiences:browser` for the real-browser fixture.
@@ -118,12 +140,12 @@ The composer's **+** button opens a menu above it with **Attach file(s)**,
 **Share screen** and **Share camera**, each with a leading icon. Arrow keys
 navigate the menu; Escape and outside clicks dismiss it.
 
-The composer uses an **Auto / Manual** model switch in Chat, Agent and Code.
-Auto preserves the native runtime default (Code uses its backend-selected Code
-model). Manual restores the last available manual choice for that experience,
-or selects the first available catalogue entry, and shows the model picker only
-when there is more than one choice. A single model is displayed without a
-dropdown. This changes conversation overrides only, not global model settings.
+The composer uses an **Auto / Manual** model switch in Chat and Agent.
+Auto preserves the native runtime default. Manual restores the last available
+manual choice for that experience, or selects the first available catalogue
+entry, and shows the model picker only when there is more than one choice. A
+single model is displayed without a dropdown. This changes conversation
+overrides only, not global model settings.
 Reasoning appears only when the native conversation reports multiple meaningful
 reasoning choices; unsupported or fixed-effort models do not get a fake control.
 

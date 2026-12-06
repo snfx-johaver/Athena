@@ -5362,6 +5362,36 @@ input:checked + .toggle-slider--auth {
 }
 .btn-sm { padding: 8px 12px; min-height: 36px; font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); }
 .form-hint { color: var(--text); font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))); line-height: 1.6; }
+.forge-admin-card {
+  margin: 18px 0;
+  padding: 14px;
+  border: 1px solid var(--border, #314862);
+  border-radius: 10px;
+  background: var(--surface-control, #101722);
+}
+.forge-admin-card h3 { margin-top: 0; }
+.forge-admin-health {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 8px;
+}
+.forge-admin-tile {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border, #314862);
+  border-radius: 8px;
+}
+.forge-admin-tile > span { color: currentColor; }
+.forge-admin-icon svg { display: block; width: 20px; height: 20px; }
+.forge-admin-tile[data-state="ready"] { color: var(--status-green, #3fb950); }
+.forge-admin-tile[data-state="running"] { color: var(--status-blue, #58a6ff); }
+.forge-admin-tile[data-state="unverified"] { color: var(--status-amber, #d29922); }
+.forge-admin-tile[data-state="failed"] { color: var(--status-red, #f85149); }
+.forge-admin-tile[data-state="idle"] { color: var(--muted, #a8bed5); }
+.forge-admin-tile strong { overflow-wrap: anywhere; }
+.forge-admin-tile small { color: currentColor; }
 .block-desc { line-height: 1.6; }
 .integration-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 16px 0; }
 .integration-summary > div { padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); }

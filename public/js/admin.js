@@ -4543,9 +4543,42 @@
   document.getElementById('int-frost-runtime-refresh').addEventListener('click', () => void refreshFrostRuntime());
   applyFrostIntegrationMode(null);
 
+  let forgeHealthRevision = 0;
+  async function refreshForgeHealth() {
+    const revision = ++forgeHealthRevision;
+    const names = ['account', 'copilot', 'skill', 'worker', 'timeout'];
+    const show = health => {
+      if (revision !== forgeHealthRevision) return;
+      names.forEach(name => {
+        const element = document.getElementById('forge-health-' + name);
+        element.dataset.state = health[name].state;
+        element.querySelector('small').textContent = health[name].label;
+        element.title = health[name].detail;
+      });
+    };
+    try {
+      const response = await fetch('/api/admin/forge/health', { headers: headers(), cache: 'no-store' });
+      if (!response.ok) throw new Error('Forge health unavailable');
+      const health = (await response.json()).health;
+      if (!health || names.some(name => !health[name]
+          || !['ready', 'failed', 'unverified'].includes(health[name].state)
+          || typeof health[name].label !== 'string' || typeof health[name].detail !== 'string')) {
+        throw new Error('Invalid Forge health');
+      }
+      show(health);
+    } catch {
+      console.warn('Forge health unavailable');
+      show(Object.fromEntries(names.map(name => [name, {
+        state: 'unverified', label: 'Check connection', detail: 'Health unavailable; refresh after checking the connection.',
+      }])));
+    }
+  }
+  document.getElementById('forge-health-refresh').addEventListener('click', () => void refreshForgeHealth());
+
   async function loadIntegrations() {
     if (moduleInstalled('social')) void loadSocialReportAccess('google');
     void loadNativeInventorySettings();
+    void refreshForgeHealth();
     integrationsLoaded = false;
     await refreshFrostRuntime();
     const statusEl = document.getElementById('integrations-status');
@@ -4621,6 +4654,38 @@
       document.getElementById('int-openclaw-password').value = '';
       document.getElementById('int-openclaw-password').placeholder = data.openclawPassword || '(not set)';
       document.getElementById('int-openclaw-timeout').value = data.openclawTimeoutMs || '4000';
+      const forgeQuickTimeout = data.forgeQuickTimeoutMinutes ?? 10;
+      document.getElementById('int-forge-quick-timeout').value = forgeQuickTimeout;
+      const forgeQuickModel = document.getElementById('int-forge-quick-model');
+      const forgeModelStatus = document.getElementById('int-forge-model-status');
+      forgeQuickModel.replaceChildren(new Option('Runtime default', ''));
+      try {
+        const modelResponse = await fetch('/api/frost/code/models', {
+          headers: headers(), cache: 'no-store',
+        });
+        if (!modelResponse.ok) throw new Error('HTTP ' + modelResponse.status);
+        const catalogue = await modelResponse.json();
+        if (!Array.isArray(catalogue.models)) throw new Error('Invalid Gateway model catalogue');
+        catalogue.models.forEach(model => {
+          if (!model || typeof model.id !== 'string' || typeof model.name !== 'string') return;
+          forgeQuickModel.add(new Option(model.name, model.id));
+        });
+        forgeModelStatus.textContent = 'Gateway-advertised models only.';
+      } catch (error) {
+        forgeModelStatus.textContent = 'Model catalogue unavailable: ' + error.message + '. Runtime default only.';
+      }
+      if (data.forgeQuickModel && Array.from(forgeQuickModel.options).some(option => option.value === data.forgeQuickModel)) {
+        forgeQuickModel.value = data.forgeQuickModel;
+      }
+      document.getElementById('int-forge-repositories').value = (Array.isArray(data.forgeRepositories)
+        ? data.forgeRepositories : []).map(entry => `${entry.domain} ${entry.repository}`).join('\n');
+      const forgeDefaultRepository = document.getElementById('int-forge-default-repository');
+      forgeDefaultRepository.replaceChildren(new Option('No default', ''));
+      (Array.isArray(data.forgeRepositories) ? data.forgeRepositories : []).forEach(entry => {
+        forgeDefaultRepository.add(new Option(`${entry.domain}: ${entry.repository}`, entry.repository));
+      });
+      forgeDefaultRepository.value = data.forgeDefaultRepository || '';
+      document.getElementById('int-forge-issue-label').value = data.forgeIssueLabel || 'forge';
       document.getElementById('int-seerr-url').value = data.seerrUrl || '';
       document.getElementById('int-seerr-key').value = '';
       document.getElementById('int-seerr-key').placeholder = data.seerrApiKey || '(not set)';
@@ -5262,6 +5327,19 @@
       statusEl.className = 'status-msg error';
       return;
     }
+    let forgeRepositories;
+    try {
+      forgeRepositories = document.getElementById('int-forge-repositories').value.split(/\r?\n/)
+        .map(line => line.trim()).filter(Boolean).map(line => {
+          const match = /^(Private|Work)\s+([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/.exec(line);
+          if (!match) throw new Error('Use one line per repo: Private or Work, then owner/repo.');
+          return { domain: match[1], repository: match[2] };
+        });
+    } catch (error) {
+      statusEl.textContent = error.message;
+      statusEl.className = 'status-msg error';
+      return;
+    }
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving...';
     const data = {
@@ -5300,6 +5378,11 @@
       openclawUrl: document.getElementById('int-openclaw-url').value.trim(),
       openclawPassword: document.getElementById('int-openclaw-password').value.trim(),
       openclawTimeoutMs: document.getElementById('int-openclaw-timeout').value,
+      forgeQuickTimeoutMinutes: Number(document.getElementById('int-forge-quick-timeout').value),
+      forgeQuickModel: document.getElementById('int-forge-quick-model').value,
+      forgeRepositories,
+      forgeDefaultRepository: document.getElementById('int-forge-default-repository').value,
+      forgeIssueLabel: document.getElementById('int-forge-issue-label').value.trim(),
       seerrUrl: document.getElementById('int-seerr-url').value.trim(),
       seerrApiKey: document.getElementById('int-seerr-key').value.trim(),
       radarrUrl: document.getElementById('int-radarr-url').value.trim(),
@@ -5360,6 +5443,7 @@
         updateRedisIntegrationStatus(refreshed.redis);
         updateArchIntegrationStatus(refreshed);
         void refreshFrostRuntime();
+        void refreshForgeHealth();
         // Re-rendered from the SAVED state, not from the form. New rows get the
         // id the server assigned, and anything the server rejected or trimmed
         // disappears from the panel instead of sitting there looking accepted.

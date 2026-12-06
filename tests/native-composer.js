@@ -297,21 +297,23 @@ async function main() {
   manual.click();
   assert.equal(select.value, 'vllm/second', 'Manual restores the last available model in this experience');
   select.value = '';
-  composer.syncModels({ experience: 'code', autoModel: 'github-copilot/frontier' });
+  composer.syncModels({ experience: 'code', autoModel: '' });
   composer.setEffectiveModel('');
-  assert.equal(indicator.textContent, 'Frontier', 'Auto Code reports its backend-selected model without becoming Manual');
-  manual.click();
-  assert.equal(select.value, 'vllm/first', 'Chat manual history cannot override the Code catalogue selection');
+  assert.equal(indicator.textContent, 'Pending');
+  assert.equal(auto.hidden, true);
+  assert.equal(manual.hidden, true);
+  assert.equal(modelPicker.hidden, true, 'Quick model selection is controlled in Admin');
+  assert.equal(modelTrigger.textContent, 'Runtime default');
   select.replaceChildren(modelOptions[0], modelOptions[2]);
   select.value = 'github-copilot/frontier';
   composer.syncModels();
-  assert.equal(modelPicker.hidden, false, 'Manual keeps its model selector in the switch');
+  assert.equal(modelPicker.hidden, true, 'Quick has no per-conversation model selector');
   assert.equal(panel.querySelector('.frost-single-model').hidden, true);
   composer.setBusy(true);
   assert.equal(manual.disabled, true);
   assert.equal(auto.disabled, true);
   composer.setBusy(false);
-  assert.deepEqual(modelChanges, ['vllm/first', 'github-copilot/frontier', '', 'vllm/second', 'vllm/first'],
+  assert.deepEqual(modelChanges, ['vllm/first', 'github-copilot/frontier', '', 'vllm/second'],
     'Auto/Manual routes through the existing canonical model change event');
   select.replaceChildren(modelOptions[0]);
   select.value = '';

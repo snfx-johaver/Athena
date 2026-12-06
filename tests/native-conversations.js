@@ -372,7 +372,7 @@ async function browserState() {
     historyClearGeneration: 0, historyClearing: false, browserConversationGeneration: 0, conversationListGeneration: 0,
     currentConversationId: '', currentConversationTitle: '', conversationCache: [], systemPrompt: 'never resent',
     selectedOpenclawModel: '', chatHistory: [], historyReady: Promise.resolve(), historyWriteChain: Promise.resolve(),
-    experience: 'chat', codeModelSelection: '', codeAutoModel: '',
+    experience: 'chat', codeModelSelection: '',
     experienceStore: require('../public/js/frost/codeWorkspace').createExperienceStore(storage, 'a'.repeat(64)),
     rememberExperienceSession() {},
     pendingConversationCreation: null, pendingConversationCreates: new Set(), chatInFlight: false,

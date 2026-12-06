@@ -5,27 +5,28 @@
 }(typeof self !== 'undefined' ? self : this, function() {
   'use strict';
   var UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-  function safePath(path) {
-    return typeof path === 'string' && path.length > 0 && path.length <= 1024
-      && !/^[\\/]|[\\:\x00-\x1f]/.test(path)
-      && path.split('/').every(function(part) { return part && part !== '.' && part !== '..'; });
-  }
   function createExperienceStore(storage, scope) {
     var key = scope ? 'frost:experiences:v1:' + scope : '';
     var state = { sessions: {}, models: {} };
+    var removedCodeModel = false;
     try {
       var saved = key && JSON.parse(storage.getItem(key));
       if (saved && typeof saved === 'object') {
+        removedCodeModel = Boolean(saved.models && Object.prototype.hasOwnProperty.call(saved.models, 'code'));
         ['chat', 'agent', 'code'].forEach(function(name) {
           if (UUID.test(saved.sessions && saved.sessions[name] || '')) state.sessions[name] = saved.sessions[name];
         });
-        ['chat', 'code'].forEach(function(name) {
+        ['chat'].forEach(function(name) {
           if (typeof (saved.models && saved.models[name]) === 'string') state.models[name] = saved.models[name].slice(0, 256);
         });
       }
-    } catch (_) { /* Browser storage can be unavailable. Keep the session in memory. */ }
+    } catch (_) { /* Browser storage can be unavailable. */ }
     function persist() {
       try { if (key) storage.setItem(key, JSON.stringify(state)); } catch (_) {}
+    }
+    if (removedCodeModel) {
+      persist();
+      console.info('[FORGE] Removed legacy Code model preference');
     }
     return {
       session: function(name) { return state.sessions[name] || ''; },
@@ -34,383 +35,438 @@
         else delete state.sessions[name];
         persist();
       },
-      model: function(name) { return state.models[name === 'code' ? 'code' : 'chat'] || ''; },
+      model: function(name) { return name === 'code' ? '' : state.models.chat || ''; },
       setModel: function(name, value) {
-        state.models[name === 'code' ? 'code' : 'chat'] = String(value || '').slice(0, 256);
+        if (name !== 'code') state.models.chat = String(value || '').slice(0, 256);
         persist();
       },
     };
   }
-  function previewDocument(content) {
-    var text = String(content || '');
-    if (text.length > 4 * 1024 * 1024 || new TextEncoder().encode(text).byteLength > 4 * 1024 * 1024) {
-      throw new Error('Preview exceeds the 4 MiB limit. No partial preview was loaded.');
-    }
-    // Opaque sandbox origin plus a restrictive document policy: project HTML is not application code.
-    return '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
-      + 'script-src \'unsafe-inline\' data:; style-src \'unsafe-inline\' data:; img-src data: blob:; font-src data:; '
-      + 'connect-src \'none\'; frame-src \'none\'; worker-src \'none\'; form-action \'none\'; base-uri \'none\'">'
-      + text;
+  function summarizeHealth(repo) {
+    var durations = [];
+    var mergedCount = 0;
+    var rollbackCount = 0;
+    var linkedPulls = new Map();
+    (repo.issues || []).forEach(function(issue) {
+      var linked = (repo.pullRequests || []).filter(pr => pr.issueNumbers.includes(issue.number));
+      linked.forEach(pr => linkedPulls.set(pr.number, pr));
+      var merged = linked.filter(pr => pr.state === 'merged');
+      if (!merged.length) return;
+      mergedCount += 1;
+      if (issue.labels.some(label => label.toLowerCase() === 'rollback')
+          || merged.some(pr => (pr.labels || []).some(label => label.toLowerCase() === 'rollback'))) rollbackCount += 1;
+      var dates = merged.map(pr => Date.parse(pr.mergedAt)).filter(Number.isFinite);
+      var elapsed = Math.min.apply(null, dates) - Date.parse(issue.createdAt);
+      if (dates.length && Number.isFinite(elapsed) && elapsed >= 0) durations.push(elapsed);
+    });
+    durations.sort((a, b) => a - b);
+    var median = durations.length ? durations.length % 2
+      ? durations[Math.floor(durations.length / 2)]
+      : (durations[durations.length / 2 - 1] + durations[durations.length / 2]) / 2 : null;
+    var firstPass = { passed: 0, known: 0, unknown: 0 };
+    linkedPulls.forEach(function(pr) {
+      if (pr.firstPassCi === 'success') { firstPass.passed += 1; firstPass.known += 1; }
+      else if (pr.firstPassCi === 'failure') firstPass.known += 1;
+      else firstPass.unknown += 1;
+    });
+    return { median: median, mergedCount: mergedCount, rollbackCount: rollbackCount, firstPass: firstPass };
   }
   function mount(panel, options) {
     var doc = options.document || document;
-    var assistantText = text => doc.defaultView?.FrostPersona?.displayText(text) ?? text;
-    if (typeof options.registerWidget !== 'function') throw new Error(assistantText('The Frost widget surface is unavailable.'));
+    if (typeof options.registerWidget !== 'function') throw new Error('The Frost widget surface is unavailable.');
     var workspace = doc.createElement('section');
     workspace.className = 'frost-cc-panel frost-code-workspace';
     workspace.hidden = true;
-    workspace.setAttribute('aria-label', 'Code project workspace');
+    workspace.setAttribute('aria-label', 'Forge delivery board');
     var title = doc.createElement('h2');
     title.className = 'frost-cc-title';
-    title.textContent = 'Code project';
+    title.textContent = 'FORGE';
     var refresh = doc.createElement('button');
     refresh.type = 'button';
-    refresh.textContent = 'Refresh';
+    refresh.innerHTML = window.SNFXExecutiveBoards.icon('refresh') + ' Refresh';
+    refresh.title = 'Refresh board';
     var tabs = doc.createElement('div');
     tabs.className = 'frost-code-tabs';
     tabs.setAttribute('role', 'tablist');
-    tabs.setAttribute('aria-label', 'Project views');
+    tabs.setAttribute('aria-label', 'Delivery views');
     var status = doc.createElement('p');
     status.className = 'frost-code-status';
     status.setAttribute('role', 'status');
     var views = {};
     var buttons = {};
-    ['Files', 'Preview', 'Changes', 'Output'].forEach(function(label) {
-      var name = label.toLowerCase();
+    var definitions = [
+      { name: 'board', label: 'Board', icon: 'kanban' },
+      { name: 'pr', label: 'PR', icon: 'git-pull-request' },
+      { name: 'changes', label: 'Changes', icon: 'git-diff' },
+      { name: 'health', label: 'Health', icon: 'pulse' },
+    ];
+    definitions.forEach(function(definition) {
       var button = doc.createElement('button');
       button.type = 'button';
-      button.textContent = label;
+      button.innerHTML = window.SNFXExecutiveBoards.icon(definition.icon) + ' ' + definition.label;
+      button.title = definition.label;
+      button.setAttribute('aria-label', definition.label);
       button.setAttribute('role', 'tab');
-      button.id = 'frost-code-tab-' + name;
-      button.setAttribute('aria-controls', 'frost-code-view-' + name);
+      button.id = 'frost-forge-tab-' + definition.name;
       var view = doc.createElement('div');
-      view.className = 'frost-code-view frost-code-' + name;
-      view.id = 'frost-code-view-' + name;
+      view.className = 'frost-code-view frost-code-' + definition.name;
       view.setAttribute('role', 'tabpanel');
       view.setAttribute('aria-labelledby', button.id);
-      view.hidden = name !== 'files';
-      button.addEventListener('click', function() { selectTab(name); });
-      button.addEventListener('keydown', function(event) {
-        var names = Object.keys(buttons);
-        var index = names.indexOf(name);
-        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-        event.preventDefault();
-        var next = event.key === 'Home' ? 0 : event.key === 'End' ? names.length - 1
-          : (index + (event.key === 'ArrowRight' ? 1 : -1) + names.length) % names.length;
-        selectTab(names[next]);
-        buttons[names[next]].focus();
-      });
-      buttons[name] = button;
-      views[name] = view;
+      button.setAttribute('aria-controls', view.id = 'frost-forge-view-' + definition.name);
+      view.hidden = definition.name !== 'board';
+      button.addEventListener('click', function() { selectTab(definition.name); });
+      buttons[definition.name] = button;
+      views[definition.name] = view;
       tabs.appendChild(button);
     });
-    var fileList = doc.createElement('div');
-    fileList.className = 'frost-code-file-list';
-    fileList.setAttribute('aria-label', 'Project files');
-    var editorWrap = doc.createElement('div');
-    editorWrap.className = 'frost-code-editor-wrap';
-    var fileTitle = doc.createElement('span');
-    fileTitle.textContent = 'Select a file';
-    var save = doc.createElement('button');
-    save.type = 'button';
-    save.textContent = 'Save';
-    save.disabled = true;
-    var editorHeader = doc.createElement('div');
-    editorHeader.className = 'frost-code-editor-heading';
-    editorHeader.append(fileTitle, save);
-    var textarea = doc.createElement('textarea');
-    textarea.className = 'frost-code-editor-fallback';
-    textarea.setAttribute('aria-label', 'File content');
-    textarea.spellcheck = false;
-    textarea.disabled = true;
-    var editorHost = doc.createElement('div');
-    editorHost.className = 'frost-code-editor';
-    editorHost.hidden = true;
-    editorWrap.append(editorHeader, textarea, editorHost);
-    views.files.append(fileList, editorWrap);
-    var preview = doc.createElement('iframe');
-    preview.setAttribute('title', 'Untrusted project preview');
-    preview.setAttribute('sandbox', 'allow-scripts');
-    preview.setAttribute('referrerpolicy', 'no-referrer');
-    preview.hidden = true;
-    views.preview.appendChild(preview);
-    tabs.appendChild(refresh);
-    workspace.append(title, tabs, status);
-    Object.keys(views).forEach(function(name) { workspace.appendChild(views[name]); });
-    var widget = options.registerWidget(workspace);
-    var resizeObserver = typeof ResizeObserver === 'function'
-      ? new ResizeObserver(function() { if (editor) editor.resize(); }) : null;
-    if (resizeObserver) resizeObserver.observe(workspace);
-    var projectId = '';
-    var selectedFile = '';
-    var hash = '';
-    var content = '';
-    var dirty = false;
-    var editor = null;
-    var initializingEditor = null;
-    var tab = 'files';
+    var boardColumns = {};
+    ['Scoped', 'Building', 'Review', 'Merged', 'Blocked'].forEach(function(label) {
+      var column = doc.createElement('section');
+      column.className = 'frost-forge-column frost-forge-' + label.toLowerCase();
+      var heading = doc.createElement('h3');
+      heading.textContent = label;
+      var cards = doc.createElement('div');
+      cards.className = 'frost-forge-cards';
+      column.append(heading, cards);
+      views.board.appendChild(column);
+      boardColumns[label] = cards;
+    });
+    var prPanel = doc.createElement('div');
+    prPanel.className = 'frost-forge-pr-panel';
+    prPanel.textContent = 'Select a delivery card to view its pull request.';
+    views.pr.appendChild(prPanel);
+    var healthTiles = doc.createElement('div');
+    healthTiles.className = 'frost-forge-health';
+    views.health.appendChild(healthTiles);
+    var conversationId = '';
+    var codePath = 'deliver';
+    var boardData = null;
+    var healthLoaded = false;
+    var boardRequest = 0;
+    var selectedCard = null;
+    var activeTab = 'board';
     var generation = 0;
-    var requestRevision = 0;
-    var fileRevision = 0;
-    var selectedRevision = 0;
-    var saving = false;
-    var replacing = false;
-    var drafts = new Map();
-    function value() { return editor ? editor.getValue() : textarea.value; }
-    function changed() {
-      if (replacing) return;
-      dirty = value() !== content;
-      save.disabled = !selectedFile || !dirty || saving;
-      fileTitle.textContent = selectedFile + (dirty ? ' · unsaved' : '');
+    function relativeAge(value) {
+      var timestamp = Date.parse(value || '');
+      if (!Number.isFinite(timestamp)) return 'age unknown';
+      var days = Math.max(0, Math.floor((Date.now() - timestamp) / 86400000));
+      return days === 0 ? 'today' : days + 'd';
     }
-    textarea.addEventListener('input', changed);
-    function setValue(text) {
-      replacing = true;
-      textarea.value = text;
-      if (editor) editor.setValue(text, -1);
-      replacing = false;
-      changed();
+    function externalLink(url, label) {
+      if (typeof url !== 'string' || !/^https:\/\/github\.com\//.test(url)) return null;
+      var link = doc.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.innerHTML = window.SNFXExecutiveBoards.icon('open') + ' ' + label;
+      return link;
     }
-    function initializeEditor() {
-      if (initializingEditor) return initializingEditor;
-      initializingEditor = new Promise(function(resolve) {
-        if (window.ace) return resolve(window.ace);
-        var script = doc.createElement('script');
-        script.src = '/vendor/ace/ace.js';
-        script.onload = function() { resolve(window.ace); };
-        script.onerror = function() { resolve(null); };
-        doc.head.appendChild(script);
-      }).then(function(ace) {
-        if (!ace) {
-          status.textContent = 'Ace is unavailable. The plain-text editor remains available.';
-          return;
-        }
-        ace.config.set('basePath', '/vendor/ace');
-        editor = ace.edit(editorHost);
-        editor.setOptions({ fontSize: '13px', showPrintMargin: false, useWorker: false });
-        const syncEditorTheme = () => editor.setTheme(
-          doc.documentElement?.dataset.theme === 'light' ? 'ace/theme/tomorrow' : 'ace/theme/tomorrow_night');
-        syncEditorTheme();
-        if (typeof MutationObserver === 'function') {
-          const themeObserver = new MutationObserver(syncEditorTheme);
-          themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-        }
-        editor.session.on('change', changed);
-        setValue(textarea.value);
-        editor.setReadOnly(!selectedFile);
-        textarea.hidden = true;
-        editorHost.hidden = false;
-        editor.resize();
-      });
-      return initializingEditor;
-    }
-    async function request(operation, fields) {
-      if (!UUID.test(projectId)) throw new Error('Send a Code instruction to create this project first.');
-      var response = await options.fetch('/api/frost/code/' + operation, {
-        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(Object.assign({ conversationId: projectId }, fields || {})),
-      });
-      var data = await response.json();
-      if (!response.ok) throw new Error(data.message || data.error || 'Project request failed (HTTP ' + response.status + ').');
-      return data;
-    }
-    function stashDraft() {
-      if (projectId && selectedFile) {
-        if (dirty) drafts.set(projectId + ':' + selectedFile, { value: value(), content: content, hash: hash });
-        else drafts.delete(projectId + ':' + selectedFile);
+    function renderBoard() {
+      Object.keys(boardColumns).forEach(function(key) { boardColumns[key].replaceChildren(); });
+      if (!boardData || !Array.isArray(boardData.repositories)) {
+        status.textContent = 'Board unavailable. Refresh to retry.';
+        return;
       }
-    }
-    async function readFile(path) {
-      if (!safePath(path)) return;
-      stashDraft();
-      var current = generation;
-      var revision = ++fileRevision;
-      try {
-        var data = await request('read', { path: path });
-        if (current !== generation || revision !== fileRevision) return;
-        if (data.path !== path || typeof data.content !== 'string' || typeof data.hash !== 'string') {
-          throw new Error('Invalid project file response.');
-        }
-        selectedFile = path;
-        selectedRevision += 1;
-        var draft = drafts.get(projectId + ':' + path);
-        content = draft ? draft.content : data.content;
-        hash = draft ? draft.hash : data.hash;
-        setValue(draft ? draft.value : content);
-        textarea.disabled = false;
-        if (editor) {
-          editor.setReadOnly(false);
-          window.ace.config.loadModule('ace/ext/modelist', function(mode) {
-            if (mode && selectedFile === path) editor.session.setMode(mode.getModeForPath(path).mode);
+      var count = 0;
+      boardData.repositories.forEach(function(repo) {
+        if (repo.status !== 'available') return;
+        (repo.issues || []).forEach(function(issue) {
+          var linked = (repo.pullRequests || []).filter(pr => pr.issueNumbers.includes(issue.number));
+          var column = window.SNFXForgeBoard.boardColumn(issue, linked);
+          if (!boardColumns[column]) return;
+          var card = doc.createElement('button');
+          card.type = 'button';
+          card.className = 'frost-forge-card';
+          card.setAttribute('aria-label', repo.domain + ' ' + issue.title + ', ' + column);
+          var badge = doc.createElement('span');
+          badge.className = 'frost-forge-repo-badge';
+          badge.textContent = repo.domain;
+          var stateIcon = doc.createElement('span');
+          stateIcon.className = 'frost-forge-state-icon frost-forge-status-' + column.toLowerCase();
+          stateIcon.innerHTML = window.SNFXExecutiveBoards.icon({
+            Scoped: 'clock', Building: 'build', Review: 'send', Merged: 'check', Blocked: 'shield',
+          }[column]);
+          var issueTitle = doc.createElement('strong');
+          issueTitle.textContent = issue.title || ('Issue #' + issue.number);
+          var meta = doc.createElement('span');
+          meta.className = 'frost-forge-card-meta';
+          meta.textContent = '#' + issue.number + ' · ' + relativeAge(issue.createdAt);
+          card.append(badge, stateIcon, issueTitle, meta);
+          card.addEventListener('click', function() {
+            selectedCard = { repo: repo, issue: issue, pullRequests: linked };
+            selectTab('pr');
           });
-        }
-        status.textContent = draft ? 'Unsaved draft restored. Save checks the original file version.'
-          : assistantText('File loaded. Build and test by asking Frost in the composer.');
-      } catch (error) {
-        if (current === generation && revision === fileRevision) status.textContent = error.message;
-      }
-    }
-    async function list(path, offset, append) {
-      var current = generation;
-      var revision = ++requestRevision;
-      try {
-        var data = await request('list', { path: path || undefined, offset: offset || 0 });
-        if (current !== generation || revision !== requestRevision) return;
-        if (!Array.isArray(data.entries)) throw new Error('Invalid project file list.');
-        if (!append) fileList.replaceChildren();
-        if (path && !append) {
-          var back = doc.createElement('button');
-          back.type = 'button';
-          back.textContent = '↑ Parent folder';
-          back.addEventListener('click', function() { list(path.split('/').slice(0, -1).join('/')); });
-          fileList.appendChild(back);
-        }
-        data.entries.forEach(function(entry) {
-          if (!safePath(entry.path) || !['file', 'directory'].includes(entry.kind)) return;
-          var button = doc.createElement('button');
-          button.type = 'button';
-          button.textContent = (entry.kind === 'directory' ? '▸ ' : '') + String(entry.name || entry.path);
-          button.title = entry.path;
-          button.addEventListener('click', function() {
-            if (entry.kind === 'directory') list(entry.path);
-            else readFile(entry.path);
-          });
-          fileList.appendChild(button);
+          boardColumns[column].appendChild(card);
+          count += 1;
         });
-        if (Number.isSafeInteger(data.nextOffset) && data.nextOffset > (offset || 0)) {
-          var more = doc.createElement('button');
-          more.type = 'button';
-          more.textContent = 'More files';
-          more.addEventListener('click', function() { more.remove(); list(path, data.nextOffset, true); });
-          fileList.appendChild(more);
+      });
+      var unavailable = boardData.repositories.filter(repo => repo.status !== 'available');
+      status.textContent = boardData.status === 'unavailable'
+        ? 'GitHub read access unavailable. Check widget credentials.'
+        : boardData.status === 'not_configured'
+          ? 'No scoped repos. Add repos in Admin Forge.'
+        : unavailable.length
+          ? 'Some repos incomplete. Check access and refresh.'
+          : count ? count + ' scoped issues · read-only GitHub data'
+            : 'No forge-labelled issues found in scoped repositories.';
+    }
+    function renderPullRequest() {
+      prPanel.replaceChildren();
+      if (!boardData || boardData.status === 'unavailable') {
+        status.textContent = 'GitHub read access unavailable. Check widget credentials.';
+        prPanel.textContent = 'Pull requests unavailable. Check widget credentials.';
+        return;
+      }
+      if (boardData.status === 'not_configured') {
+        status.textContent = 'No scoped repos. Add repos in Admin Forge.';
+        prPanel.textContent = 'No scoped repos. Add repos in Admin Forge.';
+        return;
+      }
+      status.textContent = (boardData.repositories || []).some(repo => repo.status !== 'available')
+        ? 'Some repos incomplete. Check access and refresh.' : 'Read-only GitHub data.';
+      if (!selectedCard) {
+        prPanel.textContent = 'Select a delivery card to view its pull request.';
+        return;
+      }
+      var heading = doc.createElement('h3');
+      heading.textContent = selectedCard.issue.title;
+      prPanel.appendChild(heading);
+      var issueLink = externalLink(selectedCard.issue.url, 'Open issue');
+      if (issueLink) prPanel.appendChild(issueLink);
+      selectedCard.pullRequests.forEach(function(pr) {
+        var details = doc.createElement('article');
+        details.className = 'frost-forge-pr';
+        var pullTitle = doc.createElement('h4');
+        pullTitle.textContent = pr.title || ('Pull request #' + pr.number);
+        var state = doc.createElement('p');
+        state.textContent = (pr.draft ? 'Draft' : pr.state === 'merged' ? 'Merged' : 'Review')
+          + ' · CI ' + pr.ciState;
+        var counters = doc.createElement('p');
+        counters.textContent = '+' + (pr.additions ?? '?') + ' / −' + (pr.deletions ?? '?')
+          + ' · ' + (pr.changedFiles ?? '?') + ' files';
+        details.append(pullTitle, state, counters);
+        (pr.checks || []).forEach(function(check) {
+          var state = String(check.state || 'unknown').toLowerCase();
+          var failed = /fail|error|cancel/.test(state);
+          var pending = /pending|progress|queued|waiting/.test(state);
+          var icon = failed ? 'close' : pending ? 'clock' : state === 'success' ? 'check' : 'info';
+          var line = doc.createElement('span');
+          line.className = 'frost-forge-check ' + (failed ? 'failing' : pending ? 'pending'
+            : state === 'success' ? 'success' : 'unknown');
+          line.title = check.name + ': ' + check.state;
+          line.setAttribute('aria-label', check.name + ': ' + check.state);
+          line.innerHTML = window.SNFXExecutiveBoards.icon(icon);
+          details.appendChild(line);
+        });
+        if (pr.checksTruncated) {
+          var more = doc.createElement('p');
+          more.textContent = 'More checks in GitHub.';
+          details.appendChild(more);
         }
-        status.textContent = data.entries.length ? 'Project files · native workspace'
-          : assistantText('No files yet. Ask Frost to create or build your project.');
-      } catch (error) {
-        if (current === generation && revision === requestRevision) status.textContent = error.message;
+        var link = externalLink(pr.url, 'Open in GitHub');
+        if (link) details.appendChild(link);
+        prPanel.appendChild(details);
+      });
+      if (!selectedCard.pullRequests.length) {
+        var empty = doc.createElement('p');
+        empty.textContent = 'No linked pull request.';
+        prPanel.appendChild(empty);
       }
     }
-    async function loadView(name) {
-      if (name === 'files') return list();
-      var current = generation;
-      if (name === 'preview') {
-        preview.hidden = true;
-        preview.removeAttribute('srcdoc');
+    function formatDuration(milliseconds) {
+      var hours = Math.round(milliseconds / 3600000);
+      return hours < 48 ? hours + 'h median' : Math.round(hours / 24) + 'd median';
+    }
+    function renderHealth() {
+      healthTiles.replaceChildren();
+      if (!boardData || boardData.status === 'unavailable') {
+        status.textContent = 'GitHub read access unavailable. Check widget credentials.';
+        return;
       }
-      try {
-        var data = await request(name);
-        if (current !== generation || tab !== name) return;
-        if (data.unsupported || data.available === false) {
-          status.textContent = data.message || 'This view is not supported by the native workspace.';
+      if (boardData.status === 'not_configured') {
+        status.textContent = 'No scoped repos. Add repos in Admin Forge.';
+        return;
+      }
+      (boardData && boardData.repositories || []).forEach(function(repo) {
+        var section = doc.createElement('section');
+        section.className = 'frost-forge-repo-health';
+        var heading = doc.createElement('h3');
+        heading.textContent = repo.domain + ': ' + repo.repository;
+        section.appendChild(heading);
+        if (repo.status !== 'available') {
+          var unavailable = doc.createElement('p');
+          unavailable.textContent = repo.reason || 'GitHub access unavailable. Check repository permissions.';
+          section.appendChild(unavailable);
+          healthTiles.appendChild(section);
           return;
         }
-        if (name === 'preview') {
-          if (typeof data.content !== 'string') throw new Error(assistantText('No native HTML preview is available. Ask Frost to build or inspect the project.'));
-          preview.srcdoc = previewDocument(data.content);
-          preview.hidden = false;
-          status.textContent = 'Isolated preview · local scripts only; no application access, forms or network requests.';
-        } else {
-          var pre = doc.createElement('pre');
-          var record = typeof data.content === 'string' ? data.content : JSON.stringify(data, null, 2);
-          pre.textContent = record.slice(0, 131072);
-          views[name].replaceChildren(pre);
-          status.textContent = 'Native project ' + name + (data.truncated || record.length > 131072 ? ' · partial record' : '');
+        var metrics = summarizeHealth(repo);
+        var first = metrics.firstPass;
+        var alerts = repo.securityAlerts || {};
+        var knownAlerts = [alerts.codeScanning, alerts.secretScanning, alerts.dependabot]
+          .filter(value => Number.isSafeInteger(value) && value >= 0);
+        var alertTotal = knownAlerts.reduce((total, value) => total + value, 0);
+        [
+          ['First-pass CI', first.known
+            ? Math.round(first.passed * 100 / first.known) + '% (' + first.passed + '/' + first.known + ')'
+              + (first.unknown ? ' · ' + first.unknown + ' unknown' : '')
+            : 'No first-pass evidence' + (first.unknown ? ' · ' + first.unknown + ' unknown' : '.')],
+          ['Idea to merged', metrics.median === null ? 'No linked merged issue sample.' : formatDuration(metrics.median)],
+          ['Rollback rate', metrics.mergedCount
+            ? Math.round(metrics.rollbackCount * 100 / metrics.mergedCount) + '% ('
+              + metrics.rollbackCount + '/' + metrics.mergedCount + ')'
+            : 'No merged issue sample.'],
+          ['Security alerts', knownAlerts.length === 3 ? alertTotal + ' open'
+            : knownAlerts.length ? 'Partial: ' + alertTotal + ' known'
+              : 'Unavailable. Check alert access.'],
+        ].forEach(function(metric) {
+          var tile = doc.createElement('article');
+          tile.className = 'frost-forge-health-tile';
+          var label = doc.createElement('strong');
+          label.textContent = metric[0];
+          var value = doc.createElement('span');
+          value.textContent = metric[1];
+          if (metric[0] === 'Rollback rate') tile.title = 'Label-based';
+          if (metric[0] === 'First-pass CI') tile.title = 'First-attempt checks on the first commit of linked PRs';
+          if (metric[0] === 'Security alerts') tile.title = 'Code scanning, secret scanning and Dependabot';
+          tile.append(label, value);
+          section.appendChild(tile);
+        });
+        healthTiles.appendChild(section);
+      });
+      status.textContent = (boardData.repositories || []).some(repo => repo.status !== 'available')
+        ? 'Some repos incomplete. Check access and refresh.' : 'Health uses read-only GitHub evidence.';
+    }
+    async function readBoard() {
+      var current = generation;
+      var request = ++boardRequest;
+      var health = activeTab === 'health';
+      if (health) status.textContent = 'Loading health.';
+      try {
+        var response = await options.fetch('/api/frost/forge/board' + (health ? '?health=1' : ''), {
+          credentials: 'same-origin', cache: 'no-store',
+        });
+        var payload = await response.json();
+        if (!response.ok) throw new Error('GitHub read failed. Check widget access and retry.');
+        if (current !== generation || request !== boardRequest) return;
+        boardData = payload;
+        if (selectedCard) {
+          var selectedRepo = (payload.repositories || []).find(repo =>
+            repo.status === 'available' && repo.repository === selectedCard.repo.repository);
+          var selectedIssue = selectedRepo && (selectedRepo.issues || []).find(issue =>
+            issue.number === selectedCard.issue.number);
+          selectedCard = selectedIssue ? {
+            repo: selectedRepo,
+            issue: selectedIssue,
+            pullRequests: (selectedRepo.pullRequests || []).filter(pr => pr.issueNumbers.includes(selectedIssue.number)),
+          } : null;
         }
+        healthLoaded = health;
+        if (activeTab === 'board') renderBoard();
+        else if (activeTab === 'pr') renderPullRequest();
+        else if (activeTab === 'health') renderHealth();
       } catch (error) {
-        if (current === generation && tab === name) status.textContent = error.message;
+        if (current === generation && request === boardRequest) {
+          boardData = null;
+          healthLoaded = false;
+          if (activeTab === 'health') healthTiles.replaceChildren();
+          status.textContent = 'GitHub read failed. Check widget access and retry.';
+        }
       }
     }
     function selectTab(name) {
-      tab = name;
+      activeTab = name;
       Object.keys(views).forEach(function(key) {
         views[key].hidden = key !== name;
         buttons[key].setAttribute('aria-selected', String(key === name));
         buttons[key].tabIndex = key === name ? 0 : -1;
+        buttons[key].disabled = key === 'changes' && codePath !== 'quick';
       });
-      if (projectId) loadView(name);
-      if (editor) editor.resize();
+      if (!workspace.hidden && (name === 'board' || name === 'pr' || name === 'health')) {
+        if (!boardData || (name === 'health' && !healthLoaded)) readBoard();
+        else if (name === 'board') renderBoard();
+        else if (name === 'pr') renderPullRequest();
+        else renderHealth();
+      } else if (name === 'changes') loadChanges();
     }
-    save.addEventListener('click', async function() {
-      if (!selectedFile || !dirty || saving) return;
-      var current = generation;
-      var revision = selectedRevision;
-      var path = selectedFile;
-      var text = value();
-      saving = true;
-      save.disabled = true;
-      try {
-        var data = await request('save', { path: path, content: text, hash: hash });
-        if (current !== generation || revision !== selectedRevision) return;
-        if (data.path !== path || typeof data.content !== 'string' || typeof data.hash !== 'string') {
-          throw new Error('Invalid save response.');
-        }
-        content = data.content;
-        hash = data.hash;
-        drafts.delete(projectId + ':' + path);
-        status.textContent = assistantText('Saved. Ask Frost to build or test the updated project.');
-      } catch (error) {
-        if (current === generation && revision === selectedRevision) status.textContent = error.message;
-      } finally {
-        saving = false;
-        changed();
+    async function loadChanges() {
+      if (codePath !== 'quick') {
+        status.textContent = 'Changes are available in Quick only.';
+        return;
       }
+      if (!UUID.test(conversationId)) {
+        status.textContent = 'No Quick project is linked to this conversation.';
+        return;
+      }
+      try {
+        var response = await options.fetch('/api/frost/code/changes', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: conversationId }),
+        });
+        var data = await response.json();
+        if (!response.ok) throw new Error('Quick changes unavailable. Check the conversation and retry.');
+        if (data.supported !== true) {
+          status.textContent = 'Quick changes unavailable. Check the conversation and retry.';
+          return;
+        }
+        var pre = doc.createElement('pre');
+        pre.textContent = String(data.content || '').slice(0, 131072);
+        views.changes.replaceChildren(pre);
+        status.textContent = (data.files || []).length + ' files · +' + data.additions + ' / −'
+          + data.deletions + (data.truncated ? ' · partial diff' : '');
+      } catch (error) {
+        status.textContent = 'Quick changes unavailable. Check the conversation and retry.';
+      }
+    }
+    refresh.addEventListener('click', function() {
+      boardData = null;
+      if (activeTab === 'changes') loadChanges();
+      else readBoard();
     });
-    refresh.addEventListener('click', function() { loadView(tab); });
-    selectTab('files');
+    workspace.append(title, tabs, refresh, status);
+    Object.keys(views).forEach(function(name) { workspace.appendChild(views[name]); });
+    var widget = options.registerWidget(workspace);
+    selectTab('board');
     return {
       show: function(id) {
         workspace.hidden = false;
         if (!widget.show()) {
           workspace.hidden = true;
-          throw new Error('Enable Code project in the site widget catalogue to open this workspace.');
+          throw new Error('Enable Forge in the site widget catalogue to open this board.');
         }
-        initializeEditor();
-        if (id !== projectId) {
-          stashDraft();
+        if (id !== conversationId) {
           generation += 1;
-          projectId = UUID.test(id || '') ? id : '';
-          selectedFile = '';
-          content = '';
-          hash = '';
-          setValue('');
-          textarea.disabled = true;
-          if (editor) editor.setReadOnly(true);
-          fileList.replaceChildren();
-          views.changes.replaceChildren();
-          views.output.replaceChildren();
-          preview.removeAttribute('srcdoc');
-          preview.hidden = true;
+          conversationId = UUID.test(id || '') ? id : '';
+          boardData = null;
+          healthLoaded = false;
+          selectedCard = null;
         }
-        workspace.dataset.projectId = projectId;
-        title.title = projectId ? 'Code project · ' + projectId : 'Code project';
-        if (projectId) loadView(tab);
-        else status.textContent = 'Describe your project in the composer. Follow-ups use the same native project.';
+        workspace.dataset.projectId = conversationId;
+        title.title = conversationId ? 'Forge delivery board · ' + conversationId : 'Forge delivery board';
+        readBoard();
       },
-      hide: function() { stashDraft(); workspace.hidden = true; widget.hide(); generation += 1; },
+      setPath: function(value) {
+        codePath = value === 'quick' ? 'quick' : 'deliver';
+        buttons.changes.disabled = codePath !== 'quick';
+        if (activeTab === 'changes' && codePath !== 'quick') selectTab('board');
+      },
+      refresh: function() {
+        if (activeTab === 'changes') loadChanges();
+        else { boardData = null; readBoard(); }
+      },
+      hide: function() { workspace.hidden = true; widget.hide(); generation += 1; },
       clear: function() {
         generation += 1;
-        drafts.clear();
-        projectId = '';
-        selectedFile = '';
-        content = '';
-        hash = '';
-        setValue('');
-        workspace.hidden = true;
-        widget.hide();
-        fileList.replaceChildren();
-        views.changes.replaceChildren();
-        views.output.replaceChildren();
-        preview.removeAttribute('srcdoc');
-        preview.hidden = true;
+        conversationId = '';
+        selectedCard = null;
+        boardData = null;
+        healthLoaded = false;
+        status.textContent = '';
       },
-      refresh: function(id) {
-        if (id === projectId && !workspace.hidden && workspace.isConnected) {
-          loadView(tab);
-          if (selectedFile && !dirty) readFile(selectedFile);
-        }
-      },
-      selectedFile: function() { return selectedFile; },
+      selectedFile: function() { return ''; },
     };
   }
-  return { safePath: safePath, createExperienceStore: createExperienceStore, previewDocument: previewDocument, mount: mount };
+  return { createExperienceStore: createExperienceStore, summarizeHealth: summarizeHealth, mount: mount };
 }));

@@ -458,6 +458,7 @@ async function voiceTransportControl(source, native) {
       const context = vm.createContext({
         window: { SNFXNativeAgentModeEnabled: true, dispatchEvent: event => events.push(event) },
         CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
+        experience: 'agent', forgeCodePath: 'quick',
         historyClearGeneration: 0, isStreaming: false, historyClearing: false,
         inputEl: { value: text }, chatHistory: [],
         nativeComposer: { prepare: () => attachments }, tryNativeBrowserNavigation: () => null,
