@@ -361,7 +361,7 @@ function nativeDispatchControls(app) {
       const context = {
         historyClearGeneration: 0, historyClearing: false, isStreaming: false,
         browserConversationGeneration: 0, nativeComposer: { prepare: () => [] },
-        interactionMode: 'agent', experience: 'agent',
+        interactionMode: 'agent', experience: 'agent', forgeCodePath: 'deliver',
         currentProvider: 'openclaw', activeBrowserTask: null,
         chatHistory: [], inputEl: { value: text, style: {} }, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }, window: {
           dispatchEvent() {},
@@ -656,8 +656,9 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
     }
   }
   assert.match(app, /function doAgentTask\(objective, surface, runtimeId, signal, nativeInput\)[\s\S]*?var taskRuntime = runtimeId \|\| currentProvider;[\s\S]*?runtimeId: taskRuntime/);
-  const requestBody = app.match(/body: JSON\.stringify\(forgeEndpoint \? \(forgeTask\.action === 'draft'[\s\S]*?\) : (\{[\s\S]*?\n            \})\),/);
+  const requestBody = app.match(/return window\.snfxCsrfFetch\(forgeEndpoint \|\| '\/api\/frost\/tasks'[\s\S]*?body: JSON\.stringify\(([\s\S]*?)\),\n          \}\);/);
   assert.ok(requestBody, 'durable task request body must be readable');
+  assert.match(app, /var forgeEndpoint = forgeTask && \(forgeTask\.action === 'draft'\s*\? '\/api\/frost\/forge\/draft' : forgeTask\.action === 'confirm' \? '\/api\/frost\/forge\/confirm' : ''\)/);
   const explicitExecution = vm.runInNewContext(`${helpers}\nexplicitAgentTaskExecution`);
   const explicitOwner = vm.runInNewContext(`${helpers}\nexplicitAgentTaskId`);
   for (const [text, expected] of [
@@ -676,8 +677,17 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   const buildPayload = Function('taskRuntime', 'requestedAgent', 'objective',
     'contextualObjective', 'conversationId', 'taskModel', 'explicitAgentTaskExecution',
     'nativeTurn = false', 'nativeTurnId', 'window', 'nativeInput',
-    'taskExperience = "agent"', 'uiContext = null', 'codeWorkspace = null', 'forgeTask = null',
+    'taskExperience = "agent"', 'uiContext = null', 'codeWorkspace = null',
+    'forgeEndpoint = null', 'forgeTask = null',
     `return (${requestBody[1]});`);
+  const issueDraft = buildPayload('openclaw', null, '', '', '', '', explicitExecution,
+    false, null, null, null, 'agent', null, null, '/api/frost/forge/draft',
+    { action: 'draft', repository: 'owner/repo', request: 'Build a feature' });
+  assert.deepStrictEqual(issueDraft, { repository: 'owner/repo', request: 'Build a feature' });
+  const issueConfirm = buildPayload('openclaw', null, '', '', '', '', explicitExecution,
+    false, null, null, null, 'agent', null, null, '/api/frost/forge/confirm',
+    { action: 'confirm', draftId: 'draft-1' });
+  assert.deepStrictEqual(issueConfirm, { draftId: 'draft-1' });
   const payload = buildPayload(
     'openclaw', { id: 'keeper', name: 'Keeper' }, 'Inspect memory hygiene',
     'Inspect memory hygiene', 'conversation-1', 'github-copilot/gpt-5-mini', explicitExecution,
