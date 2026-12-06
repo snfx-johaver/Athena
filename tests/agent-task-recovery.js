@@ -401,6 +401,7 @@ async function main() {
         chatHistory: history,
         persistDurableMessage: (...args) => persisted.push(args),
         taskRuntime: 'openclaw',
+        forgeTask: null,
         ownsConversation: () => true,
         conversationGeneration: 0,
         task,
