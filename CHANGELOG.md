@@ -3,6 +3,28 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.99.11](https://github.com/snfx-johaver/Athena/compare/v5.99.10...v5.99.11) (2026-12-06)
+
+
+### Fixed
+
+* **home-automation:** load car map without conversation ([#558](https://github.com/snfx-johaver/Athena/issues/558)) ([b2c4747](https://github.com/snfx-johaver/Athena/commit/b2c47475533316a06746c1a1cd7746e33f486acd))
+
+## [5.99.10](https://github.com/snfx-johaver/Athena/compare/v5.99.9...v5.99.10) (2026-12-05)
+
+
+### Fixed
+
+* **home-automation:** restore car views and direct Companion controls ([#555](https://github.com/snfx-johaver/Athena/issues/555)) ([225d391](https://github.com/snfx-johaver/Athena/commit/225d39118cced7b1de61c7a51060a7224c696f12))
+
+## [5.99.9](https://github.com/snfx-johaver/Athena/compare/v5.99.8...v5.99.9) (2026-12-05)
+
+
+### Fixed
+
+* **frost:** preserve voice continuity and live dictation ([96cd9c8](https://github.com/snfx-johaver/Athena/commit/96cd9c826db96b1f882cd669fca2ba07a6d7fcc1))
+* **test:** cover live dictation language fallback ([5598535](https://github.com/snfx-johaver/Athena/commit/559853567e3f948bb921942060d459e0a9dcaeff))
+
 ## [5.99.8](https://github.com/snfx-johaver/Athena/compare/v5.99.7...v5.99.8) (2026-12-05)
 
 

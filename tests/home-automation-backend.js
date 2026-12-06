@@ -57,6 +57,40 @@ async function main() {
   const security = fixture();
   security.capabilities[0].kind = 'security.lock';
   assert.throws(() => validateAction(request('turn_on'), projectSnapshot(security, now), now), /unavailable/);
+  const direct = fixture();
+  direct.capabilities = [
+    { ...structuredClone(light), id: 'lock', kind: 'security.lock', state: 'locked',
+      controls: ['lock', 'unlock'].map(action => ({ action, parameters: {} })) },
+    { ...structuredClone(light), id: 'alarm', kind: 'security.alarm', state: 'disarmed',
+      controls: ['arm_home', 'arm_away', 'arm_night', 'arm_vacation', 'arm_custom_bypass', 'disarm']
+        .map(action => ({ action, parameters: {} })) },
+    { ...structuredClone(light), id: 'privacy', kind: 'security.camera_privacy',
+      controls: ['turn_on', 'turn_off'].map(action => ({ action, parameters: {} })) },
+    { ...structuredClone(light), id: 'vehicle-lock', kind: 'vehicle.lock_state',
+      controls: ['lock', 'unlock'].map(action => ({ action, parameters: {} })) },
+    ...['charging', 'climate'].map(role => ({ ...structuredClone(light), id: role, kind: 'vehicle.' + role,
+      controls: ['turn_on', 'turn_off'].map(action => ({ action, parameters: {} })) })),
+    { ...structuredClone(light), id: 'command', kind: 'vehicle.command', controls: [{ action: 'press', parameters: {} }] },
+  ];
+  direct.groups.lights = [];
+  direct.groups.security = ['lock', 'alarm', 'privacy'];
+  direct.groups.vehicles = ['vehicle-lock', 'charging', 'climate', 'command'];
+  const directSnapshot = projectSnapshot(direct, now);
+  for (const item of directSnapshot.capabilities) {
+    for (const control of item.controls) {
+      const input = { ...request(control.action), capabilityId: item.id };
+      assert.equal(validateAction(input, directSnapshot, now).action, control.action);
+      assert.throws(() => validateAction({ ...input, parameters: { code: '1234' } }, directSnapshot, now), /invalid-parameters/);
+      const unavailable = structuredClone(directSnapshot);
+      unavailable.capabilities.find(source => source.id === item.id).available = false;
+      assert.throws(() => validateAction(input, unavailable, now), /unavailable/);
+    }
+  }
+  assert.throws(() => validateAction({ ...request('unlock'), capabilityId: 'alarm' }, directSnapshot, now), /unavailable/);
+  directSnapshot.capabilities[0].controls = [];
+  assert.throws(() => validateAction({ ...request('unlock'), capabilityId: 'lock' }, directSnapshot, now), /not-exposed/);
+  directSnapshot.groups.vehicles = [];
+  assert.throws(() => validateAction({ ...request('press'), capabilityId: 'command' }, directSnapshot, now), /unavailable/);
   const location = fixture();
   location.capabilities[0].attributes.latitude = 50;
   assert.throws(() => projectSnapshot(location, now), /unexpected-location/);
@@ -132,10 +166,15 @@ async function main() {
   assert.equal(actionCalls, 1);
   await assert.rejects(service.action(request('set_brightness', { brightness: 999 })), /invalid-parameters/);
   assert.equal(actionCalls, 1, 'invalid parameters must never reach HA');
+  remote = direct;
+  await service.action({ ...request('unlock'), capabilityId: 'lock' });
+  assert.equal(actionCalls, 2, 'Explicit security commands reach the paired Companion actions endpoint');
+  await assert.rejects(service.action({ ...request('disarm'), capabilityId: 'lock' }), /unavailable/);
+  assert.equal(actionCalls, 2, 'Wrong-kind actions never reach HA');
   remote = fixture();
   remote.revision = 'revision2';
   await assert.rejects(service.action(request('turn_on')), /reconfigured/);
-  assert.equal(actionCalls, 1, 'exposure changes must block stale controls');
+  assert.equal(actionCalls, 2, 'exposure changes must block stale controls');
   remote = fixture();
   remote.capabilities.push({ id: 'picture1', kind: 'vehicle.image', label: 'Vehicle picture', available: true,
     observedAt: null, state: null, unit: null, attributes: { vehicleId: 'vehicle1', vehicleLabel: 'Vehicle' }, controls: [] });

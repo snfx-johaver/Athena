@@ -231,6 +231,42 @@ check('vehicle readings use concise labels and keep explicit custom labels', () 
   ]);
   assert.match(widgets.renderCar(friendly), /<span>Mileage<\/span>/);
   assert.doesNotMatch(widgets.renderCar(friendly), /<span>Family car Mileage<\/span>/);
+  data.capabilities.push(
+    capability('picture', 'vehicle.image', null, { label: 'Vehicle picture', attributes: attrs }),
+    capability('position', 'vehicle.location', 'home', { label: 'Location', attributes: attrs }),
+    capability('power', 'vehicle.indicator', 0, { label: 'CAR-42 Charging power', unit: 'kW', attributes: attrs }),
+    capability('other', 'vehicle.indicator', 'off', { label: 'Auxiliary heater', attributes: attrs }),
+  );
+  const cleaned = widgets.vehicleCapabilities(widgets.vehicleModels(data)[0]);
+  assert.equal(cleaned.find(item => item.id === 'power').label, 'Charging power');
+  assert.equal(cleaned.find(item => item.id === 'other').label, 'Auxiliary heater');
+  assert.equal(cleaned.find(item => item.id === 'position').label, 'Location');
+  assert.equal(data.capabilities.find(item => item.id === 'power').label, 'CAR-42 Charging power');
+  assert.doesNotMatch(widgets.renderCar(data, { preset: 'advanced' }), /CAR-42/);
+});
+check('compact openings expand together and generic readings share logical detail groups and icons', () => {
+  const attrs = { vehicleId: 'car', vehicleLabel: 'Family car' };
+  const data = snapshot([
+    capability('doors', 'vehicle.openings', 'off', { label: 'Doors', attributes: attrs }),
+    capability('windows', 'vehicle.openings', 'off', { label: 'Windows', attributes: { ...attrs, deviceClass: 'window' } }),
+    capability('time', 'vehicle.charging_time', 0, { label: 'Charge time', attributes: attrs }),
+    capability('power', 'vehicle.indicator', 0, { label: 'Charging power', attributes: attrs }),
+    capability('heater', 'vehicle.indicator', 'on', { label: 'Heating', attributes: { ...attrs, icon: 'mdi:radiator' } }),
+    capability('service', 'vehicle.indicator', 95, { label: 'Service inspection', attributes: attrs }),
+  ]);
+  const html = widgets.renderCar(data);
+  assert.match(html, /<details class="frost-ha-openings" data-ha-openings="car"><summary>/);
+  assert.match(html, /data-icon="window"/);
+  assert.match(html, /data-icon="time"/);
+  assert.match(html, /data-icon="heating"/);
+  assert.equal((html.match(/data-ha-vehicle-detail="charging"/g) || []).length, 1);
+  assert.equal((html.match(/class="frost-ha-vehicle-tile"/g) || []).length, 4);
+  assert.equal(widgets.vehicleDetailSection(data.capabilities[3]), 'charging');
+  assert.equal(widgets.vehicleDetailSection(data.capabilities[4]), 'heating');
+  const advanced = widgets.renderCar(data, { preset: 'advanced' });
+  assert.match(advanced, /data-icon="power"/);
+  assert.match(advanced, /data-icon="service"/);
+  assert.doesNotMatch(advanced, /frost-ha-openings/);
 });
 check('compact car uses the reference summary, one charge pill, and opaque Companion pictures and detail tiles', () => {
   const attrs = { vehicleId: 'opaque-vehicle', vehicleLabel: 'Family car' };
@@ -248,10 +284,23 @@ check('compact car uses the reference summary, one charge pill, and opaque Compa
   assert.equal((html.match(/<meter /g) || []).length, 1, 'One compact charge bar, not a stack of redundant range cards');
   assert.match(html, /src="\/api\/frost\/home-automation\/vehicle-images\/picture\?revision=exposure-1"/);
   assert.match(html, /data-ha-detail="charging" data-ha-vehicle-detail="charging"/);
-  assert.doesNotMatch(html, /data-ha-action=|<h2>/, 'Information tiles never become inferred vehicle commands');
+  assert.doesNotMatch(html, /data-ha-action=/, 'Information tiles never become inferred vehicle commands');
+  assert.match(html, /<h2>Family car<\/h2>/);
+  assert.doesNotMatch(widgets.renderCar(data, { showHeader: false }), /<h2>/);
   const stale = widgets.renderCar({ ...data, stale: true });
   assert.doesNotMatch(stale, /--ha-charge:60%|vehicle-images\/picture/);
   assert.doesNotMatch(widgets.renderCar(data, { vehicleId: 'different' }), /vehicle-images\/picture/);
+  data.capabilities.push(capability('side', 'vehicle.image', null, { attributes: { ...attrs, pictureIndex: 0 } }));
+  data.capabilities.find(item => item.id === 'picture').attributes.pictureIndex = 1;
+  const multiple = widgets.renderCar(data);
+  assert(multiple.indexOf('data-ha-image="side"') < multiple.indexOf('data-ha-image="picture"'));
+  data.capabilities.push(capability('command', 'vehicle.command', 'unknown',
+    { attributes: attrs, controls: [{ action: 'press', parameters: {} }] }));
+  const commands = widgets.renderCar(data);
+  assert.match(commands, /data-ha-capability="command" data-ha-action="press"/,
+    'Compact presentation retains explicit plugin controls alongside information tiles');
+  assert.doesNotMatch(commands, /data-ha-capability="command"[^>]* disabled/,
+    'A never-pressed but available native button is still actionable');
 });
 check('vehicle location is checked and images stay same-origin with explicit state selection', () => {
   const location = capability('position', 'vehicle.location', 'Parked', { attributes: { latitude: 52, longitude: 5 } });
@@ -263,6 +312,13 @@ check('vehicle location is checked and images stay same-origin with explicit sta
   assert.match(widgets.renderCar(data, config), /src="\/images\/vehicle.png"/);
   assert.doesNotMatch(widgets.renderCar(data, { ...config, images: [{ ...config.images[0], stateValue: 'unlocked' }] }), /src="\/images\/vehicle.png"/);
   assert.doesNotMatch(widgets.renderCar(data), /https?:\/\//);
+  const pictures = widgets.renderCar(data, { images: [
+    { id: 'front', url: '/images/front.png' }, { id: 'side', url: '/images/side.png' },
+  ] });
+  assert.match(pictures, /data-ha-image-track="default"/);
+  assert.match(pictures, /data-ha-image-index="1" aria-label="Vehicle picture 2"/);
+  assert.match(pictures, /draggable="false"/);
+  assert.doesNotMatch(widgets.renderCar(data), /Map privacy|Map is not loaded|>Load map</);
 });
 check('unchanged parked vehicle readings remain current, but stale sources and snapshots still fail closed', () => {
   const old = new Date(now - 48 * 3600000).toISOString();
@@ -352,9 +408,10 @@ async function checkControls() {
 async function checkMap() {
   const listeners = new Map(), feedback = { textContent: '' }, calls = [];
   const host = { replaceChildren() { calls.push('clear'); } };
+  let targets = [];
   const root = {
     addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: name => listeners.delete(name),
-    querySelector: () => feedback, querySelectorAll: () => [], contains: () => true,
+    querySelector: () => feedback, querySelectorAll: selector => selector === '[data-ha-map]' ? targets : [], contains: () => true,
   };
   const map = {
     update: (journey, places) => calls.push({ journey, places }),
@@ -372,20 +429,20 @@ async function checkMap() {
     } });
     return staging;
   } };
-  const cleanup = widgets.bind(root, {
-    getMapConfiguration: async () => { calls.push('configuration'); return { provider: 'google', configured: true, browserKey: 'test-only-key' }; },
-    loadMapModule: async () => ({ createNavigatorMap: async () => map }),
-  });
-  assert.equal(calls.length, 0, 'map must not load automatically');
   const target = {
     dataset: { haMap: 'position', latitude: '52', longitude: '5', mapZoom: '14', mapInteraction: 'true', mapLabel: 'Vehicle' },
     matches: () => false, disabled: false, isConnected: true,
     parentElement: { querySelector: () => host },
   };
   root.ownerDocument = document;
-  root.replaceChildren = (...nodes) => calls.push({ replaceChildren: nodes.length });
+  root.replaceChildren = (...nodes) => { targets = []; calls.push({ replaceChildren: nodes.length }); };
   target.closest = () => target;
-  await listeners.get('click')({ type: 'click', target, preventDefault() {} });
+  targets = [target];
+  const cleanup = widgets.bind(root, {
+    getMapConfiguration: async () => { calls.push('configuration'); return { provider: 'google', configured: true, browserKey: 'test-only-key' }; },
+    loadMapModule: async () => ({ createNavigatorMap: async () => map }),
+  });
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls[0], 'configuration');
   assert.deepEqual(calls[2], { journey: null, places: [{ id: 'position', name: 'Vehicle', coordinates: { latitude: 52, longitude: 5 } }] });
   assert.equal(target.hidden, true);
@@ -396,10 +453,83 @@ async function checkMap() {
   cleanup.render('<section></section>');
   assert.equal(calls.filter(item => item === 'destroy').length, 1);
   cleanup();
+  calls.length = 0;
+  targets = [target];
+  target.hidden = true;
+  const errors = [];
+  const failed = widgets.bind(root, {
+    getMapConfiguration: async () => { calls.push('configuration'); return { provider: 'google', configured: false }; },
+    loadMapModule: async () => { throw new Error('Must not load without an authorized provider'); },
+    onError: error => errors.push(error.message),
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.match(feedback.textContent, /restricted browser mapping key/);
+  assert.equal(target.hidden, false, 'Failed auto-load exposes a retry');
+  assert.equal(errors.length, 1);
+  feedback.textContent = '';
+  failed.render('<section><button data-ha-map="position"></button></section>');
+  assert.match(feedback.textContent, /restricted browser mapping key/, 'Refresh retains actionable map failure');
+  targets = [target];
+  await listeners.get('click')({ type: 'click', target, preventDefault() {} });
+  assert.equal(calls.filter(item => item === 'configuration').length, 2, 'Explicit retry requests current authorization again');
+  failed();
   checks++;
-  console.log('  passed: explicit map load, live-location update, stale-source teardown and stop cleanup; no journey data is shared');
+  console.log('  passed: automatic authorized map load, visible failure/retry, live-location update and teardown; no journey data is shared');
 }
-checkControls().then(checkMap).then(() => console.log(`${checks} native Home Automation widget checks passed.`)).catch(error => {
+async function checkCarBrowsing() {
+  const listeners = new Map();
+  const dots = [0, 1].map(index => ({ dataset: { haImageIndex: String(index) }, pressed: false,
+    setAttribute(_name, value) { this.pressed = value === 'true'; } }));
+  let imageIds = ['front', 'side'];
+  const makeTrack = () => {
+    const images = imageIds.map(id => ({ dataset: { haImage: id } }));
+    return {
+    dataset: { haImageTrack: 'car' }, clientWidth: 300, scrollLeft: 0,
+    querySelectorAll: selector => selector === '[data-ha-image]' ? images : [],
+    closest: () => ({ querySelectorAll: () => dots }),
+    matches: selector => selector === '[data-ha-image-track]',
+    setPointerCapture() {}, hasPointerCapture: () => false,
+    };
+  };
+  let track = makeTrack(), disclosure = { dataset: { haOpenings: 'car' }, open: true }, staging;
+  const root = {
+    contains: () => true,
+    addEventListener: (name, handler) => listeners.set(name, handler), removeEventListener: name => listeners.delete(name),
+    querySelectorAll: selector => selector === '[data-ha-image-track]' ? [track]
+      : selector === '[data-ha-openings]' ? [disclosure] : [],
+    ownerDocument: { createElement: () => {
+      const nextTrack = makeTrack(), nextDisclosure = { dataset: { haOpenings: 'car' }, open: false };
+      staging = { childNodes: [], querySelectorAll: selector => selector === '[data-ha-image-track]' ? [nextTrack]
+        : selector === '[data-ha-openings]' ? [nextDisclosure] : [], nextTrack, nextDisclosure };
+      return staging;
+    } },
+    replaceChildren() { track = staging.nextTrack; disclosure = staging.nextDisclosure; },
+  };
+  const cleanup = widgets.bind(root);
+  const target = { closest: () => track };
+  const event = { target, pointerType: 'mouse', button: 0, pointerId: 1, clientX: 250, preventDefault() {} };
+  listeners.get('pointerdown')(event);
+  listeners.get('pointermove')({ ...event, clientX: -40 });
+  listeners.get('pointerup')({ ...event, type: 'pointerup' });
+  assert.equal(track.scrollLeft, 300, 'Mouse swipe snaps to the second image');
+  assert.equal(dots[1].pressed, true);
+  listeners.get('keydown')({ target, key: 'Home', preventDefault() {} });
+  assert.equal(track.scrollLeft, 0);
+  listeners.get('keydown')({ target, key: 'ArrowRight', preventDefault() {} });
+  assert.equal(track.scrollLeft, 300);
+  cleanup.render('updated');
+  assert.equal(track.scrollLeft, 300);
+  assert.equal(disclosure.open, true);
+  imageIds = ['side', 'front'];
+  cleanup.render('reordered');
+  assert.equal(track.scrollLeft, 0, 'Keep the chosen image identity, not its old numeric index');
+  cleanup();
+  assert.equal(listeners.size, 0);
+  checks++;
+  console.log('  passed: car image drag, keyboard navigation, dots and image/openings state survive refresh');
+}
+checkControls().then(checkMap).then(checkCarBrowsing).then(() => console.log(`${checks} native Home Automation widget checks passed.`)).catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

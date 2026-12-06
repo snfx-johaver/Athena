@@ -10,12 +10,89 @@ const { createGoogleProvider, decodePolyline } = require('../integrations/opencl
 const { createJourneyEngine, projectToolReceipt, validateInput, leaveBy, acceptedCommitments, vehicleReadiness, weatherContext } =
   require('../integrations/openclaw/snfx-navigator/journey.cjs');
 const { createJourneyStore } = require('../integrations/openclaw/snfx-navigator/store.cjs');
-const { createNavigator, projectReceipt, projectNavigatorSettings, projectNavigatorLookup, projectNavigatorVehicle } = require('../lib/navigator');
+const { createNavigator, createNavigatorRouter, projectReceipt, projectNavigatorSettings, projectNavigatorLookup, projectNavigatorVehicle } = require('../lib/navigator');
 const { createNavigatorSettings } = require('../integrations/openclaw/snfx-navigator/settings.cjs');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const at = Date.parse('2026-11-14T12:00:00Z');
 const origin = { name: 'Origin', coordinates: { latitude: 52, longitude: 4 } };
 const destination = { name: 'Destination', coordinates: { latitude: 53, longitude: 5 } };
+test('car map configuration uses an authenticated bounded read without conversation or private data', async () => {
+  const { requireAuth } = require('../lib/sessionGuard');
+  const { EventEmitter } = require('node:events');
+  let enabled = true, connected = 0, stopped = 0, methods = ['snfx.navigator.mapConfiguration'];
+  let payload = { provider: 'google', configured: true, browserKey: 'fixture_browser_key_123456789',
+    vectorMapId: 'vector-id', attribution: 'Google Maps', serverKey: 'server-tripwire', savedPlaces: ['place-tripwire'] };
+  const router = createNavigatorRouter({ navigator: { execute() { throw Error('journey tripwire'); } },
+    mapEnabled: () => enabled, onError() {}, connectMap: async () => {
+      connected++;
+      return { methods, stop() { stopped++; }, async request(method, input) {
+        assert.equal(method, 'snfx.navigator.mapConfiguration'); assert.deepEqual(input, {}); return payload;
+      } };
+    } });
+  const request = (body, auth = true, query = {}) => new Promise((resolve, reject) => {
+    const req = { method: 'POST', url: '/map-configuration', query, body,
+      session: auth ? { authenticated: true } : {}, headers: {} };
+    const res = new EventEmitter();
+    res.statusCode = 200; res.headers = {};
+    res.set = headers => { Object.assign(res.headers, headers); return res; };
+    res.status = status => { res.statusCode = status; return res; };
+    res.json = value => { res.writableEnded = true; resolve({ status: res.statusCode, body: value, headers: res.headers }); return res; };
+    requireAuth(req, res, () => router.handle(req, res, error => reject(error || Error('Router did not respond'))));
+  });
+  assert.equal((await request({}, false)).status, 401);
+  for (const body of [[], null, { sessionId: 'x' }, { operation: 'snapshot' }]) {
+    assert.equal((await request(body)).status, 400);
+  }
+  assert.equal((await request({}, true, { sessionId: 'x' })).status, 400);
+  enabled = false; assert.equal((await request({})).status, 403); assert.equal(connected, 0);
+  enabled = true; methods = [];
+  const unsupported = await request({}); assert.equal(unsupported.status, 503);
+  assert.match(unsupported.body.message, /activate.*plugin/);
+  methods = ['snfx.navigator.mapConfiguration'];
+  const response = await request({});
+  assert.equal(response.status, 200); assert.match(response.headers['Cache-Control'], /no-store/);
+  assert.deepEqual(response.body, { provider: 'google', configured: true, browserKey: 'fixture_browser_key_123456789',
+    vectorMapId: 'vector-id', attribution: 'Google Maps' });
+  payload = { ...payload, configured: false };
+  assert.equal((await request({})).status, 502);
+  assert.equal(connected, stopped);
+  const serverSource = await fs.readFile(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.match(serverSource, /app\.use\('\/api\/frost\/navigator', requireAuth, verifyCsrfUnsafe, createNavigatorRouter/);
+});
+test('native car map method rejects non-read or revoked authority and projects only browser configuration', async () => {
+  const folder = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-navigator');
+  let source = (await fs.readFile(path.join(folder, 'index.mjs'), 'utf8'))
+    .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';", 'const definePluginEntry = value => value;')
+    .replace("import { readSecretFileSync, writePrivateSecretFileAtomic } from 'openclaw/plugin-sdk/secret-file-runtime';",
+      `const readSecretFileSync = () => JSON.stringify({ version: 1, values: { serverKey: 'server_key_tripwire_123456789', browserKey: 'browser_key_fixture_123456789', vectorMapId: 'vector-id', savedPlaces: [{ name: 'Home', address: 'private-place-tripwire' }] } }); const writePrivateSecretFileAtomic = () => { throw Error('write tripwire'); };`)
+    .replace("import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime';",
+      "const dispatchGatewayMethod = () => { throw Error('session tripwire'); };");
+  for (const file of ['provider.cjs', 'journey.cjs', 'store.cjs', 'settings.cjs']) {
+    source = source.replace("'./" + file + "'", JSON.stringify(pathToFileURL(path.join(folder, file)).href));
+  }
+  const loaded = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const methods = new Map(), scopes = new Map();
+  loaded.default.register({ pluginConfig: {}, registerTool() {}, logger: { warn() {} },
+    registerGatewayMethod(name, handler, options) { methods.set(name, handler); scopes.set(name, options.scope); } });
+  const method = methods.get('snfx.navigator.mapConfiguration');
+  assert.equal(scopes.get('snfx.navigator.mapConfiguration'), 'operator.read');
+  async function invoke(params, role, scopes, current) {
+    let response;
+    await method({ params, client: { connect: { role, scopes } }, hasCurrentClientAuthority: () => current,
+      respond: (...args) => { response = args; } });
+    return response;
+  }
+  for (const args of [[{}, 'node', ['operator.read'], true], [{}, 'operator', ['operator.write'], true],
+    [{}, 'operator', ['operator.read'], false], [[], 'operator', ['operator.read'], true],
+    [{ sessionId: 'x' }, 'operator', ['operator.read'], true]]) {
+    assert.equal((await invoke(...args))[0], false);
+  }
+  const result = await invoke({}, 'operator', ['operator.read'], true);
+  assert.equal(result[0], true);
+  assert.deepEqual(result[1], { provider: 'google', configured: true, browserKey: 'browser_key_fixture_123456789',
+    vectorMapId: 'vector-id', attribution: 'Google Maps' });
+  assert.doesNotMatch(JSON.stringify(result), /server_key_tripwire|private-place-tripwire|journey|session/);
+});
 function fixture({ savedPlaces = [], symbolicPlaces = {} } = {}) {
   let state = null;
   let now = at;

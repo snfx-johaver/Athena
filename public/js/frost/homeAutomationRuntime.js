@@ -1,6 +1,6 @@
-import './homeAutomationConfig.js?v=1';
-import './homeSecurityModel.js?v=2';
-import './homeAutomationWidgets.js?v=6';
+import './homeAutomationConfig.js?v=2';
+import './homeSecurityModel.js?v=3';
+import './homeAutomationWidgets.js?v=8';
 import { mountControlWidget } from './controlWidgets.js?v=18';
 import { widgetIcon } from './widgetIcons.js?v=6';
 import { enhanceFrostDialog } from './dialogWindow.js?v=3';
@@ -113,6 +113,8 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
   let unsubscribe;
   let latest;
   let failure = '';
+  let generation = 0;
+  const pendingActions = new Set();
   function render(target = body, presentation = config) {
     const expanded = new Set([...target.querySelectorAll('details')]
       .filter(item => item.open).map(item => item.dataset.section));
@@ -156,7 +158,7 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
           counts.append(chip);
         }
         group.append(counts);
-        if (failure || model.partial || model.headline !== 'No alerts in mapped readings') paragraph(failure || model.headline);
+        if (model.partial || model.headline !== 'No alerts in mapped readings') paragraph(model.headline);
         const coverage = doc.createElement('details');
         coverage.dataset.section = section.id;
         coverage.open = expanded.has(section.id);
@@ -186,6 +188,13 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
             group.replaceChildren(details);
             target.append(group);
           }
+          if (failure) {
+            const feedback = doc.createElement('p');
+            feedback.className = 'frost-native-message';
+            feedback.setAttribute('role', 'status');
+            feedback.textContent = failure;
+            target.append(feedback);
+          }
           continue;
         }
         if (['alarm', 'locks'].includes(section.id)) title.className = 'frost-ha-sr-only';
@@ -200,14 +209,16 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
             if (!available && presentation.unavailable === 'hide') continue;
             const row = doc.createElement('div');
             row.className = 'frost-ha-security-reading';
-            const icon = widgetIcon({ alarm: 'lock', locks: 'lock', motion: 'walking', 'camera-privacy': 'eye' }[section.id], doc);
+            const icon = widgetIcon({ alarm: 'lock', locks: 'lock', motion: 'walking', smoke: 'weather',
+              water: 'weather', 'camera-privacy': 'eye' }[section.id], doc);
             const iconShape = doc.createElement('span');
             iconShape.className = 'frost-ha-security-icon';
             iconShape.append(icon);
             const name = doc.createElement('span');
             name.textContent = item.label;
             const state = doc.createElement('strong');
-            const labels = section.id === 'motion' ? { on: 'Motion detected', detected: 'Motion detected', off: 'Clear', clear: 'Clear' }
+            const labels = ['motion', 'smoke', 'water'].includes(section.id)
+              ? { on: section.label + ' detected', detected: section.label + ' detected', off: 'Clear', clear: 'Clear' }
               : section.id === 'camera-privacy' ? { on: 'Privacy enabled', enabled: 'Privacy enabled', off: 'Privacy disabled', disabled: 'Privacy disabled' } : {};
             state.textContent = available ? labels[item.state] || String(item.state).replace(/_/g, ' ').replace(/^\w/, value => value.toUpperCase()) : 'Unavailable';
             row.dataset.state = available ? String(item.state) : 'unavailable';
@@ -220,17 +231,35 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
               timestamp.textContent = minutes < 1 ? 'Updated now' : 'Updated ' + (minutes < 60 ? minutes + 'm' : Math.floor(minutes / 60) + 'h') + ' ago';
               row.append(timestamp);
             }
-            if (showActions && ['alarm', 'locks'].includes(section.id)) {
+            if (showActions && item.controls?.length) {
               const controls = doc.createElement('div');
               controls.className = 'frost-ha-security-controls';
-              for (const [label, symbol] of section.id === 'alarm'
-                ? [['Arm home', 'home'], ['Arm night', 'moon'], ['Arm away', 'lock']] : [['Lock', 'lock']]) {
+              for (const control of item.controls) {
+                const label = control.action.replace(/_/g, ' ').replace(/^\w/, value => value.toUpperCase());
+                const symbol = /home/.test(control.action) ? 'home' : /night/.test(control.action) ? 'moon'
+                  : section.id === 'camera-privacy' ? 'eye' : 'lock';
                 const button = doc.createElement('button');
                 button.type = 'button';
-                button.disabled = true;
-                button.setAttribute('aria-label', label + ': not exposed by ATHENA Companion');
-                button.title = 'Control is not exposed by ATHENA Companion. Use Home Assistant.';
+                button.disabled = target !== body || !available || pendingActions.has(item.id);
+                button.setAttribute('aria-label', label + ': ' + item.label);
+                button.title = label;
                 button.append(widgetIcon(symbol, doc));
+                button.addEventListener('click', async () => {
+                  if (pendingActions.has(item.id) || !button.isConnected) return;
+                  const current = generation;
+                  const revision = latest.revision;
+                  pendingActions.add(item.id);
+                  failure = 'Applying ' + label.toLowerCase() + '...';
+                  render();
+                  try {
+                    const result = await source.action({ capabilityId: item.id, action: control.action,
+                      parameters: {}, expectedRevision: revision });
+                    if (result?.success !== true) throw new Error('Device action was not accepted.');
+                    if (current !== generation) return;
+                    failure = 'Device action accepted. Waiting for confirmed device state.';
+                  } catch (error) { if (current === generation) failure = error.message || 'Device action failed.'; }
+                  finally { if (current === generation) { pendingActions.delete(item.id); render(); } }
+                });
                 controls.append(button);
               }
               row.append(controls);
@@ -239,7 +268,7 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
           }
         }
         group.append(tiles);
-        if (['motion', 'camera-privacy'].includes(section.id)) {
+        if (['motion', 'smoke', 'water', 'camera-privacy'].includes(section.id)) {
           const details = doc.createElement('details');
           details.dataset.section = section.id;
           details.open = expanded.has(section.id);
@@ -263,26 +292,22 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
     configure(value) { config = globalThis.FrostHomeAutomationConfig.normalizePresentation('security', value || {}); globalThis.FrostHomeAutomationConfig.applyPresentation(element, config); render(); },
     preview: (target, value) => render(target, value),
     start() { if (!unsubscribe) unsubscribe = source.subscribe((snapshot, error) => { latest = snapshot; failure = error; render(); }); },
-    stop() { unsubscribe?.(); unsubscribe = null; latest = null; failure = 'Security updates are paused.'; render(); },
+    stop() { generation++; pendingActions.clear(); unsubscribe?.(); unsubscribe = null; latest = null; failure = 'Security updates are paused.'; render(); },
     clear() { this.stop(); },
   };
 }
 
 export async function homeAutomationMapConfiguration() {
-  const identity = window._frostNavigatorConversation?.()?.id;
-  if (!identity) throw new Error('Open an existing Frost conversation to use the configured Navigator map.');
   const request = new AbortController();
   const deadline = setTimeout(() => request.abort(), 20000);
   try {
-    const response = await window.snfxCsrfFetch('/api/frost/navigator/conversations/' + encodeURIComponent(identity), {
+    const response = await window.snfxCsrfFetch('/api/frost/navigator/map-configuration', {
       method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ operation: 'snapshot' }), signal: request.signal,
+      body: JSON.stringify({}), signal: request.signal,
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.message || 'Configured map is unavailable.');
-    if (identity !== window._frostNavigatorConversation?.()?.id || result.source !== 'navigator'
-        || result.capability !== 'snapshot' || result.conversationId !== identity) throw new Error('Map configuration is no longer current.');
-    return result.mapConfiguration;
+    return result;
   } finally { clearTimeout(deadline); }
 }
 
@@ -337,13 +362,11 @@ export function createHomeAutomationDomainWidget(kind, { source, onNavigate = ()
     }
     detailTarget = target;
     detailBody.replaceChildren();
-    detailWindow.setTitle(capability.label);
-    const kinds = { charging: ['charging', 'charging_time', 'charging_power', 'battery', 'range'],
-      climate: ['climate'], locks: ['lock_state', 'opening', 'openings'], location: ['location'],
-      vehicle: ['mileage', 'movement', 'battery', 'range'] }[target.section];
-    const related = kinds && capability.attributes?.vehicleId ? latest.capabilities.filter(item =>
-      latest.groups.vehicles.includes(item.id) && item.attributes?.vehicleId === capability.attributes.vehicleId
-      && kinds.some(role => item.kind === 'vehicle.' + role)) : [capability];
+    const vehicle = api().vehicleModels(latest).find(item => item.capabilities.some(source => source.id === capability.id));
+    const sources = api().vehicleCapabilities(vehicle);
+    detailWindow.setTitle(sources.find(item => item.id === capability.id).label);
+    const related = target.section ? sources.filter(item => !['vehicle.image', 'vehicle.button'].includes(item.kind)
+      && api().vehicleDetailSection(item) === target.section) : sources.filter(item => item.id === capability.id);
     for (const item of related) {
       const title = doc.createElement('h3');
       title.textContent = item.label;

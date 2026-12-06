@@ -1,10 +1,10 @@
 import { assistantText } from './identity.js?v=4';
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=6';
-import { attachHomeAutomationEditor } from './homeAutomationEditor.js?v=3';
+import { attachHomeAutomationEditor } from './homeAutomationEditor.js?v=4';
 import { isFrostDialogBackdropClick } from './dialogWindow.js?v=3';
-import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=6';
+import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=8';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=3';
-import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=22';
+import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=23';
 import { createMediaWidget } from './mediaWidgets.js?v=7';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=9';
 import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=15';

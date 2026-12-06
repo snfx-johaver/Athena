@@ -26,7 +26,7 @@
     energy: { maxAgeMinutes: 15, maxContentWidth: 1200, flowThreshold: 0, animate: true,
       showValues: true, powerUnit: 'auto' },
     car: { preset: 'compact', vehicleId: '', indicatorItems: [], rangeItems: [], images: [], buttons: [],
-      showHeader: false, mapHeight: 180, mapZoom: 14, enablePopup: true, showHomeDistance: true,
+      showHeader: true, mapHeight: 180, mapZoom: 14, enablePopup: true, showHomeDistance: true,
       imageFit: 'contain', imageHeight: 180, rangeLayout: 'row', buttonColumns: 3,
       showMapAddress: true, trackerId: '', disableMapInteraction: false },
   };
@@ -217,7 +217,7 @@
   function health(capability, now = Date.now(), age = 15) {
     if (!capability) return 'Source missing';
     if (capability.available === false || capability.state === 'unavailable'
-        || capability.state === 'unknown' && role(capability) !== 'light.scene') return 'Unavailable';
+        || capability.state === 'unknown' && !['light.scene', 'vehicle.command'].includes(role(capability))) return 'Unavailable';
     if (capability.attributes?.stale === true) return 'Stale data source';
     const updated = Date.parse(capability.observedAt || '');
     if (!Number.isFinite(updated) || updated > now + 60000) return 'Not specified';
@@ -469,25 +469,58 @@
     return [...vehicles.values()];
   }
   function vehicleLabelPrefix(vehicle) {
-    if (vehicle.id === 'default' || vehicle.label === 'Vehicle') return 0;
-    const named = vehicle.capabilities.filter(item => text(item.label));
-    if (new Set(named.map(role)).size < 3) return 0;
-    const words = named.map(item => text(item.label).split(/\s+/));
-    let length = 0;
-    while (words.every(parts => parts.length > length + 1
-      && parts[length].toLowerCase() === words[0][length].toLowerCase())) length++;
-    if (!length) return 0;
-    const prefix = words[0].slice(0, length).join(' ');
-    const friendlyName = vehicle.label.toLowerCase();
-    const matchesVehicle = friendlyName === prefix.toLowerCase() || friendlyName.startsWith(prefix.toLowerCase() + ' ');
-    const looksLikeIdentifier = /[\d_-]/.test(prefix) || prefix.toUpperCase() === prefix && prefix.toLowerCase() !== prefix;
-    return matchesVehicle || looksLikeIdentifier ? length : 0;
+    const named = vehicle.capabilities.filter(item => text(item.label)
+      && !['vehicle.location', 'vehicle.image', 'vehicle.button'].includes(role(item)));
+    const candidates = new Map();
+    for (const item of named) {
+      const words = text(item.label).split(/\s+/);
+      for (let length = 1; length < words.length; length++) {
+        const prefix = words.slice(0, length).join(' ');
+        const lower = prefix.toLowerCase();
+        const friendlyName = vehicle.label.toLowerCase();
+        const matchesVehicle = vehicle.label !== 'Vehicle'
+          && (friendlyName === lower || friendlyName.startsWith(lower + ' '));
+        const looksLikeIdentifier = /[\d_-]/.test(prefix)
+          || prefix.toUpperCase() === prefix && prefix.toLowerCase() !== prefix;
+        if (!matchesVehicle && !looksLikeIdentifier) continue;
+        if (!candidates.has(lower)) candidates.set(lower, { prefix, roles: new Set(), count: 0 });
+        const candidate = candidates.get(lower);
+        candidate.roles.add(role(item));
+        candidate.count++;
+      }
+    }
+    return [...candidates.values()].filter(item => item.roles.size >= 3 && item.count > named.length / 2)
+      .sort((a, b) => b.count - a.count || b.prefix.length - a.prefix.length)[0]?.prefix || '';
+  }
+  function vehicleCapabilities(vehicle) {
+    const prefix = vehicleLabelPrefix(vehicle);
+    return vehicle.capabilities.map(item => prefix && text(item.label).toLowerCase().startsWith(prefix.toLowerCase() + ' ')
+      ? { ...item, label: text(item.label).slice(prefix.length).trim() } : item);
+  }
+  function vehicleIcon(capability) {
+    const explicit = text(capability.icon || capability.attributes?.icon);
+    if (explicit) return explicit;
+    if (role(capability) === 'vehicle.openings') {
+      return /window/i.test(capability.attributes?.deviceClass || capability.label) ? 'window' : 'openings';
+    }
+    if (role(capability) === 'vehicle.indicator') {
+      const label = text(capability.label).toLowerCase();
+      if (/charg.*power|power/.test(label)) return 'power';
+      if (/charg.*time|remaining.*time/.test(label)) return 'time';
+      if (/heat/.test(label)) return 'heating';
+      if (/climate|air.condition/.test(label)) return 'climate';
+      if (/target.*charg|charg.*target|battery|state of charge/.test(label)) return 'battery';
+      if (/range/.test(label)) return 'range';
+      if (/fuel|engine/.test(label)) return 'fuel';
+      if (/service|inspection/.test(label)) return 'service';
+      if (/time|updated|timestamp/.test(label)) return 'time';
+    }
+    return role(capability);
   }
   function indicatorHtml(capability) {
-    const icon = text(capability.icon || capability.attributes?.icon);
     const number = numeric(capability.state), max = capability.maxValue || 100;
     const gauge = number !== undefined && number >= 0 && number <= max && !health(capability);
-    return `<div class="frost-ha-indicator" data-state="${escape(health(capability) ? 'unavailable' : capability.state)}" data-presentation="${escape(capability.presentation || 'state')}"><dt class="frost-ha-indicator-heading">${capability.showIcon !== false ? iconHtml(icon || role(capability)) : ''}<span${capability.showName === false ? ' class="frost-ha-sr-only"' : ''}>${escape(capability.label || capability.kind.replace('vehicle.', '').replace(/_/g, ' '))}</span></dt><dd${capability.showState === false ? ' class="frost-ha-sr-only"' : ''}>${escape(vehicleValue(capability))}</dd>${gauge && capability.presentation === 'bar' ? `<meter min="0" max="${max}" value="${number}" aria-label="${escape(capability.label)}"></meter>${capability.targetValue !== undefined ? `<span class="frost-ha-charge-target">Target ${capability.targetValue}%</span>` : ''}` : ''}</div>`;
+    return `<div class="frost-ha-indicator" data-state="${escape(health(capability) ? 'unavailable' : capability.state)}" data-presentation="${escape(capability.presentation || 'state')}"><dt class="frost-ha-indicator-heading">${capability.showIcon !== false ? iconHtml(vehicleIcon(capability)) : ''}<span${capability.showName === false ? ' class="frost-ha-sr-only"' : ''}>${escape(capability.label || capability.kind.replace('vehicle.', '').replace(/_/g, ' '))}</span></dt><dd${capability.showState === false ? ' class="frost-ha-sr-only"' : ''}>${escape(vehicleValue(capability))}</dd>${gauge && capability.presentation === 'bar' ? `<meter min="0" max="${max}" value="${number}" aria-label="${escape(capability.label)}"></meter>${capability.targetValue !== undefined ? `<span class="frost-ha-charge-target">Target ${capability.targetValue}%</span>` : ''}` : ''}</div>`;
   }
   function vehicleValue(capability) {
     if (health(capability)) return displayValue(capability);
@@ -495,6 +528,8 @@
       'vehicle.movement': { on: 'Moving', off: 'Not moving' },
       'vehicle.charging': { on: 'Charging', off: 'Not charging' },
       'vehicle.openings': { on: 'Open', off: 'Closed' },
+      'vehicle.lock_state': { locked: 'Locked', unlocked: 'Unlocked' },
+      'vehicle.climate': { heat_cool: 'Heat/Cool', heat: 'Heat', cool: 'Cool', off: 'Off' },
     };
     return labels[role(capability)]?.[capability.state] || displayValue(capability);
   }
@@ -506,6 +541,12 @@
       charging: 'M14 2 5 14h7l-2 8 9-12h-7z',
       climate: 'M12 2v20 M2 12h20 M5 5l14 14 M5 19 19 5',
       openings: 'M5 22V2h14v20 M5 22h14 M15 12h1',
+      window: 'M4 3h16v18H4z M12 3v18 M4 12h16',
+      power: 'M9 3v6 M15 3v6 M6 9h12v3a6 6 0 0 1-12 0z M12 18v4',
+      time: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 6v6l4 2',
+      heating: 'M6 20v-3c-6-5 6-6 0-11 M12 20v-3c-6-5 6-6 0-11 M18 20v-3c-6-5 6-6 0-11',
+      fuel: 'M4 21V3h10v18 M4 10h10 M2 21h14 M14 7h3l3 3v8a2 2 0 0 1-4 0v-5 M18 4l3 3v4',
+      service: 'M14 3a6 6 0 0 0-7 8l-5 7 4 4 7-7a6 6 0 0 0 8-7l-4 4-5-5z',
       car: 'M4 10l2-6h12l2 6 M3 10h18v8H3z M5 18v3 M19 18v3 M6 13h3 M15 13h3',
       mileage: 'M3 5h18v14H3z M8 5v14 M16 5v14 M11 9h2v6 M5 9h1v6 M18 9h1v6',
       movement: 'M3 8h12l2 4H5z M3 16h18 M7 12v4 M17 12v4 M19 5h3 M19 8h3',
@@ -514,24 +555,32 @@
       color: 'M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-4l-1-1a2 2 0 0 1 1-3h4a3 3 0 0 0 3-3 9 9 0 0 0-9-7 M7 9h1 M11 6h1 M16 8h1',
       temperature: 'M10 14V5a2 2 0 0 1 4 0v9a5 5 0 1 1-4 0 M12 9v9',
     };
-    const key = Object.keys(paths).find(key => name.toLowerCase().includes(key)) || 'car';
-    return `<svg class="frost-ha-indicator-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
+    const aliases = { 'vehicle.charging_power': 'power', 'vehicle.charging_time': 'time',
+      'vehicle.plugged_in': 'power', 'vehicle.lock_state': 'lock',
+      'mdi:flash': 'charging', 'mdi:ev-station': 'power', 'mdi:power-plug': 'power',
+      'mdi:timer': 'time', 'mdi:clock-outline': 'time', 'mdi:car-door': 'openings',
+      'mdi:car-door-lock': 'lock', 'mdi:car-window': 'window', 'mdi:window-closed': 'window',
+      'mdi:radiator': 'heating', 'mdi:air-conditioner': 'climate',
+      'mdi:gas-station': 'fuel', 'mdi:wrench': 'service', 'mdi:speedometer': 'mileage' };
+    const normalized = aliases[name.toLowerCase()] || name.toLowerCase();
+    const key = paths[normalized] ? normalized : Object.keys(paths).find(key => normalized.includes(key)) || 'car';
+    return `<svg class="frost-ha-indicator-icon" data-icon="${key}" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
   }
   function vehicleImages(vehicle, config) {
     const exposed = vehicle.capabilities.flatMap(item => [
       ...(role(item) === 'vehicle.image' && item.available && item.attributes?.stale !== true
         ? [{ id: item.id, url: '/api/frost/home-automation/vehicle-images/' + encodeURIComponent(item.id)
-          + '?revision=' + encodeURIComponent(config.revision), title: vehicle.label }] : []),
+          + '?revision=' + encodeURIComponent(config.revision), title: vehicle.label, pictureIndex: item.attributes?.pictureIndex }] : []),
       ...(item.attributes?.images || []),
     ]);
-    const images = config.images.length ? config.images : exposed;
+    const images = config.images.length ? config.images : exposed.sort((a, b) => (a.pictureIndex ?? 0) - (b.pictureIndex ?? 0));
     const figures = images.filter(image => image.visible !== false && localUrl(image.url)).filter(image => {
       if (!image.stateCapabilityId) return true;
       const capability = vehicle.capabilities.find(item => item.id === image.stateCapabilityId);
       return capability && !health(capability) && String(capability.state) === String(image.stateValue);
-    }).map(image => `<figure class="frost-ha-vehicle-image"><img src="${escape(image.url)}" alt="${escape(image.label || image.title || vehicle.label)}" loading="lazy" referrerpolicy="no-referrer" style="height:${config.imageHeight}px;object-fit:${config.imageFit}"></figure>`);
+    }).map(image => `<figure class="frost-ha-vehicle-image" data-ha-image="${escape(image.id || image.url)}"><img src="${escape(image.url)}" alt="${escape(image.label || image.title || vehicle.label)}" loading="lazy" draggable="false" referrerpolicy="no-referrer" style="height:${config.imageHeight}px;object-fit:${config.imageFit}"></figure>`);
     if (!figures.length) return empty('Choose a vehicle picture in ATHENA Companion settings.');
-    return `<div class="frost-ha-image-carousel"><div class="frost-ha-image-track" tabindex="0" role="group" aria-label="Vehicle pictures">${figures.join('')}</div>${figures.length > 1 ? `<div class="frost-ha-image-controls"><button type="button" data-ha-image-step="-1" aria-label="Previous vehicle picture">&#8249;</button><span>${figures.length} pictures</span><button type="button" data-ha-image-step="1" aria-label="Next vehicle picture">&#8250;</button></div>` : ''}</div>`;
+    return `<div class="frost-ha-image-carousel"><div class="frost-ha-image-track" data-ha-image-track="${escape(vehicle.id)}" tabindex="0" role="group" aria-label="Vehicle pictures">${figures.join('')}</div>${figures.length > 1 ? `<div class="frost-ha-image-controls"><button type="button" data-ha-image-step="-1" aria-label="Previous vehicle picture">&#8249;</button>${figures.map((_, index) => `<button type="button" class="frost-ha-image-dot" data-ha-image-index="${index}" aria-label="Vehicle picture ${index + 1}" aria-pressed="${index === 0}"></button>`).join('')}<button type="button" data-ha-image-step="1" aria-label="Next vehicle picture">&#8250;</button></div>` : ''}</div>`;
   }
   function locationModel(capability) {
     const attrs = capability?.attributes || {}, state = record(capability?.state) ? capability.state : {};
@@ -546,12 +595,10 @@
     if (!capability) return '';
     const location = locationModel(capability);
     if (!location) return empty(health(capability) || 'Location unavailable');
-    // Tiles, if supplied, stay behind Athena authentication; never request remote
-    // trackers or send coordinates to a third party while rendering the widget.
     const map = location.mapUrl ? `<img class="frost-ha-map-image" src="${escape(location.mapUrl)}" alt="${escape(location.label)}" referrerpolicy="no-referrer">`
-      : `<div class="frost-ha-location-grid"><span class="frost-ha-location-pin" aria-hidden="true"></span><span>Map is not loaded</span></div>`;
+      : `<div class="frost-ha-location-grid"><span class="frost-ha-location-pin" aria-hidden="true"></span><span>Loading map...</span></div>`;
     const details = `<dl class="frost-ha-readings">${config.showMapAddress ? `<div><dt>Location</dt><dd>${escape(location.label)}</dd></div>` : ''}<div><dt>Coordinates</dt><dd>${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)}</dd></div>${config.showHomeDistance && location.homeDistanceKm !== undefined ? `<div><dt>Distance from home</dt><dd>${Number(location.homeDistanceKm.toFixed(2))} km</dd></div>` : ''}</dl>`;
-    return `<div class="frost-ha-map" style="height:${config.mapHeight}px" data-zoom="${config.mapZoom}">${map}</div>${!location.mapUrl ? `<button type="button" class="frost-ha-button frost-ha-map-load" data-ha-map="${escape(capability.id)}" data-latitude="${location.latitude}" data-longitude="${location.longitude}" data-map-zoom="${config.mapZoom}" data-map-interaction="${!config.disableMapInteraction}" data-map-label="${escape(vehicle.label)}" title="Shares the exposed vehicle position with your configured Google map provider">Load map</button><details class="frost-ha-map-disclosure"><summary>Map privacy &amp; setup</summary><p class="frost-ha-note">Loading the map shares this exposed vehicle position with the existing configured map provider. Requires a selected conversation and Navigator browser map configuration.</p></details>` : ''}${config.enablePopup ? `<details><summary>Location details</summary>${details}</details>` : `<p>${escape(location.label)}</p>`}`;
+    return `<div class="frost-ha-map" style="height:${config.mapHeight}px" data-zoom="${config.mapZoom}">${map}</div>${!location.mapUrl ? `<button type="button" class="frost-ha-button frost-ha-map-load" data-ha-map="${escape(capability.id)}" data-latitude="${location.latitude}" data-longitude="${location.longitude}" data-map-zoom="${config.mapZoom}" data-map-interaction="${!config.disableMapInteraction}" data-map-label="${escape(vehicle.label)}" hidden>Retry map</button>` : ''}${config.enablePopup ? `<details><summary>Location details</summary>${details}</details>` : `<p>${escape(location.label)}</p>`}`;
   }
   function vehicleRange(capabilities, config) {
     if (config.preset !== 'compact' || config.rangeItems.length) {
@@ -567,21 +614,30 @@
   }
   function vehicleDetailTiles(vehicle) {
     const groups = [
-      ['charging', 'Charging', ['vehicle.charging', 'vehicle.charging_time', 'vehicle.charging_power'], 'charging'],
-      ['climate', 'Climate', ['vehicle.climate'], 'climate'],
-      ['locks', 'Locks & openings', ['vehicle.lock_state', 'vehicle.openings'], 'lock'],
-      ['location', 'Location', ['vehicle.location'], 'location'],
-      ['vehicle', 'Vehicle details', ['vehicle.mileage', 'vehicle.movement', 'vehicle.battery', 'vehicle.range'], 'car'],
+      ['charging', 'Charging', 'charging'], ['climate', 'Climate', 'climate'],
+      ['locks', 'Locks & openings', 'lock'], ['heating', 'Heating', 'heating'],
+      ['location', 'Location & map', 'location'], ['vehicle', 'Vehicle details', 'mileage'],
     ];
-    const tiles = groups.flatMap(([section, label, kinds, icon]) => {
-      const item = vehicle.capabilities.find(capability => kinds.includes(role(capability)));
+    const tiles = groups.flatMap(([section, label, icon]) => {
+      const item = vehicle.capabilities.find(capability => vehicleDetailSection(capability) === section);
       return item ? [{ item, section, label, icon }] : [];
     });
-    for (const item of vehicle.capabilities.filter(capability => role(capability) === 'vehicle.indicator')) {
-      tiles.splice(Math.max(0, tiles.length - 2), 0, { item, label: item.label, section: 'indicator', icon: 'car' });
-    }
     return tiles.map(({ item, section, label, icon }) =>
       `<button type="button" class="frost-ha-vehicle-tile" data-ha-detail="${escape(item.id)}" data-ha-vehicle-detail="${section}" title="${escape(label + ': ' + vehicleValue(item))}">${iconHtml(icon)}<span><strong>${escape(label)}</strong><span>${escape(vehicleValue(item))}</span></span></button>`).join('');
+  }
+  function vehicleDetailSection(capability) {
+    const kind = role(capability);
+    if (['vehicle.charging', 'vehicle.charging_time', 'vehicle.charging_power', 'vehicle.plugged_in'].includes(kind)) return 'charging';
+    if (kind === 'vehicle.climate') return 'climate';
+    if (['vehicle.lock_state', 'vehicle.openings'].includes(kind)) return 'locks';
+    if (kind === 'vehicle.location') return 'location';
+    if (kind === 'vehicle.indicator') {
+      const label = text(capability.label).toLowerCase();
+      if (/charg|plug/.test(label)) return 'charging';
+      if (/heat/.test(label)) return 'heating';
+      if (/climate|air.condition/.test(label)) return 'climate';
+    }
+    return 'vehicle';
   }
   function vehicleButtons(vehicle, config, revision) {
     const byId = new Map(vehicle.capabilities.map(item => [item.id, item]));
@@ -602,26 +658,28 @@
     let vehicles = vehicleModels(data);
     if (config.vehicleId) vehicles = vehicles.filter(item => item.id === config.vehicleId);
     const body = vehicles.map(vehicle => {
-      const prefix = vehicleLabelPrefix(vehicle);
-      const visible = vehicle.capabilities.filter(item => config.unavailable !== 'hide' || !health(item))
-        .map(item => prefix && text(item.label) ? { ...item, label: text(item.label).split(/\s+/).slice(prefix).join(' ') } : item);
+      const visible = vehicleCapabilities(vehicle).filter(item => config.unavailable !== 'hide' || !health(item));
       const range = config.rangeItems.length ? visible.filter(item => config.rangeItems.some(setting => setting.id === item.id))
         : visible.filter(item => ['vehicle.battery', 'vehicle.range', 'vehicle.charging', 'vehicle.charging_power', 'vehicle.charging_time', 'vehicle.plugged_in'].includes(role(item)));
       let indicators = visible.filter(item => role(item) !== 'vehicle.location' && !['vehicle.image', 'vehicle.button'].includes(role(item)));
+      let openings = '';
       if (config.preset === 'compact' && !config.indicatorItems.length) {
         const kinds = ['vehicle.mileage', 'vehicle.movement', 'vehicle.lock_state',
-          'vehicle.charging', 'vehicle.charging_time', 'vehicle.openings'];
+          'vehicle.charging', 'vehicle.charging_time'];
+        const sources = indicators.filter(item => role(item) === 'vehicle.openings');
+        if (sources.length) openings = `<details class="frost-ha-openings" data-ha-openings="${escape(vehicle.id)}"><summary>${iconHtml('openings')}<span>Openings</span></summary><dl class="frost-ha-indicators">${sources.map(indicatorHtml).join('')}</dl></details>`;
         indicators = kinds.flatMap(kind => indicators.filter(item => role(item) === kind));
       }
       const buttons = config.preset === 'compact' && !config.buttons.length
-        ? vehicleDetailTiles({ ...vehicle, capabilities: visible }) : vehicleButtons(vehicle, config, data?.revision);
+        ? vehicleDetailTiles({ ...vehicle, capabilities: visible }) + vehicleButtons({ ...vehicle, capabilities: visible }, config, data?.revision)
+        : vehicleButtons(vehicle, config, data?.revision);
       const blocks = {
-        indicators: indicators.length ? `<dl class="frost-ha-indicators">${ordered(indicators, config.indicatorItems).map(indicatorHtml).join('')}</dl>` : '',
+        indicators: indicators.length || openings ? `<div class="frost-ha-vehicle-summary"><dl class="frost-ha-indicators">${ordered(indicators, config.indicatorItems).map(indicatorHtml).join('')}</dl>${openings}</div>` : '',
         range_info: range.length ? vehicleRange(range, config) : '',
         images: vehicleImages(vehicle, { ...config, revision: data?.revision }), mini_map: vehicleMap(vehicle, config),
         buttons: buttons ? `<div class="frost-ha-button-grid" style="--ha-button-columns:${config.buttonColumns}">${buttons}</div>` : '',
       };
-      return `<article class="frost-ha-vehicle" aria-label="${escape(vehicle.label)}" data-vehicle="${escape(vehicle.id)}" data-preset="${config.preset}">${config.showHeader ? `<header><h2>${escape(vehicle.label)}</h2></header>` : ''}${sectionOrder('car', config).map(section => sectionHtml(section, blocks[section.id])).join('')}</article>`;
+      return `<article class="frost-ha-vehicle" aria-label="${escape(vehicle.label)}" data-vehicle="${escape(vehicle.id)}" data-preset="${config.preset}">${config.showHeader ? `<header><span class="frost-ha-vehicle-avatar">${iconHtml('car')}</span><h2>${escape(vehicle.label)}</h2></header>` : ''}${sectionOrder('car', config).map(section => sectionHtml(section, blocks[section.id])).join('')}</article>`;
     }).join('');
     return shell('car', config, body || empty('No exposed vehicles. Existing vehicle mappings remain available in the compact Car view.'));
   }
@@ -630,6 +688,8 @@
     let destroyed = false;
     const inFlight = new Set();
     const maps = new Map();
+    const mapAttempts = new Set();
+    const mapErrors = new Map();
     let drag;
     let draggedTrack;
     function paintScenes(track) {
@@ -641,10 +701,20 @@
       }
     }
     const paintAllScenes = () => root.querySelectorAll('[data-ha-scene-track]').forEach(paintScenes);
-    const sceneScroll = event => { if (event.target.matches?.('[data-ha-scene-track]')) paintScenes(event.target); };
+    function paintImages(track) {
+      if (!track?.clientWidth) return;
+      const index = Math.round(track.scrollLeft / track.clientWidth);
+      for (const button of track.closest('.frost-ha-image-carousel').querySelectorAll('[data-ha-image-index]')) {
+        button.setAttribute('aria-pressed', String(Number(button.dataset.haImageIndex) === index));
+      }
+    }
+    const sceneScroll = event => {
+      if (event.target.matches?.('[data-ha-scene-track]')) paintScenes(event.target);
+      if (event.target.matches?.('[data-ha-image-track]')) paintImages(event.target);
+    };
     const scenePointerDown = event => {
       draggedTrack = null;
-      const track = event.target.closest?.('[data-ha-scene-track]');
+      const track = event.target.closest?.('[data-ha-scene-track], [data-ha-image-track]');
       if (event.pointerType === 'mouse' && event.button === 0 && track && root.contains(track)) {
         drag = { track, id: event.pointerId, x: event.clientX, left: track.scrollLeft, moved: false };
       }
@@ -663,7 +733,22 @@
       if (!drag || drag.id !== event.pointerId) return;
       if (drag.track.hasPointerCapture(event.pointerId)) drag.track.releasePointerCapture(event.pointerId);
       if (drag.moved && event.type !== 'pointercancel') draggedTrack = drag.track;
+      if (drag.track.matches?.('[data-ha-image-track]') && drag.track.clientWidth) {
+        drag.track.scrollLeft = Math.round(drag.track.scrollLeft / drag.track.clientWidth) * drag.track.clientWidth;
+        paintImages(drag.track);
+      }
       drag = null;
+    };
+    const imageKey = event => {
+      const track = event.target.closest?.('[data-ha-image-track]');
+      if (!track || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const count = track.querySelectorAll('[data-ha-image]').length;
+      const index = Math.round(track.scrollLeft / track.clientWidth);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1
+        : Math.max(0, Math.min(count - 1, index + (event.key === 'ArrowLeft' ? -1 : 1)));
+      track.scrollLeft = next * track.clientWidth;
+      paintImages(track);
     };
     function selectSlider(controls, selected) {
       controls.dataset.control = selected;
@@ -679,8 +764,8 @@
       if (output) output.textContent = target.value + (target.hasAttribute('data-ha-percent') ? '%'
         : target.hasAttribute('data-ha-hue') ? '\u00b0' : ' K');
     };
-    async function showMap(target, feedback) {
-      if (typeof getMapConfiguration !== 'function') throw new Error('Select a conversation and configure the restricted browser mapping key in Admin > Widgets > Navigator.');
+    async function showMap(target) {
+      if (typeof getMapConfiguration !== 'function') throw new Error('Configure the restricted browser mapping key in Admin > Widgets > Navigator.');
       const configuration = await getMapConfiguration();
       if (destroyed || !target.isConnected || !root.contains(target)) return;
       if (configuration?.provider !== 'google' || !configuration.configured || !configuration.browserKey) {
@@ -705,10 +790,49 @@
       const location = { id: target.dataset.haMap, name: target.dataset.mapLabel || 'Vehicle',
         coordinates: { latitude, longitude } };
       maps.set(target.dataset.haMap, { map, host, target, location, mapConfiguration: configuration });
+      mapErrors.delete(target.dataset.haMap);
       map.update(null, [location]);
       if (target.dataset.mapInteraction === 'false') map.drivingSafe(true, 0);
       target.hidden = true;
-      if (feedback) feedback.textContent = 'Vehicle map loaded using the existing configured provider.';
+      const feedback = root.querySelector('.frost-ha-feedback');
+      if (feedback) feedback.textContent = [...mapErrors.values()][0] || '';
+    }
+    async function loadVehicleMap(target) {
+      const key = target.dataset.haMap;
+      if (destroyed || inFlight.has(key) || maps.has(key)) return;
+      inFlight.add(key);
+      mapAttempts.add(key);
+      target.disabled = true;
+      try { await showMap(target); }
+      catch (error) {
+        if (!destroyed) {
+          mapErrors.set(key, error.message || 'Map unavailable.');
+          const currentFeedback = root.querySelector('.frost-ha-feedback');
+          if (currentFeedback) currentFeedback.textContent = mapErrors.get(key);
+        }
+        const placeholder = target.parentElement?.querySelector('.frost-ha-location-grid span:last-child');
+        if (placeholder) placeholder.textContent = 'Map unavailable';
+        if (!destroyed && typeof onError === 'function') onError(error);
+      } finally {
+        inFlight.delete(key);
+        if (!destroyed && target.isConnected) {
+          target.disabled = false;
+          target.hidden = maps.has(key);
+        } else if (!destroyed) {
+          const current = [...root.querySelectorAll('[data-ha-map]')].find(item => item.dataset.haMap === key);
+          if (current) void loadVehicleMap(current);
+        }
+      }
+    }
+    function loadMaps() {
+      for (const target of root.querySelectorAll('[data-ha-map]')) {
+        if (!mapAttempts.has(target.dataset.haMap)) void loadVehicleMap(target);
+        else if (!maps.has(target.dataset.haMap) && !inFlight.has(target.dataset.haMap)) {
+          target.hidden = false;
+          const placeholder = target.parentElement?.querySelector('.frost-ha-location-grid span:last-child');
+          if (placeholder) placeholder.textContent = 'Map unavailable';
+        }
+      }
     }
     async function handle(event) {
       if (event.type === 'click' && event.detail !== 0 && draggedTrack?.contains(event.target)) {
@@ -716,7 +840,7 @@
         draggedTrack = null;
         return;
       }
-      const target = event.target?.closest?.('[data-ha-action], [data-ha-detail], [data-ha-map], [data-ha-slider-select], [data-ha-image-step], [data-ha-scene-step]');
+      const target = event.target?.closest?.('[data-ha-action], [data-ha-detail], [data-ha-map], [data-ha-slider-select], [data-ha-image-step], [data-ha-image-index], [data-ha-scene-step]');
       if (!target || !root.contains(target) || target.disabled || destroyed) return;
       if (target.hasAttribute?.('data-ha-scene-step')) {
         if (event.type !== 'click') return;
@@ -726,10 +850,13 @@
         paintScenes(track);
         return;
       }
-      if (target.hasAttribute?.('data-ha-image-step')) {
+      if (target.hasAttribute?.('data-ha-image-step') || target.hasAttribute?.('data-ha-image-index')) {
         if (event.type !== 'click') return;
         const track = target.closest('.frost-ha-image-carousel').querySelector('.frost-ha-image-track');
-        track.scrollBy({ left: Number(target.dataset.haImageStep) * track.clientWidth, behavior: 'instant' });
+        const index = target.dataset.haImageIndex !== undefined ? Number(target.dataset.haImageIndex)
+          : Math.round(track.scrollLeft / track.clientWidth) + Number(target.dataset.haImageStep);
+        track.scrollLeft = Math.max(0, Math.min(track.querySelectorAll('[data-ha-image]').length - 1, index)) * track.clientWidth;
+        paintImages(track);
         return;
       }
       if (target.hasAttribute?.('data-ha-slider-select')) {
@@ -755,17 +882,7 @@
       const key = target.dataset.haCapability || target.dataset.haMap;
       if (inFlight.has(key)) return;
       if (target.dataset.haMap) {
-        inFlight.add(key);
-        target.disabled = true;
-        if (feedback) feedback.textContent = 'Loading configured map provider...';
-        try { await showMap(target, feedback); }
-        catch (error) {
-          if (!destroyed && feedback) feedback.textContent = error.message || 'Map unavailable.';
-          if (!destroyed && typeof onError === 'function') onError(error);
-        } finally {
-          inFlight.delete(key);
-          if (!destroyed && target.isConnected) target.disabled = false;
-        }
+        await loadVehicleMap(target);
         return;
       }
       const parameters = {}, action = target.dataset.haAction;
@@ -817,10 +934,12 @@
     root.addEventListener('pointermove', scenePointerMove);
     root.addEventListener('pointerup', scenePointerUp);
     root.addEventListener('pointercancel', scenePointerUp);
+    root.addEventListener('keydown', imageKey);
     const viewport = root.ownerDocument?.defaultView;
     viewport?.addEventListener('resize', paintAllScenes);
     root.addEventListener('error', imageError, true);
     paintAllScenes();
+    loadMaps();
     function cleanup() {
       destroyed = true;
       for (const { map } of maps.values()) map.destroy();
@@ -834,6 +953,7 @@
       root.removeEventListener('pointermove', scenePointerMove);
       root.removeEventListener('pointerup', scenePointerUp);
       root.removeEventListener('pointercancel', scenePointerUp);
+      root.removeEventListener('keydown', imageKey);
       viewport?.removeEventListener('resize', paintAllScenes);
       drag = null;
       draggedTrack = null;
@@ -845,6 +965,10 @@
         .map(controls => [controls.dataset.haControls, controls.dataset.control]));
       const tracks = new Map([...root.querySelectorAll('[data-ha-scene-track]')]
         .map(track => [track.dataset.haSceneTrack, track.scrollLeft]));
+      const imageTracks = new Map([...root.querySelectorAll('[data-ha-image-track]')].map(track =>
+        [track.dataset.haImageTrack, track.querySelectorAll('[data-ha-image]')[Math.round(track.scrollLeft / track.clientWidth)]?.dataset.haImage]));
+      const openings = new Map([...root.querySelectorAll('[data-ha-openings]')]
+        .map(disclosure => [disclosure.dataset.haOpenings, disclosure.open]));
       const disclosures = new Map([...root.querySelectorAll('[data-ha-light]')].map(light => [light.dataset.haLight, {
         open: light.open,
         sections: new Map([...light.querySelectorAll('[data-ha-disclosure]')]
@@ -852,6 +976,11 @@
       }]));
       const staging = root.ownerDocument.createElement('div');
       staging.innerHTML = String(html);
+      const currentMapIds = new Set([...staging.querySelectorAll('[data-ha-map]')].map(target => target.dataset.haMap));
+      for (const id of mapErrors.keys()) if (!currentMapIds.has(id)) { mapErrors.delete(id); mapAttempts.delete(id); }
+      for (const disclosure of staging.querySelectorAll('[data-ha-openings]')) {
+        if (openings.has(disclosure.dataset.haOpenings)) disclosure.open = openings.get(disclosure.dataset.haOpenings);
+      }
       for (const light of staging.querySelectorAll('[data-ha-light]')) {
         const previous = disclosures.get(light.dataset.haLight);
         if (!previous) continue;
@@ -874,26 +1003,36 @@
             || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
           entry.map.destroy();
           maps.delete(id);
+          mapAttempts.delete(id);
           continue;
         }
         placeholder.replaceWith(entry.host);
         target.hidden = true;
-        const note = target.parentElement.querySelector('.frost-ha-note');
-        if (note) note.remove();
         entry.location = { id, name: target.dataset.mapLabel || 'Vehicle', coordinates: { latitude, longitude } };
         entry.target = target;
       }
       root.replaceChildren(...staging.childNodes);
+      if (mapErrors.size) {
+        const feedback = root.querySelector('.frost-ha-feedback');
+        if (feedback) feedback.textContent = [...mapErrors.values()][0];
+      }
       for (const track of root.querySelectorAll('[data-ha-scene-track]')) {
         track.scrollLeft = tracks.get(track.dataset.haSceneTrack) || 0;
         paintScenes(track);
       }
+      for (const track of root.querySelectorAll('[data-ha-image-track]')) {
+        const images = [...track.querySelectorAll('[data-ha-image]')];
+        const index = images.findIndex(image => image.dataset.haImage === imageTracks.get(track.dataset.haImageTrack));
+        track.scrollLeft = Math.max(0, index) * track.clientWidth;
+        paintImages(track);
+      }
       for (const entry of maps.values()) entry.map.update(null, [entry.location]);
+      loadMaps();
     };
     return cleanup;
   }
   const api = Object.freeze({ renderLights, renderEnergy, renderCar, bind, normalizeConfig, fieldsFor, sectionsFor,
-    energyModel, energyReading, vehicleModels, locationModel, health, numeric, mushroomLightRgb, localUrl });
+    energyModel, energyReading, vehicleModels, vehicleCapabilities, vehicleDetailSection, locationModel, health, numeric, mushroomLightRgb, localUrl });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else scope.FrostHomeAutomationWidgets = api;
 })(typeof window !== 'undefined' ? window : globalThis);

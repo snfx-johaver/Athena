@@ -12,10 +12,15 @@ The compact Car composition also adapts the inspected Vehicle Status Card
 v1.26.1 indicator, range and detail-tile templates used by the reference card.
 Its full MIT notice and source paths are in `third-party/vehicle-status-card.txt`.
 The engine and its HA runtime are not bundled. Default presentation uses a small
-indicator grid, one battery/range pill, an optional picture and compact detail
-tiles, without repeating the widget title. Security similarly uses opening-count
+indicator grid with expandable openings, one segmented battery/range pill, a
+vehicle-name header, optional swipeable pictures and grouped compact detail
+tiles. Shared vehicle prefixes are removed from source labels without changing
+explicit custom labels. Security similarly uses opening-count
 chips and alarm, lock, motion and camera-privacy tiles. Unmapped or incomplete
-coverage stays unknown, and unavailable alarm/vehicle commands stay disabled.
+coverage stays unknown. Alarm/lock/privacy and vehicle command buttons execute
+only individually exposed, supported Companion actions; unavailable commands
+stay disabled. Smoke and water readings are recognized without requiring every
+optional security category to be mapped.
 
 | Reference source | Native equivalent | Deliberate boundary |
 | --- | --- | --- |
@@ -23,8 +28,8 @@ coverage stays unknown, and unavailable alarm/vehicle commands stay disabled.
 | `src/energy-monitor/config.ts`, `data.ts`, renderer and editor | Graphics-first boundary-flow scene; signed grid and battery directions; solar, battery, EV, dedicated solar-to-EV/battery-to-EV readings; measured or verified calculated house power; absent equipment; W/kW/MW conversion; stale, bad-unit and balance warnings; width, units, threshold and animation options | No electrical roles inferred from names. Only explicit absence means zero. EV is not subtracted from house or used to infer source allocation. No history, billing, planning or device control. |
 | `src/car-advanced/config.ts`, `card.ts`, `editor.ts`; engine inspected, not copied | Indicators, Vehicle range, Images, Map, Buttons in configurable order; compact/advanced presets; multiple generic vehicles; item labels/icons/state/badge/bar, selection, visibility and ordering; electric range, charge state and progress; ordered state-selected images; authenticated location details; bounded controls or information/status buttons | No HA Jinja, custom Lovelace cards, arbitrary service/action scripts, template subscriptions, engine bundle, HA media descriptor/upload resolver, tire-card engine or hold/double-tap execution. |
 | Car `layout_config.section_order` | Native `sections:[{id,label,visible}]`; explicit omitted sections stay omitted; `[]` hides all | Shared Athena editor owns general density, appearance, layout, preview and persisted presentation. |
-| Car `mini_map` | Explicit exposed tracker; checked coordinates; configurable height/zoom/interaction; location-details disclosure; optional home-relative reading only when supplied; click-to-load reuse of the existing Navigator Google map provider | No automatic external location disclosure. The operator explicitly loads the map; only existing conversation-authorized map configuration is used. Missing provider configuration displays its concrete prerequisite. No new map provider, geocoding, history or HA custom map cards. |
-| Car `images` / `images_swipe` | Companion-configured vehicle picture through the authenticated opaque image capability; optional ordered same-origin overrides, carousel controls, scroll-snap, state predicates, height and contain/cover | No raw HA picture path or token reaches the browser; no remote image tracking. No coverflow, autoplay or HA image-entity/media resolution. |
+| Car `mini_map` | Explicit exposed tracker; checked coordinates; configurable height/zoom/interaction; location-details disclosure; optional home-relative reading only when supplied; automatic reuse of the existing Navigator Google map provider | Only existing conversation-authorized map configuration is used. Missing provider configuration displays its concrete prerequisite and a retry button, without an extra privacy/setup disclosure. No new map provider, geocoding, history or HA custom map cards. |
+| Car `images` / `images_swipe` | Companion-configured vehicle pictures through authenticated opaque image capabilities; optional ordered same-origin overrides, carousel dots, mouse drag, touch scroll-snap, keyboard navigation, state predicates, height and contain/cover; selection retained across refreshes | Multiple views require multiple exposed pictures or configured same-origin images. No raw HA picture path or token reaches the browser; no remote image tracking. No coverflow, autoplay or HA image-entity/media resolution. |
 | Car range and button layout | Range row/column arrangement, gauge maximum and target annotation; responsive button columns; safe native information views and site navigation | Charge target is presentation only, never a remote command. Commands exist only when Companion supplies an explicit bounded control. |
 
 ## Integration contract
@@ -40,7 +45,8 @@ Load the script as a side-effect module or a script tag; it publishes
   The caller posts to the authenticated bounded action route and refreshes
   confirmed state. No optimistic state or retry of real actions is performed.
   Optional `getMapConfiguration()` returns only the existing authorized Navigator
-  receipt's `mapConfiguration`; it is invoked only after clicking Show map.
+  receipt's `mapConfiguration`; it is invoked automatically for valid exposed
+  locations on binding, and after an explicit retry if loading fails.
   Optional `loadMapModule()` permits a test adapter; production dynamically reuses
   `navigatorMap.js` without importing any journey, route or saved-place data.
 - `normalizeConfig(kind, presentation)` validates widget-specific options while

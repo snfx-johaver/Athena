@@ -132,6 +132,29 @@ export default definePluginEntry({
         }
       },
     }) }, { optional: true, names: ['frost_navigator'] });
+    api.registerGatewayMethod('snfx.navigator.mapConfiguration', async options => {
+      const { params, client, signal, hasCurrentClientAuthority, respond } = options;
+      const assertCurrent = () => {
+        signal?.throwIfAborted();
+        if (client?.connect?.role !== 'operator' || !client.connect.scopes?.includes('operator.read')
+            || typeof hasCurrentClientAuthority !== 'function' || hasCurrentClientAuthority() !== true) {
+          throw new Error('native-navigator-read-required');
+        }
+      };
+      try {
+        assertCurrent();
+        if (!params || typeof params !== 'object' || Array.isArray(params) || Object.keys(params).length) {
+          throw new Error('invalid-map-configuration-request');
+        }
+        const { browserKey, vectorMapId } = setup.read();
+        const result = providers.createGoogleProvider({ browserKey, vectorMapId }).getMapConfiguration();
+        assertCurrent();
+        respond(true, result);
+      } catch (error) {
+        api.logger.warn('Native Navigator map configuration failed: ' + (error.code || 'native-navigator-map-unavailable'));
+        respond(false, undefined, { code: 'INVALID_REQUEST', message: 'native-navigator-map-unavailable' });
+      }
+    }, { scope: 'operator.read' });
     api.registerGatewayMethod('snfx.navigator.execute', async options => {
       const { params, client, signal, hasCurrentClientAuthority, respond } = options;
       const assertCurrent = () => {
