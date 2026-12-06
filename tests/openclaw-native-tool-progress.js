@@ -156,6 +156,24 @@ function mutateConversation(before, after) {
     const privateFailure = await execute([tool('result', 'exec', 'private-failure', { isError: true,
       result: { details: { code: PRIVATE, failurePhase: PRIVATE, error: PRIVATE } } })]);
     assert.deepEqual(privateFailure.lifecycle.find(event => event.code === 'tool_failed').toolFailure, {});
+    const completionFailure = await execute([
+      tool('start', 'exec', 'call_parent'),
+      tool('start', 'keeper_discovery_complete', 'tool_call:call_parent:0123456789abcdef01234567:keeper_discovery_complete:1'),
+      tool('result', 'keeper_discovery_complete', 'tool_call:call_parent:0123456789abcdef01234567:keeper_discovery_complete:1',
+        { isError: true, result: { details: { error: 'Invalid Keeper write input' } } }),
+      tool('result', 'exec', 'call_parent', { isError: true,
+        result: { details: { code: 'internal_error', failurePhase: 'bridge',
+          error: 'Error: Invalid Keeper write input    at openclaw-code-mode:user.js:2:23' } } }),
+    ]);
+    const completion = completionFailure.lifecycle.find(event => event.tool === 'keeper_discovery_complete'
+      && event.code === 'tool_failed');
+    assert.deepEqual(completion.toolFailure, { phase: 'input_validation', reason: 'invalid_keeper_write_input' });
+    assert.equal(completion.parentToolCallId, 'call_parent');
+    assert.equal(completionFailure.lifecycle.find(event => event.tool === 'exec'
+      && event.code === 'tool_failed').toolFailure.reason, 'invalid_keeper_write_input');
+    const privateCompletion = await execute([tool('result', 'keeper_discovery_complete', 'private-completion',
+      { isError: true, result: { details: { error: PRIVATE } } })]);
+    assert.deepEqual(privateCompletion.lifecycle.find(event => event.code === 'tool_failed').toolFailure, {});
     const returned = await execute([tool('result', 'session_status', 'returned', { isError: false })]);
     assert.equal(toolProgressEvents(returned.events)[0].metadata.code,
       'tool_result_received', 'A returned result must not become external-effect success');

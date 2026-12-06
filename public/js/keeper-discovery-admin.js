@@ -61,13 +61,14 @@
       + ` · Candidates: ${Number.isInteger(receipt.candidates) ? receipt.candidates : 'Unknown'}`
       + ` · Promoted: ${Number.isInteger(receipt.promoted) ? receipt.promoted : 'Unknown'}`
       + ` · Native tool failures: ${Number.isInteger(run.failures) ? run.failures : 'Unknown'}`
+      + `${run.completion_outcome ? ` · Completion: ${escape(run.completion_outcome)}` : ''}`
       + `${Number.isFinite(run.elapsed_ms) ? ` · ${run.elapsed_ms} ms` : ''}`
       + `${sources ? `<br><small>Sources: ${escape(sources)}</small>` : ''}`
       + (Number.isInteger(run.records_offered) ? `<br><small>Records offered: ${run.records_offered}</small>` : '')
       + (rejected ? `<br><small>Pre-AI exclusions: ${escape(Object.entries(rejected).map(([reason, count]) => `${reason}: ${count}`).join(', '))}</small>` : '')
       + (failures.length ? `<br><small>Native tool failures: ${escape(failures.map(item =>
         [item.tool, item.code, item.phase, item.reason].filter(Boolean).join(' / ')).join('; '))}</small>` : '')
-      + (run.native_code ? `<br><small>Native result: ${escape(run.native_code)}</small>` : '')
+      + (run.native_code ? `<br><small>Native ${run.native_code_source === 'tool' ? 'tool code' : 'result'}: ${escape(run.native_code)}</small>` : '')
       + (candidates.length ? `<ol>${candidates.map(candidate => {
         const evidence = (candidate.evidence || []).map(ref => {
           const excerpt = [...String(ref.excerpt || '')].slice(0, 220).join('');
