@@ -281,7 +281,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       inputEl: { value: 'Give me the latest agent status', style: {} }, isStreaming: false,
       sendBtn: { disabled: false },
       isSearchEnabled: false, isMcpEnabled: false, shouldUseWebSearch: () => false,
-      currentProvider: 'openclaw', interactionMode: 'agent',
+      currentProvider: 'openclaw', interactionMode: 'agent', experience: 'agent',
       window: { SNFXNativeAgentModeEnabled: true },
       browserWorkerCutoverEnabled: true,
       appendMessage() {}, chatHistory: [], boundSearchContext() {},

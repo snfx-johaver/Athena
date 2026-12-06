@@ -1003,6 +1003,7 @@ test('shipped native text and voice route simple URLs once; compound requests an
   const context = vm.createContext({
     window: { SNFXNativeAgentModeEnabled: true, dispatchEvent: event => presentations.push(event.detail) },
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
+    experience: 'agent',
     historyClearGeneration: 0, browserConversationGeneration: 1,
     historyClearing: false, isStreaming: false, chatHistory: [],
     sendBtn: { disabled: false }, inputEl: { value: '', style: {} },
