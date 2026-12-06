@@ -12726,7 +12726,7 @@
                   var confirmIssueButton = document.createElement('button');
                   confirmIssueButton.type = 'button';
                   confirmIssueButton.className = 'btn btn-primary frost-forge-confirm';
-                  confirmIssueButton.innerHTML = window.SNFXExecutiveBoards.icon('check') + ' Confirm issue';
+                  confirmIssueButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg> Confirm issue';
                   var rejectIssueButton = document.createElement('button');
                   rejectIssueButton.type = 'button';
                   rejectIssueButton.className = 'btn frost-forge-confirm';
