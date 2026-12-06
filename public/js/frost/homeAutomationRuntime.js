@@ -1,6 +1,6 @@
 import './homeAutomationConfig.js?v=2';
 import './homeSecurityModel.js?v=3';
-import './homeAutomationWidgets.js?v=7';
+import './homeAutomationWidgets.js?v=8';
 import { mountControlWidget } from './controlWidgets.js?v=18';
 import { widgetIcon } from './widgetIcons.js?v=6';
 import { enhanceFrostDialog } from './dialogWindow.js?v=3';
@@ -298,20 +298,16 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
 }
 
 export async function homeAutomationMapConfiguration() {
-  const identity = window._frostNavigatorConversation?.()?.id;
-  if (!identity) throw new Error('Open an existing Frost conversation to use the configured Navigator map.');
   const request = new AbortController();
   const deadline = setTimeout(() => request.abort(), 20000);
   try {
-    const response = await window.snfxCsrfFetch('/api/frost/navigator/conversations/' + encodeURIComponent(identity), {
+    const response = await window.snfxCsrfFetch('/api/frost/navigator/map-configuration', {
       method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ operation: 'snapshot' }), signal: request.signal,
+      body: JSON.stringify({}), signal: request.signal,
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.message || 'Configured map is unavailable.');
-    if (identity !== window._frostNavigatorConversation?.()?.id || result.source !== 'navigator'
-        || result.capability !== 'snapshot' || result.conversationId !== identity) throw new Error('Map configuration is no longer current.');
-    return result.mapConfiguration;
+    return result;
   } finally { clearTimeout(deadline); }
 }
 

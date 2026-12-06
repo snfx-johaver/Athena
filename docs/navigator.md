@@ -8,6 +8,15 @@ Once enabled or opened, Navigator starts expanded and loads its configured map
 automatically; collapse/minimize still releases the map. The existing Frost
 composer and microphone remain in the existing conversation.
 
+The Home Automation car map separately reads only the Google browser map
+configuration through an authenticated, CSRF-protected request and the native
+plugin's `operator.read` map-configuration method. It needs no selected
+conversation and receives no journey, saved-place or server-key data. It shows
+the current vehicle position exposed by Companion; journey data remains in
+Navigator. Home Automation must be enabled and the restricted browser key
+configured. An older plugin without this method must be updated and activated
+in the existing OpenClaw runtime separately from the Athena app update.
+
 ## Implemented surface
 
 - Collapsed, expanded, focused and minimized journey states, plus close/clear.

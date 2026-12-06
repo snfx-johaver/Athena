@@ -1,4 +1,4 @@
-import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=7';
+import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=8';
 import { createUnifiCameraWidget } from './unifiCameraWidget.js?v=10';
 import { attachHomeAutomationEditor } from './homeAutomationEditor.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=22';

@@ -689,6 +689,7 @@
     const inFlight = new Set();
     const maps = new Map();
     const mapAttempts = new Set();
+    const mapErrors = new Map();
     let drag;
     let draggedTrack;
     function paintScenes(track) {
@@ -763,8 +764,8 @@
       if (output) output.textContent = target.value + (target.hasAttribute('data-ha-percent') ? '%'
         : target.hasAttribute('data-ha-hue') ? '\u00b0' : ' K');
     };
-    async function showMap(target, feedback) {
-      if (typeof getMapConfiguration !== 'function') throw new Error('Select a conversation and configure the restricted browser mapping key in Admin > Widgets > Navigator.');
+    async function showMap(target) {
+      if (typeof getMapConfiguration !== 'function') throw new Error('Configure the restricted browser mapping key in Admin > Widgets > Navigator.');
       const configuration = await getMapConfiguration();
       if (destroyed || !target.isConnected || !root.contains(target)) return;
       if (configuration?.provider !== 'google' || !configuration.configured || !configuration.browserKey) {
@@ -789,21 +790,26 @@
       const location = { id: target.dataset.haMap, name: target.dataset.mapLabel || 'Vehicle',
         coordinates: { latitude, longitude } };
       maps.set(target.dataset.haMap, { map, host, target, location, mapConfiguration: configuration });
+      mapErrors.delete(target.dataset.haMap);
       map.update(null, [location]);
       if (target.dataset.mapInteraction === 'false') map.drivingSafe(true, 0);
       target.hidden = true;
-      if (feedback) feedback.textContent = '';
+      const feedback = root.querySelector('.frost-ha-feedback');
+      if (feedback) feedback.textContent = [...mapErrors.values()][0] || '';
     }
     async function loadVehicleMap(target) {
       const key = target.dataset.haMap;
       if (destroyed || inFlight.has(key) || maps.has(key)) return;
-      const feedback = root.querySelector('.frost-ha-feedback');
       inFlight.add(key);
       mapAttempts.add(key);
       target.disabled = true;
-      try { await showMap(target, feedback); }
+      try { await showMap(target); }
       catch (error) {
-        if (!destroyed && feedback) feedback.textContent = error.message || 'Map unavailable.';
+        if (!destroyed) {
+          mapErrors.set(key, error.message || 'Map unavailable.');
+          const currentFeedback = root.querySelector('.frost-ha-feedback');
+          if (currentFeedback) currentFeedback.textContent = mapErrors.get(key);
+        }
         const placeholder = target.parentElement?.querySelector('.frost-ha-location-grid span:last-child');
         if (placeholder) placeholder.textContent = 'Map unavailable';
         if (!destroyed && typeof onError === 'function') onError(error);
@@ -970,6 +976,8 @@
       }]));
       const staging = root.ownerDocument.createElement('div');
       staging.innerHTML = String(html);
+      const currentMapIds = new Set([...staging.querySelectorAll('[data-ha-map]')].map(target => target.dataset.haMap));
+      for (const id of mapErrors.keys()) if (!currentMapIds.has(id)) { mapErrors.delete(id); mapAttempts.delete(id); }
       for (const disclosure of staging.querySelectorAll('[data-ha-openings]')) {
         if (openings.has(disclosure.dataset.haOpenings)) disclosure.open = openings.get(disclosure.dataset.haOpenings);
       }
@@ -1004,6 +1012,10 @@
         entry.target = target;
       }
       root.replaceChildren(...staging.childNodes);
+      if (mapErrors.size) {
+        const feedback = root.querySelector('.frost-ha-feedback');
+        if (feedback) feedback.textContent = [...mapErrors.values()][0];
+      }
       for (const track of root.querySelectorAll('[data-ha-scene-track]')) {
         track.scrollLeft = tracks.get(track.dataset.haSceneTrack) || 0;
         paintScenes(track);
