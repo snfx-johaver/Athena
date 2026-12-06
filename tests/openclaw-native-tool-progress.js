@@ -171,6 +171,22 @@ function mutateConversation(before, after) {
     assert.equal(completion.parentToolCallId, 'call_parent');
     assert.equal(completionFailure.lifecycle.find(event => event.tool === 'exec'
       && event.code === 'tool_failed').toolFailure.reason, 'invalid_keeper_write_input');
+    for (const [message, reason, phase] of [
+      ['existing_entity_id must be a UUID', 'invalid_existing_entity_id', 'validation'],
+      ['Selected entity was not offered by this native batch', 'entity_not_offered', 'validation'],
+      ['Entity label must be meaningful and literally evidenced or a resolved first-person sender', 'entity_label_not_evidenced', 'validation'],
+      ['Aborted', 'aborted', 'execution'],
+    ]) {
+      const observed = await execute([
+        tool('result', 'keeper_discovery_complete', 'child', { isError: true, result: { details: { error: message } } }),
+        tool('result', 'exec', 'parent', { isError: true, result: { details: {
+          failurePhase: 'bridge', error: `Error: ${message}    at openclaw-code-mode:user.js:2:23`,
+        } } }),
+      ]);
+      assert.deepEqual(observed.lifecycle.find(event => event.tool === 'keeper_discovery_complete').toolFailure,
+        { phase, reason });
+      assert.equal(observed.lifecycle.find(event => event.tool === 'exec').toolFailure.reason, reason);
+    }
     const privateCompletion = await execute([tool('result', 'keeper_discovery_complete', 'private-completion',
       { isError: true, result: { details: { error: PRIVATE } } })]);
     assert.deepEqual(privateCompletion.lifecycle.find(event => event.code === 'tool_failed').toolFailure, {});

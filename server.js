@@ -40,7 +40,7 @@ const { createKeeperRepository } = require('./migrate/keeperRepository');
 const { createKeeperExtensions } = require('./lib/keeperExtensions');
 const { createKeeperGraphSyncService } = require('./lib/keeperGraphSyncService');
 const { createKeeperAthenaEnrichment } = require('./lib/keeperAthenaEnrichment');
-const { createKeeperContentDiscovery } = require('./lib/keeperContentDiscovery');
+const { createKeeperContentDiscovery, MANUAL_NATIVE_TIMEOUT_MS } = require('./lib/keeperContentDiscovery');
 const { PRIVATE_KEEPER_OWNER } = require('./lib/keeperScope');
 const { createFrostPresentationRouter, COUNCIL_PERSONA_KEYS, presentationBoardTabs } = require('./lib/frostPresentation');
 const dal = require('./migrate/dal');
@@ -4158,6 +4158,12 @@ app.get('/api/admin/architecture/discovery/run/:runId', requireAuth, moduleAdmin
     res.json(result);
   } catch (error) { next(error); }
 });
+app.put('/api/admin/architecture/discovery/run/:runId/reconcile', requireAuth, moduleAdministrator, verifyCsrf, async (req, res, next) => {
+  architectureHeaders(res);
+  if (!keeperContentDiscovery) return res.status(503).json({ error: 'Native Knowledge Discovery is unavailable' });
+  if (!req.body || Object.keys(req.body).length) return res.status(400).json({ error: 'No reconciliation inputs are accepted' });
+  try { res.json(await keeperContentDiscovery.reconcileManualRun(PRIVATE_KEEPER_OWNER, req.params.runId)); } catch (error) { next(error); }
+});
 app.put('/api/admin/architecture/discovery/run', requireAuth, moduleAdministrator, verifyCsrf, async (req, res, next) => {
   architectureHeaders(res);
   if (!keeperContentDiscovery) return res.status(503).json({ error: 'Native Knowledge Discovery is unavailable' });
@@ -4166,7 +4172,7 @@ app.put('/api/admin/architecture/discovery/run', requireAuth, moduleAdministrato
     const result = await keeperContentDiscovery.runManual(PRIVATE_KEEPER_OWNER, ({ runId, onLifecycleEvent }) =>
       runOpenclawConversation({
         env: getGatewayEnv(), reservedRunId: runId, sessionId: `keeper-manual-discovery-${runId}`,
-        clientVersion: pkg.version, timeoutMs: 120000,
+        clientVersion: pkg.version, timeoutMs: MANUAL_NATIVE_TIMEOUT_MS,
         messages: [{ role: 'user', content: nativeContentDiscoveryMessage({ manual: true }) }],
         onLifecycleEvent,
       }));
