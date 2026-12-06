@@ -154,6 +154,14 @@ export a corpus, add backup machinery or copy instance values into source.
    actual current quotes/versions. Empty candidates is legitimate. A durable
    receipt prevents this same run from taking a second batch, including after
    matching failure. No shell, alternate sources, fanout, sends or board writes.
+   The Admin manual one-shot with Background AI Off is a separate explicit
+   admission to the same native-main tools; it does not enable Auto. In Code
+   Mode the returned catalog descriptor is invoked with `.call(arguments)`.
+   Before leasing, the manual batch rechecks the current admitted source version
+   and deterministic value filter for at most four queued records. Its durable
+   receipt distinguishes records offered, pre-AI exclusions and bounded native
+   tool failure metadata from the Keeper completion receipt. Native terminal
+   status or model selection alone does not establish inference or extraction.
 6. **Return Off and assess actual evidence.** After the single terminal result,
    immediately set/read back Off and confirm the job still disabled. Record
    counts/timing only: evaluated/low-value/pending/running/failed work, actual

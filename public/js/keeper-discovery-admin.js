@@ -53,14 +53,20 @@
     const receipt = run.receipt || {};
     const sources = Object.entries(run.source_counts || {}).map(([source, count]) => `${source}: ${count}`).join(', ');
     const candidates = Array.isArray(run.candidate_records) ? run.candidate_records : [];
+    const failures = Array.isArray(run.native_tool_failures) ? run.native_tool_failures : [];
+    const rejected = run.rejected_before_ai || receipt.rejected_before_ai;
     output.innerHTML = `<strong>Manual run: ${escape(run.status || 'unknown')}</strong>`
       + ` · Model: ${escape(run.model || 'not reported')}`
       + ` · Records: ${Number.isInteger(receipt.evaluated) ? receipt.evaluated : 'Unknown'}`
       + ` · Candidates: ${Number.isInteger(receipt.candidates) ? receipt.candidates : 'Unknown'}`
       + ` · Promoted: ${Number.isInteger(receipt.promoted) ? receipt.promoted : 'Unknown'}`
-      + ` · Failures: ${Number.isInteger(run.failures) ? run.failures : 0}`
+      + ` · Native tool failures: ${Number.isInteger(run.failures) ? run.failures : 'Unknown'}`
       + `${Number.isFinite(run.elapsed_ms) ? ` · ${run.elapsed_ms} ms` : ''}`
       + `${sources ? `<br><small>Sources: ${escape(sources)}</small>` : ''}`
+      + (Number.isInteger(run.records_offered) ? `<br><small>Records offered: ${run.records_offered}</small>` : '')
+      + (rejected ? `<br><small>Pre-AI exclusions: ${escape(Object.entries(rejected).map(([reason, count]) => `${reason}: ${count}`).join(', '))}</small>` : '')
+      + (failures.length ? `<br><small>Native tool failures: ${escape(failures.map(item =>
+        [item.tool, item.code, item.phase, item.reason].filter(Boolean).join(' / ')).join('; '))}</small>` : '')
       + (run.native_code ? `<br><small>Native result: ${escape(run.native_code)}</small>` : '')
       + (candidates.length ? `<ol>${candidates.map(candidate => {
         const evidence = (candidate.evidence || []).map(ref => {
