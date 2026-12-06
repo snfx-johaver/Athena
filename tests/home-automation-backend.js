@@ -127,6 +127,7 @@ async function main() {
     profileItem('mode', 'vehicle.select', 'charge_mode_select', 'manual',
       [{ action: 'select_option', parameters: { option: { type: 'string', options: ['manual', 'timed'] } } }]),
     profileItem('lock', 'vehicle.lock', 'lock', 'locked', [{ action: 'unlock', parameters: {} }]),
+    profileItem('climate', 'vehicle.climate', 'climate_entity', 'heat', []),
     profileItem('command', 'vehicle.command', 'commands', 'unknown',
       [{ action: 'stop_charger', parameters: {} }]),
   ];
@@ -134,6 +135,14 @@ async function main() {
   profile.groups.vehicles = profile.capabilities.map(item => item.id);
   const projectedProfile = projectSnapshot(profile, now);
   const actionFor = (id, action, parameters = {}) => ({ capabilityId: id, action, parameters, expectedRevision: 'revision1' });
+  assert.equal(projectedProfile.capabilities.find(item => item.id === 'climate').state, 'heat');
+  assert.throws(() => validateAction(actionFor('climate', 'turn_on'), projectedProfile, now), /not-exposed/);
+  const invalidClimate = structuredClone(profile);
+  invalidClimate.capabilities.find(item => item.id === 'climate').controls.push({ action: 'turn_on', parameters: {} });
+  assert.throws(() => projectSnapshot(invalidClimate, now), /invalid-card-profile/);
+  invalidClimate.capabilities.find(item => item.id === 'climate').controls = [];
+  invalidClimate.capabilities.find(item => item.id === 'climate').kind = 'vehicle.reading';
+  assert.throws(() => projectSnapshot(invalidClimate, now), /invalid-card-profile/);
   assert.equal(validateAction(actionFor('target', 'set_value', { value: 85 }), projectedProfile, now).parameters.value, 85);
   for (const value of [49, 101, 82, '85']) assert.throws(() =>
     validateAction(actionFor('target', 'set_value', { value }), projectedProfile, now), /invalid-number/);

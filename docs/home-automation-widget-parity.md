@@ -85,6 +85,8 @@ remain unavailable. Ordinary non-profile vehicles retain their existing UI.
 Indicator more-info is a native Athena dialog, not the HA dialog; it exposes
 lock/unlock only when individually authorized. The six subcards replace the
 main card until closed; opening one never sends a device action.
+The separately selected climate entity is a read-only row, distinct from the
+climate state sensor; it grants no thermostat controls.
 
 Companion must explicitly approve every source, switch and bounded native action.
 Number bounds and selection options are checked against the latest snapshot on
@@ -93,7 +95,8 @@ Commands are accepted by Home Assistant, not proof of a physical effect;
 rejections remain visible. Vehicle location history additionally requires its
 own Companion opt-in. The authenticated endpoint returns at most 300 points for
 the preceding twelve hours; missing history is reported rather than inferred
-from the current position. It never uses Navigator journey data. The map uses
+from the current position. One recorded point is accepted without drawing a
+path. It never uses Navigator journey data. The map uses
 the separate Navigator map-configuration endpoint and does not require a
 conversation. Provider configuration and the Companion profile must be selected
 and approved by the operator. Exact HA rendering and physical operation remain

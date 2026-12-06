@@ -501,6 +501,16 @@
       ? { ...item, label: text(item.label).slice(prefix.length).trim() } : item);
   }
   function vehicleIcon(capability) {
+    if (capability.attributes?.cardProfile === 'vehicle_card_v1') {
+      const icons = {
+        mileage: 'mileage', movement: 'movement', lock: 'lock', charging: 'charging',
+        charge_remaining: 'time', opening_doors: 'openings', opening_windows: 'window',
+        opening_trunk: 'openings', opening_hood: 'openings',
+        door_front_left: 'openings', door_front_right: 'openings', door_rear_left: 'openings', door_rear_right: 'openings',
+        window_front_left: 'window', window_front_right: 'window', window_rear_left: 'window', window_rear_right: 'window',
+      };
+      if (icons[capability.attributes.cardSlot]) return icons[capability.attributes.cardSlot];
+    }
     const explicit = text(capability.icon || capability.attributes?.icon);
     if (explicit) return explicit;
     if (role(capability) === 'vehicle.openings') {
@@ -527,6 +537,20 @@
   }
   function vehicleValue(capability) {
     if (health(capability)) return displayValue(capability);
+    if (capability.attributes?.cardProfile === 'vehicle_card_v1') {
+      const slot = capability.attributes.cardSlot;
+      const slots = {
+        movement: { on: 'Moving', off: 'Not moving' },
+        charging: { on: 'Charging', off: 'Not charging' },
+        opening_doors: { on: 'Open', off: 'Closed' }, opening_windows: { on: 'Open', off: 'Closed' },
+        opening_trunk: { on: 'Open', off: 'Closed' }, opening_hood: { on: 'Open', off: 'Closed' },
+        door_front_left: { on: 'Open', off: 'Closed' }, door_front_right: { on: 'Open', off: 'Closed' },
+        door_rear_left: { on: 'Open', off: 'Closed' }, door_rear_right: { on: 'Open', off: 'Closed' },
+        window_front_left: { on: 'Open', off: 'Closed' }, window_front_right: { on: 'Open', off: 'Closed' },
+        window_rear_left: { on: 'Open', off: 'Closed' }, window_rear_right: { on: 'Open', off: 'Closed' },
+      };
+      if (slots[slot]?.[capability.state]) return slots[slot][capability.state];
+    }
     const labels = {
       'vehicle.movement': { on: 'Moving', off: 'Not moving' },
       'vehicle.charging': { on: 'Charging', off: 'Not charging' },
@@ -729,11 +753,13 @@
   }
   function cardRange(vehicle) {
     const battery = cardSlot(vehicle, 'battery_soc'), range = cardSlot(vehicle, 'range'), target = cardSlot(vehicle, 'charge_target');
+    const charging = cardSlot(vehicle, 'charge_state');
     const charge = numeric(battery?.state), goal = numeric(target?.state);
     const valid = !health(battery) && charge !== undefined && charge >= 0 && charge <= 100;
     const targetValid = !health(target) && goal !== undefined && goal >= 0 && goal <= 100;
     const color = charge >= 80 ? '#2e7d32' : charge >= 60 ? '#66bb6a' : charge >= 40 ? '#ffd54f' : charge >= 20 ? '#f0ad4e' : '#d9534f';
-    const content = [battery, range].map(item => item ? `<button type="button" data-ha-detail="${escape(item.id)}">${escape(vehicleValue(item))}</button>` : '<span>Not exposed</span>').join('');
+    const batteryIcon = `<span class="frost-ha-card-battery${!health(charging) && charging.state === 'charging' ? ' is-charging' : ''}">${iconHtml('battery')}</span>`;
+    const content = [battery, range].map((item, index) => item ? `<button type="button" data-ha-detail="${escape(item.id)}">${index === 0 ? batteryIcon : ''}${escape(vehicleValue(item))}</button>` : `<span>${index === 0 ? batteryIcon : ''}Not exposed</span>`).join('');
     return `<div class="frost-ha-card-range" style="--ha-charge:${valid ? charge : 0}%;--ha-charge-color:${color}"><div>${content}</div><div class="frost-ha-card-range-bar">${targetValid ? `<span class="frost-ha-card-target" style="left:${goal}%" title="Charge target ${goal}%" aria-label="Charge target ${goal}%"></span>` : '<span class="frost-ha-card-target-unavailable">Charge target unavailable</span>'}</div></div>`;
   }
   function renderVehicleCard(vehicle, config, revision) {
@@ -750,7 +776,7 @@
         ['external_power', 'External power'], ['charge_led', 'LED']]);
     const climate = grid(command('start_climate_control', 'Start climate 21°C') + command('stop_climatisation', 'Stop climate')
       + command('start_climate_control_glass_seats', 'Climate 21°C, glass and seats') + command('start_climate_control_glass', 'Climate 21°C and glass'))
-      + list([['climate_state', 'Climate'], ['climate_remaining', 'Remaining'], ['climate_at_unlock', 'Climate at unlock', true],
+      + list([['climate_entity', 'Climatisation'], ['climate_state', 'Climate state'], ['climate_remaining', 'Remaining'], ['climate_at_unlock', 'Climate at unlock', true],
         ['seat_front_left', 'Front left seat', true], ['seat_front_right', 'Front right seat', true],
         ['seat_rear_left', 'Rear left seat', true], ['seat_rear_right', 'Rear right seat', true]]);
     const lock = cardSlot(vehicle, 'lock');
@@ -966,7 +992,7 @@
       const history = await getVehicleHistory(target.dataset.haMap, target.dataset.haRevision);
       if (destroyed || maps.get(mapKey(target)) !== entry || entry.target !== target) return;
       if (!Array.isArray(history?.samples)) throw new Error('Vehicle location history is unavailable.');
-      if (history.samples.length < 2) throw new Error('Not enough vehicle location history to draw a path.');
+      if (history.samples.length === 0) throw new Error('Vehicle location history is unavailable.');
       entry.history = history.samples;
       const zone = target.parentElement?.querySelector('[data-ha-map-zone]');
       if (zone && typeof history.zone === 'string' && history.zone) zone.textContent = history.zone;

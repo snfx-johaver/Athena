@@ -163,6 +163,9 @@
 .frost-ha-card-range { margin-block: .6rem; }
 .frost-ha-card-range > div:first-child { display: flex; justify-content: space-between; }
 .frost-ha-card-range button { border: 0; background: transparent; padding: 0 .25rem; }
+.frost-ha-card-range button:first-child, .frost-ha-card-range > div:first-child > span:first-child { display: inline-flex; align-items: center; gap: .25rem; }
+.frost-ha-card-battery.is-charging { animation: frost-ha-battery-charge 1.2s ease-in-out infinite alternate; }
+@keyframes frost-ha-battery-charge { from { opacity: .4; } to { opacity: 1; } }
 .frost-ha-card-range-bar { position: relative; height: 20px; border-radius: 10px; background: var(--surface-control); }
 .frost-ha-card-range-bar::before { content: ''; display: block; width: 100%; height: 100%; border-radius: 10px; clip-path: inset(0 calc(100% - var(--ha-charge)) 0 0); background: linear-gradient(to right, #d9534f 0%, #f0ad4e 20%, #ffd54f 40%, #66bb6a 60%, #2e7d32 80%); }
 .frost-ha-card-target { position: absolute; top: -3px; height: 26px; width: 3px; background: var(--text); transform: translateX(-50%); }
@@ -177,4 +180,7 @@
 .frost-ha-image-track[data-ha-fade] > figure > * { transition: opacity .5s ease; }
 .frost-ha-profile-map-dialog .frost-ha-map { height: auto !important; aspect-ratio: 16 / 9; }
 .frost-ha-profile [data-ha-card-page="location"] .frost-ha-map { height: auto !important; aspect-ratio: 16 / 9; }
-@media (prefers-reduced-motion: reduce) { .frost-ha-image-track[data-ha-fade] > figure > * { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .frost-ha-image-track[data-ha-fade] > figure > * { transition: none; }
+  .frost-ha-card-battery.is-charging { animation: none; }
+}

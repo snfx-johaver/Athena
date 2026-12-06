@@ -362,6 +362,8 @@ check('opt-in car profile uses two current images and six inline pages without e
     item('target', 'vehicle.number', 'charge_target', 80, [{ action: 'set_value', parameters: { value: { type: 'number', min: 50, max: 100, step: 5 } } }]),
     item('mode', 'vehicle.select', 'charge_mode_select', 'manual', [{ action: 'select_option', parameters: { option: { type: 'string', options: ['manual', 'timed'] } } }]),
     item('charge', 'vehicle.reading', 'charge_state', 'charging'),
+    item('climate-entity', 'vehicle.climate', 'climate_entity', 'heat'),
+    item('climate-state', 'vehicle.reading', 'climate_state', 'on'),
     item('commands', 'vehicle.command', 'commands', null, [{ action: 'stop_charger', parameters: {} }]),
     ...[0, 1].map(index => capability('picture' + index, 'vehicle.image', null,
       { attributes: { ...attributes, pictureIndex: index } })),
@@ -382,6 +384,9 @@ check('opt-in car profile uses two current images and six inline pages without e
   assert.match(html, /data-ha-action="set_value"/);
   assert.match(html, /data-ha-action="select_option"/);
   assert.match(html, /title="Charge target 80%"/);
+  assert.match(html, /<dt>Climatisation<\/dt><dd>Heat<\/dd>/);
+  assert.match(html, /<dt>Climate state<\/dt><dd>on<\/dd>/);
+  assert.doesNotMatch(html, /data-ha-capability="climate-entity"/);
   assert.match(widgets.cardMoreInfo(data.capabilities[0], data.revision), /data-ha-action="unlock"/);
   assert.doesNotMatch(html.slice(0, html.indexOf('data-ha-card-page=')), /data-ha-action="stop_charger"/);
   data.capabilities.find(value => value.id === 'picture0').observedAt = null;
@@ -390,6 +395,44 @@ check('opt-in car profile uses two current images and six inline pages without e
   assert.match(widgets.renderCar(data), /vehicle-images\/picture1\?revision=exposure-1&amp;observed=static/);
   const unavailable = widgets.cardMoreInfo({ ...data.capabilities[0], state: 'unknown' }, data.revision);
   assert.match(unavailable, /data-ha-action="unlock"[^>]* disabled/);
+});
+
+check('profile slots give Companion readings semantic icons and states, and charging animates only from charge state', () => {
+  const attributes = { vehicleId: 'v', vehicleLabel: 'Vehicle', cardProfile: 'vehicle_card_v1' };
+  const item = (id, kind, state, extra = {}) => capability(id, kind, state, {
+    label: 'Unrelated label', attributes: { ...attributes, cardSlot: id }, ...extra,
+  });
+  const data = snapshot([
+    item('mileage', 'vehicle.reading', '123', { unit: 'km' }),
+    item('movement', 'vehicle.reading', 'on'), item('lock', 'vehicle.lock', 'locked'),
+    item('charging', 'vehicle.switch', 'off'), item('charge_remaining', 'vehicle.reading', '30', { unit: 'min' }),
+    item('opening_doors', 'vehicle.reading', 'on'), item('opening_windows', 'vehicle.reading', 'off'),
+    item('opening_trunk', 'vehicle.reading', 'on'), item('opening_hood', 'vehicle.reading', 'off'),
+    item('battery_soc', 'vehicle.reading', '55'), item('charge_state', 'vehicle.reading', 'charging'),
+  ]);
+  let html = widgets.renderCar(data);
+  for (const [id, icon, value] of [
+    ['mileage', 'mileage', '123 km'], ['movement', 'movement', 'Moving'], ['lock', 'lock', 'Locked'],
+    ['charging', 'charging', 'Not charging'], ['charge_remaining', 'time', '30 min'],
+    ['opening_doors', 'openings', 'Open'], ['opening_windows', 'window', 'Closed'],
+    ['opening_trunk', 'openings', 'Open'], ['opening_hood', 'openings', 'Closed'],
+  ]) {
+    const indicator = html.match(new RegExp(`<button type="button" class="frost-ha-card-indicator" data-ha-detail="${id}">([\\s\\S]*?)</button>`));
+    assert.ok(indicator, `${id} indicator exists`);
+    assert.match(indicator[1], new RegExp(`data-icon="${icon}"`));
+    assert.match(indicator[1], new RegExp(`<strong>${value}</strong>`));
+  }
+  assert.match(html, /frost-ha-card-battery is-charging"><svg[^>]*data-icon="battery"/);
+  const charge = data.capabilities.find(value => value.id === 'charge_state');
+  for (const state of ['off', 'unknown', 'unavailable', 'Charging']) {
+    charge.state = state;
+    html = widgets.renderCar(data);
+    assert.match(html, /frost-ha-card-battery"><svg[^>]*data-icon="battery"/);
+    assert.doesNotMatch(html, /frost-ha-card-battery is-charging/);
+  }
+  charge.state = 'charging';
+  charge.available = false;
+  assert.doesNotMatch(widgets.renderCar(data), /frost-ha-card-battery is-charging/);
 });
 
 async function checkControls() {
@@ -573,6 +616,18 @@ async function checkProfileHistory() {
   assert.deepEqual(updates.at(-1)[2].history, history);
   cleanup();
   history = [{ latitude: 52, longitude: 5 }];
+  const parked = widgets.bind(root, {
+    getMapConfiguration: async () => ({ provider: 'google', configured: true, browserKey: 'fixture' }),
+    getVehicleHistory: async () => ({ samples: history }),
+    loadMapModule: async () => ({ createNavigatorMap: async () => ({ update: (...args) => updates.push(args), destroy() {} }) }),
+    onError: error => errors.push(error.message),
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(updates.at(-1)[2].history, history, 'A recorded parked baseline is retained without inventing a second point');
+  assert.equal(target.hidden, true);
+  assert.equal(feedback.textContent, '');
+  parked();
+  history = [];
   const failed = widgets.bind(root, {
     getMapConfiguration: async () => ({ provider: 'google', configured: true, browserKey: 'fixture' }),
     getVehicleHistory: async () => ({ samples: history }),
@@ -580,12 +635,22 @@ async function checkProfileHistory() {
     onError: error => errors.push(error.message),
   });
   await new Promise(resolve => setImmediate(resolve));
-  assert.match(feedback.textContent, /Not enough vehicle location history/);
-  assert.equal(target.hidden, false, 'Insufficient history exposes a retry');
-  assert.equal(updates.at(-1)[2], undefined, 'A single point is never presented as a path');
+  assert.match(feedback.textContent, /Vehicle location history is unavailable/);
+  assert.equal(target.hidden, false, 'Missing history exposes a retry');
+  assert.equal(updates.at(-1)[2], undefined, 'Missing history never fabricates a path');
   failed();
+  const rejected = widgets.bind(root, {
+    getMapConfiguration: async () => ({ provider: 'google', configured: true, browserKey: 'fixture' }),
+    getVehicleHistory: async () => { throw new Error('Recorder history unavailable'); },
+    loadMapModule: async () => ({ createNavigatorMap: async () => ({ update: (...args) => updates.push(args), destroy() {} }) }),
+    onError: error => errors.push(error.message),
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(feedback.textContent, /Recorder history unavailable/);
+  assert.equal(target.hidden, false);
+  rejected();
   checks++;
-  console.log('  passed: opted-in history stays separate from Navigator and insufficient history is visible');
+  console.log('  passed: opted-in history preserves parked baselines and reports missing data');
 }
 async function checkCarBrowsing() {
   const listeners = new Map();
