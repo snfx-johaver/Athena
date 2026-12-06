@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.99.11](https://github.com/snfx-johaver/Athena/compare/v5.99.10...v5.99.11) (2026-12-06)
+
+
+### Fixed
+
+* **home-automation:** load car map without conversation ([#558](https://github.com/snfx-johaver/Athena/issues/558)) ([b2c4747](https://github.com/snfx-johaver/Athena/commit/b2c47475533316a06746c1a1cd7746e33f486acd))
+
 ## [5.99.10](https://github.com/snfx-johaver/Athena/compare/v5.99.9...v5.99.10) (2026-12-05)
 
 
