@@ -467,8 +467,12 @@ async function checkMap() {
   assert.match(feedback.textContent, /restricted browser mapping key/);
   assert.equal(target.hidden, false, 'Failed auto-load exposes a retry');
   assert.equal(errors.length, 1);
+  feedback.textContent = '';
+  failed.render('<section><button data-ha-map="position"></button></section>');
+  assert.match(feedback.textContent, /restricted browser mapping key/, 'Refresh retains actionable map failure');
+  targets = [target];
   await listeners.get('click')({ type: 'click', target, preventDefault() {} });
-  assert.equal(calls.length, 2, 'Explicit retry requests current authorization again');
+  assert.equal(calls.filter(item => item === 'configuration').length, 2, 'Explicit retry requests current authorization again');
   failed();
   checks++;
   console.log('  passed: automatic authorized map load, visible failure/retry, live-location update and teardown; no journey data is shared');

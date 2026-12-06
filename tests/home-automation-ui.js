@@ -11,6 +11,23 @@ const read = name => fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 
 globalThis.FrostHomeAutomationConfig = config;
 globalThis.FrostHomeSecurity = require('../public/js/frost/homeSecurityModel');
 
+test('car map configuration requests no conversation or journey and surfaces prerequisites', async () => {
+  const dom = fixtureDom();
+  const requests = [];
+  dom.globals.window._frostNavigatorConversation = () => { throw Error('conversation tripwire'); };
+  dom.globals.window.snfxCsrfFetch = async (url, options) => {
+    requests.push({ url, options });
+    return Response.json({ provider: 'google', configured: true, browserKey: 'fixture' });
+  };
+  const { homeAutomationMapConfiguration } = dom.load('homeAutomationRuntime.js', ['homeAutomationMapConfiguration']);
+  const result = await homeAutomationMapConfiguration();
+  assert.equal(result.provider, 'google');
+  assert.equal(requests[0].url, '/api/frost/navigator/map-configuration');
+  assert.equal(requests[0].options.body, '{}');
+  dom.globals.window.snfxCsrfFetch = async () => Response.json({ message: 'Update and activate the plugin.' }, { status: 503 });
+  await assert.rejects(homeAutomationMapConfiguration(), /Update and activate/);
+});
+
 test('Home lifecycle registers one presentation listener before opening a domain and removes it on stop', async () => {
   const { document } = fixtureDom();
   const listeners = new Set();

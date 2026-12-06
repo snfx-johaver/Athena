@@ -1733,6 +1733,11 @@ app.use('/api/admin/frost/navigator', requireAuth, createAdministratorGuard({
   onError: details => logger.warn('app', 'Native Navigator setup failed', details),
 }));
 app.use('/api/frost/navigator', requireAuth, verifyCsrfUnsafe, createNavigatorRouter({
+  mapEnabled: () => productModules.isEnabled('home-automation'),
+  connectMap: () => connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+    scopes: ['operator.read'], clientDisplayName: 'Athena car map configuration',
+  }),
   navigator: createNavigator({
     enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
     readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
