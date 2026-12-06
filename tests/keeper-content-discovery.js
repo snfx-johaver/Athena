@@ -13,7 +13,7 @@ const { graphReadMockControls } = require('./helpers/keeper-graph-read-controls'
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { createArchitectureConfig } = require('../lib/architecture/config');
 const { visibleStatement } = require('../lib/keeperGraphVisibility');
-const { buildNativeContentDiscovery } = require('../integrations/openclaw/frost-core/automations.cjs');
+const { buildNativeContentDiscovery, nativeContentDiscoveryMessage } = require('../integrations/openclaw/frost-core/automations.cjs');
 
 async function main() {
   const db = new PGlite();
@@ -49,7 +49,10 @@ async function main() {
   try {
     let inertCalls = 0;
     const forbiddenWhileOff = async () => { inertCalls++; throw new Error('Disabled work path must not be accessed'); };
-    const inertDependencies = { pool: { query: forbiddenWhileOff, connect: forbiddenWhileOff },
+    const inertDependencies = { pool: {
+      query: sql => String(sql).includes('keeper.operations') ? Promise.resolve({ rows: [] }) : forbiddenWhileOff(),
+      connect: forbiddenWhileOff,
+    },
       extensions: { search: forbiddenWhileOff, index: forbiddenWhileOff },
       isInteractiveBusy: forbiddenWhileOff, onError: forbiddenWhileOff };
     for (const disabled of [{}, { backgroundAI: 'off' }, { enabled: false, backgroundAI: 'auto' }]) {
@@ -508,6 +511,9 @@ async function main() {
       VALUES($1,'openclaw','changing',$2,'Fixture changing source','private')`, [changing, sentence]);
     await service.prepare(owner);
     const stale = await service.next(owner, binding);
+    assert.equal(stale.status, 'ready', `fresh source should yield a bounded lease: ${JSON.stringify(stale)}`);
+    assert.match(stale.lease_id, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+      `ready batch must carry its lease id: ${JSON.stringify(stale)}`);
     await query("UPDATE knowledge_documents SET content='Project Beacon deadline changed; source revision is now different.' WHERE id=$1", [changing]);
     await assert.rejects(service.complete(owner, binding, { lease_id: stale.lease_id, candidates: [] }), /source changed/);
     assert.equal((await service.prepare(owner)).evaluated, 1);
@@ -552,6 +558,9 @@ async function main() {
     assert.equal(job.enabled, false);
     assert(job.nativeArguments.includes('--agent') && job.nativeArguments.includes('main'));
     assert(!/qwen|llama|ollama\//.test(job.nativeArguments.at(-1)));
+    assert.equal(nativeContentDiscoveryMessage(), job.nativeArguments.at(-1), 'the existing scheduled prompt remains unchanged');
+    assert.match(nativeContentDiscoveryMessage({ manual: true }), /explicitly requested/);
+    assert.doesNotMatch(nativeContentDiscoveryMessage({ manual: true }), /prefer the policy default\/local model/i);
     const offRecord = randomUUID();
     await query(`INSERT INTO knowledge_documents(id,source_system,source_key,content,title,trust_domain)
       VALUES($1,'openclaw','paused-handoff',$2,'Fixture paused handoff','private')`, [offRecord, sentence]);
@@ -574,8 +583,63 @@ async function main() {
     assert.equal(offWork.attempts, 0);
     assert.equal(offWork.lease_id, null);
     assert.equal(inertCalls, 0, 'Off preparation never performs semantic indexing/retrieval or native handoff');
-    assert.equal((await service.prepare(owner)).evaluated, 0, 'source-only preparation is idempotent');
+    for (let index = 0; index < 6; index++) {
+      await query(`INSERT INTO knowledge_documents(id,source_system,source_key,content,title,trust_domain)
+        VALUES($1,'openclaw',$2,$3,$2,'private')`, [randomUUID(), `manual-fixture-${index}`, sentence]);
+    }
+    discoverySettings = { backgroundAI: 'auto' };
+    let unexpectedNativeCalls = 0;
+    await assert.rejects(service.runManual(owner, async () => { unexpectedNativeCalls++; }), /Background AI Off/);
+    assert.equal(unexpectedNativeCalls, 0, 'manual execution cannot be used to alter Auto behavior');
+    discoverySettings = { backgroundAI: 'off' };
+    assert.equal((await service.prepare(owner)).model_processing, 'disabled', 'manual source preparation stays deterministic while Off');
+    let manualRecords = [], manualQuote = '', manualExecutions = 0;
+    const manualRun = await service.runManual(owner, async ({ runId, onLifecycleEvent }) => {
+      manualExecutions++;
+      const manualBinding = { agentId: 'main', sessionKey: 'fixture', runId };
+      const batch = await service.next(owner, manualBinding);
+      assert.equal(batch.status, 'ready', JSON.stringify({ batch, manual: await service.manualRun(owner, runId) }));
+      assert(batch.records.length <= 4);
+      assert.equal((await service.next(owner, { ...manualBinding, toolCallId: 'second-discovery-tool-call' })).status,
+        'disabled', 'one manual native run cannot claim a second batch under a new tool binding');
+      manualRecords = batch.records.map(({ source, record_id }) => ({ source, record_id }));
+      await service.prepare(owner);
+      assert.equal((await query("SELECT count(*)::int AS count FROM keeper.content_work WHERE owner=$1 AND lease_id=$2 AND state='leased'",
+        [owner, batch.lease_id])).rows[0].count, batch.records.length, 'source refresh cannot revoke a live batch lease');
+      const record = batch.records[0];
+      manualQuote = record.content.slice(0, 100);
+      const result = await service.complete(owner, manualBinding, { lease_id: batch.lease_id, candidates: [
+        candidate(record, { evidence: [{ record_id: record.record_id, quote: manualQuote }],
+          subject: { kind: 'project', label: 'Project Beacon', existing_entity_id: existing[0].id },
+          object: { kind: 'service', label: 'Relay', existing_entity_id: existing[1].id } }),
+      ] });
+      assert.equal(result.status, 'complete');
+      onLifecycleEvent({ code: 'native_model_selected', model: 'ollama/fixture-policy-model' });
+      return { ok: true, nativeSubmission: { runId, state: 'terminal' }, nativeTimings: { totalMs: 17 } };
+    });
+    assert.equal(manualRun.status, 'completed');
+    assert.equal(manualExecutions, 1, 'one Admin action invokes one native-main turn');
+    assert.equal(manualRun.agent_id, 'main');
+    assert.equal(manualRun.background_ai, 'off');
+    assert.equal(manualRun.model, 'ollama/fixture-policy-model');
+    assert.equal(manualRun.elapsed_ms, 17);
+    assert.equal(manualRun.failures, 0);
+    assert(manualRun.receipt.evaluated > 0 && manualRun.receipt.evaluated <= 4);
+    assert.equal(manualRun.receipt.candidates, 1);
+    assert.equal(manualRun.candidate_records.length, 1);
+    assert(manualRun.candidate_records[0].evidence.some(ref => manualRecords.some(record =>
+      record.source === ref.source && record.record_id === ref.record_id)
+      && ref.source_version && ref.quote_hash && ref.excerpt?.includes(manualQuote)),
+    `manual candidates retain traceable source/version/evidence provenance: ${JSON.stringify({
+      manualRecords, manualQuote, evidence: manualRun.candidate_records[0].evidence,
+    })}`);
+    assert.equal((await service.status(owner)).background_ai, 'off', 'manual execution leaves the saved Background AI setting Off');
+    assert.equal((await service.next(owner, { agentId: 'main', sessionKey: 'fixture', runId: manualRun.run_id })).status,
+      'disabled', 'a completed manual run cannot claim a second batch');
+    assert((await service.status(owner)).pending_source_work > 0, 'the bounded run leaves remaining backlog untouched');
+    assert.equal((await service.prepare(owner)).evaluated, 0, 'source-only preparation remains idempotent');
     binding = { ...binding, runId: randomUUID() };
+    discoverySettings = { backgroundAI: 'auto' };
     afterSemanticSearch = () => { discoverySettings = { backgroundAI: 'off' }; };
     const pausedHandoff = await service.next(owner, binding);
     assert.equal(pausedHandoff.status, 'disabled', 'turning Off during matching blocks content handoff');

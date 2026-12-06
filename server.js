@@ -153,7 +153,8 @@ const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
 const siteTime = require('./public/utils/siteTime');
 const { configure: configureFrostPersona, simpleCommandKind, simpleReply, displayText: assistantDisplayText } = require('./public/js/frost/persona');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
-const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
+const { runOpenclawAgentTurn, runOpenclawTalkTurn, runOpenclawConversation } = require('./lib/openclawAgent');
+const { nativeContentDiscoveryMessage } = require('./integrations/openclaw/frost-core/automations.cjs');
 const { loadOpenclawModels, modelRoute: openclawModelRoute, validateModelCatalogue } = require('./lib/openclawModels');
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
 const { forgeReadiness } = require('./lib/forgeReadiness');
@@ -4141,6 +4142,35 @@ app.put('/api/admin/architecture/discovery/reconcile', requireAuth, moduleAdmini
     const result = await keeperGraphSync.refresh();
     if (!result) return res.status(503).json({ error: 'Reconciliation unavailable; inspect discovery status before retrying' });
     res.json({ status: 'current' });
+  } catch (error) { next(error); }
+});
+app.get('/api/admin/architecture/discovery/run', requireAuth, moduleAdministrator, async (req, res, next) => {
+  architectureHeaders(res);
+  if (!keeperContentDiscovery) return res.status(503).json({ error: 'Native Knowledge Discovery is unavailable' });
+  try { res.json(await keeperContentDiscovery.manualRun(PRIVATE_KEEPER_OWNER)); } catch (error) { next(error); }
+});
+app.get('/api/admin/architecture/discovery/run/:runId', requireAuth, moduleAdministrator, async (req, res, next) => {
+  architectureHeaders(res);
+  if (!keeperContentDiscovery) return res.status(503).json({ error: 'Native Knowledge Discovery is unavailable' });
+  try {
+    const result = await keeperContentDiscovery.manualRun(PRIVATE_KEEPER_OWNER, req.params.runId);
+    if (!result) return res.status(404).json({ error: 'Manual discovery run not found' });
+    res.json(result);
+  } catch (error) { next(error); }
+});
+app.put('/api/admin/architecture/discovery/run', requireAuth, moduleAdministrator, verifyCsrf, async (req, res, next) => {
+  architectureHeaders(res);
+  if (!keeperContentDiscovery) return res.status(503).json({ error: 'Native Knowledge Discovery is unavailable' });
+  if (!req.body || Object.keys(req.body).length) return res.status(400).json({ error: 'No manual discovery inputs are accepted' });
+  try {
+    const result = await keeperContentDiscovery.runManual(PRIVATE_KEEPER_OWNER, ({ runId, onLifecycleEvent }) =>
+      runOpenclawConversation({
+        env: getGatewayEnv(), reservedRunId: runId, sessionId: `keeper-manual-discovery-${runId}`,
+        clientVersion: pkg.version, timeoutMs: 120000,
+        messages: [{ role: 'user', content: nativeContentDiscoveryMessage({ manual: true }) }],
+        onLifecycleEvent,
+      }));
+    res.json(result);
   } catch (error) { next(error); }
 });
 

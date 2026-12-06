@@ -4,12 +4,13 @@
   if (!panel) return;
   const field = name => panel.querySelector(`[data-kd="${name}"]`);
   const status = field('status'), controls = panel.querySelector('fieldset');
-  let loaded = false, busy = false, chatBinding = null;
+  let loaded = false, busy = false, settingsDirty = false, activeBatches = null;
+  let chatBinding = null, savedSettings = null, manualRun = null;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   function message(text, error = false) { status.textContent = text; status.classList.toggle('is-error', error); }
-  async function request(url, body) {
-    const options = { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(15000) };
+  async function request(url, body, timeoutMs = 15000) {
+    const options = { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(timeoutMs) };
     if (body !== undefined) {
       const token = await window.snfxAuthSession.csrf();
       if (!token) throw new Error('Could not obtain a CSRF token.');
@@ -38,7 +39,40 @@
     field('ai').value = settings.backgroundAI;
     field('batch').value = settings.batchSize; field('support').value = settings.minSupport;
     field('enabled-label').textContent = settings.enabled ? 'Discovery enabled' : 'Discovery paused';
+    savedSettings = { enabled: settings.enabled, backgroundAI: settings.backgroundAI };
+    settingsDirty = false;
     loaded = true;
+  }
+  function showManualRun(run) {
+    manualRun = run;
+    const output = field('manual-run');
+    if (!run) {
+      output.textContent = 'No manual one-shot run recorded.';
+      return;
+    }
+    const receipt = run.receipt || {};
+    const sources = Object.entries(run.source_counts || {}).map(([source, count]) => `${source}: ${count}`).join(', ');
+    const candidates = Array.isArray(run.candidate_records) ? run.candidate_records : [];
+    output.innerHTML = `<strong>Manual run: ${escape(run.status || 'unknown')}</strong>`
+      + ` · Model: ${escape(run.model || 'not reported')}`
+      + ` · Records: ${Number.isInteger(receipt.evaluated) ? receipt.evaluated : 'Unknown'}`
+      + ` · Candidates: ${Number.isInteger(receipt.candidates) ? receipt.candidates : 'Unknown'}`
+      + ` · Promoted: ${Number.isInteger(receipt.promoted) ? receipt.promoted : 'Unknown'}`
+      + ` · Failures: ${Number.isInteger(run.failures) ? run.failures : 0}`
+      + `${Number.isFinite(run.elapsed_ms) ? ` · ${run.elapsed_ms} ms` : ''}`
+      + `${sources ? `<br><small>Sources: ${escape(sources)}</small>` : ''}`
+      + (run.native_code ? `<br><small>Native result: ${escape(run.native_code)}</small>` : '')
+      + (candidates.length ? `<ol>${candidates.map(candidate => {
+        const evidence = (candidate.evidence || []).map(ref => {
+          const excerpt = [...String(ref.excerpt || '')].slice(0, 220).join('');
+          return `${escape(ref.source)}:${escape(ref.record_id)}`
+            + `${ref.quote_hash ? ` · evidence ${escape(ref.quote_hash)}` : ''}`
+            + `${excerpt ? ` — “${escape(excerpt)}”` : ''}`;
+        }).join('<br>');
+        return `<li><strong>${escape(candidate.type)}:</strong> ${escape(candidate.label)}`
+          + ` · ${candidate.promoted ? 'promoted' : 'not promoted'}`
+          + `${evidence ? `<br><small>${evidence}</small>` : ''}</li>`;
+      }).join('')}</ol>` : '<br><small>No candidate records were returned.</small>');
   }
   function showStatus(data) {
     const measure = value => Number.isInteger(value) && value >= 0 ? value : 'Unknown';
@@ -48,6 +82,9 @@
       retained_candidates: 'retained candidate records', records_rejected_low_value: 'rejected low-value source work',
       failed_source_work: 'failed source work', batches_completed: 'completed lease batches' };
     const receipts = Array.isArray(data.sources) ? data.sources : [];
+    const contentReceipt = receipts.find(receipt => receipt.source_system === 'athena:content')?.content_intelligence;
+    activeBatches = Number.isInteger(contentReceipt?.running) && contentReceipt.running >= 0
+      ? contentReceipt.running : null;
     field('sources').innerHTML = receipts.length ? receipts.map(receipt => {
       const discovery = receipt.discovery;
       const identity = receipt.source_system === 'athena:identity-reconciliation';
@@ -89,8 +126,12 @@
   function setBusy(value) {
     busy = value; controls.disabled = busy || !loaded;
     panel.querySelectorAll('[data-kd-action]').forEach(button => {
-      button.disabled = busy || (button.dataset.kdAction !== 'load' && !loaded)
-        || button.dataset.kdAction === 'chats' && (!chatBinding || chatBinding.enabled && !chatBinding.boundToMe);
+      const action = button.dataset.kdAction;
+      button.disabled = busy || action !== 'load' && !loaded
+        || action === 'chats' && (!chatBinding || chatBinding.enabled && !chatBinding.boundToMe)
+        || action === 'run-one' && (settingsDirty || !savedSettings?.enabled
+          || savedSettings.backgroundAI !== 'off' || activeBatches !== 0
+          || ['running', 'leased', 'uncertain'].includes(manualRun?.status));
     });
     panel.setAttribute('aria-busy', String(busy));
   }
@@ -104,6 +145,8 @@
       message('Saved settings loaded.');
       try { showStatus(await request('/api/frost/keeper/graph-explorer/overview')); }
       catch (error) { message(`Settings loaded; source status unavailable: ${error.message}`, true); }
+      try { showManualRun(await request('/api/admin/architecture/discovery/run')); }
+      catch (error) { field('manual-run').textContent = `Manual receipt unavailable: ${error.message}`; }
     } catch (error) { message(`Discovery unavailable: ${error.message}`, true); }
     finally { setBusy(false); }
   }
@@ -114,8 +157,10 @@
     button.disabled = !chatBinding || chatBinding.enabled && !chatBinding.boundToMe;
   }
   panel.addEventListener('change', () => {
+    settingsDirty = true;
     field('enabled-label').textContent = field('enabled').checked ? 'Discovery enabled' : 'Discovery paused';
     message('Unsaved discovery changes.');
+    setBusy(false);
   });
   panel.addEventListener('click', async event => {
     const action = event.target.closest('[data-kd-action]')?.dataset.kdAction;
@@ -143,6 +188,15 @@
         }
         showSettings(saved);
         message('Discovery settings saved. Applied by the existing reconciliation cycle.');
+      } else if (action === 'run-one') {
+        if (settingsDirty || !savedSettings?.enabled || savedSettings.backgroundAI !== 'off') {
+          throw new Error('Save enabled discovery with Background AI Off before running a manual batch.');
+        }
+        message('Running one OpenClaw main batch (maximum 4 records)…');
+        const result = await request('/api/admin/architecture/discovery/run', {}, 180000);
+        showManualRun(result);
+        message(result.status === 'completed' ? 'One bounded manual discovery run completed.'
+          : `Manual discovery run ${result.status || 'returned'}. Review its receipt below.`);
       } else if (action === 'chats') {
         if (!chatBinding || chatBinding.enabled && !chatBinding.boundToMe) throw new Error('Chat grant is unavailable for this account.');
         chatBinding = await request('/api/admin/architecture/discovery/chats', { enabled: !chatBinding.enabled });
@@ -153,8 +207,23 @@
         message(action === 'retry' ? 'Failed content batches queued for a bounded retry.' : 'Identity reconciliation requested through the existing discovery cycle.');
       } else {
         showStatus(await request('/api/frost/keeper/graph-explorer/overview')); message('Source status refreshed. Unsaved controls were left unchanged.');
+        showManualRun(await request('/api/admin/architecture/discovery/run'));
       }
-    } catch (error) { message(`Discovery ${action === 'save' ? 'save' : 'status'} failed: ${error.message}`, true); }
+    } catch (error) {
+      if (action === 'run-one') {
+        let detail = error.message;
+        try {
+          const latest = await request('/api/admin/architecture/discovery/run');
+          showManualRun(latest);
+          if (['running', 'leased', 'uncertain'].includes(latest?.status)) {
+            detail += ' The run is still active or uncertain; do not retry it.';
+          }
+        } catch (statusError) { detail += ` Receipt check failed: ${statusError.message}`; }
+        message(`Discovery run could not be confirmed: ${detail}`, true);
+      } else {
+        message(`Discovery ${action === 'save' ? 'save' : 'status'} failed: ${error.message}`, true);
+      }
+    }
     finally { setBusy(false); showChatBinding(); }
   });
   const observer = new IntersectionObserver(entries => {

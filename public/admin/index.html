@@ -1376,7 +1376,9 @@
                 </div></details>
               </fieldset>
               <div class="kd-sources" data-kd="sources" aria-label="Measured source checkpoints"></div>
-              <div class="kd-actions"><button type="button" class="btn btn-primary" data-kd-action="save" disabled>Save discovery</button><button type="button" class="btn btn-secondary" data-kd-action="status" aria-label="Refresh discovery status" title="Refresh discovery status" disabled>&#8635;</button><button type="button" class="btn btn-secondary" data-kd-action="load">Reload saved</button><button type="button" class="btn btn-secondary" data-kd-action="reconcile">Reconcile identities</button><button type="button" class="btn btn-secondary" data-kd-action="retry">Retry failed batch</button></div>
+              <div class="kd-actions"><button type="button" class="btn btn-primary" data-kd-action="save" disabled>Save discovery</button><button type="button" class="btn btn-secondary" data-kd-action="status" aria-label="Refresh discovery status" title="Refresh discovery status" disabled>&#8635;</button><button type="button" class="btn btn-secondary" data-kd-action="load">Reload saved</button><button type="button" class="btn btn-secondary" data-kd-action="reconcile">Reconcile identities</button><button type="button" class="btn btn-secondary" data-kd-action="retry">Retry failed batch</button><button type="button" class="btn btn-primary" data-kd-action="run-one" disabled>Run one batch (max 4)</button></div>
+              <p class="form-hint">Manual one-shot is available only with saved Background AI Off. It does not change that setting or start another batch.</p>
+              <div class="kd-manual-receipt" data-kd="manual-run" role="status" aria-live="polite">No manual one-shot run recorded.</div>
               <p data-kd="status" role="status" aria-live="polite">Approved retained sources only. Existing chat admission and authority remain unchanged.</p>
             </section>
             <p class="block-desc">Refresh rebuilds all Architecture views from one versioned snapshot of configured read-only sources. Inventory, capability discovery, reachability and log observations are separate evidence. Discovery does not scan subnets, run inference or change infrastructure.</p>
@@ -2564,7 +2566,7 @@
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=3"></script>
   <script src="/js/admin.js?v=176"></script>
-  <script src="/js/keeper-discovery-admin.js?v=3"></script>
+  <script src="/js/keeper-discovery-admin.js?v=4"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=4"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=2"></script>

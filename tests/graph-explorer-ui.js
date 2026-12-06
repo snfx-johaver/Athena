@@ -228,12 +228,18 @@ async function checkDiscoveryAdminStatus() {
     { source_system: 'athena:content', status: 'current', content_intelligence: {
       reinforcing_candidate_records: 7, records_rejected_low_value: 3, promoted: 8, concept_support_records: 99,
     } }] };
+  const manualRun = { status: 'completed', model: 'ollama/fixture', elapsed_ms: 17, failures: 0,
+    receipt: { evaluated: 1, candidates: 1, promoted: 1 },
+    candidate_records: [{ type: 'concept', label: '<img src=x>', promoted: true,
+      evidence: [{ source: 'document', record_id: 'fixture-record', quote_hash: 'abc123',
+        excerpt: '<script>evidence</script>' }] }] };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/keeper-discovery-admin.js'), 'utf8'), {
     document: { querySelector: () => panel }, window: {}, AbortSignal,
     IntersectionObserver: class { observe() {} },
     fetch: async url => {
-      assert.equal(url, '/api/frost/keeper/graph-explorer/overview');
-      return { ok: true, json: async () => overview };
+      if (url === '/api/frost/keeper/graph-explorer/overview') return { ok: true, json: async () => overview };
+      if (url === '/api/admin/architecture/discovery/run') return { ok: true, json: async () => manualRun };
+      assert.fail(`Unexpected discovery request: ${url}`);
     },
   });
   const refresh = () => handlers.click({ target: { closest: () => ({ dataset: { kdAction: 'refresh' } }) } });
@@ -247,6 +253,10 @@ async function checkDiscoveryAdminStatus() {
   assert(rendered.includes('8 promoted candidate records') && !rendered.includes('99 concept'));
   assert.match(field('[data-kd="sync"]').textContent, /^AGE sync stale/);
   assert.equal(field('[data-kd="status"]').textContent, 'Source status refreshed. Unsaved controls were left unchanged.');
+  const renderedManual = field('[data-kd="manual-run"]').innerHTML;
+  assert.match(renderedManual, /Manual run: completed.*ollama\/fixture.*Records: 1.*Candidates: 1.*Promoted: 1/);
+  assert(renderedManual.includes('&lt;img src=x&gt;') && renderedManual.includes('&lt;script&gt;')
+    && !renderedManual.includes('<script>'), 'manual candidate evidence is escaped before Admin rendering');
   overview = { sync: {}, sources: [] };
   await refresh();
   rendered = field('[data-kd="sources"]').innerHTML;
