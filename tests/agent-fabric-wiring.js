@@ -291,7 +291,10 @@ check('structured execution is enforced at both runtime and board boundaries', (
   const adapters = read('lib/agentRuntimeAdapters.js');
   const actions = read('lib/frostActions.js');
   const consumer = read('integrations/openclaw/snfx-board-publisher/action-consumer.mjs');
-  assert.ok(adapters.includes('executionPrompt(task, serialization)'));
+  assert.match(
+    adapters,
+    /executionPrompt\(task,\s*\{\s*\.\.\.serialization,\s*forgeDraftApproved:\s*forgeWrite\s*\}\)/,
+  );
   assert.ok(adapters.includes('parseExecutionResult(result.text, execution, serialization)'));
   assert.ok(actions.includes('item.target && item.target.operation'));
   assert.ok(consumer.includes('requestedOperation'));
@@ -304,7 +307,7 @@ check('Direct and Agent modes are explicit and persisted independently', () => {
   assert.ok(app.includes("FROST_MODE_KEY = 'frost:interactionMode'"));
   assert.ok(app.includes('<option value="direct">Direct</option>'));
   assert.ok(app.includes('<option value="agent">Agent</option>'));
-  assert.ok(app.includes("window.snfxCsrfFetch('/api/frost/tasks'"));
+  assert.ok(app.includes("window.snfxCsrfFetch(forgeEndpoint || '/api/frost/tasks'"));
   assert.ok(app.includes("fetch('/api/ai/chat'"));
   assert.ok(app.includes("interactionMode === 'agent'"));
   assert.ok(app.includes("fetch('/api/frost/capabilities'"));
@@ -358,7 +361,8 @@ function nativeDispatchControls(app) {
       const context = {
         historyClearGeneration: 0, historyClearing: false, isStreaming: false,
         browserConversationGeneration: 0, nativeComposer: { prepare: () => [] },
-        interactionMode: 'agent', currentProvider: 'openclaw', activeBrowserTask: null,
+        interactionMode: 'agent', experience: 'agent',
+        currentProvider: 'openclaw', activeBrowserTask: null,
         chatHistory: [], inputEl: { value: text, style: {} }, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }, window: {
           dispatchEvent() {},
           SNFXNativeAgentModeEnabled: true,
@@ -652,7 +656,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
     }
   }
   assert.match(app, /function doAgentTask\(objective, surface, runtimeId, signal, nativeInput\)[\s\S]*?var taskRuntime = runtimeId \|\| currentProvider;[\s\S]*?runtimeId: taskRuntime/);
-  const requestBody = app.match(/return window\.snfxCsrfFetch\('\/api\/frost\/tasks'[\s\S]*?body: JSON\.stringify\((\{[\s\S]*?\n            \})\)/);
+  const requestBody = app.match(/body: JSON\.stringify\(forgeEndpoint \? \(forgeTask\.action === 'draft'[\s\S]*?\) : (\{[\s\S]*?\n            \})\),/);
   assert.ok(requestBody, 'durable task request body must be readable');
   const explicitExecution = vm.runInNewContext(`${helpers}\nexplicitAgentTaskExecution`);
   const explicitOwner = vm.runInNewContext(`${helpers}\nexplicitAgentTaskId`);
@@ -672,7 +676,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   const buildPayload = Function('taskRuntime', 'requestedAgent', 'objective',
     'contextualObjective', 'conversationId', 'taskModel', 'explicitAgentTaskExecution',
     'nativeTurn = false', 'nativeTurnId', 'window', 'nativeInput',
-    'taskExperience = "agent"', 'uiContext = null', 'codeWorkspace = null',
+    'taskExperience = "agent"', 'uiContext = null', 'codeWorkspace = null', 'forgeTask = null',
     `return (${requestBody[1]});`);
   const payload = buildPayload(
     'openclaw', { id: 'keeper', name: 'Keeper' }, 'Inspect memory hygiene',
