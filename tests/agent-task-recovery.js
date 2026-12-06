@@ -389,7 +389,6 @@ async function main() {
         updateRequestPath() {},
         requestPath: { id: 'request-1' },
         agentLabel: 'GRID',
-        forgeTask: undefined,
         nativeTurn,
         taskExperience: 'agent',
         window: { SNFXNativeReplyMedia: require('../public/js/frost/nativeReplyMedia') },
