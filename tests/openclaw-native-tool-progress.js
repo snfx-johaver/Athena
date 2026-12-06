@@ -149,6 +149,10 @@ function mutateConversation(before, after) {
     const diagnostic = descriptorFailure.lifecycle.find(event => event.code === 'tool_failed').toolFailure;
     assert.deepEqual(diagnostic, { code: 'internal_error', phase: 'guest', bridge_dispatch_started: true,
       bridge_call_count: 0, reason: 'descriptor_method_not_available' });
+    const renamedDescriptor = await execute([tool('result', 'exec', 'renamed-descriptor', { isError: true,
+      result: { details: { error: 'TypeError: descriptor.next is not a function' } } })]);
+    assert.equal(renamedDescriptor.lifecycle.find(event => event.code === 'tool_failed').toolFailure.reason,
+      'descriptor_method_not_available');
     const privateFailure = await execute([tool('result', 'exec', 'private-failure', { isError: true,
       result: { details: { code: PRIVATE, failurePhase: PRIVATE, error: PRIVATE } } })]);
     assert.deepEqual(privateFailure.lifecycle.find(event => event.code === 'tool_failed').toolFailure, {});
