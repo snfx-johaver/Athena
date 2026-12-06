@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { createExperienceStore, mount } = require('../public/js/frost/codeWorkspace');
 const { append } = require('../public/js/native-execution-details');
 const first = '392d747b-b4b3-4622-97ee-a9e9b86820c1';
@@ -141,6 +142,41 @@ async function main() {
   delete global.window;
 
   const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  const ensure = app.match(/^      function ensureConversation\(firstContent\) \{[^]*?^      \}/m);
+  assert(ensure, 'Read the actual conversation initialization');
+  for (const codePath of ['deliver', 'quick']) {
+    const created = [];
+    const context = {
+      Promise, Error, String, Set,
+      historyClearing: false, experience: 'code', forgeCodePath: codePath,
+      codeModelsReady: false, nativeProjectsReady: false, nativeConversationMode: true,
+      nativeHistoryLoadError: false, currentConversationId: '', browserConversationGeneration: 0,
+      pendingConversationCreation: null, pendingConversationCreates: new Set(),
+      currentConversationTitle: '', interactionMode: 'agent', currentProvider: 'openclaw',
+      selectedOpenclawModel: '', currentNativeAgentId: 'main',
+      nativeProjectSelect: { value: 'stale-quick-project' }, createNativeTurnId: () => first,
+      conversationApi: () => '/api/frost/native-conversations', historyHeaders: () => ({}),
+      rememberExperienceSession() {}, activeConversationStore: { write() {} },
+      refreshConversationList: async () => {},
+      window: { snfxCsrfFetch: async (_url, options) => {
+        created.push(JSON.parse(options.body));
+        return { ok: true, json: async () => ({ conversation: { id: first } }) };
+      } },
+    };
+    vm.runInNewContext(ensure[0], context);
+    if (codePath === 'deliver') {
+      assert.equal(await context.ensureConversation('First Deliver request'), first);
+      assert.equal(created.length, 1, 'Deliver works without ever opening Quick');
+      assert(!Object.hasOwn(created[0], 'projectId'), 'Deliver cannot inherit a hidden Quick project');
+    } else {
+      await assert.rejects(context.ensureConversation('Quick'), /Code models are unavailable/);
+      context.codeModelsReady = true;
+      await assert.rejects(context.ensureConversation('Quick'), /Native projects are unavailable/);
+      context.nativeProjectsReady = true;
+      assert.equal(await context.ensureConversation('Quick'), first);
+      assert.equal(created[0].projectId, 'stale-quick-project', 'Quick retains its selected native project');
+    }
+  }
   assert.match(app, /experience: taskExperience/);
   assert.match(app, /uiContext: uiContext/);
   assert.match(app, /codeContext: \{ projectId: conversationId/);

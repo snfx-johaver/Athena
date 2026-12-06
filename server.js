@@ -1490,6 +1490,7 @@ app.get('/api/admin/forge/health', requireAuth, moduleAdministrator, async (req,
     const integrations = normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {};
     const health = await forgeReadiness({
       timeoutMinutes: integrations.forgeQuickTimeoutMinutes ?? 10,
+      repositories: (integrations.forgeRepositories || []).map(entry => entry.repository),
       connect: () => connectGateway({
         env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
         scopes: ['operator.read'], clientDisplayName: 'Athena Forge readiness',

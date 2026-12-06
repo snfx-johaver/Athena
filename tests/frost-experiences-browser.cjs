@@ -234,6 +234,18 @@ async function fixture(req, res) {
     return json({ catalog: publicCatalog(enabled), enabled, settings: {}, presentation: {}, lifecycleProjection: {} });
   }
   if (url.pathname === '/api/ai/models') return json({ data: [model, visionModel, localModel] });
+  if (url.pathname === '/api/frost/forge/config') return json({
+    repositories: [{ repository: 'owner/repo', domain: 'Private' }],
+    defaultRepository: 'owner/repo', quickModel: '',
+  });
+  if (url.pathname === '/api/frost/forge/draft' && req.method === 'POST') {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const input = JSON.parse(body);
+    assert.equal(input.repository, 'owner/repo');
+    assert.equal(input.request, 'First-load Deliver acceptance');
+    return json({ error: 'Fixture native draft admission reached' }, 422);
+  }
   if (url.pathname === '/api/ai/transcribe') {
     let body = '';
     for await (const chunk of req) body += chunk;
@@ -259,6 +271,12 @@ async function fixture(req, res) {
         conversation = { id: projectId, native: true, mode: 'agent', provider: 'openclaw',
           experience: input.experience, agentId: input.agentId, title: 'Fixture image conversation',
           model: input.model, messages: [] };
+        return json({ conversation });
+      }
+      if (process.argv.includes('--deliver-only')) {
+        assert(!Object.hasOwn(input, 'projectId'), 'First-load Deliver has no Quick project dependency');
+        conversation = { id: projectId, native: true, mode: 'agent', provider: 'openclaw',
+          experience: 'code', agentId: 'main', title: 'Fixture Deliver', model: '', messages: [] };
         return json({ conversation });
       }
       assert.equal(input.projectId, 'workspace:fixture-main', 'Code must create from its selected native source');
@@ -412,6 +430,23 @@ async function main() {
     assert.deepEqual(await client.evaluate('fixtureCaptureCalls[0]'), { video: true, audio: true });
     await client.wait('document.activeElement===document.querySelector(".frost-input")',
       'the initial chat opening finishes its delayed input autofocus');
+    if (process.argv.includes('--deliver-only')) {
+      await client.evaluate('document.querySelector(".frost-experience-selector button:nth-child(3)").click()');
+      await client.wait('document.querySelector(".frost-panel").dataset.experience==="code"'
+        + '&&!document.querySelector(".frost-experience-selector button:nth-child(3)").disabled',
+      'first-load Deliver opens');
+      assert.equal(await client.evaluate('document.querySelector(".frost-panel").dataset.codePath'), 'deliver');
+      assert(!requests.some(request => ['/api/frost/code/models', '/api/frost/native-projects'].includes(request.path)),
+        'Deliver never fetches Quick-only prerequisites');
+      await client.evaluate('document.querySelector(".frost-input").value="First-load Deliver acceptance";'
+        + 'document.querySelector(".frost-send-btn").click()');
+      await client.wait('document.querySelector(".frost-messages").textContent.includes("Fixture native draft admission reached")',
+        'first-load Deliver reaches the draft endpoint without a Quick detour');
+      assert(requests.some(request => request.path === '/api/frost/forge/draft' && request.method === 'POST'));
+      assert.equal(client.exceptions.length, 0, JSON.stringify(client.exceptions));
+      console.log('First-load Deliver browser acceptance passed: native draft boundary reached without Quick dependencies.');
+      return;
+    }
     await client.evaluate('document.querySelector(".frost-composer-status").textContent=""');
     const compact = await client.evaluate(`(()=>{
       const minimum=document.createElement('span');minimum.style.fontSize='var(--site-min-font-size)';

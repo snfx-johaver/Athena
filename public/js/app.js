@@ -9584,10 +9584,10 @@
 
       function ensureConversation(firstContent) {
         if (historyClearing) return Promise.resolve(null);
-        if (experience === 'code' && !codeModelsReady) {
+        if (experience === 'code' && forgeCodePath === 'quick' && !codeModelsReady) {
           return Promise.reject(new Error('Code models are unavailable. Retry the Code selector before sending.'));
         }
-        if (experience === 'code' && !nativeProjectsReady) {
+        if (experience === 'code' && forgeCodePath === 'quick' && !nativeProjectsReady) {
           return Promise.reject(new Error('Native projects are unavailable. Retry the Code selector before sending.'));
         }
         if (nativeConversationMode && nativeHistoryLoadError) {
@@ -9612,7 +9612,8 @@
             model: interactionMode === 'agent' && currentProvider === 'openclaw' ? selectedOpenclawModel : '',
             ...(nativeConversationMode ? { agentId: currentNativeAgentId, creationId: createNativeTurnId(),
               title: String(firstContent || '').trim().slice(0, 120),
-              ...(experience === 'code' && nativeProjectSelect?.value ? { projectId: nativeProjectSelect.value } : {}) } : {}),
+              ...(experience === 'code' && forgeCodePath === 'quick' && nativeProjectSelect?.value
+                ? { projectId: nativeProjectSelect.value } : {}) } : {}),
           }),
         }).then(function(response) {
           return response.json().then(function(payload) {

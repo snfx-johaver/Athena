@@ -74,6 +74,13 @@ expires after 30 minutes. FORGE creates the issue and assigns Copilot using the
 Gateway's GitHub skill, subject to any additional OpenClaw approvals. Athena
 does not write to GitHub.
 
+Deliver initializes without the Quick model catalogue or native project
+directory and never inherits a hidden Quick source project. Quick still requires
+both before creating its isolated project. Native preflight failures retain the
+exact admission step and allowlisted invariant cause, Gateway code and missing
+scope in durable `task.failed` metadata; raw Gateway messages and credentials
+are never copied into that diagnostic.
+
 The FORGE widget keeps the standard Frost widget shell and persisted layout.
 Board reads forge-labelled issues, linked pull requests and current CI checks
 through the existing read-only GitHub widget credential. It pages through the
@@ -113,15 +120,45 @@ empty project.
 4. Configure scoped repositories and the default repo in Admin → FORGE, then
    deploy Athena; startup applies Forge defaults and the browser clears any
    saved per-user Code model choice.
-5. In Admin → FORGE, check the read-only Gateway skill inventory and worker
-   registration. These do not prove `gh` authentication, Copilot access, worker
-   execution or effect approvals; verify those at deploy. Run the Deliver, Quick,
-   and refusal smoke checks.
+5. In Admin → FORGE, refresh the read-only Gateway agent, skill, FORGE model
+   catalogue and model-auth checks. Negative model readiness is a failure;
+   catalogue availability and provider authentication do not prove inference,
+   `gh` authentication, repository assignability or exact-session admission.
+   Unsupported checks say **Unverified** with a reason of at most six words.
+   With the updated native `snfx-board-publisher` bundle and its existing
+   `trustedSNFXDeviceId` configured, advertised `snfx.forge.readiness`
+   (`operator.read`) executes fixed `gh auth status --active --hostname github.com`
+   and read-only `repository.suggestedActors` queries on the Gateway. It accepts
+   only validated owner/repository names, uses no shell, discards auth output
+   and all stderr, and returns closed status/reason values. Checks are bounded
+   to five seconds each, five concurrent queries, 25 repositories and a
+   20-second operation deadline; truncated results never imply non-assignability.
+   This checks the active Gateway `github.com` account, never the widget token.
+   Other GitHub hosts are not covered by this Forge repository configuration.
+   Installing/reloading that native bundle is an independent operator-owned
+   OpenClaw step: a signed Athena app release does **not** update Gateway plugins.
+   Until the method is advertised and the paired caller is admitted, the tiles
+   remain **Unverified**. Stock Gateway APIs cannot perform an atomic
+   model/exact-session-policy dry-run; model catalogue/auth reads remain advisory.
+   `tools.invoke` with `dryRun` is not an execution-free policy check.
+   Do not grant Athena exec or GitHub write authority to make a tile green.
+   Under the Gateway's actual OS account/environment, the operator must check
+   `gh auth status` (retain exit/status only, never raw credential output), then
+   GitHub's read-only `repository.suggestedActors` Copilot assignability query
+   for each scoped repository. The stock `github` skill is guidance for native
+   execution, not a tool named `github`; `GH_CONFIG_DIR` must resolve that
+   account's login. The approved `github.write` contract does not cap execution
+   to a fictitious `github` tool. Tool-free drafting still requires the exact
+   native deny-all session policy and owner receipt; do not weaken admission.
+   Run the Deliver, Quick and refusal smoke checks after normal Admin sign-in.
 
 Rollback: revert the PR and redeploy.
 
 Run `npm run test:frost-experiences` for focused offline checks and
 `npm run test:frost-experiences:browser` for the real-browser fixture.
+`node tests/frost-experiences-browser.cjs --deliver-only` checks first-load
+Deliver through its draft-request boundary using synthetic APIs, not a live
+model, issue write or assignment.
 See the [native experience configuration](../integrations/openclaw/README.md#experience-context-and-code-workspaces)
 before changing native context budgets.
 
