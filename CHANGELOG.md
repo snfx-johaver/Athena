@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.101.0](https://github.com/snfx-johaver/Athena/compare/v5.100.0...v5.101.0) (2026-12-06)
+
+
+### Added
+
+* **forge:** deliver via GitHub Copilot coding agent ([0d2dbb9](https://github.com/snfx-johaver/Athena/commit/0d2dbb9f7ed7af6a47578c2cf4f2ebd2edf42a07))
+* **home-automation:** add opt-in vehicle card parity ([#562](https://github.com/snfx-johaver/Athena/issues/562)) ([e05ef8d](https://github.com/snfx-johaver/Athena/commit/e05ef8d2f8681c4780dd501285d8b7b8070d951f))
+* **keeper:** add manual one-shot discovery ([#566](https://github.com/snfx-johaver/Athena/issues/566)) ([ff089bd](https://github.com/snfx-johaver/Athena/commit/ff089bdbd0d528cc3e1c1402f0de5db6845e8a03))
+
+
+### Fixed
+
+* **contacts:** show deletion progress and separate sync status ([1cad4a4](https://github.com/snfx-johaver/Athena/commit/1cad4a4e302ef3382669589ab7b901ada3640e71))
+* **forge:** restore release regression ([#565](https://github.com/snfx-johaver/Athena/issues/565)) ([fa981c7](https://github.com/snfx-johaver/Athena/commit/fa981c7c56daf864a768e8acbce22205a9f53567))
+* **home-automation:** maintain readable charge target status ([#563](https://github.com/snfx-johaver/Athena/issues/563)) ([28d8427](https://github.com/snfx-johaver/Athena/commit/28d8427bacad549ef2f5e6c7baadc6e3dcd5bcc0))
+* **tests:** bind forge task in recovery fixture ([#567](https://github.com/snfx-johaver/Athena/issues/567)) ([63d254d](https://github.com/snfx-johaver/Athena/commit/63d254d5ef1179ddc9f5f3f50aea899e959a8024))
+
 ## [5.100.0](https://github.com/snfx-johaver/Athena/compare/v5.99.11...v5.100.0) (2026-12-06)
 
 
