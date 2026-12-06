@@ -1540,6 +1540,7 @@ snfx-online/
         BOARD-CONTRACT.md     Structured executive metadata, action bindings and legacy Markdown compatibility
         index.mjs             OpenClaw agent_end hook and authenticated board publisher
         action-consumer.mjs   Leased action claims, exact agent dispatch and durable receipt replay
+        forge-readiness.mjs   Bounded native gh and Copilot assignability checks
         payload.mjs           Stable bounded *-life Command Centre payload builder
         knowledge-sync.mjs    Allowlisted knowledge projection and read-only retrieval tools
         knowledge-manifest.json Shared execution-contract projection manifest
@@ -1726,6 +1727,7 @@ snfx-online/
                               that the gateway client reads
     copilotIntegrationSettings.js Copilot settings, secret masking and Scout aliases
     openclawAgent.js          Paired OpenClaw agent turns and device-token storage
+    openclawPreflightDiagnostic.js Allowlisted native admission failure diagnostics
     openclawCapabilityScope.js Exact native applied-scope receipt correlation (dormant)
     homeAssistantOpenclaw.js  Fail-closed HEARTH routing, structured HA receipts and follow-up entity context
     unifiOpenclaw.js          GRID-only direct UniFi routing and audited execution receipts
