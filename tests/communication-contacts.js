@@ -611,23 +611,57 @@ test('contact cells open a fresh read-only viewer including fields outside the e
   view.stop();
 });
 test('bulk delete stops at an uncertain result and never attempts later selected contacts', async () => {
-  const dom = browser(), calls = [];
+  const dom = browser(), calls = [], pending = [], corpusCalls = [];
+  let corpusUnavailable = false;
   const account = { id: 'a', provider: 'apple', label: 'Personal', capabilities: capabilities('apple') };
   const contacts = ['Ada', 'Bea', 'Cora'].map((name, index) => contact('c' + index, '"r"', { givenName: name }));
-  const view = dom.createContactsView({ document: dom.document, randomUUID: () => 'request-one', request: async body => {
+  const view = dom.createContactsView({ document: dom.document, randomUUID: () => 'request-one',
+    fetch: async (url, init) => {
+      corpusCalls.push({ url, body: JSON.parse(init.body) });
+      return corpusUnavailable ? json({ error: 'Corpus status unavailable' }, 503) : json({ sources: [
+        { type: 'contacts', accountId: 'a', corpus: 'retained', syncEnabled: true, lastSuccess: '2026-01-01T00:00:00Z',
+          coverage: 'PARTIAL', sync: [{ status: 'polling' }] },
+      ] });
+    }, request: async body => {
     calls.push(body);
     if (body.operation === 'accounts') return { accounts: [account] };
     if (body.operation === 'list') return { contacts, continuation: '' };
-    if (body.operation === 'delete') return { confirmed: body.contactId === 'c0', status: 'uncertain', requestId: body.requestId };
+    if (body.operation === 'delete') return new Promise(resolve => pending.push(resolve));
+    if (body.operation === 'receipt') return { status: 'uncertain', requestId: body.requestId };
     throw new Error('Unexpected request');
   } });
   dom.document.body.append(view.element); await view.start();
+  const find = label => view.element.querySelectorAll('button').find(button => button.textContent === label || button.getAttribute('aria-label') === label);
+  assert.equal(corpusCalls.length, 0, 'Contacts does not trigger corpus synchronization or status requests on load');
+  assert.match(view.element.textContent, /PostgreSQL: status not checked/);
+  find('Refresh PostgreSQL status').fire('click'); await settle();
+  assert.deepEqual(corpusCalls, [{ url: '/api/communication/corpus', body: { operation: 'sources' } }]);
+  assert.match(view.element.textContent, /PostgreSQL: retained.*Last successful batch: 2026-01-01.*Coverage: PARTIAL/);
   const all = view.element.querySelector('[aria-label="Select all matching contacts"]'); all.checked = true; all.fire('change');
   dom.button(view.element, 'Delete selected contacts').fire('click');
   assert.equal(calls.filter(call => call.operation === 'delete').length, 0);
-  view.element.querySelectorAll('button').find(button => button.textContent === 'Delete selected permanently').fire('click'); await settle();
+  const confirm = find('Delete selected permanently');
+  confirm.fire('click'); await settle();
+  assert.match(view.element.querySelector('[role="dialog"]').textContent, /0 of 3 deletions verified.*waiting for provider verification/);
+  assert.match(view.element.textContent, /this is not a background job/);
+  confirm.fire('click'); await settle();
+  assert.equal(calls.filter(call => call.operation === 'delete').length, 1, 'a second confirmation cannot start another batch');
+  pending.shift()({ confirmed: true, status: 'complete', requestId: 'request-one', checkedAt: '2026-01-02T00:00:00Z' });
+  await settle();
+  assert.match(view.element.querySelector('[role="dialog"]').textContent, /1 of 3 deletions verified.*waiting for provider verification/);
+  assert.match(view.element.textContent, /1 deletions verified with this provider.*2026-01-02/);
+  assert.equal(view.element.querySelector('[aria-label="Select Ada from Personal"]'), null, 'verified deletes disappear while the next request is pending');
+  pending.shift()({ confirmed: false, status: 'uncertain', requestId: 'request-one' }); await settle();
   assert.deepEqual(calls.filter(call => call.operation === 'delete').map(call => call.contactId), ['c0', 'c1']);
   assert.match(view.element.textContent, /not confirmed.*Remaining contacts were not attempted/);
+  find('Check existing request').fire('click'); await settle();
+  assert.equal(calls.filter(call => call.operation === 'delete').length, 2, 'checking a receipt never retries the delete');
+  assert.equal(corpusCalls.length, 1, 'deletion never automatically starts a PostgreSQL sync');
+  dom.button(view.element, 'Close contact dialog').fire('click');
+  corpusUnavailable = true;
+  find('Refresh PostgreSQL status').fire('click'); await settle();
+  assert.match(view.element.textContent, /PostgreSQL status unavailable: Corpus status unavailable/);
+  assert.doesNotMatch(view.element.textContent, /PostgreSQL: retained/);
   view.stop();
 });
 test('bulk move reviews every mapping before committing and stops after an unconfirmed move', async () => {

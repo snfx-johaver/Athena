@@ -196,6 +196,24 @@ selection only selects table records for the existing delete / move flows.
 CSV export is browser-local. Partial/failed loading displays a banner and disables
 review selection, copy and export; loading the view never runs a provider write.
 
+## Deletion progress and synchronization status
+
+Deletion shows the current request immediately and advances its verified count
+after each provider receipt. Bulk deletion is a sequential browser operation,
+not a background job: keep the page and dialog open. Closing or refreshing
+stops the remaining contacts; an in-flight write may still finish. Uncertain
+results stop the batch and expose the existing receipt check without retrying
+the write. Completion remains visible until Done, including provider-list
+refresh failures.
+
+**Account and PostgreSQL sync status** separates loaded provider counts/read
+timestamps and verified deletions from PostgreSQL's retained history.
+**Refresh PostgreSQL status** reads the existing corpus source-status route; it
+does not start synchronization or add provider requests. It reports scheduled
+sync state, last successful batch, partial coverage and errors. Provider
+deletion does not itself update the retained copy, and a successful corpus
+batch is not proof that every deletion has been reconciled.
+
 ## Providers and deliberate limits
 
 Microsoft editor reads use the base contact resource. Graph rejects an unfiltered

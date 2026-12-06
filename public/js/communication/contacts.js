@@ -58,10 +58,12 @@ export function createContactsView(options = {}) {
   const { columns: columnCatalog, defaultColumns, validateContactsConfig } = globalThis.CommunicationContactsConfig;
   let config = { columns: defaultColumns(), savedLayouts: [], defaultLayoutId: '' }, savingLayout = false;
   let analysis, analysedRows, analysedPairs, complete = false, viewMode = 'all', healthFilter = '', appleCategory = 'covered';
-  const controls = doc.createElement('div'), status = doc.createElement('p'), content = doc.createElement('div');
+  const providerReads = new Map(), verifiedDeletes = new Map();
+  let corpusSources, corpusError = '', corpusCheckedAt = '';
+  const controls = doc.createElement('div'), status = doc.createElement('p'), syncPanel = doc.createElement('details'), content = doc.createElement('div');
   controls.className = 'communication-contacts__toolbar';
   status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
-  element.append(controls, status, content);
+  element.append(controls, status, syncPanel, content);
   const node = (tag, text, parent) => {
     const result = doc.createElement(tag); if (text !== undefined) result.textContent = text;
     parent?.append(result); return result;
@@ -85,6 +87,60 @@ export function createContactsView(options = {}) {
     labelled(label, result, parent);
     if (change) result.addEventListener('change', change);
     return result;
+  }
+  node('summary', 'Account and PostgreSQL sync status', syncPanel);
+  node('p', 'Provider writes and PostgreSQL retained history are separate. Deleting a provider contact does not immediately synchronize the retained copy. Sync coverage can remain partial.', syncPanel);
+  const syncRows = node('div', undefined, syncPanel);
+  const syncRefresh = button('Refresh PostgreSQL status', syncPanel, async () => {
+    if (syncRefresh.disabled) return;
+    syncRefresh.disabled = true;
+    corpusError = ''; renderSyncStatus();
+    const current = generation;
+    try {
+      const transport = options.fetch || window.snfxCsrfFetch;
+      if (typeof transport !== 'function') throw new Error('Authenticated synchronization status transport is unavailable.');
+      const response = await transport('/api/communication/corpus', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operation: 'sources' }), signal: controller?.signal,
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'PostgreSQL synchronization status was not available.');
+      if (!Array.isArray(result.sources)) throw new Error('Invalid PostgreSQL synchronization status response.');
+      if (!running || current !== generation) return;
+      corpusSources = result.sources.filter(source => source.type === 'contacts');
+      corpusCheckedAt = new Date().toISOString();
+    } catch (error) {
+      if (running && current === generation) { corpusSources = undefined; corpusError = error.message; }
+    } finally {
+      syncRefresh.disabled = false;
+      if (running) renderSyncStatus();
+    }
+  });
+  syncRows.setAttribute('role', 'status'); syncRows.setAttribute('aria-live', 'polite');
+  function renderSyncStatus() {
+    syncRows.replaceChildren();
+    for (const account of accounts) {
+      const row = node('section', undefined, syncRows), read = providerReads.get(account.id);
+      node('h4', account.label, row);
+      node('p', `Provider: ${rows.filter(item => item.account.id === account.id).length} contacts in the loaded view. `
+        + (read?.error ? `List incomplete: ${read.error}` : `Last provider read: ${read?.checkedAt || 'timestamp unavailable'}.`), row);
+      const deleted = verifiedDeletes.get(account.id);
+      if (deleted) node('p', `${deleted.count} deletions verified with this provider in this view. Last verification: ${deleted.checkedAt || 'timestamp unavailable'}.`, row);
+      const source = corpusSources?.find(item => item.accountId === account.id);
+      node('p', syncRefresh.disabled ? 'PostgreSQL: checking retained history status...'
+        : corpusError ? `PostgreSQL status unavailable: ${corpusError}`
+          : !corpusSources ? 'PostgreSQL: status not checked.'
+            : !source ? 'PostgreSQL: no retained Contacts source reported for this account.'
+              : `PostgreSQL: ${source.corpus}; scheduled sync ${source.syncEnabled ? 'enabled' : 'paused'}. `
+                + `Last successful batch: ${source.lastSuccess || 'never'}. Coverage: ${source.coverage}. `
+                + (source.sync || []).map(item => item.status + (item.errorCode ? ': ' + item.errorCode : '')).join('; ')
+                + `. Status checked: ${corpusCheckedAt}.`, row);
+    }
+  }
+  function recordVerifiedDelete(row, result) {
+    const previous = verifiedDeletes.get(row.account.id);
+    verifiedDeletes.set(row.account.id, { count: (previous?.count || 0) + 1, checkedAt: result.checkedAt });
+    renderSyncStatus();
   }
   let bulkDelete, bulkMove, selectionStatus;
   function selectedRows() { return rows.filter(row => selected.has(rowKey(row))); }
@@ -537,6 +593,7 @@ export function createContactsView(options = {}) {
             if (!running || current !== generation) return;
             if (!Array.isArray(page.contacts)) throw new Error('Invalid contacts response.');
             nextRows.push(...page.contacts.map(contact => ({ account, contact })));
+            providerReads.set(account.id, { checkedAt: page.checkedAt });
             continuation = page.continuation || '';
             if (continuation && (seenTokens.has(continuation) || ++pages > 100)) throw new Error('Contact list exceeded the bounded page limit; results are incomplete.');
             if (continuation) seenTokens.add(continuation);
@@ -544,10 +601,11 @@ export function createContactsView(options = {}) {
         } catch (error) {
           if (!running || current !== generation) return;
           failures.push(`${account.label}: ${error.message}`);
+          providerReads.set(account.id, { error: error.message });
         }
       }
       accounts = nextAccounts; rows = nextRows; complete = !failures.length;
-      toolbar(); render();
+      toolbar(); render(); renderSyncStatus();
       status.textContent = failures.length ? `Incomplete results. ${failures.join(' ')}` : `${rows.length} contacts loaded from ${accounts.length} connected accounts.`;
       return !failures.length;
     } catch (error) {
@@ -769,16 +827,34 @@ export function createContactsView(options = {}) {
     const panel = modal('Delete contact'), opened = dialog;
     node('p', `Delete ${contactName(row.contact)} from ${row.account.label}? This cannot be undone.`, panel);
     const message = node('p', '', panel);
+    message.setAttribute('role', 'status');
     const confirm = button('Delete permanently', panel, async () => {
+      if (confirm.disabled) return;
       confirm.disabled = true;
       const requestId = (options.randomUUID || (() => globalThis.crypto.randomUUID()))();
+      message.textContent = `Deleting from ${row.account.label}; waiting for provider verification. Keep this page open. Request: ${requestId}`;
+      status.textContent = message.textContent;
       try {
         const result = await request({ operation: 'delete', accountId: row.account.id, contactId: row.contact.id,
           expectedRevision: row.contact.revision, requestId });
         if (!running) return;
         if (dialog === opened) receiptMessage(result, message);
-        if (result.confirmed) { closeDialog(); await load(); }
-      } catch (error) { if (dialog === opened) message.textContent = `Not confirmed. Do not retry. Request: ${requestId}. ${error.message}`; }
+        if (result.confirmed) {
+          selected.delete(rowKey(row));
+          rows = rows.filter(item => rowKey(item) !== rowKey(row));
+          recordVerifiedDelete(row, result);
+          const refreshed = await load();
+          const outcome = `Contact deleted and verified with ${row.account.label}. `
+            + (refreshed ? 'Provider list refreshed.' : 'Provider list refresh incomplete: ' + status.textContent)
+            + ' PostgreSQL retained history synchronizes separately; check Account and PostgreSQL sync status.';
+          if (running) status.textContent = outcome;
+          if (dialog === opened) { message.textContent = outcome; button('Done', panel, closeDialog); }
+        }
+      } catch (error) {
+        const warning = `Not confirmed. Do not retry. Request: ${requestId}. ${error.message}`;
+        if (dialog === opened) message.textContent = warning;
+        if (running) status.textContent = warning;
+      }
     });
   }
   function deleteSelected() {
@@ -786,36 +862,52 @@ export function createContactsView(options = {}) {
     if (!chosen.length || chosen.some(row => !row.account.capabilities.delete || !writable(row))) return;
     const panel = modal('Delete selected contacts'), opened = dialog;
     node('p', `Permanently delete ${chosen.length} selected contacts from their respective providers? This cannot be undone.`, panel);
+    node('p', 'Contacts are deleted one at a time, with provider verification. Keep this page and dialog open: this is not a background job. Closing or refreshing stops the remaining contacts; an in-flight request may still finish.', panel);
     const message = node('p', '', panel); message.setAttribute('role', 'status');
     const confirm = button('Delete selected permanently', panel, async () => {
+      if (confirm.disabled) return;
       confirm.disabled = true;
       let completed = 0;
+      const progress = text => {
+        if (dialog === opened) message.textContent = text;
+        if (running) status.textContent = text;
+      };
+      progress(`0 of ${chosen.length} deletions verified. Keep this page and dialog open; this is not a background job. Closing or refreshing stops the remaining contacts.`);
       for (const row of chosen) {
         if (!running || dialog !== opened) break;
         const requestId = (options.randomUUID || (() => globalThis.crypto.randomUUID()))();
+        progress(`${completed} of ${chosen.length} deletions verified. Deleting from ${row.account.label}; waiting for provider verification. Request: ${requestId}. Keep this page open.`);
         try {
           const result = await request({ operation: 'delete', accountId: row.account.id, contactId: row.contact.id,
             expectedRevision: row.contact.revision, requestId });
+          if (!running) return;
           selected.delete(rowKey(row));
           if (!result.confirmed) {
+            if (dialog === opened) receiptMessage(result, message);
             message.textContent = `${completed} deleted. ${contactName(row.contact)} was not confirmed. Do not retry; check request ${requestId}. Remaining contacts were not attempted.`;
             status.textContent = message.textContent; render(); return;
           }
           completed++;
           rows = rows.filter(item => rowKey(item) !== rowKey(row));
+          recordVerifiedDelete(row, result);
+          render();
+          progress(`${completed} of ${chosen.length} contacts deleted and verified with their providers. PostgreSQL retained history synchronizes separately. Keep this page open.`);
         } catch (error) {
+          if (!running) return;
           selected.delete(rowKey(row));
           message.textContent = `${completed} deleted. ${contactName(row.contact)} was not confirmed. Do not retry; check request ${requestId}. Remaining contacts were not attempted. ${error.message}`;
           status.textContent = message.textContent; render(); return;
         }
       }
       render();
-      let refreshWarning = '';
+      let refreshSummary = 'Provider list not refreshed; use Refresh to read it again.';
       if (completed === chosen.length && running && dialog === opened) {
-        closeDialog();
-        if (!await load()) refreshWarning = ' Refresh: ' + status.textContent;
+        refreshSummary = await load() ? 'Provider list refreshed.' : 'Provider list refresh incomplete: ' + status.textContent;
       }
-      if (running) status.textContent = `${completed} of ${chosen.length} selected contacts deleted and verified.${refreshWarning}`;
+      progress(`${completed} of ${chosen.length} selected contacts deleted and verified.`
+        + (completed < chosen.length ? ` Stopped; ${chosen.length - completed} remaining contacts were not attempted.` : '')
+        + ' ' + refreshSummary + ' PostgreSQL retained history synchronizes separately; check Account and PostgreSQL sync status.');
+      if (running && dialog === opened) button('Done', panel, closeDialog);
     });
   }
   function transfer(input) {
@@ -920,10 +1012,16 @@ export function createContactsView(options = {}) {
       if (running) render();
       return true;
     },
-    async start() { if (running) return; running = true; controller = new AbortController(); await load(); },
+    async start() {
+      if (running) return;
+      element.append(controls, status, syncPanel, content);
+      running = true; controller = new AbortController(); await load();
+    },
     stop() { running = false; generation++; controller?.abort(); closeDialog(); },
     clear() {
       running = false; complete = false; generation++; controller?.abort(); rows = []; accounts = []; selected.clear();
+      providerReads.clear(); verifiedDeletes.clear(); corpusSources = undefined; corpusError = ''; corpusCheckedAt = '';
+      syncRows.replaceChildren(); syncPanel.remove();
       closeDialog(); controls.replaceChildren(); content.replaceChildren(); status.textContent = '';
     },
   };
