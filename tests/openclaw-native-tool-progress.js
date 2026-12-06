@@ -143,6 +143,15 @@ function mutateConversation(before, after) {
       { result: { details: { ok: false, error: 'capability_unavailable', body: PRIVATE } } })]);
     assert.equal(toolProgressEvents(unavailable.events)[0].metadata.code,
       'tool_unavailable');
+    const descriptorFailure = await execute([tool('result', 'exec', 'descriptor-failure', { isError: true,
+      result: { details: { code: 'internal_error', failurePhase: 'guest', bridgeDispatchStarted: true,
+        telemetry: { callCount: 0 }, error: 'TypeError: nextTool.next is not a function', body: PRIVATE } } })]);
+    const diagnostic = descriptorFailure.lifecycle.find(event => event.code === 'tool_failed').toolFailure;
+    assert.deepEqual(diagnostic, { code: 'internal_error', phase: 'guest', bridge_dispatch_started: true,
+      bridge_call_count: 0, reason: 'descriptor_method_not_available' });
+    const privateFailure = await execute([tool('result', 'exec', 'private-failure', { isError: true,
+      result: { details: { code: PRIVATE, failurePhase: PRIVATE, error: PRIVATE } } })]);
+    assert.deepEqual(privateFailure.lifecycle.find(event => event.code === 'tool_failed').toolFailure, {});
     const returned = await execute([tool('result', 'session_status', 'returned', { isError: false })]);
     assert.equal(toolProgressEvents(returned.events)[0].metadata.code,
       'tool_result_received', 'A returned result must not become external-effect success');

@@ -560,6 +560,7 @@ async function main() {
     assert(!/qwen|llama|ollama\//.test(job.nativeArguments.at(-1)));
     assert.equal(nativeContentDiscoveryMessage(), job.nativeArguments.at(-1), 'the existing scheduled prompt remains unchanged');
     assert.match(nativeContentDiscoveryMessage({ manual: true }), /explicitly requested/);
+    assert.match(nativeContentDiscoveryMessage({ manual: true }), /descriptor\.call\(arguments\)/);
     assert.doesNotMatch(nativeContentDiscoveryMessage({ manual: true }), /prefer the policy default\/local model/i);
     const offRecord = randomUUID();
     await query(`INSERT INTO knowledge_documents(id,source_system,source_key,content,title,trust_domain)
@@ -638,6 +639,60 @@ async function main() {
       'disabled', 'a completed manual run cannot claim a second batch');
     assert((await service.status(owner)).pending_source_work > 0, 'the bounded run leaves remaining backlog untouched');
     assert.equal((await service.prepare(owner)).evaluated, 0, 'source-only preparation remains idempotent');
+    const staleOwner = 'manual-stale-source-fixture';
+    await query('INSERT INTO keeper.owners(owner) VALUES($1)', [staleOwner]);
+    const staleIds = Array.from({ length: 5 }, () => randomUUID());
+    for (let index = 0; index < staleIds.length; index++) {
+      await query(`INSERT INTO knowledge_documents(id,source_system,source_key,content,title,trust_domain,metadata)
+        VALUES($1,'openclaw',$2,$3,'Fixture','private',$4::jsonb)`,
+      [staleIds[index], `stale-manual-${index}`, index === 2 ? 'Thanks!' : sentence,
+        JSON.stringify(index === 3 ? { discovery: 'excluded' } : {})]);
+      await query(`INSERT INTO keeper.content_work(owner,source,record_id,source_version,source_at,state,updated_at)
+        VALUES($1,'document',$2,'obsolete',now(),'pending',now()+($3::int * interval '1 second'))`,
+      [staleOwner, staleIds[index], index]);
+    }
+    const staleRun = await service.runManual(staleOwner, async ({ runId, onLifecycleEvent }) => {
+      const staleBinding = { agentId: 'main', sessionKey: 'stale-fixture', runId };
+      const batch = await service.next(staleOwner, staleBinding);
+      assert.equal(batch.status, 'ready');
+      assert.deepEqual(batch.records.map(record => record.record_id), staleIds.slice(0, 2));
+      assert.equal((await query(`SELECT state FROM keeper.content_work WHERE owner=$1 AND record_id=$2`,
+        [staleOwner, staleIds[4]])).rows[0].state, 'pending', 'the fifth source is not consumed');
+      await service.complete(staleOwner, staleBinding, { lease_id: batch.lease_id, candidates: [] });
+      for (let i = 0; i < 2; i++) onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec',
+        toolFailure: { code: 'internal_error', phase: 'guest', bridge_call_count: 0,
+          reason: 'descriptor_method_not_available' } });
+      return { nativeSubmission: { state: 'terminal' }, nativeTimings: { totalMs: 17 } };
+    });
+    assert.equal(staleRun.records_offered, 2);
+    assert.deepEqual(staleRun.rejected_before_ai, { source_unavailable: 1, low_value: 1, source_disabled: 0 });
+    assert.equal(staleRun.receipt.evaluated, 2);
+    assert.equal(staleRun.receipt.failures, undefined, 'completed lease receipt is separate from native tool failures');
+    assert.equal(staleRun.failures, 2);
+    assert.equal(staleRun.native_tool_failures.length, 2);
+    assert.equal(staleRun.native_tool_failures[0].reason, 'descriptor_method_not_available');
+    assert.equal(staleRun.native_code, null);
+    const unavailableWork = (await query(`SELECT state,result FROM keeper.content_work WHERE owner=$1 AND record_id=$2`,
+      [staleOwner, staleIds[3]])).rows[0];
+    assert.equal(unavailableWork.state, 'pending', 'an unadmitted source is not classified as low-value');
+    assert.equal(unavailableWork.result.reason, 'source_unavailable');
+    const revised = (await liveContent(pool, staleOwner, corpusOwner,
+      'source=$3 AND record_id=$4', ['document', staleIds[0]]))[0];
+    assert.equal((await query('SELECT source_version FROM keeper.content_work WHERE owner=$1 AND record_id=$2',
+      [staleOwner, staleIds[0]])).rows[0].source_version, revised.source_version,
+    'refreshed source retains its current canonical fingerprint');
+    const emptyOwner = 'manual-unavailable-source-fixture';
+    await query('INSERT INTO keeper.owners(owner) VALUES($1)', [emptyOwner]);
+    await query(`INSERT INTO keeper.content_work(owner,source,record_id,source_version,source_at,state)
+      VALUES($1,'document',$2,'obsolete',now(),'pending')`, [emptyOwner, staleIds[3]]);
+    const emptyRun = await service.runManual(emptyOwner, async ({ runId }) => {
+      const batch = await service.next(emptyOwner, { agentId: 'main', sessionKey: 'empty-fixture', runId });
+      assert.deepEqual(batch, { status: 'idle', reason: 'no_eligible_work_in_batch' });
+      return { nativeSubmission: { state: 'terminal' } };
+    });
+    assert.equal(emptyRun.records_offered, 0);
+    assert.equal(emptyRun.rejected_before_ai.source_unavailable, 1);
+    assert.equal(emptyRun.receipt.no_useful_durable_knowledge, null);
     binding = { ...binding, runId: randomUUID() };
     discoverySettings = { backgroundAI: 'auto' };
     afterSemanticSearch = () => { discoverySettings = { backgroundAI: 'off' }; };
