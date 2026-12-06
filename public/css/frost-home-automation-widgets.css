@@ -169,7 +169,7 @@
 .frost-ha-card-range-bar { position: relative; height: 20px; border-radius: 10px; background: var(--surface-control); }
 .frost-ha-card-range-bar::before { content: ''; display: block; width: 100%; height: 100%; border-radius: 10px; clip-path: inset(0 calc(100% - var(--ha-charge)) 0 0); background: linear-gradient(to right, #d9534f 0%, #f0ad4e 20%, #ffd54f 40%, #66bb6a 60%, #2e7d32 80%); }
 .frost-ha-card-target { position: absolute; top: -3px; height: 26px; width: 3px; background: var(--text); transform: translateX(-50%); }
-.frost-ha-card-target-unavailable { position: absolute; inset: 0; font-size: .7rem; text-align: center; }
+.frost-ha-card-target-unavailable { position: absolute; inset: 0; font-size: max(var(--site-min-font-size), .7rem); text-align: center; }
 .frost-ha-profile .frost-ha-button-grid, .frost-ha-card-commands { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin-block: .6rem; }
 .frost-ha-card-commands { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .frost-ha-card-nav { display: flex; align-items: center; gap: .4rem; margin-block-end: .75rem; }
