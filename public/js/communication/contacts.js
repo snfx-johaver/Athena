@@ -624,7 +624,11 @@ export function createContactsView(options = {}) {
         link(linkedin ? 'Open LinkedIn' : value, url.href, line, true);
       } else node('span', value, line);
       if (item.label) { const chip = node('span', item.label, line); chip.className = 'communication-contacts__chip'; }
-      if (field === 'addresses' && raw) link('Open in maps', 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(raw), line, true);
+      if (field === 'addresses' && raw) {
+        const maps = node('a', 'Open in maps', line);
+        maps.href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(raw);
+        maps.target = '_blank'; maps.rel = 'noopener noreferrer';
+      }
       button('Copy', line, async () => {
         try {
           if (!globalThis.navigator?.clipboard?.writeText) throw new Error('Clipboard is unavailable. Select and copy the displayed text.');
