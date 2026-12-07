@@ -1262,7 +1262,9 @@ const snapshot = {
     const section = { id: 'page-board-123', scrollIntoView() { events.push('scroll'); } };
     const host = { closest: () => section };
     const state = { loaded: false, employeeViews: {} };
-    const sandbox = { window: { SNFXBoardProducts: products, location: { search: '?frostTab=keeper', hash: '#page-board-123' } },
+    const sandbox = { window: { SNFXBoardProducts: products,
+      SNFXCommunication: require('../public/js/communication/config'),
+      location: { search: '?frostTab=keeper', hash: '#page-board-123' } },
       document: { querySelectorAll: selector => selector === '.custom-body--command' ? [host] : [] }, URLSearchParams, encodeURIComponent, console,
       frostState: state, frostRenderCockpit() { events.push('render'); },
       frostScheduleActionRefresh() {}, frostScheduleBoardRefresh() {}, frostPaintArchitectureActions() {},
@@ -1320,7 +1322,7 @@ const snapshot = {
   });
   await check('each icon opens the canonical agent board', async () => {
     const source = read('public/js/app.js');
-    const boardIdentity = source.slice(source.indexOf('  const frostAgentAliases ='), source.indexOf('  function frostBoardsFor('));
+    const boardIdentity = source.slice(source.indexOf('  const frostAgentAliases ='), source.indexOf('  function frostResolveTab('));
     const bridge = source.slice(source.indexOf('  window.openFrostAgentBoard ='), source.indexOf('  // On logout the section may survive'));
     assert.match(bridge, /window.openFrostAgentBoard/);
     let loaded = 0, selected = null, focused = false, communicationTab = null;
@@ -1330,7 +1332,9 @@ const snapshot = {
       querySelectorAll: () => [member],
     };
     const state = { data: null };
-    const win = { SNFXBoardProducts: products };
+    const win = { SNFXBoardProducts: products,
+      SNFXExecutiveBoards: require('../public/js/executive-boards'),
+      SNFXCommunication: require('../public/js/communication/config') };
     vm.runInNewContext(boardIdentity + bridge, {
       window: win, frostState: state, Array,
       communicationView: { showCommunicationView(actualHost, key) {
@@ -1340,17 +1344,18 @@ const snapshot = {
       document: { querySelector: () => host },
       async loadFrostCommand() { loaded++; state.data = {
         tabs: [{ key: 'keeper', static: false }, { key: 'nexus', static: false }],
-        boards: [{ slug: 'openclaw-keeper-memory', agent_key: 'keeper' }, canonicalReport('nexus', 'communication')],
+        boards: [canonicalReport('keeper', 'source-coverage'), canonicalReport('nexus', 'communication')],
       }; },
       frostSetTab(key, slug) { selected = [key, slug]; },
     });
     assert.equal((await win.openFrostAgentBoard('keeper')).ok, true);
     assert.deepEqual(selected, ['keeper', null]);
     assert.equal(focused, true);
-    assert.equal((await win.openFrostAgentBoard('keeper', 'openclaw-keeper-memory')).ok, true);
-    assert.deepEqual(selected, ['keeper', 'openclaw-keeper-memory']);
+    const keeperSlug = products.slug('keeper', 'source-coverage', 'private');
+    assert.equal((await win.openFrostAgentBoard('keeper', keeperSlug)).ok, true);
+    assert.deepEqual(selected, ['keeper', keeperSlug]);
     state.data.boards[0].agent_key = 'keeper-life';
-    assert.equal((await win.openFrostAgentBoard('keeper', 'openclaw-keeper-memory')).ok, true);
+    assert.equal((await win.openFrostAgentBoard('keeper', keeperSlug)).ok, true);
     assert.equal((await win.openFrostAgentBoard('keeper', 'foreign-board')).ok, false);
     selected = null;
     assert.equal((await win.openFrostAgentBoard('invented')).ok, false);
