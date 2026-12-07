@@ -820,6 +820,7 @@ function memoryRepository() {
     const createdIssues = [];
     const dispatches = [];
     let ambiguous = false;
+    let quickDefault = 'local/quick';
     const adapter = createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
       runAgentTurn: async () => { throw new Error('Legacy worker must not be used'); },
@@ -843,6 +844,10 @@ function memoryRepository() {
     const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
       readConversation: async (owner, id) => owner === 'alice' && conversationIds.has(id)
         ? { mode: 'agent', provider: 'openclaw', model: 'local/old' } : null,
+      resolveQuickModel: async () => {
+        if (!quickDefault) throw Object.assign(new Error('unavailable'), { code: 'unavailable' });
+        return quickDefault;
+      },
       validateModel: async (model, agent) => ({ ok: ['local/quick', 'local/configured'].includes(model) && agent === 'forge' }),
       adapters: new Map([['openclaw', adapter]]) });
     service.setDispatcher({ enqueue: async id => dispatches.push(id) });
@@ -910,9 +915,15 @@ function memoryRepository() {
     quickModel = '';
     const autoConversation = require('node:crypto').randomUUID();
     conversationIds.add(autoConversation);
-    const auto = await confirm(await createDraft('', autoConversation));
-    assert.equal(auto.task.repository_context.chatModel, undefined,
-      'Auto leaves model selection to the native runtime');
+    const autoDraft = await createDraft('', autoConversation);
+    quickDefault = '';
+    const beforeUnavailable = dispatches.length;
+    assert.equal((await confirm(autoDraft)).status, 503, 'unresolved Quick default fails before dispatch');
+    assert.equal(dispatches.length, beforeUnavailable);
+    quickDefault = 'local/quick';
+    const auto = await confirm(autoDraft);
+    assert.equal(auto.task.repository_context.chatModel, 'local/quick',
+      'Auto explicitly carries the Quick effective model, not the Forge agent default');
     } finally {
       await db.close();
     }

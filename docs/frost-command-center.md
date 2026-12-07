@@ -69,13 +69,17 @@ Deliver prepares a local issue draft from the request without invoking a model o
 tool. Confirm atomically approves that exact draft once and creates one durable
 task; Reject and expiry prevent dispatch. Approval expires after 30 minutes.
 The task sends one native FORGE conversation turn with the Quick conversation's
-selected model (or the configured Quick model), instructing the Gateway's `gh`
+selected or configured model; for Runtime default, it reads the effective model
+from the owned default-agent session and fails before dispatch if unavailable.
+It instructs the Gateway's `gh`
 skill to create one issue with the `forge` label, assign Copilot and return its
 URL. Native command approvals remain in force. Ambiguous submissions are not
 replayed automatically. Athena does not execute `gh` or write to GitHub.
 
-Deliver initializes without the Quick model catalogue or native project
-directory and never inherits a hidden Quick source project. Delayed command-centre
+Deliver initializes without visiting Quick, its model catalogue or native project
+directory and never inherits a hidden Quick source project. The first native
+Code session prepares an empty worktree and must report that no run started.
+Delayed command-centre
 construction preserves the composer's existing focus after mounting the surface.
 Quick still requires both before creating its isolated project.
 

@@ -388,9 +388,20 @@ const agentFabricRepository = createAgentFabricRepository({
     return dal.getPool().query(...args);
   },
 });
+const nativeConversations = createNativeConversations({
+  repository: createChatHistoryRepository({ query: (...args) => dal.getPool().query(...args),
+    connect: (...args) => dal.getPool().connect(...args) }),
+  enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+  validateModel: validateOpenclawModel,
+  connect: () => connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+    scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native conversations',
+  }),
+});
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
+  resolveQuickModel: (owner, id) => nativeConversations.quickEffectiveModel(owner, id),
   persistNativeAnswers: (owner, id) => createChatHistoryRepository(dal.getPool()).recoverNativeAnswers(owner, id),
   validateModel: validateOpenclawModel,
   downloadMedia: (raw, options) => downloadReplyMedia(raw, getGatewayEnv().OPENCLAW_GATEWAY_URL, options),
@@ -1678,15 +1689,7 @@ app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
 }));
 app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
   repository: createChatHistoryRepository(dal.getPool()),
-  nativeConversations: createNativeConversations({
-    repository: createChatHistoryRepository(dal.getPool()),
-    enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
-    validateModel: validateOpenclawModel,
-    connect: () => connectGateway({
-      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
-      scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native conversations',
-    }),
-  }),
+  nativeConversations,
   onError: ({ code, status }) => logger.warn('app', 'Native conversation request failed', { code, status }),
 }));
 app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter({
