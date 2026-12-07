@@ -330,6 +330,19 @@ export async function createNavigatorVisuals(map, maps, {
   const visibility = () => { clearTimeout(timer); timer = null; if (!doc.hidden) wake(); };
   doc.addEventListener('visibilitychange', visibility);
   motion.addEventListener('change', wake);
+  function dispose() {
+    if (disposed) return;
+    disposed = true; ready = false; suspended = true; clearTimeout(timer); timer = null;
+    doc.removeEventListener('visibilitychange', visibility); motion.removeEventListener('change', wake);
+    for (const mesh of meshes) { mesh.geometry.dispose(); mesh.material.dispose(); }
+    texture.dispose(); renderer?.dispose(); renderer = null; projectionCanvas = null; nodes = []; current = previous = null;
+    telemetry.fps = telemetry.particles = telemetry.drawCalls = telemetry.triangles = telemetry.geometries = telemetry.textures = 0;
+  }
+  overlay.onRemove = () => {
+    const unexpected = !disposed;
+    dispose();
+    if (unexpected) onStatus('unavailable');
+  };
   overlay.setMap(map);
   return {
     update(route, places = []) {
@@ -372,11 +385,8 @@ export async function createNavigatorVisuals(map, maps, {
     },
     destroy() {
       if (disposed) return;
-      disposed = true; ready = false; suspended = true; clearTimeout(timer); overlay.setMap(null);
-      doc.removeEventListener('visibilitychange', visibility); motion.removeEventListener('change', wake);
-      for (const mesh of meshes) { mesh.geometry.dispose(); mesh.material.dispose(); }
-      texture.dispose(); renderer?.dispose(); renderer = null; projectionCanvas = null; nodes = []; current = previous = null;
-      telemetry.fps = telemetry.particles = telemetry.drawCalls = telemetry.triangles = telemetry.geometries = telemetry.textures = 0;
+      dispose();
+      overlay.setMap(null);
     },
   };
 }

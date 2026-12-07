@@ -758,7 +758,7 @@ test('shared-map visuals surface shader failure, release resources and never des
   }) }, addEventListener() {}, removeEventListener() {} };
   const visual = await createNavigatorVisuals({}, { WebGLOverlayView: class {
     constructor() { overlay = this; }
-    setMap() {}
+    setMap(value) { if (value === null) this.onRemove(); }
     requestRedraw() {}
   } }, { document: doc, loadThree: async () => THREE, onStatus: value => statuses.push(value), wallNow: () => at, now: () => 100 });
   assert.equal(visual.metrics().quality, 'Cinematic');
@@ -790,6 +790,7 @@ test('shared-map visuals surface shader failure, release resources and never des
   assert.equal(visual.screenRoute(), null, 'an unavailable map context cannot supply morph geometry');
   assert.equal(statuses.at(-1), 'unavailable');
   assert.equal(resets, 2, 'shared GL state must reset even after shader failure');
+  visual.destroy();
   visual.destroy();
   assert.equal(resources.size, 0);
   assert.equal(visual.metrics().ready, false);

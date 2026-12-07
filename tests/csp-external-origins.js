@@ -420,6 +420,13 @@ serialiseCsp((header, responses) => {
 
   // Where the measurement data actually goes.
   const connectTokens = directiveTokens(header, 'connect-src') || [];
+  for (const source of ['https://www.gstatic.com/maps/', 'data:']) {
+    ok(connectTokens.includes(source), `connect-src permits ${source} on the wire`,
+      `connect-src was: ${connectTokens.join(' ') || '(absent)'}`);
+  }
+  ok(!connectTokens.some(source => sourcePermits(source, 'www.gstatic.com')
+    && source !== 'https://www.gstatic.com/maps/'),
+  'connect-src does not grant broader www.gstatic.com access');
   for (const origin of [
     'https://www.google-analytics.com',
     'https://*.google-analytics.com',
