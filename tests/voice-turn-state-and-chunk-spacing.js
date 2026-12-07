@@ -175,7 +175,7 @@ check('clearing the flag mid-turn lets the UI reach `thinking`', () => {
 // DEFECT B -- the boundary between chunks
 // ---------------------------------------------------------------------------
 
-const reveal = extractMethodBody('async _playSynthesized(handle, syncText) {');
+const reveal = extractMethodBody('async _playSynthesized(handle, syncText, timing) {');
 const revealBody = reveal.ok ? reveal.body : null;
 
 check('CONTROL: the reveal method is found and looks like itself', () => {

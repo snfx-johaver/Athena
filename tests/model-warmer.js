@@ -69,10 +69,11 @@ async function run() {
     messages: [{ role: 'user', content: 'ping' }],
     stream: false,
     options: { num_predict: 1 },
-    keep_alive: '60m',
+    keep_alive: -1,
     think: false,
   });
   assert.equal(resolveOpenclawWarmupTarget(nativeConfig({ primary: 'ollama/fallback' })).model, 'fallback');
+  assert.equal(buildWarmupBody({ model: 'fallback', keepAlive: '30m' }).keep_alive, '30m');
   assert.equal(resolveOpenclawWarmupTarget(nativeConfig({
     primary: 'ollama/fallback',
     override: 'ollama/qwen3.8:27b-q4_K_M',
@@ -118,7 +119,7 @@ async function run() {
   assert.equal(requests[0].url, 'http://localhost:10000/api/ps');
   assert.equal(requests[1].url, 'http://localhost:10000/api/chat');
   assert.equal(JSON.parse(requests[1].init.body).options.num_predict, 1);
-  assert.equal(JSON.parse(requests[1].init.body).keep_alive, '60m');
+  assert.equal(JSON.parse(requests[1].init.body).keep_alive, -1);
 
   let authorization;
   let keyReport;
@@ -150,6 +151,23 @@ async function run() {
   });
   assert.equal((await resident.warmOnce()).outcome, 'already_resident');
   assert.equal(residentCalls, 1, 'resident model must not receive a discarded inference');
+
+  const startupRequests = [];
+  const alreadyResident = createModelWarmer({
+    resolveTarget: async () => target,
+    fetchImpl: async (_url, init) => {
+      startupRequests.push(init);
+      return init.method === 'GET'
+        ? response(200, { models: [{ name: target.model }] })
+        : response(200, { model: target.model, done: true });
+    },
+  });
+  assert.equal((await alreadyResident.warmOnce('startup')).ok, true);
+  assert.equal(startupRequests.filter(init => init.method === 'POST').length, 1);
+  const startupBody = JSON.parse(startupRequests.find(init => init.method === 'POST').body);
+  assert.equal(startupBody.keep_alive, -1);
+  assert.equal(startupBody.options.num_ctx, undefined);
+  assert.equal(startupBody.tools, undefined);
 
   let now = Date.parse('2026-01-01T00:00:00.000Z');
   const freshness = createModelWarmer({

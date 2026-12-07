@@ -215,10 +215,14 @@ function harness(responses, options = {}) {
       + 'data: [DONE]\n\n');
     ok((await message.run()).ok && message.text() === 'Measured version 2026.9.2.',
       'CONTRACT: post-tool message.content is preserved rather than mislabeled empty');
+    const messageFrame = JSON.parse(message.written.find(frame => frame.includes('Measured version')).slice(6));
+    ok(messageFrame.snfxModelDelta !== true, 'a completed message is not a model delta');
     const both = afterTool(completionEvent({ content: 'Measured version.' })
       + completionEvent(undefined, 'stop', { content: 'Measured version.' }) + 'data: [DONE]\n\n');
     ok((await both.run()).ok && both.text() === 'Measured version.',
       'final message.content cannot duplicate already streamed deltas');
+    const deltaFrame = JSON.parse(both.written.find(frame => frame.includes('Measured version')).slice(6));
+    ok(deltaFrame.snfxModelDelta === true, 'upstream model deltas retain their provenance');
 
     const logs = [];
     const reasoning = afterTool(completionEvent({
