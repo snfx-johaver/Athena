@@ -1,4 +1,4 @@
-# Release calls the security scans; tests run only when manually requested.
+# Full offline regression and disposable local-server integration, never a PR gate.
 name: Regression
 
 on:
@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
 
+# Main runs through Release's required reusable job; manual runs remain available.
 concurrency:
   group: regression-${{ github.ref }}
   cancel-in-progress: true
@@ -88,13 +89,9 @@ jobs:
 
       - run: npm ci --no-audit --no-fund
 
-      - name: Scan tracked source for secrets
-        run: npm run scan:secrets
-
       # Full enrolled regression includes mocked action/publishing contracts.
       # No live Scout/SNFX or actual actions/publishing are invoked here.
       - name: Unit tests
-        if: ${{ github.event_name == 'workflow_dispatch' }}
         run: npm test
 
       # A registry 503 and a real advisory both exited 1 here, so an npm
@@ -206,7 +203,7 @@ jobs:
       # dependency, so this is the available way to stop an npm outage from
       # costing us the integration coverage as well.
       - name: Run migrations
-        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+        if: ${{ !cancelled() }}
         env:
           PG_HOST: localhost
           PG_PORT: 5432
@@ -219,7 +216,7 @@ jobs:
           psql -h localhost -U testuser -d snfx_test -v ON_ERROR_STOP=1 -f migrate/002_auth_audit.sql
 
       - name: Integration suites (site + security)
-        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+        if: ${{ !cancelled() }}
         env:
           PG_HOST: localhost
           PG_PORT: 5432
