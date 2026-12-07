@@ -10,6 +10,7 @@
     architecture: 'grid-tag.png',
     heart: 'heart-tag.png',
     social: 'envoy.png',
+    forge: 'forge.png',
   });
   function valid(value) {
     return typeof value === 'string'

@@ -154,7 +154,6 @@ const data = {
   boardSettings: { role_label: 'Council' },
   tabs,
   boards: [
-    board('keeper', 'scout', 'work'),
     board('keeper', 'openclaw', 'private', 'red'),
     board('envoy', 'scout', 'work'),
     board('envoy', 'openclaw', 'private'),
@@ -172,10 +171,10 @@ console.log('\nfrost canonical agent grouping\n');
 check('general Boards navigation moves Nexus into Communication without changing agent identities', () => {
   const html = F.frostRenderOverview(data);
   const keys = tileKeys(html);
-  assert.strictEqual(keys.length, 11);
+  assert.strictEqual(keys.length, 7);
   assert(!keys.includes('nexus'));
-  assert.deepStrictEqual(keys, ['sentinel', 'curator', 'grid', 'hearth', 'atlas',
-    'hub', 'forge', 'keeper', 'aureus', 'pulse', 'envoy']);
+  assert.deepStrictEqual(keys, ['sentinel', 'atlas',
+    'hub', 'keeper', 'aureus', 'pulse', 'envoy']);
   assert.ok(!keys.some(key => key.endsWith('-life')));
 });
 
@@ -186,10 +185,10 @@ check('boards are listed once without producer sections; native fallback persona
     ...data, boards: data.boards.map(item => ({ ...item, category: 'Runtime presentation' })),
   });
   assert.ok(!index.includes('Runtime presentation'));
-  assert.equal((index.match(/class="fcc-card(?:\s|")/g) || []).length, 2);
+  assert.equal((index.match(/class="fcc-card(?:\s|")/g) || []).length, 1);
   const native = { ...data, tabs: [{ key: 'grid', name: 'GRID', persona: true, static: true }],
     boards: [board('grid', 'openclaw', 'source')] };
-  assert.deepStrictEqual(tileKeys(F.frostRenderOverview(native)), ['grid']);
+  assert.deepStrictEqual(tileKeys(F.frostRenderOverview(native)), []);
   const media = F.frostRenderIndex('curator', data);
   assert.match(media, /mediaView=overview/);
   assert.match(media, /mediaView=operations/);
@@ -205,13 +204,13 @@ check('desktop Council cards form two rows of six', () => {
 
 check('the general Boards count excludes the relocated Communication role', () => {
   const html = F.frostRenderOverview(data);
-  assert.match(html, /<span class="fcc-stat-num">11<\/span><span class="fcc-stat-label">Council/);
+  assert.match(html, /<span class="fcc-stat-num">7<\/span><span class="fcc-stat-label">Council/);
 });
 
 check('one canonical tile aggregates work and private boards and status', () => {
   const html = F.frostRenderOverview(data);
   const tile = html.match(/<button class="fcc-agent-tile[\s\S]*?data-fcc-tab="keeper"[\s\S]*?<\/button>/)[0];
-  assert.match(tile, /2 boards/);
+  assert.match(tile, /1 board/);
   assert.match(tile, /fcc-agent-dot is-red/);
 });
 
@@ -223,13 +222,15 @@ check('wrong-product and wrong-domain fixtures cannot enter canonical role navig
   assert.deepStrictEqual(F.frostBoardsFor('keeper', { ...data, boards: [wrongSlug, wrongDomain] }), []);
 });
 
-check('dual-runtime agents render Work and Private sections from board metadata', () => {
+check('private-only roles omit Work even with retained dual-runtime configuration', () => {
   const html = F.frostRenderIndex('keeper', data);
-  assert.match(html, /WORK \(Scout\)/);
+  assert.doesNotMatch(html, /WORK \(Scout\)/);
   assert.match(html, /PRIVATE \(OpenClaw\)/);
-  assert.match(html, /keeper scout report/);
+  assert.doesNotMatch(html, /keeper scout report/);
   assert.match(html, /keeper openclaw report/);
-  assert.ok(html.indexOf('WORK (Scout)') < html.indexOf('PRIVATE (OpenClaw)'));
+  for (const key of boardProducts.privateOnlyRoles) {
+    assert.doesNotMatch(F.frostRenderIndex(key, { ...data, boards: [] }), /WORK \(Scout\)/);
+  }
   for (const [key] of agents) {
     if (['curator', 'grid'].includes(key)) continue;
     const empty = F.frostRenderIndex(key, { ...data, boards: [], ingestConfigured: true });
@@ -371,7 +372,7 @@ check('single-runtime agents do not grow an invented empty section', () => {
   assert.doesNotMatch(html, /fcc-role-columns/);
   assert.match(html, /Media Pulse/);
   const aureus = F.frostRenderIndex('aureus', data);
-  assert.match(aureus, /WORK \(Scout\)/);
+  assert.doesNotMatch(aureus, /WORK \(Scout\)/);
   assert.match(aureus, /PRIVATE \(OpenClaw\)/);
   assert.match(aureus, /aureus openclaw report/);
 });

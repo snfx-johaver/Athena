@@ -57,6 +57,65 @@ async function main() {
         await fresh.close();
       }
     });
+    await check('Work retirement purges current reports, snapshots and actions but preserves private and other roles', async () => {
+      const fresh = new PGlite({ extensions: { uuid_ossp } });
+      try {
+        await fresh.exec(schema);
+        await fresh.query("DELETE FROM athena_board_migrations WHERE key='private-only-council-v1'");
+        const products = require('../public/js/frost/boardProducts');
+        const retired = [];
+        const retained = [];
+        for (const role of products.privateOnlyRoles) {
+          for (const [index, metadata] of [
+            { trust_domain: 'work' }, { producer: 'scout' }, { action_runtime: 'scout' },
+            { runtime: 'scout' }, { publisher: 'frost-snfx-board-publisher' },
+            { generator: 'publish-frost-boards' },
+          ].entries()) {
+            const slug = `${role}-historical-${index}`;
+            retired.push(slug);
+            await fresh.query('INSERT INTO frost_boards(slug,agent_key,body_md,metadata) VALUES ($1,$2,$3,$4)',
+              [slug, role, 'Work report with embedded history', metadata]);
+          }
+          const slug = products.slug(role, products.definitions[role][0].id, 'private');
+          retained.push(slug);
+          await fresh.query('INSERT INTO frost_boards(slug,agent_key,body_md,metadata) VALUES ($1,$2,$3,$4)',
+            [slug, role, 'Private report', { trust_domain: 'private', producer: 'openclaw' }]);
+        }
+        for (const slug of ['sentinel-status', 'sentinel-boundary-watch', 'scout-forge-repository-status',
+          'scout-keeper-source-coverage', 'keeper-reflection-digest', 'aureus-ai-spend-work']) {
+          retired.push(slug);
+          await fresh.query('INSERT INTO frost_boards(slug,agent_key) VALUES ($1,$2)',
+            [slug, slug.replace(/^scout-/, '').split('-')[0]]);
+        }
+        for (const role of ['atlas', 'hub', 'envoy', 'curator', 'grid', 'hearth']) {
+          const slug = `retained-${role}`;
+          retained.push(slug);
+          await fresh.query('INSERT INTO frost_boards(slug,agent_key,metadata) VALUES ($1,$2,$3)',
+            [slug, role, { producer: role === 'grid' ? 'openclaw' : 'scout' }]);
+        }
+        await fresh.query(`INSERT INTO frost_board_actions(board_slug,item_id,item_label,runtime,
+          action_type,capability,authorization_mode,requested_by,idempotency_key,expires_at)
+          VALUES ($1,'item','Historical feedback','scout','done','board.feedback','feedback','fixture','retired-action','2027-01-01')`,
+        [retired[0]]);
+        await fresh.query('INSERT INTO athena_board_publications(board_slug,snapshot) VALUES ($1,$2)',
+          [retained[0], { agent_key: 'sentinel', slug: 'sentinel-old', metadata: { trust_domain: 'work' } }]);
+        await fresh.exec(`CREATE TABLE embeddings (source_type TEXT, source_id UUID, content TEXT);
+          INSERT INTO embeddings SELECT 'frost_board',id,body_md FROM frost_boards;
+          INSERT INTO embeddings SELECT 'knowledge_document',id,'Keep source knowledge' FROM frost_boards;`);
+        const before = (await fresh.query('SELECT * FROM frost_boards WHERE slug=ANY($1) ORDER BY slug', [retained])).rows;
+        assert.equal((await fresh.query('SELECT COUNT(*)::int AS count FROM athena_board_publications WHERE board_slug=ANY($1)', [retired])).rows[0].count, retired.length);
+        await fresh.exec(schema);
+        assert.deepEqual((await fresh.query('SELECT * FROM frost_boards ORDER BY slug')).rows, before);
+        assert.equal((await fresh.query('SELECT COUNT(*)::int AS count FROM frost_board_actions')).rows[0].count, 0);
+        assert.equal((await fresh.query('SELECT COUNT(*)::int AS count FROM athena_board_publications')).rows[0].count, retained.length);
+        assert.equal((await fresh.query("SELECT COUNT(*)::int AS count FROM embeddings WHERE source_type='frost_board'")).rows[0].count, retained.length);
+        assert.equal((await fresh.query("SELECT COUNT(*)::int AS count FROM embeddings WHERE source_type='knowledge_document'")).rows[0].count, retained.length + retired.length);
+        await fresh.exec(schema);
+        assert.deepEqual((await fresh.query('SELECT * FROM frost_boards ORDER BY slug')).rows, before);
+      } finally {
+        await fresh.close();
+      }
+    });
     const legacySchema = schema.split('ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS presentation')[0];
     assert.notEqual(legacySchema, schema, 'Legacy schema extraction must remove framework columns');
     await db.exec(legacySchema);
