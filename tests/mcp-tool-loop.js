@@ -45,6 +45,10 @@ const vm = require('vm');
 const Module = require('module');
 const { execFileSync } = require('child_process');
 const { createChatStreamParser } = require('../public/js/frost/chatStream');
+const {
+  responsePolicyDetailsMessage,
+  withResponsePolicyDetails,
+} = require('../lib/aiResponsePolicy');
 const root = path.join(__dirname, '..');
 const sourceAtRef = file => process.env.MCP_TOOL_LOOP_REF
   ? execFileSync('git', ['show', `${process.env.MCP_TOOL_LOOP_REF}:${file}`], { cwd: root, encoding: 'utf8' })
@@ -77,10 +81,12 @@ const instructed = withMcpToolInstructions([
   { role: 'system', content: 'base' },
   { role: 'user', content: 'turn on the lights' },
 ]);
-ok(instructed.length === 3 && instructed[1].role === 'system',
-  'MCP instructions are inserted after the existing system prompt');
-ok(instructed[2].role === 'user' && instructed[2].content === 'turn on the lights',
-  'adding MCP instructions preserves the user turn');
+ok(instructed.length === 3 && instructed[1].role === 'system'
+  && instructed[1].content === MCP_TOOL_INSTRUCTIONS,
+  'stable MCP instructions follow the existing system prompt');
+ok(instructed[2].role === 'user' && instructed[2].content === 'turn on the lights'
+  && !instructed.some(message => message.role === 'system' && !message.content.trim()),
+  'empty dynamic MCP context is omitted while the user turn and stable instructions remain');
 ok(/homeassistant__call_service_tool/.test(MCP_TOOL_INSTRUCTIONS)
   && /turn_on or turn_off/.test(MCP_TOOL_INSTRUCTIONS)
   && /data\.entity_id/.test(MCP_TOOL_INSTRUCTIONS)
@@ -88,14 +94,37 @@ ok(/homeassistant__call_service_tool/.test(MCP_TOOL_INSTRUCTIONS)
   && /list the real light entity IDs/.test(MCP_TOOL_INSTRUCTIONS)
   && /instead of calling entities one by one/.test(MCP_TOOL_INSTRUCTIONS)
   && /Never invent entity IDs/.test(MCP_TOOL_INSTRUCTIONS)
+  && /If no configured display name is supplied, never infer or invent a person name/.test(MCP_TOOL_INSTRUCTIONS)
   && /explicitly verifies the new state/.test(MCP_TOOL_INSTRUCTIONS),
   'generic light control uses the all-lights Home Assistant service without invented IDs');
 
 const personal = withMcpToolInstructions([
   { role: 'user', content: 'turn off the lights in my office' },
 ], { userName: 'joris@example.com' });
-ok(/Office Joris/.test(personal[0].content) && /my office/.test(personal[0].content),
-  'first-person office requests receive the signed-in user context before tool selection');
+ok(personal[0].content === MCP_TOOL_INSTRUCTIONS
+  && /Office Joris/.test(personal[1].content) && /my office/.test(personal[1].content)
+  && personal[2].role === 'user',
+  'personal MCP context follows stable instructions and precedes the current user turn');
+const constrainedMcpMessages = withResponsePolicyDetails(
+  withResponsePolicyDetails(withMcpToolInstructions([
+    { role: 'system', content: 'stable response policy' },
+    { role: 'user', content: 'earlier turn' },
+    { role: 'assistant', content: 'earlier answer' },
+    { role: 'system', content: 'dynamic session context' },
+    { role: 'user', content: 'current request' },
+  ], {
+    toolRequirement: { capability: 'message-read' },
+    deferredTools: true,
+  }), responsePolicyDetailsMessage('Draft exactly "Meet at noon."')),
+  responsePolicyDetailsMessage('Summarize in exactly two sentences.')
+);
+const constrainedSystemMessages = constrainedMcpMessages
+  .filter(message => message.role === 'system')
+  .map(message => message.content);
+ok(constrainedSystemMessages.some(content => content === 'Required literal output: "Meet at noon."')
+  && constrainedSystemMessages.some(content => content === 'Required sentence count: 2.')
+  && constrainedMcpMessages.at(-1).role === 'user',
+  'MCP tool and response contracts remain system messages before the current user turn');
 ok(resolveMcpUserName('admin', { msAllowedEmail: 'joris@example.com' }) === 'Joris',
   'generic local usernames fall back to the configured owner identity');
 ok(resolveMcpUserName('alex.smith@example.com', {}) === 'Alex',

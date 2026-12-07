@@ -1223,6 +1223,30 @@ async function httpTurnFixture(options = {}) {
       'must-fail control reproduces receipt omission when the serialization policy is only user content');
   });
 
+  await check('mid-conversation response contracts remain system-authoritative in the OpenClaw transport', async () => {
+    const scenario = {};
+    const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+      agentId: 'main',
+      messages: [
+        { role: 'system', content: 'stable policy marker' },
+        { role: 'user', content: 'prior user turn' },
+        { role: 'assistant', content: 'prior assistant turn' },
+        { role: 'system', content: 'dynamic context marker' },
+        { role: 'system', content: 'Required literal output: "Meet at noon."' },
+        { role: 'system', content: 'Required sentence count: 2.' },
+        { role: 'user', content: 'current user request' },
+      ],
+    }));
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(scenario.agentParams.extraSystemPrompt, [
+      'stable policy marker',
+      'dynamic context marker',
+      'Required literal output: "Meet at noon."',
+      'Required sentence count: 2.',
+    ].join('\n\n'));
+    assert.strictEqual(scenario.agentParams.message, 'current user request');
+  });
+
   await check('real runUnifiTurn dispatches BOTH system policies in the outbound extraSystemPrompt', async () => {
     const { runUnifiTurn } = require('../lib/unifiOpenclaw');
     const owner = { deviceId: 'a'.repeat(64), sessionId: 'prepared-session', lifecycleRevision: 'revision-1' };
