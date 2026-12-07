@@ -4552,10 +4552,14 @@
       names.forEach(name => {
         const element = document.getElementById('forge-health-' + name);
         element.dataset.state = health[name].state;
-        element.querySelector('small').textContent = health[name].label;
+        element.querySelector('small').textContent = health[name].label
+          + (health[name].state === 'unverified' ? ': ' + health[name].detail : '');
         element.title = health[name].detail;
       });
     };
+    show(Object.fromEntries(names.map(name => [name, {
+      state: 'running', label: 'Checking', detail: 'Health check pending',
+    }])));
     try {
       const response = await fetch('/api/admin/forge/health', { headers: headers(), cache: 'no-store' });
       if (!response.ok) throw new Error('Forge health unavailable');
@@ -4569,7 +4573,7 @@
     } catch {
       console.warn('Forge health unavailable');
       show(Object.fromEntries(names.map(name => [name, {
-        state: 'unverified', label: 'Check connection', detail: 'Health unavailable; refresh after checking the connection.',
+        state: 'unverified', label: 'Unverified', detail: 'Health check unavailable',
       }])));
     }
   }

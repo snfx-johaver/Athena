@@ -2590,6 +2590,16 @@ private 0600 receipt spool, and `node:node` ownership during installation.
 consumer with only a host-SDK fixture, proves each missing local dependency
 fails, and checks byte-identical policy and messaging-contract copies.
 
+The same standalone bundle includes the read-only `snfx.forge.readiness`
+Gateway method. It requires the existing deployment-owned
+`trustedSNFXDeviceId` and a currently admitted paired operator, runs only fixed
+bounded native `gh` authentication/assignability reads for `github.com`, and
+never returns credentials or raw command output. Installing/reloading this
+bundle is independent of an Athena app release. Until advertised, the app's
+account/seat checks remain Unverified; model authentication does not substitute
+for them. See [FORGE deployment](../../docs/frost-command-center.md#forge-deployment)
+for limits, exact-session-policy limitations and acceptance checks.
+
 ```bash
 openclaw config set \
   plugins.entries.snfx-board-publisher.hooks.allowConversationAccess \

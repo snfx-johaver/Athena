@@ -1493,6 +1493,35 @@ function memoryRepository() {
             progress: 30,
             safeSummary: 'Model run accepted',
           });
+
+          await check('preflight failures retain exact safe diagnostics without gateway secrets', async () => {
+            for (const unsafe of [false, true]) {
+              const repository = memoryRepository();
+              const service = createAgentFabric({ repository, adapters: new Map([['openclaw', {
+                async startTask() {
+                  return { ok: false, code: 'capability_policy_unavailable', stage: 'preflight',
+                    summary: 'Exact session tool restriction was not confirmed.',
+                    preflightStep: unsafe ? 'private-secret' : 'policy_snapshot',
+                    preflightCause: unsafe ? 'private-secret' : 'Session tool restriction owner receipt mismatch',
+                    gatewayCode: 'FORBIDDEN', diagnosticCode: 'MISSING_SCOPE', missingScope: 'operator.write',
+                    rawDetails: 'private-secret' };
+                },
+              }]]) });
+              service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+              const created = await service.createTask({ objective: 'Inspect readiness', runtimeId: 'openclaw' }, 'owner');
+              await service.executeTask(created.task.id);
+              const event = repository.events.at(-1);
+              assert.equal(event.event_type, 'task.failed');
+              if (unsafe) assert(!Object.hasOwn(event.metadata, 'preflightStep'));
+              else {
+                assert.equal(event.metadata.preflightStep, 'policy_snapshot');
+                assert.equal(event.metadata.preflightCause, 'Session tool restriction owner receipt mismatch');
+                assert.equal(event.metadata.missingScope, 'operator.write');
+                assert.equal(event.metadata.gatewayCode, 'FORBIDDEN');
+              }
+              assert(!JSON.stringify(event).includes('private-secret'));
+            }
+          });
           return {
             ok: false,
             reason: 'gateway_error',

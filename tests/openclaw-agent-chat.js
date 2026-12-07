@@ -1341,6 +1341,10 @@ async function httpTurnFixture(options = {}) {
       assert.strictEqual(result.code, 'capability_policy_unavailable');
       assert(['policy_snapshot', 'policy_normalization', 'policy_patch', 'policy_receipt', 'policy_effective']
         .includes(result.preflightStep), 'policy failures identify the actual closed diagnostic step');
+      if (change.patchError) assert.strictEqual(result.preflightCause, undefined,
+        'Unknown Gateway messages must not escape admission');
+      if (change.patchReceipt) assert.strictEqual(result.preflightCause, 'Session tool policy receipt mismatch');
+      if (change.priorOverrides) assert.match(result.preflightCause, /^Invalid (?:exact session tool cap|session tool policy)$/);
       assert.strictEqual(scenario.clients[0].calls.some(call => call.method === 'agent'), false);
       assert(scenario.clients[0].calls.filter(call => call.method === 'sessions.patch').length <= 1);
     }
@@ -1399,6 +1403,8 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(scopeResult.reason, 'missing_scope');
     assert.strictEqual(scopeResult.preflightStep, 'policy_patch');
     assert.strictEqual(scopeResult.missingScope, 'operator.admin');
+    assert.strictEqual(scopeResult.gatewayCode, 'FORBIDDEN');
+    assert.strictEqual(scopeResult.diagnosticCode, 'MISSING_SCOPE');
     assert.match(scopeResult.summary, /required scope during policy_patch/);
     assert.doesNotMatch(JSON.stringify(scopeResult), /PRIVATE_GATEWAY_DETAIL/);
     assert.deepStrictEqual(missingScope.clients[0].options.scopes, ['operator.read', 'operator.write'],
