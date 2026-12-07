@@ -266,6 +266,8 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(result.nativeOutcome.evidenceSource, 'native-terminal-receipt');
     assert.equal(result.effectVerification, 'unavailable');
     assert.equal(events.find(event => event.type === 'runtime.answer_delta').text, result.text);
+    assert.equal(events.find(event => event.type === 'runtime.answer_delta').observedModelDelta, false,
+      'a recovered terminal reply is not a streamed model delta');
     assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
     assert.equal(f.calls.filter(call => call.method === 'agent.wait').length, 1);
     assert.equal(f.calls.some(call => ['chat.history', 'sessions.list', 'agent'].includes(call.method)), false);
@@ -461,6 +463,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(result.text, 'Runtime-owned reply');
     const deltas = events.filter(event => event.type === 'runtime.answer_delta');
     assert.equal(deltas.map(event => event.text).join(''), 'draft ' + longText);
+    assert(deltas.every(event => event.observedModelDelta === true));
     assert(deltas.every(event => event.purpose === 'interactive_chat'
       && event.callerComponent === 'openclawConversation'
       && event.correlationId === 'reserved-run'

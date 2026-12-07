@@ -76,6 +76,61 @@ asyncTest('a long readout starts a phrase early and finishes in order without mi
   assert.strictEqual(controller._activeSpeech, null, 'completed pipeline must release its handle');
 });
 
+asyncTest('voice timing records actual playback and native deltas once without retaining content', async () => {
+  const vm = require('vm');
+  const queued = [];
+  const logs = [];
+  let audio;
+  class FakeAudio {
+    constructor() { audio = this; this.listeners = {}; }
+    addEventListener(name, callback) { this.listeners[name] = callback; }
+    play() { return Promise.resolve(); }
+  }
+  const context = {
+    Audio: FakeAudio,
+    URL: { revokeObjectURL() {} },
+    console: { log: (...args) => logs.push(args), warn() {}, error() {} },
+    performance: { now: () => 110 },
+    setTimeout: fn => queued.push(fn),
+  };
+  vm.createContext(context);
+  const Controller = vm.runInContext(raw.slice(raw.indexOf('export class VoiceController'))
+    .replace('export class', 'class') + '\nVoiceController;', context);
+  const controller = Object.create(Controller.prototype);
+  const timing = { id: 'turn-1', start: 100, events: new Set() };
+  controller._markVoiceTiming(timing, 'recording_ended');
+  controller._markVoiceTiming(timing, 'transcript_ready');
+  const playback = controller._playSynthesized({ url: 'blob:fixture', blob: { size: 1 } }, null, timing);
+  assert.equal(timing.events.has('first_audio_played'), false, 'play() alone is not playback');
+  audio.listeners.playing();
+  audio.listeners.playing();
+  audio.onended();
+  await playback;
+  const interruptedTiming = { id: 'interrupted', start: 100, events: new Set() };
+  const interruptedPlayback = controller._playSynthesized({ url: 'blob:fixture', blob: { size: 1 } }, null, interruptedTiming);
+  audio.paused = true;
+  audio.listeners.playing();
+  audio.onended();
+  await interruptedPlayback;
+  assert.equal(interruptedTiming.events.has('first_audio_played'), false);
+  controller._createStreamingSpeech = () => ({ feed() {}, stop() {}, finish: async () => {} });
+  const native = controller.createNativeSpeech({ voiceInput: true, timing });
+  native.modelDelta();
+  native.modelDelta();
+  native.stop();
+  native.modelDelta();
+  queued.forEach(fn => fn());
+  const records = logs.map(row => row[1]);
+  assert.deepStrictEqual(records.map(row => row.event),
+    ['recording_ended', 'transcript_ready', 'first_audio_played', 'ollama_durations', 'first_model_token']);
+  assert(records.every(row => row.turn === 'turn-1'));
+  assert.equal(records.find(row => row.event === 'ollama_durations').load_duration, 'unavailable');
+  assert(!JSON.stringify(records).includes('blob:fixture'));
+  context.console.log = () => { throw new Error('logger failed'); };
+  controller._markVoiceTiming({ id: 'turn-2', start: 100, events: new Set() }, 'recording_ended');
+  assert.doesNotThrow(() => queued.at(-1)());
+});
+
 test('THE ANSWER IS NO LONGER BUFFERED BEFORE SPEAKING', () => {
   // The defect. The old code accumulated the entire response, cleaned it, then
   // called speak() once -- so the user waited for the whole answer to generate
@@ -222,7 +277,7 @@ test('THERE IS A FALLBACK IF THE MODULES FAIL TO LOAD', () => {
   assert.match(src, /window\.FrostSpeechPipeline/);
   // Anchored on the definition, not the call site in _doChat, which appears
   // earlier in the file.
-  const start = src.indexOf('_createStreamingSpeech({ syncText, voiceInput = true } = {}) {');
+  const start = src.indexOf('_createStreamingSpeech({ syncText, voiceInput = true, timing = null } = {}) {');
   assert.ok(start !== -1, 'could not find the _createStreamingSpeech definition');
   const body = src.slice(start, start + 2000);
   assert.match(body, /if \(!chunkerApi \|\| !pipelineApi\)/,

@@ -62,6 +62,40 @@ function actionHarness(fetchImpl) {
   return { queue, button, state, status, renders: () => renders };
 }
 async function main() {
+  await check('Forge preserves Build & Delivery, merges only missing repository evidence and keeps both histories', () => {
+    const build = { ...board, agent_key: 'forge', slug: ui.forgeBuildSlug, title: 'Build & Delivery',
+      body_html: '<h2>Build &amp; Delivery</h2><p>Baseline report</p>',
+      metadata: { ...board.metadata, executive: structuredClone(executive) } };
+    const repository = { ...build, slug: ui.forgeRepositorySlug, title: 'Repository status',
+      metadata: { ...build.metadata, executive: structuredClone(executive) } };
+    repository.metadata.executive.items[0].detail = 'An alternate description of the same finding';
+    repository.metadata.executive.items.push({ id: 'issue', type: 'issue', title: 'Missing repository issue', status: 'open' });
+    repository.metadata.executive.kpis[0].value = '12';
+    repository.metadata.executive.source_sections.push({ id: 'head', label: 'Exact head checks', source: 'SHA-filtered read', state: 'available' });
+    const before = structuredClone([build, repository]);
+    const merged = ui.mergeForgeBoards([repository, build]);
+    assert.equal(merged.slug, build.slug);
+    assert.equal(merged.section, 'forge');
+    assert.equal(merged.body_html, build.body_html);
+    assert.equal(merged.metadata.executive.headline, executive.headline);
+    assert.equal(merged.metadata.executive.items.length, executive.items.length + 1);
+    assert.equal(merged.metadata.executive.items[0].detail, executive.items[0].detail);
+    assert.equal(merged.metadata.executive.kpis.length, executive.kpis.length);
+    assert.equal(merged.metadata.executive.kpis[0].value, '0');
+    assert.equal(merged.metadata.executive.source_sections.length, executive.source_sections.length + 1);
+    assert.deepEqual(merged.historyBoards, [build, repository]);
+    assert.deepEqual([build, repository], before);
+    const consolidated = { ...build, metadata: { ...build.metadata, board_structure_version: 3 } };
+    const refreshed = ui.mergeForgeBoards([consolidated, repository]);
+    assert.deepEqual(refreshed.sourceBoards, [consolidated, repository]);
+    assert.equal(refreshed.metadata.executive.items.length, executive.items.length + 1,
+      'A version marker alone must not erase missing repository evidence');
+    assert.equal(refreshed.historyBoards.length, 2);
+    for (const invalid of [
+      { ...build, visibility: 'public' }, { ...build, agent_key: 'keeper' },
+      { ...build, metadata: { ...build.metadata, trust_domain: 'work' } },
+    ]) assert.equal(ui.mergeForgeBoards([invalid]), null);
+  });
   await check('Architecture Actions merges retained GRID findings and controls without refreshing old evidence', () => {
     const make = (slug, checksum) => ({ ...board, slug, checksum, body_html: '<p>Retained source report</p>',
       metadata: { ...board.metadata, executive: structuredClone(executive), action_items: [{
@@ -122,7 +156,7 @@ async function main() {
     assert.deepEqual(ui.visibleBoards([old]), []);
     assert.deepEqual(ui.visibleBoards([old, current]), [current]);
     assert.equal(old.slug, 'openclaw-grid-runtime');
-    const work = { ...current, slug: 'scout-forge-repository-status', agent_key: 'forge',
+    const work = { ...current, slug: 'atlas-cto-radar', agent_key: 'atlas',
       metadata: { producer: 'scout', action_runtime: 'scout',
       trust_domain: 'work', board_structure_version: 2 } };
     assert.deepEqual(ui.visibleBoards([old, work]), [work]);
@@ -147,6 +181,13 @@ async function main() {
     const duplicate = { ...team, slug: 'hub-team-pulse' };
     assert.deepEqual(ui.visibleBoards([duplicate, team]), [team], 'Keep the source-bound HUB team identity');
     const products = require('../public/js/frost/boardProducts');
+    for (const role of products.privateOnlyRoles) {
+      for (const product of products.definitions[role]) {
+        assert.equal(products.slug(role, product.id, 'work'), '');
+        assert.deepEqual(ui.visibleBoards([{ ...work, agent_key: role, slug: `scout-${role}-${product.id}` }]), []);
+        assert.ok(products.slug(role, product.id, 'private'));
+      }
+    }
     assert.equal(products.title({ ...team, title: 'One-on-One Prep Board' }), 'Team Pulse');
     assert.equal(products.title({ ...current, title: 'Infrastructure status - date' }), 'Infrastructure Actions');
     assert.equal(products.find({ ...current, agent_key: 'constructor' }), null);

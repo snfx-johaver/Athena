@@ -23,11 +23,11 @@ import { createVisualWidgets } from './visualWidgets.js?v=28';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=51';
 import './widgetCoordinator.js?v=35';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
-import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=27';
+import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=28';
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=11';
-import { VoiceController } from './VoiceController.js?v=118';
+import { VoiceController } from './VoiceController.js?v=119';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=20';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
@@ -4953,6 +4953,7 @@ async function setupVoice() {
     };
   }
 
+  const focusedBeforeSurface = panel.contains(document.activeElement) ? document.activeElement : null;
   const surfaceEls = buildCommandCenterSurface();
 
   // -------------------------------------------------------------------------
@@ -6105,6 +6106,11 @@ async function setupVoice() {
       attributeFilter: ['class'],
     });
     syncPanel();
+    // Reparenting lost focus; restore only after the surface is mounted and visible.
+    if (modes.mode === 'command-center' && focusedBeforeSurface?.isConnected
+      && document.activeElement === document.body) {
+      focusedBeforeSurface.focus({ preventScroll: true });
+    }
   }
 
   // Closing Frost must end the turn AND release the microphone.

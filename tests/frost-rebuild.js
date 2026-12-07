@@ -166,7 +166,7 @@ check('native automation outputs follow the architecture without duplicate board
     grid: ['actions'],
     sentinel: ['risk-assurance', 'boundary-watch'],
     hearth: [],
-    forge: ['build-delivery', 'repository-status'],
+    forge: ['build-delivery'],
     atlas: [],
     aureus: ['wealth-risk', 'ai-spend'],
     curator: [],
@@ -182,7 +182,7 @@ check('native automation outputs follow the architecture without duplicate board
     assert.equal(automation.schedule, null);
     assert(Object.isFrozen(automation.boards));
   }
-  assert.deepEqual(AUTOMATIONS.find(entry => entry.persona === 'aureus').deferredWorkBoards, ['Work AI Spend']);
+  assert.deepEqual(AUTOMATIONS.find(entry => entry.persona === 'aureus').deferredWorkBoards, []);
 });
 check('GRID refresh publishes one actionable target twice daily and offers only a revision-guarded native update', () => {
   const definition = buildNativeAutomation('grid', { cron: '0 8 * * *', timeZone: 'Europe/Amsterdam' });

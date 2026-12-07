@@ -1968,11 +1968,20 @@ export class VoiceController {
 
       mediaRecorder.onstop = async () => {
         if (this.mediaRecorder !== mediaRecorder) return;
+        const recordingEnded = typeof performance !== 'undefined' ? performance.now() : Date.now();
         this._cleanupRecording();
         if (bargeInMode) this._httpBargeInMonitor = false;
 
         if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
         if (bargeInMode && !bargeInDetected) return;
+
+        const timing = {
+          id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10),
+          start: recordingEnded,
+          events: new Set(),
+        };
+        this._voiceTiming = timing;
+        this._markVoiceTiming(timing, 'recording_ended');
 
         if (chunks.length === 0) {
           this.resumeListening();
@@ -2474,6 +2483,18 @@ export class VoiceController {
     if (this.mediaRecorder && this.mediaRecorder.state === 'recording') this.mediaRecorder.stop();
   }
 
+  _markVoiceTiming(timing, event, details) {
+    try {
+      if (!timing || timing.events.has(event)) return;
+      timing.events.add(event);
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const record = { turn: timing.id, event, elapsedMs: Math.max(0, now - timing.start), ...details };
+      setTimeout(() => {
+        try { console.log('[Frost] voice timing', record); } catch { /* telemetry is optional */ }
+      }, 0);
+    } catch { /* telemetry must not affect voice */ }
+  }
+
   // ---- Streaming transcription (partial transcripts) ----
   //
   // WHAT THIS DOES AND, MORE IMPORTANTLY, WHAT IT DOES NOT
@@ -2617,6 +2638,7 @@ export class VoiceController {
   }
 
   async _transcribeAudio(audioBlob) {
+    const timing = this._voiceTiming;
     if (isMeasuredRoomFloor(this._turnAcoustics)) {
       console.log('[Frost] No speech detected: measured-room-floor',
         JSON.stringify({ client: this._turnAcoustics }));
@@ -2781,6 +2803,7 @@ export class VoiceController {
       this._setState('isTranscribing', false);
 
       transcript = text;
+      this._markVoiceTiming(timing, 'transcript_ready');
     } catch (err) {
       if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
       const detail = err.status ? 'HTTP ' + err.status : isTimeoutError(err) ? 'timeout' : 'request or response error';
@@ -2810,6 +2833,7 @@ export class VoiceController {
         this.onTranscript(transcript);
         if (this.conversationActive) {
           this._unusableTurns = 0;
+          this._voiceTiming = timing;
           await this._doChat(transcript);
         }
       } catch (error) {
@@ -2826,6 +2850,7 @@ export class VoiceController {
   // ---- LLM Chat (Dolphin via server proxy) ----
 
   async _doChat(userText) {
+    const timing = this._voiceTiming;
     if (this._pendingModelTurn) this._interruptHttpSpeech();
     const chatStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     let activityLabel = this.config.CHAT_MODEL;
@@ -2872,7 +2897,7 @@ export class VoiceController {
         return;
       }
       const agentTask = sourcePolicy.publicOnly && !nativeAgentTurn ? null
-        : this.tryAgentTask(userText, { signal: chatAbort && chatAbort.signal });
+        : this.tryAgentTask(userText, { signal: chatAbort && chatAbort.signal, voiceTiming: timing });
       if (nativeAgentTurn && !agentTask) {
         throw new Error('Native Agent transport is unavailable. No legacy turn was started.');
       }
@@ -2890,7 +2915,7 @@ export class VoiceController {
         );
         if (nativeAgentTurn && agentResult?.speechHandled) return;
         if (nativeAgentTurn && agentResult?.status === 'completed' && agentResult.result_summary) {
-          speech = this._createStreamingSpeech({ syncText: false });
+          speech = this._createStreamingSpeech({ syncText: false, timing });
           speech.feed(agentResult.result_summary);
           await speech.finish();
           return;
@@ -2947,6 +2972,7 @@ export class VoiceController {
         && (window.SNFXFrostSearchEnabled === true
           || (typeof window.SNFXShouldUseWebSearch === 'function'
             && window.SNFXShouldUseWebSearch(userText)));
+      const mcpEnabled = !conversationOnly && (!!routedTurn || this.isMcpEnabled() === true);
 
       const res = await this._fetchWithRetry(this.config.CHAT_ENDPOINT, {
         method: 'POST',
@@ -2960,7 +2986,7 @@ export class VoiceController {
           // is available, while an explicit picker provider wins immediately.
           surface: 'voice',
           ...(requestProvider ? { provider: requestProvider } : {}),
-          mcp: !conversationOnly && (!!routedTurn || this.isMcpEnabled() === true),
+          mcp: mcpEnabled,
           conversationOnly,
           ...(routedProfiles ? { capabilityProfiles: routedProfiles } : {}),
           requireCapabilityEvidence: !!(privateRoutedTurn && routedTurn.route === 'mcp'
@@ -3015,7 +3041,10 @@ export class VoiceController {
       // the whole response was buffered, then synthesised, then played -- two
       // slow stages stacked instead of overlapped, and several seconds of
       // silence in which Frost looked dead.
-      speech = this._createStreamingSpeech({ syncText: this.conversationActive });
+      speech = this._createStreamingSpeech({ syncText: this.conversationActive, timing });
+      let ollamaTimings = null;
+      let firstModelToken = false;
+      const timingRuntime = res.headers?.get?.('X-SNFX-Runtime-Id');
       const parser = streamApi.createChatStreamParser({
         provider: explicitProvider || (route && route.provider) || '',
         onMetadata: (metadata) => {
@@ -3024,7 +3053,12 @@ export class VoiceController {
             window.SNFXApplyRequestPathSignal(metadata);
           }
         },
-        onDelta: (content) => {
+        onDelta: (content, info) => {
+          if (timing && (!mcpEnabled || info?.modelDelta) && !info?.buffered && !firstModelToken && !interrupted()
+              && ['local', 'openai', 'anthropic', 'hermes', 'openclaw-talk'].includes(timingRuntime)) {
+            firstModelToken = true;
+            this._markVoiceTiming(timing, 'first_model_token');
+          }
           assistantText += content;
           tokenCount++;
           speech.feed(content);
@@ -3033,6 +3067,9 @@ export class VoiceController {
           if (!this.conversationActive) {
             this.onResponse(content);
           }
+        },
+        onOllamaTimings: (durations) => {
+          if (timingRuntime === 'local') ollamaTimings = durations;
         },
       });
 
@@ -3043,6 +3080,11 @@ export class VoiceController {
         parser.push(value);
       }
       parser.finish();
+      if (timing) {
+        this._markVoiceTiming(timing, 'ollama_durations', ollamaTimings || {
+          load_duration: 'unavailable', prompt_eval_duration: 'unavailable',
+        });
+      }
 
       this._setState('isStreaming', false);
       this.chatHistory.push({ role: 'assistant', content: assistantText });
@@ -3101,7 +3143,7 @@ export class VoiceController {
 
   // ---- HTTP TTS (for greeting and fallback) ----
 
-  createNativeSpeech({ voiceInput = false } = {}) {
+  createNativeSpeech({ voiceInput = false, timing = null } = {}) {
     this.stopNativeSpeech();
     const generation = this._speechGeneration || 0;
     let text = '';
@@ -3132,13 +3174,16 @@ export class VoiceController {
         return;
       }
       if (next.length === text.length) return;
-      if (!speech) speech = this._createStreamingSpeech({ syncText: false, voiceInput });
+      if (!speech) speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing });
       speech.feed(next.slice(text.length));
       text = next;
     };
     const handle = {
       update,
       stop,
+      modelDelta: () => {
+        if (timing && current()) this._markVoiceTiming(timing, 'first_model_token');
+      },
       finish: async (finalText) => {
         if (this._nativeSpeech !== handle || generation !== (this._speechGeneration || 0) || finished) return;
         if (!stopped && finalText.trimEnd() !== text.trimEnd()) update(finalText);
@@ -3146,7 +3191,7 @@ export class VoiceController {
         if (!stopped && revised) {
           const providerPin = this._ttsProviderPin;
           const reportedDegradation = this._ttsReportedDegradation;
-          speech = this._createStreamingSpeech({ syncText: false, voiceInput });
+          speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing });
           this._ttsProviderPin = providerPin;
           this._ttsReportedDegradation = reportedDegradation;
           speech.feed(finalText);
@@ -3156,6 +3201,9 @@ export class VoiceController {
       },
     };
     this._nativeSpeech = handle;
+    if (voiceInput && timing) this._markVoiceTiming(timing, 'ollama_durations', {
+      load_duration: 'unavailable', prompt_eval_duration: 'unavailable',
+    });
     return handle;
   }
 
@@ -3171,7 +3219,7 @@ export class VoiceController {
   // globals are unavailable -- they are loaded as classic scripts, and if that
   // ever fails, Frost must still talk rather than going silent. Slower is
   // acceptable; mute is not.
-  _createStreamingSpeech({ syncText, voiceInput = true } = {}) {
+  _createStreamingSpeech({ syncText, voiceInput = true, timing = null } = {}) {
     const chunkerApi = typeof window !== 'undefined' ? window.FrostSpeechChunker : null;
     const pipelineApi = typeof window !== 'undefined' ? window.FrostSpeechPipeline : null;
 
@@ -3189,7 +3237,7 @@ export class VoiceController {
           if (clean) {
             playing = true;
             try {
-              await this.speak(clean, { voiceInput, ...(syncText ? { syncText: clean } : {}) });
+              await this.speak(clean, { voiceInput, timing, ...(syncText ? { syncText: clean } : {}) });
             } finally {
               playing = false;
             }
@@ -3263,7 +3311,7 @@ export class VoiceController {
       // fails in both directions.
       lookahead: 1,
       synthesize: (text) => this._synthesizeSpeech(text),
-      play: (handle, text) => this._playSynthesized(handle, syncText ? text : null),
+      play: (handle, text) => this._playSynthesized(handle, syncText ? text : null, timing),
       onError: (err) => console.error('[Frost] speech chunk failed:', err && err.message),
     });
 
@@ -3497,11 +3545,18 @@ export class VoiceController {
   }
 
   // Playback only. Resolves when the clip finishes.
-  async _playSynthesized(handle, syncText) {
+  async _playSynthesized(handle, syncText, timing) {
+    const generation = this._speechGeneration || 0;
     const audio = new Audio(handle.url);
     audio.volume = 1.0;
     audio.muted = this.outputMuted;
     this.currentAudio = audio;
+    audio.addEventListener('playing', () => {
+      if (timing && this.currentAudio === audio && !audio.paused
+          && generation === (this._speechGeneration || 0)) {
+        this._markVoiceTiming(timing, 'first_audio_played');
+      }
+    }, { once: true });
 
     let revealTimer = null;
     // Hoisted out of the `if (syncText)` below so the `finally` can flush
@@ -3613,7 +3668,7 @@ export class VoiceController {
     }
   }
 
-  async speak(text, { syncText, voiceInput = true, allowBargeIn = true } = {}) {
+  async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null } = {}) {
     if (!text) return;
     const generation = this._speechGeneration || 0;
 
@@ -3695,6 +3750,12 @@ export class VoiceController {
       audio.volume = 1.0;
       audio.muted = this.outputMuted;
       this.currentAudio = audio;
+      audio.addEventListener('playing', () => {
+        if (timing && this.currentAudio === audio && !audio.paused
+            && generation === (this._speechGeneration || 0)) {
+          this._markVoiceTiming(timing, 'first_audio_played');
+        }
+      }, { once: true });
       this._httpBargeInDetected = false;
       if (voiceInput && allowBargeIn) this._armHttpBargeIn();
 

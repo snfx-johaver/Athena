@@ -1017,6 +1017,7 @@ function memoryRepository() {
             sequence: 1,
             text: 'transient answer',
             replace: false,
+            observedModelDelta: true,
           });
           return { ok: false, code: 'native_chat_error', summary: 'Fixture terminal result',
             nativeSubmission: { runId, state: 'terminal' } };
@@ -1039,6 +1040,7 @@ function memoryRepository() {
     const answerEvents = taskEvents.filter(event => event.event_type === 'task.answer_delta');
     assert.equal(answerEvents.length, 1);
     assert.equal(answerEvents[0].metadata.text, 'transient answer');
+    assert.equal(answerEvents[0].metadata.observedModelDelta, true);
     assert.equal(answerEvents[0].transient, true);
     assert.match(answerEvents[0].id, /^transient:/);
     assert.equal(wildcardEvents.some(event => event.event_type === 'task.answer_delta'), false);
@@ -1492,6 +1494,35 @@ function memoryRepository() {
             stage: 'model',
             progress: 30,
             safeSummary: 'Model run accepted',
+          });
+
+          await check('preflight failures retain exact safe diagnostics without gateway secrets', async () => {
+            for (const unsafe of [false, true]) {
+              const repository = memoryRepository();
+              const service = createAgentFabric({ repository, adapters: new Map([['openclaw', {
+                async startTask() {
+                  return { ok: false, code: 'capability_policy_unavailable', stage: 'preflight',
+                    summary: 'Exact session tool restriction was not confirmed.',
+                    preflightStep: unsafe ? 'private-secret' : 'policy_snapshot',
+                    preflightCause: unsafe ? 'private-secret' : 'Session tool restriction owner receipt mismatch',
+                    gatewayCode: 'FORBIDDEN', diagnosticCode: 'MISSING_SCOPE', missingScope: 'operator.write',
+                    rawDetails: 'private-secret' };
+                },
+              }]]) });
+              service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+              const created = await service.createTask({ objective: 'Inspect readiness', runtimeId: 'openclaw' }, 'owner');
+              await service.executeTask(created.task.id);
+              const event = repository.events.at(-1);
+              assert.equal(event.event_type, 'task.failed');
+              if (unsafe) assert(!Object.hasOwn(event.metadata, 'preflightStep'));
+              else {
+                assert.equal(event.metadata.preflightStep, 'policy_snapshot');
+                assert.equal(event.metadata.preflightCause, 'Session tool restriction owner receipt mismatch');
+                assert.equal(event.metadata.missingScope, 'operator.write');
+                assert.equal(event.metadata.gatewayCode, 'FORBIDDEN');
+              }
+              assert(!JSON.stringify(event).includes('private-secret'));
+            }
           });
           return {
             ok: false,

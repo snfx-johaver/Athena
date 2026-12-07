@@ -16,7 +16,7 @@ assert.equal(REQUEST_TIMEOUT_MS, 60000,
   'cold runner startup must fit inside the bounded warmup request timeout');
 
 function nativeConfig({ primary = 'ollama/qwen3.8:27b-q4_K_M', override,
-  keepAlive = '60m' } = {}) {
+  keepAlive = '60m', numCtx = 65536 } = {}) {
   return {
     valid: true,
     config: {
@@ -34,8 +34,9 @@ function nativeConfig({ primary = 'ollama/qwen3.8:27b-q4_K_M', override,
           ollama: {
             baseUrl: 'http://localhost:10000/v1',
             models: [
-              { id: 'qwen3.8:27b-q4_K_M', params: { num_ctx: 32768, keep_alive: '30m' } },
-              { id: 'fallback', params: {} },
+              { id: 'qwen3.8:27b-q4_K_M', contextWindow: 262144,
+                params: { num_ctx: numCtx, num_batch: 2048, keep_alive: '30m' } },
+              { id: 'fallback', params: { num_ctx: 8192, num_batch: 512 } },
             ],
           },
         },
@@ -68,11 +69,45 @@ async function run() {
     model: target.model,
     messages: [{ role: 'user', content: 'ping' }],
     stream: false,
-    options: { num_predict: 1 },
-    keep_alive: '60m',
+    options: { num_ctx: 65536, num_batch: 2048, num_predict: 1 },
+    keep_alive: -1,
     think: false,
   });
-  assert.equal(resolveOpenclawWarmupTarget(nativeConfig({ primary: 'ollama/fallback' })).model, 'fallback');
+  const fallback = buildWarmupBody(resolveOpenclawWarmupTarget(nativeConfig({ primary: 'ollama/fallback' })));
+  assert.equal(fallback.model, 'fallback');
+  assert.deepEqual(fallback.options, { num_ctx: 8192, num_batch: 512, num_predict: 1 },
+    'the active primary model and load sizes come from configuration, not 27B constants');
+  assert.equal(buildWarmupBody({ model: 'fallback', keepAlive: '30m' }).keep_alive, '30m');
+  const overridden = nativeConfig();
+  overridden.config.models.providers.ollama.models[0].params = {
+    num_ctx: 16384, num_batch: 256, num_gpu: -1, main_gpu: 0, use_mmap: false, num_thread: 8,
+    num_predict: 1000, temperature: 0.7, secret: 'not-a-load-option',
+  };
+  overridden.config.agents.defaults.params = { num_ctx: 32768, num_batch: 512 };
+  overridden.config.agents.defaults.models['ollama/qwen3.8:27b-q4_K_M'].params.num_ctx = 49152;
+  overridden.config.agents.list[0].models = {
+    'ollama/qwen3.8:27b-q4_K_M': { params: { num_ctx: 65536 } },
+  };
+  overridden.config.agents.list[0].params = { num_ctx: 65536.9, num_batch: 2048 };
+  assert.deepEqual(buildWarmupBody(resolveOpenclawWarmupTarget(overridden)).options, {
+    num_ctx: 65536, num_batch: 2048, num_gpu: -1, main_gpu: 0, use_mmap: false,
+    num_thread: 8, num_predict: 1,
+  }, 'native parameter precedence preserves load settings, not sampling or arbitrary fields');
+  overridden.config.agents.entries = { main: overridden.config.agents.list[0] };
+  delete overridden.config.agents.list;
+  assert.equal(resolveOpenclawWarmupTarget(overridden).options.num_ctx, 65536,
+    'native main-agent entries use the same parameter precedence');
+  for (const numCtx of [undefined, null, '65536', 0, 0.5, -1, NaN, Infinity]) {
+    const invalid = nativeConfig();
+    invalid.config.models.providers.ollama.models[0].params.num_ctx = numCtx;
+    assert.throws(() => resolveOpenclawWarmupTarget(invalid),
+      /ollama_context_unavailable/, 'never warm a model at an unknown/default context');
+  }
+  for (const numBatch of [undefined, null, '2048', 0, -1, NaN, Infinity]) {
+    const invalid = nativeConfig();
+    invalid.config.models.providers.ollama.models[0].params.num_batch = numBatch;
+    assert.throws(() => resolveOpenclawWarmupTarget(invalid), /ollama_batch_unavailable/);
+  }
   assert.equal(resolveOpenclawWarmupTarget(nativeConfig({
     primary: 'ollama/fallback',
     override: 'ollama/qwen3.8:27b-q4_K_M',
@@ -93,6 +128,21 @@ async function run() {
   assert.equal(missing.ok, false);
   assert.equal(missing.failureReason, 'native_config_unavailable');
   assert.equal(requestCount, 0);
+  for (const [field, failureReason] of [
+    ['num_ctx', 'ollama_context_unavailable'], ['num_batch', 'ollama_batch_unavailable'],
+  ]) {
+    const invalid = nativeConfig();
+    delete invalid.config.models.providers.ollama.models[0].params[field];
+    let report;
+    const unavailable = createModelWarmer({
+      resolveTarget: async () => resolveOpenclawWarmupTarget(invalid),
+      fetchImpl: async () => { assert.fail('unresolved load settings must not contact Ollama'); },
+      onResult: result => { report = result; },
+    });
+    assert.equal((await unavailable.warmOnce('startup')).ok, false);
+    assert.equal(report.failureReason, failureReason);
+    assert.equal(report.outcome, 'degraded', 'server warning path receives the skipped warm-up');
+  }
   const gatewayTimeout = createModelWarmer({
     resolveTarget: async () => { throw Object.assign(new Error('timeout'), { code: 'gateway_timeout' }); },
     fetchImpl: async () => { throw new Error('must not fetch without a model target'); },
@@ -118,7 +168,7 @@ async function run() {
   assert.equal(requests[0].url, 'http://localhost:10000/api/ps');
   assert.equal(requests[1].url, 'http://localhost:10000/api/chat');
   assert.equal(JSON.parse(requests[1].init.body).options.num_predict, 1);
-  assert.equal(JSON.parse(requests[1].init.body).keep_alive, '60m');
+  assert.equal(JSON.parse(requests[1].init.body).keep_alive, -1);
 
   let authorization;
   let keyReport;
@@ -150,6 +200,24 @@ async function run() {
   });
   assert.equal((await resident.warmOnce()).outcome, 'already_resident');
   assert.equal(residentCalls, 1, 'resident model must not receive a discarded inference');
+
+  const startupRequests = [];
+  const alreadyResident = createModelWarmer({
+    resolveTarget: async () => target,
+    fetchImpl: async (_url, init) => {
+      startupRequests.push(init);
+      return init.method === 'GET'
+        ? response(200, { models: [{ name: target.model }] })
+        : response(200, { model: target.model, done: true });
+    },
+  });
+  assert.equal((await alreadyResident.warmOnce('startup')).ok, true);
+  assert.equal(startupRequests.filter(init => init.method === 'POST').length, 1);
+  const startupBody = JSON.parse(startupRequests.find(init => init.method === 'POST').body);
+  assert.equal(startupBody.keep_alive, -1);
+  assert.equal(startupBody.options.num_ctx, 65536);
+  assert.equal(startupBody.options.num_batch, 2048);
+  assert.equal(startupBody.tools, undefined);
 
   let now = Date.parse('2026-01-01T00:00:00.000Z');
   const freshness = createModelWarmer({

@@ -123,6 +123,24 @@ async function check(name, fn) {
 (async () => {
   console.log('\nDirect provider stream honesty\n');
 
+  await check('optional Ollama durations preserve stream semantics and are never invented', async () => {
+    const timings = [];
+    let text = '';
+    const parser = createChatStreamParser({
+      onDelta: delta => { text += delta; },
+      onOllamaTimings: value => timings.push(value),
+    });
+    parser.push(': keepalive\n\ndata: {"choices":[{"delta":{"content":"hi"},"finish_reason":null}]}\n\n');
+    assert.equal(timings.length, 0);
+    parser.push('data: {"choices":[{"delta":{},"finish_reason":"stop"}],"load_duration":8600000000,"prompt_eval_duration":123}\n\ndata: [DONE]\n\n');
+    parser.finish();
+    assert.equal(text, 'hi');
+    assert.deepStrictEqual(timings, [{ load_duration: 8600000000, prompt_eval_duration: 123 }]);
+    const throwing = createChatStreamParser({ onDelta() {}, onOllamaTimings() { throw new Error('logger'); } });
+    throwing.push('data: {"choices":[{"delta":{"content":"hi"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}],"load_duration":1}\n\ndata: [DONE]\n\n');
+    assert.doesNotThrow(() => throwing.finish());
+  });
+
   await check('Hermes role-only EOF becomes an explicit incomplete stream failure', async () => {
     const outcome = await relay([
       'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}\n\n',
@@ -222,6 +240,11 @@ async function check(name, fn) {
       error: null,
     });
     assert.strictEqual(outcome.rendered.text, 'final shape');
+    let buffered = false;
+    const parser = createChatStreamParser({ onDelta: (_content, info) => { buffered = info.buffered; } });
+    parser.push(outcome.destination.output);
+    parser.finish();
+    assert.equal(buffered, true, 'a completed message is not a streamed first token');
     assert.strictEqual(outcome.rendered.error, null);
   });
 

@@ -5795,7 +5795,8 @@ body.blog-reader-open .blog-card {
    Built on the site's own tokens — deliberately not a copy of the
    local Scout cockpit stylesheet.
    ============================================ */
-.section-custom--command .section-content {
+.section-custom--command .section-content,
+.section-custom--forge .section-content {
   max-width: 1400px;
   width: 100%;
   /* The site gives every section exactly one viewport; anything taller is
@@ -5805,7 +5806,8 @@ body.blog-reader-open .blog-card {
   display: flex;
   flex-direction: column;
 }
-.custom-body--command {
+.custom-body--command,
+.custom-body--forge {
   max-width: none;
   flex: 1;
   min-height: 0;

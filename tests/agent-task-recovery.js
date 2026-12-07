@@ -442,7 +442,7 @@ async function main() {
 
   {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
-    const source = app.match(/function doAgentTask\(objective, surface, runtimeId, signal, nativeInput\) \{[\s\S]*?\n      \}/);
+    const source = app.match(/function doAgentTask\(objective, surface, runtimeId, signal, nativeInput, voiceTiming\) \{[\s\S]*?\n      \}/);
     assert.ok(source);
     for (const switchAt of ['create', 'terminal', 'error', 'reopen', 'history', 'blank-history', 'invalid', 'cleared', 'never']) {
       let resolveCreation;

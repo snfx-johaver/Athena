@@ -66,13 +66,27 @@
       && board.metadata?.action_runtime === 'openclaw' && board.metadata?.trust_domain === 'private'));
   }
   function mergeGridBoards(boards, { executiveFor = board => board.metadata?.executive || {}, actions = [] } = {}) {
-    const historyBoards = gridSources(boards);
+    return mergeSourceBoards(gridSources(boards), { executiveFor, actions });
+  }
+  const forgeBuildSlug = 'openclaw-forge-presentation-build-delivery';
+  const forgeRepositorySlug = 'openclaw-forge-presentation-repository-status';
+  function forgeSources(boards) {
+    return [forgeBuildSlug, forgeRepositorySlug].flatMap(slug => boards.filter(board =>
+      board.slug === slug && ['forge', 'forge-life'].includes(board.agent_key) && board.visibility === 'private'
+      && board.metadata?.action_runtime === 'openclaw' && board.metadata?.trust_domain === 'private'));
+  }
+  function mergeForgeBoards(boards, { executiveFor = board => board.metadata?.executive || {}, actions = [] } = {}) {
+    return mergeSourceBoards(forgeSources(boards), { executiveFor, actions, forge: true });
+  }
+  function mergeSourceBoards(historyBoards, { executiveFor, actions, forge = false }) {
     if (!historyBoards.length) return null;
-    const current = historyBoards.find(board => board.slug === gridActionsSlug);
-    const sourceBoards = current ? [current] : historyBoards;
-    const retainedActionBoards = current ? historyBoards.filter(board => board !== current
+    const current = historyBoards.find(board => board.slug === (forge ? forgeBuildSlug : gridActionsSlug));
+    const consolidated = current && !forge;
+    const sourceBoards = consolidated ? [current] : historyBoards;
+    const retainedActionBoards = consolidated ? historyBoards.filter(board => board !== current
       && actions.some(action => action.board_slug === board.slug)) : [];
     const sections = new Map(), kpis = new Map(), links = new Map(), items = new Map(), controls = new Map();
+    const itemIds = new Map();
     const normalized = value => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
     const times = [];
     const expiries = [];
@@ -89,7 +103,7 @@
       for (const action of board.metadata?.action_items || []) {
         const history = actions.some(entry => entry.board_slug === board.slug && entry.item_id === action.id);
         if (retained && !history) continue;
-        const identity = JSON.stringify([action.id, action.capability, action.target, action.payload,
+        const identity = JSON.stringify([forge ? '' : action.id, action.capability, action.target, action.payload,
           history ? board.slug : '']);
         if (!controls.has(identity)) controls.set(identity, { board, item: action, key: board.slug + ':' + action.id });
         actionKeys.set(action.id, controls.get(identity).key);
@@ -97,9 +111,12 @@
       for (const item of executive.items || []) {
         if (retained && !actionKeys.has(item.action_id)) continue;
         const actionId = item.action_id ? actionKeys.get(item.action_id) || '' : '';
-        const key = JSON.stringify([item.type, normalized(item.title), normalized(item.detail),
+        const key = forge ? itemIds.get(item.id)
+          || JSON.stringify([item.type, normalized(item.title), item.url || '', item.status || 'open'])
+          : JSON.stringify([item.type, normalized(item.title), normalized(item.detail),
           item.url || '', item.owner || '', item.due_date || '', item.status || 'open', actionId]);
         if (!items.has(key)) items.set(key, { ...item, action_id: actionId, sourceBoard: board });
+        if (forge && item.id) itemIds.set(item.id, key);
       }
       for (const [field, target, keyFor] of [
         ['source_sections', sections, entry => [entry.label, entry.source, entry.state, entry.detail, entry.observed_at]],
@@ -108,18 +125,26 @@
       ]) {
         if (retained) continue;
         for (const entry of executive[field] || []) {
-          const key = JSON.stringify(keyFor(entry));
-          if (!target.has(key)) target.set(key, { ...entry, id: board.slug + ':' + entry.id });
+          const key = JSON.stringify(forge
+            ? field === 'source_links' ? [entry.url]
+              : field === 'kpis' ? [normalized(entry.label), entry.unit || '']
+                : [normalized(entry.label), normalized(entry.source)]
+            : keyFor(entry));
+          if (!target.has(key)) target.set(key, { ...entry, id: forge ? entry.id : board.slug + ':' + entry.id });
         }
       }
     }
     const oldest = values => values.every(value => Number.isFinite(Date.parse(value)))
       ? new Date(Math.min(...values.map(value => Date.parse(value)))).toISOString() : '';
     return {
-      ...sourceBoards[0], slug: gridActionsSlug, title: 'Infrastructure Actions',
+      ...sourceBoards[0], slug: forge ? forgeBuildSlug : gridActionsSlug,
+      agent_key: forge ? 'forge' : sourceBoards[0].agent_key,
+      title: forge ? 'Build & Delivery' : 'Infrastructure Actions',
+      ...(forge ? { section: 'forge' } : {}),
       sourceBoards, historyBoards, retainedActionBoards, actionControls: [...controls.values()],
       metadata: { ...sourceBoards[0].metadata, action_items: [], executive: {
-        schema_version: 1, headline: [...headlines].join(' / '),
+        ...executiveFor(sourceBoards[0]),
+        schema_version: 1, headline: forge ? executiveFor(sourceBoards[0]).headline : [...headlines].join(' / '),
         as_of: oldest(times), stale_after: oldest(expiries),
         items: [...items.values()], source_sections: [...sections.values()],
         kpis: [...kpis.values()], source_links: [...links.values()],
@@ -403,7 +428,8 @@
     return refresh();
   }
   const api = { render, preview, model, icon, safeUrl, supportsEvidence, evidenceView, mount,
-    roleOrder, visibleBoards, followupPrompt, gridSources, mergeGridBoards, gridActionsSlug };
+    roleOrder, visibleBoards, followupPrompt, gridSources, mergeGridBoards, gridActionsSlug,
+    forgeSources, mergeForgeBoards, forgeBuildSlug, forgeRepositorySlug };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXExecutiveBoards = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

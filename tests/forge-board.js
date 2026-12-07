@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { boardColumn } = require('../lib/forgeBoard');
+const { boardColumn, addSection, insertAfterMedia, mergeReportHtml } = require('../lib/forgeBoard');
 const { firstPassCiState, forgeBoardData } = require('../lib/widgetData');
 const { summarizeHealth } = require('../public/js/frost/codeWorkspace');
 const issue = { labels: ['forge'], assignees: [] };
@@ -17,6 +17,40 @@ assert.equal(boardColumn({ ...issue, labels: ['forge', 'blocked'] }, [pr]), 'Blo
 assert.equal(boardColumn(issue, [{ ...pr, ciState: 'unknown' }]), 'Review');
 assert.equal(boardColumn({ ...issue, assignees: ['copilot'] }, []), 'Building');
 assert.throws(() => boardColumn(issue, [{ ...pr, ciState: undefined }]), /Incomplete/);
+
+const content = { hero: { retained: true }, sections: [
+  { id: 'about', template: 'about', sortOrder: 0 },
+  { id: 'media-page', template: 'kometa', sortOrder: 4, visible: true },
+  { id: 'forge', template: 'text', sortOrder: 8 },
+] };
+const withForge = addSection(content);
+assert.deepEqual(withForge.sections.map(section => section.id), ['about', 'media-page', 'forge-page', 'forge']);
+assert.equal(withForge.sections[2].template, 'forge');
+assert.equal(withForge.sections[2].authOnly, true);
+assert.equal(addSection(withForge), withForge, 'Restart must preserve saved order, visibility and section identity');
+assert.equal(content.sections.length, 3);
+assert.deepEqual(insertAfterMedia([{ id: 'a', sortOrder: 0 }], { id: 'new' }).map(section => section.id), ['a', 'new']);
+assert.throws(() => addSection({ sections: Array.from({ length: 30 }, (_, id) => ({ id: String(id) })) }), /30 sections/);
+assert.equal(require('../lib/contentSections').sanitizeSection({ id: 'private-forge', template: 'forge', visible: true, authOnly: false }, 0).section.authOnly, true);
+const baselineHtml = '<h2>Build &amp; Delivery</h2><ul><li>Release SHA aabbccdd succeeded.</li></ul>';
+const repositoryHtml = '<h2>Repository status</h2><h3>Recent workflow runs</h3><ul><li>Release on aabbccdd: success.</li></ul><h3>Open changes</h3><ul><li>Issue #42 needs verification.</li></ul>';
+const mergedHtml = mergeReportHtml(baselineHtml, repositoryHtml);
+assert.ok(mergedHtml.startsWith(baselineHtml));
+assert.equal(mergedHtml.split('aabbccdd').length - 1, 1);
+assert.equal(mergedHtml.split('Issue #42').length - 1, 1);
+assert.doesNotMatch(mergedHtml, /Repository status|Recent workflow runs/);
+assert.match(mergeReportHtml(baselineHtml, '<h3>New evidence</h3><p>Release SHA aabbccdd succeeded but a deployment check remains missing.</p>'), /deployment check remains missing/,
+  'A shared SHA must not erase new evidence or diagnostic details');
+assert.match(mergeReportHtml('<p>PR #42 remains open.</p>', '<p>PR #42 has a newly identified blocker.</p>'), /newly identified blocker/,
+  'A shared PR identity is not proof of duplicate information');
+const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/css/style.css'), 'utf8');
+function sharedReportLayout(source) {
+  assert.match(source, /\.section-custom--command \.section-content,\s*\.section-custom--forge \.section-content\s*\{/);
+  assert.match(source, /\.custom-body--command,\s*\.custom-body--forge\s*\{/);
+}
+sharedReportLayout(css);
+assert.throws(() => sharedReportLayout(css.replace(/--forge/g, '--removed')), /did not match/,
+  'A missing Forge outer layout must not pass merely because the inner report renderer is shared');
 
 const connection = (nodes, hasNextPage = false, endCursor = null) => ({
   nodes, pageInfo: { hasNextPage, endCursor },

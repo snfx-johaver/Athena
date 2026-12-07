@@ -54,6 +54,19 @@ function createChatStreamParser(options) {
       return;
     }
 
+    const choice = event && event.choices && event.choices[0];
+    if (choice && choice.finish_reason != null && typeof opts.onOllamaTimings === 'function'
+        && (Number.isFinite(event.load_duration) || Number.isFinite(event.prompt_eval_duration))) {
+      try {
+        opts.onOllamaTimings({
+          load_duration: Number.isFinite(event.load_duration) && event.load_duration >= 0
+            ? event.load_duration : 'unavailable',
+          prompt_eval_duration: Number.isFinite(event.prompt_eval_duration) && event.prompt_eval_duration >= 0
+            ? event.prompt_eval_duration : 'unavailable',
+        });
+      } catch { /* telemetry must not affect the stream */ }
+    }
+
     const content = event
       && event.choices
       && event.choices[0]
@@ -61,7 +74,10 @@ function createChatStreamParser(options) {
       && event.choices[0].delta.content;
     if (typeof content === 'string' && content) {
       if (content.trim()) sawContent = true;
-      opts.onDelta(content);
+      opts.onDelta(content, {
+        buffered: event.snfxBuffered === true,
+        modelDelta: event.snfxModelDelta === true,
+      });
     }
   }
 

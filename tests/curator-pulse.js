@@ -74,7 +74,8 @@ async function main() {
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     const source = server.match(/function frostSlug\(value\) \{[\s\S]*?\n\}/)[0] + '\n'
       + server.match(/function normaliseFrostBoard\(raw, knownTabKeys\) \{[\s\S]*?\n\}/)[0];
-    const normalize = new Function(source + '\nreturn normaliseFrostBoard;')();
+    const normalize = new Function('frostBoardProducts', source + '\nreturn normaliseFrostBoard;')(
+      require('../public/js/frost/boardProducts'));
     for (const slug of pulse.RETIRED) {
       assert.match(normalize({ slug, agent_key: 'curator' }, new Set(['curator'])).error,
         /existing Media section; standalone CURATOR boards are retired/);

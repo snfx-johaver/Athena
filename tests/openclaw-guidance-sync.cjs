@@ -24,6 +24,25 @@ const instructions = 'Runtime-specific restrictions and machine-only output rema
 const page = { count: 1, totalCount: 1, hasMore: false, nextOffset: null, sessions: [{ key: 'agent:fixture:main', hasActiveRun: false, activeRunIds: [] }] };
 const status = { pid: 7, degradedPlugins: [], shutdownBudget: { activeWork: { rootRequests: 0, cronRuns: 0, sessionMutations: 0, terminalPersistence: 0, lifecycleWrites: 0 }, writeCustody: [] } };
 async function main() {
+  check(() => {
+    const job = { id: 'forge-job', name: 'frost-private-forge-boards', agentId: 'main', configRevision: 'before',
+      enabled: false, sessionTarget: 'isolated', schedule: { kind: 'cron', expr: '0 7 * * *', tz: 'UTC' },
+      payload: { kind: 'agentTurn', message: 'Retired Repository Status and Build & Delivery targets', model: 'kept-model' },
+      delivery: { mode: 'none' }, state: { nextRunAtMs: 123 }, updatedAtMs: 1 };
+    const plan = sync.forgeCronPatch(job);
+    assert.equal(plan.request.expectedConfigRevision, 'before');
+    assert.deepEqual(Object.keys(plan.request.patch), ['payload']);
+    assert.match(plan.request.patch.payload.message, /Do not supply undeclared metadata fields/);
+    assert.doesNotMatch(plan.request.patch.payload.message, /Set metadata\.board_structure_version/);
+    assert.equal(plan.request.patch.payload.message.split('persona=forge; boardId=').length - 1, 1);
+    assert.doesNotMatch(plan.request.patch.payload.message, /boardId=repository-status;/);
+    const after = { ...job, payload: { ...job.payload, ...plan.request.patch.payload }, configRevision: 'after', updatedAtMs: 2 };
+    assert.equal(sync.verifyCronReadback(job, after, after.payload.message), true);
+    assert.equal(sync.forgeCronPatch(after).status, 'current');
+    assert.throws(() => sync.forgeCronPatch({ ...job, state: { runningAtMs: 1 } }), /idle/);
+    assert.throws(() => sync.forgeCronPatch({ ...job, name: 'unrelated' }), /FORGE/);
+    assert.throws(() => sync.verifyCronReadback(job, { ...after, enabled: true }, after.payload.message), /unchanged semantics/);
+  });
   const nativeRoot = path.join(__dirname, '../integrations/openclaw/native-guidance');
   const nativeNames = ['IDENTITY.md', 'SOUL.md', 'USER.md', 'FROST.md', 'AGENTS.md',
     'frost-writing.md', 'frost-toolsuse.md', 'frost-memory-strategy.md', 'frost-calls.md'];

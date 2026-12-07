@@ -231,12 +231,6 @@ const CURRENT_SLUGS = [
   'scout-hub-personal-goals',
   'atlas-cto-radar',
   'atlas-learning-readiness',
-  'sentinel-status',
-  'sentinel-boundary-watch',
-  'scout-forge-repository-status',
-  'scout-keeper-source-coverage',
-  'keeper-reflection-digest',
-  'aureus-ai-spend-work',
   'scout-envoy-draft-queue',
   'envoy-social-engagement',
 ];
@@ -259,6 +253,21 @@ function fixtureBoard(slug) {
 }
 
 const FIXTURE = CURRENT_SLUGS.map(fixtureBoard);
+
+check('retired Work roles reject canonical, historical and newly invented publications', async () => {
+  const retired = ['sentinel-status', 'sentinel-boundary-watch', 'scout-forge-repository-status',
+    'scout-keeper-source-coverage', 'keeper-reflection-digest', 'aureus-ai-spend-work'];
+  const payload = retired.map(fixtureBoard);
+  for (const role of ['sentinel', 'forge', 'keeper', 'aureus']) {
+    payload.push({ ...fixtureBoard(`${role}-new-report`), metadata: { trust_domain: 'work' } });
+  }
+  const { body } = await runIngest(payload, knownTabKeys);
+  assert.strictEqual(body.accepted, 0);
+  assert.strictEqual(body.rejected, payload.length);
+  for (const slug of retired) {
+    assert.match(normaliseFrostBoard({ ...fixtureBoard(slug), metadata: {} }, knownTabKeys).error, /retired/);
+  }
+});
 
 check('all architecture work products are accepted, and none is orphaned', async () => {
   const { body } = await runIngest(FIXTURE, knownTabKeys);
@@ -351,8 +360,8 @@ check('retired or invented Council products cannot be recreated by Scout or Open
 
 check('Scout publisher metadata is completed with the work trust domain', () => {
   const b = norm({
-    slug: 'keeper-reflection-digest',
-    agent_key: 'keeper',
+    slug: 'atlas-cto-radar',
+    agent_key: 'atlas',
     metadata: { publisher: 'frost-snfx-board-publisher' },
   });
   assert.strictEqual(b.metadata.producer, 'scout');

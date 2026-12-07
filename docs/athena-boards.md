@@ -5,8 +5,26 @@ them; a role is not evidence that an agent or runtime is running. The current
 Boards UI, Council configuration, Executive / Markdown / History
 views remain available. Roles appear once, in architecture order; producer
 categories and the duplicate Recent Activity list are not separate products.
-Shared roles retain WORK (Scout) and PRIVATE (OpenClaw) lists. CURATOR is a link
-to Media, not another media dashboard. GRID links to **Architecture > Actions**
+SENTINEL, KEEPER and AUREUS retain only PRIVATE (OpenClaw) lists.
+FORGE is a private main-menu section directly after Media, available in Admin
+Pages & Order. One Build & Delivery page retains its existing Executive /
+Markdown / History renderer, layout, graphics and controls, incorporating
+missing Repository Status evidence without duplicate findings or KPIs.
+Both original private publication histories remain readable. Publish only
+`build-delivery` (`openclaw-forge-presentation-build-delivery`), with
+the native publisher's existing schema; do not add undeclared metadata fields.
+The retained private Repository Status report is dated evidence/history, not
+another publication target. A new write or version marker alone cannot erase
+missing legacy evidence or refresh the legacy source's observation time.
+The one-time `forge-site-section-v1` installation preserves subsequent Admin
+ordering, visibility and removal choices. New sites can add Forge through
+Pages & Order; it is always authentication-only.
+Their Work boards, embedded report history, search embeddings and durable publication/action rows
+are removed by the one-time `private-only-council-v1` migration; publishers cannot
+recreate those Work products. Other Work products remain unchanged.
+CURATOR, GRID and HEARTH do not appear in Boards navigation.
+Media, Home and **Architecture > Actions** remain their separate destinations.
+GRID's existing infrastructure reports remain available in Architecture
 (third tab), where one Infrastructure Actions page replaces Topology, trends &
 causal insights and Infra Pulse. Executive / Markdown / History are retained
 there, including source-bound approvals, follow-ups, action receipts and both
@@ -34,7 +52,8 @@ Work items offer a Scout prompt and never enter private OpenClaw. Bound actions
 open their existing board review/approval flow; copying or opening a draft does
 not send a command. ENVOY draft links remain disabled unless server readiness is
 explicitly confirmed.
-CURATOR opens Media and GRID opens Architecture Actions instead of reproducing
+FORGE opens the actual Forge section and merges both retained source previews
+into one Build & Delivery product. CURATOR opens Media and GRID opens Architecture Actions instead of reproducing
 their reports. Saved widget IDs, rail/
 floating placement and minimization remain unchanged. Refresh rereads sources;
 it neither runs an automation nor makes a dated assessment fresh.
@@ -329,16 +348,16 @@ history, recreate grants or run a real send to test it.
 
 | Role | Work / Scout | Private / OpenClaw |
 |---|---|---|
-| SENTINEL | Risk & Assurance; Boundary Watch | Risk & Assurance; Boundary Watch |
+| SENTINEL | - | Risk & Assurance; Boundary Watch |
 | CURATOR | - | Media Pulse (link to existing Media) |
 | GRID | - | Infra Pulse; Topology, trends & causal insights |
 | HEARTH | - | Home (site section) |
 | ATLAS | CTO Pulse; Learning & readiness | - |
 | NEXUS | Daily Brief + Open Loops | Daily Brief + Open Loops; Communication |
 | HUB | Team Pulse; Hub Progress; Personal goals & insights | - |
-| FORGE | Repository status | Build & Delivery; Repository status |
-| KEEPER | Data, Models & Governance; Knowledge Source Browser | Data, Models & Governance; Knowledge Source Browser |
-| AUREUS | AI Spend | Wealth & Risk; AI Spend |
+| FORGE | - | Build & Delivery; Repository status |
+| KEEPER | - | Data, Models & Governance; Knowledge Source Browser |
+| AUREUS | - | Wealth & Risk; AI Spend |
 | PULSE | - | Wellbeing Trends; Quiet weekly review |
 | ENVOY | Draft queue; Social Engagement | Draft queue; Social Engagement |
 

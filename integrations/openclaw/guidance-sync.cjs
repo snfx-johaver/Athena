@@ -248,6 +248,21 @@ function verifyCommunicationCronReadback(before, after, now = Date.now()) {
   return true;
 }
 
+function forgeCronPatch(job) {
+  const declaration = job?.declarationKey || job?.name;
+  if (declaration !== 'frost-private-forge-boards' || job.agentId !== 'main'
+      || job.sessionTarget !== 'isolated' || job.delivery?.mode !== 'none'
+      || job.payload?.kind !== 'agentTurn' || typeof job.enabled !== 'boolean'
+      || job.schedule?.kind !== 'cron' || !job.schedule.expr || !job.schedule.tz
+      || job.state?.runningAtMs) {
+    throw new Error('Expected the idle private FORGE board job with its existing explicit schedule and authority');
+  }
+  const { buildNativeAutomation } = require('./frost-core/automations.cjs');
+  const message = buildNativeAutomation('forge', { cron: job.schedule.expr, timeZone: job.schedule.tz }).nativeArguments.at(-1);
+  if (message === job.payload.message) return { status: 'current', id: job.id };
+  return { status: 'update', request: cronMessagePatch(job, message) };
+}
+
 function assertOwnerIdle(pages, status, expectedPid) {
   if (!pages.length || !Number.isInteger(expectedPid) || status.pid !== expectedPid) {
     throw new Error('Unknown or changed runtime identity');
@@ -311,6 +326,7 @@ async function applyFiles({ files, read, write, idle, backup, verifySources }) {
 module.exports = {
   digest, readSources, project, verifyProjection, replaceExact, appendNativeDeferredToolContract, patchRoutingGuidance,
   refreshSnapshot, cronMessagePatch, verifyCronReadback, communicationCronPatch, verifyCommunicationCronReadback,
+  forgeCronPatch,
   assertOwnerIdle, applyFiles,
   compactWorkingGuidance, workingGuidanceSelections, WORKING_GUIDANCE_INSTRUCTIONS,
 };
