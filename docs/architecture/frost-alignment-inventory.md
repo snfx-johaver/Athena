@@ -1,19 +1,19 @@
 | Inventory basis | Evidence / limitation |
 | --- | --- |
 | Specification | `Frost now.pptx`, slides 1-2, updated 2026-12-07, and supplied `frost-architecture.md` text companion; read locally. The deck wins over source. |
-| Source baseline | Inventory references measured against `a943586eea41b6ad816d7982189ca1c26968815e` (`5.104.0`), 2026-12-07. Publication incorporates merged Graph #589 (`6c6823ba97b2ea9fdadcf9ae2dd25fdd4fdf97f9`); only this session's branch is rebased. |
+| Source baseline | Original inventory: `a943586eea41b6ad816d7982189ca1c26968815e` (`5.104.0`). Task/policy rows refreshed from the native-task implementation; unchanged coordinates describe the original inventory, not deployed code. |
 | State legend | **works** = implemented source path, not a live-service health assertion; **stub** = missing capability/source; **broken** = source contradicts the required behavior. `!` marks a target conflict. |
 | Scope | Repository inventory; no production login, private native workspace, database content, host inspection, provisioning or deployment. Actual connections, enabled jobs, tenant identity, model residency, 65536 context and latency remain unverified. |
 | Runtime policy coverage | Rules below group the inspected execution and presentation controls by implementation. Not an exhaustive census of every validation/authentication check or private OpenClaw allow/deny setting; private effective configuration is unavailable. |
 
 | Concurrent owner | PR / branch | Files touched / interface | Status / constraint |
 | --- | --- | --- | --- |
-| Graph / Keeper | [#589](https://github.com/snfx-johaver/Athena/pull/589), `snfx-johaver-native-dispatch-fixture-fix` | `docs/keeper-native-integration.md`; `lib/keeper{AthenaEnrichment,ContentDiscovery,Extensions,GraphExplorer,LockDiagnostics,Router}.js`; `lib/openclawConversation.js`; `migrate/keeperRepository.js`; `server.js`; `readme.txt`; `tests/{keeper-content-discovery,keeper-discovery-postgres,openclaw-native-tool-progress}.js` | Initially the only open PR; refreshed read confirms merged. None of these files edited here. Owner reports clean tree, no unpushed Frost/persona/catalogue/guidance edits and no host/native custody. |
-| FORGE delivery | [#591](https://github.com/snfx-johaver/Athena/pull/591), `snfx-johaver-forge-confirmed-delivery` | `.env.example`, `docs/frost-command-center.md`, `lib/{agentFabric,agentRuntimeAdapters,forgeDelivery,forgeReadiness,forgeSettings,openclawAgent}.js`, `public/admin/index.html`, `public/js/admin.js`, `server.js`, four corresponding test files | Merged; use published interfaces, not its historical branch diff. Draft/confirm API remains distinct from task execution. |
-| Background tasks | [#592](https://github.com/snfx-johaver/Athena/pull/592), `snfx-johaver-background-tasks` | `lib/frostBackgroundTasks.js`, `server.js`, `public/js/{app,admin}.js`, `public/js/frost/{Frost,VoiceController}.js`, public HTML, `package.json`, `scripts/fast-unit-tests.js`, `readme.txt`, task/voice/wiring fixtures | Merged; owner reports no ongoing file ownership. Existing task API is the integration point; no new queue. |
-| Models / voice | [#580](https://github.com/snfx-johaver/Athena/pull/580), `snfx-johaver-verbose-couscous` | `lib/modelWarmer.js`, `tests/model-warmer.js`, `docs/full-stack-setup.md`; earlier #575 speech paths include `VoiceController.js`, `app.js`, `openclawAgent.js`, `server.js` | Merged; owner reports no pending changes. Leave models, contexts, keep_alive, speech chunker/pipeline unchanged. |
+| Graph / Keeper | [#589](https://github.com/snfx-johaver/Athena/pull/589) | Keeper enrichment/discovery/graph, native transport and server integration | Merged; source interfaces retained. No private native custody transferred. |
+| FORGE delivery | [#591](https://github.com/snfx-johaver/Athena/pull/591) | `forgeDelivery.js`, `forgeSettings.js`, `agentFabric.js`, native adapter and Admin wiring | Merged; draft/confirm remains distinct from task effect approval. |
+| Background tasks | [#592](https://github.com/snfx-johaver/Athena/pull/592) | `frostBackgroundTasks.js`, task/voice/client wiring | Merged; defaults on. Reuse existing API, ledger and executor. |
+| Models / voice | [#580](https://github.com/snfx-johaver/Athena/pull/580) | `modelWarmer.js`, earlier speech transport/chunking | Merged; preserve models, contexts, keep_alive and speech pipeline. |
 | Upstream/model dependency | [#581](https://github.com/snfx-johaver/Athena/issues/581) | CPU embedding qualification and voice-only recall deadline; `frost-core/memory.cjs`, stock Active Memory / Ollama interfaces | GitHub REST confirms OPEN; the model session's contrary GraphQL lookup is not evidence of absence. No global memory-timeout workaround. |
-| Other branches | Local/remote branch listing and four exact `git ls-remote --heads` checks | The four branches above exist remotely; many historical branches also exist | A branch existing or differing from main does not establish active ownership. No other session's worktree was read or changed. |
+| Later integration | FORGE credentials; private lenses/boards; native task policy | Separate ownership; integrate published source before final validation | Branch existence does not prove active work or installed native code. |
 
 | Widget | Data source | Backend endpoint / source | Lens | Flags | State / conflict |
 | --- | --- | --- | --- | --- | --- |
@@ -45,7 +45,7 @@
 | GitHub | Configured repo / GitHub API | `/api/frost/widgets/data` | FORGE | Read credential; on | works; not native write authentication |
 | Lights / Energy / Home | Home Assistant | `/api/frost/widgets/control`, `/api/frost/widgets/home-assistant` | HEARTH | `home-automation`; off/off/on | works; ! some native control gates exceed target |
 | Browser tasks | Separate browser worker | `/api/frost/browser/tasks` | FORGE | Browser worker; on | works; ! separate task path and broad gates |
-| Agent tasks | Durable task records | `/api/frost/tasks`, `/events/stream`, `/execution`, `/artifacts` | NEXUS / FORGE | `frost.backgroundTasks=true`; on | works; ! same-conversation steering/parallelism |
+| Agent tasks | Sole durable task ledger | `/api/frost/tasks`, native `frost_tasks` facade | NEXUS / FORGE | `frost.backgroundTasks=true`; native entry deployment-enabled | works: isolated sessions/progress/cancel; steering needs qualified stock support |
 | Home Security | Mapped alarm/lock/motion evidence | `/api/frost/widgets/control` | HEARTH / SENTINEL | HA mappings; off | works; ! extra control approvals |
 | Communication / Atlas / Hub | Boards / legacy role contracts | `/api/frost/boards`, `/api/frost/agents` | NEXUS / ATLAS / HUB | All on | ! broken: HUB, work-only ATLAS, no ECHO widget |
 | Sentinel / Forge / Keeper | Boards, tasks, repository/memory evidence | Same board/task/agent APIs | Respective lenses | All on | works; ! descriptions/contracts retain extra gates |
@@ -72,16 +72,16 @@
 
 | Backend area | Current routes / implementation | State / target gap |
 | --- | --- | --- |
-| Native front door | `/api/ai/chat`, native conversation transport; `lib/openclawConversation.js`; `lib/nativeAgentMode.js:57-119` | One native main exists; ! legacy classifier/role paths coexist |
+| Native front door | Native Agent entry, `lib/nativeAgentMode.js:96-110`; `tests/frost-native-entry.js` | Native main chooses direct answer/task through `frost_tasks`; UI classifiers bypassed in native mode; flag-off legacy path retained |
 | Task API | `/api/frost/tasks`; list/status/execution/events/SSE/artifacts/cancel/approve/reject/message; `lib/agentRouter.js:250-471` | Use this existing durable API, not a parallel scheduler |
-| Native executor | `lib/agentRuntimeAdapters.js:127-163`, `agentFabric.js:183-214,330-374`; native `runOpenclawConversation` | Owner/session/run-bound execution; ! one reservation per conversation |
-| Steering | `/api/frost/tasks/:taskId/message`; adapter `supportsConversation:false` (`agentRuntimeAdapters.js:72,271`) | ! unsupported/409; do not present endpoint existence as capability |
+| Native executor | `lib/agentRuntimeAdapters.js`, `lib/jobs/agentDispatch.js:42-57`; `migrate/schema.sql:515-520` | Task-owned sessions; foreground bypasses occupied background dispatcher slots. Stock shared `maxConcurrent` still applies |
+| Steering | `lib/openclawConversation.js:485-511`; `migrate/agentFabricRepository.js:193-218` | Exact active-run input with durable receipt/no replay; optional stock RPCs, steeringEnabled and eligible personal source required; no replacement turn |
 | FORGE creation/delivery | `/api/frost/forge/{config,draft,confirm,reject}`; `agentRouter.js:110-148` | Merged #591; ! explicit draft confirmation and legacy persona execution |
-| Task persistence | `migrate/agentFabricRepository.js`, PostgreSQL `agent_*` records | Durable recovery exists; ! not Redis-backed FORGE task storage |
-| Board actions | `/api/frost/actions`, claim/source/prepare/ack; `server.js:2596-2819`, `lib/frostActionStore.js` | ! separate durable action lifecycle plus Scout transport |
+| Task persistence | `migrate/agentFabricRepository.js:711-721`, `lib/jobs/agentDispatch.js`; PostgreSQL task ledger | Ledger owns admission/state/run claims; Redis dispatch is subordinate, not a second authority. Recover only never-claimed queued native input |
+| Board actions | `/api/frost/actions`, `lib/frostActionStore.js`; `requireFrostActionRuntime` | Scout claim/prepare and new task admission retired; retained source/ack receipts remain. Existing board-action lifecycle is not a migrated native task |
 | Browser tasks | `/api/frost/browser/tasks`; `browser-worker/{worker,policy}.js` | ! separate executor/admission/approval lifecycle |
 | Media jobs | `/api/curator/processing*`; `apps/media-worker/runner.js:109-1266` | Existing file/batch/review/acceptance worker; preserve running jobs and backups |
-| Social jobs | `social/queue.js:14,439-488` | BullMQ/Redis scheduled publishing, not FORGE task storage; ! migrate through native executor, do not simply delete scheduled jobs |
+| Social jobs | `social/queue.js:14,439-488` | Retained delayed posts lack native source/run/effect approval identity; keep scheduled jobs/provider receipts, never fabricate native authority |
 | Native cron | `frost-core/automations.cjs:38-117,168-179` | Isolated main sessions; disabled/no-deliver by default; live job list unavailable |
 | Maintenance timers | `modelWarmer.js:356`; `serviceCollectors.js:89`; task SSE heartbeat `agentRouter.js:471`; browser expiry `server.js:441` | Timers are not necessarily duplicate work queues; preserve telemetry/residency/transport |
 | Agents | `frost-core/personas.cjs:3-16` vs `snfx-board-publisher/agent-execution-contracts.json:55-362`, runtime-retained entries in `frost-core/stage.cjs:67-145` | ! Lens catalogue and executable persona contracts coexist; retained IDs are not necessarily running agents |
@@ -134,13 +134,13 @@
 | All current `execute` operations | Same contract `:89,113,175,205,227-228,247,265,343` | Message send, HUB vacation response, GitHub write, memory write, media request/refresh, service change, home control -> retain send; remove redundant reversible approvals with executor compatibility |
 | KEEPER narrow read tool allowlist | Same contract `:198-202` | Memory hygiene limited to four PostgreSQL read operations -> not a work/private boundary; preserve requested read-only scope |
 | ENVOY allowed/forbidden tools | Same contract `:311-343` | Public-source tool restrictions and separate Scout/private queues -> remove work split; retain no external disclosure/send without approval |
-| Generic effect classification | `lib/approvalContracts.js:11-20,192-212` | Sends, publishing, pay, delete, credentials, infra/device changes all require approval -> only send/pay/delete; publishing can send externally |
-| Generic task execution enforcement | `lib/agentFabric.js:684-699,914-925,985` | Missing/unapproved effect policy blocks/settles execution -> classifier-only edit would break actions |
-| Task admission / owner / image model | `lib/agentFabric.js:183-214,330-374` | Validate owned session/model and reserve native turn -> keep binding; replace conversation-wide exclusion with isolated task sessions |
-| Native context boundary | `lib/nativeAgentMode.js:57-90` | Owned conversation, no custom cross-domain context/parent/execution -> remove obsolete work-plane assumptions without losing run identity |
+| Generic effect classification | `lib/approvalContracts.js:183-242` | Reversible typed controls need no extra human approval; send/publish/pay/delete take precedence, including structured action parameters. Opaque exec remains unqualified |
+| Generic task execution enforcement | `lib/agentExecutionContracts.js:24-34`; `lib/agentFabric.js:693-719,946,1017` | Reversible admission/completion aligned; readback still required. Exact native input resolved once; source permissions and irreversible approvals retained |
+| Task admission / owner / image model | `lib/agentFabric.js:145-160,348-358`; `migrate/schema.sql:515-520` | Owned conversation/model/run retained; separate session reservations allow concurrent background tasks without rebinding chat |
+| Native context boundary | `lib/nativeAgentMode.js:96-110`; `snfx-board-publisher/task-tools.mjs:19-69` | Current native main invocation and owned task source required; bounded task projection, no supplied owner or scope expansion |
 | Legacy handoff boundary | `lib/agentFabric.js:230-265`; `lib/agentExecutionContracts.js:59-169` | Same runtime/domain, bounded handoffs, role-based operation classification -> native composition instead |
 | Capability profiles | `lib/capabilityProfiles.js:23-116,165-190` | Home/browser/admin confirmation, coding=`work`, tool filtering -> single private plane; retain actual credential/tool validation |
-| Scout / work runtime fallback | `lib/runtimeRegistry.js:11-15,57-62,135-160`; `lib/agentExecutionContracts.js:61-65` | Scout config aliases and work-agent class -> retire through runtime migration, not text substitution |
+| Scout / work runtime fallback | `lib/runtimeRegistry.js`; `lib/agentFabric.js:145-153`; `requireFrostActionRuntime` | Scout/Copilot discovery disabled and admission retired; retained aliases/records readable, no new work transport |
 | Board visibility | `lib/boardFramework.js:5,65-95` | Public/authenticated/private publication -> private only; persisted public data needs reviewed migration |
 | Work board selection | `public/js/frost/boardProducts.js:4-61`; `public/js/frost/agentWidgets.js:57,747-776` | Work domains, Scout links, legacy HUB products -> private catalogue and ECHO Health |
 | Board action lease/domain | `lib/frostActionSource.js:14-26,106-127`; `lib/frostActions.js:297-362` | Source revision/worker ownership plus Scout/private gates -> retain no-replay binding, remove obsolete plane |
@@ -152,7 +152,7 @@
 | Calendar confirmation | `lib/communicationCalendar.js:43-56` | All create/update/delete confirmed -> delete and invitation sends only; revision checks remain necessary |
 | Mail RSVP | `lib/communicationMail.js:52-74,162-175` | Exact confirmation/revision, consume-before-send -> retain external response approval/no replay |
 | To Do | `integrations/openclaw/snfx-todo/client.cjs:272-405` | Exact account, provider write/readback and revision validation -> distinguish validation from human approval |
-| UniFi changes | `integrations/openclaw/snfx-unifi/controls.mjs:23-35,59-69` | Native allow-once for manage/configure -> reversible changes autonomous; no blind mutation retry |
+| UniFi changes | `integrations/openclaw/snfx-unifi/controls.mjs:23-60`; `tests/unifi-direct.js` | No redundant human confirmation; current invocation/config/target/deadline/one-use/readback retained. Separately installed native bundle required |
 | Browser worker | `browser-worker/policy.js:11-23,26-45,64-83` | Financial/account-security block, private IP deny, all typing/save/update approvals -> native task consolidation needed; do not erase network isolation blindly |
 | Calls | `integrations/openclaw/snfx-calls/index.mjs:20,54-65,186,205-207`; `lib/frostCalls.js:65-71` | Destination/inbound/config checks; exact start review; local record deletion confirmation -> send/delete remain; carrier compliance is not an Athena persona gate |
 | Media operations | `lib/mediaProcessing.js:52-57,255-256,328-365,400-408,455-456` | Confirm processing/batches/catalogue/cancel/accept/decline and cleanup -> reversible operations autonomous; preserve delete and file-integrity evidence |
@@ -167,8 +167,8 @@
 | Private/work/Scout split | One private plane; family M365, no Teams | Remove Scout transport, WP/work labels, domain policies and corporate tools with data migration | This session + Graph interfaces | High: persisted boards/actions/grants; do not silently widen access |
 | Broad human confirmations | Send/pay/delete only | Change native effect admission, legacy contracts, tool boundaries and UI together | This session; consume merged Graph server/conversation interfaces | High: changing classifier alone blocks completion; existing credential checks are not user approval gates |
 | Thin native main, legacy Athena intent classification | NEXUS lens chooses fast answer/task inside Frost | Retire legacy domain classifiers while preserving deterministic site controls | This session | High: shared live entrypoint; leave running paths until coordinated |
-| Merged durable API, one native turn per conversation, no steering | Parallel task-owned native sessions + steer/cancel/progress | Extend existing API/executor session binding, recovery and chat control interface; no second queue | FORGE interface dependency; this session integrates | High: unsupported steering cannot be promised by UI wording |
-| PostgreSQL durable tasks; Redis social queue, persistence off | Redis storage for sole FORGE durable task API | Specify recovery/migration for current records and social/media/browser work; preserve IDs and receipts | FORGE + this session | High: deleting queues loses scheduled or in-flight work |
+| Task-owned native sessions and source-bound task tool | Parallel sessions + steer/cancel/progress | Implemented through existing API/executor; qualify installed tool/profile, stock steering and native capacity | App/native-bundle operator | Source checks pass; no live capability or responsiveness claim |
+| PostgreSQL task authority; subordinate Redis dispatch | One FORGE durable control/execution path | No Redis-only rewrite. Retain legacy workers: social lacks native provenance, browser owns live pages, media owns SHA/revision/backup receipts | Native migration / operator | Existing work preserved, not falsely imported or replayed; legacy consolidation remains incomplete |
 | Existing voice stages, active-memory 60s timeout | Streaming <500ms, local ack <1s, barge-in <200ms | Measure end-to-end; supported voice-only recall deadline / CPU embeddings | Model session / #581 | Leave model and speech paths unchanged |
 | Effective native model configuration not read | Existing Qwen 27B, 65536, resident | Read-only deployed verification under operator custody, no model/context/keep_alive edits | Models / operator | Do not invent 64k or residency evidence |
 | Jobs disabled in code | Jobs disabled in shipped catalogue | Preserve default; inventory actual cron separately | This session | Low for source defaults; do not disable live jobs by assumption |
@@ -178,10 +178,10 @@
 | No bank/wearable connectors verified | Read-only wealth / measured health | Configure supported family/private connectors only when available | Operator / relevant integration owner | No invented holdings, health records or guessed credentials |
 | Keeper custody unverified initially | Signed release only after custody release | Graph owner reports no custody; no release/deploy requested or attempted | Operator / release owner | Custody report is not deployment authorization |
 
-| Applied in PR 1 | Deliberately not claimed |
+| Applied source changes | Deliberately not claimed |
 | --- | --- |
 | Generic native instructions and shared typed/voice prompt now name one private system, NEXUS fast/task lens, ECHO voice/quality, non-blocking SENTINEL, send/pay/delete approval intent and live > fact > recall | No live configuration change, installed ECHO evaluator, registry migration, runtime approval removal, new task steering or completed private-board migration |
-| All other runtime paths, persisted data, models and native memory settings retained | Remaining gaps above are still open; wording does not implement missing runtime capabilities |
+| Native task sessions/tool/steering receipts, safe restart dispatch, reversible policy/readback and Scout admission retirement; models/memory and existing receipts retained | No automatic installed-plugin update, live steering/capacity proof or completed social/browser/media migration; legacy calendar/media confirmations remain |
 
 | Frost MD file | Before (bytes) | After (bytes) | What changed |
 | --- | --- | --- | --- |
