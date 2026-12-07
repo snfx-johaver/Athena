@@ -12,6 +12,7 @@ const { bindClientAbandonment } = require('../lib/clientAbandonment');
 const { createChatStreamParser } = require('../public/js/frost/chatStream');
 const { chatFailureMessage } = require('../public/js/chat-failure');
 const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
+const { responsePolicyDetailsMessage, withResponsePolicyDetails } = require('../lib/aiResponsePolicy');
 const { executionPrompt, normaliseExecutionRequest, parseExecutionResult } =
   require('../lib/agentExecutionContracts');
 const { nativeContinuation } = require('../lib/nativeAgentProjection');
@@ -383,6 +384,9 @@ async function httpTurnFixture(options = {}) {
   const end = source.indexOf('} else {\n      // Local: Ollama', start);
   assert(start !== -1 && end > start, 'must execute the actual OpenClaw HTTP branch');
   const body = source.slice(start + marker.length, end);
+  const modelMessages = [{ role: 'user', content: 'what ios the time' }];
+  const responsePolicyDetails = responsePolicyDetailsMessage(modelMessages[0].content);
+  const responseModelMessages = withResponsePolicyDetails(modelMessages, responsePolicyDetails);
   const timers = new Set();
   const calls = [];
   let cancelled = false;
@@ -403,7 +407,9 @@ async function httpTurnFixture(options = {}) {
     },
     getGatewayEnv: () => ({}),
     model: options.model || '',
-    modelMessages: [{ role: 'user', content: 'what ios the time' }],
+    modelMessages,
+    responsePolicyDetails,
+    responseModelMessages,
     pkg: { version: 'fixture' },
     setInterval(fn, ms) {
       assert.strictEqual(ms, 4000);
