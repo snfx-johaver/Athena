@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.104.2](https://github.com/snfx-johaver/Athena/compare/v5.104.1...v5.104.2) (2026-12-07)
+
+
+### Fixed
+
+* **frost:** align private guidance and inventory runtime gaps ([#593](https://github.com/snfx-johaver/Athena/issues/593)) ([0e470d9](https://github.com/snfx-johaver/Athena/commit/0e470d90f4ab110e9801966159d78f81103e164f))
+
 ## [5.104.1](https://github.com/snfx-johaver/Athena/compare/v5.104.0...v5.104.1) (2026-12-07)
 
 
