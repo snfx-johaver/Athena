@@ -96,27 +96,15 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
-  await check('FORGE uses the native turn and fails closed without approval scope or draft approval', async () => {
+  await check('legacy FORGE delivery cannot dispatch a native turn even with an approval', async () => {
     const f = fixture({ agentId: 'forge' });
     f.task.repository_context.forgeApprovalId = 'approval';
     const denied = await f.adapter.startNativeTurn(f.task, {});
-    assert.equal(denied.code, 'forge_approval_unverified');
+    assert.equal(denied.code, 'forge_legacy_dispatch_unavailable');
     assert(!f.calls.some(call => call.method === 'chat.send'));
     const result = await f.adapter.startNativeTurn(f.task, { forgeApprovalId: 'approval' });
-    assert.equal(result.ok, true);
-    const send = f.calls.find(call => call.method === 'chat.send');
-    assert.equal(send.params.agentId, 'forge');
-    assert.equal(send.params.sessionKey, sessionKeyFor('official-fixture', 'forge'));
-    assert.equal(send.params.idempotencyKey, 'reserved-run');
-    assert.equal(send.params.timeoutMs, 600000);
-    const missing = fixture({ agentId: 'forge', mutateHello: greeting => {
-      greeting.auth.scopes = ['operator.read', 'operator.write'];
-      return greeting;
-    } });
-    missing.task.repository_context.forgeApprovalId = 'approval';
-    const blocked = await missing.adapter.startNativeTurn(missing.task, { forgeApprovalId: 'approval' });
-    assert.equal(blocked.code, 'native_api_unavailable');
-    assert(!missing.calls.some(call => call.method === 'chat.send'));
+    assert.equal(result.code, 'forge_legacy_dispatch_unavailable');
+    assert(!f.calls.some(call => call.method === 'chat.send'));
   });
   await check('Code turns use the configured Quick budget without changing chat', async () => {
     const f = fixture({ describe: { session: { key: sessionKeyFor('official-fixture'),

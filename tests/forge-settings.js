@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { applyForgeSettings, migrateForgeSettings } = require('../lib/forgeSettings');
 const { forgeReadiness } = require('../lib/forgeReadiness');
+const { createForgeIssue, makeForgeDraft } = require('../lib/forgeDelivery');
 const { applyGatewaySettings, gatewayRuntimeEnv } = require('../lib/gatewayIntegrationSettings');
 
 const settings = { integrations: { unrelated: 'retained' } };
@@ -25,6 +26,8 @@ assert.deepEqual(applyForgeSettings({}, { forgeRepositories: repositories,
   forgeDefaultRepository: 'company/work' }), { forgeRepositories: repositories, forgeDefaultRepository: 'company/work' });
 assert.throws(() => applyForgeSettings({}, { forgeRepositories: [{ repository: 'bad', domain: 'Work' }] }),
   error => error.code === 'FORGE_INVALID_REPOSITORIES');
+assert.throws(() => applyForgeSettings({}, { forgeRepositories: [{ repository: 'owner/..', domain: 'Work' }] }),
+  error => error.code === 'FORGE_INVALID_REPOSITORIES');
 assert.throws(() => applyForgeSettings({}, { forgeRepositories: repositories,
   forgeDefaultRepository: 'elsewhere/repo' }), error => error.code === 'FORGE_INVALID_DEFAULT_REPOSITORY');
 console.log('Forge settings defaults and timeout validation passed');
@@ -32,49 +35,44 @@ console.log('Forge settings defaults and timeout validation passed');
 async function readinessChecks() {
   const calls = [];
   let stops = 0;
-  const skill = { name: 'github', skillKey: 'github', bundled: true, source: 'openclaw-bundled',
-    requirements: { bins: ['gh'] }, eligible: true, modelVisible: true, disabled: false,
-    blockedByAllowlist: false, blockedByAgentFilter: false };
   const gateway = {
-    methods: ['agents.list', 'skills.status'],
+    methods: ['agents.list'],
     async request(method, params) {
       calls.push({ method, params });
-      return method === 'agents.list' ? { agents: [{ id: 'forge' }] }
-        : { agentId: 'forge', skills: [skill] };
+      return { agents: [{ id: 'forge' }] };
     },
     stop() { stops++; },
   };
   const health = await forgeReadiness({ connect: async () => gateway, timeoutMinutes: 10 });
-  assert.equal(health.skill.state, 'ready');
+  assert.equal(health.token.state, 'failed');
+  assert.equal(health.tools.state, 'unverified');
   assert.equal(health.turn.state, 'unverified');
   assert.equal(health.turn.label, 'Unverified');
   assert.equal(health.account, undefined);
   assert.equal(health.copilot, undefined);
   assert.equal(health.timeout.label, '10 minutes');
-  assert.deepEqual(calls, [{ method: 'agents.list', params: {} },
-    { method: 'skills.status', params: { agentId: 'forge' } }]);
+  assert.deepEqual(calls, [{ method: 'agents.list', params: {} }]);
   assert.equal(stops, 1);
-
-  skill.modelVisible = false;
-  assert.equal((await forgeReadiness({ connect: async () => gateway })).skill.state, 'failed');
-  skill.modelVisible = undefined;
-  assert.equal((await forgeReadiness({ connect: async () => gateway })).skill.state, 'unverified');
-  skill.modelVisible = true;
-  skill.disabled = true;
-  assert.equal((await forgeReadiness({ connect: async () => gateway })).skill.state, 'failed');
-  skill.disabled = false;
-  skill.source = 'openclaw-workspace';
-  assert.equal((await forgeReadiness({ connect: async () => gateway })).skill.state, 'unverified');
-  skill.source = 'openclaw-bundled';
-
   const missing = await forgeReadiness({ connect: async () => ({ ...gateway,
     request: async () => ({ agents: [{ id: 'main' }] }) }) });
   assert.equal(missing.turn.state, 'failed');
-  assert.equal(missing.skill.state, 'unverified');
-  const wrongAgent = await forgeReadiness({ connect: async () => ({ ...gateway,
-    request: async method => method === 'agents.list' ? { agents: [{ id: 'forge' }] }
-      : { agentId: 'main', skills: [skill] } }) });
-  assert.equal(wrongAgent.skill.state, 'failed');
+  assert.equal(missing.tools.state, 'unverified');
+  const fetchCalls = [];
+  const tokenHealth = await forgeReadiness({ connect: async () => gateway, token: 'fixture-secret',
+    repositories: [{ repository: 'owner/private', domain: 'Private' }],
+    fetchImpl: async (url, options) => {
+      fetchCalls.push(url);
+      assert.equal(options.headers.Authorization, 'Bearer fixture-secret');
+      return { ok: true, json: async () => ({ full_name: 'owner/private' }) };
+    } });
+  assert.deepEqual(fetchCalls, ['https://api.github.com/user', 'https://api.github.com/repos/owner/private']);
+  assert.equal(tokenHealth.token.state, 'unverified');
+  assert.match(tokenHealth.token.label, /reachable/);
+  assert.match(tokenHealth.token.detail, /do not verify token permissions/);
+  assert(!JSON.stringify(tokenHealth).includes('fixture-secret'));
+  const failedToken = await forgeReadiness({ connect: async () => gateway, token: 'fixture-secret',
+    fetchImpl: async () => ({ ok: false }) });
+  assert.equal(failedToken.token.state, 'failed');
   for (const scenario of ['available', 'unavailable', 'malformed', 'error']) {
     const methods = [...gateway.methods, 'models.list', 'models.authStatus'];
     const probeCalls = [];
@@ -95,23 +93,130 @@ async function readinessChecks() {
     assert.equal(result.turn.state, ['unavailable', 'malformed'].includes(scenario) ? 'failed' : 'unverified');
     assert(probeCalls.some(call => call.method === 'models.list' && call.params.agentId === 'forge'
       && call.timeout === 5000), 'Real FORGE model preflight is bounded');
-    assert(probeCalls.every(call => ['agents.list', 'skills.status', 'models.list', 'models.authStatus']
+    assert(probeCalls.every(call => ['agents.list', 'models.list', 'models.authStatus']
       .includes(call.method)), 'Health grants no exec, session mutation or model turn');
     assert(!JSON.stringify(result).includes('private token'));
     for (const value of Object.values(result).filter(value => value.state === 'unverified')) {
-      assert.equal(value.label, 'Unverified');
-      assert(value.detail.split(/\s+/).length <= 6, 'Unavailable reasons fit six words');
+      assert(value.detail);
     }
   }
   let error;
   const unavailable = await forgeReadiness({ connect: async () => { throw new Error('private data'); },
     timeoutMinutes: 16, onError: value => { error = value; } });
-  assert.equal(unavailable.skill.state, 'unverified');
+  assert.equal(unavailable.tools.state, 'unverified');
   assert.equal(unavailable.turn.state, 'unverified');
   assert.equal(unavailable.timeout.state, 'failed');
   assert.deepEqual(error, { code: 'forge_gateway_read_failed' });
   assert(!JSON.stringify(unavailable).includes('private data'));
   console.log('Forge readiness evidence and unavailable states passed');
+}
+
+async function deliveryResponseChecks() {
+  const draft = makeForgeDraft('Change the README', 'owner/repo', 'forge');
+  for (const scenario of ['http', 'invalid-json', 'wrong-url', 'lost']) {
+    let writes = 0;
+    const result = await createForgeIssue({ draft, repository: 'owner/repo', token: 'fixture-secret',
+      fetchImpl: async () => {
+        writes++;
+        if (scenario === 'lost') throw new Error('fixture-secret');
+        return { status: scenario === 'http' ? 500 : 201, json: async () => {
+          if (scenario === 'invalid-json') throw new Error('fixture-secret');
+          return { number: 1, html_url: 'https://github.com/other/repo/issues/1',
+            labels: [{ name: 'forge' }], assignees: [{ type: 'Bot', html_url: 'https://github.com/apps/copilot-swe-agent' }] };
+        } };
+      } });
+    assert.equal(writes, 1);
+    assert.equal(result.code, 'forge_delivery_unknown');
+    assert(!JSON.stringify(result).includes('fixture-secret'));
+  }
+}
+
+async function toolPreviewChecks() {
+  const rows = ['one', 'two'].map(key => ({
+    key: `agent:forge:${key}`, agentId: 'forge', hasActiveRun: false, activeRunIds: [],
+  }));
+  const preview = () => ({
+    agentId: 'forge', profile: 'minimal',
+    groups: [{ id: 'core', tools: [{ id: 'session_status' }, { id: 'exec', deniedBySession: true }] }],
+    toolAccess: { checked: 'live-session', profiles: [{ profile: 'minimal', source: 'agent', active: true }],
+      tools: [{ id: 'session_status', status: 'available', reasons: [] },
+        { id: 'exec', status: 'excluded', reasons: [{ kind: 'profile' }] }] },
+    notices: [],
+  });
+  async function observe(scenario) {
+    const calls = [];
+    const errors = [];
+    const health = await forgeReadiness({ onError: error => errors.push(error), connect: async () => ({
+      methods: ['agents.list', 'sessions.list', 'tools.effective'],
+      async request(method, params, timeout) {
+        calls.push({ method, params, timeout });
+        if (method === 'agents.list') return { agents: [{ id: 'forge' }] };
+        assert.equal(timeout, 5000);
+        if (method === 'sessions.list') {
+          assert.equal(params.agentId, 'forge');
+          assert.equal(params.archived, false);
+          assert.equal(params.limit, 25);
+          if (scenario === 'too-many') return { count: 1, totalCount: 26, hasMore: true, nextOffset: 1,
+            sessions: [rows[0]] };
+          if (scenario === 'empty') return { count: 0, totalCount: 0, hasMore: false, sessions: [] };
+          if (scenario === 'bad-page') return { count: 1, totalCount: 2, hasMore: true, nextOffset: 2,
+            sessions: [rows[0]] };
+          if (scenario === 'page-limit') return { count: 1, totalCount: 4, hasMore: true,
+            nextOffset: params.offset + 1,
+            sessions: [{ key: `agent:forge:page-${params.offset}`, hasActiveRun: false }] };
+          if (scenario === 'duplicate') return { count: 2, totalCount: 2, hasMore: false, sessions: [rows[0], rows[0]] };
+          if (scenario === 'bad-activity') return { count: 1, totalCount: 1, hasMore: false,
+            sessions: [{ ...rows[0], hasActiveRun: true, activeRunIds: [] }] };
+          if (params.offset === 0) return { count: 1, totalCount: 2, hasMore: true, nextOffset: 1,
+            sessions: [rows[0]] };
+          assert.equal(params.offset, 1);
+          return { count: 1, totalCount: scenario === 'changing-total' ? 3 : 2, hasMore: false, nextOffset: null,
+            sessions: [rows[1]] };
+        }
+        assert.equal(method, 'tools.effective');
+        assert.equal(params.agentId, 'forge');
+        if (scenario === 'error') throw new Error('fixture-secret');
+        const result = preview();
+        if (scenario === 'wrong-agent') result.agentId = 'other';
+        if (scenario === 'missing-access') delete result.toolAccess;
+        if (scenario.startsWith('mcp-')) result.notices = [{ id: scenario, severity: 'info',
+          message: 'fixture-secret' }];
+        if (scenario === 'exec') {
+          result.groups[0].tools[1] = { id: 'exec' };
+          result.toolAccess.tools[1] = { id: 'exec', status: 'available', reasons: [] };
+        }
+        return result;
+      },
+      stop() {},
+    }) });
+    assert.equal(health.tools.state, 'unverified', `${scenario} never proves the effective boundary`);
+    assert(!JSON.stringify(health).includes('fixture-secret'));
+    assert(!JSON.stringify(health).includes('agent:forge:'));
+    assert(calls.every(call => ['agents.list', 'sessions.list', 'tools.effective'].includes(call.method)),
+      'Preview only uses read-only Gateway methods');
+    return { health, calls, errors };
+  }
+  const normal = await observe('normal');
+  assert.match(normal.health.tools.detail, /2 session previews: session_status/);
+  assert(!normal.health.tools.detail.includes('exec'), 'Excluded tools are not listed as projected');
+  assert.equal(normal.calls.filter(call => call.method === 'tools.effective').length, 2);
+  for (const notice of ['mcp-not-yet-connected', 'mcp-not-yet-listed', 'mcp-stale-catalog']) {
+    assert.match((await observe(notice)).health.tools.detail, /MCP pending/);
+  }
+  assert.match((await observe('exec')).health.tools.detail, /exec/);
+  assert.match((await observe('empty')).health.tools.detail, /No visible sessions/);
+  assert.match((await observe('too-many')).health.tools.detail, /Too many visible sessions/);
+  const truncated = await observe('page-limit');
+  assert.equal(truncated.health.tools.detail, 'Session preview incomplete');
+  assert.equal(truncated.calls.filter(call => call.method === 'sessions.list').length, 3);
+  assert(!truncated.calls.some(call => call.method === 'tools.effective'));
+  for (const scenario of ['bad-page', 'duplicate', 'bad-activity', 'changing-total',
+    'wrong-agent', 'missing-access', 'error']) {
+    const result = await observe(scenario);
+    assert.equal(result.health.tools.detail, 'Tool preview unavailable');
+    assert.deepEqual(result.errors, [{ code: 'forge_tool_preview_unavailable' }]);
+  }
+  console.log('Forge tool previews remain bounded and unverified passed');
 }
 
 async function healthUiChecks() {
@@ -123,13 +228,15 @@ async function healthUiChecks() {
   const end = source.indexOf("  document.getElementById('forge-health-refresh')", start);
   assert(start >= 0 && end > start, 'Actual Forge health refresh is available for execution');
   const html = fs.readFileSync(path.join(__dirname, '../public/admin/index.html'), 'utf8');
-  const names = ['skill', 'turn', 'timeout'];
+  assert.match(html, /Required for Copilot assignment: metadata read; actions, contents, issues and pull requests read\/write/);
+  assert.match(html, /Actual token permissions are unverified/);
+  const names = ['token', 'tools', 'turn', 'timeout'];
   for (const name of names) {
     const tile = html.match(new RegExp(`<div id="forge-health-${name}"[^>]*>[\\s\\S]*?</div>`))?.[0];
     assert(tile && /data-state="running"/.test(tile) && /<small>Checking<\/small>/.test(tile),
       `${name} initially indicates a pending health read`);
   }
-  for (const scenario of ['network', 'http', 'malformed', 'unverified', 'ready']) {
+  for (const scenario of ['network', 'http', 'malformed', 'unverified', 'preview', 'ready']) {
     const tiles = Object.fromEntries(names.map(name => {
       const label = { textContent: 'Previous result' };
       return ['forge-health-' + name, { dataset: { state: 'ready' }, title: 'Previous detail',
@@ -151,14 +258,18 @@ async function healthUiChecks() {
     if (scenario === 'network') rejectFetch(new Error('PRIVATE_NETWORK_ERROR'));
     else resolveFetch({ ok: scenario !== 'http', json: async () => ({
       health: scenario === 'malformed' ? {} : Object.fromEntries(names.map(name => [name,
-        scenario === 'unverified'
-          ? { state: 'unverified', label: 'Unverified', detail: 'Native policy check unavailable' }
+        ['unverified', 'preview'].includes(scenario)
+          ? { state: 'unverified', label: 'Unverified',
+            detail: scenario === 'preview' && name === 'tools'
+              ? '2 session previews: session_status; MCP pending' : 'Native policy check unavailable' }
           : { state: 'ready', label: 'Verified', detail: 'Check completed' }])),
     }) });
     await refresh;
-    for (const tile of Object.values(tiles)) {
+    for (const [id, tile] of Object.entries(tiles)) {
       assert.equal(tile.dataset.state, scenario === 'ready' ? 'ready' : 'unverified');
-      const reason = scenario === 'unverified' ? 'Native policy check unavailable' : 'Health check unavailable';
+      const reason = scenario === 'preview' && id === 'forge-health-tools'
+        ? '2 session previews: session_status; MCP pending'
+        : ['unverified', 'preview'].includes(scenario) ? 'Native policy check unavailable' : 'Health check unavailable';
       assert.equal(tile.querySelector('small').textContent,
         scenario === 'ready' ? 'Verified' : 'Unverified: ' + reason);
       if (scenario !== 'ready') {
@@ -168,10 +279,11 @@ async function healthUiChecks() {
           'Unavailable reason is visible rather than tooltip-only');
       }
     }
-    assert.equal(warnings.length, ['ready', 'unverified'].includes(scenario) ? 0 : 1);
+    assert.equal(warnings.length, ['ready', 'unverified', 'preview'].includes(scenario) ? 0 : 1);
     assert(!JSON.stringify(tiles).includes('PRIVATE_NETWORK_ERROR'));
   }
   console.log('Forge health UI pending and failure states passed');
 }
 
-readinessChecks().then(healthUiChecks).catch(error => { console.error(error); process.exitCode = 1; });
+readinessChecks().then(deliveryResponseChecks).then(toolPreviewChecks).then(healthUiChecks)
+  .catch(error => { console.error(error); process.exitCode = 1; });

@@ -4585,7 +4585,7 @@
   let forgeHealthRevision = 0;
   async function refreshForgeHealth() {
     const revision = ++forgeHealthRevision;
-    const names = ['skill', 'turn', 'timeout'];
+    const names = ['token', 'tools', 'turn', 'timeout'];
     const show = health => {
       if (revision !== forgeHealthRevision) return;
       names.forEach(name => {

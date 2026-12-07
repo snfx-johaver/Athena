@@ -403,6 +403,7 @@ const nativeConversations = createNativeConversations({
 });
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
+  readForgeIntegrations: () => normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {},
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
   resolveQuickModel: (owner, id) => nativeConversations.quickEffectiveModel(owner, id),
   persistNativeAnswers: (owner, id) => createChatHistoryRepository(dal.getPool()).recoverNativeAnswers(owner, id),
@@ -1504,6 +1505,8 @@ app.get('/api/admin/forge/health', requireAuth, moduleAdministrator, async (req,
     const integrations = normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {};
     const health = await forgeReadiness({
       timeoutMinutes: integrations.forgeQuickTimeoutMinutes ?? 10,
+      repositories: integrations.forgeRepositories || [],
+      token: process.env.FORGE_GITHUB_TOKEN || '',
       connect: () => connectGateway({
         env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
         scopes: ['operator.read'], clientDisplayName: 'Athena Forge readiness',
