@@ -62,7 +62,7 @@ test('multiple sentences are split', () => {
 test('the first chunk is emitted early', () => {
   // The user hears the opening clause without waiting for the whole answer.
   const c = createSpeechChunker();
-  const first = c.push('Yes, it is. ');
+  const first = c.push('Yes,');
   assert.strictEqual(first.length, 1, 'the opening clause must not wait for the rest');
   assert.strictEqual(first[0], 'Yes,');
 });
@@ -72,6 +72,12 @@ test('the first chunk ends at its first comma', () => {
   const first = c.push('We checked status and activity, then the remaining work continued.');
   assert.deepStrictEqual(first, ['We checked status and activity,']);
   assert.strictEqual(c.pending, ' then the remaining work continued.');
+});
+
+test('a split-stream numeric comma is not mistaken for the first speech boundary', () => {
+  const c = createSpeechChunker();
+  const out = streamChars(c, 'The total is 1,000 dollars, confirmed.');
+  assert.deepStrictEqual(out, ['The total is 1,000 dollars,', 'confirmed.']);
 });
 
 test('the first chunk falls back to about ten complete words', () => {
