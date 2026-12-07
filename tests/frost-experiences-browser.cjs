@@ -21,6 +21,9 @@ let conversation = null, content = '<h1>Fixture project</h1>', hash = 'fixture-o
 let sourceRejects = 1;
 const requests = [];
 const imageTurns = [];
+let releaseFrostModule;
+const frostModuleReady = process.argv.includes('--deliver-only')
+  ? new Promise(resolve => { releaseFrostModule = resolve; }) : null;
 
 async function checkComposerModes(client) {
   const choose = id => client.evaluate(`document.querySelector('.frost-model-select').value=${JSON.stringify(id)};
@@ -338,6 +341,7 @@ async function fixture(req, res) {
     const bytes = await fs.readFile(path.join(root, 'node_modules', 'ace-builds', 'src-min-noconflict', path.basename(url.pathname)));
     res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(bytes); return;
   }
+  if (url.pathname === '/js/frost/Frost.js' && frostModuleReady) await frostModuleReady;
   return serve(req, res);
 }
 
@@ -417,6 +421,11 @@ async function main() {
       };
     }` });
     await client.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/frost` });
+    if (frostModuleReady) {
+      await client.wait('document.activeElement===document.querySelector(".frost-input")',
+        'composer autofocus precedes delayed command-centre construction');
+      releaseFrostModule();
+    }
     await client.wait('!!document.querySelector(".frost-experience-selector") && !!window.Frost', 'real Frost experience controls');
     const pill = await client.evaluate(`(()=>{
       const group=document.querySelector('.frost-experience-selector'),r=group.getBoundingClientRect(),s=getComputedStyle(group);
@@ -838,6 +847,7 @@ async function main() {
     assert.equal(failures.length, 0, JSON.stringify(failures));
     console.log('Real Frost browser smoke passed: shared pill, lazy Code, Ace edits/conflicts, opaque preview, docked/floating resize, pointer drag, close/reopen, retained draft and narrow viewport.');
   } finally {
+    releaseFrostModule?.();
     if (client) {
       try { await client.send('Browser.close'); } catch { browser.kill(); }
       client.close();

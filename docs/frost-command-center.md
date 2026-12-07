@@ -75,8 +75,9 @@ Gateway's GitHub skill, subject to any additional OpenClaw approvals. Athena
 does not write to GitHub.
 
 Deliver initializes without the Quick model catalogue or native project
-directory and never inherits a hidden Quick source project. Quick still requires
-both before creating its isolated project. Native preflight failures retain the
+directory and never inherits a hidden Quick source project. Delayed command-centre
+construction preserves the composer's existing focus after mounting the surface.
+Quick still requires both before creating its isolated project. Native preflight failures retain the
 exact admission step and allowlisted invariant cause, Gateway code and missing
 scope in durable `task.failed` metadata; raw Gateway messages and credentials
 are never copied into that diagnostic.
@@ -158,7 +159,8 @@ Run `npm run test:frost-experiences` for focused offline checks and
 `npm run test:frost-experiences:browser` for the real-browser fixture.
 `node tests/frost-experiences-browser.cjs --deliver-only` checks first-load
 Deliver through its draft-request boundary using synthetic APIs, not a live
-model, issue write or assignment.
+model, issue write or assignment. It delays command-centre construction until
+the composer is focused, then verifies that startup preserves focus.
 See the [native experience configuration](../integrations/openclaw/README.md#experience-context-and-code-workspaces)
 before changing native context budgets.
 

@@ -4953,6 +4953,7 @@ async function setupVoice() {
     };
   }
 
+  const focusedBeforeSurface = panel.contains(document.activeElement) ? document.activeElement : null;
   const surfaceEls = buildCommandCenterSurface();
 
   // -------------------------------------------------------------------------
@@ -6105,6 +6106,11 @@ async function setupVoice() {
       attributeFilter: ['class'],
     });
     syncPanel();
+    // Reparenting lost focus; restore only after the surface is mounted and visible.
+    if (modes.mode === 'command-center' && focusedBeforeSurface?.isConnected
+      && document.activeElement === document.body) {
+      focusedBeforeSurface.focus({ preventScroll: true });
+    }
   }
 
   // Closing Frost must end the turn AND release the microphone.
