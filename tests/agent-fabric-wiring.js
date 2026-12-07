@@ -291,10 +291,7 @@ check('structured execution is enforced at both runtime and board boundaries', (
   const adapters = read('lib/agentRuntimeAdapters.js');
   const actions = read('lib/frostActions.js');
   const consumer = read('integrations/openclaw/snfx-board-publisher/action-consumer.mjs');
-  assert.match(
-    adapters,
-    /executionPrompt\(task,\s*\{\s*\.\.\.serialization,\s*forgeDraftApproved:\s*forgeWrite\s*\}\)/,
-  );
+  assert.match(adapters, /executionPrompt\(task,\s*serialization\)/);
   assert.ok(adapters.includes('parseExecutionResult(result.text, execution, serialization)'));
   assert.ok(actions.includes('item.target && item.target.operation'));
   assert.ok(consumer.includes('requestedOperation'));
@@ -683,7 +680,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   const issueDraft = buildPayload('openclaw', null, '', '', '', '', explicitExecution,
     false, null, null, null, 'agent', null, null, '/api/frost/forge/draft',
     { action: 'draft', repository: 'owner/repo', request: 'Build a feature' });
-  assert.deepStrictEqual(issueDraft, { repository: 'owner/repo', request: 'Build a feature' });
+  assert.deepStrictEqual(issueDraft, { repository: 'owner/repo', request: 'Build a feature', conversationId: '', model: '' });
   const issueConfirm = buildPayload('openclaw', null, '', '', '', '', explicitExecution,
     false, null, null, null, 'agent', null, null, '/api/frost/forge/confirm',
     { action: 'confirm', draftId: 'draft-1' });

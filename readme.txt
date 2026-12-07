@@ -1540,7 +1540,6 @@ snfx-online/
         BOARD-CONTRACT.md     Structured executive metadata, action bindings and legacy Markdown compatibility
         index.mjs             OpenClaw agent_end hook and authenticated board publisher
         action-consumer.mjs   Leased action claims, exact agent dispatch and durable receipt replay
-        forge-readiness.mjs   Bounded native gh and Copilot assignability checks
         payload.mjs           Stable bounded *-life Command Centre payload builder
         knowledge-sync.mjs    Allowlisted knowledge projection and read-only retrieval tools
         knowledge-manifest.json Shared execution-contract projection manifest

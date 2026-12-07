@@ -158,6 +158,52 @@ async function exerciseBoardReads() {
     const incomplete = await forgeBoardData({ ...config, token: 'incomplete-token' });
     assert.equal(incomplete.repositories[0].status, 'partial');
     assert.match(incomplete.repositories[0].reason, /incomplete/i);
+    const privateMessage = 'PRIVATE_DIAGNOSTIC github_pat_private-token';
+    const cases = [
+      ['timeout', async () => { throw Object.assign(new Error(privateMessage), { name: 'AbortError' }); },
+        'GitHub request timed out. Retry shortly.'],
+      ['network', async () => { throw new Error(privateMessage); }, 'GitHub network request failed. Check server connectivity.'],
+      ['http', async () => ({ ok: false, status: 403, statusText: privateMessage, headers: { secret: privateMessage } }),
+        'GitHub HTTP 403. Check widget access.'],
+      ['http-rate', async () => ({ ok: false, status: 429 }), 'GitHub HTTP 429. Retry later.'],
+      ['http-server', async () => ({ ok: false, status: 503 }), 'GitHub HTTP 503. Retry shortly.'],
+      ['http-invalid', async () => ({ ok: false, status: privateMessage }), 'GitHub HTTP response invalid. Retry the Board read.'],
+      ['json', async () => ({ ok: true, json: async () => { throw new SyntaxError(privateMessage); } }),
+        'GitHub response invalid. Retry the Board read.'],
+      ['permission', { errors: [{ type: 'FORBIDDEN', message: privateMessage }] }, 'GitHub GraphQL permission denied. Check widget permissions.'],
+      ['permission-code', { errors: [{ extensions: { code: 'INSUFFICIENT_SCOPES' }, message: privateMessage }] },
+        'GitHub GraphQL permission denied. Check widget permissions.'],
+      ['mixed-permission', { errors: [{ type: 'UNKNOWN', extensions: { code: 'FORBIDDEN' }, message: privateMessage }] },
+        'GitHub GraphQL permission denied. Check widget permissions.'],
+      ['rate', { errors: [{ type: 'RATE_LIMITED', message: privateMessage }] }, 'GitHub GraphQL rate limited. Retry later.'],
+      ['query', { errors: [{ extensions: { code: 'GRAPHQL_VALIDATION_FAILED' }, message: privateMessage }] },
+        'GitHub GraphQL query rejected. Check Board query compatibility.'],
+      ['resource', { errors: [{ type: 'MAX_NODE_LIMIT_EXCEEDED', message: privateMessage }] },
+        'GitHub GraphQL resource limit. Check Board query limits.'],
+      ['not-found', { errors: [{ type: 'NOT_FOUND', message: privateMessage }] },
+        'GitHub GraphQL repository not found. Check repository selection.'],
+      ['unknown', { errors: [{ type: privateMessage, message: privateMessage }] }, 'GitHub GraphQL error. Retry later.'],
+      ['invalid-errors', { errors: privateMessage }, 'GitHub GraphQL response invalid. Retry the Board read.'],
+      ['missing', { data: { repository: null } }, 'GitHub repository projection missing. Refresh Board.'],
+      ['null', null, 'GitHub GraphQL response invalid. Retry the Board read.'],
+    ];
+    for (const [name, response, reason] of cases) {
+      global.fetch = typeof response === 'function' ? response
+        : async () => ({ ok: true, json: async () => response });
+      const token = `diagnostic-${name}-private`;
+      const result = await forgeBoardData({ ...config, token });
+      assert.equal(result.repositories[0].status, 'unavailable', name);
+      assert.equal(result.repositories[0].reason, reason, name);
+      assert(reason.split(/\s+/).length <= 12, `${name}: cause and action stay within twelve words`);
+      assert.deepEqual(result.repositories[0].issues, [], name);
+      assert.deepEqual(result.repositories[0].pullRequests, [], name);
+      assert(!JSON.stringify(result).includes(privateMessage), `${name}: raw errors must not escape`);
+      assert(!JSON.stringify(result).includes(token), `${name}: credentials must not escape`);
+    }
+    global.fetch = async () => ({ ok: true, json: async () => ({ errors: [],
+      data: { repository: { issues: connection([]), pullRequests: connection([]) } } }) });
+    const empty = await forgeBoardData({ ...config, token: 'successful-empty-errors' });
+    assert.equal(empty.repositories[0].status, 'available', 'confirmed empty connections are distinct from failed reads');
   } finally {
     global.fetch = originalFetch;
   }

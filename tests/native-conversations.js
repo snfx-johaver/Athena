@@ -60,6 +60,7 @@ async function backend() {
     let canonicalDefaultReceipt = false;
     let foreignResolvedReceipt = false;
     let staleModelReadback = false;
+    let unexpectedStart = false;
     let stops = 0;
     let worktreeAvailable = true;
     let checkoutRefreshing = false;
@@ -90,13 +91,17 @@ async function backend() {
         assert(!Object.hasOwn(params, 'message') && !Object.hasOwn(params, 'task'), 'Creation cannot infer');
         let target = rows.find(r => r.key === params.key);
         if (!target) { target = row(params.agentId, params.key, { displayName: params.displayName }); rows.push(target); }
+        if (params.category === 'frost-code') {
+          target.modelProvider = 'quick-provider';
+          target.model = 'quick-model';
+        }
         if (params.projectId) {
           assert.equal(params.worktreeSource, undefined, 'A selected source cannot also create an empty worktree');
           assert.equal(params.worktree, true);
           target.projectId = params.projectId;
           target.worktree = { id: 'selected-project-tree', repoRoot: '/PRIVATE_PROJECT_ROOT' };
         }
-        return { ok: true, key: target.key, sessionId: target.sessionId, runStarted: false };
+        return { ok: true, key: target.key, sessionId: target.sessionId, runStarted: unexpectedStart };
       }
       if (method === 'sessions.patch') {
         const target = rows.find(r => r.key === params.key);
@@ -171,6 +176,21 @@ async function backend() {
     const binding = await repository.getMetadata('alice', old.id);
     assert.equal(binding.native_session_key, oldKey);
     assert.equal(binding.native_session_id, rows[0].sessionId);
+    rows[0].modelProvider = 'quick-provider';
+    rows[0].model = 'quick-model';
+    rows[1].modelProvider = 'forge-provider';
+    rows[1].model = 'different-default';
+    const lookupStart = calls.length;
+    assert.equal(await service.quickEffectiveModel('alice', old.id), 'quick-provider/quick-model');
+    assert.deepEqual(calls.slice(lookupStart).map(call => call.method), ['sessions.describe', 'agents.list']);
+    await assert.rejects(service.quickEffectiveModel('alice', list.conversations[0].id),
+      error => error.status === 409);
+    await assert.rejects(service.quickEffectiveModel('bob', old.id), error => error.status === 404);
+    delete rows[0].model;
+    await assert.rejects(service.quickEffectiveModel('alice', old.id), error => error.status === 503);
+    delete rows[0].modelProvider;
+    delete rows[1].modelProvider;
+    delete rows[1].model;
     const native = await nativeConversationBinding(old.id, 'alice', repository.getMetadata);
     assert(validNativeBinding(native));
     const ctx = await nativeAgentContext({ turnId: crypto.randomUUID(), conversationId: old.id,
@@ -193,6 +213,17 @@ async function backend() {
     assert.equal(await repository.append('alice', old.id, { role: 'user', content: 'Do not mirror this locally' }), null);
     assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_chat_messages')).rows[0].count, 0,
       'Reading native history never mirrors transcripts into local messages');
+    const firstLoadCalls = calls.length;
+    const firstLoad = await service.create('alice', { agentId: 'main', experience: 'code', creationId: crypto.randomUUID() });
+    const firstLoadCreate = calls.slice(firstLoadCalls).find(call => call.method === 'sessions.create');
+    assert.equal(firstLoadCreate.params.worktree, true);
+    assert.equal(firstLoadCreate.params.worktreeSource, 'empty');
+    assert(!calls.slice(firstLoadCalls).some(call => ['projects.list', 'projects.checkoutOptions', 'chat.send'].includes(call.method)));
+    assert.equal(await service.quickEffectiveModel('alice', firstLoad.id), 'quick-provider/quick-model');
+    unexpectedStart = true;
+    await assert.rejects(service.create('alice', { agentId: 'main', experience: 'code', creationId: crypto.randomUUID() }),
+      error => error.status === 502 && /creation was not confirmed/.test(error.message));
+    unexpectedStart = false;
     const forge = await service.create('alice', { agentId: 'forge', creationId: crypto.randomUUID(),
       key: 'agent:main:client-forgery', owner: 'bob' });
     assert.equal(forge.agentId, 'forge');
@@ -743,6 +774,73 @@ async function thinkingWrites() {
   console.log('ok native thinking writes: serialization, stale-failure fencing, confirmed saves and visible send-blocking failure');
 }
 
-async function main() { await startupConfiguration(); await backend(); await selectedAgentTransport(); await browserState(); await deletion(); await deletionUi(); await thinkingWrites(); }
+async function forgeArtifactRecovery() {
+  const messages = [], submissions = [];
+  const conversationId = crypto.randomUUID();
+  const element = () => ({
+    dataset: {}, children: [], listeners: {}, classList: { add() {} },
+    appendChild(child) { this.children.push(child); },
+    addEventListener(name, listener) { this.listeners[name] = listener; },
+  });
+  const c = {
+    currentConversationId: conversationId, browserConversationGeneration: 4, chatInFlight: false,
+    document: { createElement: element }, console: { error() {} },
+    appendMessage(role, text) { const message = element(); messages.push({ role, text, message }); return message; },
+    doAgentTask(...args) { submissions.push(args); },
+  };
+  vm.runInNewContext(shipped('appendForgeDraftActions') + '\n' + shipped('renderForgeArtifacts'), c);
+  const draft = { id: 'draft', agent_id: 'forge', operation: 'implementation.plan', status: 'completed',
+    pending_approval_id: 'approval', result_summary: 'Recorded draft',
+    repository_context: { forge: { action: 'draft', conversationId, repository: 'owner/repo' },
+      execution: { operation: 'implementation.plan' } } };
+  const result = { id: 'delivery', agent_id: 'forge', operation: 'github.write', status: 'completed',
+    result_summary: 'Created issue #1; assignment unknown.',
+    repository_context: { forge: { action: 'deliver', conversationId, repository: 'owner/repo' },
+      execution: { operation: 'github.write' } } };
+  const foreign = { ...draft, repository_context: { ...draft.repository_context,
+    forge: { action: 'draft', conversationId: crypto.randomUUID() } } };
+  c.renderForgeArtifacts({ tasks: [foreign, result, draft], limited: false }, conversationId, 4);
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].message.children.length, 2, 'Pending drafts recover confirmation controls');
+  assert.match(messages[1].text, /FORGE task artifact[\s\S]*assignment unknown/);
+  assert.equal(submissions.length, 0, 'Reload renders artifacts without native submission');
+  const confirm = messages[0].message.children[0];
+  c.currentConversationId = crypto.randomUUID();
+  confirm.listeners.click();
+  assert.equal(submissions.length, 0, 'A stale conversation card cannot confirm');
+  c.currentConversationId = conversationId;
+  confirm.listeners.click();
+  confirm.listeners.click();
+  assert.equal(submissions.length, 1, 'Only an explicit confirmation submits, once');
+  c.renderForgeArtifacts({ tasks: [draft], limited: false }, conversationId, 3);
+  assert.equal(messages.length, 2, 'Stale render generations cannot restore cards');
+  c.renderForgeArtifacts({ tasks: [{ ...draft, pending_approval_id: null }], limited: false }, conversationId, 4);
+  assert.equal(messages[2].message.children.length, 0, 'Decided drafts have no confirmation controls');
+  const reads = [];
+  const nativeConversations = {
+    async get(ownerId, id) {
+      reads.push(['native', ownerId, id]);
+      if (ownerId !== 'alice') throw Object.assign(new Error('Denied'), { status: 404 });
+      return { id, messages: [{ id: 'native', content: 'Native transcript' }] };
+    },
+  };
+  const router = createChatHistoryRouter({ nativeConversations,
+    async readForgeArtifacts(ownerId, id) { reads.push(['artifacts', ownerId, id]); return { tasks: [draft, result] }; },
+  });
+  const route = router.stack.find(layer => layer.route && layer.route.path === '/native-conversations/:id'
+    && layer.route.methods.get).route.stack[0].handle;
+  const responses = [];
+  const response = { set() {}, status(code) { this.code = code; return this; }, json(value) { responses.push(value); return this; } };
+  await route({ params: { id: conversationId }, query: {}, session: { username: 'alice' } }, response);
+  assert.deepEqual(reads.map(read => read[0]), ['native', 'artifacts']);
+  assert.equal(responses[0].conversation.messages.length, 1, 'Artifacts never become native transcript entries');
+  assert.equal(responses[0].forgeArtifacts.tasks.length, 2);
+  reads.length = 0;
+  await route({ params: { id: conversationId }, query: {}, session: { username: 'bob' } }, response);
+  assert.deepEqual(reads.map(read => read[0]), ['native'], 'Denied native ownership never reads task artifacts');
+  console.log('ok Forge artifact recovery: separate native transcript, ownership, pending/result reload and no replay');
+}
+
+async function main() { await startupConfiguration(); await backend(); await selectedAgentTransport(); await browserState(); await deletion(); await deletionUi(); await thinkingWrites(); await forgeArtifactRecovery(); }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
 module.exports = { main };
