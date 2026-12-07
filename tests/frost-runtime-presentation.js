@@ -9,6 +9,7 @@ const express = require('express');
 const { presentationCatalog, createFrostPresentationRouter, councilRollup, frostHealth } = require('../lib/frostPresentation');
 const { createKeeperRouter } = require('../lib/keeperRouter');
 const { createKeeperNativeRouter } = require('../lib/keeperNativeRouter');
+const { createNativeTaskRouter } = require('../lib/agentRouter');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { createKeeperExtensions } = require('../lib/keeperExtensions');
 const { createKeeperGraphSyncService } = require('../lib/keeperGraphSyncService');
@@ -451,6 +452,8 @@ async function main() {
   app.use(express.json({ limit: '5mb' }));
   vm.runInNewContext(mounts, {
     process: fixtureProcess, app, createFrostPresentationRouter, createKeeperRouter,
+    createNativeTaskRouter, agentFabricService: {}, agentFabricRepository: {},
+    requireFrostActionRuntime: (_req, res) => res.sendStatus(401),
     productModules: { widgetEnabled: () => true },
     createKeeperNativeRouter, createKeeperRepository, createKeeperExtensions,
     createKeeperGraphSyncService, createKeeperAthenaEnrichment, PRIVATE_KEEPER_OWNER,
