@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { applyForgeSettings, forgeTokenChange, migrateForgeSettings } = require('../lib/forgeSettings');
 const { forgeReadiness } = require('../lib/forgeReadiness');
 const { createForgeIssue, makeForgeDraft } = require('../lib/forgeDelivery');
+const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
 const { applyGatewaySettings, gatewayRuntimeEnv } = require('../lib/gatewayIntegrationSettings');
 
 const settings = { integrations: { unrelated: 'retained' } };
@@ -128,17 +129,35 @@ async function readinessChecks() {
   assert.equal(missing.tools.state, 'unverified');
   const fetchCalls = [];
   const tokenHealth = await forgeReadiness({ connect: async () => gateway, token: 'fixture-secret',
-    repositories: [{ repository: 'owner/private', domain: 'Private' }],
+    repositories: [{ repository: 'owner/private', domain: 'Private' },
+      { repository: 'company/work', domain: 'Work' }],
     fetchImpl: async (url, options) => {
-      fetchCalls.push(url);
+      fetchCalls.push({ url, method: options.method || 'GET' });
       assert.equal(options.headers.Authorization, 'Bearer fixture-secret');
-      return { ok: true, json: async () => ({ full_name: 'owner/private' }) };
+      assert.equal(options.redirect, 'error');
+      return { ok: true, json: async () => ({
+        full_name: url.endsWith('/owner/private') ? 'owner/private' : 'company/work',
+      }) };
     } });
-  assert.deepEqual(fetchCalls, ['https://api.github.com/user', 'https://api.github.com/repos/owner/private']);
+  assert.deepEqual(fetchCalls, [
+    { url: 'https://api.github.com/user', method: 'GET' },
+    { url: 'https://api.github.com/repos/owner/private', method: 'GET' },
+    { url: 'https://api.github.com/repos/company/work', method: 'GET' },
+  ]);
   assert.equal(tokenHealth.token.state, 'unverified');
   assert.match(tokenHealth.token.label, /reachable/);
-  assert.match(tokenHealth.token.detail, /do not verify token permissions/);
+  assert.match(tokenHealth.token.detail, /permissions remain unverified/);
   assert(!JSON.stringify(tokenHealth).includes('fixture-secret'));
+  const unavailableRepo = await forgeReadiness({ connect: async () => gateway, token: 'fixture-secret',
+    repositories: [{ repository: 'owner/private' }, { repository: 'company/work' }],
+    fetchImpl: async url => ({ ok: !url.endsWith('/company/work'),
+      json: async () => ({ full_name: 'owner/private' }) }) });
+  assert.equal(unavailableRepo.token.state, 'failed');
+  assert(!JSON.stringify(unavailableRepo).includes('fixture-secret'));
+  const noRepositories = await forgeReadiness({ connect: async () => gateway, token: 'fixture-secret',
+    fetchImpl: async () => ({ ok: true }) });
+  assert.equal(noRepositories.token.state, 'unverified');
+  assert.match(noRepositories.token.detail, /No scoped repositories/);
   const failedToken = await forgeReadiness({ connect: async () => gateway, token: 'fixture-secret',
     fetchImpl: async () => ({ ok: false }) });
   assert.equal(failedToken.token.state, 'failed');
@@ -198,6 +217,39 @@ async function deliveryResponseChecks() {
     assert.equal(result.code, 'forge_delivery_unknown');
     assert(!JSON.stringify(result).includes('fixture-secret'));
   }
+  for (const request of ['Merge pull request 42', 'Deploy the application']) {
+    const calls = [];
+    const actionDraft = makeForgeDraft(request, 'owner/repo', 'forge');
+    const result = await createForgeIssue({ draft: actionDraft, repository: 'owner/repo', token: 'fixture-secret',
+      fetchImpl: async (url, options) => {
+        calls.push({ url, method: options.method, authorization: options.headers.Authorization,
+          redirect: options.redirect });
+        return { status: 201, json: async () => ({
+          number: 1, html_url: 'https://github.com/owner/repo/issues/1',
+          labels: [{ name: 'forge' }], assignees: [{ type: 'Bot', html_url: 'https://github.com/apps/copilot-swe-agent' }],
+        }) };
+      } });
+    assert.equal(result.ok, true);
+    assert.deepEqual(calls, [{ url: 'https://api.github.com/repos/owner/repo/issues',
+      method: 'POST', authorization: 'Bearer fixture-secret', redirect: 'error' }]);
+    assert(!JSON.stringify(result).includes('fixture-secret'));
+  }
+}
+
+async function forgeRuntimeIsolationChecks() {
+  const env = { FORGE_GITHUB_TOKEN: 'fixture-secret', OPENCLAW_GATEWAY_URL: 'ws://fixture' };
+  let observed;
+  const adapter = createOpenClawRuntimeAdapter({ env, runAgentTurn: async options => {
+    observed = options;
+    return { ok: false, code: 'fixture' };
+  } });
+  await adapter.startTask({ id: 'fixture', agent_id: 'forge', objective: 'Inspect',
+    repository_context: {} }, { env });
+  assert(observed);
+  assert.equal(observed.env.FORGE_GITHUB_TOKEN, undefined);
+  assert.equal(observed.env.OPENCLAW_GATEWAY_URL, 'ws://fixture');
+  assert(!JSON.stringify(observed.messages).includes('fixture-secret'));
+  assert.equal(env.FORGE_GITHUB_TOKEN, 'fixture-secret');
 }
 
 async function toolPreviewChecks() {
@@ -361,5 +413,6 @@ async function healthUiChecks() {
   console.log('Forge health UI pending and failure states passed');
 }
 
-tokenAdminChecks().then(readinessChecks).then(deliveryResponseChecks).then(toolPreviewChecks).then(healthUiChecks)
+tokenAdminChecks().then(readinessChecks).then(deliveryResponseChecks).then(forgeRuntimeIsolationChecks)
+  .then(toolPreviewChecks).then(healthUiChecks)
   .catch(error => { console.error(error); process.exitCode = 1; });
