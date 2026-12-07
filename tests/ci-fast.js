@@ -29,6 +29,8 @@ function checkWorkflow(ci, regression, release) {
   assert.equal(fast.services, undefined, 'PR must not boot services');
   assert.equal(fast['timeout-minutes'], 10);
   assert(fast.if.includes('github.event.pull_request.draft'));
+  assert.equal(fast.steps.find(step => step.uses?.startsWith('actions/checkout@')).with['fetch-depth'], 0,
+    'Release version guard needs complete tag history');
   const runs = fast.steps.filter(step => step.run).map(step => step.run);
   assert(runs.includes('npm run build'));
   assert(runs.includes('npm run ci:fast'));
