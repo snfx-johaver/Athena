@@ -17,9 +17,34 @@ const { graphReadMockControls } = require('./helpers/keeper-graph-read-controls'
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { createArchitectureConfig } = require('../lib/architecture/config');
 const { visibleStatement } = require('../lib/keeperGraphVisibility');
+const { keeperLockTrace, keeperDiagnosticCode } = require('../lib/keeperLockDiagnostics');
 const { buildNativeContentDiscovery, nativeContentDiscoveryMessage } = require('../integrations/openclaw/frost-core/automations.cjs');
 
 async function main() {
+  const diagnosticEvents = [];
+  const trace = keeperLockTrace(event => diagnosticEvents.push(event), 'lease_acquire', { processID: 1 }, randomUUID());
+  trace.emit('transaction_start', { lock_timeout_ms: 250 });
+  trace.start();
+  trace.acquired();
+  trace.commitStart();
+  trace.committed();
+  trace.finalize();
+  assert.equal(diagnosticEvents.length, 0, 'successful transactions do not emit diagnostics');
+  assert.equal(keeperDiagnosticCode({ code: 'private-value' }), 'unknown');
+  assert.equal(keeperDiagnosticCode({ code: '55P03' }), '55P03');
+  let reportingFailures = 0;
+  const originalConsoleError = console.error;
+  try {
+    console.error = message => { if (message === 'Keeper diagnostic reporting failed') reportingFailures++; };
+    const failingTrace = keeperLockTrace(() => Promise.reject(new Error('planted')), 'lease_cleanup', { processID: 2 });
+    failingTrace.emit('transaction_start');
+    failingTrace.start();
+    failingTrace.failed({ code: '55P03' });
+    failingTrace.emit('transaction_rollback');
+    failingTrace.finalize();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reportingFailures, 1, 'a rejected asynchronous reporter is observed without changing transaction flow');
+  } finally { console.error = originalConsoleError; }
   assert(MANUAL_NATIVE_TIMEOUT_MS > 120000 && MANUAL_NATIVE_TIMEOUT_MS < 15 * 60 * 1000,
     'manual native budget exceeds the exhausted run budget but remains within the lease');
   const db = new PGlite();

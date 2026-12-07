@@ -41,6 +41,7 @@ const { createKeeperExtensions } = require('./lib/keeperExtensions');
 const { createKeeperGraphSyncService } = require('./lib/keeperGraphSyncService');
 const { createKeeperAthenaEnrichment } = require('./lib/keeperAthenaEnrichment');
 const { createKeeperContentDiscovery, MANUAL_NATIVE_TIMEOUT_MS } = require('./lib/keeperContentDiscovery');
+const { keeperDiagnosticCode } = require('./lib/keeperLockDiagnostics');
 const { PRIVATE_KEEPER_OWNER } = require('./lib/keeperScope');
 const { createFrostPresentationRouter, COUNCIL_PERSONA_KEYS, presentationBoardTabs } = require('./lib/frostPresentation');
 const dal = require('./migrate/dal');
@@ -1595,6 +1596,7 @@ function frostInteractiveAuth(req, res, next) {
 
 let keeperGraphSync = null;
 let keeperContentDiscovery = null;
+const keeperDiagnostic = event => logger.info('keeper', 'Keeper transaction diagnostic', event);
 let activeFrostRequests = 0;
 app.use('/api/ai/chat', (_req, res, next) => {
   activeFrostRequests++;
@@ -1606,7 +1608,9 @@ app.use('/api/ai/chat', (_req, res, next) => {
 });
 if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   const keeperPool = dal.getPool();
-  const keeperExtensions = createKeeperExtensions(keeperPool, { embeddingConfig: getKeeperEmbeddingConfig });
+  const keeperExtensions = createKeeperExtensions(keeperPool, {
+    embeddingConfig: getKeeperEmbeddingConfig, onDiagnostic: keeperDiagnostic,
+  });
   const keeperInteractiveBusy = async () => activeFrostRequests > 0 || (await keeperPool.query(
     `SELECT EXISTS(SELECT 1 FROM frost_agent_tasks WHERE runtime_id='openclaw'
       AND status IN ('queued','running','delegated','cancellation_requested')) AS busy`)).rows[0].busy;
@@ -1615,10 +1619,14 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     readSettings: async () => (await architectureConfig.read()).knowledgeDiscovery,
     communicationOwner: require('./lib/communicationCorpus').OWNER,
     isInteractiveBusy: keeperInteractiveBusy,
-    onError: (error, context) => logger.error('keeper', 'Content discovery deferred', { ...context, code: error.code || 'CONTENT_FAILED' }),
+    onDiagnostic: keeperDiagnostic,
+    onError: (error, context) => logger.error('keeper', 'Content discovery deferred', {
+      ...context, code: keeperDiagnosticCode(error),
+    }),
   });
   const enrichKeeper = createKeeperAthenaEnrichment({
     pool: keeperPool,
+    onDiagnostic: keeperDiagnostic,
     isInteractiveBusy: keeperInteractiveBusy,
     readDiscoverySettings: async () => knowledgeDiscoverySettings((await architectureConfig.read()).knowledgeDiscovery),
     readConfiguration: async () => ({
@@ -1666,6 +1674,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   }));
   app.use('/api/frost/keeper', createKeeperRouter({
     pool: keeperPool,
+    onDiagnostic: keeperDiagnostic,
     requireAuth,
     verifyCsrfUnsafe,
     embeddingConfig: getKeeperEmbeddingConfig,
@@ -1673,7 +1682,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   }));
   app.use('/api/frost/keeper-native', frostIngestLimiter, createKeeperNativeRouter({
     pool: keeperPool,
-    repository: createKeeperRepository(keeperPool),
+    repository: createKeeperRepository(keeperPool, { onDiagnostic: keeperDiagnostic }),
     extensions: keeperExtensions,
     contentDiscovery: keeperContentDiscovery,
     requireReadAuth: requireFrostKnowledgeAccess('read'),
@@ -3894,7 +3903,7 @@ function readBoardRepositoryEvidence() {
 }
 
 app.use('/api/boards', require('./lib/councilBoardEvidence').createCouncilBoardEvidenceRouter({
-  store: dal.frost, architecture, keeper: createKeeperRepository(dal.getPool()),
+  store: dal.frost, architecture, keeper: createKeeperRepository(dal.getPool(), { onDiagnostic: keeperDiagnostic }),
   actionStore: dal.frostActions, readHome: homeAssistantWidgetSnapshot,
   readRepository: () => readBoardRepositoryEvidence(),
   keeperEnabled: process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true', requireAuth, logger,

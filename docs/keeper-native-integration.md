@@ -176,8 +176,8 @@ export a corpus, add backup machinery or copy instance values into source.
    The lease's candidate/work receipt commits atomically, but does not by itself
    prove the native turn succeeded. A disconnect observed before commit rolls
    the manual completion back; a commit racing a disconnect can still succeed.
-   A failed or unconfirmed submitted native turn remains uncertain and fences
-   another manual batch, even when its lease receipt committed. Native callbacks
+   A failed or unconfirmed submitted native turn normally remains uncertain and
+   fences another manual batch, even when its lease receipt committed. Native callbacks
    are not a complete audit: recorded failure counts are observed counts, and
    records sent to the model and model responses remain unknown unless separately
    verified. Native terminal status or model selection alone does not establish
@@ -187,8 +187,20 @@ export a corpus, add backup machinery or copy instance values into source.
    identities against the durable receipt. It never submits candidates or
    asserts native success. A still-running or leased receipt can be fenced only
    after the six-minute budget plus two minutes of finalization headroom; native
-   quiescence remains unknown and a second batch stays blocked. Inconsistent
-   database evidence remains uncertain.
+   quiescence remains unknown and a second batch stays blocked. If the native
+   turn is known terminal, completion is closed, no receipt committed, and every
+   recorded lease row still exists and has expired, reconciliation records those
+   expired records and requeues them under the existing attempt limit. The run
+   is marked failed, not successful. Missing, changed, or inconsistent database
+   evidence remains uncertain.
+   Keeper diagnostics emit a bounded event for a failed transaction and for
+   explicit receipt reconciliation, not for successful routine operations.
+   Events use operation and callsite labels, an ephemeral transaction identifier,
+   optional hashed run correlation, backend process ID, lock timing, rollback or
+   commit uncertainty, and allowlisted error categories. The holder is UNKNOWN
+   unless separately established; the capped process-local concurrency snapshot
+   is explicitly non-causal. Events do not include owner, source or candidate
+   contents, SQL parameters, or native session identifiers.
 6. **Return Off and assess actual evidence.** After the single terminal result,
    immediately set/read back Off and confirm the job still disabled. Record
    counts/timing only: evaluated/low-value/pending/running/failed work, actual
