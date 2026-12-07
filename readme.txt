@@ -1514,7 +1514,7 @@ snfx-online/
       snfx-unifi/
         index.mjs             Native GRID Network and Protect API tools
         client.mjs            Pinned HTTPS, scoped credentials, bounded reads and typed effects
-        controls.mjs          Native approval requests and final GRID effect guards
+        controls.mjs          Current native authority and exact reversible GRID effect guards
         openclaw.plugin.json  Direct UniFi plugin manifest
       package-board-publisher.js Standalone extension dependency closure and SHA-256 manifest
       package-keeper-native.js Standalone Keeper package with canonical presentation dependency closure
@@ -1539,6 +1539,7 @@ snfx-online/
       snfx-board-publisher/
         BOARD-CONTRACT.md     Structured executive metadata, action bindings and legacy Markdown compatibility
         index.mjs             OpenClaw agent_end hook and authenticated board publisher
+        task-tools.mjs        Native task session start, progress, exact steering and cancellation
         action-consumer.mjs   Leased action claims, exact agent dispatch and durable receipt replay
         payload.mjs           Stable bounded *-life Command Centre payload builder
         knowledge-sync.mjs    Allowlisted knowledge projection and read-only retrieval tools

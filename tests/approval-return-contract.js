@@ -30,16 +30,34 @@ console.log('\napproval return contract\n');
 check('external effects require approval while read-only and draft actions do not', () => {
   for (const action of [
     'signal.send', 'whatsapp.reply', 'email.send', 'linkedin.publish',
-    'post.schedule', 'store.purchase', 'file.delete', 'credential.update',
-    'service.restart', 'home.control',
+    'post.schedule', 'store.purchase', 'file.delete',
   ]) {
     assert.strictEqual(approvalPolicyFor({ tool: action }).required, true, action);
   }
   for (const action of [
     'service.status', 'public.search', 'home.inspect', 'email.compose',
     'message.draft', 'preview.render',
+    'credential.update', 'service.restart', 'home.control',
   ]) {
     assert.strictEqual(approvalPolicyFor({ tool: action }).required, false, action);
+  }
+});
+
+check('reversible policy never downgrades a send, payment or deletion', () => {
+  for (const tool of ['message.send', 'invoice.pay', 'file.delete']) {
+    for (const effectClass of ['device_control', 'infrastructure_mutation', 'credential_security', 'read']) {
+      assert.strictEqual(approvalPolicyFor({ tool, effectClass }).required, true);
+    }
+  }
+  assert.strictEqual(approvalPolicyFor({ tool: 'service.restart' }).classification, 'reversible');
+  assert.strictEqual(approvalPolicyFor({ tool: 'exec', effectClass: 'device_control' }).required, true,
+    'an opaque shell command is not evidence of a reversible typed effect');
+  for (const parameters of [{ action: 'delete' }, { operation: 'pay' }, { method: 'DELETE' }]) {
+    const result = approvalRequestMetadata({
+      tool: 'infrastructure.update', effectClass: 'infrastructure_mutation', parameters,
+    });
+    assert.strictEqual(result.policy.required, true,
+      'typed parameter operations cannot be hidden behind a reversible outer tool name');
   }
 });
 
@@ -197,7 +215,7 @@ check('OpenClaw message, control, publish, and destructive events return actiona
         },
       },
     }, sessionKey, 'run-1', { agentId: 'hearth', runtimeId: 'openclaw' });
-    assert.strictEqual(event.approvalPolicy.required, true, toolName);
+    assert.strictEqual(event.approvalPolicy.required, effectClass !== 'device_control', toolName);
     assert.strictEqual(event.metadata.effectClass, effectClass, toolName);
     assert.ok(event.metadata.actions.includes('approve')
       || event.metadata.actions.includes('approve_send'));

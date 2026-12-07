@@ -2558,12 +2558,16 @@ pairing, login or send operations.
 
 ## SNFX Command Centre publishing
 
-`snfx-board-publisher/` supplies native presentation and private canonical
-board publication through `POST /api/frost/boards`. Native-primary mode retires
-automatic `agent_end` activity boards. Work/Scout/HUB publishing is rejected;
-retained historical records are not relabelled as ECHO. Install the plugin in
-persistent external state, preserve its reviewed policy and provide only
-deployment-local values:
+`snfx-board-publisher/` supplies private presentation/boards and optional
+native `frost_tasks` control. Native-primary retires automatic `agent_end`
+boards; Work/Scout/HUB publication is rejected, never relabelled as ECHO.
+NEXUS answers directly or starts long work through the existing task API.
+Background tasks use main in distinct sessions; the same ledger owns
+admission/state/execution. Redis dispatch is subordinate, not another
+authority. Retained legacy jobs keep their original receipts.
+
+Install the plugin in persistent native extensions, enable the optional tool,
+grant typed-hook conversation access, and supply deployment-only values:
 
 Build the standalone extension from the exact released checkout first:
 
@@ -2571,22 +2575,21 @@ Build the standalone extension from the exact released checkout first:
 node integrations/openclaw/package-board-publisher.js /tmp/snfx-board-publisher-release
 ```
 
-The output directory must not exist. The command prints a JSON manifest of
-relative file paths, byte lengths, and SHA-256 hashes. Install only that staged
-directory, not the source plugin directory: packaging includes the exact safe
-MCP policy and shared messaging contract as plugin-local CommonJS dependencies and
-rebases their import paths without changing their behavior or authority.
-The host supplies the OpenClaw plugin SDK; the application checkout is not a
-runtime dependency. Preserve deployment-owned configuration, tokens, the
-private 0600 receipt spool, and `node:node` ownership during installation.
-`tests/openclaw-board-publisher.js` imports the complete standalone entry and
-consumer with only a host-SDK fixture, proves each missing local dependency
-fails, and checks byte-identical policy and messaging-contract copies.
+The output directory must not exist. The manifest records paths, bytes and
+SHA-256 hashes. Install that closure, including `task-tools.mjs` and packaged
+policy dependencies, not the source directory. The host supplies the stock
+SDK. Preserve private configuration, tokens, 0600 receipt spool and ownership.
+`tests/openclaw-board-publisher.js` checks standalone dependency closure.
+`frost_tasks` uses the board endpoint origin and OpenClaw action token; current
+prepare/finalize run identity binds its authenticated task facade.
 
-Deliver uses the stock native conversation and `github` skill, not a plugin
-readiness RPC. Existing separately installed plugin bundles are not updated by
-an Athena app release. See [FORGE deployment](../../docs/frost-command-center.md#forge-deployment)
-for native approval prerequisites and acceptance checks.
+Athena app updates do not install native bundles or change OpenClaw.
+Qualify optional `sessions.steerTarget`/`sessions.steerActive`, stock
+`gateway.sessionControl.steeringEnabled` and eligible personal-source session
+write authority; operator scopes alone are insufficient. Missing support
+returns unavailable, never a replacement turn. Accepted input is not completed
+work. Distinct sessions do not reserve shared native `maxConcurrent` capacity.
+FORGE uses the stock `github` skill; see [deployment](../../docs/frost-command-center.md#forge-deployment).
 
 ```bash
 openclaw config set \

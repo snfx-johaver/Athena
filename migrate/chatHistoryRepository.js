@@ -33,6 +33,7 @@ function createChatHistoryRepository(pool) {
        WHERE c.id = $1 AND c.owner = $2 AND ($3::uuid IS NULL OR t.id = $3)
          AND t.parent_task_id IS NULL AND t.runtime_id = 'openclaw'
          AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+         AND t.repository_context->'nativeAgent'->>'executionMode' IS DISTINCT FROM 'background'
          AND t.repository_context->'nativeAgent'->>'runId' ~* $4
          AND t.correlation_id IS NOT NULL
          AND (t.error_code IS NULL OR t.error_code NOT IN

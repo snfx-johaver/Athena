@@ -15,7 +15,7 @@ const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
   abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts,
-  terminalOutcome, agentId = 'main' } = {}) {
+  terminalOutcome, steerTarget, steerReceipt, agentId = 'main' } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture', agentId),
@@ -34,6 +34,10 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
       calls.push({ method, params });
       if (failure === method) throw failureError || new Error('inert transport failure');
       if (method === 'sessions.describe') return describe || { session: { key: native.sessionKey, sessionId: 'physical-session' } };
+      if (method === 'sessions.steerTarget') return { target: steerTarget === undefined
+        ? { sessionId: 'physical-session', runId: native.runId } : steerTarget };
+      if (method === 'sessions.steerActive') return steerReceipt || {
+        runId: native.runId, inputId: params.idempotencyKey, status: 'accepted', receiptPersisted: true };
       if (method === 'sessions.patch') return preference || { ok: true, key: native.sessionKey, entry: { sessionId: 'physical-session' } };
       if (method === 'artifacts.list') {
         assert.equal(params.sessionKey, native.sessionKey);
@@ -96,6 +100,50 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
+  await check('background turns keep native task-session identity and native runtime duration defaults', async () => {
+    const f = fixture();
+    f.task.repository_context.nativeAgent.executionMode = 'background';
+    const result = await f.run();
+    assert.equal(result.ok, true);
+    const dispatched = f.calls.find(call => call.method === 'chat.send').params;
+    assert.equal(Object.hasOwn(dispatched, 'timeoutMs'), false,
+      'the foreground RPC observation deadline must not become a two-minute task execution limit');
+    assert.equal(dispatched.idempotencyKey, f.task.repository_context.nativeAgent.runId);
+    assert.equal(dispatched.sessionKey, f.task.repository_context.nativeAgent.sessionKey);
+  });
+  await check('exact task steering preserves the active run and reports native acceptance, never completion', async () => {
+    const f = fixture({ mutateHello: value => ({ ...value,
+      features: { methods: [...METHODS, 'sessions.steerTarget', 'sessions.steerActive'] } }) });
+    const result = await f.adapter.sendMessage(f.task, 'Use the smaller scope.', 'stable-input');
+    assert.equal(result.ok, true);
+    assert.equal(result.steering.status, 'accepted');
+    assert.equal(result.steering.receiptPersisted, true);
+    assert.deepEqual(f.calls.find(call => call.method === 'sessions.steerActive').params, {
+      sessionKey: f.task.repository_context.nativeAgent.sessionKey, agentId: 'main',
+      sessionId: 'physical-session', runId: 'reserved-run',
+      message: 'Use the smaller scope.', idempotencyKey: 'stable-input',
+    });
+    assert(!f.calls.some(call => ['chat.send', 'sessions.create', 'sessions.patch', 'agent'].includes(call.method)));
+    for (const settings of [
+      {},
+      { steerTarget: null },
+      { steerTarget: { sessionId: 'physical-session', runId: 'another-run' } },
+      { steerReceipt: { runId: 'another-run', inputId: 'input', status: 'accepted', receiptPersisted: true } },
+      { steerReceipt: { runId: 'reserved-run', inputId: 'input', status: 'accepted', receiptPersisted: false } },
+      ...['rejected', 'indeterminate', 'in_flight'].map(status => ({
+        steerReceipt: { runId: 'reserved-run', inputId: 'input', status, receiptPersisted: true },
+      })),
+      { failure: 'sessions.steerActive' },
+    ]) {
+      const g = fixture({ ...settings, ...(Object.keys(settings).length ? {
+        mutateHello: value => ({ ...value,
+          features: { methods: [...METHODS, 'sessions.steerTarget', 'sessions.steerActive'] } }),
+      } : {}) });
+      assert.equal((await g.adapter.sendMessage(g.task, 'Bounded update', 'input')).ok, false);
+      assert(!g.calls.some(call => ['chat.send', 'sessions.create', 'sessions.patch', 'agent'].includes(call.method)));
+      assert(g.calls.filter(call => call.method === 'sessions.steerActive').length <= 1);
+    }
+  });
   await check('legacy FORGE delivery cannot dispatch a native turn even with an approval', async () => {
     const f = fixture({ agentId: 'forge' });
     f.task.repository_context.forgeApprovalId = 'approval';

@@ -785,6 +785,7 @@ async function main() {
     'envoy_queue_inspect',
     'frost_health_inspect',
     'nexus_brief_inspect',
+    'frost_tasks',
   ]);
   const source = fs.readFileSync(pluginPath, 'utf8');
   const dependency = 'import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";';
@@ -808,6 +809,9 @@ async function main() {
     .replace('"./knowledge-sync.mjs"', JSON.stringify(knowledgeModuleUrl.href))
     .replace('"./browser-dashboard.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'browser-dashboard.mjs'
+    )).href))
+    .replace('"./task-tools.mjs"', JSON.stringify(pathToFileURL(path.join(
+      path.dirname(pluginPath), 'task-tools.mjs'
     )).href))
     .replace('"./presentation.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'presentation.mjs'
@@ -842,6 +846,7 @@ async function main() {
   assert.deepStrictEqual(tools.map(tool => tool.name).sort(), [
     'envoy_queue_inspect',
     'frost_health_inspect',
+    'frost_tasks',
     'infrastructure_inspect',
     'knowledge_get_document',
     'knowledge_search',
