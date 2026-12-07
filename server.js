@@ -2128,6 +2128,9 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     }
   }
   let product;
+  if (frostBoardProducts.retiredWork({ agent_key: agentKeyRaw, slug, metadata })) {
+    return { error: 'Work boards for SENTINEL, FORGE, KEEPER and AUREUS are retired. Do not republish their content or history.' };
+  }
   if (agentKey === 'nexus' && (!frostBoardProducts.find({ agent_key: agentKey, slug,
     metadata: { ...metadata, trust_domain: metadata.trust_domain || 'private' } })
       || raw.public === true || raw.visibility === 'public')) {

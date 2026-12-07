@@ -693,7 +693,7 @@
     const out = [];
     frostAgentTabs(data).forEach(t => {
       const role = frostRoleOf(t);
-      if (role === 'nexus') return;
+      if (role === 'nexus' || window.SNFXBoardProducts.externalRoles.includes(role)) return;
       if (seen.has(role)) return;
       seen.add(role);
       out.push(t);
@@ -1833,6 +1833,9 @@
     const boards = frostBoardsFor(key, data);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
     const runtimes = [...new Set([...frostAgentRuntimes(tab), ...boards.map(frostBoardRuntime)])];
+    if (window.SNFXBoardProducts.privateOnlyRoles.includes(key)) {
+      return frostRenderRoleIndex(key, tab, data);
+    }
     if (runtimes.includes('scout') && runtimes.includes('openclaw')) {
       return heartLink + frostRenderRoleIndex(key, tab, data);
     }
@@ -1874,7 +1877,8 @@
     const label = tab.name || roleKey.toUpperCase();
 
     const sections = [
-      frostRoleSection(tab, 'scout', 'WORK (Scout)', data),
+      ...(window.SNFXBoardProducts.privateOnlyRoles.includes(roleKey)
+        ? [] : [frostRoleSection(tab, 'scout', 'WORK (Scout)', data)]),
       frostRoleSection(tab, 'openclaw', 'PRIVATE (OpenClaw)', data),
       ...(boards.some(board => !frostBoardRuntime(board))
         ? [frostRoleSection(tab, '', 'Other authorized publishers', data)] : [])
@@ -1889,7 +1893,8 @@
       '<header class="fcc-index-head">' +
         '<div>' +
           '<h3 class="fcc-index-title">' + escapeHtml(label) + '</h3>' +
-          '<p class="fcc-index-tagline">One role, two trust domains.</p>' +
+          '<p class="fcc-index-tagline">' + (window.SNFXBoardProducts.privateOnlyRoles.includes(roleKey)
+            ? 'Private reports.' : 'One role, two trust domains.') + '</p>' +
         '</div>' +
         '<span class="fcc-index-count">' + frostCountLabel(boards.length) + '</span>' +
       '</header>' +

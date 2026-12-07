@@ -122,7 +122,7 @@ async function main() {
     assert.deepEqual(ui.visibleBoards([old]), []);
     assert.deepEqual(ui.visibleBoards([old, current]), [current]);
     assert.equal(old.slug, 'openclaw-grid-runtime');
-    const work = { ...current, slug: 'scout-forge-repository-status', agent_key: 'forge',
+    const work = { ...current, slug: 'atlas-cto-radar', agent_key: 'atlas',
       metadata: { producer: 'scout', action_runtime: 'scout',
       trust_domain: 'work', board_structure_version: 2 } };
     assert.deepEqual(ui.visibleBoards([old, work]), [work]);
@@ -147,6 +147,13 @@ async function main() {
     const duplicate = { ...team, slug: 'hub-team-pulse' };
     assert.deepEqual(ui.visibleBoards([duplicate, team]), [team], 'Keep the source-bound HUB team identity');
     const products = require('../public/js/frost/boardProducts');
+    for (const role of products.privateOnlyRoles) {
+      for (const product of products.definitions[role]) {
+        assert.equal(products.slug(role, product.id, 'work'), '');
+        assert.deepEqual(ui.visibleBoards([{ ...work, agent_key: role, slug: `scout-${role}-${product.id}` }]), []);
+        assert.ok(products.slug(role, product.id, 'private'));
+      }
+    }
     assert.equal(products.title({ ...team, title: 'One-on-One Prep Board' }), 'Team Pulse');
     assert.equal(products.title({ ...current, title: 'Infrastructure status - date' }), 'Infrastructure Actions');
     assert.equal(products.find({ ...current, agent_key: 'constructor' }), null);
