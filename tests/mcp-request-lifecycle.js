@@ -96,11 +96,13 @@ async function routeCase(trigger) {
   const requirement = contract.routedReadToolRequirement({
     mcp: true, requireCapabilityEvidence: true, capabilityProfiles: ['media-read'],
   });
+  const modelMessages = [{ role: 'user', content: prompt }];
+  const responsePolicyDetails = responsePolicyDetailsMessage(prompt);
   const context = {
     ...profiles, ...contract, ...loop,
     req, res, provider: 'local', model: 'test-model', latestUserText: prompt,
-    modelMessages: [{ role: 'user', content: prompt }],
-    responsePolicyDetails: responsePolicyDetailsMessage(prompt), withResponsePolicyDetails,
+    modelMessages, responsePolicyDetails, withResponsePolicyDetails,
+    responseModelMessages: withResponsePolicyDetails(modelMessages, responsePolicyDetails),
     directToolRequirement: requirement, mcpBoundary: { privateMcpAllowed: true },
     instancePresentationSettings: { identity: { userDisplayName: '' } },
     requiredTelemetryPreflight: null, chatRequestSignal: deadline.signal,
