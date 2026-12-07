@@ -1,0 +1,101 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+const app = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const adminHtml = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
+const adminJs = fs.readFileSync(path.join(root, 'public', 'js', 'admin.js'), 'utf8');
+const voice = fs.readFileSync(path.join(root, 'public', 'js', 'frost', 'VoiceController.js'), 'utf8');
+const frost = fs.readFileSync(path.join(root, 'public', 'js', 'frost', 'Frost.js'), 'utf8');
+
+function extractFunction(source, name) {
+  const match = source.match(new RegExp(`function ${name}\\([^)]*\\) \\{([\\s\\S]*?)\\n      \\}`));
+  assert.ok(match, `${name} must remain extractable`);
+  return match[1];
+}
+
+function test(name, fn) {
+  try {
+    fn();
+    console.log('  ✓ ' + name);
+  } catch (error) {
+    console.error('  ✗ ' + name + '\n    ' + error.message);
+    process.exitCode = 1;
+  }
+}
+
+console.log('frost-background-tasks-wiring');
+
+test('voice and chat controls recognize status, safe single-task cancel, and explicit targets', () => {
+  const parse = new Function('text', extractFunction(app, 'parseBackgroundTaskCommand'));
+  assert.deepEqual(parse("How's it going?"), { type: 'status' });
+  assert.deepEqual(parse('status of my tasks'), { type: 'status' });
+  assert.deepEqual(parse('stop that'), { type: 'cancel' });
+  assert.deepEqual(parse('cancel'), { type: 'cancel' });
+  assert.deepEqual(parse('cancel task 1234abcd'), { type: 'cancel', target: '1234abcd' });
+  assert.equal(parse('cancel all'), null);
+});
+
+test('task control lists persisted Activity tasks and refuses ambiguous cancellation', () => {
+  assert.ok(app.includes("fetch('/api/frost/tasks?limit=200&activity=true'"));
+  assert.match(app, /if \(candidates\.length !== 1\) \{\s*return 'I found several active tasks/);
+  assert.match(app, /payload\.task\.status === 'cancelled'[\s\S]*?Cancellation requested for/);
+  assert.match(app, /Current status: ' \+ payload\.task\.status\.replace/);
+});
+
+test('background detaches only after durable task creation and recovery starts', () => {
+  const start = app.indexOf('function doAgentTask(');
+  const end = app.indexOf('\n      function showTyping()', start);
+  assert.ok(start >= 0 && end > start);
+  const source = app.slice(start, end);
+  assert.match(source, /backgroundMode = typeof backgroundTasksEnabled !== 'undefined'[\s\S]*?nativeInput\?\.backgroundTask === true/);
+  const recoveryStart = source.indexOf('taskRecovery.start()');
+  const detach = source.indexOf('if (backgroundMode) detachBackgroundTurn()');
+  assert.ok(recoveryStart >= 0 && detach > recoveryStart,
+    'the client turn is released only after the durable task has a recovery monitor');
+  assert.match(source, /latest\.status === 'completed'[\s\S]*?Background task completed, but no result summary was returned/);
+  assert.match(source, /Background task could not start:/);
+});
+
+test('FORGE acknowledges before settings preflight and reuses its durable task bubble', () => {
+  const start = app.indexOf("if (experience === 'code' && forgeCodePath === 'deliver')");
+  const end = app.indexOf('\n          if (experience ===', start + 1);
+  const source = app.slice(start, end);
+  const ack = source.indexOf('forgeAcknowledgement = appendMessage');
+  const preflight = source.indexOf('loadForgeCodeConfig().then');
+  assert.ok(ack >= 0 && preflight > ack,
+    'a slow settings read must not delay the FORGE acknowledgement');
+  assert.match(source, /forgeInput\.acknowledgementElement = forgeAcknowledgement/);
+});
+
+test('the setting defaults on, persists only a boolean, and is exposed to the UI', () => {
+  assert.match(server, /backgroundTasksEnabled:\s*isBackgroundTasksEnabled\(settings\)/);
+  assert.match(server, /typeof req\.body\.frost\.backgroundTasks !== 'boolean'/);
+  assert.match(server, /backgroundTasks:\s*req\.body\.frost\.backgroundTasks/);
+  assert.match(server, /updated\.frost = \{ \.\.\.\(current\.frost \|\| \{\}\), backgroundTasks:/);
+  assert.match(adminHtml, /Background Tasks/);
+  assert.match(adminHtml, /id="set-background-tasks"/);
+  assert.match(adminJs, /body: JSON\.stringify\(\{ frost: \{ backgroundTasks: enabled \} \}\)/);
+  assert.match(adminJs, /config\.backgroundTasksEnabled !== enabled/);
+});
+
+test('flag-off paths retain legacy routing and FORGE still uses its existing endpoints', () => {
+  assert.match(app, /backgroundTasksOn = typeof backgroundTasksEnabled !== 'undefined'[\s\S]*?backgroundTasksEnabled === true/);
+  assert.match(app, /if \(!backgroundTasksOn\) return doAgentTask\(text, 'voice', 'openclaw', signal\)/);
+  assert.match(app, /window\.snfxCsrfFetch\(forgeEndpoint \|\| '\/api\/frost\/tasks'/);
+  assert.match(app, /forgeTask\.action === 'draft'[\s\S]*?\/api\/frost\/forge\/draft/);
+  assert.match(app, /forgeTask\.action === 'confirm'[\s\S]*?\/api\/frost\/forge\/confirm/);
+  assert.match(app, /allowedCapabilityProfiles: taskRuntime === 'copilot'[\s\S]*?\['conversation-basic', 'web-research'\]/);
+});
+
+test('voice acknowledgements and completions defer to existing voice activity', () => {
+  assert.match(voice, /agentResult\?\.backgroundPending[\s\S]*?On it, I'll let you know\./);
+  assert.match(voice, /agentResult\?\.backgroundControl[\s\S]*?result_summary/);
+  assert.match(voice, /queueBackgroundSpeech\(text\)/);
+  assert.match(voice, /this\.isRecording \|\| this\.isProcessing \|\| this\.isTranscribing[\s\S]*?this\._pendingModelTurn/);
+  assert.match(frost, /e\.detail\.backgroundTask === true[\s\S]*?queueBackgroundSpeech\(clean\)/);
+});

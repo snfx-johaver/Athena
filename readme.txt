@@ -1598,6 +1598,7 @@ snfx-online/
     envoyQueueEvidence.js     Owner-bound native saved-draft evidence and Admin reader binding
     execPolicyRebuild.js      Native execution policy rebuild
     frostPresentation.js      Native presentation projection
+    frostBackgroundTasks.js   Background task feature flag resolution
     instanceMedia.js          Instance media
     instanceMusic.js          Durable instance music catalogue and built-in removal settings
     instancePresentation.js   Instance presentation
@@ -2038,6 +2039,9 @@ snfx-online/
     envoy-scheduler-draft.js ENVOY scheduler drafts
     exec-policy-rebuild.js   Native execution policy rebuild
     frost-admin-runtime.js   Admin runtime load/save controls
+    frost-background-tasks-flag.js Background task setting defaults and resolution
+    frost-background-task-speech.js Idle-aware background task speech delivery
+    frost-background-tasks-wiring.js Background task UI and server wiring
     frost-install.js         Opt-in native installer packaging and private lifecycle isolation
     frost-onboarding.js      Selected-job receipts, no-replay, shared locks and browser rejecting controls
     frost-hologram.js        Shared hologram rendering

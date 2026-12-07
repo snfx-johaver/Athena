@@ -4185,9 +4185,16 @@
   });
 
   async function loadSettings() {
-    const response = await fetch('/api/admin/settings', { headers: headers() });
+    const [response, configResponse] = await Promise.all([
+      fetch('/api/admin/settings', { headers: headers() }),
+      fetch('/api/ai/config', { headers: headers(), cache: 'no-store' }),
+    ]);
     if (!response.ok) throw new Error(`Could not load settings (${response.status})`);
-    const settings = await response.json();
+    if (!configResponse.ok) throw new Error(`Could not load the effective AI configuration (${configResponse.status})`);
+    const [settings, config] = await Promise.all([response.json(), configResponse.json()]);
+    if (typeof config.backgroundTasksEnabled !== 'boolean') {
+      throw new Error('The server did not report the effective Background Tasks setting');
+    }
     const timeSettings = window.SNFXTime.configure(settings);
     const timezone = document.getElementById('set-timezone');
     const zones = [...new Set(['UTC', timeSettings.siteTimeZone, ...Intl.supportedValuesOf('timeZone')])].sort();
@@ -4211,7 +4218,36 @@
 
     document.getElementById('set-default-frost-mic').value =
       defaults.frostMicEnabled === true ? 'on' : 'off';
+    document.getElementById('set-background-tasks').checked = config.backgroundTasksEnabled;
   }
+
+  document.getElementById('save-background-tasks-btn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('background-tasks-status');
+    const enabled = document.getElementById('set-background-tasks').checked;
+    statusEl.textContent = 'Saving...';
+    try {
+      const response = await fetch('/api/admin/settings', {
+        method: 'PUT',
+        headers: headers(),
+        body: JSON.stringify({ frost: { backgroundTasks: enabled } }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.success !== true || result.ignored?.length) {
+        throw new Error(result.error || 'Background Tasks setting was not saved');
+      }
+      const readback = await fetch('/api/ai/config', { headers: headers(), cache: 'no-store' });
+      if (!readback.ok) throw new Error('Setting saved, but its effective value could not be confirmed');
+      const config = await readback.json();
+      if (config.backgroundTasksEnabled !== enabled) {
+        throw new Error('Saved Background Tasks value did not match the effective setting');
+      }
+      statusEl.textContent = 'Background Tasks ' + (enabled ? 'enabled.' : 'disabled.');
+      statusEl.className = 'status-msg success';
+    } catch (error) {
+      statusEl.textContent = error.message || 'Background Tasks setting could not be confirmed';
+      statusEl.className = 'status-msg error';
+    }
+  });
 
   // ---- INFRASTRUCTURE / SYSTEMS LINK EDITOR ----
   //

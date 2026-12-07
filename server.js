@@ -143,6 +143,7 @@ const {
   publicFlagPayload,
   normaliseFlagForStorage,
 } = require('./lib/frostCommandCenter');
+const { isBackgroundTasksEnabled } = require('./lib/frostBackgroundTasks');
 const {
   applyWeatherUpdate,
   buildForecastUrl,
@@ -6285,8 +6286,14 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, async (req, res) => {
   const current = readJSON('settings.json');
   // --- SECURITY: Whitelist allowed settings fields (prevent mass assignment) ---
   const ALLOWED_SETTINGS_KEYS = ['siteName', 'siteTagline', 'siteTimeZone', 'siteTimeFormat', 'accentColor', 'theme', 'infraLinks',
-    'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'modelTexture', FROST_CC_SETTING,
+    'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'modelTexture', 'frost', FROST_CC_SETTING,
     'voiceTextRetentionDays'];
+  if (Object.hasOwn(req.body, 'frost')
+      && (!req.body.frost || typeof req.body.frost !== 'object' || Array.isArray(req.body.frost)
+        || Object.keys(req.body.frost).some(key => key !== 'backgroundTasks')
+        || typeof req.body.frost.backgroundTasks !== 'boolean')) {
+    return res.status(400).json({ error: 'frost.backgroundTasks must be a boolean setting' });
+  }
   if (Object.hasOwn(req.body, 'voiceTextRetentionDays')) {
     try {
       logger.validateVoiceTextRetentionDays(req.body.voiceTextRetentionDays);
@@ -6318,6 +6325,9 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, async (req, res) => {
   );
   for (const key of ALLOWED_SETTINGS_KEYS) {
     if (key in req.body && !['siteTimeZone', 'siteTimeFormat'].includes(key)) updated[key] = req.body[key];
+  }
+  if (Object.hasOwn(req.body, 'frost')) {
+    updated.frost = { ...(current.frost || {}), backgroundTasks: req.body.frost.backgroundTasks };
   }
   // Sanitize string fields
   if ('siteName' in req.body) updated.siteName = String(req.body.siteName || '').slice(0, 100);
@@ -8292,6 +8302,7 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     mcpDefaultEnabled: int.mcpDefaultEnabled !== false,
     browserWorkerCutoverEnabled: isBrowserWorkerCutoverEnabled(),
     nativeAgentModeEnabled: process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+    backgroundTasksEnabled: isBackgroundTasksEnabled(settings),
   });
 });
 

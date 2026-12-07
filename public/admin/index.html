@@ -2228,6 +2228,16 @@
             <div id="defaults-status" class="status-msg" role="status"></div>
           </div>
           <div class="content-block">
+            <h3>Agent Execution</h3>
+            <label class="checkbox-label">
+              <input type="checkbox" id="set-background-tasks" checked />
+              Use Background Tasks for long agent work
+            </label>
+            <p class="block-desc">When disabled, Athena returns to the existing turn-bound behavior. Reload an already open Frost chat to apply the change. Task permissions, approvals, and FORGE job execution are unchanged.</p>
+            <button type="button" class="btn btn-primary" id="save-background-tasks-btn">Save Background Tasks</button>
+            <div id="background-tasks-status" class="status-msg" role="status" aria-live="polite"></div>
+          </div>
+          <div class="content-block">
             <h3>Music Catalogue</h3>
             <div class="form-group">
               <label for="instance-music-upload">Add an audio track</label>
@@ -2556,7 +2566,7 @@
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=3"></script>
   <script src="/js/frost/forgeBoard.js?v=2"></script>
-  <script src="/js/admin.js?v=179"></script>
+  <script src="/js/admin.js?v=180"></script>
   <script src="/js/keeper-discovery-admin.js?v=7"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=4"></script>
   <script src="/js/platform-updates.js?v=7"></script>

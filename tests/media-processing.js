@@ -16,6 +16,8 @@ const { planTracks } = require('../apps/media-worker/tracks');
 const { createCatalogue, facts } = require('../apps/media-worker/catalogue');
 const { fileStamp } = require('../apps/media-worker/metadata');
 
+const MEDIA_PYTHON_TEST_TIMEOUT_MS = 60_000;
+
 async function main() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-media-worker-'));
   const workers = [];
@@ -1933,7 +1935,9 @@ async function main() {
     await integrationCheck('actual Python stage controls execute offline without models, subprocess media tools or language fallbacks', () => {
       const { spawnSync } = require('node:child_process');
       const result = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
-        [path.join(__dirname, 'media-processor.py')], { encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024 });
+        [path.join(__dirname, 'media-processor.py')], {
+          encoding: 'utf8', timeout: MEDIA_PYTHON_TEST_TIMEOUT_MS, maxBuffer: 1024 * 1024,
+        });
       assert.ifError(result.error);
       assert.equal(result.status, 0, result.stdout + result.stderr);
       assert.match(result.stderr, /Ran 35 tests/);

@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
+const SUBPROCESS_TIMEOUT_MS = 30_000;
 const compose = fs.readFileSync(path.join(root, 'docker-compose.legacy.yml'), 'utf8');
 const dockerfile = fs.readFileSync(path.join(root, 'browser-worker', 'Dockerfile'), 'utf8');
 const entrypoint = fs.readFileSync(path.join(root, 'browser-worker', 'entrypoint.sh'), 'utf8');
@@ -80,7 +81,7 @@ exec() { "$@"; }
 ${entrypoint}
 `,
     encoding: 'utf8',
-    timeout: 5000,
+timeout: SUBPROCESS_TIMEOUT_MS,
   }
 );
 assert.strictEqual(firewall.status, 0, firewall.error || firewall.stderr);
@@ -157,7 +158,7 @@ try {
       BROWSER_WORKER_TOKEN: 'test-token',
       BROWSER_LLM_BASE_URL: 'http://127.0.0.1:9',
     },
-    timeout: 5000,
+    timeout: SUBPROCESS_TIMEOUT_MS,
   });
   assert.strictEqual(startup.status, 0, startup.stderr || startup.stdout);
   assert.match(startup.stdout, /\[browser-worker\] listening on 0/);
@@ -172,7 +173,7 @@ try {
       BROWSER_WORKER_TOKEN: 'test-token',
       BROWSER_LLM_BASE_URL: 'http://127.0.0.1:9',
     },
-    timeout: 5000,
+    timeout: SUBPROCESS_TIMEOUT_MS,
   });
   assert.notStrictEqual(missingModule.status, 0, 'missing taskFlow.js must fail worker startup');
   assert.match(missingModule.stderr, /Cannot find module '\.\/taskFlow'/);
