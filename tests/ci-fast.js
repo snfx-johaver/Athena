@@ -33,6 +33,9 @@ function checkWorkflow(ci, regression, release) {
     step.with['cache-to'] === 'type=gha,mode=max'));
   assert(!build.steps.some(step => step.run || step['continue-on-error']));
   const regressionSteps = regression.jobs['full-regression'].steps;
+  assert.equal(regressionSteps.find(step => step.name === 'Scan tracked source for secrets').run,
+    'npm run scan:secrets');
+  assert.equal(regressionSteps.find(step => step.name === 'Scan tracked source for secrets').if, undefined);
   assert(regressionSteps.some(step => step.run === 'npm test'));
   assert.equal(regressionSteps.find(step => step.run === 'npm test').if,
     "${{ github.event_name == 'workflow_dispatch' }}");

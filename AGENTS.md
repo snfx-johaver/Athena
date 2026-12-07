@@ -98,7 +98,7 @@ v24.20.0 does not reproduce it (measured 0/300).
   checks.
 - Full `npm test` and local-server site/security integration run only via the
   Regression workflow's manual trigger and do not gate release. The dependency
-  audit remains an automatic release gate.
+  audit and offline secrets scan remain automatic release gates.
   New regression tests must still be enrolled in `test:unit`. Add to the fast
   allowlist only after confirming the test is pure, bounded and offline.
   For CI-only changes, run targeted positive/failing controls, not the complete

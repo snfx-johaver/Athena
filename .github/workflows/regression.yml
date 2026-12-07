@@ -1,4 +1,4 @@
-# Release calls the dependency audit; tests run only when manually requested.
+# Release calls the security scans; tests run only when manually requested.
 name: Regression
 
 on:
@@ -87,6 +87,9 @@ jobs:
           cache: npm
 
       - run: npm ci --no-audit --no-fund
+
+      - name: Scan tracked source for secrets
+        run: npm run scan:secrets
 
       # Full enrolled regression includes mocked action/publishing contracts.
       # No live Scout/SNFX or actual actions/publishing are invoked here.

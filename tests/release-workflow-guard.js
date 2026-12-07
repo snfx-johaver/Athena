@@ -156,15 +156,15 @@ ok(v.ok && v.cancel === false,
 // it: this guard should go red when its own premise changes.
 const steps = (doc && doc.jobs && doc.jobs.release && doc.jobs.release.steps) || [];
 ok(doc.jobs.release.needs === 'regression',
-  'release requires the successful dependency audit before any write-capable step');
+  'release requires the successful security scans before any write-capable step');
 ok(doc.jobs.regression?.uses === './.github/workflows/regression.yml',
-  'the dependency executes the canonical audit workflow');
+  'the dependency executes the canonical security workflow');
 ok(doc.jobs.regression?.if === undefined,
-  'the required audit cannot be conditionally skipped');
+  'the required security workflow cannot be conditionally skipped');
 ok(typeof doc.jobs.release.if === 'string' && !/\b(?:always|failure|cancelled)\s*\(/i.test(doc.jobs.release.if),
-  'release preserves the implicit success gate instead of bypassing a failed or cancelled audit');
+  'release preserves the implicit success gate instead of bypassing failed or cancelled security checks');
 ok(doc.jobs.regression?.permissions?.contents === 'read',
-  'audit does not inherit release write authority');
+  'security checks do not inherit release write authority');
 ok(steps.find(step => step.uses?.startsWith('actions/checkout@'))?.with?.ref === '${{ github.sha }}',
   'release builds the immutable event revision');
 const pushStep = steps.find(s => s && typeof s.run === 'string' && s.run.includes('git push'));

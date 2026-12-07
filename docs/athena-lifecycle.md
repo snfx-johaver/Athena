@@ -14,7 +14,7 @@ release and the normal update procedure.
 PR and push CI build the application image only. Unit and security integration
 suites run only when Regression is manually dispatched and do not gate signed
 releases; a published release does not imply they passed. The production
-dependency audit remains an automatic release gate.
+dependency audit and offline secrets scan remain automatic release gates.
 
 ## Module deployment packaging
 

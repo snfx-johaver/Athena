@@ -85,7 +85,8 @@ These focused suites require no running server or database. `npm test` runs
 the broader RAG and unit regression chains, not just these security checks.
 PR and push CI builds the application image only. Unit and local-server security
 integration suites are manually dispatched and do not gate releases; the
-production dependency audit still gates releases. `npm run ci:fast` remains
+production dependency audit and offline secrets scan still gate releases.
+`npm run ci:fast` remains
 available locally, including disposable PostgreSQL validation. Do not run
 write-capable integration or recovery tests against a production instance.
 
