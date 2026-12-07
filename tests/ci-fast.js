@@ -143,7 +143,8 @@ async function main() {
           assert.equal(program, process.execPath);
           assert.equal(args[0], '--require');
           assert.equal(args[1], guard);
-          assert(Number.isInteger(options.timeout) && options.timeout > 0 && options.timeout <= 30000,
+          const expectedTimeout = path.basename(args[2]) === 'media-processing.js' ? 120000 : 30000;
+          assert.equal(options.timeout, expectedTimeout,
             'Fast suites must retain a finite, bounded deadline');
           return spawnSync(program, ['--eval', calls++ === 0 ? source : 'process.exit(0)'],
             { ...options, stdio: 'pipe', encoding: 'utf8' });

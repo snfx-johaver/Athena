@@ -28,6 +28,9 @@ const {
   storeHomeAssistantContext,
 } = require('../lib/homeAssistantOpenclaw');
 const { DIRECT_TOOL_DEFAULTS, filterMcpCatalogue } = require('../lib/capabilityProfiles');
+const {
+  responsePolicyMessage, responsePolicyDetailsMessage, withResponsePolicyDetails,
+} = require('../lib/aiResponsePolicy');
 let passed = 0;
 let failed = 0;
 
@@ -988,9 +991,12 @@ async function executionControls() {
   assert.ok(branchStart > 0 && branchEnd > branchStart);
   const branch = server.slice(branchStart, branchEnd);
   const { createChatStreamParser } = require('../public/js/frost/chatStream');
-  for (const scenario of ['verified', 'missing-evidence', 'write-receipt', 'invalid-receipt', 'upstream-failure', 'throw', 'control-unavailable']) {
+  for (const scenario of ['verified', 'verified-constrained', 'missing-evidence', 'write-receipt', 'invalid-receipt', 'upstream-failure', 'throw', 'control-unavailable']) {
     const headers = new Map();
     const frames = [];
+    const latestUserText = scenario === 'verified-constrained'
+      ? 'Read office lights in one sentence' : 'Read office lights';
+    const responsePolicyDetails = responsePolicyDetailsMessage(latestUserText);
     let headersSent = false;
     let cleared = false;
     const response = {
@@ -1010,7 +1016,7 @@ async function executionControls() {
         ? ['home-read', 'home-control'] : ['home-read'] },
       res: response,
       req: { session: { save: callback => callback() }, sessionID: 'test' },
-      latestUserText: 'Read office lights',
+      latestUserText,
       readJSON: () => ({ integrations: {} }),
       isChatProviderUsable: () => true,
       setExecutionVisibilityHeaders: (res, visibility) => res.setHeader('X-SNFX-Runtime-Id', visibility.runtimeId),
@@ -1024,7 +1030,9 @@ async function executionControls() {
       homeAssistantRuntimePolicy,
       homeAssistantSessionId,
       validateHomeAssistantExecution,
-      responsePolicyMessage: require('../lib/aiResponsePolicy').responsePolicyMessage,
+      responsePolicyMessage,
+      responsePolicyDetails,
+      withResponsePolicyDetails,
       homeAssistantContext: () => null,
       HOME_ASSISTANT_AGENT_ID,
       pkg: { version: 'test' },
@@ -1043,6 +1051,11 @@ async function executionControls() {
         assert.strictEqual(options.sessionId, homeAssistantSessionId('test', false));
         assert.notStrictEqual(scenario, 'control-unavailable', 'unbounded control cannot reach inference');
         assert.match(options.messages[0].content, /^ATHENA RESPONSE AND SOURCE POLICY:/);
+        assert.strictEqual(options.messages.length, scenario === 'verified-constrained' ? 3 : 2);
+        if (scenario === 'verified-constrained') {
+          assert.match(options.messages[1].content, /Required sentence count: 1\./);
+        }
+        assert.strictEqual(options.messages[options.messages.length - 1].content, latestUserText);
         assert.ok(options.signal instanceof AbortSignal);
         if (scenario === 'throw') throw new Error('upstream failed');
         return {
@@ -1071,7 +1084,7 @@ async function executionControls() {
     let answer = '';
     const parser = createChatStreamParser({ onDelta: text => { answer += text; } });
     const consume = () => { parser.push(Buffer.from(frames.join(''))); parser.finish(); };
-    if (scenario === 'verified') {
+    if (scenario === 'verified' || scenario === 'verified-constrained') {
       consume();
       assert.ok(answer);
     } else {

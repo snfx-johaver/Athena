@@ -790,6 +790,9 @@ async function checkSplitDefaults() {
       if (url === '/api/admin/settings' && !options.method) return {
         ok: true, json: async () => ({ ...settings, defaults: current }),
       };
+      if (url === '/api/ai/config' && !options.method) return {
+        ok: true, json: async () => ({ backgroundTasksEnabled: true }),
+      };
       assert.strictEqual(url, options.method === 'PUT' ? '/api/admin/settings' : '/api/settings/public');
       if (options.method !== 'PUT') return {
         ok: !failRead, status: failRead ? 403 : 200, json: async () => ({ ...settings, defaults: current }),
@@ -838,6 +841,7 @@ async function checkSplitDefaults() {
   assert.strictEqual(nodes['set-accent'].value, '#123456');
   assert.strictEqual(nodes['set-default-snowflakes'].value, 'on');
   assert.strictEqual(nodes['set-default-frost-mic'].value, 'off');
+  assert.strictEqual(nodes['set-background-tasks'].checked, true);
   nodes['set-default-frost-mic'].value = 'on';
   failRead = true;
   const beforeMicrophone = writes;

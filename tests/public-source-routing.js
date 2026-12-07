@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const vm = require('vm');
 const { spawnSync } = require('child_process');
+const { responsePolicyDetailsMessage, withResponsePolicyDetails } = require('../lib/aiResponsePolicy');
 const root = path.join(__dirname, '..');
 const paths = {
   policy: 'public/js/frost/sourcePolicy.js',
@@ -192,6 +193,7 @@ async function main() {
         req: { body: { mcp: true, webSearch: allowed } }, res: { setHeader() {} }, conversationOnly: false,
         latestUserText: text, latestUserIndex: 0, mcpBoundary: boundary, clean,
         provider: 'local', model: 'test', providerIntegrations: {},
+        responsePolicyDetails: responsePolicyDetailsMessage(text), withResponsePolicyDetails,
         homeAssistantContext: () => ({}), AbortSignal,
         chatRequestSignal: new AbortController().signal, resolveMcpTimeoutMs: () => 1000,
         directToolRequirement: { mode: 'optional' }, stopIfChatRequestEnded: () => false,

@@ -493,7 +493,7 @@ check('unsupported is checked before the setup failure it causes',
     // source the first `.unsupported` found would be a word in a sentence.
     // That is lesson 62 -- my own explanation breaking my own grep control --
     // and it would have passed here for the wrong reason.
-    const body = bodyAfter(vcCode, '_wakeWordStatus()');
+    const body = bodyAfter(vcCode, '_wakeWordStatus() {');
     if (body === null) return false;
     const uns = body.indexOf('.unsupported');
     const fail = body.indexOf('this.wakeWordSetupFailed');

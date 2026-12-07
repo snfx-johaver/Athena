@@ -492,6 +492,9 @@ export class VoiceController {
     this.isConfirming = false;
     this.isSpeaking = false;
     this.conversationActive = false;
+    this._backgroundSpeechQueue = [];
+    this._backgroundSpeechTimer = null;
+    this._backgroundSpeechActive = false;
 
     // Microphone availability, as distinct from microphone activity.
     //
@@ -615,6 +618,7 @@ export class VoiceController {
   }
 
   _emitState() {
+    this._drainBackgroundSpeechQueue();
     this.onStateChange({
       isListening: this.isListening,
       isRecording: this.isRecording,
@@ -639,6 +643,33 @@ export class VoiceController {
       // MEASURED, which the surface must render as blank rather than as a
       // healthy-looking idle.
       preListenerState: this.preListenerState,
+    });
+  }
+
+  queueBackgroundSpeech(text) {
+    if (typeof text !== 'string' || !text.trim()) return;
+    this._backgroundSpeechQueue.push(text.trim());
+    this._drainBackgroundSpeechQueue();
+  }
+
+  _drainBackgroundSpeechQueue() {
+    if (!this._backgroundSpeechQueue.length || this._backgroundSpeechTimer || this._backgroundSpeechActive) return;
+    const userBusy = this.isRecording || this.isProcessing || this.isTranscribing
+      || this.isStreaming || this.isSpeaking || this._pendingModelTurn;
+    if (userBusy) {
+      this._backgroundSpeechTimer = setTimeout(() => {
+        this._backgroundSpeechTimer = null;
+        this._drainBackgroundSpeechQueue();
+      }, 250);
+      return;
+    }
+    const text = this._backgroundSpeechQueue.shift();
+    this._backgroundSpeechActive = true;
+    Promise.resolve(this.speak(text, { voiceInput: false })).catch((error) => {
+      console.error('[Frost] Background task speech failed:', error);
+    }).finally(() => {
+      this._backgroundSpeechActive = false;
+      this._drainBackgroundSpeechQueue();
     });
   }
 
@@ -2906,6 +2937,39 @@ export class VoiceController {
         const agentResult = await agentTask;
         if (interrupted() || (this._pendingModelTurn && this._pendingModelTurn !== pendingTurn)) return;
         this._setState('isProcessing', false);
+        if (agentResult?.backgroundControl) {
+          recordVoiceActivity(
+            'agent',
+            'Background task control',
+            userText,
+            (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
+            true,
+          );
+          await this.speak(agentResult.result_summary || 'Task status updated.', { voiceInput: true });
+          return;
+        }
+        if (agentResult?.backgroundTask) {
+          recordVoiceActivity(
+            'agent',
+            'Background task',
+            userText,
+            (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
+            agentResult.status === 'completed',
+          );
+          if (!this._continueConversation(400, agentResult.status === 'completed')) this.resumeListening();
+          return;
+        }
+        if (agentResult?.backgroundPending) {
+          recordVoiceActivity(
+            'agent',
+            'Background task',
+            userText,
+            (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
+            true,
+          );
+          await this.speak("On it, I'll let you know.", { voiceInput: true });
+          return;
+        }
         recordVoiceActivity(
           'agent',
           'Agent task',
