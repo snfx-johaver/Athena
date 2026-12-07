@@ -334,6 +334,13 @@ async function voiceTransportControl(source, native) {
     assert.equal(child.repository_context.chatModel, 'fixture-model');
     assert.equal((await invoke(params, 'start-call')).details.task.id, child.id,
       'same native call identity returns its durable task without replay');
+    const legacyId = crypto.randomUUID();
+    f.tasks.set(legacyId, { id: legacyId, owner: 'alice', runtime_id: 'scout',
+      status: 'completed', repository_context: {}, result_summary: 'retained non-native evidence' });
+    const listed = (await invoke({ operation: 'list' }, 'list-call')).details;
+    assert.ok(listed.tasks.some(task => task.id === child.id));
+    assert.equal(listed.tasks.some(task => task.id === legacyId), false);
+    assert.equal((await invoke({ operation: 'status', taskId: legacyId }, 'legacy-call')).isError, true);
     assert.equal(f.queued.length, 2);
     assert.equal((await f.post(nativeInput('Another conversational turn'))).status, 202);
     f.tasks.get(child.id).status = 'running';
