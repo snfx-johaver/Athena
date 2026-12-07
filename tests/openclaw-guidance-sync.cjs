@@ -32,7 +32,8 @@ async function main() {
     const plan = sync.forgeCronPatch(job);
     assert.equal(plan.request.expectedConfigRevision, 'before');
     assert.deepEqual(Object.keys(plan.request.patch), ['payload']);
-    assert.match(plan.request.patch.payload.message, /board_structure_version to 3/);
+    assert.match(plan.request.patch.payload.message, /Do not supply undeclared metadata fields/);
+    assert.doesNotMatch(plan.request.patch.payload.message, /Set metadata\.board_structure_version/);
     assert.equal(plan.request.patch.payload.message.split('persona=forge; boardId=').length - 1, 1);
     assert.doesNotMatch(plan.request.patch.payload.message, /boardId=repository-status;/);
     const after = { ...job, payload: { ...job.payload, ...plan.request.patch.payload }, configRevision: 'after', updatedAtMs: 2 };
