@@ -899,7 +899,7 @@ check('every tracked OpenClaw skill has strict canonical governance metadata', (
   assert.strictEqual(validated.find((skill) => skill.name === 'stock-tracker')
     .metadata.capability_approvals['market.read'], 'observe');
   assert.strictEqual(validated.find((skill) => skill.name === 'homeassistant-authoritative')
-    .metadata.capability_approvals['home.control'], 'execute');
+    .metadata.capability_approvals['home.control'], 'prepare');
   const linkedin = validated.find((skill) => skill.name === 'envoy-linkedin');
   assert.deepStrictEqual(linkedin.metadata.canonical_agents, ['envoy']);
   assert.deepStrictEqual(linkedin.metadata.trust_domains, ['private']);
