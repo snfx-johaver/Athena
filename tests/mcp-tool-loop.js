@@ -77,10 +77,12 @@ const instructed = withMcpToolInstructions([
   { role: 'system', content: 'base' },
   { role: 'user', content: 'turn on the lights' },
 ]);
-ok(instructed.length === 3 && instructed[1].role === 'system',
-  'MCP instructions are inserted after the existing system prompt');
-ok(instructed[2].role === 'user' && instructed[2].content === 'turn on the lights',
-  'adding MCP instructions preserves the user turn');
+ok(instructed.length === 4 && instructed[1].role === 'system'
+  && instructed[1].content === MCP_TOOL_INSTRUCTIONS,
+  'stable MCP instructions follow the existing system prompt');
+ok(instructed[2].role === 'system' && instructed[3].role === 'user'
+  && instructed[3].content === 'turn on the lights',
+  'dynamic MCP context stays after stable instructions and preserves the user turn');
 ok(/homeassistant__call_service_tool/.test(MCP_TOOL_INSTRUCTIONS)
   && /turn_on or turn_off/.test(MCP_TOOL_INSTRUCTIONS)
   && /data\.entity_id/.test(MCP_TOOL_INSTRUCTIONS)
@@ -94,8 +96,9 @@ ok(/homeassistant__call_service_tool/.test(MCP_TOOL_INSTRUCTIONS)
 const personal = withMcpToolInstructions([
   { role: 'user', content: 'turn off the lights in my office' },
 ], { userName: 'joris@example.com' });
-ok(/Office Joris/.test(personal[0].content) && /my office/.test(personal[0].content),
-  'first-person office requests receive the signed-in user context before tool selection');
+ok(/Office Joris/.test(personal[1].content) && /my office/.test(personal[1].content)
+  && personal[0].content === MCP_TOOL_INSTRUCTIONS,
+  'first-person office context follows the stable tool instructions');
 ok(resolveMcpUserName('admin', { msAllowedEmail: 'joris@example.com' }) === 'Joris',
   'generic local usernames fall back to the configured owner identity');
 ok(resolveMcpUserName('alex.smith@example.com', {}) === 'Alex',

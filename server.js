@@ -133,7 +133,9 @@ const {
   isChatProviderAllowed,
   resolveVoiceChatProvider,
 } = require('./lib/chatProviderPolicy');
-const { responsePolicyMessage } = require('./lib/aiResponsePolicy');
+const {
+  responsePolicyMessage, responsePolicyDetailsMessage, withResponsePolicyDetails,
+} = require('./lib/aiResponsePolicy');
 const shortLinks = require('./lib/shortLinks');
 const {
   FLAG_SETTING: FROST_CC_SETTING,
@@ -9082,10 +9084,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     role: ['system', 'user', 'assistant'].includes(m.role) ? m.role : 'user',
     content: String(m.content || '').slice(0, 10000),
   }));
-  clean.unshift(responsePolicyMessage([...clean].reverse()
-    .find(message => message.role === 'user')?.content || ''));
   const responsibilityQuery = [...clean].reverse()
     .find(message => message.role === 'user')?.content || '';
+  const responsePolicyDetails = responsePolicyDetailsMessage(responsibilityQuery);
+  clean.unshift(responsePolicyMessage());
   const conversationOnly = req.body.conversationOnly === true;
   if (conversationOnly && (req.body.mcp === true || req.body.webSearch === true
       || req.body.requireCapabilityEvidence === true
@@ -9493,16 +9495,16 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       result = await runOpenclawAgentTurn({
         env: getGatewayEnv(),
         ...homeAssistantRuntimePolicy(),
-        messages: [
+        messages: withResponsePolicyDetails([
           {
             role: 'system',
-            content: responsePolicyMessage(latestUserText).content + '\n\n' + homeAssistantSystemPrompt({
+            content: responsePolicyMessage().content + '\n\n' + homeAssistantSystemPrompt({
               allowControl,
               context: homeAssistantContext(req.session),
             }),
           },
           { role: 'user', content: latestUserText },
-        ],
+        ], responsePolicyDetails),
         sessionId: homeAssistantSessionId(req.sessionID, allowControl),
         clientVersion: pkg.version,
         signal: openclawSignal,
@@ -9605,6 +9607,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     ? boardMessages
     : await withSiteRag(boardMessages, req, res);
   if (stopIfChatRequestEnded()) return undefined;
+  const responseModelMessages = withResponsePolicyDetails(modelMessages, responsePolicyDetails);
 
   // ---- MCP TOOL PATH ----
   //
@@ -9720,11 +9723,11 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       let result;
       try {
         result = await runOpenAiToolLoop({
-          messages: withMcpToolInstructions(modelMessages, {
+          messages: withResponsePolicyDetails(withMcpToolInstructions(modelMessages, {
             userName: instancePresentationSettings?.identity?.userDisplayName || '',
             toolRequirement,
             deferredTools: !!(directPayload && directPayload.deferred.size),
-          }),
+          }), responsePolicyDetails),
           tools,
           deferredSchemas: directPayload ? directPayload.deferred : null,
           routes: catalogue.routes,
@@ -9800,7 +9803,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         }
         try {
           const fallback = await mcpUpstreamRequest(provider, {
-            messages: modelMessages,
+            messages: responseModelMessages,
             tools: null,
             model,
             int,
@@ -9852,7 +9855,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${apiKey}`,
         },
-        body: JSON.stringify({ model: openaiModel, messages: modelMessages, stream: true }),
+        body: JSON.stringify({ model: openaiModel, messages: responseModelMessages, stream: true }),
         signal: chatRequestSignal,
       });
       if (!resp.ok) {
@@ -9886,8 +9889,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const anthropicModel = model || int.anthropicModel || 'claude-sonnet-4-20250514';
       res.setHeader('X-SNFX-AI-Label', `Anthropic / ${anthropicModel}`);
       // Convert OpenAI-style messages to Anthropic format
-      const systemText = modelMessages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
-      const nonSystemMsgs = modelMessages.filter(m => m.role !== 'system');
+      const systemText = responseModelMessages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
+      const nonSystemMsgs = responseModelMessages.filter(m => m.role !== 'system');
       const anthropicBody = {
         model: anthropicModel,
         max_tokens: 4096,
@@ -9936,7 +9939,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       }
       const hermesModel = model || 'hermes-agent';
       res.setHeader('X-SNFX-AI-Label', `Hermes / ${hermesModel}`);
-      const hermesBody = { model: hermesModel, messages: modelMessages, stream: true };
+      const hermesBody = { model: hermesModel, messages: responseModelMessages, stream: true };
       const hermesSignal = AbortSignal.any([
         chatRequestSignal,
         AbortSignal.timeout(cfg.timeoutMs),
@@ -10012,7 +10015,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         result = await (model || conversationOnly ? runOpenclawAgentTurn : runOpenclawTalkTurn)({
           env: getGatewayEnv(),
           model,
-          messages: modelMessages,
+          messages: responseModelMessages,
           sessionId: conversationOnly ? `${req.sessionID}:conversation:v1` : req.sessionID,
           ...(conversationOnly ? { toolPolicy: 'none', preflightTools: true } : {}),
           instanceIdentity: instancePresentationSettings?.identity,
@@ -10107,7 +10110,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         result = await runOpenclawAgentTurn({
           env: getGatewayEnv(),
           model,
-          messages: modelMessages,
+          messages: responseModelMessages,
           sessionId: conversationOnly
             ? `${req.sessionID}:conversation:v1` : req.sessionID,
           ...(conversationOnly ? { toolPolicy: 'none', preflightTools: true } : {}),
@@ -10177,7 +10180,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // and produces text that no client in this codebase ever reads.
       const chatBody = buildLocalChatBody({
         model: localModel,
-        messages: modelMessages,
+        messages: responseModelMessages,
         stream: true,
         reasoningEffort: getReasoningEffort(),
       });

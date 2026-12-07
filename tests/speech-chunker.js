@@ -60,12 +60,33 @@ test('multiple sentences are split', () => {
 });
 
 test('the first chunk is emitted early', () => {
-  // The whole point: the user waits for the FIRST sentence only. If this
-  // regresses, the module is doing nothing useful.
+  // The user hears the opening clause without waiting for the whole answer.
   const c = createSpeechChunker();
   const first = c.push('Yes, it is. ');
-  assert.strictEqual(first.length, 1, 'the opening sentence must not wait for the rest');
-  assert.strictEqual(first[0], 'Yes, it is.');
+  assert.strictEqual(first.length, 1, 'the opening clause must not wait for the rest');
+  assert.strictEqual(first[0], 'Yes,');
+});
+
+test('the first chunk ends at its first comma', () => {
+  const c = createSpeechChunker();
+  const first = c.push('We checked status and activity, then the remaining work continued.');
+  assert.deepStrictEqual(first, ['We checked status and activity,']);
+  assert.strictEqual(c.pending, ' then the remaining work continued.');
+});
+
+test('the first chunk falls back to about ten complete words', () => {
+  const c = createSpeechChunker();
+  const first = c.push('One two three four five six seven eight nine ten eleven twelve.');
+  assert.deepStrictEqual(first, ['One two three four five six seven eight nine ten']);
+  assert.strictEqual(c.pending, ' eleven twelve.');
+});
+
+test('chunks after the first remain complete sentences', () => {
+  const c = createSpeechChunker();
+  assert.deepStrictEqual(
+    c.push('Status is good, and the next complete sentence is ready. '),
+    ['Status is good,', 'and the next complete sentence is ready.'],
+  );
 });
 
 test('DECIMALS ARE NOT SPLIT', () => {
@@ -80,7 +101,7 @@ test('IP addresses are not split', () => {
   assert.strictEqual(out.length, 1, `split an IP: ${JSON.stringify(out)}`);
 });
 
-test('ABBREVIATIONS ARE NOT SPLIT', () => {
+test('abbreviations remain intact after the early comma chunk', () => {
   for (const text of [
     'I spoke to Dr. Nakamura about the results today.',
     'Use a hammer, e.g. the heavy one from the shed.',
@@ -89,14 +110,18 @@ test('ABBREVIATIONS ARE NOT SPLIT', () => {
   ]) {
     const c = createSpeechChunker();
     const out = streamChars(c, text);
-    assert.strictEqual(out.length, 1, `split an abbreviation: ${JSON.stringify(out)}`);
+    const comma = text.indexOf(',');
+    assert.strictEqual(out[0], comma < 0 ? text : text.slice(0, comma + 1));
+    assert.strictEqual(out.join(' '), text);
+    assert.ok(!out.some(chunk => /(?:^|\s)(?:Dr|e\.g|Mr|etc)\.$/.test(chunk)),
+      `split an abbreviation: ${JSON.stringify(out)}`);
   }
 });
 
 test('initials are not split', () => {
   const c = createSpeechChunker();
   const out = streamChars(c, 'The author is J. R. Hartley, apparently.');
-  assert.strictEqual(out.length, 1, `split initials: ${JSON.stringify(out)}`);
+  assert.deepStrictEqual(out, ['The author is J. R. Hartley,', 'apparently.']);
 });
 
 test('domains and filenames are not split', () => {
@@ -244,7 +269,8 @@ test('reset restores the early-first-chunk behaviour', () => {
   streamChars(c, 'One sentence here. Two sentences here. Three.');
   c.reset();
   const first = c.push('Ok, doing that now. ');
-  assert.deepStrictEqual(first, ['Ok, doing that now.'], 'the next turn must also start speaking quickly');
+  assert.deepStrictEqual(first, ['Ok,', 'doing that now.'],
+    'the next turn starts with the early comma chunk and keeps its following sentence intact');
 });
 
 test('two very short sentences are spoken as one utterance', () => {

@@ -29,10 +29,10 @@
 // of overlapped. On a long answer that is several seconds of silence during
 // which Frost appears to have crashed.
 //
-// Chunking lets the first sentence be synthesised while the second is still
+// Chunking lets the first phrase be synthesised while the rest is still
 // being generated, so the wait becomes
 //
-//     (first sentence generated) + (first sentence synthesised)
+//     (first phrase generated) + (first phrase synthesised)
 //
 // and the rest is hidden behind playback. Nothing about the model, the TTS
 // engine or the network changes -- only the ordering.
@@ -63,8 +63,8 @@ const DEFAULT_MIN_CHARS = 16;
 
 // The first chunk is allowed to be much shorter. It is the only one whose
 // latency the user actually experiences -- everything after it is hidden behind
-// playback of what came before -- so a short opening sentence should go out
-// immediately rather than waiting to be padded to a comfortable length.
+// playback of what came before -- so a short opening clause should go out
+// immediately at its first comma, or after about ten words if there is none.
 const DEFAULT_FIRST_MIN_CHARS = 8;
 
 // Above this, emit at the best boundary available even if no sentence has
@@ -157,6 +157,26 @@ function findSoftBreak(text, limit) {
   return -1;
 }
 
+function findFirstCommaBoundary(text, limit) {
+  for (let index = 0; index <= limit && index < text.length; index += 1) {
+    if (text[index] !== ',') continue;
+    const previousIsDigit = /\d/.test(text[index - 1] || '');
+    const next = text[index + 1];
+    if (previousIsDigit && (next === undefined || /\d/.test(next))) continue;
+    return index + 1;
+  }
+  return -1;
+}
+
+function findWordCountBoundary(text, limit, wordCount) {
+  const words = [...text.matchAll(/\S+/g)];
+  if (words.length < wordCount) return -1;
+  const match = words[wordCount - 1];
+  const boundary = match.index + match[0].length;
+  if (boundary > limit || boundary === text.length || !/\s/.test(text[boundary])) return -1;
+  return boundary;
+}
+
 function createSpeechChunker(options) {
   const opts = options || {};
   const minChars = Number.isFinite(opts.minChars) ? opts.minChars : DEFAULT_MIN_CHARS;
@@ -203,15 +223,31 @@ function createSpeechChunker(options) {
         let cut = -1;
         const limit = limitFor(buffer);
 
-        for (let i = 0; i < buffer.length; i += 1) {
-          if (isSentenceEnd(buffer, i, true)) {
-            // Only consider a boundary once there is enough text before it to be
-            // worth speaking on its own. A real sentence end does not override
-            // the provider ceiling: one 297-character production sentence
-            // selected its final period before the max-length fallback ran.
-            if (i + 1 >= threshold()) {
-              if (i + 1 <= limit && measureText(buffer.slice(0, i + 1)) <= maxChars) cut = i + 1;
+        if (emitted === 0) {
+          const firstBoundaries = [
+            findFirstCommaBoundary(buffer, limit - 1),
+            findWordCountBoundary(buffer, limit, 10),
+          ].filter(boundary => boundary > 0
+            && measureText(buffer.slice(0, boundary)) <= maxChars);
+          for (let i = 0; i < buffer.length; i += 1) {
+            if (isSentenceEnd(buffer, i, true) && i + 1 >= threshold() && i + 1 <= limit
+                && measureText(buffer.slice(0, i + 1)) <= maxChars) {
+              firstBoundaries.push(i + 1);
               break;
+            }
+          }
+          if (firstBoundaries.length) cut = Math.min(...firstBoundaries);
+        }
+
+        if (cut === -1) {
+          for (let i = 0; i < buffer.length; i += 1) {
+            if (isSentenceEnd(buffer, i, true)) {
+              // Only consider a later boundary once there is enough text before
+              // it to be worth a separate synthesis request.
+              if (i + 1 >= threshold()) {
+                if (i + 1 <= limit && measureText(buffer.slice(0, i + 1)) <= maxChars) cut = i + 1;
+                break;
+              }
             }
           }
         }

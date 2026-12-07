@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const persona = require('../public/js/frost/persona');
 persona.configure({ assistantName: 'Frost', userDisplayName: 'Joris Haverkort' });
+const { responsePolicyDetailsMessage, withResponsePolicyDetails } = require('../lib/aiResponsePolicy');
 const { buildClockContext, currentTimeAnswer } = require('../lib/frostClock');
 const root = path.join(__dirname, '..');
 const app = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
@@ -84,6 +85,8 @@ function serverContext() {
     resolveMcpTrustBoundary: () => ({ trust: 'private', privateMcpAllowed: true }),
     unifiRouteDecision: () => null, runUnifiTurn: async () => { throw new Error('unexpected UniFi turn'); },
     responsePolicyMessage: () => ({ role: 'system', content: 'Response policy' }),
+    responsePolicyDetailsMessage,
+    withResponsePolicyDetails,
     responsibilitySummary: () => null,
     setSiteRagHeaders: (res, value) => res.setHeader('X-SNFX-RAG', value),
     setExecutionVisibilityHeaders: (res, value) => { res.execution = value; },
