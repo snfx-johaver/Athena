@@ -3,6 +3,19 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.104.1](https://github.com/snfx-johaver/Athena/compare/v5.104.0...v5.104.1) (2026-12-07)
+
+
+### Fixed
+
+* **keeper:** classify existing entity validation failures ([701f17a](https://github.com/snfx-johaver/Athena/commit/701f17a7d47b85ffc159a2ea031cab02da1675f4))
+* **keeper:** diagnose lock failures and reconcile expired leases ([d231417](https://github.com/snfx-johaver/Athena/commit/d231417c586604620e274f5b8d4a09050f28f0b1))
+
+
+### Documentation
+
+* list Keeper diagnostics in project tree ([81b6fad](https://github.com/snfx-johaver/Athena/commit/81b6fad080255eb1e0cb6232351e8031d3dd3aad))
+
 ## [5.104.0](https://github.com/snfx-johaver/Athena/compare/v5.103.0...v5.104.0) (2026-12-07)
 
 
