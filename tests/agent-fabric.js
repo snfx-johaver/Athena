@@ -805,7 +805,6 @@ function memoryRepository() {
   });
   await check('Forge creates no issue without approval and dispatches exactly once after confirmation', async () => {
     const { createAgentRouter } = require('../lib/agentRouter');
-    const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
     const fs = require('node:fs');
     const path = require('node:path');
     const { PGlite } = require('@electric-sql/pglite');
@@ -829,57 +828,34 @@ function memoryRepository() {
     const draft = makeForgeDraft('First line.\n- Second line.', 'owner/repo', 'forge');
     const createdIssues = [];
     const dispatches = [];
-    let ambiguous = false;
-    let quickDefault = 'local/quick';
-    let assignmentUncertain = false;
-    const adapter = createOpenClawRuntimeAdapter({
-      nativeAgentAdmission: async () => ({ ok: true }),
-      runAgentTurn: async () => { throw new Error('Legacy worker must not be used'); },
-      runConversation: async options => {
-        assert.equal(options.agentId, 'forge');
-        assert.equal(options.model, 'local/quick');
-        assert.equal(options.requireNativeAdmission, true);
-        assert.equal(options.allowedTools, undefined);
-        assert.ok(options.messages[0].content.includes(draft));
-        assert.match(options.messages[0].content, /assign the Copilot coding agent/);
-        const prompt = options.messages[0].content;
-        assert.match(prompt, /First use gh issue create --repo owner\/repo --label forge/);
-        assert.match(prompt, /gh api --method POST repos\/owner\/repo\/issues\/ISSUE_NUMBER\/assignees/);
-        assert(prompt.indexOf('First use gh issue create --repo owner/repo --label forge')
-          < prompt.indexOf('gh api --method POST repos/owner/repo/issues/ISSUE_NUMBER/assignees'));
-        assert(prompt.includes('{"assignees":["copilot-swe-agent[bot]"]}'));
-        assert.match(prompt, /Retain the returned issue URL and number/);
-        assert.match(prompt, /type "Bot" and html_url "https:\/\/github\.com\/apps\/copilot-swe-agent"/);
-        assert.match(prompt, /display login may be "Copilot"; do not require the request literal/);
-        assert.match(prompt, /If identity cannot be verified, report assignment unverified/);
-        assert.match(prompt, /If assignment is rejected, keep the existing issue and report the rejection/);
-        assert.match(prompt, /do not claim it is unassigned without readback/);
-        assert.match(prompt, /report assignment unknown, and never retry assignment/);
-        assert.match(prompt, /If creation is uncertain, report it; never retry issue creation/);
-        assert.match(options.messages[0].content, /Never merge, deploy, or push/);
-        assert.match(options.messages[0].content, /Return the issue URL/);
-        createdIssues.push('#1');
-        if (ambiguous) return { ok: false, code: 'native_submission_unknown', protocol: 'openclaw-chat-v1',
-          summary: 'Native outcome unknown', nativeSubmission: { runId: options.reservedRunId, state: 'unknown' } };
-        return { ok: true, protocol: 'openclaw-chat-v1',
-          nativeSubmission: { runId: options.reservedRunId, state: 'terminal' },
-          text: assignmentUncertain ? 'Created issue #1.\nCopilot assignment unknown; response lost.'
-            : 'Created issue #1.\nCopilot assignment rejected; issue confirmed unassigned.' };
-      },
-    });
-    const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
+    let responseMode = 'verified';
+    let integrations = { forgeRepositories: [{ repository: 'owner/repo', domain: 'Private' }] };
+    const adapter = { capabilities: {}, startTask: async () => { throw new Error('Agent writes forbidden'); } };
+    const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true', FORGE_GITHUB_TOKEN: 'fixture-secret' },
       readConversation: async (owner, id) => owner === 'alice' && conversationIds.has(id)
         ? { mode: 'agent', provider: 'openclaw', model: 'local/old' } : null,
-      resolveQuickModel: async () => {
-        if (!quickDefault) throw Object.assign(new Error('unavailable'), { code: 'unavailable' });
-        return quickDefault;
+      readForgeIntegrations: () => integrations,
+      forgeFetch: async (url, options) => {
+        assert.equal(url, 'https://api.github.com/repos/owner/repo/issues');
+        assert.equal(options.headers.Authorization, 'Bearer fixture-secret');
+        const body = JSON.parse(options.body);
+        assert.deepEqual(body.labels, ['forge']);
+        assert.deepEqual(body.assignees, ['copilot-swe-agent[bot]']);
+        assert.equal(body.body, draft);
+        createdIssues.push('#1');
+        if (responseMode === 'unknown') throw new Error('fixture-secret');
+        return { status: 201, json: async () => ({
+          number: 1, html_url: 'https://github.com/owner/repo/issues/1',
+          labels: responseMode === 'missing-label' ? [] : [{ name: 'forge' }],
+          assignees: responseMode === 'missing-assignee' ? [] :
+            [{ type: 'Bot', html_url: 'https://github.com/apps/copilot-swe-agent' }],
+        }) };
       },
       validateModel: async (model, agent) => ({ ok: ['local/quick', 'local/configured'].includes(model) && agent === 'forge' }),
       adapters: new Map([['openclaw', adapter]]) });
     service.setDispatcher({ enqueue: async id => dispatches.push(id) });
-    let quickModel = '';
     const router = createAgentRouter({ service, repository, audit() {},
-      readIntegrations: () => ({ forgeRepositories: [{ repository: 'owner/repo', domain: 'Private' }], forgeQuickModel: quickModel }) });
+      readIntegrations: () => integrations });
     const call = (path, body, username = 'alice') => new Promise((resolve, reject) => {
       const res = { statusCode: 200, status(code) { this.statusCode = code; return this; },
         set() { return this; }, json(payload) { resolve({ status: this.statusCode, ...payload }); } };
@@ -935,54 +911,55 @@ function memoryRepository() {
     const confirmations = await Promise.all([confirm(completed), confirm(completed)]);
     assert.deepEqual(confirmations.map(result => result.status).sort(), [202, 409]);
     const delivery = confirmations.find(result => result.task).task;
+    assert.equal((await service.cancelTask(delivery.id, 'alice')).status, 409,
+      'confirmed delivery cannot be reported cancelled while a write may start');
     await Promise.all([service.executeTask(delivery.id), service.executeTask(delivery.id)]);
     await service.executeTask(delivery.id);
     assert.deepEqual(createdIssues, ['#1']);
-    assert.equal((await repository.getTask(delivery.id, 'alice')).result_summary,
-      'Created issue #1.\nCopilot assignment rejected; issue confirmed unassigned.',
-      'the visible assignment outcome is not replaced by a shorter receipt summary');
+    assert.match((await repository.getTask(delivery.id, 'alice')).result_summary, /forge label and Copilot assignment verified/);
     const reloadedDelivery = await repository.listTasks('alice', { forgeConversationId: conversationId });
     assert.equal(reloadedDelivery.find(task => task.id === completed.id).pending_approval_id, null);
     assert.equal(reloadedDelivery.find(task => task.id === completed.id).forge_draft_approval_status, 'approved');
-    assert.equal(reloadedDelivery.find(task => task.id === delivery.id).result_summary,
-      'Created issue #1.\nCopilot assignment rejected; issue confirmed unassigned.');
+    assert.match(reloadedDelivery.find(task => task.id === delivery.id).result_summary, /Copilot assignment verified/);
     assert.deepEqual(createdIssues, ['#1'], 'rehydrating durable artifacts never dispatches');
     assert.equal((await call('/forge/draft', { repository: 'owner/repo', request: 'x'.repeat(3001), conversationId })).status, 400);
-    ambiguous = true;
+    responseMode = 'unknown';
     const uncertainDraft = await createDraft();
     const uncertain = await confirm(uncertainDraft);
     await service.executeTask(uncertain.task.id);
     await service.executeTask(uncertain.task.id);
     assert.equal(createdIssues.length, 2, 'unknown native outcome is never dispatched again');
-    assert.equal((await repository.getTask(uncertain.task.id, 'alice')).error_code, 'native_submission_unknown');
-    quickModel = 'local/configured';
-    const configuredConversation = require('node:crypto').randomUUID();
-    conversationIds.add(configuredConversation);
-    const configured = await confirm(await createDraft('', configuredConversation));
-    assert.equal(configured.task.repository_context.chatModel, 'local/configured',
-      'Quick configuration takes precedence over unrelated conversation metadata');
-    quickModel = '';
-    const autoConversation = require('node:crypto').randomUUID();
-    conversationIds.add(autoConversation);
-    const autoDraft = await createDraft('', autoConversation);
-    quickDefault = '';
-    const beforeUnavailable = dispatches.length;
-    assert.equal((await confirm(autoDraft)).status, 503, 'unresolved Quick default fails before dispatch');
-    assert.equal(dispatches.length, beforeUnavailable);
-    quickDefault = 'local/quick';
-    const auto = await confirm(autoDraft);
-    assert.equal(auto.task.repository_context.chatModel, 'local/quick',
-      'Auto explicitly carries the Quick effective model, not the Forge agent default');
-    ambiguous = false;
-    assignmentUncertain = true;
-    const assignmentConversation = require('node:crypto').randomUUID();
-    conversationIds.add(assignmentConversation);
-    const assignment = await confirm(await createDraft('local/quick', assignmentConversation));
-    const creationsBeforeAssignment = createdIssues.length;
-    await service.executeTask(assignment.task.id);
-    await service.executeTask(assignment.task.id);
-    assert.equal(createdIssues.length, creationsBeforeAssignment + 1);
-    assert.match((await repository.getTask(assignment.task.id, 'alice')).result_summary, /assignment unknown; response lost/);
+    assert.equal((await repository.getTask(uncertain.task.id, 'alice')).error_code, 'forge_delivery_unknown');
+    for (const mode of ['missing-label', 'missing-assignee']) {
+      responseMode = mode;
+      const deliveryResult = await confirm(await createDraft());
+      await service.executeTask(deliveryResult.task.id);
+      const settled = await repository.getTask(deliveryResult.task.id, 'alice');
+      assert.equal(settled.error_code, 'forge_delivery_unverified');
+      assert.match(settled.result_summary, /unverified/);
+    }
+    const removed = await confirm(await createDraft());
+    integrations = { forgeRepositories: [] };
+    const beforeRemoval = createdIssues.length;
+    await service.executeTask(removed.task.id);
+    assert.equal(createdIssues.length, beforeRemoval, 'scope changes before dispatch prevent writes');
+    integrations = { forgeRepositories: [{ repository: 'owner/repo', domain: 'Private' }] };
+    const interrupted = await confirm(await createDraft());
+    const restarted = createAgentFabric({ repository, env: { FORGE_GITHUB_TOKEN: 'fixture-secret' },
+      readForgeIntegrations: () => integrations, adapters: new Map([['openclaw', adapter]]) });
+    await restarted.executeTask(interrupted.task.id);
+    assert.equal(createdIssues.length, beforeRemoval, 'restart never dispatches an old delivery');
+    assert.equal((await repository.getTask(interrupted.task.id, 'alice')).error_code, 'forge_delivery_interrupted');
+    const expiredAfterConfirm = await confirm(await createDraft());
+    await db.query("UPDATE frost_agent_approvals SET expires_at = NOW() - INTERVAL '1 second' WHERE id = $1",
+      [expiredAfterConfirm.task.repository_context.forgeApprovalId]);
+    await service.executeTask(expiredAfterConfirm.task.id);
+    assert.equal(createdIssues.length, beforeRemoval, 'expiry before dispatch prevents writes');
+    const claimed = await confirm(await createDraft());
+    assert.ok(await repository.claimRun(claimed.task.id, 'openclaw'));
+    await service.executeTask(claimed.task.id);
+    await restarted.executeTask(claimed.task.id);
+    assert.equal(createdIssues.length, beforeRemoval, 'claimed delivery is never replayed after interruption');
     } finally {
       await db.close();
     }

@@ -71,19 +71,15 @@ outcome is preserved, with a warning that specific verification steps were not
 supplied; no provider or implementation details are invented.
 Confirm atomically approves that exact draft once and creates one durable
 task; Reject and expiry prevent dispatch. Approval expires after 30 minutes.
-The task sends one native FORGE conversation turn with the Quick conversation's
-selected or configured model; for Runtime default, it reads the effective model
-from the owned default-agent session and fails before dispatch if unavailable.
-It instructs the Gateway's `gh`
-skill to create one issue with the `forge` label, assign Copilot and return its
-URL. The turn creates the labelled issue first, retains its URL and number, then
-uses the documented issues-assignees REST API through native `gh api` to assign
-`copilot-swe-agent[bot]`. Success requires verifying the returned Bot's Copilot
-app identity, not one display login. A confirmed rejection keeps the existing
-issue; an uncertain response is reported as unknown, never as unassigned without
-readback. Neither uncertain creation nor uncertain assignment is retried.
-Native command approvals remain in force. Ambiguous submissions are not
-replayed automatically. Athena does not execute `gh` or write to GitHub.
+Athena performs one GitHub write: confirmed Forge issue create/label/assign.
+It uses the documented issue creation REST API with the `forge` label and
+`copilot-swe-agent[bot]` assignee in the same request, using the separate
+server-only `FORGE_GITHUB_TOKEN`. Success requires the returned label and Bot
+Copilot app identity, not merely HTTP success. Incomplete evidence is reported
+as unverified. A lost or ambiguous response is unknown, never automatically
+retried; check GitHub before taking further action. A process restart also
+prevents dispatch of an old queued delivery. Once confirmed, delivery cannot be
+cancelled while its write may start or be in flight. FORGE does not execute it.
 Reload restores pending drafts, their approval state and confirmed task results
 as separate **FORGE task artifacts** in the originating owned conversation.
 These are Athena records, not manufactured native transcript messages. Reading
@@ -134,23 +130,30 @@ empty project.
    protected-branch merge gate, not deployments outside GitHub.
 2. Create `forge`, `blocked`, `rollback` and `escaped-defect` labels in each
    scoped repository.
-3. Authenticate the OpenClaw `gh` skill on the Gateway host with the intended
-   GitHub account. Pair Athena's native device with `operator.read`,
-   `operator.write`, and `operator.approvals`. Verify the Gateway
-   can execute the confirmed draft under its native tool and approval policy.
-   Drafting is tool-free and card approval does not bypass Gateway policy.
+3. Configure the stock OpenClaw per-agent tool policy so FORGE has drafting
+   and chat only, with no shell, execution, file-write or GitHub-write tools.
+   Verify the effective tools independently; skill visibility alone is not
+   proof of the effective boundary. Pair Athena's native device as required
+   for its other native conversations.
 4. Configure scoped repositories and the default repo in Admin → FORGE, then
    deploy Athena; startup applies Forge defaults and the browser clears any
    saved per-user Code model choice.
-5. In Admin → FORGE, refresh the read-only Gateway agent, skill, FORGE model
-   catalogue and model-auth checks. These do not prove inference, `gh`
-   authentication, repository assignability or native approval authority;
-   the FORGE turn remains **Unverified** until actually exercised. The stock
-   `github` skill is guidance for native execution, not a `github` RPC. Check
-   the Gateway account and Copilot assignability through normal native operator
-   procedures without copying credentials. The read-only board widget uses a
-   separate credential. No Gateway plugin installation is needed for Deliver.
-   Run the Deliver, Quick and refusal smoke checks after normal Admin sign-in.
+5. Supply `FORGE_GITHUB_TOKEN` only in Athena's private server environment;
+   Athena reads it at startup. Managed Compose uses its private runtime env
+   file; for existing Compose deployments follow the operator-reviewed
+   configuration refresh and app recreation procedure. A restart alone does
+   not reload a changed Compose env file.
+   Use a fine-grained user token restricted to the configured repositories.
+   GitHub documents metadata read and actions, contents, issues and pull
+   requests read/write for Copilot assignment; see [GitHub's API guide](https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-via-the-api).
+   Admin reports presence and read reachability, not unproven write permissions.
+   The separate read-only Board widget credential must not be reused.
+   The FORGE tools tile remains unknown without effective-policy evidence.
+   Run Deliver, Quick and refusal smoke checks after normal Admin sign-in.
+
+**Assumptions:** contents write is required for assignment; every in-scope
+repository's default branch remains protected by required PR review and CI.
+This protects that branch, not external deployments.
 
 Rollback: revert the PR and redeploy.
 

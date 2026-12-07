@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { applyForgeSettings, migrateForgeSettings } = require('../lib/forgeSettings');
 const { forgeReadiness } = require('../lib/forgeReadiness');
+const { createForgeIssue, makeForgeDraft } = require('../lib/forgeDelivery');
 const { applyGatewaySettings, gatewayRuntimeEnv } = require('../lib/gatewayIntegrationSettings');
 
 const settings = { integrations: { unrelated: 'retained' } };
@@ -25,6 +26,8 @@ assert.deepEqual(applyForgeSettings({}, { forgeRepositories: repositories,
   forgeDefaultRepository: 'company/work' }), { forgeRepositories: repositories, forgeDefaultRepository: 'company/work' });
 assert.throws(() => applyForgeSettings({}, { forgeRepositories: [{ repository: 'bad', domain: 'Work' }] }),
   error => error.code === 'FORGE_INVALID_REPOSITORIES');
+assert.throws(() => applyForgeSettings({}, { forgeRepositories: [{ repository: 'owner/..', domain: 'Work' }] }),
+  error => error.code === 'FORGE_INVALID_REPOSITORIES');
 assert.throws(() => applyForgeSettings({}, { forgeRepositories: repositories,
   forgeDefaultRepository: 'elsewhere/repo' }), error => error.code === 'FORGE_INVALID_DEFAULT_REPOSITORY');
 console.log('Forge settings defaults and timeout validation passed');
@@ -32,49 +35,44 @@ console.log('Forge settings defaults and timeout validation passed');
 async function readinessChecks() {
   const calls = [];
   let stops = 0;
-  const skill = { name: 'github', skillKey: 'github', bundled: true, source: 'openclaw-bundled',
-    requirements: { bins: ['gh'] }, eligible: true, modelVisible: true, disabled: false,
-    blockedByAllowlist: false, blockedByAgentFilter: false };
   const gateway = {
-    methods: ['agents.list', 'skills.status'],
+    methods: ['agents.list'],
     async request(method, params) {
       calls.push({ method, params });
-      return method === 'agents.list' ? { agents: [{ id: 'forge' }] }
-        : { agentId: 'forge', skills: [skill] };
+      return { agents: [{ id: 'forge' }] };
     },
     stop() { stops++; },
   };
   const health = await forgeReadiness({ connect: async () => gateway, timeoutMinutes: 10 });
-  assert.equal(health.skill.state, 'ready');
+  assert.equal(health.token.state, 'failed');
+  assert.equal(health.tools.state, 'unverified');
   assert.equal(health.turn.state, 'unverified');
   assert.equal(health.turn.label, 'Unverified');
   assert.equal(health.account, undefined);
   assert.equal(health.copilot, undefined);
   assert.equal(health.timeout.label, '10 minutes');
-  assert.deepEqual(calls, [{ method: 'agents.list', params: {} },
-    { method: 'skills.status', params: { agentId: 'forge' } }]);
+  assert.deepEqual(calls, [{ method: 'agents.list', params: {} }]);
   assert.equal(stops, 1);
-
-  skill.modelVisible = false;
-  assert.equal((await forgeReadiness({ connect: async () => gateway })).skill.state, 'failed');
-  skill.modelVisible = undefined;
-  assert.equal((await forgeReadiness({ connect: async () => gateway })).skill.state, 'unverified');
-  skill.modelVisible = true;
-  skill.disabled = true;
-  assert.equal((await forgeReadiness({ connect: async () => gateway })).skill.state, 'failed');
-  skill.disabled = false;
-  skill.source = 'openclaw-workspace';
-  assert.equal((await forgeReadiness({ connect: async () => gateway })).skill.state, 'unverified');
-  skill.source = 'openclaw-bundled';
-
   const missing = await forgeReadiness({ connect: async () => ({ ...gateway,
     request: async () => ({ agents: [{ id: 'main' }] }) }) });
   assert.equal(missing.turn.state, 'failed');
-  assert.equal(missing.skill.state, 'unverified');
-  const wrongAgent = await forgeReadiness({ connect: async () => ({ ...gateway,
-    request: async method => method === 'agents.list' ? { agents: [{ id: 'forge' }] }
-      : { agentId: 'main', skills: [skill] } }) });
-  assert.equal(wrongAgent.skill.state, 'failed');
+  assert.equal(missing.tools.state, 'unverified');
+  const fetchCalls = [];
+  const tokenHealth = await forgeReadiness({ connect: async () => gateway, token: 'fixture-secret',
+    repositories: [{ repository: 'owner/private', domain: 'Private' }],
+    fetchImpl: async (url, options) => {
+      fetchCalls.push(url);
+      assert.equal(options.headers.Authorization, 'Bearer fixture-secret');
+      return { ok: true, json: async () => ({ full_name: 'owner/private' }) };
+    } });
+  assert.deepEqual(fetchCalls, ['https://api.github.com/user', 'https://api.github.com/repos/owner/private']);
+  assert.equal(tokenHealth.token.state, 'unverified');
+  assert.match(tokenHealth.token.label, /reachable/);
+  assert.match(tokenHealth.token.detail, /do not verify token permissions/);
+  assert(!JSON.stringify(tokenHealth).includes('fixture-secret'));
+  const failedToken = await forgeReadiness({ connect: async () => gateway, token: 'fixture-secret',
+    fetchImpl: async () => ({ ok: false }) });
+  assert.equal(failedToken.token.state, 'failed');
   for (const scenario of ['available', 'unavailable', 'malformed', 'error']) {
     const methods = [...gateway.methods, 'models.list', 'models.authStatus'];
     const probeCalls = [];
@@ -95,23 +93,42 @@ async function readinessChecks() {
     assert.equal(result.turn.state, ['unavailable', 'malformed'].includes(scenario) ? 'failed' : 'unverified');
     assert(probeCalls.some(call => call.method === 'models.list' && call.params.agentId === 'forge'
       && call.timeout === 5000), 'Real FORGE model preflight is bounded');
-    assert(probeCalls.every(call => ['agents.list', 'skills.status', 'models.list', 'models.authStatus']
+    assert(probeCalls.every(call => ['agents.list', 'models.list', 'models.authStatus']
       .includes(call.method)), 'Health grants no exec, session mutation or model turn');
     assert(!JSON.stringify(result).includes('private token'));
     for (const value of Object.values(result).filter(value => value.state === 'unverified')) {
-      assert.equal(value.label, 'Unverified');
-      assert(value.detail.split(/\s+/).length <= 6, 'Unavailable reasons fit six words');
+      assert(value.detail);
     }
   }
   let error;
   const unavailable = await forgeReadiness({ connect: async () => { throw new Error('private data'); },
     timeoutMinutes: 16, onError: value => { error = value; } });
-  assert.equal(unavailable.skill.state, 'unverified');
+  assert.equal(unavailable.tools.state, 'unverified');
   assert.equal(unavailable.turn.state, 'unverified');
   assert.equal(unavailable.timeout.state, 'failed');
   assert.deepEqual(error, { code: 'forge_gateway_read_failed' });
   assert(!JSON.stringify(unavailable).includes('private data'));
   console.log('Forge readiness evidence and unavailable states passed');
+}
+
+async function deliveryResponseChecks() {
+  const draft = makeForgeDraft('Change the README', 'owner/repo', 'forge');
+  for (const scenario of ['http', 'invalid-json', 'wrong-url', 'lost']) {
+    let writes = 0;
+    const result = await createForgeIssue({ draft, repository: 'owner/repo', token: 'fixture-secret',
+      fetchImpl: async () => {
+        writes++;
+        if (scenario === 'lost') throw new Error('fixture-secret');
+        return { status: scenario === 'http' ? 500 : 201, json: async () => {
+          if (scenario === 'invalid-json') throw new Error('fixture-secret');
+          return { number: 1, html_url: 'https://github.com/other/repo/issues/1',
+            labels: [{ name: 'forge' }], assignees: [{ type: 'Bot', html_url: 'https://github.com/apps/copilot-swe-agent' }] };
+        } };
+      } });
+    assert.equal(writes, 1);
+    assert.equal(result.code, 'forge_delivery_unknown');
+    assert(!JSON.stringify(result).includes('fixture-secret'));
+  }
 }
 
 async function healthUiChecks() {
@@ -123,7 +140,7 @@ async function healthUiChecks() {
   const end = source.indexOf("  document.getElementById('forge-health-refresh')", start);
   assert(start >= 0 && end > start, 'Actual Forge health refresh is available for execution');
   const html = fs.readFileSync(path.join(__dirname, '../public/admin/index.html'), 'utf8');
-  const names = ['skill', 'turn', 'timeout'];
+  const names = ['token', 'tools', 'turn', 'timeout'];
   for (const name of names) {
     const tile = html.match(new RegExp(`<div id="forge-health-${name}"[^>]*>[\\s\\S]*?</div>`))?.[0];
     assert(tile && /data-state="running"/.test(tile) && /<small>Checking<\/small>/.test(tile),
@@ -174,4 +191,5 @@ async function healthUiChecks() {
   console.log('Forge health UI pending and failure states passed');
 }
 
-readinessChecks().then(healthUiChecks).catch(error => { console.error(error); process.exitCode = 1; });
+readinessChecks().then(deliveryResponseChecks).then(healthUiChecks)
+  .catch(error => { console.error(error); process.exitCode = 1; });
