@@ -815,6 +815,7 @@ function memoryRepository() {
     await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
     const repository = createAgentFabricRepository(db);
     const conversationId = require('node:crypto').randomUUID();
+    const conversationIds = new Set([conversationId]);
     const draft = require('../lib/forgeDelivery').makeForgeDraft('First line.\n- Second line.', 'owner/repo', 'forge');
     const createdIssues = [];
     const dispatches = [];
@@ -840,22 +841,23 @@ function memoryRepository() {
       },
     });
     const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
-      readConversation: async (owner, id) => owner === 'alice' && id === conversationId
+      readConversation: async (owner, id) => owner === 'alice' && conversationIds.has(id)
         ? { mode: 'agent', provider: 'openclaw', model: 'local/old' } : null,
-      validateModel: async (model, agent) => ({ ok: model === 'local/quick' && agent === 'forge' }),
+      validateModel: async (model, agent) => ({ ok: ['local/quick', 'local/configured'].includes(model) && agent === 'forge' }),
       adapters: new Map([['openclaw', adapter]]) });
     service.setDispatcher({ enqueue: async id => dispatches.push(id) });
+    let quickModel = '';
     const router = createAgentRouter({ service, repository, audit() {},
-      readIntegrations: () => ({ forgeRepositories: [{ repository: 'owner/repo', domain: 'Private' }] }) });
+      readIntegrations: () => ({ forgeRepositories: [{ repository: 'owner/repo', domain: 'Private' }], forgeQuickModel: quickModel }) });
     const call = (path, body, username = 'alice') => new Promise((resolve, reject) => {
       const res = { statusCode: 200, status(code) { this.statusCode = code; return this; },
         set() { return this; }, json(payload) { resolve({ status: this.statusCode, ...payload }); } };
       router.handle({ method: 'POST', url: path, session: { username }, body },
         res, error => reject(error || new Error('no response')));
     });
-    const createDraft = async () => {
+    const createDraft = async (model = 'local/quick', id = conversationId) => {
       const created = await call('/forge/draft', { repository: 'owner/repo',
-        request: 'First line.\n- Second line.', conversationId, model: 'local/quick' });
+        request: 'First line.\n- Second line.', conversationId: id, model });
       assert.equal(created.status, 202);
       await service.executeTask(created.task.id);
       return repository.getTask(created.task.id, 'alice', { includeObjective: true });
@@ -899,6 +901,18 @@ function memoryRepository() {
     await service.executeTask(uncertain.task.id);
     assert.equal(createdIssues.length, 2, 'unknown native outcome is never dispatched again');
     assert.equal((await repository.getTask(uncertain.task.id, 'alice')).error_code, 'native_submission_unknown');
+    quickModel = 'local/configured';
+    const configuredConversation = require('node:crypto').randomUUID();
+    conversationIds.add(configuredConversation);
+    const configured = await confirm(await createDraft('', configuredConversation));
+    assert.equal(configured.task.repository_context.chatModel, 'local/configured',
+      'Quick configuration takes precedence over unrelated conversation metadata');
+    quickModel = '';
+    const autoConversation = require('node:crypto').randomUUID();
+    conversationIds.add(autoConversation);
+    const auto = await confirm(await createDraft('', autoConversation));
+    assert.equal(auto.task.repository_context.chatModel, undefined,
+      'Auto leaves model selection to the native runtime');
     } finally {
       await db.close();
     }
