@@ -423,6 +423,7 @@ async function main() {
     requireFrostToken: requireToken, frostIngestLimiter: (_req, _res, next) => next(),
     frostEnabledWidgetIds: () => { reads++; return ['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']; },
     dal: { getPool: () => pool }, getKeeperEmbeddingConfig: embeddingConfig,
+    keeperDiagnostic: () => {},
     architecture: architectureFixture,
     require: name => {
       if (name === './lib/communicationCorpus') return { OWNER: 'communication:deployment' };
