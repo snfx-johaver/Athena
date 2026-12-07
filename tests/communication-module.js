@@ -304,7 +304,7 @@ async function main() {
         assertInvocationCurrent() { checks++; if (!current) throw new Error('revoked invocation'); } };
       const tool = registration.factory.create(context);
       for (const operation of ['send', 'review', 'delete', 'transfer-commit', 'create']) {
-        await assert.rejects(tool.execute('call', { service: 'mail', input: { operation, confirmed: true } }), /human approval/);
+        await assert.rejects(tool.execute('call', { service: 'mail', input: { operation, confirmed: true } }), /Unsupported communication read operation/);
       }
       assert.equal(calls, 0);
       assert.equal((await tool.execute('call', { service: 'accounts', input: { operation: 'list' } })).structuredContent.status, 200);
@@ -322,7 +322,7 @@ async function main() {
       assert.equal((await tool.execute('snapshot', { service: 'todo', input: snapshot })).structuredContent.status, 200);
       for (const operation of ['create', 'update', 'delete', 'checklist-create', 'checklist-update', 'checklist-delete']) {
         await assert.rejects(tool.execute('write', { service: 'todo', input: { ...snapshot, operation, confirmed: true } }),
-          /human approval/);
+          /Unsupported communication read operation/);
       }
       assert.equal(calls, 2, 'To Do snapshot is readable without admitting any task/checklist writes');
       assert.equal(checks, 4);

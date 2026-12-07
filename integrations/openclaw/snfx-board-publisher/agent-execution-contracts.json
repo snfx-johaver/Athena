@@ -195,7 +195,7 @@
           "resultSchema": "memory-hygiene-status-v1"
         },
         "memory.propose": { "capability": "memory.propose", "approval": "prepare" },
-        "memory.write_approved": { "capability": "memory.write", "approval": "execute" },
+        "memory.write_approved": { "capability": "memory.write", "approval": "prepare" },
         "knowledge.consolidate": { "capability": "artifact.create", "approval": "prepare" }
       },
       "tools": {
@@ -215,8 +215,8 @@
       "runtimes": ["openclaw"],
       "operations": {
         "media.search": { "capability": "media.read", "approval": "observe" },
-        "media.request": { "capability": "media.request", "approval": "execute" },
-        "library.refresh": { "capability": "media.refresh", "approval": "execute" },
+        "media.request": { "capability": "media.request", "approval": "prepare" },
+        "library.refresh": { "capability": "media.refresh", "approval": "prepare" },
         "download.inspect": { "capability": "investigation.run", "approval": "observe" }
       },
       "tools": {
@@ -230,12 +230,12 @@
     },
     "grid": {
       "mandate": "Diagnose and operate home-lab services, containers, storage, networking, observability, and deployment infrastructure.",
-      "decisionBoundary": "Read and diagnose freely; configuration changes, restarts, deletes, and production deploys require exact approval and post-change verification.",
+      "decisionBoundary": "Requested reversible changes use current native authority and readback, not extra human confirmation. Sends, payments, deletions and release operations retain exact approval/signing safeguards.",
       "runtimes": ["openclaw"],
       "operations": {
         "infrastructure.inspect": { "capability": "investigation.run", "approval": "observe" },
         "change.prepare": { "capability": "draft.create", "approval": "prepare" },
-        "service.change": { "capability": "infrastructure.write", "approval": "execute" }
+        "service.change": { "capability": "infrastructure.write", "approval": "prepare" }
       },
       "tools": {
         "openclaw": ["infrastructure_inspect", "postgres__*", "media__*", "unifi_network__read", "unifi_protect__read", "ollama__*", "web_search", "knowledge_search", "knowledge_get_document"]
@@ -249,11 +249,11 @@
     },
     "hearth": {
       "mandate": "Operate private household state, Home Assistant and family coordination; private communication belongs to NEXUS.",
-      "decisionBoundary": "Private household and family scope. Email, calendar, schedule management and private messaging belong to NEXUS; HEARTH has no channel-inspection or message preparation/send authority. Read automatically within existing authenticated access. Explicitly requested ordinary reversible lights and media controls need no redundant approval only through a verified argument-bounded routine-control runtime policy; an unavailable policy grants no mutation authority. Destructive and security-sensitive actions require exact target/action confirmation; safety and security actions escalate to SENTINEL. Preserve explicit no-write and user limits.",
+      "decisionBoundary": "Private household and family scope. Email, calendar, schedule management and private messaging belong to NEXUS; HEARTH has no channel-inspection or message preparation/send authority. Requested reversible controls need no extra human confirmation. Preserve current native permissions, exact targets, readback, no-write and user limits; unavailable tools grant no authority. Sends, payments and deletions retain exact effect approval. SENTINEL findings are suggestions, never a gate.",
       "runtimes": ["openclaw"],
       "operations": {
         "home.inspect": { "capability": "home.read", "approval": "observe" },
-        "home.control": { "capability": "home.control", "approval": "execute" }
+        "home.control": { "capability": "home.control", "approval": "prepare" }
       },
       "tools": {
         "openclaw": ["homeassistant.read", "homeassistant.write", "knowledge_search", "knowledge_get_document"]
