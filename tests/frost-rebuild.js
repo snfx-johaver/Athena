@@ -60,9 +60,10 @@ check('direct-first guidance keeps autonomy and methods optional without hiding 
   assert.match(FROST_GUIDANCE, /Compose only the capabilities needed/);
   assert.match(FROST_GUIDANCE, /no extra approval gates/);
   assert.match(FROST_GUIDANCE, /Simple replies remain\nlightweight/);
-  assert.match(FROST_GUIDANCE, /This changes neither\nexisting permissions/);
+  assert.match(FROST_GUIDANCE, /Keep credentials at existing tool boundaries/);
+  assert.match(FROST_GUIDANCE, /FORGE's durable task API and approved native-turn/);
   assert.match(FROST_GUIDANCE, /Keep routine execution details in Activity/);
-  assert.match(FROST_GUIDANCE, /without repeating\ncompleted effects/);
+  assert.match(FROST_GUIDANCE, /without repeating\s+completed effects/);
   assert.match(CAPABILITY_COMPOSITION_SKILL, /not mandatory calls before every answer/);
 });
 
@@ -148,10 +149,15 @@ check('Frost policy is goal-led and preserves the native authority boundary', ()
   assert.match(FROST_GUIDANCE, /credentials and effect authority stay at native tool and source boundaries/);
   assert.match(FROST_GUIDANCE, /ACT > OBSERVE > ADAPT/);
   assert.match(FROST_GUIDANCE, /dynamically compose relevant permitted tools and skills/);
-  assert.match(FROST_GUIDANCE, /Consequential effects use native approval controls/);
+  assert.match(FROST_GUIDANCE, /Ask only before external send, pay or delete through native approval controls/);
   assert.match(FROST_GUIDANCE, /Workers are isolated execution contexts/);
   assert.match(FROST_GUIDANCE, /main's private memory/);
-  assert.match(FROST_GUIDANCE, /Scout and work-system integration are not part of this rebuild/);
+  assert.match(FROST_GUIDANCE, /Microsoft 365 means the family tenant: Mail, Calendar, OneDrive and To Do, not Teams/);
+  assert.match(FROST_GUIDANCE, /SENTINEL queues fixes for GRID and never blocks Frost/);
+  assert.match(FROST_GUIDANCE, /NEXUS chooses a fast answer or a task/);
+  assert.match(FROST_GUIDANCE, /ECHO owns voice, performance and quality/);
+  assert.match(FROST_GUIDANCE, /Live source > Keeper fact > recall/);
+  assert.doesNotMatch(FROST_GUIDANCE, /\bHUB\b|\bScout\b/);
   for (const guidance of [FROST_GUIDANCE, FROST_CONTEXT_SKILL, CAPABILITY_COMPOSITION_SKILL]) {
     assert.match(guidance, /autonomous Workshop/);
     assert.match(guidance, /30 days/);
@@ -506,7 +512,7 @@ check('all agents use one verified identity and voice, not legacy specialist pro
     assert.doesNotMatch(guidance, /### Direct before delegated|## One native reasoning loop/);
     assert.match(canonical, /identity and working style of OpenClaw's primary agent/);
     assert.match(canonical, /not another agent layer, router or orchestrator above OpenClaw/);
-    assert.match(canonical, /A persona changes the expertise/);
+    assert.match(canonical, /A lens changes expertise, not tool credentials/);
     assert.match(guidance, /cognitive partner and virtual Council lead/);
     assert.match(guidance, /clear, neutral language/);
     assert.doesNotMatch(guidance, /Joris|Haverkort|English butler|Best, Joris|Microsoft-aligned|The Loop/);

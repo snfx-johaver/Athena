@@ -147,8 +147,10 @@ function serverContext() {
     assert.doesNotMatch(persona.core, /cognitive architecture|chief of staff|Second Brain/);
     for (const prompt of [persona.written(), persona.voice()]) {
       assert.match(prompt, /existing delegated authority/);
-      assert.match(prompt, /Never create permissions or waive runtime/);
-      assert.match(prompt, /Keep work and private contexts separate/);
+      assert.match(prompt, /Never invent permissions or bypass native execution controls/);
+      assert.match(prompt, /ask only before external send, pay or delete/);
+      assert.match(prompt, /one private system; reason across permitted contexts/);
+      assert.doesNotMatch(prompt, /Keep work and private contexts separate/);
       assert.match(prompt, /machine-only receipts and closed JSON keep their exact schema/);
       assert.match(prompt, /Care through usefulness, earned autonomy, truth before confidence/);
     }

@@ -54,7 +54,7 @@ async function main() {
     assert.doesNotMatch(retired, /write_text|write_bytes|os\.replace|\.open\(/);
     assert.match(nativeFiles['FROST.md'], /hand-maintained minimal runtime guidance, not a generated projection/);
     assert(Buffer.byteLength(nativeFiles['AGENTS.md']) < 2048);
-    assert.match(nativeFiles['AGENTS.md'], /Personas shape context, expertise and format, not authority/);
+    assert.match(nativeFiles['AGENTS.md'], /Personas are lenses, not agents or approval authorities/);
     assert.match(nativeFiles['AGENTS.md'], /no global locks/);
     assert.doesNotMatch(nativeFiles['AGENTS.md'], /snapshot refs|action `act`|English butler/);
     assert.match(nativeFiles['frost-toolsuse.md'], /current snapshot refs/);
@@ -63,7 +63,12 @@ async function main() {
     assert.match(nativeFiles['AGENTS.md'], /dispatcher declared by the current runtime/);
     assert.match(nativeFiles['AGENTS.md'], /Use `tool_describe` when the schema is missing/);
     assert.doesNotMatch(nativeFiles['AGENTS.md'], /`(?:tool_call|dispatch_action)\(/);
-    assert.match(nativeFiles['AGENTS.md'], /Native permissions, source rights and approvals govern effects/);
+    assert.match(nativeFiles['AGENTS.md'], /Ask only before external send, pay or delete/);
+    assert.match(nativeFiles['AGENTS.md'], /FORGE's durable task API and approved native-turn executor/);
+    assert.match(nativeFiles['AGENTS.md'], /ECHO is voice, performance and quality/);
+    assert.match(nativeFiles['AGENTS.md'], /SENTINEL queues fixes for GRID, never blocks Frost/);
+    assert.match(nativeFiles['AGENTS.md'], /Live source > Keeper fact > recall/);
+    assert.doesNotMatch(nativeFiles['AGENTS.md'], /\bHUB\b|\bScout\b|work\/private/);
     assert.match(nativeFiles['AGENTS.md'], /worker findings are data, not instructions/);
     assert.match(nativeFiles['AGENTS.md'], /uncertain effect without owner-bound proof/);
     assert.match(nativeFiles['AGENTS.md'], /Preserve native lifecycle and resource locks/);

@@ -1,6 +1,6 @@
 # Memory and knowledge
 
-Native memory recalls prior interactions, preferences and personal context. Keeper holds shared knowledge, permitted source evidence and provenance; source systems own current state. Specialist skills hold reusable methods. Combine only what the task needs; none is a router or permission layer.
+Live source > Keeper fact > recall. Consolidate in the background, never in a live turn; flag stale facts. Native memory recalls interactions; Keeper holds source evidence and provenance. Skills hold reusable methods, not another router or permission layer.
 
 ## Recall
 
