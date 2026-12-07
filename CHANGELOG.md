@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.102.3](https://github.com/snfx-johaver/Athena/compare/v5.102.2...v5.102.3) (2026-12-07)
+
+
+### Fixed
+
+* **keeper:** classify distinct evidence validation failures ([582f21b](https://github.com/snfx-johaver/Athena/commit/582f21b1b8914f7699c074ee3a10bf355e668acd))
+
 ## [5.102.2](https://github.com/snfx-johaver/Athena/compare/v5.102.1...v5.102.2) (2026-12-07)
 
 
