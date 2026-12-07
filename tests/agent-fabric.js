@@ -1366,14 +1366,25 @@ function memoryRepository() {
       }]]),
     });
 
-    await check('execute-class results fail closed without a durable approval', async () => {
+    await check('reversible execution retains readback without requiring a redundant human approval', async () => {
       const repository = memoryRepository();
+      let validation = ['light.kitchen re-read as off'];
+      const decisions = [];
       const service = createAgentFabric({
         repository,
         adapters: new Map([['openclaw', {
-          capabilities: { supportsConversation: false, supportsApprovals: true },
-          async startTask(task) {
+          capabilities: { supportsConversation: false, supportsApprovals: false },
+          async startTask(task, context) {
             assert.strictEqual(task.repository_context.execution.operation, 'home.control');
+            context.registerApprovalResolver(async (approval, decision) => {
+              assert.equal(approval.source_id, 'exact-home-action');
+              decisions.push(decision);
+            });
+            const event = { type: 'approval.requested', sourceKind: 'plugin',
+              sourceId: 'exact-home-action', actionFingerprint: 'a'.repeat(64),
+              approvalPolicy: require('../lib/approvalContracts').approvalPolicyFor({ tool: 'home.control' }) };
+            await context.onLifecycleEvent(event);
+            await context.onLifecycleEvent(event);
             return {
               ok: true,
               text: 'Kitchen lights switched off.',
@@ -1384,7 +1395,7 @@ function memoryRepository() {
                 summary: 'Kitchen lights switched off.',
                 evidence: ['light.kitchen was on'],
                 changes: ['light.kitchen off'],
-                validation: ['light.kitchen re-read as off'],
+                validation,
                 handoffs: [],
                 errors: [],
               },
@@ -1408,9 +1419,19 @@ function memoryRepository() {
       assert.strictEqual(created.task.repository_context.execution.capability, 'home.control');
       await service.executeTask(created.task.id);
       const task = await repository.getTask(created.task.id);
-      assert.strictEqual(task.status, 'failed');
-      assert.strictEqual(task.error_code, 'execution_missing_approval');
-      assert.strictEqual(repository.artifacts.length, 0);
+      assert.strictEqual(task.status, 'completed');
+      assert.strictEqual(repository.approvals.size, 0);
+      assert.strictEqual(repository.artifacts.length, 1);
+      assert.deepEqual(decisions, ['approved'], 'duplicate native requests never repeat an effect resolution');
+      validation = [];
+      const unverified = await service.createTask({
+        objective: 'Switch off the kitchen lights', runtimeId: 'openclaw', agentId: 'hearth',
+        execution: { operation: 'home.control', approvalMode: 'prepare', contextRefs: ['light.kitchen'] },
+      }, 'owner@example.com');
+      assert.equal(unverified.ok, true);
+      await service.executeTask(unverified.task.id);
+      assert.equal((await repository.getTask(unverified.task.id)).error_code, 'execution_unvalidated',
+        'removing human confirmation never removes independent readback requirements');
     });
 
     await check('structured execution fails closed without a receipt', async () => {
@@ -1515,7 +1536,7 @@ function memoryRepository() {
     assert.strictEqual(repository.events.at(-1).event_type, 'task.failed');
   });
 
-  await check('unsupported runtime failure remains explicit', async () => {
+  await check('retired Scout admission creates no work and retained unsupported tasks remain explicit', async () => {
     const repository = memoryRepository();
     const service = createAgentFabric({
       repository,
@@ -1525,12 +1546,18 @@ function memoryRepository() {
       }]]),
     });
     service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
-    const created = await service.createTask({
+    const admission = await service.createTask({
       objective: 'Run a work task',
       runtimeId: 'copilot',
     }, 'owner@example.com');
-    await service.executeTask(created.task.id);
-    const task = await repository.getTask(created.task.id);
+    assert.strictEqual(admission.status, 410);
+    assert.strictEqual(repository.tasks.size, 0);
+    const retained = await repository.createTask({
+      owner: 'owner@example.com', objective: 'Existing task', runtimeId: 'copilot',
+      capabilityProfiles: [], repositoryContext: {},
+    });
+    await service.executeTask(retained.id);
+    const task = await repository.getTask(retained.id);
     assert.strictEqual(task.status, 'failed');
     assert.strictEqual(task.error_code, 'transport_not_verified');
   });
@@ -2968,6 +2995,62 @@ function memoryRepository() {
     assert.match(queries[3].sql, /< 3/);
   });
 
+  await check('restart recovery dispatches only durably never-claimed native input', async () => {
+    const queued = [];
+    const service = createAgentFabric({ repository: {
+      async listUnclaimedNativeTasks() { return [{ id: 'unclaimed' }, { id: 'claimed-during-read' }]; },
+      async isQueuedUnclaimed(id) { return id === 'unclaimed'; },
+      async recoverStaleTasks() { return []; },
+    } });
+    service.setDispatcher({ async enqueue(id) { queued.push(id); } });
+    await service.recoverStaleTasks();
+    assert.deepEqual(queued, ['unclaimed']);
+  });
+
+  await check('native chat dispatch remains responsive while every background slot is occupied', async () => {
+    const source = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'jobs', 'agentDispatch.js'), 'utf8');
+    let processor;
+    const started = [];
+    const finishes = [];
+    class Worker {
+      constructor(_name, run, options) {
+        assert.equal(options.concurrency, 2);
+        processor = run;
+      }
+      on() {}
+      async close() {}
+    }
+    class Queue {
+      constructor() { throw new Error('foreground must not depend on occupied Redis workers'); }
+    }
+    const context = { module: { exports: {} }, require: () => ({ Queue, Worker }),
+      console, setInterval, clearInterval };
+    require('vm').runInNewContext(source, context);
+    const claimed = new Set();
+    const dispatcher = context.module.exports.createAgentDispatcher({ service: {
+      async recoverStaleTasks() {},
+      async isNativeForegroundTask(id) { return id === 'foreground'; },
+      async canDispatchTask(id) { return !claimed.has(id); },
+      async executeTask(id) {
+        if (claimed.has(id)) return;
+        claimed.add(id);
+        started.push(id);
+        await new Promise(resolve => finishes.push(resolve));
+      },
+    } });
+    dispatcher.start();
+    const backgrounds = [processor({ data: { taskId: 'background-one' } }),
+      processor({ data: { taskId: 'background-two' } })];
+    await Promise.all([dispatcher.enqueue('foreground'), dispatcher.enqueue('foreground')]);
+    assert.deepEqual(started, ['background-one', 'background-two', 'foreground']);
+    assert.equal(await dispatcher.ownsTask('foreground'), true);
+    assert.equal(await dispatcher.cancel('foreground'), false, 'running cancellation stays with exact native service');
+    finishes.forEach(finish => finish());
+    await Promise.all(backgrounds);
+    await dispatcher.close();
+    await assert.rejects(dispatcher.enqueue('foreground'), /closing/);
+  });
+
   await check('retained terminal dispatch jobs are replaced only for durable never-claimed tasks', async () => {
     const fs = require('fs');
     const path = require('path');
@@ -3275,10 +3358,44 @@ function memoryRepository() {
       ]);
       assert.equal(nativeConcurrent.filter(Boolean).length, 1, 'native idempotency is atomic in PostgreSQL');
       const nativeTask = nativeConcurrent.find(Boolean);
+      await db.exec(`DROP INDEX idx_frost_native_session_active;
+        CREATE UNIQUE INDEX idx_frost_native_conversation_active
+        ON frost_agent_tasks(owner, (repository_context->'nativeAgent'->>'conversationId'))
+        WHERE repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+          AND status IN ('queued', 'running', 'delegated', 'waiting_for_approval', 'cancellation_requested');`);
+      await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+      assert.equal((await repository.getTask(nativeTask.id)).correlation_id, nativeInput.correlationId,
+        'index migration retains existing native task and request identities');
       assert.equal(await repository.createTask({ ...nativeInput, correlationId: crypto.randomUUID() }), null,
         'same conversation cannot start concurrent native turns');
+      const backgrounds = await Promise.all(['one', 'two'].map(key => repository.createTask({
+        ...nativeInput, correlationId: crypto.randomUUID(), repositoryContext: { nativeAgent: {
+          ...nativeInput.repositoryContext.nativeAgent, executionMode: 'background', sessionKey: `task-session-${key}`,
+        } },
+      })));
+      assert(backgrounds.every(Boolean), 'two task-owned sessions coexist with the original conversation');
+      assert.equal((await repository.getActiveNativeConversationTask(nativeInput.owner,
+        nativeInput.repositoryContext.nativeAgent.conversationId)).id, nativeTask.id);
+      const background = backgrounds[0];
+      await repository.updateTask(background.id, { status: 'running' });
+      assert.equal((await repository.getNativeSourceTask('task-session-one',
+        nativeInput.repositoryContext.nativeAgent.runId)).id, background.id);
+      const inputId = crypto.randomUUID();
+      assert.equal(await repository.claimTaskMessage(background.id, 'foreign-owner', inputId, 'bound'), null);
+      const claims = await Promise.all([1, 2].map(() =>
+        repository.claimTaskMessage(background.id, nativeInput.owner, inputId, 'bound')));
+      assert.equal(claims.filter(claim => claim.created).length, 1, 'one native steering submission wins atomically');
+      const response = { ok: true, steering: { status: 'accepted', receiptPersisted: true } };
+      await repository.finishTaskMessage(background.id, inputId, 'bound', response);
+      await repository.updateTask(background.id, { status: 'completed' });
+      assert.deepEqual((await repository.claimTaskMessage(background.id, nativeInput.owner, inputId, 'bound')).result, response);
+      assert.equal(await repository.claimTaskMessage(background.id, nativeInput.owner, crypto.randomUUID(), 'fresh'), null,
+        'completed tasks return old steering receipts but admit no new input');
+      assert.equal((await repository.listUnclaimedNativeTasks()).some(task => task.id === nativeTask.id), true);
       const nativeRun = await repository.claimRun(nativeTask.id, 'openclaw');
       assert.ok(nativeRun);
+      assert.equal((await repository.listUnclaimedNativeTasks()).some(task => task.id === nativeTask.id), false,
+        'restart dispatch recovery never selects a previously claimed run');
       assert.equal(await repository.claimRun(nativeTask.id, 'openclaw'), null, 'claimed native turn cannot replay');
       await db.query("UPDATE frost_agent_tasks SET updated_at=NOW()-INTERVAL '31 minutes' WHERE id=$1", [nativeTask.id]);
       await repository.recoverNativeTasks([]);

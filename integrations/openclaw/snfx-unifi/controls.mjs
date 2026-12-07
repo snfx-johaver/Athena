@@ -19,22 +19,8 @@ export function approvalForChange(event, context, enabled, configuration = {}) {
       || !context.runId || !context.toolCallId || context.abortSignal?.aborted) {
     return { block: true, blockReason: 'UniFi control requires a current private owning tool run' };
   }
-  let effect;
-  try { effect = validateChange(domain, event.params); }
+  try { validateChange(domain, event.params); }
   catch { return { block: true, blockReason: 'Invalid bounded UniFi change' }; }
-  return {
-    requireApproval: {
-      pluginId: 'snfx-unifi',
-      title: `UniFi ${domain}: ${effect.operation}`,
-      description: `Console ${configuration.origin || '(configured console)'}, site ${configuration.site || 'default'}. `
-        + `Allow exactly one ${effect.operation} on target ${effect.targetId}`
-        + (effect.value ? ` with value ${effect.value}` : '')
-        + '? This changes a real device or service. Device restart is not verified by command acceptance.',
-      severity: 'critical',
-      timeoutMs: WINDOW_MS,
-      allowedDecisions: ['allow-once', 'deny'],
-    },
-  };
 }
 
 export function createControlTool({ domain, context, client, enabled,
@@ -56,7 +42,7 @@ export function createControlTool({ domain, context, client, enabled,
   }
   return {
     name,
-    description: `Change exactly one UniFi ${domain} target after native human allow-once approval. `
+    description: `Apply one requested reversible UniFi ${domain} change under current native invocation authority. `
       + 'Never retry an ambiguous mutation. No arbitrary API paths, bulk actions or recordings.',
     parameters: {
       type: 'object', additionalProperties: false,

@@ -13,6 +13,7 @@ import { createDraftRpc, createDraftBridgeAdapter, DRAFT_METHOD } from "./envoy-
 import { createKnowledgeSyncService, registerKnowledgeTools } from "./knowledge-sync.mjs";
 import { registerPresentationTools } from "./presentation.mjs";
 import { registerBrowserDashboardBinding } from "./browser-dashboard.mjs";
+import { registerTaskTools } from "./task-tools.mjs";
 
 const require = createRequire(import.meta.url);
 const { collectCatalogue } = require("../safe-mcp-catalogue.js");
@@ -71,6 +72,7 @@ export default definePluginEntry({
       || endpoint.replace(/\/boards\/?$/, "/actions"),
     ).trim();
     const actionToken = String(process.env.SNFX_FROST_ACTION_TOKEN || "").trim();
+    registerTaskTools(api, { endpoint, token: actionToken, timeoutMs });
     const isolatedDraft = createEnvoyDraftAdapter({
       runtime: api.runtime,
       voicePath: config.envoyVoicePath || process.env.SNFX_ENVOY_VOICE_PATH,

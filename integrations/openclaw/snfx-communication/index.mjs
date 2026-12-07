@@ -101,13 +101,13 @@ export default definePluginEntry({
       contextVersion: 2,
       create: context => ({
         name: 'communication_read',
-        description: 'Read connected personal Calendar, Contacts, To Do and Email through Athena using {service,input:{operation,...}}. Discover account IDs using accounts/list. Calendar reads use calendars then events with accountId, calendarId, start and end. To Do reads use lists then snapshot with accountId and an optional returned listId. Email reads use accounts, folders, list or read with returned IDs. Account credentials stay in Athena. Use a shared widget for explicit review of edits, transfers, deletions or sending; this read tool cannot authorize or execute them.',
+        description: 'Read connected personal Calendar, Contacts, To Do and Email through Athena using {service,input:{operation,...}}. Discover account IDs using accounts/list. Calendar reads use calendars then events with accountId, calendarId, start and end. To Do reads use lists then snapshot with accountId and an optional returned listId. Email reads use accounts, folders, list or read with returned IDs. Account credentials stay in Athena. Use the appropriate authorized native capability for writes; this read tool cannot execute them. Sends, payments and deletions retain exact effect approval.',
         parameters: { type: 'object', additionalProperties: false, required: ['service', 'input'],
           properties: { service: { type: 'string', enum: [...services] },
             input: { type: 'object', properties: { operation: { type: 'string' } }, required: ['operation'] } } },
         async execute(_toolCallId, params, signal) {
           if (!params || !readOperations[params.service]?.has(params.input?.operation)) {
-            throw new Error('Review this change through the shared Communication widget. AI-supplied confirmation is not human approval.');
+            throw new Error('Unsupported communication read operation; use the appropriate authorized native capability.');
           }
           const assertCurrent = () => {
             signal?.throwIfAborted();

@@ -339,7 +339,7 @@ const { createAgentFabricRepository } = require('./migrate/agentFabricRepository
 const { createRuntimeAdapters, createNativeAgentAdmission } = require('./lib/agentRuntimeAdapters');
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
-const { createAgentRouter } = require('./lib/agentRouter');
+const { createAgentRouter, createNativeTaskRouter } = require('./lib/agentRouter');
 const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkflow');
 const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
 const { createNativeConversations } = require('./lib/nativeConversations');
@@ -405,6 +405,7 @@ const nativeConversations = createNativeConversations({
 });
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
+  backgroundTasksEnabled: () => isBackgroundTasksEnabled(readJSON('settings.json'), process.env),
   readForgeIntegrations: () => normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {},
   resolveForgeToken: () => instanceSettingsPersistence.readForgeGithubToken().token,
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
@@ -1672,6 +1673,11 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
       ...context, message: error.message,
     }),
   });
+  app.use('/api/frost/native-tasks', createNativeTaskRouter({
+    service: agentFabricService, repository: agentFabricRepository,
+    requireToken: requireFrostActionRuntime, writeLimiter: frostIngestLimiter,
+    audit: (...args) => dal.audit.log(...args),
+  }));
   app.use('/api/frost/presentation', createFrostPresentationRouter({
     requireToken: requireFrostToken,
     writeLimiter: frostIngestLimiter,
@@ -2017,6 +2023,9 @@ function requireFrostActionRuntime(req, res, next) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
+  if (runtime === 'scout' && /^\/api\/frost\/actions\/(?:claim|[^/]+\/prepare)\/?$/.test(req.path || '')) {
+    return res.status(410).json({ error: 'Scout execution is retired. Use the private native task path; retained receipts remain available.' });
+  }
   req.frostActionRuntime = runtime;
   next();
 }

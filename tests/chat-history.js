@@ -752,7 +752,8 @@ async function testNativeRootRecovery() {
        VALUES ($1, 'alice', 'Native root', 'Private input', 'openclaw', 'main', $2, $3::jsonb,
          'completed', $4, NULL)`,
       [id, turnId, JSON.stringify({ nativeAgent: { origin: 'openclaw-native-v1',
-        conversationId: conversation.id, runId } }), changes.answer ?? answer],
+        conversationId: conversation.id, runId,
+        ...(changes.background ? { executionMode: 'background' } : {}) } }), changes.answer ?? answer],
     );
     await db.query(
       `INSERT INTO frost_agent_runs (task_id, runtime_id, status, result_summary, completed_at)
@@ -769,6 +770,12 @@ async function testNativeRootRecovery() {
   }
   try {
     await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+    const background = await fixture({ background: true });
+    assert.deepEqual(await repository.recoverNativeAnswers('alice', background.conversation.id), [],
+      'background task results stay in their task record, not another native conversation transcript');
+    await assert.rejects(repository.append('alice', background.conversation.id, {
+      role: 'assistant', content: answer, metadata: { taskId: background.id },
+    }), /Authoritative native root answer is unavailable/);
     const original = await fixture();
     await repository.append('alice', original.conversation.id, { role: 'user', content: 'Original request' });
     await db.query("UPDATE frost_chat_messages SET created_at='2026-10-20T10:00:00Z' WHERE conversation_id=$1",

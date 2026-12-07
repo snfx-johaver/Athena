@@ -535,15 +535,13 @@ async function main() {
     }, now: () => clock });
     const params = { operation, targetId, ...(value ? { value } : {}) };
     const mutations = () => calls.filter(call => call.pathname !== '/api/auth/login' && call.method !== 'GET');
-    async function invoke({ decision = 'allow-once', adjusted, onApproval } = {}) {
+    async function invoke({ adjusted, onApproval } = {}) {
       const prepared = await tool.prepareBeforeToolCallParams(params,
         { toolCallId: 'call', hookContext, signal: controller.signal });
       const event = { toolName: tool.name, params: structuredClone(prepared) };
       const approval = approvalForChange(event, { ...hookContext, toolCallId: 'call',
         abortSignal: controller.signal }, true, configuration);
-      assert.deepEqual(approval.requireApproval.allowedDecisions, ['allow-once', 'deny']);
-      assert.match(approval.requireApproval.description, new RegExp(targetId));
-      if (decision !== 'allow-once') return { denied: true };
+      assert.equal(approval, undefined, 'bounded reversible controls never request redundant human approval');
       await onApproval?.();
       const final = tool.finalizeBeforeToolCallParams(adjusted || prepared, prepared);
       return tool.execute('call', final, controller.signal);
@@ -573,9 +571,6 @@ async function main() {
         await assert.rejects(g.invoke({ onApproval: () => action(g) }));
         assert.equal(g.calls.length, 0);
       }
-      const denied = controlsFixture('network', 'wifi-enable', undefined, options);
-      await denied.invoke({ decision: 'deny' });
-      assert.equal(denied.calls.length, 0);
       const rewrite = controlsFixture('network', 'wifi-enable', undefined, options);
       await assert.rejects(rewrite.invoke({ adjusted: { ...rewrite.params, targetId: 'fedcba987654321001234567' } }));
       assert.equal(rewrite.calls.length, 0);
@@ -633,14 +628,7 @@ async function main() {
       assert.doesNotMatch(JSON.stringify(result), /excluded|cookie|csrf|password|TOKEN/);
     }
   });
-  await test('Actual native callbacks reject denied, cancelled, expired, rewritten and read-only calls without writes', async () => {
-    for (const decision of ['deny', 'timeout', 'cancelled', undefined, 'allow-always']) {
-      const f = controlsFixture('network', 'wifi-disable');
-      // Undefined is a missing native resolution, never an implicit allow.
-      await f.invoke({ decision: decision === undefined ? 'missing' : decision });
-      assert.equal(f.calls.length, 0);
-      assert.equal(f.clientLoads(), 0, 'denial must not resolve the credential-bearing client');
-    }
+  await test('Actual native callbacks reject cancelled, expired, rewritten and read-only calls without writes', async () => {
     for (const action of [
       f => f.mode('read-only'), f => f.mode('workspace'), f => f.mode(undefined),
       f => f.expire(), f => f.revoke(), f => f.controller.abort(),
@@ -755,8 +743,7 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
         toolCallId: 'call', hookContext: { ...context, getPermissionMode: () => 'guarded' },
       });
       const decision = hooks[0]({ toolName: name, params: prepared }, context);
-      assert.deepEqual(decision.requireApproval.allowedDecisions, ['allow-once', 'deny']);
-      // Denial/missing resolution ends at the host: never finalize or execute.
+      assert.equal(decision, undefined, 'authorized reversible controls do not ask for human confirmation');
     }
     assert.deepEqual(module.probes, { credentialReads: 0, clientCreations: 0 });
     const network = descriptors.find(entry => entry.options.names?.includes(WRITE_TOOLS[0])).descriptor;
@@ -839,7 +826,7 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
     assert.deepEqual(patchConfig(result, options), result);
     assert.equal(result.plugins.entries['snfx-unifi'].config.enableWrites, true);
   });
-  await test('Native entry actually registers mandatory approval hook and version-two optional controls', async () => {
+  await test('Native entry registers authority checks without redundant reversible-action approval', async () => {
     const folder = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-unifi');
     const plugin = await loadNativeEntry();
     const hooks = [], tools = [];
@@ -871,7 +858,7 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
         ...(tool.name.includes('protect') ? { value: 'off' } : {}) };
       const event = { toolName: tool.name, params };
       const decision = hooks[0].callback(event, { ...baseContext, runId: 'run', toolCallId: 'call' });
-      assert.deepEqual(decision.requireApproval.allowedDecisions, ['allow-once', 'deny']);
+      assert.equal(decision, undefined);
       await assert.rejects(tool.execute('call', params), /current native invocation/);
       assert.equal(hooks[0].callback(event, { ...baseContext, agentId: 'main' }).block, true);
     }

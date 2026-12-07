@@ -5,10 +5,10 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { createAgentRouter } = require('../lib/agentRouter');
+const { createAgentRouter, createNativeTaskRouter } = require('../lib/agentRouter');
 const { createAgentFabric } = require('../lib/agentFabric');
 const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
-const { nativeAgentModeEnabled, ORIGIN } = require('../lib/nativeAgentMode');
+const { nativeAgentContext, nativeAgentModeEnabled, ORIGIN } = require('../lib/nativeAgentMode');
 const { bindNativePresentation } = require('../lib/nativeAgentPresentation');
 const { sessionKeyFor } = require('../lib/openclawAgent');
 const { METHODS } = require('../lib/openclawConversation');
@@ -17,6 +17,17 @@ const { normalize: normalizeAttachments, MAX_TOTAL_BYTES } = require('../public/
 const conversationId = crypto.randomUUID();
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 let passed = 0;
+const nativeActionToken = 'native-action-fixture'.padEnd(32, '0');
+const scoutActionToken = 'scout-action-fixture'.padEnd(32, '0');
+const serverSource = read('server.js');
+const runtimeAuth = vm.runInNewContext(serverSource.slice(
+  serverSource.indexOf('function frostActionRuntimeToken('),
+  serverSource.indexOf('function frostKnowledgeToken('),
+) + '\nrequireFrostActionRuntime;', {
+  crypto, Buffer, logger: { security() {} }, process: { env: {
+    FROST_OPENCLAW_ACTION_TOKEN: nativeActionToken, FROST_SCOUT_ACTION_TOKEN: scoutActionToken,
+  } },
+});
 async function check(name, run) {
   await run();
   console.log(`ok ${name}`);
@@ -26,6 +37,8 @@ async function check(name, run) {
 function routeFixture({ enabled = true, admitted = true } = {}) {
   const tasks = new Map();
   const queued = [];
+  const inputs = new Map();
+  const steering = [];
   const env = { SNFX_NATIVE_AGENT_MODE_ENABLED: String(enabled) };
   const repository = {
     async getTaskByCorrelation(owner, correlation) {
@@ -34,6 +47,23 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
     async getTask(id, owner) {
       const task = tasks.get(id);
       return task && (!owner || task.owner === owner) ? task : null;
+    },
+    async getNativeSourceTask(sessionKey, runId) {
+      return [...tasks.values()].find(task => task.status === 'running'
+        && task.repository_context.nativeAgent.sessionKey === sessionKey
+        && task.repository_context.nativeAgent.runId === runId);
+    },
+    async listTasks(owner) { return [...tasks.values()].filter(task => task.owner === owner); },
+    async claimTaskMessage(taskId, owner, messageId, fingerprint) {
+      const key = `${taskId}:${messageId}`;
+      if (inputs.has(key)) return { ...inputs.get(key), created: false };
+      if (tasks.get(taskId)?.owner !== owner || tasks.get(taskId)?.status !== 'running') return null;
+      const input = { fingerprint, created: true };
+      inputs.set(key, input);
+      return input;
+    },
+    async finishTaskMessage(taskId, messageId, _fingerprint, result) {
+      inputs.get(`${taskId}:${messageId}`).result = result;
     },
     async addEvent(input) { return input; },
     async createTask(input) {
@@ -52,7 +82,12 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
     readConversation: async (owner, id) => owner === 'alice' && id === conversationId ? { mode: 'agent' } : null,
     validateModel: async model => ({ ok: model === 'fixture-model', status: 400, error: 'Invalid model' }),
     adapters: new Map([['openclaw', {
-      capabilities: {},
+      capabilities: { supportsConversation: true },
+      async sendMessage(task, message, messageId) {
+        steering.push({ taskId: task.id, message, messageId });
+        return { ok: true, steering: { status: 'accepted', receiptPersisted: true,
+          runId: task.repository_context.nativeAgent.runId, inputId: messageId } };
+      },
       async admitNativeTurn(task) {
         if (!admitted) return { ok: false, status: 409, error: 'Fixture admission unavailable' };
         const native = task.repository_context.nativeAgent;
@@ -66,8 +101,23 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
   });
   service.setDispatcher({ async enqueue(id) { queued.push(id); } });
   const router = createAgentRouter({ service, repository, audit() {} });
+  const nativeRouter = createNativeTaskRouter({ service, repository, audit() {},
+    requireToken: runtimeAuth,
+    writeLimiter(_req, _res, next) { next(); } });
   return {
-    tasks, queued, service,
+    tasks, queued, service, steering,
+    native(body, authenticated = true, token = nativeActionToken) {
+      return new Promise((resolve, reject) => {
+        const res = {
+          statusCode: 200, set() { return this; },
+          status(code) { this.statusCode = code; return this; },
+          json(payload) { resolve({ status: this.statusCode, ...payload }); },
+        };
+        nativeRouter.handle({ method: 'POST', url: '/', body,
+          headers: authenticated ? { authorization: `Bearer ${token}` } : {} }, res,
+        error => reject(error || new Error('Native task endpoint did not respond')));
+      });
+    },
     get(id, query = {}, owner = 'alice') {
       return new Promise((resolve, reject) => {
         const res = {
@@ -246,6 +296,95 @@ async function voiceTransportControl(source, native) {
 }
 
 (async () => {
+  await check('native task tool starts isolated durable work through the actual API and never routes UI intent', async () => {
+    const { registerTaskTools } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');
+    const f = routeFixture();
+    const parent = (await f.post(nativeInput('Do some long research, and keep talking'))).task;
+    f.tasks.get(parent.id).status = 'running';
+    const native = parent.repository_context.nativeAgent;
+    let current = true;
+    const context = { agentId: 'main', sessionKey: native.sessionKey, sessionId: 'physical-parent',
+      assertInvocationCurrent() { if (!current) throw new Error('Revoked'); } };
+    const hookContext = { ...context, runId: native.runId };
+    let factory;
+    const bodies = [];
+    registerTaskTools({ registerTool(value) { factory = value; } }, {
+      endpoint: 'https://fixture.invalid/api/frost/boards', token: nativeActionToken,
+      fetchImpl: async (url, init) => {
+        assert.equal(url.pathname, '/api/frost/native-tasks');
+        const body = JSON.parse(init.body);
+        bodies.push(body);
+        const response = await f.native(body, true, init.headers.authorization.slice(7));
+        return { ok: response.status < 400, json: async () => response };
+      },
+    });
+    const tool = factory.create(context);
+    async function invoke(params, toolCallId) {
+      const prepared = tool.prepareBeforeToolCallParams(params, { toolCallId, hookContext });
+      const final = tool.finalizeBeforeToolCallParams(params, prepared);
+      return tool.execute(toolCallId, final);
+    }
+    const params = { operation: 'start', objective: 'Research the requested public sources' };
+    const created = (await invoke(params, 'start-call')).details;
+    assert.equal(created.ok, true, JSON.stringify(created));
+    const child = f.tasks.get(created.task.id);
+    assert.equal(created.task.repository_context, undefined, 'native results never expose private task context');
+    assert.notEqual(child.repository_context.nativeAgent.sessionKey, native.sessionKey);
+    assert.equal(child.repository_context.nativeAgent.executionMode, 'background');
+    assert.equal(child.repository_context.chatModel, 'fixture-model');
+    assert.equal((await invoke(params, 'start-call')).details.task.id, child.id,
+      'same native call identity returns its durable task without replay');
+    const legacyId = crypto.randomUUID();
+    f.tasks.set(legacyId, { id: legacyId, owner: 'alice', runtime_id: 'scout',
+      status: 'completed', repository_context: {}, result_summary: 'retained non-native evidence' });
+    const listed = (await invoke({ operation: 'list' }, 'list-call')).details;
+    assert.ok(listed.tasks.some(task => task.id === child.id));
+    assert.equal(listed.tasks.some(task => task.id === legacyId), false);
+    assert.equal((await invoke({ operation: 'status', taskId: legacyId }, 'legacy-call')).isError, true);
+    assert.equal(f.queued.length, 2);
+    assert.equal((await f.post(nativeInput('Another conversational turn'))).status, 202);
+    f.tasks.get(child.id).status = 'running';
+    const steered = await invoke({ operation: 'steer', taskId: child.id, message: 'Keep it concise' }, 'steer-call');
+    assert.equal(steered.details.steering.status, 'accepted');
+    await invoke({ operation: 'steer', taskId: child.id, message: 'Keep it concise' }, 'steer-call');
+    assert.equal(f.steering.length, 1, 'a persisted steering receipt is returned without resubmitting input');
+    f.tasks.get(child.id).status = 'completed';
+    await invoke({ operation: 'steer', taskId: child.id, message: 'Keep it concise' }, 'steer-call');
+    assert.equal(f.steering.length, 1, 'a receipt remains retrievable after the steered task completes');
+    assert.equal((await invoke({ operation: 'steer', taskId: child.id, message: 'Changed' }, 'steer-call')).isError, true);
+    assert.equal((await f.native({ ...bodies[0], owner: 'bob' })).status, 400);
+    assert.equal((await f.native(bodies[0], false)).status, 401);
+    assert.equal((await f.native(bodies[0], true, 'board-ingest-fixture'.padEnd(32, '0'))).status, 401);
+    assert.equal((await f.native(bodies[0], true, scoutActionToken)).status, 403);
+    assert.equal((await f.native({ ...bodies[0], source: { ...bodies[0].source, runId: crypto.randomUUID() } })).status, 403);
+    assert.equal((await invoke({ operation: 'status', taskId: crypto.randomUUID() }, 'unknown-call')).isError, true);
+    current = false;
+    assert.throws(() => tool.prepareBeforeToolCallParams(params, { toolCallId: 'revoked', hookContext }), /Revoked/);
+    current = true;
+    const prepared = tool.prepareBeforeToolCallParams(params, { toolCallId: 'changed', hookContext });
+    assert.throws(() => tool.finalizeBeforeToolCallParams({ ...params, objective: 'Changed' }, prepared), /changed/);
+    await assert.rejects(tool.execute('unprepared', params), /not current/);
+    f.tasks.get(parent.id).status = 'completed';
+    assert.equal((await f.native(bodies[0])).status, 403, 'completed sources cannot retain task authority');
+  });
+  await check('background tasks bind deterministic isolated sessions without replacing the owned conversation', async () => {
+    const readConversation = async (owner, id) => owner === 'alice' && id === conversationId
+      ? { mode: 'agent', native_agent_id: 'main', native_session_key: 'agent:main:existing',
+        native_session_id: 'existing-physical-session' } : null;
+    const input = { ...nativeInput('Research in the background'), mode: 'native-task' };
+    const first = await nativeAgentContext(input, 'alice', readConversation);
+    const retry = await nativeAgentContext(input, 'alice', readConversation);
+    const second = await nativeAgentContext({ ...input, turnId: crypto.randomUUID() }, 'alice', readConversation);
+    const chat = await nativeAgentContext({ ...input, mode: 'native-agent' }, 'alice', readConversation);
+    const native = first.context.nativeAgent;
+    assert.equal(native.executionMode, 'background');
+    assert.equal(native.sessionKey, retry.context.nativeAgent.sessionKey);
+    assert.notEqual(native.sessionKey, second.context.nativeAgent.sessionKey);
+    assert.notEqual(native.sessionKey, chat.context.nativeAgent.sessionKey);
+    assert.equal(native.binding, undefined, 'new task metadata creates its own stock session');
+    assert.equal(chat.context.nativeAgent.sessionId, 'existing-physical-session');
+    assert.equal((await nativeAgentContext(input, 'bob', readConversation)).status, 404);
+  });
   await check('native selection is strictly default-off', () => {
     for (const value of [undefined, '', 'false', '1', 'TRUE']) {
       assert.equal(nativeAgentModeEnabled({ SNFX_NATIVE_AGENT_MODE_ENABLED: value }), false);
