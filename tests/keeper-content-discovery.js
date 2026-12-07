@@ -852,7 +852,7 @@ async function main() {
         onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: `exec-${i}`,
           toolFailure: { code: 'internal_error', phase: 'bridge', reason: 'invalid_keeper_write_input' } });
       }
-      for (const reason of ['candidate_quote_not_evidenced', 'invalid_candidate_valid_from', 'candidate_requires_distinct_evidence']) {
+      for (const reason of ['candidate_quote_not_evidenced', 'invalid_candidate_valid_from', 'candidate_requires_distinct_evidence', 'existing_entity_not_evidenced']) {
         onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'keeper_discovery_complete',
           toolCallId: `child-${reason}`, parentToolCallId: `exec-${reason}`,
           toolFailure: { phase: 'validation', reason } });
@@ -875,13 +875,13 @@ async function main() {
     });
     assert.equal(failedRun.status, 'uncertain', 'a failed terminal turn does not prove descendant quiescence');
     assert.equal(failedRun.completion_outcome, 'failure_observed');
-    assert.equal(failedRun.failures, 10, 'only matching nested failures are deduplicated');
-    assert.equal(failedRun.validation_failures, 8);
-    assert.equal(failedRun.native_tool_failures.length, 10);
+    assert.equal(failedRun.failures, 11, 'only matching nested failures are deduplicated');
+    assert.equal(failedRun.validation_failures, 9);
+    assert.equal(failedRun.native_tool_failures.length, 11);
     assert.equal(failedRun.native_tool_failures[0].reason, 'invalid_keeper_write_input');
     assert.deepEqual(failedRun.native_tool_failures[0].wrapper,
       { code: 'internal_error', phase: 'bridge', reason: 'invalid_keeper_write_input' });
-    for (const reason of ['candidate_quote_not_evidenced', 'invalid_candidate_valid_from', 'candidate_requires_distinct_evidence']) {
+    for (const reason of ['candidate_quote_not_evidenced', 'invalid_candidate_valid_from', 'candidate_requires_distinct_evidence', 'existing_entity_not_evidenced']) {
       assert.equal(failedRun.native_tool_failures.filter(item => item.reason === reason
         && item.wrapper?.reason === reason).length, 1);
     }
