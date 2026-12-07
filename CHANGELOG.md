@@ -3,6 +3,29 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.103.0](https://github.com/snfx-johaver/Athena/compare/v5.102.4...v5.103.0) (2026-12-07)
+
+
+### Added
+
+* **frost:** add durable background tasks ([6972ef6](https://github.com/snfx-johaver/Athena/commit/6972ef61247891731443cfaf592c7c6c1a61c7dd))
+
+
+### Fixed
+
+* **prompt:** preserve dynamic MCP context ordering ([e2fecbf](https://github.com/snfx-johaver/Athena/commit/e2fecbfd622723ad1c6695d9cf7c6604ac0f9343))
+* **voice:** bump speech chunker cache key ([dfadb37](https://github.com/snfx-johaver/Athena/commit/dfadb3747480b48702b418f779afe3b4a2ce0a8c))
+
+
+### Performance
+
+* **voice:** stabilize prompts and first speech chunk ([9ff01a3](https://github.com/snfx-johaver/Athena/commit/9ff01a36ee402f7cbcb13fa3bc27b85df89780d2))
+
+
+### Maintenance
+
+* integrate merged FORGE changes ([b1030ef](https://github.com/snfx-johaver/Athena/commit/b1030ef689fa54df9e32b1a4be827fefb5111b43))
+
 ## [5.102.4](https://github.com/snfx-johaver/Athena/compare/v5.102.3...v5.102.4) (2026-12-07)
 
 
