@@ -186,7 +186,7 @@ async function main() {
     assert.deepEqual(Object.keys(result.team.members[0].prep), PREP_FIELDS);
     assert.equal(result.team.members[0].sources[0].employee_id, 'employee-001');
   });
-  check('actual ingestion stores HUB preparation only on the private HUB board and rejects invalid evidence', () => {
+  check('actual ingestion rejects retired HUB publication without changing retained evidence', () => {
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     const normalize = new Function('frostActions', 'frostExecutiveMetadata', 'frostHubTeam',
       'frostMarkdown', 'frostSynopsis', 'catalogActionItems', 'frostBoardProducts',
@@ -196,13 +196,16 @@ async function main() {
       require('../lib/frostMarkdown'), require('../lib/frostSynopsis'), () => [],
       require('../public/js/frost/boardProducts'));
     const raw = { ...boardFixture(), body_md: '# Safe fixture', public: false };
+    const retained = structuredClone(raw);
     const normalized = normalize(raw, new Set(['hub', 'nexus']));
-    assert.equal(normalized.error, undefined);
-    assert.equal(normalized.board.metadata.hub_team.members[0].id, 'employee-001');
-    assert.match(normalize({ ...raw, public: true }, new Set(['hub'])).error, /private HUB/);
+    assert.match(normalized.error, /Work boards and HUB products are retired/);
+    assert.equal(normalized.board, undefined);
+    assert.deepEqual(raw, retained);
+    assert.match(normalize({ ...raw, public: true }, new Set(['hub'])).error, /boards must remain private/);
     assert.match(normalize({ ...raw, slug: 'nexus-brief', agent_key: 'nexus' }, new Set(['nexus'])).error, /private HUB/);
     raw.metadata.hub_team.members[0].status_sentences.pop();
-    assert.match(normalize(raw, new Set(['hub'])).error, /exactly five/);
+    assert.match(normaliseHubTeam(raw.metadata.hub_team).error, /exactly five/);
+    assert.match(normalize(raw, new Set(['hub'])).error, /Work boards and HUB products are retired/);
   });
   check('rejects four or six sentences, a hidden second sentence and missing prep rows', () => {
     for (const count of [4, 6]) {
@@ -292,11 +295,10 @@ async function main() {
     assert.match(html, /consumer is unavailable/);
     assert.match(html, /data-fcc-action="dismiss" disabled/);
   });
-  check('strict preparation preserves edits, exact source identity and prepare-only authorization', () => {
+  check('retired preparation rejects new delegation while retained source validation stays exact', () => {
     const result = prepare();
-    assert.equal(result.error, undefined);
-    assert.equal(result.action.authorizationMode, 'prepare');
-    assert.equal(result.action.actionPayload.user_comment, 'Edited safe prompt; preparation only.');
+    assert.match(result.error, /runtime is not allowed/);
+    assert.equal(result.action, undefined);
     assert.equal(hubPreparationInput(itemFixture()).employeeId, 'employee-001');
     assert.ok(prepare('send', { env: {} }).error);
     assert.ok(prepare('send', { userComment: '' }).error);
@@ -465,6 +467,20 @@ async function main() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-hub-receipts-'));
   let actionId = 0, current, ackFailure = false, ack, preparationCalls = 0, feedbackCalls = 0;
   function queued(type) {
+    if (type === 'send') {
+      // Exercise pre-retirement persisted work without admitting a new Scout request.
+      const board = boardFixture(), item = itemFixture();
+      return {
+        id: `fixture-action-${++actionId}`, board_slug: board.slug,
+        agent_key: board.agent_key, item_id: item.id, item_label: item.label,
+        action_type: type, capability: item.capability, authorization_mode: 'prepare',
+        action_payload: {
+          fingerprint: actions.actionFingerprint(board, item), preview: item.suggested_action,
+          target: item.target, payload: item.payload, feedback: {},
+          user_comment: 'Edited safe prompt; preparation only.',
+        },
+      };
+    }
     const prepared = prepare(type).action;
     return {
       id: `fixture-action-${++actionId}`, board_slug: prepared.boardSlug,
