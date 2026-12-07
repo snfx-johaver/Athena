@@ -737,17 +737,27 @@ async function main() {
     assert(prepareWork({ board: { ...workBoard,
       metadata: { ...workBoard.metadata, trust_domain: 'private' } } }).error);
     assert(prepareWork({ item: { ...workItem, payload: { ...workItem.payload, source_path: 'other.md' } } }).error);
-    assert.ifError(prepareWork().error);
-    assert.ifError(prepareWork({ board: { ...workBoard, slug: 'atlas-work-article', agent_key: 'atlas' } }).error,
-      'ATLAS may originate approval while ENVOY remains the drafting owner');
+    assert.match(prepareWork().error, /runtime is not allowed/);
+    assert.match(prepareWork({ board: { ...workBoard, slug: 'atlas-work-article', agent_key: 'atlas' } }).error,
+      /runtime is not allowed/);
     await db.query('INSERT INTO frost_boards (slug,checksum,agent_key,visibility,source_path,metadata) VALUES ($1,$2,$3,$4,$5,$6)',
       [workBoard.slug, workBoard.checksum, workBoard.agent_key, workBoard.visibility,
         workBoard.source_path, JSON.stringify(workBoard.metadata)]);
     workBoard = (await db.query('SELECT * FROM frost_boards WHERE slug=$1', [workBoard.slug])).rows[0];
     workItem = frostActions.normaliseActionItems(workBoard.metadata.action_items).items[0];
-    const workPrepared = prepareWork();
-    assert.ifError(workPrepared.error);
-    await store.create(workPrepared.action);
+    // Retained pre-retirement work still needs exact source, receipt and replay controls.
+    await store.create({
+      boardSlug: workBoard.slug, boardChecksum: workBoard.checksum,
+      itemId: workItem.id, itemLabel: workItem.label, runtime: 'scout', agentKey: 'envoy',
+      actionType: 'send', capability: workItem.capability, authorizationMode: 'prepare',
+      requestedBy: 'work-fixture-owner', idempotencyKey: 'work-fixture-approved-1234',
+      notBefore: new Date(), expiresAt: new Date(Date.now() + 3600000),
+      actionPayload: {
+        fingerprint: frostActions.actionFingerprint(workBoard, workItem),
+        preview: workItem.suggested_action, target: workItem.target, payload: workItem.payload,
+        feedback: {}, user_comment: '',
+      },
+    });
     const workRunning = await store.claim('scout', 'scout-work-fixture', 300);
     assert.equal(workRunning.board_slug, workBoard.slug);
     assert.equal(await store.claim('openclaw', 'private-cannot-claim-work', 300), null);
@@ -781,7 +791,7 @@ async function main() {
     assert.equal(workPosts[0].metadata.trust_domain, 'work');
     assert.equal(workPosts[0].metadata.runtime, 'scout');
     assert(!JSON.stringify(workPosts[0]).includes('WorkIQ'));
-    console.log('Scout ENVOY actual PostgreSQL: verified work-only approval/source/receipt, ATLAS handoff, separate claim, final-preview-only persistence and duplicate ACK controls passed.');
+    console.log('Scout ENVOY actual PostgreSQL: new delegation denied; retained work-only source/receipt, separate claim, final-preview-only persistence and duplicate ACK controls passed.');
     const nativeSlug = 'openclaw-envoy-presentation-draft-queue';
     await db.query('INSERT INTO frost_boards (slug,checksum,agent_key,visibility,source_path,metadata) VALUES ($1,$2,$3,$4,$5,$6)',
       [nativeSlug, publicBoard.checksum, 'envoy', 'private',
