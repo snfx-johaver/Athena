@@ -171,7 +171,8 @@ export a corpus, add backup machinery or copy instance values into source.
    Code Mode wrappers are retained with their underlying failure rather than
    counted twice. A tool-derived native code is labeled separately from an
    execution result; error details are restricted to safe known classifications,
-   including rejected evidence quotes and invalid `valid_from` timestamps.
+   including rejected evidence quotes, non-distinct bounded evidence and invalid
+   `valid_from` timestamps.
    The lease's candidate/work receipt commits atomically, but does not by itself
    prove the native turn succeeded. A disconnect observed before commit rolls
    the manual completion back; a commit racing a disconnect can still succeed.
