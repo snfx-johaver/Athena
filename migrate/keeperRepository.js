@@ -4,22 +4,29 @@ const { randomUUID } = require('node:crypto');
 const { normalizeInventory, reconcileInventory } = require('../lib/keeperInventory');
 const { normalizeKnowledgeProjection, reconcileKnowledgeProjection } = require('../lib/keeperKnowledgeProjection');
 const { graphVisibility, canonicalVisibility, canonicalObservationVisibility } = require('../lib/keeperGraphVisibility');
+const { keeperLockTrace } = require('../lib/keeperLockDiagnostics');
 const {
   KeeperError, text, uuid, timestamp, jsonValue, provenance, expectedRevision,
   fingerprint, observationProjection, stateProjection,
 } = require('../lib/keeperKnowledge');
 
-function createKeeperRepository(pool) {
+function createKeeperRepository(pool, { onDiagnostic } = {}) {
   async function write(owner, input, operation, payload, action) {
     owner = text(owner, 'owner');
     const key = text(input.idempotency_key, 'idempotency_key', 160);
     const hash = fingerprint({ operation, payload });
     const client = await pool.connect();
+    const trace = keeperLockTrace(onDiagnostic, 'canonical_write', client);
     try {
       await client.query('BEGIN');
+      trace.emit('transaction_start');
+      trace.start('owner_insert');
       await client.query('INSERT INTO keeper.owners(owner) VALUES ($1) ON CONFLICT DO NOTHING', [owner]);
+      trace.acquired();
+      trace.start();
       // Serialize this owner's revision and receipt decisions on one connection.
       await client.query('SELECT owner FROM keeper.owners WHERE owner = $1 FOR UPDATE', [owner]);
+      trace.acquired();
       const previous = await client.query(
         'SELECT fingerprint, result FROM keeper.operations WHERE owner = $1 AND idempotency_key = $2', [owner, key]);
       let result;
@@ -32,12 +39,17 @@ function createKeeperRepository(pool) {
           'INSERT INTO keeper.operations(owner, idempotency_key, fingerprint, result) VALUES ($1,$2,$3,$4::jsonb)',
           [owner, key, hash, JSON.stringify(result)]);
       }
+      trace.commitStart();
       await client.query('COMMIT');
+      trace.committed();
       return result;
     } catch (error) {
+      trace.failed(error);
       await client.query('ROLLBACK');
+      trace.emit('transaction_rollback');
       throw error;
     } finally {
+      trace.finalize();
       client.release();
     }
   }

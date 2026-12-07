@@ -173,6 +173,7 @@ function mutateConversation(before, after) {
       && event.code === 'tool_failed').toolFailure.reason, 'invalid_keeper_write_input');
     for (const [message, reason, phase] of [
       ['existing_entity_id must be a UUID', 'invalid_existing_entity_id', 'validation'],
+      ['Existing entity is not an exact evidenced candidate from this batch', 'existing_entity_not_evidenced', 'validation'],
       ['Selected entity was not offered by this native batch', 'entity_not_offered', 'validation'],
       ['Entity label must be meaningful and literally evidenced or a resolved first-person sender', 'entity_label_not_evidenced', 'validation'],
       ['Candidate requires distinct bounded evidence', 'candidate_requires_distinct_evidence', 'validation'],
@@ -191,6 +192,7 @@ function mutateConversation(before, after) {
       assert.equal(observed.lifecycle.find(event => event.tool === 'exec').toolFailure.reason, reason);
     }
     for (const [message, reason] of [
+      ['Existing entity is not an exact evidenced candidate from this batch', 'existing_entity_not_evidenced'],
       ['Candidate requires distinct bounded evidence', 'candidate_requires_distinct_evidence'],
       ['Candidate quote is not in current admitted evidence', 'candidate_quote_not_evidenced'],
       ['valid_from must be an ISO timestamp with timezone', 'invalid_candidate_valid_from'],
@@ -215,6 +217,11 @@ function mutateConversation(before, after) {
       { isError: true, result: { content: [{ type: 'text',
         text: `Candidate requires distinct bounded evidence: ${PRIVATE}` }] } })]);
     assert.deepEqual(privateEvidence.lifecycle.find(event => event.code === 'tool_failed').toolFailure, {});
+    const privateExistingEntity = await execute([tool('result', 'exec', 'private-existing-entity',
+      { isError: true, result: { details: { failurePhase: 'bridge',
+        error: `Error: Existing entity is not an exact evidenced candidate from this batch: ${PRIVATE}` } } })]);
+    assert.deepEqual(privateExistingEntity.lifecycle.find(event => event.code === 'tool_failed').toolFailure,
+      { phase: 'bridge' });
     const privateWrapper = await execute([tool('result', 'exec', 'private-wrapper',
       { isError: true, result: { details: { failurePhase: 'bridge',
         error: `Error: Candidate quote is not in current admitted evidence: ${PRIVATE}` } } })]);

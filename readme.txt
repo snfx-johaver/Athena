@@ -1618,6 +1618,7 @@ snfx-online/
     keeperInventorySources.js Keeper inventory sources
     keeperKnowledge.js        Keeper knowledge
     keeperKnowledgeProjection.js Stock Knowledge vocabulary, source identity and explicit relationship reconciliation
+    keeperLockDiagnostics.js Bounded privacy-safe Keeper transaction diagnostics
     keeperNativeRouter.js     Native Keeper routes
     keeperOntology.js         Keeper ontology
     keeperRouter.js           Keeper routes
