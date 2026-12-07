@@ -2566,8 +2566,8 @@ Background tasks use main in distinct sessions; the same ledger owns
 admission/state/execution. Redis dispatch is subordinate, not another
 authority. Retained legacy jobs keep their original receipts.
 
-Install the plugin in persistent native extensions, enable the optional tool,
-grant typed-hook conversation access, and supply deployment-only values:
+Install in persistent native extensions, enable the optional tool, preserve
+hook permissions and supply private deployment values:
 
 Build the standalone extension from the exact released checkout first:
 
@@ -2575,20 +2575,18 @@ Build the standalone extension from the exact released checkout first:
 node integrations/openclaw/package-board-publisher.js /tmp/snfx-board-publisher-release
 ```
 
-The output directory must not exist. The manifest records paths, bytes and
-SHA-256 hashes. Install that closure, including `task-tools.mjs` and packaged
-policy dependencies, not the source directory. The host supplies the stock
-SDK. Preserve private configuration, tokens, 0600 receipt spool and ownership.
-`tests/openclaw-board-publisher.js` checks standalone dependency closure.
-`frost_tasks` uses the board endpoint origin and OpenClaw action token; current
-prepare/finalize run identity binds its authenticated task facade.
+Use a new output directory; its manifest records paths, bytes and SHA-256.
+Install that closure, including `task-tools.mjs` and policies, with the stock
+SDK. Preserve private configuration, tokens, 0600 spool and ownership.
+`frost_tasks` uses the board origin and OpenClaw action token; trusted
+prepare/finalize run identity binds the task facade.
 
 Athena app updates do not install native bundles or change OpenClaw.
 Qualify optional `sessions.steerTarget`/`sessions.steerActive`, stock
 `gateway.sessionControl.steeringEnabled` and eligible personal-source session
 write authority; operator scopes alone are insufficient. Missing support
-returns unavailable, never a replacement turn. Accepted input is not completed
-work. Distinct sessions do not reserve shared native `maxConcurrent` capacity.
+returns unavailable, never a replacement turn. Acceptance is not completion;
+sessions do not reserve shared native `maxConcurrent` capacity.
 FORGE uses the stock `github` skill; see [deployment](../../docs/frost-command-center.md#forge-deployment).
 
 ```bash
