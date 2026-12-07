@@ -1690,6 +1690,10 @@ app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
 app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
   repository: createChatHistoryRepository(dal.getPool()),
   nativeConversations,
+  readForgeArtifacts: async (owner, id) => {
+    const tasks = await agentFabricRepository.listTasks(owner, { forgeConversationId: id, limit: 200 });
+    return { tasks, limited: tasks.length === 200 };
+  },
   onError: ({ code, status }) => logger.warn('app', 'Native conversation request failed', { code, status }),
 }));
 app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter({

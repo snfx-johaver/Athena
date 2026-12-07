@@ -774,6 +774,73 @@ async function thinkingWrites() {
   console.log('ok native thinking writes: serialization, stale-failure fencing, confirmed saves and visible send-blocking failure');
 }
 
-async function main() { await startupConfiguration(); await backend(); await selectedAgentTransport(); await browserState(); await deletion(); await deletionUi(); await thinkingWrites(); }
+async function forgeArtifactRecovery() {
+  const messages = [], submissions = [];
+  const conversationId = crypto.randomUUID();
+  const element = () => ({
+    dataset: {}, children: [], listeners: {}, classList: { add() {} },
+    appendChild(child) { this.children.push(child); },
+    addEventListener(name, listener) { this.listeners[name] = listener; },
+  });
+  const c = {
+    currentConversationId: conversationId, browserConversationGeneration: 4, chatInFlight: false,
+    document: { createElement: element }, console: { error() {} },
+    appendMessage(role, text) { const message = element(); messages.push({ role, text, message }); return message; },
+    doAgentTask(...args) { submissions.push(args); },
+  };
+  vm.runInNewContext(shipped('appendForgeDraftActions') + '\n' + shipped('renderForgeArtifacts'), c);
+  const draft = { id: 'draft', agent_id: 'forge', operation: 'implementation.plan', status: 'completed',
+    pending_approval_id: 'approval', result_summary: 'Recorded draft',
+    repository_context: { forge: { action: 'draft', conversationId, repository: 'owner/repo' },
+      execution: { operation: 'implementation.plan' } } };
+  const result = { id: 'delivery', agent_id: 'forge', operation: 'github.write', status: 'completed',
+    result_summary: 'Created issue #1; assignment unknown.',
+    repository_context: { forge: { action: 'deliver', conversationId, repository: 'owner/repo' },
+      execution: { operation: 'github.write' } } };
+  const foreign = { ...draft, repository_context: { ...draft.repository_context,
+    forge: { action: 'draft', conversationId: crypto.randomUUID() } } };
+  c.renderForgeArtifacts({ tasks: [foreign, result, draft], limited: false }, conversationId, 4);
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].message.children.length, 2, 'Pending drafts recover confirmation controls');
+  assert.match(messages[1].text, /FORGE task artifact[\s\S]*assignment unknown/);
+  assert.equal(submissions.length, 0, 'Reload renders artifacts without native submission');
+  const confirm = messages[0].message.children[0];
+  c.currentConversationId = crypto.randomUUID();
+  confirm.listeners.click();
+  assert.equal(submissions.length, 0, 'A stale conversation card cannot confirm');
+  c.currentConversationId = conversationId;
+  confirm.listeners.click();
+  confirm.listeners.click();
+  assert.equal(submissions.length, 1, 'Only an explicit confirmation submits, once');
+  c.renderForgeArtifacts({ tasks: [draft], limited: false }, conversationId, 3);
+  assert.equal(messages.length, 2, 'Stale render generations cannot restore cards');
+  c.renderForgeArtifacts({ tasks: [{ ...draft, pending_approval_id: null }], limited: false }, conversationId, 4);
+  assert.equal(messages[2].message.children.length, 0, 'Decided drafts have no confirmation controls');
+  const reads = [];
+  const nativeConversations = {
+    async get(ownerId, id) {
+      reads.push(['native', ownerId, id]);
+      if (ownerId !== 'alice') throw Object.assign(new Error('Denied'), { status: 404 });
+      return { id, messages: [{ id: 'native', content: 'Native transcript' }] };
+    },
+  };
+  const router = createChatHistoryRouter({ nativeConversations,
+    async readForgeArtifacts(ownerId, id) { reads.push(['artifacts', ownerId, id]); return { tasks: [draft, result] }; },
+  });
+  const route = router.stack.find(layer => layer.route && layer.route.path === '/native-conversations/:id'
+    && layer.route.methods.get).route.stack[0].handle;
+  const responses = [];
+  const response = { set() {}, status(code) { this.code = code; return this; }, json(value) { responses.push(value); return this; } };
+  await route({ params: { id: conversationId }, query: {}, session: { username: 'alice' } }, response);
+  assert.deepEqual(reads.map(read => read[0]), ['native', 'artifacts']);
+  assert.equal(responses[0].conversation.messages.length, 1, 'Artifacts never become native transcript entries');
+  assert.equal(responses[0].forgeArtifacts.tasks.length, 2);
+  reads.length = 0;
+  await route({ params: { id: conversationId }, query: {}, session: { username: 'bob' } }, response);
+  assert.deepEqual(reads.map(read => read[0]), ['native'], 'Denied native ownership never reads task artifacts');
+  console.log('ok Forge artifact recovery: separate native transcript, ownership, pending/result reload and no replay');
+}
+
+async function main() { await startupConfiguration(); await backend(); await selectedAgentTransport(); await browserState(); await deletion(); await deletionUi(); await thinkingWrites(); await forgeArtifactRecovery(); }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
 module.exports = { main };

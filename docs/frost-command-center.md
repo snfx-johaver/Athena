@@ -66,7 +66,10 @@ Code-specific timeout from 2–15 minutes (10 by default). Its Changes view read
 only the uncommitted native diff; Athena does not run Git or a shell.
 
 Deliver prepares a local issue draft from the request without invoking a model or
-tool. Confirm atomically approves that exact draft once and creates one durable
+tool. Explicit acceptance-check bullets are retained. Otherwise the requested
+outcome is preserved, with a warning that specific verification steps were not
+supplied; no provider or implementation details are invented.
+Confirm atomically approves that exact draft once and creates one durable
 task; Reject and expiry prevent dispatch. Approval expires after 30 minutes.
 The task sends one native FORGE conversation turn with the Quick conversation's
 selected or configured model; for Runtime default, it reads the effective model
@@ -75,10 +78,16 @@ It instructs the Gateway's `gh`
 skill to create one issue with the `forge` label, assign Copilot and return its
 URL. The turn creates the labelled issue first, retains its URL and number, then
 uses the documented issues-assignees REST API through native `gh api` to assign
-`copilot-swe-agent[bot]` and checks the returned assignees. Assignment failure
-keeps the existing issue and is reported without recreating it.
+`copilot-swe-agent[bot]`. Success requires verifying the returned Bot's Copilot
+app identity, not one display login. A confirmed rejection keeps the existing
+issue; an uncertain response is reported as unknown, never as unassigned without
+readback. Neither uncertain creation nor uncertain assignment is retried.
 Native command approvals remain in force. Ambiguous submissions are not
 replayed automatically. Athena does not execute `gh` or write to GitHub.
+Reload restores pending drafts, their approval state and confirmed task results
+as separate **FORGE task artifacts** in the originating owned conversation.
+These are Athena records, not manufactured native transcript messages. Reading
+them never submits a turn. The newest 200 are shown with an explicit limit notice.
 
 Deliver initializes without visiting Quick, its model catalogue or native project
 directory and never inherits a hidden Quick source project. The first native

@@ -816,11 +816,22 @@ function memoryRepository() {
     const repository = createAgentFabricRepository(db);
     const conversationId = require('node:crypto').randomUUID();
     const conversationIds = new Set([conversationId]);
-    const draft = require('../lib/forgeDelivery').makeForgeDraft('First line.\n- Second line.', 'owner/repo', 'forge');
+    const { makeForgeDraft } = require('../lib/forgeDelivery');
+    const badgeDraft = makeForgeDraft('Add a status badge to README', 'owner/repo', 'forge');
+    assert.match(badgeDraft, /Requested outcome to verify: Add a status badge to README/);
+    assert.match(badgeDraft, /Specific verification steps were not supplied/);
+    assert.doesNotMatch(badgeDraft, /shields\.io|badge provider|Fulfill the requested goal/);
+    const explicitDraft = makeForgeDraft('Fix the endpoint.\nAcceptance checks:\n- Returns HTTP 200.\n- Response contains status.',
+      'owner/repo', 'forge');
+    assert.match(explicitDraft, /## Acceptance checks\n- Returns HTTP 200\.\n- Response contains status\./);
+    assert.doesNotMatch(explicitDraft, /Specific verification steps were not supplied/);
+    assert.match(makeForgeDraft('Make it better', 'owner/repo', 'forge'), /Specific verification steps were not supplied/);
+    const draft = makeForgeDraft('First line.\n- Second line.', 'owner/repo', 'forge');
     const createdIssues = [];
     const dispatches = [];
     let ambiguous = false;
     let quickDefault = 'local/quick';
+    let assignmentUncertain = false;
     const adapter = createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
       runAgentTurn: async () => { throw new Error('Legacy worker must not be used'); },
@@ -838,8 +849,12 @@ function memoryRepository() {
           < prompt.indexOf('gh api --method POST repos/owner/repo/issues/ISSUE_NUMBER/assignees'));
         assert(prompt.includes('{"assignees":["copilot-swe-agent[bot]"]}'));
         assert.match(prompt, /Retain the returned issue URL and number/);
-        assert.match(prompt, /returned assignees before reporting assignment success/);
-        assert.match(prompt, /If assignment fails, keep the issue unassigned/);
+        assert.match(prompt, /type "Bot" and html_url "https:\/\/github\.com\/apps\/copilot-swe-agent"/);
+        assert.match(prompt, /display login may be "Copilot"; do not require the request literal/);
+        assert.match(prompt, /If identity cannot be verified, report assignment unverified/);
+        assert.match(prompt, /If assignment is rejected, keep the existing issue and report the rejection/);
+        assert.match(prompt, /do not claim it is unassigned without readback/);
+        assert.match(prompt, /report assignment unknown, and never retry assignment/);
         assert.match(prompt, /If creation is uncertain, report it; never retry issue creation/);
         assert.match(options.messages[0].content, /Never merge, deploy, or push/);
         assert.match(options.messages[0].content, /Return the issue URL/);
@@ -848,7 +863,8 @@ function memoryRepository() {
           summary: 'Native outcome unknown', nativeSubmission: { runId: options.reservedRunId, state: 'unknown' } };
         return { ok: true, protocol: 'openclaw-chat-v1',
           nativeSubmission: { runId: options.reservedRunId, state: 'terminal' },
-          text: 'Created issue #1.\nCopilot assignment unavailable; issue unassigned.' };
+          text: assignmentUncertain ? 'Created issue #1.\nCopilot assignment unknown; response lost.'
+            : 'Created issue #1.\nCopilot assignment rejected; issue confirmed unassigned.' };
       },
     });
     const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
@@ -881,6 +897,20 @@ function memoryRepository() {
     assert.equal(completed.objective, 'First line.\n- Second line.');
     assert.equal(completed.result_summary, draft);
     assert.equal(completed.approvals[0].status, 'pending');
+    const reloadedDraft = await repository.listTasks('alice', { forgeConversationId: conversationId });
+    assert.equal(reloadedDraft[0].result_summary, draft);
+    assert(reloadedDraft[0].pending_approval_id);
+    assert.equal(reloadedDraft[0].forge_draft_approval_status, 'pending');
+    assert.deepEqual(await repository.listTasks('bob', { forgeConversationId: conversationId }), []);
+    assert.deepEqual(await repository.listTasks('alice', { forgeConversationId: require('node:crypto').randomUUID() }), []);
+    for (const [agentId, operation] of [['frost', 'implementation.plan'], ['forge', 'native.chat']]) {
+      await repository.createTask({ owner: 'alice', title: 'Not a Forge delivery artifact', objective: 'Not dispatched',
+        agentId, runtimeId: 'openclaw', correlationId: require('node:crypto').randomUUID(),
+        capabilityProfiles: ['conversation-basic'], sensitivity: 'private',
+        repositoryContext: { forge: { conversationId }, execution: { operation } } });
+    }
+    assert.equal((await repository.listTasks('alice', { forgeConversationId: conversationId })).length, 1,
+      'Other agents and operations cannot appear as Forge delivery artifacts');
     const confirm = (task, username) => call('/forge/confirm', { draftId: task.id }, username);
     assert.equal((await confirm(completed, 'bob')).status, 404);
     assert.equal((await call('/forge/confirm', { repository: 'owner/repo', draft })).status, 400);
@@ -897,6 +927,9 @@ function memoryRepository() {
     await db.query("UPDATE frost_agent_approvals SET expires_at = NOW() - INTERVAL '1 second' WHERE task_id = $1",
       [expired.id]);
     assert.equal((await confirm(expired)).status, 409);
+    const decidedDrafts = await repository.listTasks('alice', { forgeConversationId: conversationId });
+    assert.equal(decidedDrafts.find(task => task.id === rejected.id).forge_draft_approval_status, 'rejected');
+    assert.equal(decidedDrafts.find(task => task.id === expired.id).forge_draft_approval_status, 'expired');
     assert.deepEqual(createdIssues, []);
     assert.equal(dispatches.length, 3, 'reject, expiry and unapproved requests never enqueue a delivery');
     const confirmations = await Promise.all([confirm(completed), confirm(completed)]);
@@ -906,8 +939,14 @@ function memoryRepository() {
     await service.executeTask(delivery.id);
     assert.deepEqual(createdIssues, ['#1']);
     assert.equal((await repository.getTask(delivery.id, 'alice')).result_summary,
-      'Created issue #1.\nCopilot assignment unavailable; issue unassigned.',
+      'Created issue #1.\nCopilot assignment rejected; issue confirmed unassigned.',
       'the visible assignment outcome is not replaced by a shorter receipt summary');
+    const reloadedDelivery = await repository.listTasks('alice', { forgeConversationId: conversationId });
+    assert.equal(reloadedDelivery.find(task => task.id === completed.id).pending_approval_id, null);
+    assert.equal(reloadedDelivery.find(task => task.id === completed.id).forge_draft_approval_status, 'approved');
+    assert.equal(reloadedDelivery.find(task => task.id === delivery.id).result_summary,
+      'Created issue #1.\nCopilot assignment rejected; issue confirmed unassigned.');
+    assert.deepEqual(createdIssues, ['#1'], 'rehydrating durable artifacts never dispatches');
     assert.equal((await call('/forge/draft', { repository: 'owner/repo', request: 'x'.repeat(3001), conversationId })).status, 400);
     ambiguous = true;
     const uncertainDraft = await createDraft();
@@ -934,6 +973,16 @@ function memoryRepository() {
     const auto = await confirm(autoDraft);
     assert.equal(auto.task.repository_context.chatModel, 'local/quick',
       'Auto explicitly carries the Quick effective model, not the Forge agent default');
+    ambiguous = false;
+    assignmentUncertain = true;
+    const assignmentConversation = require('node:crypto').randomUUID();
+    conversationIds.add(assignmentConversation);
+    const assignment = await confirm(await createDraft('local/quick', assignmentConversation));
+    const creationsBeforeAssignment = createdIssues.length;
+    await service.executeTask(assignment.task.id);
+    await service.executeTask(assignment.task.id);
+    assert.equal(createdIssues.length, creationsBeforeAssignment + 1);
+    assert.match((await repository.getTask(assignment.task.id, 'alice')).result_summary, /assignment unknown; response lost/);
     } finally {
       await db.close();
     }
