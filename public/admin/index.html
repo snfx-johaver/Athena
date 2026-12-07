@@ -1066,22 +1066,15 @@
               <h3 id="forge-admin-title">FORGE</h3>
               <button type="button" class="btn" id="forge-health-refresh"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 3M5 15a8 8 0 0 0 13 3" /></svg> Refresh health</button>
               <div class="forge-admin-health" aria-label="Forge health">
-                <div id="forge-health-account" class="forge-admin-tile" data-state="running" title="Health check pending">
-                  <span class="forge-admin-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="8" r="3" /><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 11a3 3 0 1 0 0-6M18 14a5 5 0 0 1 3 4v2" /></svg></span>
-                  <strong>GitHub account</strong><small>Checking</small>
-                </div>
-                <div id="forge-health-copilot" class="forge-admin-tile" data-state="running" title="Health check pending">
-                  <span class="forge-admin-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m12 2 1.8 7.2L21 12l-7.2 1.8L12 21l-1.8-7.2L3 12l7.2-2.8Z" /></svg></span>
-                  <strong>Copilot seat</strong><small>Checking</small>
-                </div>
                 <div id="forge-health-skill" class="forge-admin-tile" data-state="running" title="Health check pending">
                   <span class="forge-admin-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" /></svg></span>
                   <strong>OpenClaw gh skill</strong><small>Checking</small>
                 </div>
-                <div id="forge-health-worker" class="forge-admin-tile" data-state="running" title="Health check pending">
+                <div id="forge-health-turn" class="forge-admin-tile" data-state="running" title="Health check pending">
                   <span class="forge-admin-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.7 2.9-.2-.1a1.7 1.7 0 0 0-1.8.2l-.2.1h-3.4l-.1-.2a1.7 1.7 0 0 0-1.6-.9l-.2.1-2.9-1.7.1-.2a1.7 1.7 0 0 0-.2-1.8l-.1-.2v-3.4l.2-.1a1.7 1.7 0 0 0 .9-1.6l-.1-.2 1.7-2.9.2.1a1.7 1.7 0 0 0 1.8-.2l.2-.1h3.4l.1.2a1.7 1.7 0 0 0 1.6.9l.2-.1 2.9 1.7-.1.2a1.7 1.7 0 0 0 .2 1.8l.1.2v3.4l-.2.1" /></svg></span>
-                  <strong>FORGE worker</strong><small>Checking</small>
+                  <strong>FORGE turn</strong><small>Checking</small>
                 </div>
+                <p class="form-hint">FORGE is instructed never to merge or deploy. GitHub required review enforces the protected default-branch merge gate, not external deployments. Native command approvals still apply.</p>
                 <div id="forge-health-timeout" class="forge-admin-tile" data-state="running" title="Health check pending">
                   <span class="forge-admin-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
                   <strong>Quick timeout</strong><small>Checking</small>
@@ -1109,10 +1102,7 @@
               <label for="int-forge-default-repository">Default repo</label>
               <select id="int-forge-default-repository" class="input"></select>
             </div>
-            <div class="form-group">
-              <label for="int-forge-issue-label">Issue label</label>
-              <input type="text" id="int-forge-issue-label" class="input" maxlength="50" value="forge" />
-            </div>
+            <p class="form-hint">Deliver uses the <code>forge</code> issue label.</p>
             <div class="form-group">
               <h4>GitHub Copilot subscription account</h4>
               <p class="form-hint">Managed by OpenClaw's native provider. Changing this account affects the selected OpenClaw agent's subscription access, not your Athena login.</p>
@@ -2566,7 +2556,7 @@
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=3"></script>
   <script src="/js/frost/forgeBoard.js?v=2"></script>
-  <script src="/js/admin.js?v=178"></script>
+  <script src="/js/admin.js?v=179"></script>
   <script src="/js/keeper-discovery-admin.js?v=7"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=4"></script>
   <script src="/js/platform-updates.js?v=7"></script>

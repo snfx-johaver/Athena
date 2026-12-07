@@ -205,10 +205,9 @@ async function main() {
           assert.equal(tools.includes('knowledge_get_document'), !nativePrimary);
           assert.equal(hooks.includes('agent_end'), false, 'Retired activity boards must not be recreated');
           assert.equal(hooks.includes('before_tool_call'), true);
-          assert.equal(services.length, nativePrimary ? 3 : 4);
-          assert.equal(methods.length, 2, 'site drafting and fixed native readiness adapters are retained');
-          assert.deepEqual(methods.find(method => method.name === 'snfx.forge.readiness'),
-            { name: 'snfx.forge.readiness', scope: 'operator.read' });
+          assert.equal(services.length, nativePrimary ? 2 : 3);
+          assert.equal(methods.length, 1, 'site drafting adapter is retained');
+          assert.equal(methods.some(method => method.name === 'snfx.forge.readiness'), false);
         }
         const expected = ${JSON.stringify(CATALOG.map(({ id, title }) => ({ id, title })))};
         const catalog = {
@@ -808,9 +807,6 @@ async function main() {
     .replace('"./browser-dashboard.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'browser-dashboard.mjs'
     )).href))
-    .replace('"./forge-readiness.mjs"', JSON.stringify(pathToFileURL(path.join(
-      path.dirname(pluginPath), 'forge-readiness.mjs'
-    )).href))
     .replace('"./presentation.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'presentation.mjs'
     )).href))));
@@ -831,9 +827,9 @@ async function main() {
     },
     registerService: (value) => { services.push(value); },
     registerGatewayMethod: (name, callback, options) => {
-      assert(['snfx.envoyDraft.prepare', 'snfx.forge.readiness'].includes(name));
+      assert.equal(name, 'snfx.envoyDraft.prepare');
       assert.strictEqual(typeof callback, 'function');
-      assert.strictEqual(options.scope, name === 'snfx.forge.readiness' ? 'operator.read' : 'operator.write');
+      assert.strictEqual(options.scope, 'operator.write');
     },
     registerTool: (value) => { tools.push(value.create ? value.create({}) : value); },
     runtime: { subagent: { complete: async () => ({ text: '{}' }) } },

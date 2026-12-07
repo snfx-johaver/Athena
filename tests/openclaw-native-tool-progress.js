@@ -175,6 +175,9 @@ function mutateConversation(before, after) {
       ['existing_entity_id must be a UUID', 'invalid_existing_entity_id', 'validation'],
       ['Selected entity was not offered by this native batch', 'entity_not_offered', 'validation'],
       ['Entity label must be meaningful and literally evidenced or a resolved first-person sender', 'entity_label_not_evidenced', 'validation'],
+      ['Candidate requires distinct bounded evidence', 'candidate_requires_distinct_evidence', 'validation'],
+      ['Candidate quote is not in current admitted evidence', 'candidate_quote_not_evidenced', 'validation'],
+      ['valid_from must be an ISO timestamp with timezone', 'invalid_candidate_valid_from', 'validation'],
       ['Aborted', 'aborted', 'execution'],
     ]) {
       const observed = await execute([
@@ -187,9 +190,42 @@ function mutateConversation(before, after) {
         { phase, reason });
       assert.equal(observed.lifecycle.find(event => event.tool === 'exec').toolFailure.reason, reason);
     }
+    for (const [message, reason] of [
+      ['Candidate requires distinct bounded evidence', 'candidate_requires_distinct_evidence'],
+      ['Candidate quote is not in current admitted evidence', 'candidate_quote_not_evidenced'],
+      ['valid_from must be an ISO timestamp with timezone', 'invalid_candidate_valid_from'],
+    ]) {
+      for (const details of [undefined, {}, { ok: false }]) {
+        const observed = await execute([
+          tool('result', 'keeper_discovery_complete', 'content-error', { isError: true,
+            result: { content: [{ type: 'text', text: message }], ...(details ? { details } : {}) } }),
+        ]);
+        assert.deepEqual(observed.lifecycle.find(event => event.code === 'tool_failed').toolFailure,
+          { phase: 'validation', reason });
+      }
+    }
     const privateCompletion = await execute([tool('result', 'keeper_discovery_complete', 'private-completion',
       { isError: true, result: { details: { error: PRIVATE } } })]);
     assert.deepEqual(privateCompletion.lifecycle.find(event => event.code === 'tool_failed').toolFailure, {});
+    const privateContent = await execute([tool('result', 'keeper_discovery_complete', 'private-content',
+      { isError: true, result: { content: [{ type: 'text',
+        text: `Candidate quote is not in current admitted evidence: ${PRIVATE}` }] } })]);
+    assert.deepEqual(privateContent.lifecycle.find(event => event.code === 'tool_failed').toolFailure, {});
+    const privateEvidence = await execute([tool('result', 'keeper_discovery_complete', 'private-evidence',
+      { isError: true, result: { content: [{ type: 'text',
+        text: `Candidate requires distinct bounded evidence: ${PRIVATE}` }] } })]);
+    assert.deepEqual(privateEvidence.lifecycle.find(event => event.code === 'tool_failed').toolFailure, {});
+    const privateWrapper = await execute([tool('result', 'exec', 'private-wrapper',
+      { isError: true, result: { details: { failurePhase: 'bridge',
+        error: `Error: Candidate quote is not in current admitted evidence: ${PRIVATE}` } } })]);
+    assert.deepEqual(privateWrapper.lifecycle.find(event => event.code === 'tool_failed').toolFailure,
+      { phase: 'bridge' });
+    const multipleContent = await execute([tool('result', 'keeper_discovery_complete', 'multi-content',
+      { isError: true, result: { content: [
+        { type: 'text', text: 'Candidate quote is not in current admitted evidence' },
+        { type: 'text', text: PRIVATE },
+      ] } })]);
+    assert.deepEqual(multipleContent.lifecycle.find(event => event.code === 'tool_failed').toolFailure, {});
     const returned = await execute([tool('result', 'session_status', 'returned', { isError: false })]);
     assert.equal(toolProgressEvents(returned.events)[0].metadata.code,
       'tool_result_received', 'A returned result must not become external-effect success');

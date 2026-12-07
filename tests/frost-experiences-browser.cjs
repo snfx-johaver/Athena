@@ -247,6 +247,7 @@ async function fixture(req, res) {
     const input = JSON.parse(body);
     assert.equal(input.repository, 'owner/repo');
     assert.equal(input.request, 'First-load Deliver acceptance');
+    assert.equal(input.conversationId, projectId, 'Draft is bound to the owned conversation');
     return json({ error: 'Fixture native draft admission reached' }, 422);
   }
   if (url.pathname === '/api/ai/transcribe') {
@@ -452,6 +453,9 @@ async function main() {
       await client.wait('document.querySelector(".frost-messages").textContent.includes("Fixture native draft admission reached")',
         'first-load Deliver reaches the draft endpoint without a Quick detour');
       assert(requests.some(request => request.path === '/api/frost/forge/draft' && request.method === 'POST'));
+      assert(!requests.some(request => ['/api/frost/code/models', '/api/frost/native-projects'].includes(request.path)
+        || request.path === '/api/frost/tasks' && request.method === 'POST'),
+        'Preparing the draft does not visit Quick or dispatch a native turn');
       assert.equal(client.exceptions.length, 0, JSON.stringify(client.exceptions));
       console.log('First-load Deliver browser acceptance passed: native draft boundary reached without Quick dependencies.');
       return;

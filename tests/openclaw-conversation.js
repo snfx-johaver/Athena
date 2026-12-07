@@ -15,10 +15,11 @@ const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
   abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts,
-  terminalOutcome } = {}) {
+  terminalOutcome, agentId = 'main' } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
-    sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture') };
+    sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture', agentId),
+    ...(agentId === 'forge' ? { binding: 'forge-delivery-v1', agentId } : {}) };
   const task = { objective: 'Original public-only user intent', repository_context: { nativeAgent: native } };
   class GatewayClient {
     constructor(options) { this.options = options; }
@@ -40,7 +41,7 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
         assert.equal(params.messageRole, 'assistant');
         return { artifacts };
       }
-      if (method === 'sessions.messages.subscribe') return { subscribed: true, key: native.sessionKey, agentId: 'main',
+      if (method === 'sessions.messages.subscribe') return { subscribed: true, key: native.sessionKey, agentId,
         approvalReplay: { sessionKey: native.sessionKey, approvals: pending, truncated: false, ...replay } };
       if (method === 'approval.resolve') return resolve || { applied: true, approval: {
         id: params.id, status: params.decision === 'deny' ? 'denied' : 'allowed',
@@ -62,7 +63,7 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
             this.options.onEvent({ event: 'chat', payload: { runId: native.runId,
               sessionKey: native.sessionKey, seq: 1, state: 'status' } });
             this.options.onEvent({ event: 'agent', payload: { runId: native.runId,
-              sessionKey: native.sessionKey, agentId: 'main', stream: 'tool', seq: 1,
+              sessionKey: native.sessionKey, agentId, stream: 'tool', seq: 1,
               data: { phase: 'start', name: 'fixture_tool', toolCallId: 'fixture-call' } } });
           }
           for (const delta of deltaEvents) {
@@ -95,6 +96,28 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
+  await check('FORGE uses the native turn and fails closed without approval scope or draft approval', async () => {
+    const f = fixture({ agentId: 'forge' });
+    f.task.repository_context.forgeApprovalId = 'approval';
+    const denied = await f.adapter.startNativeTurn(f.task, {});
+    assert.equal(denied.code, 'forge_approval_unverified');
+    assert(!f.calls.some(call => call.method === 'chat.send'));
+    const result = await f.adapter.startNativeTurn(f.task, { forgeApprovalId: 'approval' });
+    assert.equal(result.ok, true);
+    const send = f.calls.find(call => call.method === 'chat.send');
+    assert.equal(send.params.agentId, 'forge');
+    assert.equal(send.params.sessionKey, sessionKeyFor('official-fixture', 'forge'));
+    assert.equal(send.params.idempotencyKey, 'reserved-run');
+    assert.equal(send.params.timeoutMs, 600000);
+    const missing = fixture({ agentId: 'forge', mutateHello: greeting => {
+      greeting.auth.scopes = ['operator.read', 'operator.write'];
+      return greeting;
+    } });
+    missing.task.repository_context.forgeApprovalId = 'approval';
+    const blocked = await missing.adapter.startNativeTurn(missing.task, { forgeApprovalId: 'approval' });
+    assert.equal(blocked.code, 'native_api_unavailable');
+    assert(!missing.calls.some(call => call.method === 'chat.send'));
+  });
   await check('Code turns use the configured Quick budget without changing chat', async () => {
     const f = fixture({ describe: { session: { key: sessionKeyFor('official-fixture'),
       sessionId: 'physical-session', workspaceDir: '/fixture', worktree: true } } });

@@ -3,6 +3,27 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.102.4](https://github.com/snfx-johaver/Athena/compare/v5.102.3...v5.102.4) (2026-12-07)
+
+
+### Fixed
+
+* **forge:** deliver approved drafts through native turns ([5a4759a](https://github.com/snfx-johaver/Athena/commit/5a4759a11e68ad625736684027ad87d455faa487))
+
+## [5.102.3](https://github.com/snfx-johaver/Athena/compare/v5.102.2...v5.102.3) (2026-12-07)
+
+
+### Fixed
+
+* **keeper:** classify distinct evidence validation failures ([582f21b](https://github.com/snfx-johaver/Athena/commit/582f21b1b8914f7699c074ee3a10bf355e668acd))
+
+## [5.102.2](https://github.com/snfx-johaver/Athena/compare/v5.102.1...v5.102.2) (2026-12-07)
+
+
+### Fixed
+
+* **keeper:** classify native completion validation failures ([4ce41c1](https://github.com/snfx-johaver/Athena/commit/4ce41c197d83b73fd1135ffe1ee0ff04e8572c06))
+
 ## [5.102.1](https://github.com/snfx-johaver/Athena/compare/v5.102.0...v5.102.1) (2026-12-07)
 
 

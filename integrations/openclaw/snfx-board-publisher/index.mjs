@@ -13,7 +13,6 @@ import { createDraftRpc, createDraftBridgeAdapter, DRAFT_METHOD } from "./envoy-
 import { createKnowledgeSyncService, registerKnowledgeTools } from "./knowledge-sync.mjs";
 import { registerPresentationTools } from "./presentation.mjs";
 import { registerBrowserDashboardBinding } from "./browser-dashboard.mjs";
-import { createForgeReadinessRpc, FORGE_READINESS_METHOD } from "./forge-readiness.mjs";
 
 const require = createRequire(import.meta.url);
 const { collectCatalogue } = require("../safe-mcp-catalogue.js");
@@ -66,11 +65,6 @@ export default definePluginEntry({
       : DEFAULT_TIMEOUT_MS;
     const evidence = registerPresentationTools(api, { endpoint, token, timeoutMs });
     registerBrowserDashboardBinding(api);
-    const forgeReadiness = createForgeReadinessRpc({
-      runtime: api.runtime, trustedDeviceId: config.trustedSNFXDeviceId,
-    });
-    api.registerGatewayMethod(FORGE_READINESS_METHOD, forgeReadiness.handler, { scope: "operator.read" });
-    api.registerService({ id: "snfx-forge-readiness", start() {}, stop: () => forgeReadiness.stop() });
     const actionEndpoint = String(
       config.actionEndpoint
       || process.env.SNFX_FROST_ACTION_URL

@@ -210,9 +210,19 @@ function createAgentFabricRepository(pool) {
         params.push(String(filters.status));
         where += ` AND t.status = $${params.length}`;
       }
+      if (filters.forgeConversationId) {
+        params.push(String(filters.forgeConversationId));
+        where += ` AND t.agent_id = 'forge'
+          AND t.repository_context->'forge'->>'conversationId' = $${params.length}
+          AND t.repository_context->'execution'->>'operation' IN ('implementation.plan', 'github.write')`;
+      }
       params.push(Math.min(Math.max(parseInt(filters.limit, 10) || 100, 1), 200));
       const { rows } = await pool.query(
-        `SELECT ${taskProjection('t')},
+        `SELECT ${filters.forgeConversationId ? `(
+                  SELECT a.status FROM frost_agent_approvals a
+                  WHERE a.task_id = t.id AND a.source_kind = 'forge-draft'
+                  ORDER BY a.requested_at DESC LIMIT 1
+                ) AS forge_draft_approval_status, ` : ''}${taskProjection('t')},
                 COALESCE((
                   SELECT COUNT(*)::int
                   FROM frost_agent_approvals a

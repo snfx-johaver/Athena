@@ -9535,6 +9535,78 @@
         });
       }
 
+      function appendForgeDraftActions(message, task) {
+        var forge = task.repository_context && task.repository_context.forge;
+        var pending = task.pending_approval_id || (task.approvals || []).some(function(approval) {
+          return approval.source_kind === 'forge-draft' && approval.status === 'pending';
+        });
+        if (!forge || !pending || task.status !== 'completed'
+            || task.repository_context.execution.operation !== 'implementation.plan') return;
+        message.classList.add('frost-forge-draft');
+        var confirmButton = document.createElement('button');
+        confirmButton.type = 'button';
+        confirmButton.className = 'btn btn-primary frost-forge-confirm';
+        confirmButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg> Confirm issue';
+        var rejectButton = document.createElement('button');
+        rejectButton.type = 'button';
+        rejectButton.className = 'btn frost-forge-confirm';
+        rejectButton.textContent = 'Reject';
+        rejectButton.addEventListener('click', async function() {
+          if (rejectButton.disabled || currentConversationId !== forge.conversationId) return;
+          confirmButton.disabled = rejectButton.disabled = true;
+          try {
+            var response = await window.snfxCsrfFetch('/api/frost/forge/reject', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ draftId: task.id }),
+            });
+            if (!response.ok) {
+              var body = await response.json();
+              rejectButton.textContent = body.error || 'Reject failed. Try again.';
+              if (response.status === 409 || response.status === 404) return;
+              throw new Error(rejectButton.textContent);
+            }
+            rejectButton.textContent = 'Rejected';
+          } catch (_) {
+            rejectButton.textContent = 'Reject failed. Try again.';
+            rejectButton.disabled = false;
+          }
+        });
+        confirmButton.addEventListener('click', function() {
+          if (confirmButton.disabled || currentConversationId !== forge.conversationId || chatInFlight) return;
+          confirmButton.disabled = rejectButton.disabled = true;
+          confirmButton.textContent = 'Submitting...';
+          doAgentTask('Create the confirmed Forge issue in ' + forge.repository + '.',
+            'text', 'openclaw', null, { forgeTask: {
+              action: 'confirm', repository: forge.repository, draftId: task.id,
+            } });
+        });
+        message.appendChild(confirmButton);
+        message.appendChild(rejectButton);
+      }
+
+      function renderForgeArtifacts(artifacts, conversationId, generation) {
+        if (conversationId !== currentConversationId || generation !== browserConversationGeneration) return;
+        if (!artifacts || !Array.isArray(artifacts.tasks) || artifacts.tasks.length > 200
+            || typeof artifacts.limited !== 'boolean') {
+          console.error('[FORGE] Task artifact projection invalid.');
+          appendMessage('assistant', 'FORGE task artifacts unavailable. Reopen the conversation to retry.');
+          return;
+        }
+        artifacts.tasks.slice().reverse().forEach(function(task) {
+          var context = task.repository_context;
+          if (task.agent_id !== 'forge' || !context || !context.forge
+              || context.forge.conversationId !== conversationId
+              || !['implementation.plan', 'github.write'].includes(context.execution && context.execution.operation)) return;
+          var approvalState = task.forge_draft_approval_status
+            ? '; draft approval ' + task.forge_draft_approval_status : '';
+          var message = appendMessage('assistant', 'FORGE task artifact — ' + task.status + approvalState + '\n\n'
+            + (task.result_summary || 'No result recorded yet. Check task history for live state.'));
+          message.dataset.forgeTaskId = task.id;
+          appendForgeDraftActions(message, task);
+        });
+        if (artifacts.limited) appendMessage('assistant', 'Newest 200 FORGE task artifacts shown. Older artifacts may exist.');
+      }
+
       function openConversation(id) {
         if (!id) return Promise.resolve();
         if (historyClearing) return Promise.resolve();
@@ -9605,6 +9677,9 @@
           if (!resumed.messages.length) {
             renderEmptyConversation(nativeConversationMode
               ? 'No messages yet. Send a message to begin.' : assistantText('No messages yet. Past Agent tasks remain available in Frost.'));
+          }
+          if (nativeConversationMode && payload.forgeArtifacts) {
+            renderForgeArtifacts(payload.forgeArtifacts, conversation.id, conversationGeneration);
           }
           Array.prototype.forEach.call(historyList.querySelectorAll('.frost-history-item'), function(item) {
             item.setAttribute(nativeConversationMode ? 'aria-current' : 'aria-selected',
@@ -12112,7 +12187,7 @@
         };
         var taskRuntime = runtimeId || currentProvider;
         var forgeTask = nativeInput && nativeInput.forgeTask;
-        var nativeTurn = !forgeTask && window.SNFXNativeAgentModeEnabled === true
+        var nativeTurn = (!forgeTask || forgeTask.action === 'confirm') && window.SNFXNativeAgentModeEnabled === true
           && interactionMode === 'agent' && taskRuntime === 'openclaw';
         var taskExperience = experience;
         if (nativeTurn && nativeConversationReadOnly) {
@@ -12122,7 +12197,7 @@
         var taskModel = taskRuntime === 'openclaw' ? selectedOpenclawModel : '';
         var taskModelError = taskExperience === 'code' ? codeModelError : openclawModelError;
         var taskModelEntries = taskExperience === 'code' ? codeModelEntries : openclawModelEntries;
-        if (nativeTurn && taskModel && (taskModelError || !taskModelEntries.some(function(entry) {
+        if (nativeTurn && !forgeTask && taskModel && (taskModelError || !taskModelEntries.some(function(entry) {
           return entry.id === taskModel;
         }))) {
           appendMessage('assistant', 'The selected model is unavailable. No task was started. Select Auto or another available model.');
@@ -12274,7 +12349,7 @@
               'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
             },
             body: JSON.stringify(forgeEndpoint ? (forgeTask.action === 'draft'
-              ? { repository: forgeTask.repository, request: forgeTask.request }
+              ? { repository: forgeTask.repository, request: forgeTask.request, conversationId: conversationId, model: taskModel }
               : { draftId: forgeTask.draftId }) : {
               title: (requestedAgent.id === 'main' || requestedAgent.id === 'copilot'
                 ? objective
@@ -12316,7 +12391,7 @@
         }).then(function(task) {
           createdTask = task;
           if (task && nativeTurn) updateRequestPath(task.status, { taskId: task.id }, requestPath.id);
-          if (task && nativeTurn && nativeInput && ownsConversation()) {
+          if (task && nativeTurn && nativeInput && !forgeTask && ownsConversation()) {
             nativeComposer.commit(nativeInput.attachments);
             if (inputEl.value === nativeInput.draftText) {
               inputEl.value = '';
@@ -12808,57 +12883,11 @@
                 if (!nativeTurn) appendExecutionVisibility(taskMessage, taskExecution);
                 if (forgeTask && forgeTask.action === 'draft' && latest.status === 'completed'
                     && latest.result_summary) {
-                  taskMessage.classList.add('frost-forge-draft');
-                  var confirmIssueButton = document.createElement('button');
-                  confirmIssueButton.type = 'button';
-                  confirmIssueButton.className = 'btn btn-primary frost-forge-confirm';
-                  confirmIssueButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg> Confirm issue';
-                  var rejectIssueButton = document.createElement('button');
-                  rejectIssueButton.type = 'button';
-                  rejectIssueButton.className = 'btn frost-forge-confirm';
-                  rejectIssueButton.textContent = 'Reject';
-                  var draftId = latest.id || task.id;
-                  rejectIssueButton.addEventListener('click', async function() {
-                    confirmIssueButton.disabled = rejectIssueButton.disabled = true;
-                    try {
-                      var rejected = await window.snfxCsrfFetch('/api/frost/forge/reject', {
-                        method: 'POST', headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ draftId: draftId }),
-                      });
-                      if (!rejected.ok) {
-                        var result = await rejected.json();
-                        rejectIssueButton.textContent = result.error || 'Reject failed. Try again.';
-                        if (rejected.status === 409 || rejected.status === 404) return;
-                        throw new Error(rejectIssueButton.textContent);
-                      }
-                      rejectIssueButton.textContent = 'Rejected';
-                    } catch (_) {
-                      rejectIssueButton.textContent = 'Reject failed. Try again.';
-                      rejectIssueButton.disabled = false;
-                    }
-                  });
-                  confirmIssueButton.addEventListener('click', function() {
-                    if (confirmIssueButton.disabled) return;
-                    confirmIssueButton.disabled = rejectIssueButton.disabled = true;
-                    confirmIssueButton.textContent = 'Submitting...';
-                    doAgentTask(
-                      'Create the confirmed Forge issue in ' + forgeTask.repository + '.',
-                      'text',
-                      'openclaw',
-                      null,
-                      { forgeTask: {
-                        action: 'confirm',
-                        repository: forgeTask.repository,
-                        draftId: draftId,
-                      } }
-                    );
-                  });
-                  taskMessage.appendChild(confirmIssueButton);
-                  taskMessage.appendChild(rejectIssueButton);
+                  appendForgeDraftActions(taskMessage, latest);
                 }
                 var durableResult = latest.result_summary
                   || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
-                if (ownsConversation()) {
+                if (ownsConversation() && !forgeTask) {
                   chatHistory.push({ role: 'assistant', content: durableResult, channel: 'agent' });
                   if (!(latest.repository_context && latest.repository_context.nativeAgent
                       && latest.repository_context.nativeAgent.origin === 'openclaw-native-v1')) persistDurableMessage('assistant', durableResult, {

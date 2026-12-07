@@ -390,9 +390,20 @@ const agentFabricRepository = createAgentFabricRepository({
     return dal.getPool().query(...args);
   },
 });
+const nativeConversations = createNativeConversations({
+  repository: createChatHistoryRepository({ query: (...args) => dal.getPool().query(...args),
+    connect: (...args) => dal.getPool().connect(...args) }),
+  enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+  validateModel: validateOpenclawModel,
+  connect: () => connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+    scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native conversations',
+  }),
+});
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
+  resolveQuickModel: (owner, id) => nativeConversations.quickEffectiveModel(owner, id),
   persistNativeAnswers: (owner, id) => createChatHistoryRepository(dal.getPool()).recoverNativeAnswers(owner, id),
   validateModel: validateOpenclawModel,
   downloadMedia: (raw, options) => downloadReplyMedia(raw, getGatewayEnv().OPENCLAW_GATEWAY_URL, options),
@@ -1492,7 +1503,6 @@ app.get('/api/admin/forge/health', requireAuth, moduleAdministrator, async (req,
     const integrations = normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {};
     const health = await forgeReadiness({
       timeoutMinutes: integrations.forgeQuickTimeoutMinutes ?? 10,
-      repositories: (integrations.forgeRepositories || []).map(entry => entry.repository),
       connect: () => connectGateway({
         env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
         scopes: ['operator.read'], clientDisplayName: 'Athena Forge readiness',
@@ -1681,15 +1691,11 @@ app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
 }));
 app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
   repository: createChatHistoryRepository(dal.getPool()),
-  nativeConversations: createNativeConversations({
-    repository: createChatHistoryRepository(dal.getPool()),
-    enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
-    validateModel: validateOpenclawModel,
-    connect: () => connectGateway({
-      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
-      scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native conversations',
-    }),
-  }),
+  nativeConversations,
+  readForgeArtifacts: async (owner, id) => {
+    const tasks = await agentFabricRepository.listTasks(owner, { forgeConversationId: id, limit: 200 });
+    return { tasks, limited: tasks.length === 200 };
+  },
   onError: ({ code, status }) => logger.warn('app', 'Native conversation request failed', { code, status }),
 }));
 app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter({
@@ -3426,7 +3432,7 @@ app.get('/api/frost/forge/board', requireAuth, async (req, res) => {
     const board = await forgeBoardData({
       repositories: integrations.forgeRepositories || [],
       token,
-      label: integrations.forgeIssueLabel || 'forge',
+      label: 'forge',
       includeHealth: req.query.health === '1',
     });
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
