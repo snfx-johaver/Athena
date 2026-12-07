@@ -11,10 +11,9 @@ merge commit message. This skips only the Release job, not CI or regression.
 It does not change the installed app; delivery still requires a later signed
 release and the normal update procedure.
 
-PR and push CI build the application image only. Unit and security integration
-suites run only when Regression is manually dispatched and do not gate signed
-releases; a published release does not imply they passed. The production
-dependency audit and offline secrets scan remain automatic release gates.
+PR and push CI run the build and `npm run ci:fast`. Signed releases retain the
+complete Regression workflow on the exact source revision, including unit,
+security integration, dependency audit and offline secrets scan.
 
 ## Module deployment packaging
 

@@ -83,12 +83,11 @@ node tests/social-auth-boundary.js
 
 These focused suites require no running server or database. `npm test` runs
 the broader RAG and unit regression chains, not just these security checks.
-PR and push CI builds the application image only. Unit and local-server security
-integration suites are manually dispatched and do not gate releases; the
-production dependency audit and offline secrets scan still gate releases.
-`npm run ci:fast` remains
-available locally, including disposable PostgreSQL validation. Do not run
-write-capable integration or recovery tests against a production instance.
+PR and push CI runs the build and `npm run ci:fast`, including an offline
+secrets scan and disposable PostgreSQL validation. Signed releases retain the
+full Regression gate, including the dependency audit and local-server security
+integration. Do not run write-capable integration or recovery tests against a
+production instance.
 
 **`tests/frost-markdown-dos.js`** guards the Markdown renderer against the
 payload classes that previously hung the event loop or backtracked
