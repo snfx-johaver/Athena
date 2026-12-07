@@ -159,36 +159,37 @@ async function main() {
     const work = { ...current, slug: 'atlas-cto-radar', agent_key: 'atlas',
       metadata: { producer: 'scout', action_runtime: 'scout',
       trust_domain: 'work', board_structure_version: 2 } };
-    assert.deepEqual(ui.visibleBoards([old, work]), [work]);
+    assert.deepEqual(ui.visibleBoards([old, work]), []);
     const activity = { ...old, slug: 'openclaw-grid-activity',
       metadata: { producer: 'openclaw', action_runtime: 'openclaw' } };
     assert.deepEqual(ui.visibleBoards([activity, current]), [current]);
-    assert.deepEqual(ui.visibleBoards([activity, work]), [work]);
+    assert.deepEqual(ui.visibleBoards([activity, work]), []);
     const malformed = { ...current, slug: 'openclaw-grid-presentation-grid',
       metadata: { ...current.metadata, producer: 'openclaw' } };
     assert.deepEqual(ui.visibleBoards([activity, malformed]), [],
       'A wrong-product publication must never create another catalogue product');
-    assert.deepEqual(ui.visibleBoards([malformed, current, work]), [current, work],
-      'Keep malformed products off navigation without hiding real work products');
+    assert.deepEqual(ui.visibleBoards([malformed, current, work]), [current],
+      'Retain work records without advertising retired products');
     assert.equal(malformed.slug, 'openclaw-grid-presentation-grid');
     const retiredAtlas = { ...activity, agent_key: 'atlas', slug: 'openclaw-atlas-presentation-cto-pulse' };
     const workAtlas = { ...retiredAtlas, slug: 'atlas-cto-radar',
       metadata: { producer: 'scout', action_runtime: 'scout', trust_domain: 'work' } };
-    assert.deepEqual(ui.visibleBoards([retiredAtlas, workAtlas]), [workAtlas],
-      'the architecture assigns ATLAS to work; retain old private data without advertising an unsupported product');
+    assert.deepEqual(ui.visibleBoards([retiredAtlas, workAtlas]), [],
+      'Old strategy records are not the new private research product');
     assert.equal(retiredAtlas.slug, 'openclaw-atlas-presentation-cto-pulse');
     const team = { ...work, agent_key: 'hub', slug: 'hub-one-on-one-prep' };
     const duplicate = { ...team, slug: 'hub-team-pulse' };
-    assert.deepEqual(ui.visibleBoards([duplicate, team]), [team], 'Keep the source-bound HUB team identity');
+    assert.deepEqual(ui.visibleBoards([duplicate, team]), [], 'Do not relabel HUB people data as ECHO telemetry');
+    assert.equal(team.agent_key, 'hub');
     const products = require('../public/js/frost/boardProducts');
     for (const role of products.privateOnlyRoles) {
       for (const product of products.definitions[role]) {
         assert.equal(products.slug(role, product.id, 'work'), '');
         assert.deepEqual(ui.visibleBoards([{ ...work, agent_key: role, slug: `scout-${role}-${product.id}` }]), []);
-        assert.ok(products.slug(role, product.id, 'private'));
+        assert.equal(!!products.slug(role, product.id, 'private'), !product.destination);
       }
     }
-    assert.equal(products.title({ ...team, title: 'One-on-One Prep Board' }), 'Team Pulse');
+    assert.equal(products.title({ ...team, title: 'One-on-One Prep Board' }), 'One-on-One Prep Board');
     assert.equal(products.title({ ...current, title: 'Infrastructure status - date' }), 'Infrastructure Actions');
     assert.equal(products.find({ ...current, agent_key: 'constructor' }), null);
     const household = { ...current, agent_key: 'hearth', slug: 'openclaw-hearth-presentation-household-pulse' };
@@ -236,7 +237,8 @@ async function main() {
     assert.match(html, /<textarea readonly/);
     const work = render({ board: { ...board, metadata: { action_runtime: 'scout', trust_domain: 'work' } },
       executive: { ...executive, items: [item] } });
-    assert.match(work, /Follow up with Scout/);
+    assert.match(work, /Review follow-up/);
+    assert.doesNotMatch(work, /Follow up with Scout/);
     assert.doesNotMatch(work, /href="\/frost\?boardFollowup/);
     assert.match(ui.followupPrompt({ ...board, checksum: 'a'.repeat(64) }, item), /reviewed checksum: a{64}/);
   });

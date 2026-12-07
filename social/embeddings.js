@@ -6,6 +6,7 @@ const {
   DEFAULT_EMBEDDING_MODEL,
 } = require('../lib/embeddingAdmin');
 const siteKnowledge = require('../lib/siteKnowledgeSources');
+const boardProducts = require('../public/js/frost/boardProducts');
 
 const {
   SOURCE_BLOG_POST,
@@ -224,6 +225,11 @@ async function search(queryText, config, opts = {}) {
             OR (owner_username IS NOT NULL AND owner_username = $6)
           )
           AND (
+            source_type <> 'frost_board'
+            OR $5::boolean = true
+            OR (owner_username IS NOT NULL AND owner_username = $6)
+          )
+          AND (
             $8::text[] IS NULL
             OR source_type NOT IN ('knowledge_document', 'frost_board')
             OR metadata->>'trust_domain' = ANY($8::text[])
@@ -239,7 +245,10 @@ async function search(queryText, config, opts = {}) {
       LIMIT $7`,
     [vectorLiteral(embedding), sourceTypes, resolved.model, resolved.dimensions, isAdmin, username, limit, trustDomains]
   );
-  return result.rows;
+  return result.rows.filter(row => row.source_type !== SOURCE_FROST_BOARD
+    || ((isAdmin || username && row.owner_username === username)
+      && !boardProducts.retiredWork({ slug: row.metadata?.board_slug,
+        agent_key: row.metadata?.agent_key, metadata: row.metadata })));
 }
 
 function buildContext(results) {

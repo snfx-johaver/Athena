@@ -40,9 +40,9 @@
     curator: ['Home, media & entertainment', 'play'],
     grid: ['Infrastructure & capacity', 'server'],
     hearth: ['Home & household', 'home'],
-    atlas: ['Strategy & readiness', 'compass'],
+    atlas: ['Research & learning', 'compass'],
     nexus: ['Priorities & commitments', 'calendar'],
-    hub: ['People & leadership', 'people'],
+    echo: ['Voice, performance & quality', 'pulse'],
     forge: ['Build & delivery', 'build'],
     keeper: ['Knowledge & provenance', 'book'],
     aureus: ['Wealth & risk', 'wallet'],
@@ -56,7 +56,7 @@
   const cache = new WeakMap();
   const canonical = Object.fromEntries(Object.entries(boardProducts.definitions).map(([role, products]) =>
     [role, products.filter(product => product.domains.includes('private') && !product.destination).map(product => product.id)]));
-  const roleOrder = ['sentinel', 'curator', 'grid', 'hearth', 'atlas', 'nexus', 'hub',
+  const roleOrder = ['sentinel', 'curator', 'grid', 'hearth', 'atlas', 'nexus', 'echo',
     'forge', 'keeper', 'aureus', 'pulse', 'envoy'];
   const gridActionsSlug = 'openclaw-grid-presentation-actions';
   const gridLegacySlugs = ['openclaw-grid-presentation-infrastructure-pulse', 'openclaw-grid-presentation-graphs-insights'];
@@ -164,6 +164,7 @@
     }
     return boards.filter(board => {
       const role = String(board.agent_key || '').replace(/-life$/, '');
+      if (boardProducts.retiredWork(board)) return false;
       if (!Object.hasOwn(boardProducts.definitions, role)) return !boardProducts.retiredRoles.includes(role);
       const product = boardProducts.find(board);
       return !!product && selected.get(`${board.agent_key}:${board.metadata.trust_domain}:${product.id}`) === board;
@@ -258,18 +259,16 @@
       ? `<a class="eb-link" href="${escape(actionUrl)}" data-eb-action="${escape(item.action_id)}">${icon('play')}<span>Open action</span></a>` : '';
     const privateRuntime = board.visibility === 'private'
       && board.metadata?.action_runtime === 'openclaw' && board.metadata?.trust_domain === 'private';
-    const workRuntime = board.metadata?.action_runtime === 'scout' && board.metadata?.trust_domain === 'work';
     const prompt = followupPrompt(board, item);
     const detailText = String(item.detail || '').trim();
     const distinctDetail = detailText.replace(/\s+/g, ' ') !== String(item.title || '').trim().replace(/\s+/g, ' ');
     const context = `${item.owner ? `<span title="${escape(item.owner)}">${icon('people')}${escape(item.owner)}</span>` : ''}${item.due_date ? `<span>${icon('calendar')}${escape(date(item.due_date))}</span>` : ''}${detailText && distinctDetail ? `<p>${escape(detailText)}</p>` : ''}`;
-    const followup = `<details class="eb-followup"><summary>${privateRuntime ? 'Follow up with Frost' : workRuntime ? 'Follow up with Scout' : 'Review follow-up'}</summary>
+    const followup = `<details class="eb-followup"><summary>${privateRuntime ? 'Follow up with Frost' : 'Review follow-up'}</summary>
       <div class="eb-followup-body"><h6>Full context &amp; next step</h6><strong>${escape(item.title)}</strong>${detailText && distinctDetail ? `<p>${escape(detailText)}</p>` : ''}
       <textarea readonly rows="4" aria-label="Follow-up prompt">${escape(prompt)}</textarea>
       <button type="button" class="eb-button" data-eb-copy>Copy prompt</button>
-      ${privateRuntime ? link(`/frost?boardFollowup=${encodeURIComponent(board.slug)}&boardItem=${encodeURIComponent(item.id)}`, 'Review in Frost', 'send') : note(workRuntime
-    ? 'Send this prompt to Scout in the work environment; work content is not sent to private OpenClaw.'
-    : 'Verify the source and runtime ownership before sending this prompt.')}
+      ${privateRuntime ? link(`/frost?boardFollowup=${encodeURIComponent(board.slug)}&boardItem=${encodeURIComponent(item.id)}`, 'Review in Frost', 'send')
+    : note('Retained report: verify its source before preparing any follow-up.')}
       <span data-eb-copy-status role="status"></span></div></details>`;
     const interaction = controls
       ? (detailText && distinctDetail ? `<details class="eb-followup"><summary>Full context</summary><div class="eb-followup-body"><p>${escape(detailText)}</p></div></details>` : '') + controls

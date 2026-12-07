@@ -5,12 +5,11 @@ New deployers and AI setup assistants should start with the
 critical native configuration, pairing and the `FROST.md` workspace structure.
 
 For canonical architecture-aligned boards, configured read-only GRID/FORGE
-tools, Media consolidation and separate Scout/private ENVOY queues, follow
+tools, Media consolidation and the private ENVOY queue, follow
 [the board deployment and verification runbook](../../docs/athena-boards.md#deployment-and-verification).
 Refresh existing native job messages with revision guards; preserve their live
 schedules and do not apply a full Frost rehearsal/target as a board migration.
-The [Scout prompt](../../docs/scout-board-alignment-prompt.md) covers work
-publishing, WorkIQ insights/learnings and source-bound article preparation.
+Scout/work publication is retired; retained records are not private source input.
 
 For a fresh portable native installation, the existing ATHENA source installer
 can explicitly include the pinned Gateway recipe, safe plugin packages and
@@ -2559,18 +2558,12 @@ pairing, login or send operations.
 
 ## SNFX Command Centre publishing
 
-`snfx-board-publisher/` is a tracked OpenClaw plugin that listens to the typed
-`agent_end` lifecycle hook. It publishes a bounded private activity board for
-the canonical OpenClaw agent keys through the existing
-`POST /api/frost/boards` contract. Boards carry
-`metadata.action_runtime = "openclaw"` and
-`metadata.trust_domain = "private"` so the site can keep Work and Private
-segments without creating runtime-specific agent names.
-
-Scout remains the independent producer for work-side content under the same
-canonical keys. Install the plugin under OpenClaw's persistent extensions
-directory, enable it, explicitly grant its typed hook conversation access, and
-provide these deployment-only values:
+`snfx-board-publisher/` supplies native presentation and private canonical
+board publication through `POST /api/frost/boards`. Native-primary mode retires
+automatic `agent_end` activity boards. Work/Scout/HUB publishing is rejected;
+retained historical records are not relabelled as ECHO. Install the plugin in
+persistent external state, preserve its reviewed policy and provide only
+deployment-local values:
 
 Build the standalone extension from the exact released checkout first:
 

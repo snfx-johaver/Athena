@@ -551,7 +551,7 @@ async function main() {
       false,
     );
     assert.ok(contractSource.agents.sentinel.handoffs.some(handoff =>
-      handoff.to === 'envoy' && /LinkedIn draft/.test(handoff.when)));
+      handoff.to === 'grid' && /queued.*remediation task/.test(handoff.when)));
     assert.strictEqual(contractSource.agents.atlas.operations['linkedin.draft'], undefined);
     assert.strictEqual(
       contractSource.agents.envoy.operations['linkedin.draft'].approval,

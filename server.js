@@ -1676,6 +1676,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     requireToken: requireFrostToken,
     writeLimiter: frostIngestLimiter,
     readEnabledWidgets: () => frostEnabledWidgetIds(),
+    readBoards: () => dal.frost.listBoards({ limit: 500 }),
     widgetAvailable: id => productModules.widgetEnabled(id),
     readInfrastructure: async () => {
       const checkedAt = Date.now();
@@ -2078,6 +2079,8 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     'keeper-life': 'keeper',
   };
   const agentKeyRaw = agentAliases[legacyAgentKey] || legacyAgentKey;
+  const publicationError = frostBoardProducts.publicationError({ ...raw, slug, agent_key: agentKeyRaw });
+  if (publicationError) return { error: publicationError };
   if (agentKeyRaw === 'curator' && [
     'openclaw-curator-presentation-curator-media-pulse',
     'openclaw-curator-presentation-curator-plex',
@@ -2215,8 +2218,7 @@ function normaliseFrostBoard(raw, knownTabKeys) {
       summary: String(raw.summary || frostMarkdown.excerpt(bodyMd)).slice(0, 1000),
       bodyMd,
       bodyHtml: frostMarkdown.render(bodyMd),
-      // --- DEFAULT DENY: a board is private unless the payload explicitly opts in. ---
-      visibility: raw.public === true ? 'public' : 'private',
+      visibility: 'private',
       sourcePath: String(raw.source_path || raw.sourcePath || '').slice(0, 500),
       checksum: String(raw.checksum || '').replace(/[^a-f0-9]/gi, '').slice(0, 64),
       publishedAt,
@@ -2276,7 +2278,7 @@ app.use('/api/boards', require('./lib/boardFrameworkRouter').createBoardFramewor
   writeLimiter: frostIngestLimiter,
   normaliseBoard: normaliseFrostBoard,
   indexBoard: syncFrostBoardEmbedding,
-  boardEnabled: board => !communicationModule.isNexus(board)
+  boardEnabled: board => !communicationModule.requiresModule(board)
     || productModules.isEnabled('communication') && communicationModule.isPersonalBoard(board),
   audit: (...args) => dal.audit.log(...args),
   logger,
@@ -2305,7 +2307,7 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
     for (const raw of incoming) {
       const { board, error } = normaliseFrostBoard(raw, knownTabKeys);
       if (error) { errors.push({ slug: raw && raw.slug, error }); continue; }
-      if (communicationModule.isNexus(board) && !productModules.isEnabled('communication')) {
+      if (communicationModule.requiresModule(board) && !productModules.isEnabled('communication')) {
         errors.push({ slug: raw.slug, error: 'Enable Communication before publishing its personal reports.' });
         continue;
       }
@@ -2507,22 +2509,9 @@ app.post(
 );
 
 // Read — private cockpit, so session-authenticated only.
-app.get('/api/frost/hub/sources/:employeeId/:sourceId', requireAuth, async (req, res) => {
-  try {
-    const boards = await dal.frost.listBoards({ agentKey: 'hub' });
-    const board = boards.find(row => row.slug === 'hub-one-on-one-prep' && row.visibility === 'private');
-    const team = frostHubTeam.normaliseHubTeam(board?.metadata?.hub_team);
-    const member = team.team?.members.find(row => row.id === req.params.employeeId);
-    const source = member?.sources.find(row => row.id === req.params.sourceId);
-    res.set('Cache-Control', 'no-store, private');
-    res.set('Vary', 'Cookie');
-    res.set('X-Content-Type-Options', 'nosniff');
-    if (!source?.content) return res.status(404).json({ error: 'Safe employee source projection unavailable' });
-    return res.type('text/plain').send(`${source.label}\nObserved: ${source.observed_at}\nSource: ${source.source_path}#${source.section_key}\nSHA-256: ${source.source_hash}\n\n${source.content}`);
-  } catch (error) {
-    logger.error('app', 'HUB safe source read failed', { message: error.message }, req.ip);
-    return res.status(500).json({ error: 'HUB safe source read failed' });
-  }
+app.get('/api/frost/hub/sources/:employeeId/:sourceId', requireAuth, (_req, res) => {
+  res.set('Cache-Control', 'no-store, private');
+  return res.status(410).json({ error: 'HUB work sources are retired; retained reports and receipts are unchanged' });
 });
 
 app.get('/api/frost/boards', requireAuth, async (req, res) => {
@@ -2533,10 +2522,12 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
       dal.frost.boardSettings(),
       dal.frost.boardAgentKeys(),
     ]);
-    const agents = registeredAgents.filter(agent => agent.visible === true);
+    const agents = registeredAgents.filter(agent => agent.visible === true
+      && !frostBoardProducts.retiredRoles.includes(agent.key));
     const personaTabs = presentationBoardTabs(registeredAgents, occupiedKeys);
-    const cataloguedBoards = boards.filter(board => !communicationModule.isNexus(board)
-      || productModules.isEnabled('communication') && communicationModule.isPersonalBoard(board)).map(withCatalogActionItems);
+    const cataloguedBoards = boards.filter(board => !frostBoardProducts.retiredWork(board)
+      && (!communicationModule.requiresModule(board)
+        || productModules.isEnabled('communication') && communicationModule.isPersonalBoard(board))).map(withCatalogActionItems);
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
     // EMPTY STATIC TABS ARE NOT OFFERED.
@@ -2567,15 +2558,14 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
     res.json({
       tabs: [
         { key: 'overview', name: 'Overview', accent_color: '#6c63ff', image_url: '', static: true },
-        ...agents.filter(a => !['nexus', 'nexus-life'].includes(a.key) || productModules.isEnabled('communication'))
-          .map(a => ({ ...a, static: false })),
+        ...agents.map(a => ({ ...a, static: false })),
         ...personaTabs,
         ...staticTabs,
       ],
       boards: require('./lib/curatorPulse').visibleBoards(cataloguedBoards),
       boardSettings,
       ingestConfigured: !!frostIngestToken(),
-      hubActionsConfigured: process.env.FROST_SCOUT_HUB_ACTIONS_ENABLED === 'true',
+      hubActionsConfigured: false,
     });
   } catch (err) {
     logger.error('app', 'Frost boards read failed', { message: err.message }, req.ip);
@@ -4236,8 +4226,8 @@ app.post('/api/admin/architecture/bindings/:provider/test', requireAuth, archite
 // Admin — flip visibility / remove a board.
 app.patch('/api/admin/frost/boards/:slug', requireAuth, verifyCsrf, async (req, res) => {
   const visibility = req.body && req.body.visibility;
-  if (visibility !== 'public' && visibility !== 'private') {
-    return res.status(400).json({ error: 'visibility must be "public" or "private"' });
+  if (visibility !== 'private') {
+    return res.status(400).json({ error: 'All boards must remain private' });
   }
   try {
     const updated = await dal.frost.setVisibility(frostSlug(req.params.slug), visibility);

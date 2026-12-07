@@ -96,13 +96,14 @@ async function lifecycleCases() {
     ['media', ['curator-galaxy', 'agent-curator']],
     ['architecture', ['routing-flow', 'graph-explorer', 'infrastructure']],
     ['home-automation', ['audi', 'home-assistant', 'unifi-cameras', 'system-security']],
-    ['communication', ['calendar', 'microsoft-todo', 'calls', 'agent-nexus']],
+    ['communication', ['calendar', 'microsoft-todo', 'calls']],
   ]) {
     await lifecycle.transition(moduleId, 'install');
     await lifecycle.transition(moduleId, 'enable');
     const catalogue = () => presentationCatalog([...widgets, 'spotify'], id => lifecycle.widgetEnabled(id)).catalog;
     for (const id of widgets) assert(catalogue().some(item => item.id === id), `${id} is available with its module enabled`);
     await lifecycle.transition(moduleId, 'disable');
+    assert.equal(lifecycle.widgetEnabled('agent-nexus'), true, 'Frost front-door brief remains Core');
     if (moduleId === 'home-automation') {
       assert.equal(lifecycle.templateEnabled('heart'), false);
       assert.equal(lifecycle.widgetInstalled('home-assistant'), true, 'settings remain editable while disabled');

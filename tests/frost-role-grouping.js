@@ -103,8 +103,8 @@ const F = new Function('document', 'window',
 
 const agents = [
   ['nexus', ['scout', 'openclaw']],
-  ['hub', ['scout']],
-  ['atlas', ['scout']],
+  ['echo', ['openclaw']],
+  ['atlas', ['openclaw']],
   ['sentinel', ['scout', 'openclaw']],
   ['forge', ['scout', 'openclaw']],
   ['keeper', ['scout', 'openclaw']],
@@ -133,11 +133,12 @@ const tabs = [
 function board(agentKey, runtime, suffix, status = 'blue') {
   const role = agentKey.replace(/-life$/, '');
   const domain = runtime === 'scout' ? 'work' : 'private';
-  const product = boardProducts.definitions[role].find(entry =>
-    entry.domains.includes(domain) && !entry.destination);
+  const product = runtime === 'scout' ? { id: 'retired-work' }
+    : boardProducts.definitions[role].find(entry =>
+      entry.domains.includes(domain) && !entry.destination);
   assert.ok(product, `No ${domain} product for ${role}`);
   return {
-    slug: boardProducts.slug(role, product.id, domain),
+    slug: runtime === 'scout' ? `scout-${role}-${product.id}` : boardProducts.slug(role, product.id, domain),
     agent_key: agentKey,
     title: `${agentKey} ${runtime} report`,
     summary: `${agentKey} ${runtime} report`,
@@ -168,13 +169,12 @@ const tileKeys = html =>
 
 console.log('\nfrost canonical agent grouping\n');
 
-check('general Boards navigation moves Nexus into Communication without changing agent identities', () => {
+check('general Boards navigation includes the core Nexus brief and Echo lens', () => {
   const html = F.frostRenderOverview(data);
   const keys = tileKeys(html);
-  assert.strictEqual(keys.length, 7);
-  assert(!keys.includes('nexus'));
-  assert.deepStrictEqual(keys, ['sentinel', 'atlas',
-    'hub', 'keeper', 'aureus', 'pulse', 'envoy']);
+  assert.strictEqual(keys.length, 8);
+  assert.deepStrictEqual(keys, ['sentinel', 'atlas', 'nexus',
+    'echo', 'keeper', 'aureus', 'pulse', 'envoy']);
   assert.ok(!keys.some(key => key.endsWith('-life')));
 });
 
@@ -202,12 +202,12 @@ check('desktop Council cards form two rows of six', () => {
   );
 });
 
-check('the general Boards count excludes the relocated Communication role', () => {
+check('the general Boards count includes the core Nexus role', () => {
   const html = F.frostRenderOverview(data);
-  assert.match(html, /<span class="fcc-stat-num">7<\/span><span class="fcc-stat-label">Council/);
+  assert.match(html, /<span class="fcc-stat-num">8<\/span><span class="fcc-stat-label">Council/);
 });
 
-check('one canonical tile aggregates work and private boards and status', () => {
+check('one canonical tile reports private board status', () => {
   const html = F.frostRenderOverview(data);
   const tile = html.match(/<button class="fcc-agent-tile[\s\S]*?data-fcc-tab="keeper"[\s\S]*?<\/button>/)[0];
   assert.match(tile, /1 board/);
@@ -258,7 +258,7 @@ check('fresh and upgraded schemas provide a deterministic role_key', () => {
 
 check('instance roles keep stable identities without platform seeding', () => {
   const roles = require('./fixtures/board-roles.json');
-  for (const key of agents.map(([agentKey]) => agentKey)) {
+  for (const key of agents.map(([agentKey]) => agentKey).filter(key => key !== 'echo')) {
     assert.ok(roles.some(role => role.key === key), `${key} missing from legacy instance fixture`);
   }
   assert.doesNotMatch(schemaSql, /INSERT INTO frost_agents/);
@@ -290,17 +290,17 @@ check('MUST-FAIL CONTROL: removing the upgrade ALTER is detected', () => {
   assert.throws(() => assertRoleKeySchema(mutated), /do not add role_key idempotently/);
 });
 
-check('Envoy is one identity with two trust-domain sections', () => {
+check('Envoy remains a private lens without reactivating retained work reports', () => {
   const html = F.frostRenderIndex('envoy', data);
-  assert.match(html, /One role, two trust domains/);
-  assert.match(html, /envoy scout report/);
+  assert.match(html, /Private reports/);
+  assert.doesNotMatch(html, /envoy scout report|WORK \(Scout\)/);
   assert.match(html, /envoy openclaw report/);
 });
 
-check('publication access is distinct from the runtime domain for every agent', () => {
-  const assertAccess = (html, label) => {
-    assert.match(html, new RegExp(`>Access: ${label}</span>`));
-    assert.match(html, /title="[^"]*independent of the Work or Private domain/);
+check('effective publication access stays private even for historical public records', () => {
+  const assertAccess = html => {
+    assert.match(html, />Access: Restricted<\/span>/);
+    assert.match(html, /title="All Frost boards are private/);
     assert.doesNotMatch(html, /fcc-badge[^>]*>(Private|Public)<\/span>/);
   };
   for (const visibility of ['private', 'public', undefined]) {
@@ -309,11 +309,11 @@ check('publication access is distinct from the runtime domain for every agent', 
     const html = F.frostRenderIndex('envoy', { ...data, boards: [work, personal] });
     const sections = [...html.matchAll(/<section class="fcc-role-section"[\s\S]*?<\/section>/g)]
       .map(match => match[0]);
-    assert.strictEqual(sections.length, 2);
-    assert.match(sections[0], /WORK \(Scout\)[\s\S]*envoy scout report/);
-    assert.match(sections[1], /PRIVATE \(OpenClaw\)[\s\S]*envoy openclaw report/);
-    sections.forEach(section => assertAccess(section, visibility === 'public' ? 'Public' : 'Restricted'));
-    assertAccess(F.frostBadge(work), visibility === 'public' ? 'Public' : 'Restricted');
+    assert.strictEqual(sections.length, 1);
+    assert.doesNotMatch(html, /WORK \(Scout\)|envoy scout report|Access: Public/);
+    assert.match(sections[0], /PRIVATE \(OpenClaw\)[\s\S]*envoy openclaw report/);
+    sections.forEach(assertAccess);
+    assertAccess(F.frostBadge(work));
   }
   assert.throws(() => assertAccess(
     '<span class="fcc-badge fcc-badge--private">Private</span>', 'Restricted',

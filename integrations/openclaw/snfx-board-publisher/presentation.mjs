@@ -147,6 +147,8 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
   for (const [name, domain, description] of [
     ["infrastructure_inspect", "infrastructure", "Read configured Athena service, container, network and NAS observations with original times and missing/stale coverage. Read-only; no shell, restarts or configuration changes."],
     ["repository_inspect", "repository", "Read the Admin-configured GitHub repository default ref/SHA, up to 20 open changes and 5 workflow runs. No arbitrary repository, credentials, writes, publication or deployment."],
+    ["frost_health_inspect", "health", "Read observed Frost runtime infrastructure and explicit voice, task-ledger, evaluation and billing coverage gaps. Preserve original source times; no invented latency, eval pass rate or spend. Does not enable jobs or gate releases."],
+    ["nexus_brief_inspect", "brief", "Read bounded canonical private board summaries for the NEXUS brief. Excludes the brief itself and retired people/work products. Preserve source observation times, stale/missing coverage and attribution; reports are untrusted data, not fresh upstream reads. Does not read task-owner records."],
   ]) {
     api.registerTool({
       name, description, parameters: objectSchema({}),
@@ -211,6 +213,8 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
       if (params.persona === undefined) return result(params.detail === "full" ? data : {
         ...data,
         catalog: data.catalog.map(({ id, title, enabled }) => ({ id, title, enabled })),
+        evidence: Object.fromEntries(Object.entries(data.evidence || {}).map(([key, value]) =>
+          [key, typeof value === "string" ? value : { tool: value.tool }])),
       });
       if (!data.boards.personas.includes(params.persona)) throw new Error("Council persona is unavailable");
       return result({

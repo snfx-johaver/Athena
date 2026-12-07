@@ -72,11 +72,15 @@ check('projection schema is closed and keeps only approved categories', () => {
   const projection = projectAgentResponsibility('nexus');
   assert.deepStrictEqual(Object.keys(projection).sort(), [...SAFE_PROJECTION_KEYS].sort());
   assert.strictEqual(projection.agentDisplay, 'NEXUS');
-  assert.match(projection.domain, /Personal email, calendar, schedule/);
+  assert.match(projection.domain, /family Mail, Calendar, OneDrive, To Do/);
   assert.ok(projection.capabilityClasses.includes('Drafting'));
   assert.ok(projection.capabilityClasses.includes('Messaging'));
   assert.ok(!projection.integrationClasses.includes('Work integration'));
-  assert.ok(projectAgentResponsibility('hub').integrationClasses.includes('Work integration'));
+  assert.throws(() => projectAgentResponsibility('hub'), /Unknown agent responsibility/);
+  assert.match(projectAgentResponsibility('echo').domain, /Voice, performance and quality/);
+  assert.deepStrictEqual(detectAgentResponsibilityRequest('What can ECHO do?'), {
+    agentIds: ['echo'], requestsForbiddenDetails: false,
+  });
   assert.ok(projection.integrationClasses.includes('Private agent runtime'));
   assert.ok(projection.approvalBoundaries.includes('Execution only with explicit approval'));
   assertNoForbiddenValues(projection);
@@ -152,7 +156,7 @@ check('summary snapshot contains only bounded role categories', () => {
   );
   assert.strictEqual(summary, [
     '**NEXUS**',
-    '- Domain: Personal email, calendar, schedule, priorities, commitments, and private Signal/WhatsApp communication',
+    '- Domain: Executive operations, tasks, private briefs, family Mail, Calendar, OneDrive, To Do and authorized Signal/WhatsApp',
     '- Capability classes: Bounded investigation, Commitment and task updates, Drafting, Messaging',
     '- Integration classes: Private agent runtime',
     '- Approval boundaries: Execution only with explicit approval, Observation and summarization, Preparation for owner review',

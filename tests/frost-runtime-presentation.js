@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { pathToFileURL } = require('node:url');
 const express = require('express');
-const { presentationCatalog, createFrostPresentationRouter } = require('../lib/frostPresentation');
+const { presentationCatalog, createFrostPresentationRouter, councilRollup, frostHealth } = require('../lib/frostPresentation');
 const { createKeeperRouter } = require('../lib/keeperRouter');
 const { createKeeperNativeRouter } = require('../lib/keeperNativeRouter');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
@@ -60,6 +60,9 @@ async function main() {
   const mountEnd = source.indexOf("\napp.use('/api/frost', frostInteractiveAuth", mountStart);
   assert.ok(mountStart > 0 && mountEnd > mountStart, 'Native service mounts precede interactive Frost authentication');
   const mounts = source.slice(mountStart, mountEnd);
+  const presentationMount = mounts.slice(mounts.indexOf("app.use('/api/frost/presentation'"));
+  assert.match(presentationMount, /createFrostPresentationRouter\(\{[^]*?readBoards: \(\) => dal\.frost\.listBoards\(\{ limit: 500 \}\)/,
+    'Wire the private board reader into the actual presentation router, not an unrelated service');
   for (const flag of [undefined, 'false', 'TRUE', true]) {
     let mounted = 0;
     vm.runInNewContext(mounts, {
@@ -77,7 +80,40 @@ async function main() {
   assert.equal(catalog.widgetPresentation.update.acceptsData, false);
   assert.equal(catalog.widgetPresentation.clear.mode, 'dismiss');
   assert.equal(catalog.widgetPresentation.clear.deletesSourceData, false);
-  assert.ok(catalog.boards.personas.includes('hub') && catalog.boards.personas.includes('grid'));
+  assert.ok(catalog.boards.personas.includes('echo') && catalog.boards.personas.includes('grid'));
+  assert.ok(!catalog.boards.personas.includes('hub'));
+  {
+    const now = Date.parse('2026-12-01T12:00:00Z');
+    const report = (persona, id, expiry) => ({
+      slug: `openclaw-${persona}-presentation-${id}`, agent_key: persona, visibility: 'private',
+      metadata: { producer: 'openclaw', action_runtime: 'openclaw', trust_domain: 'private',
+        executive: { as_of: '2026-12-01T10:00:00Z', stale_after: expiry,
+          headline: 'Source-backed report', source_sections: [{ id: 'missing', state: 'unavailable' }],
+          items: [{ id: 'fix', title: 'Inspect the observed fault', status: 'open' }] } },
+    });
+    const fresh = report('grid', 'actions', '2026-12-01T20:00:00Z');
+    const stale = report('atlas', 'research-learning', '2026-12-01T11:00:00Z');
+    const oldPeople = { ...fresh, slug: 'hub-one-on-one-prep', agent_key: 'hub' };
+    const before = structuredClone([fresh, stale, oldPeople]);
+    const rolled = councilRollup([...before, report('nexus', 'daily-brief', '2026-12-01T20:00:00Z')], now);
+    assert.deepEqual(rolled.boards.map(board => board.slug), [fresh.slug, stale.slug]);
+    assert.equal(rolled.sections.find(source => source.id === stale.slug).state, 'stale');
+    assert.equal(rolled.sections.find(source => source.id === fresh.slug).observed_at, fresh.metadata.executive.as_of);
+    assert.equal(rolled.boards[0].source_sections[0].state, 'unavailable');
+    assert(rolled.coverage.missing.includes('openclaw-echo-presentation-frost-health'));
+    assert.match(rolled.coverage.tasks, /unavailable/);
+    assert.deepEqual([fresh, stale, oldPeople], before, 'Projection must not rewrite records or source dates');
+    const health = frostHealth({ sections: [{ id: 'runtime', state: 'available',
+      observed_at: fresh.metadata.executive.as_of }], kpis: [{ id: 'gpu', value: '42', unit: '%' }] }, now);
+    assert.equal(health.sections[0].observed_at, fresh.metadata.executive.as_of);
+    assert.equal(health.kpis[0].value, '42');
+    for (const id of ['voice-latency', 'task-ledger', 'nightly-evals', 'task-cost']) {
+      assert.equal(health.sections.find(source => source.id === id).state, 'unavailable');
+      assert(!health.kpis.some(kpi => kpi.id === id));
+    }
+    assert.throws(() => frostHealth({ sections: [] }), /Measured infrastructure/);
+    assert.throws(() => councilRollup(null), /Private board records/);
+  }
   assert.throws(() => presentationCatalog(), /Effective enabled/);
   assert.throws(() => createFrostPresentationRouter({}), /service authentication/);
   const frost = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js'), 'utf8');
@@ -259,7 +295,8 @@ async function main() {
     await new Promise(resolve => setImmediate(resolve));
     widgetReads.length = 0;
     assert.equal((await widgets.refreshWidget('agent-nexus')).status, 'rendered');
-    assert.equal(widgetReads.length, 1, 'Report-centric refresh reads the canonical boards once, not duplicate runtime/task feeds');
+    assert.deepEqual(widgetReads.sort(), ['/api/frost/boards', '/api/frost/tasks?limit=100'],
+      'NEXUS reads canonical reports and authenticated native task observations once each');
     assert(widgetReads.every(url => /^\/api\//.test(url)));
     await assert.rejects(widgets.refreshWidget('invented'), /unavailable/);
     sourceFails = true;
@@ -520,7 +557,7 @@ async function main() {
         if (url.pathname.endsWith('/catalog')) {
           return { ok: true, json: async () => fixture };
         }
-        if (/\/(?:infrastructure|repository)$/.test(url.pathname)) {
+        if (/\/(?:infrastructure|repository|health|brief)$/.test(url.pathname)) {
           return { ok: true, json: async () => evidenceFixture };
         }
         if (url.pathname.endsWith('/envoy-drafts')) return { ok: true, json: async () => queueFixture };
@@ -567,7 +604,7 @@ async function main() {
     allows: () => true, assertActive() { throw Error('revoked'); },
   } }), /revoked/);
   assert.equal(requests.length, 0, 'Prompt guidance must not inspect source data or fetch a catalogue');
-  assert.equal(Object.keys(registered).length, 9);
+  assert.equal(Object.keys(registered).length, 11);
   assert.deepEqual((await registered.envoy_queue_inspect.execute('fixture', {})).details, queueFixture);
   assert.equal(requests.at(-1).url, 'https://snfx.invalid/api/frost/presentation/envoy-drafts');
   assert.equal(requests.at(-1).body, '{}');
@@ -589,7 +626,7 @@ async function main() {
   queueFixture = savedQueueFixture;
   await assert.rejects(tools({ fetchImpl: async () => ({ ok: false, status: 503 }) })
     .envoy_queue_inspect.execute('fixture', {}), /HTTP 503/);
-  for (const name of ['infrastructure_inspect', 'repository_inspect']) {
+  for (const name of ['infrastructure_inspect', 'repository_inspect', 'frost_health_inspect', 'nexus_brief_inspect']) {
     assert.deepEqual((await registered[name].execute('fixture', {})).details, evidenceFixture);
     await assert.rejects(registered[name].execute('fixture', { target: 'other' }), /Invalid presentation/);
   }
@@ -623,6 +660,8 @@ async function main() {
   assert.deepEqual(compactCatalog, {
     ...catalog,
     catalog: catalog.catalog.map(({ id, title, enabled }) => ({ id, title, enabled })),
+    evidence: Object.fromEntries(Object.entries(catalog.evidence).map(([key, value]) =>
+      [key, typeof value === 'string' ? value : { tool: value.tool }])),
   });
   assert.deepEqual((await invoke('presentation_catalog', { detail: 'compact' })).details, compactCatalog);
   assert.deepEqual((await invoke('presentation_catalog', { detail: 'full' })).details, catalog,

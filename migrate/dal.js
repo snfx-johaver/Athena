@@ -522,6 +522,7 @@ const frost = {
   // Upsert by slug. The caller is responsible for having already resolved
   // visibility (default-deny) and rendered body_html safely.
   async upsertBoard(board) {
+    if (board.visibility && board.visibility !== 'private') throw new Error('All boards must remain private');
     const { rows } = await getPool().query(
       `INSERT INTO frost_boards
          (slug, agent_key, title, summary, body_md, body_html, visibility,
@@ -534,7 +535,7 @@ const frost = {
          summary      = EXCLUDED.summary,
          body_md      = EXCLUDED.body_md,
          body_html    = EXCLUDED.body_html,
-         visibility   = COALESCE(frost_boards.presentation->>'visibility', EXCLUDED.visibility),
+         visibility   = 'private',
          source_path  = EXCLUDED.source_path,
          checksum     = EXCLUDED.checksum,
          published_at = EXCLUDED.published_at,
@@ -560,6 +561,7 @@ const frost = {
   },
 
   async setVisibility(slug, visibility) {
+    if (visibility !== 'private') throw new Error('All boards must remain private');
     const { rows } = await getPool().query(
       `UPDATE frost_boards SET visibility = $2,
          presentation = presentation || jsonb_build_object('visibility', $2::text)

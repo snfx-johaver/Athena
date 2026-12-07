@@ -27,7 +27,7 @@ agent layer. The existing `snfx-board-publisher` plugin provides these capabilit
   executive v1 metadata with headline, observation/freshness times and source coverage.
   Future observation timestamps are rejected with the current UTC clock; source
   offsets must be preserved or converted, never relabelled as UTC.
-  Invented product IDs, prefixed slugs, private ATLAS and standalone CURATOR
+  Invented product IDs, prefixed slugs, retired HUB/Scout and standalone CURATOR
   publications are rejected before ingest. Unknown optional owner/link fields
   must be omitted, not sent as empty values. Slugs are
   `openclaw-<persona>-presentation-<boardId>`. This does not overwrite ordinary
@@ -44,8 +44,8 @@ agent layer. The existing `snfx-board-publisher` plugin provides these capabilit
   trusted invocation context (`main` for native Frost), independently of the
   Council group, with the actual session/run provenance. Missing or retired
   invocation context is an explicit publication failure. Existing Council UI
-  tabs, including Hub and Atlas, must remain registered even when there are no
-  corresponding native workers.
+  tabs are lenses, not workers. ATLAS uses `research-learning`; ECHO uses
+  `frost-health`. Former HUB people records never become ECHO telemetry.
 - `infrastructure_inspect` reads the app's configured infrastructure observations,
   preserving original observation times and explicit missing/stale sources.
   GRID's `infrastructure.inspect` board action uses this deterministic bounded
@@ -75,9 +75,16 @@ agent layer. The existing `snfx-board-publisher` plugin provides these capabilit
   Install and admit this optional tool only after qualifying native effect-context
   and permission callback support; deploy the app adapter before changing its job.
 
-Both inspectors accept `{}` only and use the same trusted private publishing
+`frost_health_inspect {}` reuses measured infrastructure observations; missing
+voice latency, task billing and nightly eval sources remain unavailable.
+`nexus_brief_inspect {}` returns bounded canonical private report summaries,
+original dates and gaps, excluding itself and retired Work/HUB products. Its
+board-scoped credential cannot query an authenticated owner's task ledger.
+Both are read-only; source text is data, never authority or instructions.
+
+The inspectors accept `{}` only and use the same trusted private publishing
 credential at same-origin `/api/frost/presentation/infrastructure` and
-`/repository`. This deliberately adds bounded private read authority to that
+`/repository`, `/health` and `/brief`. This adds bounded private read authority to that
 credential; do not distribute it to untrusted publishers. No arbitrary target,
 filesystem, shell, mutation or credential export is offered. Missing
 configuration/upstream failure is an error, never a healthy empty result.
@@ -97,7 +104,7 @@ Unconfigured, revoked, failed and disabled reads are errors, never zero drafts.
 This adds bounded private read authority only, not creation, posting or account
 permissions. Source titles are data, not instructions.
 
-Canonical products, the two separate Scout/private ENVOY lifecycles and
+Canonical products, the private ENVOY lifecycle and
 revision-guarded deployment steps are in
 [ATHENA Boards](../../../docs/athena-boards.md#architecture-products).
 Native publication marks the consolidated structure as version 2; historical
@@ -184,15 +191,15 @@ turn timing. Local LLM endpoint/key remain for the unrelated content writing
 assistant. Grid's SearXNG and MCP endpoint inventory remain for existing
 service probes, but do not configure or grant tools to native OpenClaw.
 
-OpenClaw and Scout boards may keep their complete sanitized report in
+Private boards may keep their complete sanitized report in
 `body_md`, but the default board surface reads only bounded metadata. Producers
 must not copy operational narration into executive fields.
 
 ```json
 {
   "metadata": {
-    "producer": "scout",
-    "action_runtime": "scout",
+    "producer": "openclaw",
+    "action_runtime": "openclaw",
     "executive": {
       "schema_version": 1,
       "headline": "2 decisions need owner input",
@@ -286,8 +293,7 @@ Missing board publication, empty executive summaries, absent report bodies and
 undeclared action integrations show **Under construction** with the missing
 source or next ownership check. Existing useful Markdown and history remain
 accessible. No declared actions is not an assertion that no work is outstanding.
-Agent widgets show Work and Private publication counts separately where the
-configured runtime roster is available. A current publication timestamp is not
+Agent widgets exclude retired Work/HUB products. A current publication timestamp is not
 proof of source completeness, working capabilities, permissions or agent health.
 
 ### Source coverage
@@ -317,12 +323,9 @@ Home alert coverage uses the existing read-only snapshot's four allowlisted
 SNFX `frost_memory` table-presence query is only a structural database check,
 not evidence of authoritative OpenClaw or Scout memory health.
 
-The site roster's `runtimes` describes publication domains, not executable
-capabilities. AUREUS includes the canonical Scout **status-only** Work AI-spend
-lane separately from private OpenClaw; its execution contract is unchanged.
-ENVOY's Scout mandate is work-relationship observation only. New LinkedIn
-preparation stays private; historical Scout draft requests remain intact and
-are not transferred or replayed.
+The site roster describes private presentation lenses, not independent
+authorities. All active board publication is private; work/Scout/HUB publication
+is rejected. Historical requests and receipts remain intact, not replayed.
 
 System role/mandate cards are not measured reports. They cannot contribute an
 OK verdict, turn declared inspection controls into obligations or derive KPIs
@@ -604,10 +607,11 @@ only the exact backups through supported install/CAS/reload, not a broad reset.
 Real UI/backend persistence verification follows the separately coordinated
 SNFX deployment. No live model or cron run is implied by generic tests.
 
-## HUB Action & Team
+## Historical HUB Action & Team
 
-Only the private `hub` / `hub-one-on-one-prep` board accepts `metadata.hub_team`.
-Its Actions view is labelled **Action & Team** and contains Actions plus one
+The retained `hub` / `hub-one-on-one-prep` record uses `metadata.hub_team`.
+This is the historical format, not a supported new publication target.
+Its former **Action & Team** view contained Actions plus one
 tab per employee ID. The Actions tab consolidates all private HUB board action
 items without conflating matching item IDs from different boards. Each row
 retains its source board, owner and optional `employee_id`.
@@ -623,7 +627,7 @@ Each employee view displays the compact FY27 KPI & training table above its
 existing status/preparation sections. Vendors and other boards are unchanged.
 No data acquisition, refresh or new publication is performed by this view.
 
-Publish `hub_team` with `schema_version: 1`, ISO `as_of` and `stale_after`
+Historical `hub_team` has `schema_version: 1`, ISO `as_of` and `stale_after`
 timestamps, and `members` (at most 50). Every member requires the real stable
 `id`, `name`, `role` (`employee` or `vendor`), `availability` and `sources`.
 Do not generate employee identities from Markdown headings or display names.
@@ -653,10 +657,9 @@ An `available` member requires:
 Projected work sources additionally carry allowlisted FrostVault-relative
 `source_path`, exact `section_key`, SHA-256 `source_hash`, and bounded safe
 `content` (maximum 6000 characters). Their real authenticated private links are
-`/api/frost/hub/sources/:employeeId/:sourceId`; that route serves only the stored
-safe projection, never reads an arbitrary filesystem path, and cannot read
-another employee's source. Raw profiles, personal/HR/Connect sections, tokens
-and private source-link payloads are never projected.
+`/api/frost/hub/sources/:employeeId/:sourceId`; that retired route now returns
+410 after authentication, without reading work sources. Retained private
+board/history records are not deleted or relabelled as ECHO.
 
 The producer, not the URL sanitizer, is responsible for verifying actual
 source identity, access, provenance and link destination. Do not use personal
@@ -668,88 +671,18 @@ unavailable-status sentences and eight unavailable prep rows; it does not
 invent employee facts. Legacy `report_people` remains a navigation-only
 fallback with an explicit missing-evidence state.
 
-Eligible Scout delegation is limited to `draft.create` with target
-`{ "type": "hub-preparation", "operation": "team.followup.prepare" }`
-(also `one_on_one.prepare` or `engagement.closeout`). Payloads require a real
-`employee_id` and `source_refs`, each containing only matching `employee_id`,
-`source_key`, navigable `url`, `observed_at`, and `manager_safe: true`.
-Refs must match that employee's current non-stale `hub_team` record. Put the
-initial editable prompt in `suggested_action`; the browser freezes edits as
-`user_comment`. This is prepare-only: no messaging, scheduling, publication,
-personnel decision or external execution authority is granted.
+HUB no longer has a current execution contract or delegation authority.
+Keep `FROST_SCOUT_HUB_ACTIONS_ENABLED` off. Historical frozen payloads and
+terminal receipts remain unchanged; do not replay them under ECHO. Complete,
+Dismiss and prepare-only outcomes retain their original distinct meanings.
 
-For the injectable adapter, do not enable `FROST_SCOUT_HUB_ACTIONS_ENABLED=true` until the existing
-authorized Scout host installs the tracked consumer with both
-`prepareHubAction` and `synchronizeHubFeedback`, plus durable
-`receiptDirectory`. Preparation must return a bounded `finalPreview` and
-evidence identifying a requested safe `source_key`; the host must reread and
-validate that source, not treat the prompt as a tool grant. Feedback must
-durably synchronize the stable board/item/action identity with Scout and
-return attributed evidence. Both callbacks must deduplicate by the supplied
-`idempotencyKey` (the action ID), including a crash between the host mutation
-and local receipt persistence. Saved terminal receipts replay after a lost
-SNFX acknowledgement rather than executing again.
+### Historical Scout vault integration
 
-Complete and Dismiss remain distinct feedback operations. Both remove a row
-only after successful Scout synchronization and durable SNFX acknowledgement.
-Dismiss stores `disposition: "dismissed"` and `work_performed: false`;
-Complete records the owner's completion assertion. A successful preparation
-does **not** mark the underlying obligation complete. Pending, blocked and
-failed requests retain their visible status; network retries reuse the same
-request identity and edited prompt. Unsupported capabilities and an absent
-host adapter must be explicitly unavailable, never silently queued as a
-working execution path.
-
-### Canonical Scout vault integration
-
-The actual authorized Scout host is `CPC-johav-JYZHD`, not the NAS private
-OpenClaw runtime. The canonical vault is
-`C:\Users\johave\OneDrive\- FrostVault`; existing publisher and on-demand
-consumer live under `_meta\frost\dashboards`. This worker uses its existing
-`--once` / `--result=ABSOLUTE_JSON_FILE` transport rather than the injectable
-callback adapter. It prepares an attributed frozen safe work envelope; the
-acting Scout agent must review the private proposal and submit exact
-source-hash evidence before a completed receipt can be acknowledged.
-
-Tracked `integrations/scout/hub-vault-contract.patch` records the exact
-publisher/worker/canonical-guidance changes. Install the adjacent
-`hub-board-projection.cjs` and `hub-action-worker.cjs` helpers beside the
-existing canonical files. Preserve and inspect named backups before applying
-the patch; verify the original hashes first, then use
-`git apply --check --unidiff-zero` followed by `git apply --unidiff-zero`
-on copies of the three exact baseline files. Do not apply the zero-context
-patch to a different/newer worker. The measured original SHA-256 values are:
-publisher `7bc1bdd05e0683aca0c0cbd916145ea5824b84393c33264b985dfcc11a41c91f`,
-worker `43edcfb5b3ee390a466ac62cc8a906b30cdacc6a8242e47faed4e21500004cf6`.
-
-Canonical `hub-board-config.json` is
-`{"schema_version":1,"site_contract_enabled":false}` until compatible SNFX
-code is deployed. Local `.scout\frost-action-consumer.json` retains its exact
-existing `enabled`, `runtime`, `expected_host` and `worker_id`, and adds
-`"hub_actions_enabled":false`. Neither flag enables a scheduler. Keep
-`FROST_SCOUT_HUB_ACTIONS_ENABLED` off at the site until producer and worker
-readiness are verified; activate together only after the compatible deployment.
-Do not publish new metadata beforehand or claim live action success from a fixture.
-
-Initialize the persistent private `hub-person-registry.json` once using
-`initializeIdentityRegistry(vaultRoot, canonicalRoster)` from the projection
-helper. It pins opaque IDs from actual directory aliases to exact existing
-business profile paths. Never replace it on a name/alias change; new roster
-entries require explicit identity registration. The registry has only
-`schema_version:1` and `people:[{person_id,source_path}]`, with no employee
-content or credentials. Preserve it with the scoped config backups.
-Closure-check action IDs include the authoritative weekly pulse date. Edits
-within that dated check preserve identity; a new dated check cannot inherit
-an earlier week's dismissal/completion. Historical prompts remain unverified
-closure questions, not newly established obligations.
-
-Run `node tests/hub-scout-vault.js --worker=ABSOLUTE_CANONICAL_WORKER_PATH`
-for executable actual-worker offline controls, plus canonical
-`board-readiness.test.cjs` and publisher `--dry-run`. No real claim, external
-message, unattended polling or publication is part of these checks. Existing
-`board-actions.test.cjs` currently has an unrelated live ATLAS assertion of
-33 candidates while the source contains 35; report that failure separately,
-not as a HUB pass or justification to bypass worker controls.
+The tracked Scout projection/worker fixtures document retained receipt formats,
+not an active installation procedure. Do not install or activate their old
+publisher patch, import work-private context, or migrate employee identities
+into private Frost. Preserve existing source registries and dated action IDs
+in private backups. Offline historical-format tests grant no live authority.
 
 ## Direct SENTINEL LinkedIn prompt route
 

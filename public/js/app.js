@@ -693,7 +693,8 @@
     const out = [];
     frostAgentTabs(data).forEach(t => {
       const role = frostRoleOf(t);
-      if (role === 'nexus' || window.SNFXBoardProducts.externalRoles.includes(role)) return;
+      if (!window.SNFXBoardProducts.definitions[role]
+          || window.SNFXBoardProducts.externalRoles.includes(role)) return;
       if (seen.has(role)) return;
       seen.add(role);
       out.push(t);
@@ -779,10 +780,8 @@
       escapeHtml(when) + '</span>';
   }
 
-  function frostBadge(board) {
-    return board.visibility === 'public'
-      ? '<span class="fcc-badge fcc-badge--public" title="Public publication access; independent of the Work or Private domain.">Access: Public</span>'
-      : '<span class="fcc-badge fcc-badge--private" title="Restricted publication access; independent of the Work or Private domain.">Access: Restricted</span>';
+  function frostBadge() {
+    return '<span class="fcc-badge fcc-badge--private" title="All Frost boards are private.">Access: Restricted</span>';
   }
 
   // The synopsis is the point of the index: a card should answer "what do I need
@@ -1912,8 +1911,7 @@
 
   function frostRenderDetail(key, data, slug, activeView) {
     const boards = frostBoardsForRole(key, data);
-    const board = boards.find(b => b.slug === slug)
-      || (data.boards || []).find(b => b.slug === slug && frostTabOf(b) === key);
+    const board = boards.find(b => b.slug === slug);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
     if (!board) return frostRenderIndex(key, data);
 
@@ -1936,7 +1934,7 @@
 
   function frostRenderOverview(data) {
     const boards = window.SNFXExecutiveBoards.visibleBoards(data.boards || []).filter(board =>
-      !window.SNFXCommunication.isNexus(board) && !window.SNFXBoardProducts.externalRoles.includes(frostTabOf(board)));
+      !window.SNFXCommunication.requiresModule(board) && !window.SNFXBoardProducts.externalRoles.includes(frostTabOf(board)));
     // ONE TILE PER ROLE. Split roles are two agent rows sharing one banner, so
     // rendering per row produced two pixel-identical tiles; the four pairs
     // collapse here and the five unsplit agents are unaffected.
@@ -2009,7 +2007,7 @@
           ? '<div class="fcc-stat is-alert"><span class="fcc-stat-num">' + needsAttention +
             '</span><span class="fcc-stat-label">Attention</span></div>'
           : '<div class="fcc-stat"><span class="fcc-stat-num">' +
-            boards.filter(b => b.visibility === 'private').length +
+            boards.length +
             '</span><span class="fcc-stat-label">Restricted access</span></div>') +
         '<div class="fcc-stat"><span class="fcc-stat-num">' +
           escapeHtml(latest.length ? frostTimeAgo(latest[0].published_at || latest[0].updated_at) : '—') +
@@ -2027,7 +2025,7 @@
   }
 
   function frostRenderPanel(key, data) {
-    if (key === 'nexus') {
+    if (key === 'nexus' && frostState.activeSurface === 'communication') {
       const boards = (data.boards || []).filter(window.SNFXCommunication.isPersonalBoard);
       const board = boards.find(entry => entry.slug === frostState.activeBoard) || boards[0];
       return board ? frostBoardCard(board, frostState.activeView)
@@ -2142,7 +2140,12 @@
 
   function frostSetTab(key, boardSlug, boardView, options) {
     frostPaintArchitectureActions();
-    const communication = ['nexus', 'nexus-life'].includes(key);
+    const board = (frostState.data?.boards || []).find(entry => entry.slug === boardSlug);
+    const surface = options?.surface || (['nexus', 'nexus-life'].includes(key)
+      && (window.SNFXCommunication.requiresModule(board)
+        || frostState.activeSurface === 'communication' && frostState.activeTab === key)
+      ? 'communication' : 'command');
+    const communication = surface === 'communication';
     const root = document.querySelector(communication
       ? '.custom-body--communication .fcc-cockpit' : '.custom-body--command .fcc-cockpit');
     if (!root || !frostState.data) return;
@@ -2156,13 +2159,14 @@
     const boardChanged = !!boardSlug && boardSlug !== frostState.activeBoard;
     if (boardChanged || !boardSlug) frostState.employeeViews = {};
     frostState.activeTab = key;
+    frostState.activeSurface = surface;
     frostState.activeBoard = boardSlug || null;
     const defaultView = 'executive';
     if (boardView === 'actions' || frostState.activeView === 'actions') boardView = 'executive';
     frostState.activeView = frostState.activeBoard
       ? (boardView || (boardChanged ? defaultView : frostState.activeView) || defaultView)
       : 'executive';
-    const selection = { activeTab: key, activeBoard: frostState.activeBoard,
+    const selection = { activeTab: key, activeSurface: surface, activeBoard: frostState.activeBoard,
       activeView: frostState.activeView, employeeViews: { ...frostState.employeeViews } };
     if (!frostState.surfaceSelections) frostState.surfaceSelections = {};
     frostState.surfaceSelections[communication ? 'communication' : 'command'] = selection;
@@ -2221,7 +2225,7 @@
     // Rendering replaces the pressed button. Restore focus without putting
     // untrusted names into a selector (quotes and brackets are valid labels).
     const selector = person !== undefined ? '[data-fcc-person]' : '[data-fcc-view]';
-    const surface = frostState.activeTab === 'nexus' ? '.custom-body--communication' : '.custom-body--command';
+    const surface = frostState.activeSurface === 'communication' ? '.custom-body--communication' : '.custom-body--command';
     const target = Array.from(document.querySelectorAll(surface + ' .fcc-panel ' + selector))
       .find(tab => person !== undefined ? tab.dataset.fccPerson === person : tab.dataset.fccView === view);
     if (target) target.focus({ preventScroll: true });
@@ -2246,8 +2250,8 @@
     // which is the order the server emits and the order the strip has always
     // had. Static tabs are never agents and are always kept.
     const representative = new Set(frostRoleTabs(data).map(t => t.key));
-    const stripTabs = tabs.filter(t => frostRoleOf(t) !== 'nexus'
-      && !window.SNFXBoardProducts.externalRoles.includes(frostRoleOf(t))
+    const stripTabs = tabs.filter(t => !window.SNFXBoardProducts.externalRoles.includes(frostRoleOf(t))
+      && (t.static || frostRoleOf(t) === 'overview' || window.SNFXBoardProducts.definitions[frostRoleOf(t)])
       && (t.static || t.key === 'overview' || representative.has(t.key)));
     const strip = stripTabs.map(t => {
       const isImage = !!t.image_url;
@@ -2271,12 +2275,12 @@
 
     container.querySelector('.fcc-tabstrip').addEventListener('click', e => {
       const btn = e.target.closest('.fcc-tab');
-      if (btn) frostSetTab(btn.dataset.fccTab);
+      if (btn) frostSetTab(btn.dataset.fccTab, null, null, { surface: 'command' });
     });
 
     frostWireBoardEvents(container);
     const selected = frostState.surfaceSelections?.command || { activeTab: 'overview', activeBoard: null, activeView: 'executive' };
-    frostSetTab(selected.activeTab, selected.activeBoard, selected.activeView, { updateUrl: false });
+    frostSetTab(selected.activeTab, selected.activeBoard, selected.activeView, { updateUrl: false, surface: 'command' });
   }
 
   function frostRenderCommunication(container, data) {
@@ -2295,7 +2299,7 @@
     frostWireBoardEvents(reports);
     const saved = frostState.surfaceSelections?.communication;
     const selected = boards.some(board => board.slug === saved?.activeBoard) ? saved.activeBoard : boards[0]?.slug;
-    frostSetTab('nexus', selected, saved?.activeView, { updateUrl: false });
+    frostSetTab('nexus', selected, saved?.activeView, { updateUrl: false, surface: 'communication' });
   }
 
   function frostWireBoardEvents(container) {
@@ -2305,7 +2309,7 @@
       if (container.matches('[data-architecture-actions], .custom-body--forge')) return;
       const surface = container.closest('.custom-body--communication') ? 'communication' : 'command';
       const saved = frostState.surfaceSelections?.[surface];
-      if (saved) Object.assign(frostState, saved, { employeeViews: { ...saved.employeeViews } });
+      if (saved) Object.assign(frostState, saved, { activeSurface: surface, employeeViews: { ...saved.employeeViews } });
     }, true);
     container.addEventListener('click', e => {
       const architecture = container.matches('[data-architecture-actions]');
@@ -2816,7 +2820,8 @@
       frostState.data = data;
       if (requestedTab && requestedTab !== 'forge') {
         frostState.surfaceSelections ||= {};
-        frostState.surfaceSelections[requestedTab === 'nexus' ? 'communication' : 'command'] = {
+        const selected = (data.boards || []).find(board => board.slug === requestedBoard);
+        frostState.surfaceSelections[window.SNFXCommunication.requiresModule(selected) ? 'communication' : 'command'] = {
           activeTab: frostState.activeTab, activeBoard: frostState.activeBoard,
           activeView: frostState.activeView, employeeViews: { ...frostState.employeeViews },
         };
@@ -2860,14 +2865,15 @@
         && (!tab.static || tab.persona) && tab.visible !== false)) {
       return { ok: false, error: 'This agent board is unavailable.' };
     }
-    const host = document.querySelector(key === 'nexus' ? '.custom-body--communication' : '.custom-body--command');
-    if (!host?.querySelector('.fcc-cockpit')) return { ok: false, error: 'Agent boards are unavailable.' };
-    if (key === 'nexus') communicationView?.showCommunicationView(host, 'reports');
     const selectedBoard = boardSlug
-      ? frostState.data?.boards?.find(board => board.slug === boardSlug && frostTabOf(board) === key)
+      ? frostBoardsForRole(key, frostState.data).find(board => board.slug === boardSlug)
       : null;
     if (boardSlug && !selectedBoard) return { ok: false, error: 'This agent action board is unavailable.' };
-    frostSetTab(key, selectedBoard ? selectedBoard.slug : null, view);
+    const communication = window.SNFXCommunication.requiresModule(selectedBoard);
+    const host = document.querySelector(communication ? '.custom-body--communication' : '.custom-body--command');
+    if (!host?.querySelector('.fcc-cockpit')) return { ok: false, error: 'Agent boards are unavailable.' };
+    if (communication) communicationView?.showCommunicationView(host, 'reports');
+    frostSetTab(key, selectedBoard ? selectedBoard.slug : null, view, { surface: communication ? 'communication' : 'command' });
     const member = Array.from(host.querySelectorAll('[data-fcc-role-member]'))
       .find(element => element.dataset.fccRoleMember === key);
     const target = member || host.querySelector('.fcc-panel');
