@@ -189,11 +189,12 @@ async function main() {
   check('actual ingestion stores HUB preparation only on the private HUB board and rejects invalid evidence', () => {
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     const normalize = new Function('frostActions', 'frostExecutiveMetadata', 'frostHubTeam',
-      'frostMarkdown', 'frostSynopsis', 'catalogActionItems',
+      'frostMarkdown', 'frostSynopsis', 'catalogActionItems', 'frostBoardProducts',
       extract('frostSlug', server) + '\n' + extract('normaliseFrostBoard', server) +
       '\nreturn normaliseFrostBoard;')(
       actions, require('../lib/frostExecutiveMetadata'), require('../lib/frostHubTeam'),
-      require('../lib/frostMarkdown'), require('../lib/frostSynopsis'), () => []);
+      require('../lib/frostMarkdown'), require('../lib/frostSynopsis'), () => [],
+      require('../public/js/frost/boardProducts'));
     const raw = { ...boardFixture(), body_md: '# Safe fixture', public: false };
     const normalized = normalize(raw, new Set(['hub', 'nexus']));
     assert.equal(normalized.error, undefined);
