@@ -340,9 +340,10 @@ On Edge, inspect `edge://gpu` in the actual viewing browser when
 fallback persists: the preference toggle alone does not establish hardware WebGL.
 A powerful GPU alone does not prove either prerequisite is satisfied.
 The application CSP permits `mapsresources-pa.googleapis.com` for connections
-and images, alongside the Maps API and static hosts. Google loads resources and
-tiles from that separate host internally; reverse-proxy CSP overrides must also
-permit it. Hardware WebGL availability does not bypass a blocked network request.
+and images, and permits connections to `https://www.gstatic.com/maps/` and
+`data:` for Google's vector styles and shared-label worker. Reverse-proxy CSP
+overrides must also permit these resources. Hardware WebGL availability does
+not bypass a blocked network request.
 Cloud map styling belongs to the operator's vector-map configuration; no demo
 map ID, key or instance style is supplied. A configured vector map explicitly
 requests Google's stock vector rendering type; unsupported browsers still need

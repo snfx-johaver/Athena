@@ -1,5 +1,5 @@
 import { assistantText } from './identity.js?v=4';
-import { createNavigatorVisuals } from './navigatorVisuals.js?v=4';
+import { createNavigatorVisuals } from './navigatorVisuals.js?v=5';
 
 let loader = null;
 let loadedKey = '';

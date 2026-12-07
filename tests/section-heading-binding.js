@@ -59,6 +59,25 @@ const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8')
 const ADMIN_HTML = fs.readFileSync(path.join(ROOT, 'public/admin/index.html'), 'utf8');
 const STYLE_CSS = fs.readFileSync(path.join(ROOT, 'public/css/style.css'), 'utf8');
 
+const RENDER_SECTIONS_SRC = (/^  function renderSections\(content\) \{[^]*?^  \}\n\n  function renderPosts/m.exec(APP_JS) || [null])[0]
+  ?.replace(/\n\n  function renderPosts$/, '');
+ok(typeof RENDER_SECTIONS_SRC === 'string', 'renderSections was lifted from app.js for the missing-container check');
+if (RENDER_SECTIONS_SRC) {
+  const sandbox = {
+    window: { SNFXCommunication: { groupSections: sections => sections } },
+    document: { getElementById: () => null },
+    requireContentSections: content => content.sections,
+    socialInitialized: false,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(RENDER_SECTIONS_SRC + '\nthis.renderSections = renderSections;', sandbox);
+  let error;
+  try { sandbox.renderSections({ sections: [{ id: 'missing-page', visible: true }] }); }
+  catch (caught) { error = caught; }
+  ok(error?.message === 'Missing #scroll-container; cannot render sections: missing-page',
+    'a missing section container identifies the affected section instead of throwing an appendChild TypeError');
+}
+
 ok(/<div class="infra-heading">\s*<div class="section-label">Systems<\/div>\s*<h2 class="section-title">Homelab Infrastructure<\/h2>\s*<\/div>/.test(INDEX_HTML),
   'Systems label and title share one aligned heading container');
 ok(!/\.section-infra \.section-(?:label|title)\s*\{/.test(STYLE_CSS),

@@ -276,7 +276,7 @@
   window.loadCommunication = async function () {
     const token = communicationGeneration;
     try {
-      communicationView = await import('/js/communication/index.js?v=25');
+      communicationView = await import('/js/communication/index.js?v=26');
       if (token !== communicationGeneration) return;
       communicationView.mountCommunicationSections({
         authenticated: window.SNFXAuthenticated === true,
@@ -319,6 +319,9 @@
     // Store globally so auth handler can show/hide authOnly sections
     window._snfxSections = sections;
     const scrollContainer = document.getElementById('scroll-container');
+    if (!scrollContainer) {
+      throw new Error('Missing #scroll-container; cannot render sections: ' + sections.map(section => section.id).join(', '));
+    }
     const builtinSections = new Set(['about', 'blog', 'shop', 'tubeqr', 'contact', 'infra', 'social']);
     const activeSectionIds = new Set(sections.map(s => s.id));
 
