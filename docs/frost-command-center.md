@@ -87,6 +87,10 @@ The FORGE widget keeps the standard Frost widget shell and persisted layout.
 Board reads forge-labelled issues, linked pull requests and current CI checks
 through the existing read-only GitHub widget credential. It pages through the
 repository and reports incomplete data rather than treating it as complete.
+Unavailable reads distinguish timeout, network, HTTP status, recognized GraphQL
+error categories and missing repository projections without exposing raw errors
+or credentials. Results are cached for 45 seconds per repository, credential and
+health selection; refresh after that interval when checking a changed condition.
 PR shows the selected issue's linked PRs, CI state and diff counters. Changes
 is Quick-only. Health reads on demand: first-pass CI uses the first attempt of
 checks on each linked PR's first commit, idea-to-merged is the median

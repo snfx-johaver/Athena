@@ -158,6 +158,48 @@ async function exerciseBoardReads() {
     const incomplete = await forgeBoardData({ ...config, token: 'incomplete-token' });
     assert.equal(incomplete.repositories[0].status, 'partial');
     assert.match(incomplete.repositories[0].reason, /incomplete/i);
+    const privateMessage = 'PRIVATE_DIAGNOSTIC github_pat_private-token';
+    const cases = [
+      ['timeout', async () => { throw Object.assign(new Error(privateMessage), { name: 'AbortError' }); },
+        'GitHub request timed out.'],
+      ['network', async () => { throw new Error(privateMessage); }, 'GitHub network request failed.'],
+      ['http', async () => ({ ok: false, status: 403, statusText: privateMessage, headers: { secret: privateMessage } }),
+        'GitHub HTTP 403.'],
+      ['http-rate', async () => ({ ok: false, status: 429 }), 'GitHub HTTP 429.'],
+      ['http-invalid', async () => ({ ok: false, status: privateMessage }), 'GitHub HTTP response invalid.'],
+      ['json', async () => ({ ok: true, json: async () => { throw new SyntaxError(privateMessage); } }),
+        'GitHub response invalid.'],
+      ['permission', { errors: [{ type: 'FORBIDDEN', message: privateMessage }] }, 'GitHub GraphQL permission denied.'],
+      ['permission-code', { errors: [{ extensions: { code: 'INSUFFICIENT_SCOPES' }, message: privateMessage }] },
+        'GitHub GraphQL permission denied.'],
+      ['rate', { errors: [{ type: 'RATE_LIMITED', message: privateMessage }] }, 'GitHub GraphQL rate limited.'],
+      ['query', { errors: [{ extensions: { code: 'GRAPHQL_VALIDATION_FAILED' }, message: privateMessage }] },
+        'GitHub GraphQL query rejected.'],
+      ['resource', { errors: [{ type: 'MAX_NODE_LIMIT_EXCEEDED', message: privateMessage }] },
+        'GitHub GraphQL resource limit.'],
+      ['not-found', { errors: [{ type: 'NOT_FOUND', message: privateMessage }] },
+        'GitHub GraphQL repository not found.'],
+      ['unknown', { errors: [{ type: privateMessage, message: privateMessage }] }, 'GitHub GraphQL error.'],
+      ['invalid-errors', { errors: privateMessage }, 'GitHub GraphQL response invalid.'],
+      ['missing', { data: { repository: null } }, 'GitHub repository projection missing.'],
+      ['null', null, 'GitHub GraphQL response invalid.'],
+    ];
+    for (const [name, response, reason] of cases) {
+      global.fetch = typeof response === 'function' ? response
+        : async () => ({ ok: true, json: async () => response });
+      const token = `diagnostic-${name}-private`;
+      const result = await forgeBoardData({ ...config, token });
+      assert.equal(result.repositories[0].status, 'unavailable', name);
+      assert.equal(result.repositories[0].reason, reason, name);
+      assert.deepEqual(result.repositories[0].issues, [], name);
+      assert.deepEqual(result.repositories[0].pullRequests, [], name);
+      assert(!JSON.stringify(result).includes(privateMessage), `${name}: raw errors must not escape`);
+      assert(!JSON.stringify(result).includes(token), `${name}: credentials must not escape`);
+    }
+    global.fetch = async () => ({ ok: true, json: async () => ({ errors: [],
+      data: { repository: { issues: connection([]), pullRequests: connection([]) } } }) });
+    const empty = await forgeBoardData({ ...config, token: 'successful-empty-errors' });
+    assert.equal(empty.repositories[0].status, 'available', 'confirmed empty connections are distinct from failed reads');
   } finally {
     global.fetch = originalFetch;
   }
