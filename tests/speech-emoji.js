@@ -315,7 +315,7 @@ test('control: methodBody returns real method bodies', () => {
   // Vacuity probe. A body that is short, or that lacks the thing every one of
   // these methods provably does, means the extractor is misaligned and the
   // assertions below are inspecting the wrong text.
-  for (const sig of ['async _synthesizeSpeech(text)', 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true } = {})']) {
+  for (const sig of ['async _synthesizeSpeech(text)', 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null } = {})']) {
     const body = methodBody(vcCode, sig);
     assert.ok(body.length > 200, `${sig} body is only ${body.length} chars; ` +
       'the extractor is misaligned');
@@ -352,7 +352,7 @@ test('_cleanForSpeech does NOT strip emoji (it feeds the transcript)', () => {
   );
 });
 
-for (const sig of ['async _synthesizeSpeech(text)', 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true } = {})']) {
+for (const sig of ['async _synthesizeSpeech(text)', 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null } = {})']) {
   test(`${sig.replace(/async |\(.*/g, '')} sanitises before the TTS request`, () => {
     const body = methodBody(vcCode, sig);
     assert.ok(/sanitizeForSpeech\(/.test(body),
@@ -368,7 +368,7 @@ for (const sig of ['async _synthesizeSpeech(text)', 'async speak(text, { syncTex
 }
 
 test('speak() reveals the untouched syncText, not the sanitised copy', () => {
-  const body = methodBody(vcCode, 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true } = {})');
+  const body = methodBody(vcCode, 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null } = {})');
   assert.ok(/onResponse\(syncText\)/.test(body),
     'the emoji-only skip path must still reveal syncText, or an emoji-only ' +
     'message disappears from the transcript entirely');
@@ -378,7 +378,7 @@ test('speak() reveals the untouched syncText, not the sanitised copy', () => {
 });
 
 test('the emoji-only skip path hands the voice loop back', () => {
-  const body = methodBody(vcCode, 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true } = {})');
+  const body = methodBody(vcCode, 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null } = {})');
   const skip = body.slice(0, body.indexOf('try {'));
   assert.ok(/_afterSpeaking\(\)/.test(skip),
     'speak() returns early for an emoji-only message without calling ' +

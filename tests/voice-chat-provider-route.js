@@ -504,7 +504,8 @@ ok(/timeoutMs:\s*CHAT_TIMEOUT_MS,\s*maxRetries:\s*1,\s*retryOnTimeout:\s*false/.
   'spoken agent turns dispatch exactly once',
   'a disconnected response is not proof the tool-capable agent request never reached OpenClaw');
 
-ok(/mcp: !conversationOnly && \(!!routedTurn \|\| this\.isMcpEnabled\(\) === true\)/.test(VC_JS),
+ok(/const mcpEnabled = !conversationOnly && \(!!routedTurn \|\| this\.isMcpEnabled\(\) === true\)/.test(VC_JS)
+  && /mcp: mcpEnabled/.test(VC_JS),
   'VoiceController sends the live MCP toggle except on tools-denied conversation turns',
   'without this Tools can visibly be ON while the voice request silently\n      '
   + 'takes the plain-model path');

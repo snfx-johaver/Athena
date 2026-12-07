@@ -60,6 +60,16 @@ plugin code, an enabled widget, or a configured URL does not provision its
 service or authorize an account. Do not start schedules, imports, playback,
 publishing, device actions or media processing merely to demonstrate setup.
 
+For an independently managed Ollama serving `qwen3.8:27b-q4_K_M`, the operator
+must set `OLLAMA_KEEP_ALIVE=-1` on the Ollama service itself and retain
+`OLLAMA_MAX_LOADED_MODELS=2`. This repository does not provision that service.
+In the private OpenClaw configuration, set any `keep_alive` override for that
+model to `-1` or remove it; preserve all other model settings. When that model
+is the configured OpenClaw primary, the Athena startup warmer requests it with
+`keep_alive: -1` after its Ollama residency check succeeds, without changing
+its context setting. Its bounded attempt runs independently of server startup
+and logs failures.
+
 For Home Automation, install/configure ATHENA Companion through the HA
 environment's own guarded update process. Select its Home, Lights, Energy,
 Vehicles, Security and Environment exposure with native HA selectors, verify

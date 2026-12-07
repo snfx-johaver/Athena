@@ -11453,7 +11453,7 @@
             } else {
               nativeLast.channel = 'agent';
             }
-            return doAgentTask(text, 'voice', 'openclaw', signal, { attachments: attachments });
+            return doAgentTask(text, 'voice', 'openclaw', signal, { attachments: attachments }, options?.voiceTiming);
           })();
         }
         if (isExplicitAgentDelegation(text)) {
@@ -12021,7 +12021,7 @@
           + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
       }
 
-      function doAgentTask(objective, surface, runtimeId, signal, nativeInput) {
+      function doAgentTask(objective, surface, runtimeId, signal, nativeInput, voiceTiming) {
         if (signal && signal.aborted) return Promise.resolve(null);
         var clearGeneration = historyClearGeneration;
         var conversationGeneration = browserConversationGeneration;
@@ -12065,7 +12065,7 @@
         var taskRecovery;
         var nativeActivity = null;
         var nativeSpeech = nativeTurn && window.Frost?.voiceController?.createNativeSpeech
-          ? window.Frost.voiceController.createNativeSpeech({ voiceInput: surface === 'voice' }) : null;
+          ? window.Frost.voiceController.createNativeSpeech({ voiceInput: surface === 'voice', timing: voiceTiming }) : null;
         var settleVoiceTask;
         var voiceTaskCompletion = surface === 'voice' ? new Promise(function(resolve) {
           settleVoiceTask = resolve;
@@ -12322,6 +12322,7 @@
           var nativeAnswerStreamGap = false;
           var nativeAnswerTruncated = false;
           var nativeAnswerSpeechReady = false;
+          var nativeModelDeltaObserved = false;
           function renderNativeAnswerPreview() {
             if (!nativeAnswerText && !nativeAnswerTruncated) return;
             if (!nativeAnswerPreview) {
@@ -12353,6 +12354,10 @@
                 || typeof metadata.text !== 'string' || metadata.text.length > 4096
                 || typeof metadata.replace !== 'boolean') return;
             nativeAnswerLastSequence = metadata.sequence;
+            if (!nativeModelDeltaObserved && metadata.text && metadata.observedModelDelta === true) {
+              nativeModelDeltaObserved = true;
+              nativeSpeech?.modelDelta?.();
+            }
             if (metadata.replace) {
               nativeAnswerSpeechReady = true;
               nativeAnswerText = metadata.text.slice(0, 32000);

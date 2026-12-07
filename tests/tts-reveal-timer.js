@@ -59,7 +59,7 @@ const src = fs.readFileSync(SRC_PATH, 'utf8');
 // Extract the real method
 // ---------------------------------------------------------------------------
 
-const SIGNATURE = 'async _playSynthesized(handle, syncText) {';
+const SIGNATURE = 'async _playSynthesized(handle, syncText, timing) {';
 
 /**
  * @returns {{ok: true, body: string} | {ok: false, reason: string}}

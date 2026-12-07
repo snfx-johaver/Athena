@@ -1017,6 +1017,7 @@ function memoryRepository() {
             sequence: 1,
             text: 'transient answer',
             replace: false,
+            observedModelDelta: true,
           });
           return { ok: false, code: 'native_chat_error', summary: 'Fixture terminal result',
             nativeSubmission: { runId, state: 'terminal' } };
@@ -1039,6 +1040,7 @@ function memoryRepository() {
     const answerEvents = taskEvents.filter(event => event.event_type === 'task.answer_delta');
     assert.equal(answerEvents.length, 1);
     assert.equal(answerEvents[0].metadata.text, 'transient answer');
+    assert.equal(answerEvents[0].metadata.observedModelDelta, true);
     assert.equal(answerEvents[0].transient, true);
     assert.match(answerEvents[0].id, /^transient:/);
     assert.equal(wildcardEvents.some(event => event.event_type === 'task.answer_delta'), false);

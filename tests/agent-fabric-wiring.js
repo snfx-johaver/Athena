@@ -655,7 +655,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
       }
     }
   }
-  assert.match(app, /function doAgentTask\(objective, surface, runtimeId, signal, nativeInput\)[\s\S]*?var taskRuntime = runtimeId \|\| currentProvider;[\s\S]*?runtimeId: taskRuntime/);
+  assert.match(app, /function doAgentTask\(objective, surface, runtimeId, signal, nativeInput, voiceTiming\)[\s\S]*?var taskRuntime = runtimeId \|\| currentProvider;[\s\S]*?runtimeId: taskRuntime/);
   const requestBody = app.match(/return window\.snfxCsrfFetch\(forgeEndpoint \|\| '\/api\/frost\/tasks'[\s\S]*?body: JSON\.stringify\(([\s\S]*?)\),\n          \}\);/);
   assert.ok(requestBody, 'durable task request body must be readable');
   assert.match(app, /var forgeEndpoint = forgeTask && \(forgeTask\.action === 'draft'\s*\? '\/api\/frost\/forge\/draft' : forgeTask\.action === 'confirm' \? '\/api\/frost\/forge\/confirm' : ''\)/);
