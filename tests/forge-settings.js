@@ -131,6 +131,94 @@ async function deliveryResponseChecks() {
   }
 }
 
+async function toolPreviewChecks() {
+  const rows = ['one', 'two'].map(key => ({
+    key: `agent:forge:${key}`, agentId: 'forge', hasActiveRun: false, activeRunIds: [],
+  }));
+  const preview = () => ({
+    agentId: 'forge', profile: 'minimal',
+    groups: [{ id: 'core', tools: [{ id: 'session_status' }, { id: 'exec', deniedBySession: true }] }],
+    toolAccess: { checked: 'live-session', profiles: [{ profile: 'minimal', source: 'agent', active: true }],
+      tools: [{ id: 'session_status', status: 'available', reasons: [] },
+        { id: 'exec', status: 'excluded', reasons: [{ kind: 'profile' }] }] },
+    notices: [],
+  });
+  async function observe(scenario) {
+    const calls = [];
+    const errors = [];
+    const health = await forgeReadiness({ onError: error => errors.push(error), connect: async () => ({
+      methods: ['agents.list', 'sessions.list', 'tools.effective'],
+      async request(method, params, timeout) {
+        calls.push({ method, params, timeout });
+        if (method === 'agents.list') return { agents: [{ id: 'forge' }] };
+        assert.equal(timeout, 5000);
+        if (method === 'sessions.list') {
+          assert.equal(params.agentId, 'forge');
+          assert.equal(params.archived, false);
+          assert.equal(params.limit, 25);
+          if (scenario === 'too-many') return { count: 1, totalCount: 26, hasMore: true, nextOffset: 1,
+            sessions: [rows[0]] };
+          if (scenario === 'empty') return { count: 0, totalCount: 0, hasMore: false, sessions: [] };
+          if (scenario === 'bad-page') return { count: 1, totalCount: 2, hasMore: true, nextOffset: 2,
+            sessions: [rows[0]] };
+          if (scenario === 'page-limit') return { count: 1, totalCount: 4, hasMore: true,
+            nextOffset: params.offset + 1,
+            sessions: [{ key: `agent:forge:page-${params.offset}`, hasActiveRun: false }] };
+          if (scenario === 'duplicate') return { count: 2, totalCount: 2, hasMore: false, sessions: [rows[0], rows[0]] };
+          if (scenario === 'bad-activity') return { count: 1, totalCount: 1, hasMore: false,
+            sessions: [{ ...rows[0], hasActiveRun: true, activeRunIds: [] }] };
+          if (params.offset === 0) return { count: 1, totalCount: 2, hasMore: true, nextOffset: 1,
+            sessions: [rows[0]] };
+          assert.equal(params.offset, 1);
+          return { count: 1, totalCount: scenario === 'changing-total' ? 3 : 2, hasMore: false, nextOffset: null,
+            sessions: [rows[1]] };
+        }
+        assert.equal(method, 'tools.effective');
+        assert.equal(params.agentId, 'forge');
+        if (scenario === 'error') throw new Error('fixture-secret');
+        const result = preview();
+        if (scenario === 'wrong-agent') result.agentId = 'other';
+        if (scenario === 'missing-access') delete result.toolAccess;
+        if (scenario.startsWith('mcp-')) result.notices = [{ id: scenario, severity: 'info',
+          message: 'fixture-secret' }];
+        if (scenario === 'exec') {
+          result.groups[0].tools[1] = { id: 'exec' };
+          result.toolAccess.tools[1] = { id: 'exec', status: 'available', reasons: [] };
+        }
+        return result;
+      },
+      stop() {},
+    }) });
+    assert.equal(health.tools.state, 'unverified', `${scenario} never proves the effective boundary`);
+    assert(!JSON.stringify(health).includes('fixture-secret'));
+    assert(!JSON.stringify(health).includes('agent:forge:'));
+    assert(calls.every(call => ['agents.list', 'sessions.list', 'tools.effective'].includes(call.method)),
+      'Preview only uses read-only Gateway methods');
+    return { health, calls, errors };
+  }
+  const normal = await observe('normal');
+  assert.match(normal.health.tools.detail, /2 session previews: session_status/);
+  assert(!normal.health.tools.detail.includes('exec'), 'Excluded tools are not listed as projected');
+  assert.equal(normal.calls.filter(call => call.method === 'tools.effective').length, 2);
+  for (const notice of ['mcp-not-yet-connected', 'mcp-not-yet-listed', 'mcp-stale-catalog']) {
+    assert.match((await observe(notice)).health.tools.detail, /MCP pending/);
+  }
+  assert.match((await observe('exec')).health.tools.detail, /exec/);
+  assert.match((await observe('empty')).health.tools.detail, /No visible sessions/);
+  assert.match((await observe('too-many')).health.tools.detail, /Too many visible sessions/);
+  const truncated = await observe('page-limit');
+  assert.equal(truncated.health.tools.detail, 'Session preview incomplete');
+  assert.equal(truncated.calls.filter(call => call.method === 'sessions.list').length, 3);
+  assert(!truncated.calls.some(call => call.method === 'tools.effective'));
+  for (const scenario of ['bad-page', 'duplicate', 'bad-activity', 'changing-total',
+    'wrong-agent', 'missing-access', 'error']) {
+    const result = await observe(scenario);
+    assert.equal(result.health.tools.detail, 'Tool preview unavailable');
+    assert.deepEqual(result.errors, [{ code: 'forge_tool_preview_unavailable' }]);
+  }
+  console.log('Forge tool previews remain bounded and unverified passed');
+}
+
 async function healthUiChecks() {
   const fs = require('node:fs');
   const path = require('node:path');
@@ -140,13 +228,15 @@ async function healthUiChecks() {
   const end = source.indexOf("  document.getElementById('forge-health-refresh')", start);
   assert(start >= 0 && end > start, 'Actual Forge health refresh is available for execution');
   const html = fs.readFileSync(path.join(__dirname, '../public/admin/index.html'), 'utf8');
+  assert.match(html, /Required for Copilot assignment: metadata read; actions, contents, issues and pull requests read\/write/);
+  assert.match(html, /Actual token permissions are unverified/);
   const names = ['token', 'tools', 'turn', 'timeout'];
   for (const name of names) {
     const tile = html.match(new RegExp(`<div id="forge-health-${name}"[^>]*>[\\s\\S]*?</div>`))?.[0];
     assert(tile && /data-state="running"/.test(tile) && /<small>Checking<\/small>/.test(tile),
       `${name} initially indicates a pending health read`);
   }
-  for (const scenario of ['network', 'http', 'malformed', 'unverified', 'ready']) {
+  for (const scenario of ['network', 'http', 'malformed', 'unverified', 'preview', 'ready']) {
     const tiles = Object.fromEntries(names.map(name => {
       const label = { textContent: 'Previous result' };
       return ['forge-health-' + name, { dataset: { state: 'ready' }, title: 'Previous detail',
@@ -168,14 +258,18 @@ async function healthUiChecks() {
     if (scenario === 'network') rejectFetch(new Error('PRIVATE_NETWORK_ERROR'));
     else resolveFetch({ ok: scenario !== 'http', json: async () => ({
       health: scenario === 'malformed' ? {} : Object.fromEntries(names.map(name => [name,
-        scenario === 'unverified'
-          ? { state: 'unverified', label: 'Unverified', detail: 'Native policy check unavailable' }
+        ['unverified', 'preview'].includes(scenario)
+          ? { state: 'unverified', label: 'Unverified',
+            detail: scenario === 'preview' && name === 'tools'
+              ? '2 session previews: session_status; MCP pending' : 'Native policy check unavailable' }
           : { state: 'ready', label: 'Verified', detail: 'Check completed' }])),
     }) });
     await refresh;
-    for (const tile of Object.values(tiles)) {
+    for (const [id, tile] of Object.entries(tiles)) {
       assert.equal(tile.dataset.state, scenario === 'ready' ? 'ready' : 'unverified');
-      const reason = scenario === 'unverified' ? 'Native policy check unavailable' : 'Health check unavailable';
+      const reason = scenario === 'preview' && id === 'forge-health-tools'
+        ? '2 session previews: session_status; MCP pending'
+        : ['unverified', 'preview'].includes(scenario) ? 'Native policy check unavailable' : 'Health check unavailable';
       assert.equal(tile.querySelector('small').textContent,
         scenario === 'ready' ? 'Verified' : 'Unverified: ' + reason);
       if (scenario !== 'ready') {
@@ -185,11 +279,11 @@ async function healthUiChecks() {
           'Unavailable reason is visible rather than tooltip-only');
       }
     }
-    assert.equal(warnings.length, ['ready', 'unverified'].includes(scenario) ? 0 : 1);
+    assert.equal(warnings.length, ['ready', 'unverified', 'preview'].includes(scenario) ? 0 : 1);
     assert(!JSON.stringify(tiles).includes('PRIVATE_NETWORK_ERROR'));
   }
   console.log('Forge health UI pending and failure states passed');
 }
 
-readinessChecks().then(deliveryResponseChecks).then(healthUiChecks)
+readinessChecks().then(deliveryResponseChecks).then(toolPreviewChecks).then(healthUiChecks)
   .catch(error => { console.error(error); process.exitCode = 1; });

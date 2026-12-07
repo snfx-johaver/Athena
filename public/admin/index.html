@@ -1078,12 +1078,13 @@
                   <span class="forge-admin-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.7 2.9-.2-.1a1.7 1.7 0 0 0-1.8.2l-.2.1h-3.4l-.1-.2a1.7 1.7 0 0 0-1.6-.9l-.2.1-2.9-1.7.1-.2a1.7 1.7 0 0 0-.2-1.8l-.1-.2v-3.4l.2-.1a1.7 1.7 0 0 0 .9-1.6l-.1-.2 1.7-2.9.2.1a1.7 1.7 0 0 0 1.8-.2l.2-.1h3.4l.1.2a1.7 1.7 0 0 0 1.6.9l.2-.1 2.9 1.7-.1.2a1.7 1.7 0 0 0 .2 1.8l.1.2v3.4l-.2.1" /></svg></span>
                   <strong>FORGE turn</strong><small>Checking</small>
                 </div>
-                <p class="form-hint">FORGE must be restricted to drafting and chat by the native agent policy. A skill inventory does not establish the effective tool boundary.</p>
                 <div id="forge-health-timeout" class="forge-admin-tile" data-state="running" title="Health check pending">
                   <span class="forge-admin-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span>
                   <strong>Quick timeout</strong><small>Checking</small>
                 </div>
               </div>
+              <p class="form-hint">Required for Copilot assignment: metadata read; actions, contents, issues and pull requests read/write. Actual token permissions are unverified.</p>
+              <p class="form-hint">FORGE must be restricted to drafting and chat by the native agent policy. Tool previews do not establish the effective tool boundary.</p>
             </section>
             <div class="form-group">
               <label for="int-forge-quick-timeout">Quick timeout (minutes)</label>

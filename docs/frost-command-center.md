@@ -148,7 +148,13 @@ empty project.
    requests read/write for Copilot assignment; see [GitHub's API guide](https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-via-the-api).
    Admin reports presence and read reachability, not unproven write permissions.
    The separate read-only Board widget credential must not be reused.
-   The FORGE tools tile remains unknown without effective-policy evidence.
+   The FORGE tools tile shows a bounded preview for up to 25 visible,
+   non-archived sessions, including recognized incomplete MCP notices. The preview
+   can be cached or omit undiscovered tools; it is not the active run's
+   inventory and cannot establish the boundary, including for future sessions
+   or MCP connections. The tile therefore remains unverified even when a
+   preview shows only `session_status`. Check the native policy and effective
+   access independently; incomplete or unavailable previews are not passes.
    Run Deliver, Quick and refusal smoke checks after normal Admin sign-in.
 
 **Assumptions:** contents write is required for assignment; every in-scope
