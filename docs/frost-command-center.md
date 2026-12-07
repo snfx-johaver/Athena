@@ -73,7 +73,11 @@ selected or configured model; for Runtime default, it reads the effective model
 from the owned default-agent session and fails before dispatch if unavailable.
 It instructs the Gateway's `gh`
 skill to create one issue with the `forge` label, assign Copilot and return its
-URL. Native command approvals remain in force. Ambiguous submissions are not
+URL. The turn creates the labelled issue first, retains its URL and number, then
+uses the documented issues-assignees REST API through native `gh api` to assign
+`copilot-swe-agent[bot]` and checks the returned assignees. Assignment failure
+keeps the existing issue and is reported without recreating it.
+Native command approvals remain in force. Ambiguous submissions are not
 replayed automatically. Athena does not execute `gh` or write to GitHub.
 
 Deliver initializes without visiting Quick, its model catalogue or native project
@@ -88,7 +92,8 @@ Board reads forge-labelled issues, linked pull requests and current CI checks
 through the existing read-only GitHub widget credential. It pages through the
 repository and reports incomplete data rather than treating it as complete.
 Unavailable reads distinguish timeout, network, HTTP status, recognized GraphQL
-error categories and missing repository projections without exposing raw errors
+error categories and missing repository projections, with a short cause and
+appropriate action, without exposing raw errors
 or credentials. Results are cached for 45 seconds per repository, credential and
 health selection; refresh after that interval when checking a changed condition.
 PR shows the selected issue's linked PRs, CI state and diff counters. Changes

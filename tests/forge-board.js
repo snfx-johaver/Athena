@@ -161,28 +161,31 @@ async function exerciseBoardReads() {
     const privateMessage = 'PRIVATE_DIAGNOSTIC github_pat_private-token';
     const cases = [
       ['timeout', async () => { throw Object.assign(new Error(privateMessage), { name: 'AbortError' }); },
-        'GitHub request timed out.'],
-      ['network', async () => { throw new Error(privateMessage); }, 'GitHub network request failed.'],
+        'GitHub request timed out. Retry shortly.'],
+      ['network', async () => { throw new Error(privateMessage); }, 'GitHub network request failed. Check server connectivity.'],
       ['http', async () => ({ ok: false, status: 403, statusText: privateMessage, headers: { secret: privateMessage } }),
-        'GitHub HTTP 403.'],
-      ['http-rate', async () => ({ ok: false, status: 429 }), 'GitHub HTTP 429.'],
-      ['http-invalid', async () => ({ ok: false, status: privateMessage }), 'GitHub HTTP response invalid.'],
+        'GitHub HTTP 403. Check widget access.'],
+      ['http-rate', async () => ({ ok: false, status: 429 }), 'GitHub HTTP 429. Retry later.'],
+      ['http-server', async () => ({ ok: false, status: 503 }), 'GitHub HTTP 503. Retry shortly.'],
+      ['http-invalid', async () => ({ ok: false, status: privateMessage }), 'GitHub HTTP response invalid. Retry the Board read.'],
       ['json', async () => ({ ok: true, json: async () => { throw new SyntaxError(privateMessage); } }),
-        'GitHub response invalid.'],
-      ['permission', { errors: [{ type: 'FORBIDDEN', message: privateMessage }] }, 'GitHub GraphQL permission denied.'],
+        'GitHub response invalid. Retry the Board read.'],
+      ['permission', { errors: [{ type: 'FORBIDDEN', message: privateMessage }] }, 'GitHub GraphQL permission denied. Check widget permissions.'],
       ['permission-code', { errors: [{ extensions: { code: 'INSUFFICIENT_SCOPES' }, message: privateMessage }] },
-        'GitHub GraphQL permission denied.'],
-      ['rate', { errors: [{ type: 'RATE_LIMITED', message: privateMessage }] }, 'GitHub GraphQL rate limited.'],
+        'GitHub GraphQL permission denied. Check widget permissions.'],
+      ['mixed-permission', { errors: [{ type: 'UNKNOWN', extensions: { code: 'FORBIDDEN' }, message: privateMessage }] },
+        'GitHub GraphQL permission denied. Check widget permissions.'],
+      ['rate', { errors: [{ type: 'RATE_LIMITED', message: privateMessage }] }, 'GitHub GraphQL rate limited. Retry later.'],
       ['query', { errors: [{ extensions: { code: 'GRAPHQL_VALIDATION_FAILED' }, message: privateMessage }] },
-        'GitHub GraphQL query rejected.'],
+        'GitHub GraphQL query rejected. Check Board query compatibility.'],
       ['resource', { errors: [{ type: 'MAX_NODE_LIMIT_EXCEEDED', message: privateMessage }] },
-        'GitHub GraphQL resource limit.'],
+        'GitHub GraphQL resource limit. Check Board query limits.'],
       ['not-found', { errors: [{ type: 'NOT_FOUND', message: privateMessage }] },
-        'GitHub GraphQL repository not found.'],
-      ['unknown', { errors: [{ type: privateMessage, message: privateMessage }] }, 'GitHub GraphQL error.'],
-      ['invalid-errors', { errors: privateMessage }, 'GitHub GraphQL response invalid.'],
-      ['missing', { data: { repository: null } }, 'GitHub repository projection missing.'],
-      ['null', null, 'GitHub GraphQL response invalid.'],
+        'GitHub GraphQL repository not found. Check repository selection.'],
+      ['unknown', { errors: [{ type: privateMessage, message: privateMessage }] }, 'GitHub GraphQL error. Retry later.'],
+      ['invalid-errors', { errors: privateMessage }, 'GitHub GraphQL response invalid. Retry the Board read.'],
+      ['missing', { data: { repository: null } }, 'GitHub repository projection missing. Refresh Board.'],
+      ['null', null, 'GitHub GraphQL response invalid. Retry the Board read.'],
     ];
     for (const [name, response, reason] of cases) {
       global.fetch = typeof response === 'function' ? response
@@ -191,6 +194,7 @@ async function exerciseBoardReads() {
       const result = await forgeBoardData({ ...config, token });
       assert.equal(result.repositories[0].status, 'unavailable', name);
       assert.equal(result.repositories[0].reason, reason, name);
+      assert(reason.split(/\s+/).length <= 12, `${name}: cause and action stay within twelve words`);
       assert.deepEqual(result.repositories[0].issues, [], name);
       assert.deepEqual(result.repositories[0].pullRequests, [], name);
       assert(!JSON.stringify(result).includes(privateMessage), `${name}: raw errors must not escape`);

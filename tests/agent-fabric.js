@@ -831,6 +831,16 @@ function memoryRepository() {
         assert.equal(options.allowedTools, undefined);
         assert.ok(options.messages[0].content.includes(draft));
         assert.match(options.messages[0].content, /assign the Copilot coding agent/);
+        const prompt = options.messages[0].content;
+        assert.match(prompt, /First use gh issue create --repo owner\/repo --label forge/);
+        assert.match(prompt, /gh api --method POST repos\/owner\/repo\/issues\/ISSUE_NUMBER\/assignees/);
+        assert(prompt.indexOf('First use gh issue create --repo owner/repo --label forge')
+          < prompt.indexOf('gh api --method POST repos/owner/repo/issues/ISSUE_NUMBER/assignees'));
+        assert(prompt.includes('{"assignees":["copilot-swe-agent[bot]"]}'));
+        assert.match(prompt, /Retain the returned issue URL and number/);
+        assert.match(prompt, /returned assignees before reporting assignment success/);
+        assert.match(prompt, /If assignment fails, keep the issue unassigned/);
+        assert.match(prompt, /If creation is uncertain, report it; never retry issue creation/);
         assert.match(options.messages[0].content, /Never merge, deploy, or push/);
         assert.match(options.messages[0].content, /Return the issue URL/);
         createdIssues.push('#1');
