@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.102.1](https://github.com/snfx-johaver/Athena/compare/v5.102.0...v5.102.1) (2026-12-07)
+
+
+### Fixed
+
+* **frost:** preserve OpenClaw warmup load settings ([b33f659](https://github.com/snfx-johaver/Athena/commit/b33f6599da6d96dfe8f1a0f35aaf4a6f2b800551))
+
 ## [5.102.0](https://github.com/snfx-johaver/Athena/compare/v5.101.3...v5.102.0) (2026-12-07)
 
 
