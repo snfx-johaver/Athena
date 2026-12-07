@@ -261,8 +261,9 @@ check('server injects board and live task context before RAG for both OpenClaw m
   assert.doesNotMatch(server, /X-SNFX-Board-Sources/);
   assert.doesNotMatch(server, /X-SNFX-Agent-Task-Sources/);
   assert.match(server, /const boardMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*clean\s*:\s*await withAgentBoardContext\(clean, req, res\);\s*if \(stopIfChatRequestEnded\(\)\) return undefined;\s*const modelMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*boardMessages\s*:\s*await withSiteRag\(boardMessages, req, res\);/);
-  assert.match(server, /\(model \|\| conversationOnly \? runOpenclawAgentTurn : runOpenclawTalkTurn\)\(\{[\s\S]*?messages: modelMessages,/);
-  assert.match(server, /runOpenclawAgentTurn\(\{[\s\S]*?messages: modelMessages,/);
+  assert.match(server, /const responseModelMessages = withResponsePolicyDetails\(modelMessages, responsePolicyDetails\);/);
+  assert.match(server, /\(model \|\| conversationOnly \? runOpenclawAgentTurn : runOpenclawTalkTurn\)\(\{[\s\S]*?messages: responseModelMessages,/);
+  assert.match(server, /runOpenclawAgentTurn\(\{[\s\S]*?messages: responseModelMessages,/);
 });
 
 check('OpenClaw receives task grounding inside its dispatched user turn', () => {

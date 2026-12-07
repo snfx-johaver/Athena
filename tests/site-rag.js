@@ -473,8 +473,9 @@ async function withFetch(fake, fn) {
   assert.strictEqual(dedupedContext.sources.length, 1,
     'duplicate and materially irrelevant sources must not reach citation headers');
   assert.match(serverSource, /const boardMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*clean\s*:\s*await withAgentBoardContext\(clean, req, res\);\s*if \(stopIfChatRequestEnded\(\)\) return undefined;\s*const modelMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*boardMessages\s*:\s*await withSiteRag\(boardMessages, req, res\)/);
+  assert.match(serverSource, /const responseModelMessages = withResponsePolicyDetails\(modelMessages, responsePolicyDetails\);/);
   assert.match(serverSource, /withMcpToolInstructions\(modelMessages/);
-  assert.match(serverSource, /runOpenclawAgentTurn\(\{[\s\S]*messages: modelMessages/);
+  assert.match(serverSource, /runOpenclawAgentTurn\(\{[\s\S]*messages: responseModelMessages/);
   assert.match(serverSource, /surface \|\| ''\)\.trim\(\)\.toLowerCase\(\) === 'voice'/);
 
   assert.match(appSource, /function appendRagCitations/);
