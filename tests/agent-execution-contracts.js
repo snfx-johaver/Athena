@@ -154,7 +154,7 @@ check('shared turn resolution admits conversation, handoff and blocked outcomes 
 
 check('every canonical Council agent has a bounded execution contract', () => {
   const canonical = [
-    'nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper',
+    'nexus', 'echo', 'atlas', 'sentinel', 'forge', 'keeper',
     'curator', 'grid', 'hearth', 'aureus', 'pulse', 'envoy',
   ];
   assert.deepStrictEqual(canonical.filter((id) => !contracts.agents[id]), []);
@@ -170,7 +170,10 @@ check('every canonical Council agent has a bounded execution contract', () => {
 check('runtime aliases resolve without creating duplicate identities', () => {
   assert.strictEqual(contractFor('keeper-life', 'openclaw').id, 'keeper');
   assert.strictEqual(contractFor('main', 'openclaw').id, 'frost');
-  assert.strictEqual(contractFor('sentinel', 'copilot').runtime, 'scout');
+  assert.strictEqual(contractFor('sentinel', 'copilot'), null);
+  assert.strictEqual(contractFor('hub', 'openclaw'), null);
+  assert.strictEqual(contractFor('hub', 'copilot'), null);
+  assert.strictEqual(operationFor('echo', 'openclaw', 'health.inspect').policy.approval, 'observe');
   assert.strictEqual(contractFor('nexus', 'copilot'), null, 'Nexus no longer admits a work runtime');
   assert.strictEqual(contractFor('nexus', 'openclaw').id, 'nexus');
 });
@@ -817,11 +820,11 @@ check('completed sends require verified delivery evidence', () => {
 check('board actions are constrained by agent ownership and authorization', () => {
   assert.strictEqual(
     boardActionPermission('envoy', 'scout', 'linkedin.scheduler.draft', 'prepare').ok,
-    true,
+    false,
   );
   assert.match(
     boardActionPermission('atlas', 'scout', 'linkedin.scheduler.draft', 'prepare').error,
-    /not owned/,
+    /runtime is not allowed/,
   );
   assert.strictEqual(contracts.agents.atlas.operations['linkedin.draft'], undefined);
   assert.ok(contracts.agents.atlas.handoffs.some(handoff => handoff.to === 'envoy'));
@@ -831,19 +834,18 @@ check('board actions are constrained by agent ownership and authorization', () =
     true,
   );
   assert.ok(operationFor('envoy', 'openclaw', 'linkedin.draft'));
-  assert.ok(operationFor('envoy', 'copilot', 'linkedin.draft'));
-  assert.strictEqual(operationFor('envoy', 'copilot', 'linkedin.draft').runtime, 'scout');
+  assert.strictEqual(operationFor('envoy', 'copilot', 'linkedin.draft'), null);
   assert.strictEqual(
     publicContract('envoy', ['openclaw']).operations.some(operation => operation.id === 'linkedin.draft'),
     true,
   );
   assert.strictEqual(
     publicContract('envoy', ['scout']).operations.some(operation => operation.id === 'linkedin.draft'),
-    true,
+    false,
   );
   assert.match(
     boardActionPermission('atlas', 'scout', 'message.send', 'prepare').error,
-    /not owned/,
+    /runtime is not allowed/,
   );
   assert.match(
     boardActionPermission('envoy', 'openclaw', 'message.send', 'prepare').error,
@@ -875,20 +877,19 @@ check('personal mail/calendar declaration belongs to NEXUS without moving other 
   for (const tool of ['onedrive_read', 'onedrive_update', 'microsoft_todo_read', 'microsoft_todo_write']) {
     assert.strictEqual(contracts.agents.nexus.tools.openclaw.includes(tool), false);
   }
-  assert.match(contracts.agents.nexus.decisionBoundary, /Corporate accounts and Scout publication are not part of Communication/);
+  assert.match(contracts.agents.nexus.decisionBoundary, /family Mail, Calendar, OneDrive and To Do/);
   assert.ok(contracts.agents.nexus.tools.openclaw.includes('communication_read'));
-  assert.match(contracts.agents.nexus.decisionBoundary, /Exact mail-send and calendar-write approvals remain mandatory/);
+  assert.match(contracts.agents.nexus.decisionBoundary, /Exact mail-send approval/);
   const routes = new Map(contracts.agents.frost.handoffs.map(handoff => [handoff.to, handoff.when]));
-  assert.match(routes.get('nexus'), /personal.*authorized OpenClaw/);
-  assert.match(routes.get('nexus'), /never route corporate accounts or transfer Scout context/);
-  assert.match(routes.get('atlas'), /Scout-only/);
-  assert.match(routes.get('atlas'), /no private runtime fallback or LinkedIn copywriting/);
-  assert.match(routes.get('envoy'), /public-source-only private previews, not scheduler drafts/);
+  assert.match(routes.get('nexus'), /family Mail, Calendar, OneDrive, To Do/);
+  assert.match(routes.get('atlas'), /research, learning or personal growth/);
+  assert.match(routes.get('echo'), /measured evidence/);
+  assert.match(routes.get('envoy'), /private social drafts/);
 });
 
 check('public contracts omit tool internals while exposing decisions and handoffs', () => {
   const value = publicContract('keeper', ['scout', 'openclaw']);
-  assert.strictEqual(value.mandate.includes('durable memory'), true);
+  assert.strictEqual(value.mandate.includes('memory and knowledge'), true);
   assert.strictEqual(value.operations.some((item) => item.id === 'memory.write_approved'), true);
   assert.strictEqual(Object.prototype.hasOwnProperty.call(value, 'tools'), false);
 });

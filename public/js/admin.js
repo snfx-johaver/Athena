@@ -6923,8 +6923,7 @@
       if (stats) {
         summary.innerHTML =
           `<strong>${stats.total}</strong> boards · ` +
-          `<strong>${stats.private}</strong> private · ` +
-          `<strong>${stats.public}</strong> public · ` +
+          `private access only · ` +
           `ingest ${stats.ingestConfigured
             ? '<span style="color:#4ade80">configured</span>'
             : '<span style="color:#f59e0b">not configured (set FROST_INGEST_TOKEN)</span>'}`;
@@ -6955,17 +6954,13 @@
       const when = b.updated_at ? window.SNFXTime.dateTime(b.updated_at, {
         month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
       }) : '—';
-      const isPublic = b.visibility === 'public';
       return `<tr>
         <td><strong>${escapeHtml(b.title || b.slug)}</strong><br><small style="color:var(--text-muted)">${escapeHtml(b.slug)}</small></td>
         <td>${escapeHtml(commandTabName(b.agent_key))}</td>
-        <td><span class="log-level log-level--${isPublic ? 'warn' : 'info'}">${escapeHtml(b.visibility)}</span></td>
+        <td><span class="log-level log-level--info">private</span></td>
         <td>${when}</td>
         <td><small style="color:var(--text-muted)">${escapeHtml((b.source_path || '—').slice(0, 48))}</small></td>
         <td>
-          <button class="btn btn-sm" data-command-toggle="${escapeHtml(b.slug)}" data-next="${isPublic ? 'private' : 'public'}">
-            ${isPublic ? 'Make private' : 'Make public'}
-          </button>
           <button class="btn btn-danger btn-sm" data-command-delete="${escapeHtml(b.slug)}">✕</button>
         </td>
       </tr>`;
@@ -7002,24 +6997,7 @@
   }
 
   document.getElementById('command-tbody').addEventListener('click', async (ev) => {
-    const toggle = ev.target.closest('[data-command-toggle]');
     const del = ev.target.closest('[data-command-delete]');
-
-    if (toggle) {
-      const slug = toggle.dataset.commandToggle;
-      const next = toggle.dataset.next;
-      if (next === 'public' && !confirm(`Make "${slug}" publicly visible? Anyone will be able to read it.`)) return;
-      toggle.disabled = true;
-      try {
-        const res = await fetch('/api/admin/frost/boards/' + encodeURIComponent(slug), {
-          method: 'PATCH',
-          headers: headers(),
-          body: JSON.stringify({ visibility: next }),
-        });
-        if (res.ok) loadCommand(); else toggle.disabled = false;
-      } catch { toggle.disabled = false; }
-      return;
-    }
 
     if (del) {
       const slug = del.dataset.commandDelete;

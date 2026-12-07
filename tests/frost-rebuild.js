@@ -173,13 +173,13 @@ check('native automation outputs follow the architecture without duplicate board
     sentinel: ['risk-assurance', 'boundary-watch'],
     hearth: [],
     forge: ['build-delivery'],
-    atlas: [],
+    atlas: ['research-learning'],
     aureus: ['wealth-risk', 'ai-spend'],
     curator: [],
     pulse: ['wellbeing-trends', 'quiet-weekly-review'],
     envoy: ['draft-queue', 'social-engagement'],
     keeper: ['source-coverage', 'knowledge-browser'],
-    hub: [],
+    echo: ['frost-health'],
   };
   for (const automation of AUTOMATIONS) {
     assert.deepEqual(automation.boards.map(board => board.id), expected[automation.persona]);
@@ -254,7 +254,7 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert.match(job.nativeArguments.at(-1), /persona=nexus; boardId=communication; title=Communication/);
   assert.match(job.nativeArguments.at(-1), /messaging_readiness by exact name/);
   assert.doesNotMatch(job.nativeArguments.at(-1), /persona=hearth;/);
-  assert.throws(() => buildNativeAutomation('atlas', { cron: '0 8 * * *' }), /Work-only/);
+  assert.match(buildNativeAutomation('atlas', { cron: '0 8 * * *' }).nativeArguments.at(-1), /boardId=research-learning/);
   assert.match(job.nativeArguments.at(-1), /If a tool search returns no matches, do not repeat that query/);
   assert.match(job.nativeArguments.at(-1), /restricted to the current job or caller/);
   assert.match(job.nativeArguments.at(-1), /total and hasMore describe that visible scope/);
@@ -264,7 +264,11 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert.match(job.nativeArguments.at(-1), /exact persona and boardId listed above/);
   assert.match(job.nativeArguments.at(-1), /another persona or a job-name board is not completion/);
   assert(!job.nativeArguments.at(-1).includes('boardId=research-queue'));
-  assert.throws(() => buildNativeAutomation('hub', { cron: '0 8 * * *' }), /Work-only/);
+  assert.throws(() => buildNativeAutomation('hub', { cron: '0 8 * * *' }), /Unknown/);
+  const echo = buildNativeAutomation('echo', { cron: '0 8 * * *' });
+  assert.equal(echo.enabled, false);
+  assert.match(echo.nativeArguments.at(-1), /frost_health_inspect/);
+  assert.match(echo.nativeArguments.at(-1), /do not.*enable nightly schedules/i);
   assert.throws(() => buildNativeAutomation('unknown', { cron: '0 8 * * *' }), /Unknown/);
   assert.throws(() => buildNativeAutomation('nexus'), /explicit native cron/);
   assert.throws(() => buildNativeAutomation('nexus', { cron: '0 8 * * *\n--announce' }), /cron/);
@@ -441,7 +445,8 @@ check('all private board jobs require concise source-backed domain findings with
   assert.match(DOMAIN_SOURCE_GUIDANCE.grid, /infrastructure_inspect/);
   assert.match(DOMAIN_SOURCE_GUIDANCE.aureus, /A quote is not a position/);
   assert.match(DOMAIN_SOURCE_GUIDANCE.keeper, /source-generated configuration/);
-  assert.match(DOMAIN_SOURCE_GUIDANCE.atlas, /Corporate sources remain Scout-only/);
+  assert.match(DOMAIN_SOURCE_GUIDANCE.atlas, /Research & Learning/);
+  assert.doesNotMatch(DOMAIN_SOURCE_GUIDANCE.atlas, /Scout-only/);
 });
 
 const before = structuredClone(fixture);

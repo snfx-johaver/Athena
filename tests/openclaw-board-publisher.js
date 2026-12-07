@@ -783,6 +783,8 @@ async function main() {
     'repository_inspect',
     'pulse_boards_refresh',
     'envoy_queue_inspect',
+    'frost_health_inspect',
+    'nexus_brief_inspect',
   ]);
   const source = fs.readFileSync(pluginPath, 'utf8');
   const dependency = 'import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";';
@@ -839,9 +841,11 @@ async function main() {
   assert(services.some(service => service.id === 'snfx-knowledge-sync'));
   assert.deepStrictEqual(tools.map(tool => tool.name).sort(), [
     'envoy_queue_inspect',
+    'frost_health_inspect',
     'infrastructure_inspect',
     'knowledge_get_document',
     'knowledge_search',
+    'nexus_brief_inspect',
     'presentation_catalog',
     'presentation_clear_widget',
     'presentation_present_widget',

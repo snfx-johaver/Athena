@@ -31,7 +31,8 @@
   const isPersonalBoard = board => isNexus(board) && personalBoards.includes(board.slug)
     && board.metadata?.trust_domain !== 'work' && board.metadata?.producer !== 'scout'
     && board.metadata?.action_runtime !== 'scout';
-  const api = Object.freeze({ sections, templates, groupSections, personalBoards, isNexus, isPersonalBoard });
+  const requiresModule = board => isNexus(board) && board.slug !== 'openclaw-nexus-presentation-daily-brief';
+  const api = Object.freeze({ sections, templates, groupSections, personalBoards, isNexus, isPersonalBoard, requiresModule });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXCommunication = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

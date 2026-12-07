@@ -13,6 +13,8 @@ async function main() {
   const jobs = prepareBoards(options);
   assert.deepEqual(jobs.map(job => job.persona), ['grid', 'pulse']);
   assert(jobs.every(job => !job.enabled && job.nativeArguments.includes('--disabled') && job.nativeArguments.includes('--no-deliver')));
+  assert(jobs.every(job => job.actingAgent === 'main'
+    && job.nativeArguments[job.nativeArguments.indexOf('--agent') + 1] === 'main'));
   assert.match(jobs[1].nativeArguments.at(-1), /pulse_boards_refresh/);
   assert.match(prepareBoards({ ...options, personas: 'keeper' })[0].nativeArguments.at(-1), /keeper_board_snapshot/);
   assert.doesNotMatch(jobs[0].nativeArguments.at(-1), /^Read current FROST\.md, VOICE\.md/m);
@@ -21,8 +23,15 @@ async function main() {
     '0 8 * * 8', '0 8 * * 5-1', '*/0 * * * *', '0 8 * * *\n--announce']) {
     assert.throws(() => prepareBoards({ ...options, cron }), /cron/);
   }
-  for (const personas of ['', 'grid,grid', 'unknown', 'hub', 'atlas', 'curator']) {
+  for (const personas of ['', 'grid,grid', 'unknown', 'hub', 'curator']) {
     assert.throws(() => prepareBoards({ ...options, personas }));
+  }
+  for (const persona of ['atlas', 'echo']) {
+    const [job] = prepareBoards({ ...options, personas: persona });
+    assert.equal(job.persona, persona);
+    assert.equal(job.enabled, false);
+    assert.equal(job.nativeArguments[job.nativeArguments.indexOf('--agent') + 1], 'main');
+    assert(job.nativeArguments.includes('--disabled'));
   }
   assert.throws(() => prepareBoards({ ...options, timeZone: '' }), /time zone/);
   assert.throws(() => prepareBoards({ ...options, timeZone: 'invalid' }), RangeError);

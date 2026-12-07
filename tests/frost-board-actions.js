@@ -758,7 +758,8 @@ check('immediate execution is refused when producer or capability did not allow 
 
 check('agent contracts reject capabilities owned by another specialist', () => {
   const prepared = actions.prepareActionRequest({
-    board: board({ agent_key: 'atlas' }),
+    board: board({ agent_key: 'atlas',
+      metadata: { producer: 'openclaw', action_runtime: 'openclaw', trust_domain: 'private' } }),
     item: item({ capability: 'message.send' }),
     actionType: 'send',
     owner: 'joris@example.com',

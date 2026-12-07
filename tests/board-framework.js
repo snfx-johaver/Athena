@@ -65,7 +65,7 @@ async function main() {
         const products = require('../public/js/frost/boardProducts');
         const retired = [];
         const retained = [];
-        for (const role of products.privateOnlyRoles) {
+        for (const role of ['sentinel', 'forge', 'keeper', 'aureus']) {
           for (const [index, metadata] of [
             { trust_domain: 'work' }, { producer: 'scout' }, { action_runtime: 'scout' },
             { runtime: 'scout' }, { publisher: 'frost-snfx-board-publisher' },
@@ -290,7 +290,7 @@ async function main() {
       }, session, 'PUT');
       assert.equal(result.status, 200);
       for (let index = 0; index < 4; index++) assert.equal((await call('/publish', {
-        ...payload, title: 'Publisher title', visibility: 'public', content: 'Run ' + index,
+        ...payload, title: 'Publisher title', visibility: 'private', content: 'Run ' + index,
       }, auth)).status, 200);
       const board = await store.getBoard(payload.boardId);
       assert.equal(board.id, savedId);
@@ -320,13 +320,19 @@ async function main() {
       assert.equal(history[1].snapshot.body_md, before.body_md);
       assert.equal(history[0].snapshot.body_md, 'New report');
     });
-    await check('public/authenticated reports require explicit visibility; history never becomes public and re-sanitizes Markdown', async () => {
+    await check('all publication and presentation paths reject nonprivate reports; private history re-sanitizes Markdown', async () => {
       for (const visibility of ['public', 'authenticated']) {
         const id = 'visibility-' + visibility;
         const result = await call('/publish', { ...payload, boardId: id, visibility,
           content: '# Measured report\n\n<script>window.untrusted = true</script>' }, auth);
-        assert.equal(result.status, 200);
-        assert.equal((await result.json()).board.visibility, visibility);
+        assert.equal(result.status, 400);
+        assert.match((await result.json()).error, /private/);
+        assert.equal(await store.getBoard(id), null);
+        assert.equal((await call('/admin/boards/' + payload.boardId, {
+          presentation: { visibility }, history_limit: 2,
+        }, session, 'PUT')).status, 400);
+        assert.equal((await call('/publish', { ...payload, boardId: id,
+          content: '# Measured report\n\n<script>window.untrusted = true</script>' }, auth)).status, 200);
         assert.equal((await call('/' + id + '/history')).status, 401);
         const history = (await (await call('/' + id + '/history', undefined, session)).json()).publications;
         assert.ok(history.length);

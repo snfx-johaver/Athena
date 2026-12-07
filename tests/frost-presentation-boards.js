@@ -67,12 +67,12 @@ function mountActualRoutes(app, store, keys, token, requireAuth) {
   const getEnd = serverSource.indexOf('\nfunction frostActionOwner', getBegin);
   assert(getBegin > 0 && getEnd > getBegin);
   new Function('app', 'requireAuth', 'dal', 'withCatalogActionItems', 'FROST_STATIC_TABS',
-    'presentationBoardTabs', 'frostIngestToken', 'logger', 'require', 'communicationModule', 'productModules', serverSource.slice(getBegin, getEnd))(
+    'presentationBoardTabs', 'frostIngestToken', 'logger', 'require', 'communicationModule', 'productModules', 'frostBoardProducts', serverSource.slice(getBegin, getEnd))(
     app, requireAuth, dal, board => board, staticTabs, presentationBoardTabs, () => token, logger,
     name => {
       assert.equal(name, './lib/curatorPulse');
       return require('../lib/curatorPulse');
-    }, require('../lib/communicationModule'), { isEnabled: () => true });
+    }, require('../lib/communicationModule'), { isEnabled: () => true }, require('../public/js/frost/boardProducts'));
   app.use('/api/boards', createBoardFrameworkRouter({ store, requirePublisher, requireAuth,
     verifyCsrf: writeLimiter, writeLimiter, normaliseBoard: normaliseFrostBoard,
     indexBoard: async () => {}, audit() {}, logger }));

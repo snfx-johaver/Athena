@@ -665,7 +665,7 @@ check('every catalogue widget has an executable natural-language context', () =>
     'agent-tasks': 'show delegated agent tasks',
     'system-security': 'show home security status',
     'agent-nexus': 'show the Nexus agent',
-    'agent-hub': 'show the Hub agent',
+    'agent-echo': 'show the Echo agent',
     'agent-atlas': 'show the Atlas agent',
     'agent-sentinel': 'show the Sentinel agent',
     'agent-forge': 'show the Forge agent',

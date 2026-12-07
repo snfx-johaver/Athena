@@ -10,7 +10,7 @@
   const CLEAR_TYPE = 'widget.clear';
   const SOURCE_REFRESH_WIDGET_IDS = Object.freeze([
     'clock', 'infrastructure', 'github', 'section-metrics',
-    ...['nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper', 'curator', 'grid',
+    ...['nexus', 'echo', 'atlas', 'sentinel', 'forge', 'keeper', 'curator', 'grid',
       'hearth', 'aureus', 'pulse', 'envoy'].map(id => `agent-${id}`),
   ]);
   const VERSION = 1;
