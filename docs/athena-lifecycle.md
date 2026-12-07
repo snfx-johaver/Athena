@@ -11,6 +11,11 @@ merge commit message. This skips only the Release job, not CI or regression.
 It does not change the installed app; delivery still requires a later signed
 release and the normal update procedure.
 
+PR and push CI build the application image only. Unit and security integration
+suites run only when Regression is manually dispatched and do not gate signed
+releases; a published release does not imply they passed. The production
+dependency audit remains an automatic release gate.
+
 ## Module deployment packaging
 
 The fresh installer accepts `--modules-file PRIVATE_JSON`, `--deployment-file

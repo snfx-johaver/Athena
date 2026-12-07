@@ -94,9 +94,11 @@ v24.20.0 does not reproduce it (measured 0/300).
   invent those successes. Browser syntax remains covered by `test:client-js`.
   Fast unit suites have a finite 30-second per-suite deadline to accommodate
   filesystem-heavy Windows runs; CI controls reject nonzero exits and hangs.
-  The PR job's five-minute overall budget remains unchanged.
-- PR CI is fast/offline; full `npm test` and local-server site/security
-  integration run on main or via the Regression workflow's manual trigger.
+  PR/push CI builds the image with a ten-minute deadline; it does not run these
+  checks.
+- Full `npm test` and local-server site/security integration run only via the
+  Regression workflow's manual trigger and do not gate release. The dependency
+  audit remains an automatic release gate.
   New regression tests must still be enrolled in `test:unit`. Add to the fast
   allowlist only after confirming the test is pure, bounded and offline.
   For CI-only changes, run targeted positive/failing controls, not the complete

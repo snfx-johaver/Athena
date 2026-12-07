@@ -110,11 +110,11 @@ npm ci
 npm run ci:fast
 ```
 
-Use Node.js **24.20 or newer**. Fast CI runs offline; do not point tests at a
-live installation.
-Main release promotion requires the complete reusable Regression workflow on
-the same exact source revision. Failed, cancelled or skipped validation cannot
-promote a release; manual Regression runs remain available.
+Use Node.js **24.20 or newer**. Do not point tests at a live installation.
+PR and push CI builds the application image; draft PRs and documentation-only
+changes are skipped. Unit and security integration suites run only when
+Regression is manually dispatched. The dependency audit still gates signed
+releases. Select the intended source revision when dispatching Regression.
 
 For the longer version:
 [full-stack setup and optional services](docs/full-stack-setup.md),

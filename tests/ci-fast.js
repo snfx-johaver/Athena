@@ -17,21 +17,30 @@ function checkWorkflow(ci, regression, release) {
   assert.equal(ci.permissions.contents, 'read');
   assert.equal(ci.concurrency['cancel-in-progress'], true);
   assert.equal(regression.on.pull_request, undefined);
-  assert.equal(regression.on.push, undefined, 'Main regression runs once through the release dependency');
+  assert.equal(regression.on.push, undefined);
   assert(Object.hasOwn(regression.on, 'workflow_call'));
   assert(Object.hasOwn(regression.on, 'workflow_dispatch'));
-  const fast = ci.jobs['lint-and-test'];
-  assert.equal(fast.services, undefined, 'PR must not boot services');
-  assert(fast['timeout-minutes'] <= 5);
-  const runs = fast.steps.filter(step => step.run).map(step => step.run);
-  assert(runs.includes('npm run ci:fast'));
-  assert(!runs.some(run => /\bnpm test\b|test:(?:unit|site|security)|npm audit|node server\.js|curl|git push/.test(run)));
-  assert(!fast.steps.some(step => step['continue-on-error'] || step.if === 'false'));
+  const build = ci.jobs.build;
+  assert.equal(build.services, undefined, 'PR must not boot services');
+  assert.equal(build['timeout-minutes'], 10);
+  assert(build.if.includes('github.event.pull_request.draft'));
+  assert(ci.on.pull_request.types.includes('ready_for_review'));
+  assert(ci.on.push.branches.includes('main'));
+  assert(ci.on.pull_request['paths-ignore'].includes('**/*.md'));
+  assert(ci.on.push['paths-ignore'].includes('docs/**'));
+  assert(build.steps.some(step => step.uses?.startsWith('docker/build-push-action@') &&
+    step.with.push === false && step.with['cache-from'] === 'type=gha' &&
+    step.with['cache-to'] === 'type=gha,mode=max'));
+  assert(!build.steps.some(step => step.run || step['continue-on-error']));
   const regressionSteps = regression.jobs['full-regression'].steps;
   assert(regressionSteps.some(step => step.run === 'npm test'));
+  assert.equal(regressionSteps.find(step => step.run === 'npm test').if,
+    "${{ github.event_name == 'workflow_dispatch' }}");
   assert(regressionSteps.some(step => step.name === 'Audit production dependencies'));
+  assert.equal(regressionSteps.find(step => step.name === 'Audit production dependencies').if, undefined);
   assert(regressionSteps.some(step => step.name === 'Integration suites (site + security)'));
   const integration = regressionSteps.find(step => step.name === 'Integration suites (site + security)');
+  assert.equal(integration.if, "${{ !cancelled() && github.event_name == 'workflow_dispatch' }}");
   assert.equal(integration.env.REDIS_HOST, 'localhost', 'Host-side integration must reach disposable Redis');
   assert(regression.jobs['full-regression'].services.redis.ports.includes('6379:6379'));
   assert(integration.run.includes("'/api/admin/modules/' + id + '/install'"),
@@ -68,9 +77,9 @@ async function main() {
   const release = readWorkflow('release.yml');
   checkWorkflow(ci, regression, release);
   for (const mutate of [
-    value => { value.jobs['lint-and-test'].steps.push({ run: 'npm test' }); },
-    value => { value.jobs['lint-and-test'].services = { postgres: {} }; },
-    value => { value.jobs['lint-and-test'].steps = []; },
+    value => { value.jobs.build.steps.push({ run: 'npm test' }); },
+    value => { value.jobs.build.services = { postgres: {} }; },
+    value => { value.jobs.build.steps = []; },
   ]) {
     const broken = structuredClone(ci);
     mutate(broken);
