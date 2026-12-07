@@ -827,23 +827,39 @@ async function main() {
         onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: `exec-${i}`,
           toolFailure: { code: 'internal_error', phase: 'bridge', reason: 'invalid_keeper_write_input' } });
       }
+      for (const reason of ['candidate_quote_not_evidenced', 'invalid_candidate_valid_from']) {
+        onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'keeper_discovery_complete',
+          toolCallId: `child-${reason}`, parentToolCallId: `exec-${reason}`,
+          toolFailure: { phase: 'validation', reason } });
+        onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: `exec-${reason}`,
+          toolFailure: { code: 'internal_error', phase: 'bridge', reason } });
+      }
       onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'keeper_discovery_complete',
         toolCallId: 'other-child', parentToolCallId: 'other-exec',
         toolFailure: { phase: 'input_validation', reason: 'invalid_keeper_write_input' } });
       onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: 'other-exec',
         toolFailure: { code: 'internal_error', phase: 'bridge' } });
+      onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'keeper_discovery_complete',
+        toolCallId: 'mismatched-child', parentToolCallId: 'mismatched-exec',
+        toolFailure: { phase: 'validation', reason: 'candidate_quote_not_evidenced' } });
+      onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: 'mismatched-exec',
+        toolFailure: { code: 'internal_error', phase: 'bridge', reason: 'invalid_candidate_valid_from' } });
       onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: 'unrelated',
         toolFailure: { code: 'internal_error', phase: 'guest' } });
       return { nativeSubmission: { state: 'terminal' } };
     });
     assert.equal(failedRun.status, 'uncertain', 'a failed terminal turn does not prove descendant quiescence');
     assert.equal(failedRun.completion_outcome, 'failure_observed');
-    assert.equal(failedRun.failures, 5, 'only matching nested failures are deduplicated');
-    assert.equal(failedRun.validation_failures, 3);
-    assert.equal(failedRun.native_tool_failures.length, 5);
+    assert.equal(failedRun.failures, 9, 'only matching nested failures are deduplicated');
+    assert.equal(failedRun.validation_failures, 7);
+    assert.equal(failedRun.native_tool_failures.length, 9);
     assert.equal(failedRun.native_tool_failures[0].reason, 'invalid_keeper_write_input');
     assert.deepEqual(failedRun.native_tool_failures[0].wrapper,
       { code: 'internal_error', phase: 'bridge', reason: 'invalid_keeper_write_input' });
+    for (const reason of ['candidate_quote_not_evidenced', 'invalid_candidate_valid_from']) {
+      assert.equal(failedRun.native_tool_failures.filter(item => item.reason === reason
+        && item.wrapper?.reason === reason).length, 1);
+    }
     assert.equal(failedRun.native_code, 'internal_error');
     assert.equal(failedRun.native_code_source, 'tool');
     assert(!JSON.stringify(failedRun.native_tool_failures).includes('child-0'), 'correlation ids are not persisted');
