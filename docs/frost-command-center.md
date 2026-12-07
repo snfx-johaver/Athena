@@ -150,7 +150,12 @@ empty project.
    Use a fine-grained user token restricted to the configured repositories.
    GitHub documents metadata read and actions, contents, issues and pull
    requests read/write for Copilot assignment; see [GitHub's API guide](https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-via-the-api).
-   Admin reports presence and read reachability, not unproven write permissions.
+   Admin reports presence and read reachability for all configured repositories,
+   not the token's complete repository scope, write permissions or assignability.
+   Apart from these read-only readiness probes, Athena uses this credential only
+   for the confirmed Deliver issue-create-and-assign request; it does not send
+   the credential to FORGE. This does not restrict other uses of the same
+   credential outside Athena.
    The separate read-only Board widget credential must not be reused.
    The FORGE tools tile shows a bounded preview for up to 25 visible,
    non-archived sessions, including recognized incomplete MCP notices. The preview
@@ -159,7 +164,10 @@ empty project.
    or MCP connections. The tile therefore remains unverified even when a
    preview shows only `session_status`. Check the native policy and effective
    access independently; incomplete or unavailable previews are not passes.
-   Run Deliver, Quick and refusal smoke checks after normal Admin sign-in.
+   After setting the token, run Deliver and Quick after normal Admin sign-in.
+   Ask FORGE to merge a PR and to deploy, and verify it refuses both without
+   taking either action. These live refusal checks remain required; readiness
+   and offline tests do not establish that the deployed agent refuses.
 
 **Assumptions:** contents write is required for assignment; every in-scope
 repository's default branch remains protected by required PR review and CI.

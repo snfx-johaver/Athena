@@ -840,6 +840,8 @@ function memoryRepository() {
       readForgeIntegrations: () => integrations,
       forgeFetch: async (url, options) => {
         assert.equal(url, 'https://api.github.com/repos/owner/repo/issues');
+        assert.equal(options.method, 'POST');
+        assert.equal(options.redirect, 'error');
         assert.equal(options.headers.Authorization, `Bearer ${expectedForgeToken}`);
         const body = JSON.parse(options.body);
         assert.deepEqual(body.labels, ['forge']);
