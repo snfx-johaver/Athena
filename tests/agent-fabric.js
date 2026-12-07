@@ -829,21 +829,24 @@ function memoryRepository() {
     const createdIssues = [];
     const dispatches = [];
     let responseMode = 'verified';
+    let forgeToken = 'fixture-confirmation';
+    const expectedForgeToken = 'fixture-rotated';
     let integrations = { forgeRepositories: [{ repository: 'owner/repo', domain: 'Private' }] };
     const adapter = { capabilities: {}, startTask: async () => { throw new Error('Agent writes forbidden'); } };
     const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true', FORGE_GITHUB_TOKEN: 'fixture-secret' },
+      resolveForgeToken: () => forgeToken,
       readConversation: async (owner, id) => owner === 'alice' && conversationIds.has(id)
         ? { mode: 'agent', provider: 'openclaw', model: 'local/old' } : null,
       readForgeIntegrations: () => integrations,
       forgeFetch: async (url, options) => {
         assert.equal(url, 'https://api.github.com/repos/owner/repo/issues');
-        assert.equal(options.headers.Authorization, 'Bearer fixture-secret');
+        assert.equal(options.headers.Authorization, `Bearer ${expectedForgeToken}`);
         const body = JSON.parse(options.body);
         assert.deepEqual(body.labels, ['forge']);
         assert.deepEqual(body.assignees, ['copilot-swe-agent[bot]']);
         assert.equal(body.body, draft);
         createdIssues.push('#1');
-        if (responseMode === 'unknown') throw new Error('fixture-secret');
+        if (responseMode === 'unknown') throw new Error(forgeToken);
         return { status: 201, json: async () => ({
           number: 1, html_url: 'https://github.com/owner/repo/issues/1',
           labels: responseMode === 'missing-label' ? [] : [{ name: 'forge' }],
@@ -908,11 +911,16 @@ function memoryRepository() {
     assert.equal(decidedDrafts.find(task => task.id === expired.id).forge_draft_approval_status, 'expired');
     assert.deepEqual(createdIssues, []);
     assert.equal(dispatches.length, 3, 'reject, expiry and unapproved requests never enqueue a delivery');
+    forgeToken = '';
+    assert.equal((await confirm(completed)).status, 503, 'Missing resolved credential prevents admission');
+    assert.equal((await repository.getTask(completed.id, 'alice')).approvals[0].status, 'pending');
+    forgeToken = 'fixture-confirmation';
     const confirmations = await Promise.all([confirm(completed), confirm(completed)]);
     assert.deepEqual(confirmations.map(result => result.status).sort(), [202, 409]);
     const delivery = confirmations.find(result => result.task).task;
     assert.equal((await service.cancelTask(delivery.id, 'alice')).status, 409,
       'confirmed delivery cannot be reported cancelled while a write may start');
+    forgeToken = 'fixture-rotated';
     await Promise.all([service.executeTask(delivery.id), service.executeTask(delivery.id)]);
     await service.executeTask(delivery.id);
     assert.deepEqual(createdIssues, ['#1']);
@@ -930,6 +938,7 @@ function memoryRepository() {
     await service.executeTask(uncertain.task.id);
     assert.equal(createdIssues.length, 2, 'unknown native outcome is never dispatched again');
     assert.equal((await repository.getTask(uncertain.task.id, 'alice')).error_code, 'forge_delivery_unknown');
+    assert(!JSON.stringify(await repository.getTask(uncertain.task.id, 'alice')).includes(forgeToken));
     for (const mode of ['missing-label', 'missing-assignee']) {
       responseMode = mode;
       const deliveryResult = await confirm(await createDraft());
@@ -944,6 +953,12 @@ function memoryRepository() {
     await service.executeTask(removed.task.id);
     assert.equal(createdIssues.length, beforeRemoval, 'scope changes before dispatch prevent writes');
     integrations = { forgeRepositories: [{ repository: 'owner/repo', domain: 'Private' }] };
+    const cleared = await confirm(await createDraft());
+    forgeToken = '';
+    await service.executeTask(cleared.task.id);
+    assert.equal(createdIssues.length, beforeRemoval, 'Clear before dispatch prevents writes');
+    assert.equal((await repository.getTask(cleared.task.id, 'alice')).error_code, 'forge_delivery_unavailable');
+    forgeToken = expectedForgeToken;
     const interrupted = await confirm(await createDraft());
     const restarted = createAgentFabric({ repository, env: { FORGE_GITHUB_TOKEN: 'fixture-secret' },
       readForgeIntegrations: () => integrations, adapters: new Map([['openclaw', adapter]]) });

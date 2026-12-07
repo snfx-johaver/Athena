@@ -1083,6 +1083,14 @@
                   <strong>Quick timeout</strong><small>Checking</small>
                 </div>
               </div>
+              <div class="form-group">
+                <label for="int-forge-token">Dedicated Forge GitHub token</label>
+                <input type="password" id="int-forge-token" class="input" maxlength="500" autocomplete="new-password" />
+                <button type="button" class="btn" id="int-forge-token-save">Save Forge token</button>
+                <button type="button" class="btn" id="int-forge-token-clear">Clear Forge token</button>
+                <p class="form-hint">Blank preserves the current setting. Clear removes the saved token and disables the environment fallback.</p>
+                <p id="int-forge-token-status" class="form-hint" role="status">Checking token configuration.</p>
+              </div>
               <p class="form-hint">Required for Copilot assignment: metadata read; actions, contents, issues and pull requests read/write. Actual token permissions are unverified.</p>
               <p class="form-hint">FORGE must be restricted to drafting and chat by the native agent policy. Tool previews do not establish the effective tool boundary.</p>
             </section>
@@ -2571,7 +2579,7 @@
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=3"></script>
   <script src="/js/frost/forgeBoard.js?v=2"></script>
-  <script src="/js/admin.js?v=181"></script>
+  <script src="/js/admin.js?v=182"></script>
   <script src="/js/keeper-discovery-admin.js?v=7"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=4"></script>
   <script src="/js/platform-updates.js?v=7"></script>
