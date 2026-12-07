@@ -2053,6 +2053,7 @@ snfx-online/
     instance-settings-persistence.js Instance settings migration and persistence
     keeper-composed-acceptance.js Disposable composed Keeper integration
     keeper-content-discovery.js Content admission, native batch bounds, provenance, authority and Off controls
+    keeper-discovery-postgres.js Disposable PostgreSQL completion, abort and reconciliation controls
     keeper-extensions.js    Keeper graph/vector contracts
     keeper-graph-sync.js    Keeper graph synchronization lifecycle controls
     keeper-image-compatibility.js Disposable database image compatibility
