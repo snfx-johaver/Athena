@@ -43,6 +43,14 @@ assert.match(mergeReportHtml(baselineHtml, '<h3>New evidence</h3><p>Release SHA 
   'A shared SHA must not erase new evidence or diagnostic details');
 assert.match(mergeReportHtml('<p>PR #42 remains open.</p>', '<p>PR #42 has a newly identified blocker.</p>'), /newly identified blocker/,
   'A shared PR identity is not proof of duplicate information');
+const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/css/style.css'), 'utf8');
+function sharedReportLayout(source) {
+  assert.match(source, /\.section-custom--command \.section-content,\s*\.section-custom--forge \.section-content\s*\{/);
+  assert.match(source, /\.custom-body--command,\s*\.custom-body--forge\s*\{/);
+}
+sharedReportLayout(css);
+assert.throws(() => sharedReportLayout(css.replace(/--forge/g, '--removed')), /did not match/,
+  'A missing Forge outer layout must not pass merely because the inner report renderer is shared');
 
 const connection = (nodes, hasNextPage = false, endCursor = null) => ({
   nodes, pageInfo: { hasNextPage, endCursor },
