@@ -3,6 +3,20 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.102.0](https://github.com/snfx-johaver/Athena/compare/v5.101.3...v5.102.0) (2026-12-07)
+
+
+### Added
+
+* **forge:** consolidate delivery and retire unused Boards content ([#576](https://github.com/snfx-johaver/Athena/issues/576)) ([957d336](https://github.com/snfx-johaver/Athena/commit/957d33682d52bdb3490b83f0902f65e390b1f0ae))
+* **frost:** retain and instrument voice model ([45b4ad4](https://github.com/snfx-johaver/Athena/commit/45b4ad4a24ef27d98c17f79e2a91cb6f69457e35))
+
+
+### Fixed
+
+* **forge:** preserve evidence without inferring publication structure ([#577](https://github.com/snfx-johaver/Athena/issues/577)) ([96b974e](https://github.com/snfx-johaver/Athena/commit/96b974e21b604da7453a5f65ae0b6e260728cdd4))
+* **forge:** restore first-load Deliver and native readiness checks ([fce19b8](https://github.com/snfx-johaver/Athena/commit/fce19b80f630332781097f923614db0304a7ac12))
+
 ## [5.101.3](https://github.com/snfx-johaver/Athena/compare/v5.101.2...v5.101.3) (2026-12-07)
 
 
