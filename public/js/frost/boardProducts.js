@@ -8,7 +8,7 @@
     atlas: [['cto-pulse', 'CTO Pulse', 'work', 'atlas-cto-radar'], ['learning-readiness', 'Learning & readiness', 'work', 'atlas-learning-readiness']],
     nexus: [['daily-brief', 'Daily Brief + Open Loops', 'private'], ['communication', 'Communication', 'private']],
     hub: [['team-pulse', 'Team Pulse', 'work', 'hub-one-on-one-prep'], ['hub-progress', 'Hub Progress', 'work', 'hub-progress'], ['personal-goals', 'Personal goals & insights', 'work']],
-    forge: [['build-delivery', 'Build & Delivery', 'private'], ['repository-status', 'Repository status', 'private']],
+    forge: [['build-delivery', 'Build & Delivery', 'private']],
     keeper: [['source-coverage', 'Data, Models & Governance', 'private'], ['knowledge-browser', 'Knowledge Source Browser', 'private']],
     aureus: [['wealth-risk', 'Wealth & Risk', 'private'], ['ai-spend', 'AI Spend', 'private']],
     pulse: [['wellbeing-trends', 'Wellbeing Trends', 'private'], ['quiet-weekly-review', 'Quiet weekly review', 'private']],
@@ -44,7 +44,7 @@
   }
   const retiredRoles = Object.freeze(['governance', 'mcp']);
   const privateOnlyRoles = Object.freeze(['sentinel', 'forge', 'keeper', 'aureus']);
-  const externalRoles = Object.freeze(['curator', 'grid', 'hearth']);
+  const externalRoles = Object.freeze(['curator', 'grid', 'hearth', 'forge']);
   function retiredWork(board) {
     const role = String(board.agent_key || '').replace(/-life$/, '');
     if (!privateOnlyRoles.includes(role)) return false;

@@ -1047,6 +1047,29 @@ const snapshot = {
     assert.match((await openAgentDestination('command', 'grid', options)).error, /navigation is unavailable/);
     assert.equal(left, 1);
   });
+  await check('Forge opens its real section and requested subview without falling back to Boards', async () => {
+    let left = 0, selected, assigned;
+    const options = { doc: { querySelector: () => ({ closest: () => ({ id: 'real-forge' }) }) },
+      win: { async openForgeSection(view) { selected = view; return { ok: true }; } },
+      leave() { left++; }, boardView: 'history' };
+    assert.equal((await openAgentDestination('command', 'forge', options)).ok, true);
+    assert.equal(selected, 'history');
+    assert.equal(left, 1);
+    options.win.openForgeSection = async () => ({ ok: false, error: 'Forge is hidden' });
+    assert.equal((await openAgentDestination('command', 'forge', options)).error, 'Forge is hidden');
+    assert.equal(left, 1);
+    delete options.win.openForgeSection;
+    assert.match((await openAgentDestination('command', 'forge', options)).error, /navigation is unavailable/);
+    const standalone = { doc: { body: { dataset: { frostStandalone: 'true' } }, querySelector: () => null },
+      win: { location: { assign(value) { assigned = value; } } },
+      async fetchImpl() { return { ok: true, json: async () => ({
+        sections: [{ id: 'stored-forge-page', template: 'forge', visible: true, authOnly: true }],
+      }) }; }, boardView: 'markdown' };
+    assert.equal((await openAgentDestination('command', 'forge', standalone)).ok, true);
+    assert.equal(assigned, '/?forgeView=markdown#stored-forge-page');
+    standalone.fetchImpl = async () => ({ ok: true, json: async () => ({ sections: [] }) });
+    assert.equal((await openAgentDestination('command', 'forge', standalone)).ok, false);
+  });
   await check('Grid visualization and Architecture section labels retain stable IDs and APIs', async () => {
     const agentSource = read('public/js/frost/agentWidgets.js');
     const renderer = read('public/apps/architecture/architecture.js');

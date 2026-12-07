@@ -171,10 +171,10 @@ console.log('\nfrost canonical agent grouping\n');
 check('general Boards navigation moves Nexus into Communication without changing agent identities', () => {
   const html = F.frostRenderOverview(data);
   const keys = tileKeys(html);
-  assert.strictEqual(keys.length, 8);
+  assert.strictEqual(keys.length, 7);
   assert(!keys.includes('nexus'));
   assert.deepStrictEqual(keys, ['sentinel', 'atlas',
-    'hub', 'forge', 'keeper', 'aureus', 'pulse', 'envoy']);
+    'hub', 'keeper', 'aureus', 'pulse', 'envoy']);
   assert.ok(!keys.some(key => key.endsWith('-life')));
 });
 
@@ -204,7 +204,7 @@ check('desktop Council cards form two rows of six', () => {
 
 check('the general Boards count excludes the relocated Communication role', () => {
   const html = F.frostRenderOverview(data);
-  assert.match(html, /<span class="fcc-stat-num">8<\/span><span class="fcc-stat-label">Council/);
+  assert.match(html, /<span class="fcc-stat-num">7<\/span><span class="fcc-stat-label">Council/);
 });
 
 check('one canonical tile aggregates work and private boards and status', () => {

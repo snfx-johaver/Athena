@@ -513,6 +513,7 @@ test('menu images use safe defaults and preserve an explicit removal', () => {
   for (const [template, name] of [
     ['kometa', 'curator-tag.png'], ['architecture', 'grid-tag.png'],
     ['heart', 'heart-tag.png'], ['social', 'envoy.png'],
+    ['forge', 'forge.png'],
   ]) {
     assert.equal(images.imageFor({ id: 'custom-id', template }), '/images/agents/' + name);
     assert.equal(images.imageFor({ id: template, template: 'builtin' }), '/images/agents/' + name);
@@ -522,7 +523,7 @@ test('menu images use safe defaults and preserve an explicit removal', () => {
   assert.equal(images.imageFor({ template: 'constructor', id: '__proto__' }), '');
   assert.equal(images.imageFor({ template: 'social', navImage: 'https://other.invalid/image.png' }), '');
   for (const source of [html, publicHtml]) {
-    assert(source.includes('/utils/navigationImages.js?v=1'));
+    assert.match(source, /\/utils\/navigationImages\.js\?v=\d+/);
     assert(source.indexOf('/utils/navigationImages.js') < source.indexOf(source === html ? '/js/admin.js?' : '/js/app.js?'));
   }
 });

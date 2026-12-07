@@ -5,7 +5,18 @@ them; a role is not evidence that an agent or runtime is running. The current
 Boards UI, Council configuration, Executive / Markdown / History
 views remain available. Roles appear once, in architecture order; producer
 categories and the duplicate Recent Activity list are not separate products.
-SENTINEL, FORGE, KEEPER and AUREUS retain only PRIVATE (OpenClaw) lists.
+SENTINEL, KEEPER and AUREUS retain only PRIVATE (OpenClaw) lists.
+FORGE is a private main-menu section directly after Media, available in Admin
+Pages & Order. One Build & Delivery page retains its existing Executive /
+Markdown / History renderer, layout, graphics and controls, incorporating
+missing Repository Status evidence without duplicate findings or KPIs.
+Both original private publication histories remain readable. Publish only
+`build-delivery` (`openclaw-forge-presentation-build-delivery`), with
+`metadata.board_structure_version: 3` after consolidation; the retained private
+Repository Status report is history/evidence, not another publication target.
+The one-time `forge-site-section-v1` installation preserves subsequent Admin
+ordering, visibility and removal choices. New sites can add Forge through
+Pages & Order; it is always authentication-only.
 Their Work boards, embedded report history, search embeddings and durable publication/action rows
 are removed by the one-time `private-only-council-v1` migration; publishers cannot
 recreate those Work products. Other Work products remain unchanged.
@@ -39,7 +50,8 @@ Work items offer a Scout prompt and never enter private OpenClaw. Bound actions
 open their existing board review/approval flow; copying or opening a draft does
 not send a command. ENVOY draft links remain disabled unless server readiness is
 explicitly confirmed.
-CURATOR opens Media and GRID opens Architecture Actions instead of reproducing
+FORGE opens the actual Forge section and merges both retained source previews
+into one Build & Delivery product. CURATOR opens Media and GRID opens Architecture Actions instead of reproducing
 their reports. Saved widget IDs, rail/
 floating placement and minimization remain unchanged. Refresh rereads sources;
 it neither runs an automation nor makes a dated assessment fresh.

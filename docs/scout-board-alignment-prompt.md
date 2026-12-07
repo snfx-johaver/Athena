@@ -19,9 +19,13 @@ documents, knowledge/memory, agent capabilities or unrelated work.
 
 ## Products and ownership
 
-General Boards navigation contains SENTINEL, ATLAS, HUB, FORGE, KEEPER, AUREUS,
+General Boards navigation contains SENTINEL, ATLAS, HUB, KEEPER, AUREUS,
 PULSE and ENVOY; NEXUS is in Communication. CURATOR, GRID and HEARTH are not
 Boards navigation entries. Preserve their separate Media, Architecture and Home sections.
+FORGE is a separate private main-menu section directly after Media. Its single
+Build & Delivery page has Executive, Markdown and History subviews and includes
+the former private Repository Status evidence. Do not create a Scout Forge
+section, Work product, duplicate Repository Status report or replacement job.
 Publish only the Scout/work products below, under their canonical role.
 
 | Role | Scout/work products |

@@ -11038,6 +11038,16 @@ initData().then(async () => {
   // Initialize Data Access Layer (PostgreSQL — single source of truth)
   const { pgAvailable } = await dal.init();
   console.log('[DAL] PostgreSQL connected');
+  const forgeSectionMigration = 'forge-site-section-v1';
+  const forgeSectionApplied = await dal.getPool().query('SELECT key FROM athena_board_migrations WHERE key=$1', [forgeSectionMigration]);
+  if (!forgeSectionApplied.rows.length) {
+    if (await dal.frost.getBoard('openclaw-forge-presentation-build-delivery')) {
+      const current = readJSON('content.json');
+      const next = require('./lib/forgeBoard').addSection(current);
+      if (next !== current) writeJSON('content.json', next);
+    }
+    await dal.getPool().query('INSERT INTO athena_board_migrations(key) VALUES ($1) ON CONFLICT DO NOTHING', [forgeSectionMigration]);
+  }
   const settingsRepository = instanceSettingsRepository;
   await settingsRepository.ensureSchema();
   const legacySettings = readLegacySettingsForImport();

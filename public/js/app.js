@@ -181,7 +181,7 @@
   // Templates whose body is produced by a loader from an API rather than stored
   // in content.json. renderSections must not paint their stored (empty) body
   // over the rendered UI. See the "Fill custom page content" pass below.
-  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart', ...window.SNFXCommunication.templates]);
+  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart', 'forge', ...window.SNFXCommunication.templates]);
 
   function prependNavigationImage(link, section) {
     const url = window.SNFXNavigationImages.imageFor(section);
@@ -544,7 +544,7 @@
     if (content.authenticated && typeof window.loadHeart === 'function') window.loadHeart();
     if (content.authenticated) {
       void window.loadCommunication?.();
-      if (document.querySelector('.custom-body--communication')) void loadFrostCommand(true);
+      if (document.querySelector('.custom-body--communication, .custom-body--forge')) void loadFrostCommand(true);
     }
   }
 
@@ -1151,8 +1151,11 @@
     const url = new URL(window.location.href);
     if (board.sourceBoards) {
       for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
-      url.searchParams.set('architectureTab', 'actions');
-      url.searchParams.set('architectureView', view);
+      if (board.section === 'forge') url.searchParams.set('forgeView', view);
+      else {
+        url.searchParams.set('architectureTab', 'actions');
+        url.searchParams.set('architectureView', view);
+      }
       return url.href;
     }
     url.searchParams.set('frostTab', frostState.activeTab);
@@ -1178,7 +1181,7 @@
 
   function frostBoardViewTabs(activeView, board) {
     if (activeView === 'actions') activeView = 'executive';
-    const prefix = board?.sourceBoards ? 'architecture' : 'fcc-' + escapeHtml(board.slug);
+    const prefix = board?.section === 'forge' ? 'forge' : board?.sourceBoards ? 'architecture' : 'fcc-' + escapeHtml(board.slug);
     const tabs = [
       ['executive', 'Executive'],
       ['markdown', 'Markdown'],
@@ -1719,16 +1722,19 @@
       frostSetTab(state.activeTab, state.activeBoard, 'history', { preservePanelState: true });
     }
     if (state === frostState && state.architectureView === 'history') frostPaintArchitectureActions();
+    if (state === frostState && state.forgeView === 'history') frostPaintForge();
   }
 
   function frostBoardCard(board, activeView) {
     const when = frostTimeAgo(board.published_at || board.updated_at);
     const parts = board.sourceBoards?.map(source => frostReportParts(source.body_html || ''));
     const report = parts ? {
-      current: [...new Set(parts.map(part => part.current).filter(Boolean))].join('\n'),
+      current: board.section === 'forge'
+        ? parts.reduce((html, part) => window.SNFXForgeBoard.mergeReportHtml(html, part.current), '')
+        : [...new Set(parts.map(part => part.current).filter(Boolean))].join('\n'),
       history: [...new Set(parts.map(part => part.history).filter(Boolean))].join('\n'),
     } : frostReportParts(board.body_html || '');
-    const prefix = board.sourceBoards ? 'architecture' : 'fcc-' + escapeHtml(board.slug);
+    const prefix = board.section === 'forge' ? 'forge' : board.sourceBoards ? 'architecture' : 'fcc-' + escapeHtml(board.slug);
     const view = ['executive', 'markdown', 'history'].includes(activeView)
       ? activeView : 'executive';
     const content = view === 'executive' ? frostExecutiveView(board, report)
@@ -1929,7 +1935,8 @@
   }
 
   function frostRenderOverview(data) {
-    const boards = window.SNFXExecutiveBoards.visibleBoards(data.boards || []).filter(board => !window.SNFXCommunication.isNexus(board));
+    const boards = window.SNFXExecutiveBoards.visibleBoards(data.boards || []).filter(board =>
+      !window.SNFXCommunication.isNexus(board) && !window.SNFXBoardProducts.externalRoles.includes(frostTabOf(board)));
     // ONE TILE PER ROLE. Split roles are two agent rows sharing one banner, so
     // rendering per row produced two pixel-identical tiles; the four pairs
     // collapse here and the five unsplit agents are unaffected.
@@ -2240,6 +2247,7 @@
     // had. Static tabs are never agents and are always kept.
     const representative = new Set(frostRoleTabs(data).map(t => t.key));
     const stripTabs = tabs.filter(t => frostRoleOf(t) !== 'nexus'
+      && !window.SNFXBoardProducts.externalRoles.includes(frostRoleOf(t))
       && (t.static || t.key === 'overview' || representative.has(t.key)));
     const strip = stripTabs.map(t => {
       const isImage = !!t.image_url;
@@ -2294,13 +2302,34 @@
     if (container.dataset.fccBoardWired) return;
     container.dataset.fccBoardWired = '1';
     container.addEventListener('click', () => {
-      if (container.matches('[data-architecture-actions]')) return;
+      if (container.matches('[data-architecture-actions], .custom-body--forge')) return;
       const surface = container.closest('.custom-body--communication') ? 'communication' : 'command';
       const saved = frostState.surfaceSelections?.[surface];
       if (saved) Object.assign(frostState, saved, { employeeViews: { ...saved.employeeViews } });
     }, true);
     container.addEventListener('click', e => {
       const architecture = container.matches('[data-architecture-actions]');
+      const forge = container.matches('.custom-body--forge');
+      if (forge && e.target.closest('[data-forge-retry]')) {
+        void loadFrostCommand(true);
+        return;
+      }
+      if (forge && e.target.closest('[data-fcc-view]')) {
+        frostState.forgeView = e.target.closest('[data-fcc-view]').dataset.fccView;
+        const url = new URL(window.location.href);
+        for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
+        url.searchParams.set('forgeView', frostState.forgeView);
+        window.history.replaceState(window.history.state, '', url);
+        frostPaintForge();
+        return;
+      }
+      if (forge && e.target.closest('[data-fcc-history-retry]')) {
+        for (const board of window.SNFXExecutiveBoards.forgeSources(frostState.data?.boards || [])) {
+          if (frostState.publicationHistory) delete frostState.publicationHistory[board.slug];
+        }
+        frostPaintForge();
+        return;
+      }
       if (architecture && e.target.closest('[data-architecture-retry]')) {
         window.mountArchitectureActions(container, true);
         return;
@@ -2362,7 +2391,7 @@
         return;
       }
       const actionButton = e.target.closest('[data-fcc-action]');
-      if (actionButton && (frostState.activeBoard || architecture)) {
+      if (actionButton && (frostState.activeBoard || architecture || forge)) {
         frostQueueBoardAction(actionButton);
         return;
       }
@@ -2393,7 +2422,7 @@
       }
     });
     container.addEventListener('keydown', event => {
-      if (!container.matches('[data-architecture-actions]')) return frostReportTabKeydown(event);
+      if (!container.matches('[data-architecture-actions], .custom-body--forge')) return frostReportTabKeydown(event);
       const tab = event.target.closest('[data-fcc-view]');
       if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       const tabs = Array.from(tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]'));
@@ -2414,6 +2443,7 @@
   }
 
   function frostPaintArchitectureActions() {
+    frostPaintForge();
     const hosts = document.querySelectorAll('[data-architecture-actions]');
     if (!hosts.length || !frostState.loaded) return;
     const board = window.SNFXExecutiveBoards.mergeGridBoards(frostState.data?.boards || [], {
@@ -2449,6 +2479,48 @@
       return;
     }
     frostPaintArchitectureActions();
+  };
+
+  function frostPaintForge() {
+    const hosts = document.querySelectorAll('.custom-body--forge');
+    if (!hosts.length) return;
+    const board = frostState.loaded ? window.SNFXExecutiveBoards.mergeForgeBoards(frostState.data?.boards || [], {
+      executiveFor: source => frostExecutiveData(source, frostReportParts(source.body_html || '')),
+      actions: frostState.actions,
+    }) : null;
+    const requestedView = new URLSearchParams(window.location.search).get('forgeView');
+    const view = ['executive', 'markdown', 'history'].includes(requestedView)
+      ? requestedView : frostState.forgeView || 'executive';
+    frostState.forgeView = view;
+    hosts.forEach(host => {
+      frostWireBoardEvents(host);
+      const snapshot = frostCapturePanelState(host);
+      host.innerHTML = [frostState.boardRefreshError, frostState.actionRefreshError].filter(Boolean)
+        .map(error => '<p class="fcc-empty" role="alert">' + escapeHtml(error) + '</p>').join('') +
+        (board ? '<div class="fcc-cockpit">' + frostBoardCard(board, view) + '</div>'
+          : '<div class="fcc-empty"><h3>Build &amp; Delivery</h3><p>No private Forge assessment is available. Source coverage is unknown.</p>' +
+            '<button type="button" class="eb-button" data-forge-retry>Retry</button></div>');
+      frostRestorePanelState(host, snapshot);
+      const evidence = host.querySelector('[data-eb-live]');
+      if (evidence && board) window.SNFXExecutiveBoards.mount(evidence, { board: board.sourceBoards[0], scope: frostState });
+    });
+    if (board && view === 'history') void frostLoadPublicationHistory(board);
+  }
+
+  window.openForgeSection = async function (view = 'executive') {
+    const hosts = [...document.querySelectorAll('.custom-body--forge')].filter(host =>
+      host.closest('section[id]') && !host.closest('section[id]').classList.contains('hidden'));
+    if (hosts.length !== 1) return { ok: false, error: 'Forge section is unavailable or ambiguous.' };
+    const current = frostState;
+    await loadFrostCommand(false);
+    if (current !== frostState || !frostState.loaded) return { ok: false, error: 'Forge reports could not be loaded.' };
+    const url = new URL(window.location.href);
+    for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
+    url.searchParams.set('forgeView', ['executive', 'markdown', 'history'].includes(view) ? view : 'executive');
+    window.history.replaceState(window.history.state, '', url);
+    frostPaintForge();
+    hosts[0].closest('section[id]').scrollIntoView({ block: 'start' });
+    return { ok: true, key: 'forge', boardSlug: window.SNFXExecutiveBoards.forgeBuildSlug };
   };
 
   async function frostCsrfToken() {
@@ -2696,7 +2768,7 @@
   async function loadFrostCommand(force) {
     const hosts = document.querySelectorAll('.custom-body--command');
     const communicationHosts = document.querySelectorAll('.custom-body--communication');
-    if (!hosts.length && !communicationHosts.length && !document.querySelector('[data-architecture-actions]')) return;
+    if (!hosts.length && !communicationHosts.length && !document.querySelector('[data-architecture-actions], .custom-body--forge')) return;
     if (frostState.loaded && !force) return;
     const requestState = frostState;
     try {
@@ -2742,7 +2814,7 @@
       }
       frostState.loaded = true;
       frostState.data = data;
-      if (requestedTab) {
+      if (requestedTab && requestedTab !== 'forge') {
         frostState.surfaceSelections ||= {};
         frostState.surfaceSelections[requestedTab === 'nexus' ? 'communication' : 'command'] = {
           activeTab: frostState.activeTab, activeBoard: frostState.activeBoard,
@@ -2754,6 +2826,7 @@
       hosts.forEach(host => frostRenderCockpit(host, data));
       communicationHosts.forEach(host => frostRenderCommunication(host, data));
       frostPaintArchitectureActions();
+      if (requestedTab === 'forge') void window.openForgeSection(requestedView || 'executive');
       hosts.forEach(host => {
         const section = host.closest('section[id]');
         if (section && window.location.hash === `#${encodeURIComponent(section.id)}`) {
@@ -2780,6 +2853,7 @@
         : { ok: false, error: 'Home section is unavailable.' };
     }
     if (key === 'grid' && window.openArchitectureActions) return window.openArchitectureActions(view);
+    if (key === 'forge') return window.openForgeSection(view);
     const current = frostState;
     await loadFrostCommand(false);
     if (current !== frostState || !frostState.data?.tabs?.some(tab => tab.key === key
@@ -2823,6 +2897,7 @@
     document.querySelectorAll('.custom-body--command').forEach(h => { h.innerHTML = ''; });
     document.querySelectorAll('[data-communication-reports]').forEach(h => { h.innerHTML = ''; });
     document.querySelectorAll('[data-architecture-actions]').forEach(h => { h.innerHTML = ''; });
+    document.querySelectorAll('.custom-body--forge').forEach(h => { h.innerHTML = ''; });
   }
   window.resetFrostCommand = resetFrostCommand;
 

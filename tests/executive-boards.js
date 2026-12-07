@@ -62,6 +62,38 @@ function actionHarness(fetchImpl) {
   return { queue, button, state, status, renders: () => renders };
 }
 async function main() {
+  await check('Forge preserves Build & Delivery, merges only missing repository evidence and keeps both histories', () => {
+    const build = { ...board, agent_key: 'forge', slug: ui.forgeBuildSlug, title: 'Build & Delivery',
+      body_html: '<h2>Build &amp; Delivery</h2><p>Baseline report</p>',
+      metadata: { ...board.metadata, executive: structuredClone(executive) } };
+    const repository = { ...build, slug: ui.forgeRepositorySlug, title: 'Repository status',
+      metadata: { ...build.metadata, executive: structuredClone(executive) } };
+    repository.metadata.executive.items[0].detail = 'An alternate description of the same finding';
+    repository.metadata.executive.items.push({ id: 'issue', type: 'issue', title: 'Missing repository issue', status: 'open' });
+    repository.metadata.executive.kpis[0].value = '12';
+    repository.metadata.executive.source_sections.push({ id: 'head', label: 'Exact head checks', source: 'SHA-filtered read', state: 'available' });
+    const before = structuredClone([build, repository]);
+    const merged = ui.mergeForgeBoards([repository, build]);
+    assert.equal(merged.slug, build.slug);
+    assert.equal(merged.section, 'forge');
+    assert.equal(merged.body_html, build.body_html);
+    assert.equal(merged.metadata.executive.headline, executive.headline);
+    assert.equal(merged.metadata.executive.items.length, executive.items.length + 1);
+    assert.equal(merged.metadata.executive.items[0].detail, executive.items[0].detail);
+    assert.equal(merged.metadata.executive.kpis.length, executive.kpis.length);
+    assert.equal(merged.metadata.executive.kpis[0].value, '0');
+    assert.equal(merged.metadata.executive.source_sections.length, executive.source_sections.length + 1);
+    assert.deepEqual(merged.historyBoards, [build, repository]);
+    assert.deepEqual([build, repository], before);
+    const consolidated = { ...build, metadata: { ...build.metadata, board_structure_version: 3 } };
+    const refreshed = ui.mergeForgeBoards([consolidated, repository]);
+    assert.deepEqual(refreshed.sourceBoards, [consolidated]);
+    assert.equal(refreshed.historyBoards.length, 2);
+    for (const invalid of [
+      { ...build, visibility: 'public' }, { ...build, agent_key: 'keeper' },
+      { ...build, metadata: { ...build.metadata, trust_domain: 'work' } },
+    ]) assert.equal(ui.mergeForgeBoards([invalid]), null);
+  });
   await check('Architecture Actions merges retained GRID findings and controls without refreshing old evidence', () => {
     const make = (slug, checksum) => ({ ...board, slug, checksum, body_html: '<p>Retained source report</p>',
       metadata: { ...board.metadata, executive: structuredClone(executive), action_items: [{

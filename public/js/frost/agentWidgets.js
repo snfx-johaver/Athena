@@ -35,9 +35,11 @@ export function agentBoardSummary(key, data, now = Date.now()) {
   if (!catalogue || !executive) throw new Error('Canonical board presentation is unavailable');
   const available = boardRecords(data.boards?.boards);
   const definitions = catalogue.definitions[key] || [];
-  const merged = available && key === 'grid' ? executive.mergeGridBoards(data.boards.boards) : null;
+  const merged = available && key === 'grid' ? executive.mergeGridBoards(data.boards.boards)
+    : available && key === 'forge' ? executive.mergeForgeBoards(data.boards.boards) : null;
+  const sourcesFor = key === 'forge' ? executive.forgeSources : executive.gridSources;
   const canonical = available ? executive.visibleBoards(merged
-    ? [...data.boards.boards.filter(board => !executive.gridSources([board]).length), merged] : data.boards.boards)
+    ? [...data.boards.boards.filter(board => !sourcesFor([board]).length), merged] : data.boards.boards)
     .filter(board => canonicalAgentKey(board.agent_key) === key
       && board.metadata?.profile_board !== true && catalogue.find(board)) : [];
   const products = definitions.filter(product => !product.destination).map(product => ({
@@ -441,6 +443,8 @@ export async function openAgentDestination(template, component, {
   }
   const gridActions = template === 'command' && component === 'grid';
   if (gridActions) { template = 'architecture'; component = null; }
+  const forgeSection = template === 'command' && component === 'forge';
+  if (forgeSection) { template = 'forge'; component = null; }
   if (template === 'command' && component === 'hearth'
       && boardSlug === 'openclaw-hearth-presentation-household-pulse') {
     template = 'heart'; component = null;
@@ -448,7 +452,7 @@ export async function openAgentDestination(template, component, {
   const destination = sectionDestination(template, doc);
   if (!destination) {
     if (doc.body?.dataset.frostStandalone !== 'true'
-      || !['command', 'architecture', 'kometa', 'heart'].includes(template)) {
+      || !['command', 'architecture', 'kometa', 'heart', 'forge'].includes(template)) {
       return { ok: false, error: 'Section is not available.' };
     }
     try {
@@ -462,6 +466,7 @@ export async function openAgentDestination(template, component, {
         return { ok: false, error: 'Section is unavailable or ambiguous.' };
       }
       const params = new URLSearchParams();
+      if (forgeSection) params.set('forgeView', ['executive', 'markdown', 'history'].includes(boardView) ? boardView : 'executive');
       if (gridActions) {
         params.set('architectureTab', 'actions');
         params.set('architectureView', ['executive', 'markdown', 'history'].includes(boardView) ? boardView : 'executive');
@@ -483,6 +488,12 @@ export async function openAgentDestination(template, component, {
   }
   if (template === 'heart' && typeof win.openHeartSection === 'function') {
     const result = win.openHeartSection();
+    if (result.ok) leave();
+    return result;
+  }
+  if (forgeSection) {
+    if (typeof win.openForgeSection !== 'function') return { ok: false, error: 'Forge navigation is unavailable.' };
+    const result = await win.openForgeSection(boardView);
     if (result.ok) leave();
     return result;
   }

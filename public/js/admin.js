@@ -1787,9 +1787,9 @@
   // the template is the only stable thing about such a section. Architecture is
   // one of those, and a map of one is still the honest place to put it rather
   // than an id that will never match.
-  const pageTemplateIcons = { architecture: '🏗️', heart: '\u2665',
+  const pageTemplateIcons = { architecture: '🏗️', heart: '\u2665', forge: '\u2692',
     ...Object.fromEntries(window.SNFXCommunication.sections.map(section => [section.template, '\u25a6'])) };
-  const pageTemplateNames = { architecture: 'Architecture', kometa: 'Media', heart: 'Home',
+  const pageTemplateNames = { architecture: 'Architecture', kometa: 'Media', heart: 'Home', forge: 'Forge',
     ...Object.fromEntries(window.SNFXCommunication.sections.map(section => [section.template, section.label])) };
 
   function pageTemplateName(template) {
@@ -1833,7 +1833,7 @@
   // their template cards carry no data-builtin-id, so they are created with a
   // generated `page-<timestamp>` id and template is the only way to spot them.
   // architecture is the same shape: its body is served from /api/architecture.
-  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart', ...window.SNFXCommunication.templates]);
+  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart', 'forge', ...window.SNFXCommunication.templates]);
 
   // Templates that may never be made public from this editor.
   //
@@ -1847,7 +1847,7 @@
   // authOnly to true for this template on the way in. What happens here is only
   // that the editor stops offering a switch it would refuse to honour anyway;
   // a disabled button on its own protects nothing.
-  const AUTH_LOCKED_TEMPLATES = new Set(['architecture', 'heart', ...window.SNFXCommunication.templates]);
+  const AUTH_LOCKED_TEMPLATES = new Set(['architecture', 'heart', 'forge', ...window.SNFXCommunication.templates]);
 
   function sectionFields(id, template) {
     if (SELF_RENDERING_TEMPLATES.has(template)) return { title: false, body: false };
@@ -2337,7 +2337,7 @@
       // log, so a section created here without authOnly would be served to
       // anonymous visitors by publicContentView() until someone noticed.
       // Architecture goes further than a default: see AUTH_LOCKED_TEMPLATES.
-      const authOnlyTemplates = new Set([...builtinTemplates, 'command', 'kometa', 'architecture', 'heart']);
+      const authOnlyTemplates = new Set([...builtinTemplates, 'command', 'kometa', 'architecture', 'heart', 'forge']);
 
       let id, name;
       if (builtinId) {
@@ -2346,7 +2346,7 @@
         name = card.querySelector('.template-name').textContent;
         // Check if already exists
         const pages = getPageData();
-        if (pages.find(p => p.id === id)) {
+        if (pages.find(p => p.id === id || template === 'forge' && p.template === 'forge')) {
           alert(`"${name}" section already exists. Remove it first if you want to re-add it.`);
           return;
         }
@@ -2368,8 +2368,11 @@
       const newPage = { id, label: name, visible: true, template };
       // Builtin sections default to authOnly
       if (authOnlyTemplates.has(template)) newPage.authOnly = true;
-      pages.push(newPage);
-      renderPageManager(pages);
+      if (template === 'forge') renderPageManager(window.SNFXForgeBoard.insertAfterMedia(pages, newPage));
+      else {
+        pages.push(newPage);
+        renderPageManager(pages);
+      }
 
       // Store custom page content (only for non-builtin templates)
       if (!builtinId) {
