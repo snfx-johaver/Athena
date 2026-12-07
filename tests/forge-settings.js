@@ -211,4 +211,64 @@ async function readinessChecks() {
   console.log('Forge readiness evidence and unavailable states passed');
 }
 
-readinessChecks().catch(error => { console.error(error); process.exitCode = 1; });
+async function healthUiChecks() {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const source = fs.readFileSync(path.join(__dirname, '../public/js/admin.js'), 'utf8');
+  const start = source.indexOf('  let forgeHealthRevision = 0;');
+  const end = source.indexOf("  document.getElementById('forge-health-refresh')", start);
+  assert(start >= 0 && end > start, 'Actual Forge health refresh is available for execution');
+  const html = fs.readFileSync(path.join(__dirname, '../public/admin/index.html'), 'utf8');
+  const names = ['account', 'copilot', 'skill', 'worker', 'timeout'];
+  for (const name of names) {
+    const tile = html.match(new RegExp(`<div id="forge-health-${name}"[^>]*>[\\s\\S]*?</div>`))?.[0];
+    assert(tile && /data-state="running"/.test(tile) && /<small>Checking<\/small>/.test(tile),
+      `${name} initially indicates a pending health read`);
+  }
+  for (const scenario of ['network', 'http', 'malformed', 'unverified', 'ready']) {
+    const tiles = Object.fromEntries(names.map(name => {
+      const label = { textContent: 'Previous result' };
+      return ['forge-health-' + name, { dataset: { state: 'ready' }, title: 'Previous detail',
+        querySelector: selector => { assert.equal(selector, 'small'); return label; } }];
+    }));
+    let resolveFetch, rejectFetch;
+    const pending = new Promise((resolve, reject) => { resolveFetch = resolve; rejectFetch = reject; });
+    const warnings = [];
+    const context = vm.createContext({
+      document: { getElementById: id => tiles[id] }, headers: () => ({}),
+      fetch: () => pending, console: { warn: value => warnings.push(value) },
+    });
+    vm.runInContext(source.slice(start, end), context);
+    const refresh = vm.runInContext('refreshForgeHealth()', context);
+    for (const tile of Object.values(tiles)) {
+      assert.equal(tile.dataset.state, 'running', 'Pending refresh does not retain stale verification');
+      assert.equal(tile.querySelector('small').textContent, 'Checking');
+    }
+    if (scenario === 'network') rejectFetch(new Error('PRIVATE_NETWORK_ERROR'));
+    else resolveFetch({ ok: scenario !== 'http', json: async () => ({
+      health: scenario === 'malformed' ? {} : Object.fromEntries(names.map(name => [name,
+        scenario === 'unverified'
+          ? { state: 'unverified', label: 'Unverified', detail: 'Native policy check unavailable' }
+          : { state: 'ready', label: 'Verified', detail: 'Check completed' }])),
+    }) });
+    await refresh;
+    for (const tile of Object.values(tiles)) {
+      assert.equal(tile.dataset.state, scenario === 'ready' ? 'ready' : 'unverified');
+      const reason = scenario === 'unverified' ? 'Native policy check unavailable' : 'Health check unavailable';
+      assert.equal(tile.querySelector('small').textContent,
+        scenario === 'ready' ? 'Verified' : 'Unverified: ' + reason);
+      if (scenario !== 'ready') {
+        assert.equal(tile.title, reason);
+        assert(tile.title.trim().split(/\s+/).length <= 6, 'Unverified reason fits six words');
+        assert(tile.querySelector('small').textContent.includes(tile.title),
+          'Unavailable reason is visible rather than tooltip-only');
+      }
+    }
+    assert.equal(warnings.length, ['ready', 'unverified'].includes(scenario) ? 0 : 1);
+    assert(!JSON.stringify(tiles).includes('PRIVATE_NETWORK_ERROR'));
+  }
+  console.log('Forge health UI pending and failure states passed');
+}
+
+readinessChecks().then(healthUiChecks).catch(error => { console.error(error); process.exitCode = 1; });
