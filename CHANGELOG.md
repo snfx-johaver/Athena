@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.104.0](https://github.com/snfx-johaver/Athena/compare/v5.103.0...v5.104.0) (2026-12-07)
+
+
+### Added
+
+* **forge:** deliver confirmed drafts from Athena ([4cd133f](https://github.com/snfx-johaver/Athena/commit/4cd133f29c82c0334bf0c5e9c91172a91e54de54))
+
 ## [5.103.0](https://github.com/snfx-johaver/Athena/compare/v5.102.4...v5.103.0) (2026-12-07)
 
 
