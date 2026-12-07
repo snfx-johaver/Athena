@@ -247,6 +247,7 @@ async function fixture(req, res) {
     const input = JSON.parse(body);
     assert.equal(input.repository, 'owner/repo');
     assert.equal(input.request, 'First-load Deliver acceptance');
+    assert.equal(input.conversationId, projectId, 'Draft is bound to the owned conversation');
     return json({ error: 'Fixture native draft admission reached' }, 422);
   }
   if (url.pathname === '/api/ai/transcribe') {

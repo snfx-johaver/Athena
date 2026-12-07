@@ -1490,7 +1490,6 @@ app.get('/api/admin/forge/health', requireAuth, moduleAdministrator, async (req,
     const integrations = normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {};
     const health = await forgeReadiness({
       timeoutMinutes: integrations.forgeQuickTimeoutMinutes ?? 10,
-      repositories: (integrations.forgeRepositories || []).map(entry => entry.repository),
       connect: () => connectGateway({
         env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
         scopes: ['operator.read'], clientDisplayName: 'Athena Forge readiness',
@@ -3424,7 +3423,7 @@ app.get('/api/frost/forge/board', requireAuth, async (req, res) => {
     const board = await forgeBoardData({
       repositories: integrations.forgeRepositories || [],
       token,
-      label: integrations.forgeIssueLabel || 'forge',
+      label: 'forge',
       includeHealth: req.query.health === '1',
     });
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');

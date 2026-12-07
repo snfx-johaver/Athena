@@ -814,32 +814,36 @@ function memoryRepository() {
     try {
     await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
     const repository = createAgentFabricRepository(db);
-    const draft = '# Add search\n\n## Goal\nFind records.\n\n## Acceptance checks\n- Results match the query.'
-      + '\n\n## Out of scope\nSorting.\n\n## Repo\nowner/repo\n\n## Label\nforge';
-    let responseText = draft;
+    const conversationId = require('node:crypto').randomUUID();
+    const draft = require('../lib/forgeDelivery').makeForgeDraft('First line.\n- Second line.', 'owner/repo', 'forge');
     const createdIssues = [];
     const dispatches = [];
+    let ambiguous = false;
     const adapter = createOpenClawRuntimeAdapter({
-      runAgentTurn: async options => {
-        const prompt = options.messages.at(-1).content;
-        const write = prompt.includes('Operation: github.write');
-        if (write) {
-          assert.equal(options.retryArchivedSession, false);
-          assert.deepEqual(options.allowedTools, ['exec', 'process']);
-          assert.match(prompt, /The owner approved this exact draft/);
-          assert.ok(prompt.includes(draft));
-          createdIssues.push('#1');
-        } else {
-          assert.equal(options.toolPolicy, 'none');
-        }
-        const receipt = { schemaVersion: 1, operation: write ? 'github.write' : 'implementation.plan',
-          status: 'completed', summary: 'Short receipt.', evidence: [], changes: [],
-          validation: write ? ['Issue read back'] : [], handoffs: [], errors: [] };
-        const text = write ? 'Created issue #1.\nCopilot assignment unavailable; issue unassigned.' : responseText;
-        return { ok: true, text: `${text}\n\nSNFX_EXECUTION_RECEIPT\n${JSON.stringify(receipt)}` };
+      nativeAgentAdmission: async () => ({ ok: true }),
+      runAgentTurn: async () => { throw new Error('Legacy worker must not be used'); },
+      runConversation: async options => {
+        assert.equal(options.agentId, 'forge');
+        assert.equal(options.model, 'local/quick');
+        assert.equal(options.requireNativeAdmission, true);
+        assert.equal(options.allowedTools, undefined);
+        assert.ok(options.messages[0].content.includes(draft));
+        assert.match(options.messages[0].content, /assign the Copilot coding agent/);
+        assert.match(options.messages[0].content, /Never merge, deploy, or push/);
+        assert.match(options.messages[0].content, /Return the issue URL/);
+        createdIssues.push('#1');
+        if (ambiguous) return { ok: false, code: 'native_submission_unknown', protocol: 'openclaw-chat-v1',
+          summary: 'Native outcome unknown', nativeSubmission: { runId: options.reservedRunId, state: 'unknown' } };
+        return { ok: true, protocol: 'openclaw-chat-v1',
+          nativeSubmission: { runId: options.reservedRunId, state: 'terminal' },
+          text: 'Created issue #1.\nCopilot assignment unavailable; issue unassigned.' };
       },
     });
-    const service = createAgentFabric({ repository, adapters: new Map([['openclaw', adapter]]) });
+    const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
+      readConversation: async (owner, id) => owner === 'alice' && id === conversationId
+        ? { mode: 'agent', provider: 'openclaw', model: 'local/old' } : null,
+      validateModel: async (model, agent) => ({ ok: model === 'local/quick' && agent === 'forge' }),
+      adapters: new Map([['openclaw', adapter]]) });
     service.setDispatcher({ enqueue: async id => dispatches.push(id) });
     const router = createAgentRouter({ service, repository, audit() {},
       readIntegrations: () => ({ forgeRepositories: [{ repository: 'owner/repo', domain: 'Private' }] }) });
@@ -850,13 +854,14 @@ function memoryRepository() {
         res, error => reject(error || new Error('no response')));
     });
     const createDraft = async () => {
-      const created = await call('/forge/draft', { repository: 'owner/repo', request: 'First line.\n- Second line.' });
+      const created = await call('/forge/draft', { repository: 'owner/repo',
+        request: 'First line.\n- Second line.', conversationId, model: 'local/quick' });
       assert.equal(created.status, 202);
       await service.executeTask(created.task.id);
       return repository.getTask(created.task.id, 'alice', { includeObjective: true });
     };
     const completed = await createDraft();
-    assert.match(completed.objective, /First line\.\n- Second line\.$/);
+    assert.equal(completed.objective, 'First line.\n- Second line.');
     assert.equal(completed.result_summary, draft);
     assert.equal(completed.approvals[0].status, 'pending');
     const confirm = (task, username) => call('/forge/confirm', { draftId: task.id }, username);
@@ -886,11 +891,14 @@ function memoryRepository() {
     assert.equal((await repository.getTask(delivery.id, 'alice')).result_summary,
       'Created issue #1.\nCopilot assignment unavailable; issue unassigned.',
       'the visible assignment outcome is not replaced by a shorter receipt summary');
-    assert.equal((await call('/forge/draft', { repository: 'owner/repo', request: 'x'.repeat(8000) })).status, 400);
-    responseText = 'Draft ready.';
-    const failed = await createDraft();
-    assert.equal(failed.status, 'failed');
-    assert.equal(failed.error_code, 'forge_draft_invalid');
+    assert.equal((await call('/forge/draft', { repository: 'owner/repo', request: 'x'.repeat(3001), conversationId })).status, 400);
+    ambiguous = true;
+    const uncertainDraft = await createDraft();
+    const uncertain = await confirm(uncertainDraft);
+    await service.executeTask(uncertain.task.id);
+    await service.executeTask(uncertain.task.id);
+    assert.equal(createdIssues.length, 2, 'unknown native outcome is never dispatched again');
+    assert.equal((await repository.getTask(uncertain.task.id, 'alice')).error_code, 'native_submission_unknown');
     } finally {
       await db.close();
     }

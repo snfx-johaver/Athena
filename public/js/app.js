@@ -12112,7 +12112,7 @@
         };
         var taskRuntime = runtimeId || currentProvider;
         var forgeTask = nativeInput && nativeInput.forgeTask;
-        var nativeTurn = !forgeTask && window.SNFXNativeAgentModeEnabled === true
+        var nativeTurn = (!forgeTask || forgeTask.action === 'confirm') && window.SNFXNativeAgentModeEnabled === true
           && interactionMode === 'agent' && taskRuntime === 'openclaw';
         var taskExperience = experience;
         if (nativeTurn && nativeConversationReadOnly) {
@@ -12122,7 +12122,7 @@
         var taskModel = taskRuntime === 'openclaw' ? selectedOpenclawModel : '';
         var taskModelError = taskExperience === 'code' ? codeModelError : openclawModelError;
         var taskModelEntries = taskExperience === 'code' ? codeModelEntries : openclawModelEntries;
-        if (nativeTurn && taskModel && (taskModelError || !taskModelEntries.some(function(entry) {
+        if (nativeTurn && !forgeTask && taskModel && (taskModelError || !taskModelEntries.some(function(entry) {
           return entry.id === taskModel;
         }))) {
           appendMessage('assistant', 'The selected model is unavailable. No task was started. Select Auto or another available model.');
@@ -12274,7 +12274,7 @@
               'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
             },
             body: JSON.stringify(forgeEndpoint ? (forgeTask.action === 'draft'
-              ? { repository: forgeTask.repository, request: forgeTask.request }
+              ? { repository: forgeTask.repository, request: forgeTask.request, conversationId: conversationId, model: taskModel }
               : { draftId: forgeTask.draftId }) : {
               title: (requestedAgent.id === 'main' || requestedAgent.id === 'copilot'
                 ? objective
@@ -12316,7 +12316,7 @@
         }).then(function(task) {
           createdTask = task;
           if (task && nativeTurn) updateRequestPath(task.status, { taskId: task.id }, requestPath.id);
-          if (task && nativeTurn && nativeInput && ownsConversation()) {
+          if (task && nativeTurn && nativeInput && !forgeTask && ownsConversation()) {
             nativeComposer.commit(nativeInput.attachments);
             if (inputEl.value === nativeInput.draftText) {
               inputEl.value = '';
@@ -12860,7 +12860,7 @@
                   || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
                 if (ownsConversation()) {
                   chatHistory.push({ role: 'assistant', content: durableResult, channel: 'agent' });
-                  if (!(latest.repository_context && latest.repository_context.nativeAgent
+                  if (forgeTask || !(latest.repository_context && latest.repository_context.nativeAgent
                       && latest.repository_context.nativeAgent.origin === 'openclaw-native-v1')) persistDurableMessage('assistant', durableResult, {
                     mode: 'agent',
                     runtimeId: latest.runtime_id || taskRuntime,

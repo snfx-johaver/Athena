@@ -65,22 +65,19 @@ Quick uses Frost's main native identity and isolated managed worktree, with a
 Code-specific timeout from 2–15 minutes (10 by default). Its Changes view reads
 only the uncommitted native diff; Athena does not run Git or a shell.
 
-Deliver sends the request to FORGE's existing OpenClaw worker contract in
-[`agent-execution-contracts.json`](../integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json).
-FORGE drafts an issue with Goal, testable Acceptance checks, Out of scope,
-Repo and the configured issue label. Confirm approves that saved draft once,
-creating one `github.write` task; Reject and expiry prevent dispatch. Approval
-expires after 30 minutes. FORGE creates the issue and assigns Copilot using the
-Gateway's GitHub skill, subject to any additional OpenClaw approvals. Athena
-does not write to GitHub.
+Deliver prepares a local issue draft from the request without invoking a model or
+tool. Confirm atomically approves that exact draft once and creates one durable
+task; Reject and expiry prevent dispatch. Approval expires after 30 minutes.
+The task sends one native FORGE conversation turn with the Quick conversation's
+selected model (or the configured Quick model), instructing the Gateway's `gh`
+skill to create one issue with the `forge` label, assign Copilot and return its
+URL. Native command approvals remain in force. Ambiguous submissions are not
+replayed automatically. Athena does not execute `gh` or write to GitHub.
 
 Deliver initializes without the Quick model catalogue or native project
 directory and never inherits a hidden Quick source project. Delayed command-centre
 construction preserves the composer's existing focus after mounting the surface.
-Quick still requires both before creating its isolated project. Native preflight failures retain the
-exact admission step and allowlisted invariant cause, Gateway code and missing
-scope in durable `task.failed` metadata; raw Gateway messages and credentials
-are never copied into that diagnostic.
+Quick still requires both before creating its isolated project.
 
 The FORGE widget keeps the standard Frost widget shell and persisted layout.
 Board reads forge-labelled issues, linked pull requests and current CI checks
@@ -109,48 +106,28 @@ empty project.
 
 ### FORGE deployment
 
-1. Enable the Copilot coding agent on scoped repositories; require PR and CI
-   checks on default branches.
+1. Enable the Copilot coding agent on scoped repositories. Protect default
+   branches with at least one approving review and the required CI check.
+   FORGE is instructed never to merge or deploy. GitHub review enforces the
+   protected-branch merge gate, not deployments outside GitHub.
 2. Create `forge`, `blocked`, `rollback` and `escaped-defect` labels in each
    scoped repository.
 3. Authenticate the OpenClaw `gh` skill on the Gateway host with the intended
-   GitHub account. Enable the existing `OPENCLAW_AGENT_APPROVAL_EVENTS` setting
-   in Athena and pair its `operator.approvals` scope. Verify the Gateway
+   GitHub account. Pair Athena's native device with `operator.read`,
+   `operator.write`, and `operator.approvals`. Verify the Gateway
    can execute the confirmed draft under its native tool and approval policy.
    Drafting is tool-free and card approval does not bypass Gateway policy.
 4. Configure scoped repositories and the default repo in Admin → FORGE, then
    deploy Athena; startup applies Forge defaults and the browser clears any
    saved per-user Code model choice.
 5. In Admin → FORGE, refresh the read-only Gateway agent, skill, FORGE model
-   catalogue and model-auth checks. Negative model readiness is a failure;
-   catalogue availability and provider authentication do not prove inference,
-   `gh` authentication, repository assignability or exact-session admission.
-   Unsupported checks say **Unverified** with a reason of at most six words.
-   With the updated native `snfx-board-publisher` bundle and its existing
-   `trustedSNFXDeviceId` configured, advertised `snfx.forge.readiness`
-   (`operator.read`) executes fixed `gh auth status --active --hostname github.com`
-   and read-only `repository.suggestedActors` queries on the Gateway. It accepts
-   only validated owner/repository names, uses no shell, discards auth output
-   and all stderr, and returns closed status/reason values. Checks are bounded
-   to five seconds each, five concurrent queries, 25 repositories and a
-   20-second operation deadline; truncated results never imply non-assignability.
-   This checks the active Gateway `github.com` account, never the widget token.
-   Other GitHub hosts are not covered by this Forge repository configuration.
-   Installing/reloading that native bundle is an independent operator-owned
-   OpenClaw step: a signed Athena app release does **not** update Gateway plugins.
-   Until the method is advertised and the paired caller is admitted, the tiles
-   remain **Unverified**. Stock Gateway APIs cannot perform an atomic
-   model/exact-session-policy dry-run; model catalogue/auth reads remain advisory.
-   `tools.invoke` with `dryRun` is not an execution-free policy check.
-   Do not grant Athena exec or GitHub write authority to make a tile green.
-   Under the Gateway's actual OS account/environment, the operator must check
-   `gh auth status` (retain exit/status only, never raw credential output), then
-   GitHub's read-only `repository.suggestedActors` Copilot assignability query
-   for each scoped repository. The stock `github` skill is guidance for native
-   execution, not a tool named `github`; `GH_CONFIG_DIR` must resolve that
-   account's login. The approved `github.write` contract does not cap execution
-   to a fictitious `github` tool. Tool-free drafting still requires the exact
-   native deny-all session policy and owner receipt; do not weaken admission.
+   catalogue and model-auth checks. These do not prove inference, `gh`
+   authentication, repository assignability or native approval authority;
+   the FORGE turn remains **Unverified** until actually exercised. The stock
+   `github` skill is guidance for native execution, not a `github` RPC. Check
+   the Gateway account and Copilot assignability through normal native operator
+   procedures without copying credentials. The read-only board widget uses a
+   separate credential. No Gateway plugin installation is needed for Deliver.
    Run the Deliver, Quick and refusal smoke checks after normal Admin sign-in.
 
 Rollback: revert the PR and redeploy.

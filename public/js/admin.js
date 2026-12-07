@@ -4549,7 +4549,7 @@
   let forgeHealthRevision = 0;
   async function refreshForgeHealth() {
     const revision = ++forgeHealthRevision;
-    const names = ['account', 'copilot', 'skill', 'worker', 'timeout'];
+    const names = ['skill', 'turn', 'timeout'];
     const show = health => {
       if (revision !== forgeHealthRevision) return;
       names.forEach(name => {
@@ -4692,7 +4692,6 @@
         forgeDefaultRepository.add(new Option(`${entry.domain}: ${entry.repository}`, entry.repository));
       });
       forgeDefaultRepository.value = data.forgeDefaultRepository || '';
-      document.getElementById('int-forge-issue-label').value = data.forgeIssueLabel || 'forge';
       document.getElementById('int-seerr-url').value = data.seerrUrl || '';
       document.getElementById('int-seerr-key').value = '';
       document.getElementById('int-seerr-key').placeholder = data.seerrApiKey || '(not set)';
@@ -5389,7 +5388,6 @@
       forgeQuickModel: document.getElementById('int-forge-quick-model').value,
       forgeRepositories,
       forgeDefaultRepository: document.getElementById('int-forge-default-repository').value,
-      forgeIssueLabel: document.getElementById('int-forge-issue-label').value.trim(),
       seerrUrl: document.getElementById('int-seerr-url').value.trim(),
       seerrApiKey: document.getElementById('int-seerr-key').value.trim(),
       radarrUrl: document.getElementById('int-radarr-url').value.trim(),
