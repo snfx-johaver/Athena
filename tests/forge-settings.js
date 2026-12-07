@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { applyForgeSettings, migrateForgeSettings } = require('../lib/forgeSettings');
+const { applyForgeSettings, forgeTokenChange, migrateForgeSettings } = require('../lib/forgeSettings');
 const { forgeReadiness } = require('../lib/forgeReadiness');
 const { createForgeIssue, makeForgeDraft } = require('../lib/forgeDelivery');
 const { applyGatewaySettings, gatewayRuntimeEnv } = require('../lib/gatewayIntegrationSettings');
@@ -31,6 +31,75 @@ assert.throws(() => applyForgeSettings({}, { forgeRepositories: [{ repository: '
 assert.throws(() => applyForgeSettings({}, { forgeRepositories: repositories,
   forgeDefaultRepository: 'elsewhere/repo' }), error => error.code === 'FORGE_INVALID_DEFAULT_REPOSITORY');
 console.log('Forge settings defaults and timeout validation passed');
+
+async function tokenAdminChecks() {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const server = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const start = server.indexOf("app.put('/api/admin/forge/token'");
+  const end = server.indexOf('\n});', start);
+  assert(start >= 0 && end > start, 'Dedicated Forge token route is present');
+  const auth = () => {};
+  const admin = () => {};
+  const csrf = () => {};
+  let handler;
+  let token = 'fixture-existing';
+  const writes = [], logs = [];
+  vm.runInNewContext(server.slice(start, end + '\n});'.length), {
+    app: { put(route, a, b, c, fn) {
+      assert.equal(route, '/api/admin/forge/token');
+      assert.deepEqual([a, b, c], [auth, admin, csrf]);
+      handler = fn;
+    } },
+    requireAuth: auth, moduleAdministrator: admin, verifyCsrf: csrf, forgeTokenChange,
+    instanceSettingsPersistence: {
+      readForgeGithubToken: () => ({ token, source: token ? 'saved' : 'cleared' }),
+      async writeForgeGithubToken(value, actor) {
+        if (value === 'fixture-failing') throw new Error(value);
+        writes.push([value, actor]); token = value;
+      },
+    },
+    dal: { audit: { log: (...value) => logs.push(value) } },
+    logger: { error: (...value) => logs.push(value) },
+  });
+  async function save(body, status, expected) {
+    let result;
+    const res = { statusCode: 200, status(code) { this.statusCode = code; return this; },
+      json(value) { result = JSON.stringify(value); return this; } };
+    await handler({ body, session: { username: 'admin' } }, res);
+    assert.equal(res.statusCode, status);
+    assert.deepEqual(JSON.parse(result), expected);
+    assert(!result.includes('fixture-'));
+  }
+  for (const body of [{}, { token: ' ' }, { token: '••••' }]) {
+    await save(body, 200, { tokenSource: 'saved' });
+  }
+  assert.deepEqual(writes, []);
+  await save({ token: 'bad\nfixture-invalid' }, 400, { error: 'Enter a valid GitHub token.' });
+  await save({ token: 'fixture-failing' }, 503,
+    { error: 'Could not confirm the Forge token change. Refresh before retrying.' });
+  await save({ token: 'fixture-replacement' }, 200, { tokenSource: 'saved' });
+  await save({ clear: true }, 200, { tokenSource: 'cleared' });
+  assert.deepEqual(writes, [['fixture-replacement', 'admin'], ['', 'admin']]);
+  assert(!JSON.stringify(logs).includes('fixture-'));
+
+  const logStart = server.indexOf('const logExpressError = logger.expressErrorHandler();');
+  const logEnd = server.indexOf('\n});', logStart);
+  assert(logStart >= 0 && logEnd > logStart, 'Express credential error handling is present');
+  let logError;
+  vm.runInNewContext(server.slice(logStart, logEnd + '\n});'.length), {
+    app: { use(fn) { logError = fn; } },
+    logger: { error: (...value) => logs.push(value),
+      expressErrorHandler: () => (error, _req, _res, next) => next(error) },
+  });
+  const parseError = Object.assign(new SyntaxError('Unexpected fixture-malformed-token'), { status: 400 });
+  const forward = (error) => assert.equal(JSON.stringify(error), '{"status":400}');
+  logError(parseError, { method: 'PUT', path: '/api/admin/FORGE/token/' }, {}, forward);
+  assert.equal(logs.at(-1)[1], 'Forge token request failed');
+  assert(!JSON.stringify(logs).includes('fixture-'));
+  console.log('Forge token Admin authorization, preservation and redaction passed');
+}
 
 async function readinessChecks() {
   const calls = [];
@@ -242,6 +311,7 @@ async function healthUiChecks() {
       return ['forge-health-' + name, { dataset: { state: 'ready' }, title: 'Previous detail',
         querySelector: selector => { assert.equal(selector, 'small'); return label; } }];
     }));
+    tiles['int-forge-token-status'] = { textContent: '' };
     let resolveFetch, rejectFetch;
     const pending = new Promise((resolve, reject) => { resolveFetch = resolve; rejectFetch = reject; });
     const warnings = [];
@@ -251,12 +321,14 @@ async function healthUiChecks() {
     });
     vm.runInContext(source.slice(start, end), context);
     const refresh = vm.runInContext('refreshForgeHealth()', context);
-    for (const tile of Object.values(tiles)) {
+    for (const name of names) {
+      const tile = tiles['forge-health-' + name];
       assert.equal(tile.dataset.state, 'running', 'Pending refresh does not retain stale verification');
       assert.equal(tile.querySelector('small').textContent, 'Checking');
     }
     if (scenario === 'network') rejectFetch(new Error('PRIVATE_NETWORK_ERROR'));
     else resolveFetch({ ok: scenario !== 'http', json: async () => ({
+      tokenSource: 'saved',
       health: scenario === 'malformed' ? {} : Object.fromEntries(names.map(name => [name,
         ['unverified', 'preview'].includes(scenario)
           ? { state: 'unverified', label: 'Unverified',
@@ -265,7 +337,11 @@ async function healthUiChecks() {
           : { state: 'ready', label: 'Verified', detail: 'Check completed' }])),
     }) });
     await refresh;
-    for (const [id, tile] of Object.entries(tiles)) {
+    assert.equal(tiles['int-forge-token-status'].textContent,
+      ['ready', 'unverified', 'preview'].includes(scenario) ? 'Configured in Admin' : 'Token configuration unavailable');
+    for (const name of names) {
+      const id = 'forge-health-' + name;
+      const tile = tiles[id];
       assert.equal(tile.dataset.state, scenario === 'ready' ? 'ready' : 'unverified');
       const reason = scenario === 'preview' && id === 'forge-health-tools'
         ? '2 session previews: session_status; MCP pending'
@@ -285,5 +361,5 @@ async function healthUiChecks() {
   console.log('Forge health UI pending and failure states passed');
 }
 
-readinessChecks().then(deliveryResponseChecks).then(toolPreviewChecks).then(healthUiChecks)
+tokenAdminChecks().then(readinessChecks).then(deliveryResponseChecks).then(toolPreviewChecks).then(healthUiChecks)
   .catch(error => { console.error(error); process.exitCode = 1; });

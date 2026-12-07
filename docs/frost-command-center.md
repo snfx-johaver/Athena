@@ -74,7 +74,7 @@ task; Reject and expiry prevent dispatch. Approval expires after 30 minutes.
 Athena performs one GitHub write: confirmed Forge issue create/label/assign.
 It uses the documented issue creation REST API with the `forge` label and
 `copilot-swe-agent[bot]` assignee in the same request, using the separate
-server-only `FORGE_GITHUB_TOKEN`. Success requires the returned label and Bot
+server-only Forge GitHub credential. Success requires the returned label and Bot
 Copilot app identity, not merely HTTP success. Incomplete evidence is reported
 as unverified. A lost or ambiguous response is unknown, never automatically
 retried; check GitHub before taking further action. A process restart also
@@ -138,11 +138,15 @@ empty project.
 4. Configure scoped repositories and the default repo in Admin → FORGE, then
    deploy Athena; startup applies Forge defaults and the browser clears any
    saved per-user Code model choice.
-5. Supply `FORGE_GITHUB_TOKEN` only in Athena's private server environment;
-   Athena reads it at startup. Managed Compose uses its private runtime env
-   file; for existing Compose deployments follow the operator-reviewed
-   configuration refresh and app recreation procedure. A restart alone does
-   not reload a changed Compose env file.
+5. Save the dedicated token in Admin → FORGE. Athena stores it encrypted in
+   PostgreSQL using the existing instance credentials store. Saves take effect
+   without restarting or changing the Compose deployment review. An empty input
+   preserves the current setting. Before any Admin token is set, the private
+   server environment variable `FORGE_GITHUB_TOKEN` remains a fallback. A saved
+   token takes precedence; Clear removes it and disables that fallback until a
+   replacement is saved. An unreadable saved credential never falls back to the
+   environment. If restoring a database backup, recheck the token status: a
+   checkpoint can restore an older credential or clear state.
    Use a fine-grained user token restricted to the configured repositories.
    GitHub documents metadata read and actions, contents, issues and pull
    requests read/write for Copilot assignment; see [GitHub's API guide](https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-via-the-api).

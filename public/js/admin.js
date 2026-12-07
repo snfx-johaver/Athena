@@ -4602,21 +4602,61 @@
     try {
       const response = await fetch('/api/admin/forge/health', { headers: headers(), cache: 'no-store' });
       if (!response.ok) throw new Error('Forge health unavailable');
-      const health = (await response.json()).health;
+      const { health, tokenSource } = await response.json();
       if (!health || names.some(name => !health[name]
           || !['ready', 'failed', 'unverified'].includes(health[name].state)
           || typeof health[name].label !== 'string' || typeof health[name].detail !== 'string')) {
         throw new Error('Invalid Forge health');
       }
       show(health);
+      if (revision === forgeHealthRevision) showForgeTokenSource(tokenSource);
     } catch {
       console.warn('Forge health unavailable');
       show(Object.fromEntries(names.map(name => [name, {
         state: 'unverified', label: 'Unverified', detail: 'Health check unavailable',
       }])));
+      if (revision === forgeHealthRevision) showForgeTokenSource();
     }
   }
+  function showForgeTokenSource(source) {
+    const labels = {
+      saved: 'Configured in Admin',
+      environment: 'Configured by server environment',
+      cleared: 'Cleared; environment fallback disabled',
+      unset: 'Not configured',
+      unavailable: 'Saved credential unavailable',
+    };
+    document.getElementById('int-forge-token-status').textContent =
+      Object.hasOwn(labels, source) ? labels[source] : 'Token configuration unavailable';
+  }
+
+  async function saveForgeToken(clear) {
+    const input = document.getElementById('int-forge-token');
+    const buttons = ['save', 'clear'].map(action => document.getElementById('int-forge-token-' + action));
+    if (clear && !window.confirm('Clear the saved Forge token and disable the environment fallback?')) return;
+    const body = clear ? { clear: true } : { token: input.value.trim() };
+    input.value = '';
+    ++forgeHealthRevision;
+    buttons.forEach(button => { button.disabled = true; });
+    try {
+      const response = await fetch('/api/admin/forge/token', {
+        method: 'PUT', headers: headers(), body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error('Forge token change unavailable');
+      const { tokenSource } = await response.json();
+      showForgeTokenSource(tokenSource);
+      void refreshForgeHealth();
+    } catch {
+      document.getElementById('int-forge-token-status').textContent =
+        'Token change not confirmed. Refresh health before retrying.';
+    } finally {
+      buttons.forEach(button => { button.disabled = false; });
+    }
+  }
+
   document.getElementById('forge-health-refresh').addEventListener('click', () => void refreshForgeHealth());
+  document.getElementById('int-forge-token-save').addEventListener('click', () => void saveForgeToken(false));
+  document.getElementById('int-forge-token-clear').addEventListener('click', () => void saveForgeToken(true));
 
   async function loadIntegrations() {
     if (moduleInstalled('social')) void loadSocialReportAccess('google');

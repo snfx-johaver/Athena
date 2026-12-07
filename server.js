@@ -162,6 +162,7 @@ const { nativeContentDiscoveryMessage } = require('./integrations/openclaw/frost
 const { loadOpenclawModels, modelRoute: openclawModelRoute, validateModelCatalogue } = require('./lib/openclawModels');
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
 const { forgeReadiness } = require('./lib/forgeReadiness');
+const { forgeTokenChange } = require('./lib/forgeSettings');
 const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/nativeBrowser');
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
 const { createCodeWorkspace, createCodeWorkspaceRouter } = require('./lib/codeWorkspace');
@@ -405,6 +406,7 @@ const nativeConversations = createNativeConversations({
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
   readForgeIntegrations: () => normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {},
+  resolveForgeToken: () => instanceSettingsPersistence.readForgeGithubToken().token,
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
   resolveQuickModel: (owner, id) => nativeConversations.quickEffectiveModel(owner, id),
   persistNativeAnswers: (owner, id) => createChatHistoryRepository(dal.getPool()).recoverNativeAnswers(owner, id),
@@ -1504,10 +1506,11 @@ const moduleAdministrator = createAdministratorGuard({
 app.get('/api/admin/forge/health', requireAuth, moduleAdministrator, async (req, res) => {
   try {
     const integrations = normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {};
+    const credential = instanceSettingsPersistence.readForgeGithubToken();
     const health = await forgeReadiness({
       timeoutMinutes: integrations.forgeQuickTimeoutMinutes ?? 10,
       repositories: integrations.forgeRepositories || [],
-      token: process.env.FORGE_GITHUB_TOKEN || '',
+      token: credential.token,
       connect: () => connectGateway({
         env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
         scopes: ['operator.read'], clientDisplayName: 'Athena Forge readiness',
@@ -1515,10 +1518,24 @@ app.get('/api/admin/forge/health', requireAuth, moduleAdministrator, async (req,
       onError: details => logger.warn('app', 'Forge readiness probe failed', details, req.ip),
     });
     res.setHeader('Cache-Control', 'private, no-store');
-    res.json({ health });
+    res.json({ health, tokenSource: credential.source });
   } catch {
     logger.error('app', 'Forge health unavailable', { code: 'forge_health_unavailable' }, req.ip);
     res.status(503).json({ error: 'Health unavailable. Check settings.' });
+  }
+});
+app.put('/api/admin/forge/token', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
+  try {
+    const change = forgeTokenChange(req.body);
+    if (change !== null) {
+      await instanceSettingsPersistence.writeForgeGithubToken(change, req.session.username);
+      dal.audit.log(req.session.username, change ? 'forge_token_saved' : 'forge_token_cleared', null, req.ip);
+    }
+    res.json({ tokenSource: instanceSettingsPersistence.readForgeGithubToken().source });
+  } catch (error) {
+    if (error.code === 'FORGE_INVALID_TOKEN') return res.status(400).json({ error: error.message });
+    logger.error('app', 'Forge token save failed', { code: 'forge_token_save_failed' }, req.ip);
+    return res.status(503).json({ error: 'Could not confirm the Forge token change. Refresh before retrying.' });
   }
 });
 app.get('/api/admin/modules', requireAuth, moduleAdministrator, async (req, res) => {
@@ -11046,7 +11063,15 @@ app.use((req, res) => {
 });
 
 // --- LOGGING: Express error handler — logs to PG before responding ---
-app.use(logger.expressErrorHandler());
+const logExpressError = logger.expressErrorHandler();
+app.use((err, req, res, next) => {
+  if (req.method === 'PUT' && /^\/api\/admin\/forge\/token\/?$/i.test(req.path)) {
+    // JSON parse errors can include excerpts of the submitted credential.
+    logger.error('app', 'Forge token request failed', { code: 'forge_token_request_failed' }, req.ip);
+    return next({ status: Number(err.status || err.statusCode) });
+  }
+  logExpressError(err, req, res, next);
+});
 
 // --- SECURITY: Global error handler — never leak stack traces.
 // Client errors carry their own status (413 for an oversized body, 400 for
