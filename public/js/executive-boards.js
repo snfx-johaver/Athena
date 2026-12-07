@@ -81,7 +81,7 @@
   function mergeSourceBoards(historyBoards, { executiveFor, actions, forge = false }) {
     if (!historyBoards.length) return null;
     const current = historyBoards.find(board => board.slug === (forge ? forgeBuildSlug : gridActionsSlug));
-    const consolidated = current && (!forge || current.metadata?.board_structure_version >= 3);
+    const consolidated = current && !forge;
     const sourceBoards = consolidated ? [current] : historyBoards;
     const retainedActionBoards = consolidated ? historyBoards.filter(board => board !== current
       && actions.some(action => action.board_slug === board.slug)) : [];

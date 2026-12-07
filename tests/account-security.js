@@ -123,6 +123,7 @@ async function main() {
       widgetAccountScope: () => 'fixture-scope',
       frostMarkdown: require('../lib/frostMarkdown'), frostSynopsis: require('../lib/frostSynopsis'),
       frostActions: require('../lib/frostActions'), frostExecutiveMetadata: require('../lib/frostExecutiveMetadata'),
+      frostBoardProducts: require('../public/js/frost/boardProducts'),
       frostHubTeam: require('../lib/frostHubTeam'), catalogActionItems: require('../lib/frostBoardActionCatalog').catalogActionItems,
       readJSON: () => microsoftSettings, getMicrosoftAuthConfig, isMicrosoftEmailAllowed, microsoftWidgetOwner,
       verifyMsIdToken: async token => microsoftClaims(token),
@@ -327,6 +328,13 @@ async function main() {
       content: '# Synthetic fixture\n<script>not executable</script>', visibility: 'private' };
     const published = await bearer(writer.token, '/boards', 'POST', boardInput);
     assert.equal(published.status, 200, JSON.stringify(published.data));
+    await dal.frost.registerRole({ key: 'forge', name: 'Forge', tagline: '', image_url: '', accent_color: '#123456', sort_order: 1, visible: true });
+    const retiredWork = await bearer(writer.token, '/boards', 'POST', {
+      ...boardInput, boardId: 'scout-forge-repository-status', roleId: 'forge',
+    });
+    assert.equal(retiredWork.status, 400, JSON.stringify(retiredWork.data));
+    assert.match(retiredWork.data.error, /Work boards.*retired/);
+    assert.equal(await dal.frost.getBoard('scout-forge-repository-status'), null);
     assert.equal((await bearer(readonly.token, '/boards/fixture-token-board')).data.board.content, boardInput.content);
     const boardRow = await dal.frost.getBoard('fixture-token-board');
     assert(!boardRow.body_html.includes('<script>'), 'Board rendering uses the production sanitizer');

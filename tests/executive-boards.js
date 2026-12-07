@@ -87,7 +87,9 @@ async function main() {
     assert.deepEqual([build, repository], before);
     const consolidated = { ...build, metadata: { ...build.metadata, board_structure_version: 3 } };
     const refreshed = ui.mergeForgeBoards([consolidated, repository]);
-    assert.deepEqual(refreshed.sourceBoards, [consolidated]);
+    assert.deepEqual(refreshed.sourceBoards, [consolidated, repository]);
+    assert.equal(refreshed.metadata.executive.items.length, executive.items.length + 1,
+      'A version marker alone must not erase missing repository evidence');
     assert.equal(refreshed.historyBoards.length, 2);
     for (const invalid of [
       { ...build, visibility: 'public' }, { ...build, agent_key: 'keeper' },

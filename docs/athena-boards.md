@@ -12,8 +12,10 @@ Markdown / History renderer, layout, graphics and controls, incorporating
 missing Repository Status evidence without duplicate findings or KPIs.
 Both original private publication histories remain readable. Publish only
 `build-delivery` (`openclaw-forge-presentation-build-delivery`), with
-`metadata.board_structure_version: 3` after consolidation; the retained private
-Repository Status report is history/evidence, not another publication target.
+the native publisher's existing schema; do not add undeclared metadata fields.
+The retained private Repository Status report is dated evidence/history, not
+another publication target. A new write or version marker alone cannot erase
+missing legacy evidence or refresh the legacy source's observation time.
 The one-time `forge-site-section-v1` installation preserves subsequent Admin
 ordering, visibility and removal choices. New sites can add Forge through
 Pages & Order; it is always authentication-only.
