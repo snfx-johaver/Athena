@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.105.3](https://github.com/snfx-johaver/Athena/compare/v5.105.2...v5.105.3) (2026-12-08)
+
+
+### Fixed
+
+* **frost:** address calendar and Navigator console errors ([#607](https://github.com/snfx-johaver/Athena/issues/607)) ([2aed487](https://github.com/snfx-johaver/Athena/commit/2aed487d4395eb2c41d125b552fc2021f75225df))
+
 ## [5.105.2](https://github.com/snfx-johaver/Athena/compare/v5.105.1...v5.105.2) (2026-12-08)
 
 
