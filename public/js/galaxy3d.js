@@ -237,6 +237,7 @@ export class Galaxy3D {
     this.tween = null;
     this.home = null;
     this.running = false;
+    this.disposed = false;
     this.inViewport = false;
     this.raf = null;
     this.reducedMotion = window.matchMedia
@@ -686,7 +687,7 @@ export class Galaxy3D {
   }
 
   start() {
-    if (this.running) return;
+    if (this.running || this.disposed) return;
     this.running = true;
     this._frame = () => {
       this.raf = null;
@@ -769,6 +770,8 @@ export class Galaxy3D {
   }
 
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     this.stop();
     this.visibilityObserver.disconnect();
     document.removeEventListener('visibilitychange', this._onVisibility);
@@ -777,6 +780,8 @@ export class Galaxy3D {
     this.missingMaterial.dispose();
     this.controls.dispose();
     this.renderer.dispose();
+    // Galaxy owns this context. Callers must use a fresh canvas after disposal.
+    this.renderer.forceContextLoss();
     window.removeEventListener('resize', this._onResize);
     this.canvas.removeEventListener('pointerdown', this._onPointerDown);
     this.canvas.removeEventListener('pointerup', this._onPointerUp);

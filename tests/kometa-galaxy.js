@@ -1019,6 +1019,7 @@ for (const method of ['rotateBy', 'zoomBy', 'resetView']) {
 {
   const frames = new Map(), listeners = new Map();
   let nextFrame = 0, renders = 0, traversals = 0, disconnected = false;
+  const renderers = [];
   let intersect;
   const doc = {
     hidden: false,
@@ -1036,9 +1037,11 @@ for (const method of ['rotateBy', 'zoomBy', 'resetView']) {
       PlaneGeometry: class {},
       MeshBasicMaterial: class { dispose() {} },
       WebGLRenderer: class {
+        constructor() { this.cleanup = []; renderers.push(this); }
         setPixelRatio() {}
         render() { renders++; }
-        dispose() {}
+        dispose() { this.cleanup.push('dispose'); }
+        forceContextLoss() { this.cleanup.push('lose'); }
       },
       Scene: class {
         constructor() { this.children = []; }
@@ -1052,8 +1055,8 @@ for (const method of ['rotateBy', 'zoomBy', 'resetView']) {
     window: { addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: false }) },
     document: doc,
     IntersectionObserver: class {
-      constructor(callback) { intersect = value => callback([{ target: canvas, isIntersecting: value }]); }
-      observe(target) { assert.strictEqual(target, canvas); }
+      constructor(callback) { intersect = value => callback([{ target: this.target, isIntersecting: value }]); }
+      observe(target) { this.target = target; }
       disconnect() { disconnected = true; }
     },
     requestAnimationFrame(callback) { frames.set(nextFrame, callback); return nextFrame++; },
@@ -1098,6 +1101,7 @@ for (const method of ['rotateBy', 'zoomBy', 'resetView']) {
   canvas.isConnected = true;
   intersect(true);
   scene.stop();
+  same(renderers[0].cleanup, [], 'stopping retains the context for an explicit restart');
   intersect(true);
   listeners.get('visibilitychange')();
   eq(frames.size, 0, 'visibility changes cannot restart an explicitly stopped galaxy');
@@ -1107,6 +1111,114 @@ for (const method of ['rotateBy', 'zoomBy', 'resetView']) {
   eq(frames.size, 0, 'disposing the galaxy cancels its animation');
   ok(disconnected && !listeners.has('visibilitychange'),
     'disposing the galaxy disconnects its viewport observer and visibility listener');
+  same(renderers[0].cleanup, ['dispose', 'lose'],
+    'final disposal releases renderer resources before explicitly losing its own context');
+  scene.dispose();
+  scene.start();
+  same(renderers[0].cleanup, ['dispose', 'lose'], 'repeated disposal releases the context only once');
+  eq(frames.size, 0, 'a disposed galaxy cannot restart rendering into a lost context');
+  for (let i = 0; i < 20; i++) {
+    const remount = new Galaxy({ ...canvas });
+    remount.start();
+    intersect(true);
+    draw();
+    remount.dispose();
+  }
+  eq(renders, 22, 'twenty fresh-canvas remounts still render');
+  ok(renderers.length === 21 && renderers.every(renderer =>
+    JSON.stringify(renderer.cleanup) === JSON.stringify(['dispose', 'lose'])),
+  'every renderer releases its independent context across repeated mount/dispose cycles');
+  eq(frames.size, 0, 'repeated remount cleanup leaves no scheduled frames');
+  eq(listeners.size, 0, 'repeated remount cleanup leaves no document listeners');
+}
+
+async function checkGalaxyCallerCleanup() {
+  const scenes = [];
+  let canvas, failBuild = false, notices = 0;
+  function freshCanvas() {
+    return {
+      isConnected: true, lost: false,
+      cloneNode(deep) { assert.strictEqual(deep, false); return freshCanvas(); },
+      replaceWith(next) { this.isConnected = false; if (canvas === this) canvas = next; },
+    };
+  }
+  class Galaxy {
+    constructor(target) {
+      assert(!target.lost, 'a caller must not remount a force-lost canvas');
+      this.canvas = target;
+      this.disposals = 0;
+      scenes.push(this);
+    }
+    build() { if (failBuild) throw new Error('injected build failure'); return {}; }
+    start() { this.started = true; }
+    dispose() { this.disposals++; this.canvas.lost = true; }
+  }
+  const state = { galaxyCollections: [], galaxy3D: true };
+  const mount = sliceFunction(appSrc, 'kometaGalaxyMount3D');
+  const unmount = sliceFunction(appSrc, 'kometaGalaxyUnmount3D');
+  assert(mount && unmount, 'both real page lifecycle functions must be found');
+  const page = new Function('document', 'kometaState', 'loadGalaxy', 'kometaSetNotice',
+    `let kometaGalaxy3D = null, kometaGalaxyMountPromise = null, kometaGalaxyGeneration = 0;
+     const kometaGalaxyIsOpen = () => true;
+     const kometaGalaxyPosterNote = () => '';
+     const kometaGalaxyShowMovie = () => {};
+     const kometaPaint = () => {};
+     async ${mount.replace(/import\('[^']+'\)/, 'loadGalaxy()')}
+     ${unmount}
+     return { mount: kometaGalaxyMount3D, unmount: kometaGalaxyUnmount3D };`)(
+    { querySelector: selector => selector.endsWith('[data-kmt-galaxy-canvas]') ? canvas : null },
+    state, async () => ({ Galaxy3D: Galaxy }), () => notices++);
+  canvas = freshCanvas();
+  for (let i = 0; i < 3; i++) {
+    const previous = canvas;
+    await page.mount();
+    ok(scenes.at(-1).started, 'the page mounts a working galaxy');
+    page.unmount();
+    ok(previous.lost && canvas !== previous && !canvas.lost,
+      'page teardown leaves a fresh canvas for remount, not its force-lost context');
+    page.unmount();
+    eq(scenes.at(-1).disposals, 1, 'repeated page teardown disposes only once');
+  }
+  failBuild = true;
+  await page.mount();
+  eq(scenes.at(-1).disposals, 1, 'a failed page build disposes its allocated galaxy');
+  eq(notices, 1, 'page startup failure is still reported');
+  eq(state.galaxy3D, false, 'page startup failure retains the flat-map fallback');
+
+  const widgetStart = appSrc.indexOf('window.mountFrostGalaxyWidget = async function');
+  const widgetEnd = appSrc.indexOf('\n  };', widgetStart);
+  assert(widgetStart >= 0 && widgetEnd > widgetStart, 'the real widget factory must be found');
+  const windowStub = {};
+  const host = {
+    classList: { add() {} },
+    set innerHTML(value) { assert(value); canvas = freshCanvas(); },
+    querySelector(selector) {
+      return selector === '[data-kmt-galaxy-canvas]' ? canvas : { addEventListener() {} };
+    },
+    appendChild() {}, addEventListener() {},
+    replaceChildren() { canvas.isConnected = false; },
+  };
+  new Function('window', 'document', 'fetch', 'loadGalaxy', 'ResizeObserver',
+    `const kometaGalaxyMergeLibraries = rows => rows;
+     const kometaRenderGalaxy = () => '<canvas></canvas>';
+     const kometaGalaxyPosterNote = () => '';
+     ${appSrc.slice(widgetStart, widgetEnd + '\n  };'.length)
+    .replace(/import\('[^']+'\)/, 'loadGalaxy()')}`)(
+    windowStub, { createElement: () => ({}) },
+    async () => ({ ok: true, json: async () => ({ libraries: [{ items: [] }] }) }),
+    async () => ({ Galaxy3D: Galaxy }),
+    class { observe() {} disconnect() {} });
+  failBuild = false;
+  for (let i = 0; i < 3; i++) {
+    const view = await windowStub.mountFrostGalaxyWidget(host, new AbortController().signal);
+    ok(scenes.at(-1).started, 'the widget remounts with a fresh working canvas');
+    view.destroy();
+    ok(canvas.lost && !canvas.isConnected, 'widget teardown disposes and removes its canvas');
+  }
+  failBuild = true;
+  await assert.rejects(windowStub.mountFrostGalaxyWidget(host, new AbortController().signal),
+    /injected build failure/);
+  eq(scenes.at(-1).disposals, 1, 'a failed widget build disposes its allocated galaxy');
 }
 
 // ---- an empty title list: measured zero vs never asked ----
@@ -1210,6 +1322,11 @@ ok(!/plex/i.test(cspBlock),
 // ---------------------------------------------------------------------------
 
 (async () => {
+  try {
+    await checkGalaxyCallerCleanup();
+  } catch (err) {
+    ok(false, 'Galaxy caller cleanup checks ran to completion', String(err && err.stack || err));
+  }
   try {
     const PLEX_ENV = { PLEX_URL: 'http://nas:32400', PLEX_TOKEN: 'sekrit' };
     const realFetch = globalThis.fetch;
