@@ -366,15 +366,23 @@ async function main() {
         assert.equal(saved.data.revision, 13);
         assert.deepEqual(pool.rows.get('instance'), { revision: 13, layout: expected });
         assert.deepEqual((await client().store.load()).layout, expected);
+        for (const entry of [null, { ...retained, column: 6 },
+          { ...retained, floating: { x: 0, y: 0, width: 1, height: 1 } }]) {
+          const legacy = copy(stored);
+          legacy.widgets['agent-hub'] = entry;
+          legacy.savedLayouts[0].widgets['agent-hub'] = entry;
+          pool.rows.set('instance', { revision: 12, layout: copy(legacy) });
+          const response = await api();
+          assert.equal(response.status, 200, 'retired placement contents cannot prevent layout restoration');
+          assert.deepEqual(response.data.layout, expected);
+          assert.deepEqual(pool.rows.get('instance'), { revision: 12, layout: legacy });
+        }
       } finally { pool.rows.clear(); }
     });
     await check('retirement compatibility still rejects malformed and unknown root or named placements', async () => {
       const savedId = `saved-${crypto.randomUUID()}`;
       const placement = layout().widgets.clock;
       for (const widgets of [
-        { 'agent-hub': null },
-        { 'agent-hub': { ...placement, column: 6 } },
-        { 'agent-hub': { ...placement, floating: { x: 0, y: 0, width: 1, height: 1 } } },
         { 'agent-hub': placement, clock: { ...placement, removed: 'false' } },
         { 'agent-hub': placement, invented: placement },
         { 'agent-hub-life': placement },

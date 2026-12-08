@@ -318,12 +318,13 @@ Credential identity still fences stale session responses, not layout ownership.
 Startup attaches the command-centre surface before restoring its layout.
 Widget controls become available after restoration completes.
 
-Legacy `agent-hub` placements are validated and omitted when restoring the shared
-layout or its named saved layouts; HUB is not restored to the catalogue.
+Legacy `agent-hub` entries are omitted before placement validation when restoring
+the shared layout or its named saved layouts, even if the retired entry is
+malformed; HUB is not restored to the catalogue.
 Reads leave the stored record and revision unchanged. The next normal,
 revision-checked save persists the normalized layout. Other placements and
-preferences are retained; malformed placements and unknown widget IDs still fail
-validation rather than resetting the workspace.
+preferences are retained; malformed non-retired placements and unknown widget
+IDs still fail validation rather than resetting the workspace.
 
 A layout save conflict does not lock widget controls: minimizing,
 closing and moving widgets remain available. Further changes stay in the local
