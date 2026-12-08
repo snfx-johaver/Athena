@@ -121,7 +121,7 @@ Plugin configuration:
 | --- | --- |
 | `serverKeyFile` | Private regular UTF-8 file containing a server-restricted Google API key; never in source or images |
 | `browserKey` | Separate Maps JavaScript key restricted to the exact authorized browser origins and Maps JavaScript API |
-| `vectorMapId` | Optional operator-created Google map ID with vector rendering enabled; required for the cinematic WebGL layer, not the standard map |
+| `vectorMapId` | Optional operator-created Google JavaScript map ID; required for Navigator's cinematic WebGL layer and Google Advanced Markers. No ID is required for the standard map or its fallback markers. |
 | `symbolicPlaces` | Optional private symbolic names such as `HOME`, each with `latitude` and `longitude`; no default home |
 
 **Admin → Widgets → Navigator** provides separate icon-first setup controls for
@@ -221,8 +221,9 @@ in `result`. The authenticated widget gateway retains complete rendering data.
 Model-facing provider warning excerpts are bounded; counts and an explicit
 truncation flag identify incomplete warning text.
 The asynchronous Maps SDK loader waits for its readiness callback before
-initializing the map and its vector overlay. Cinematic graphics still require
-the operator's vector map ID and a supported WebGL browser.
+initializing the map. Navigator attaches its cinematic overlay only after
+Google confirms vector rendering and WebGL overlay capability. The Audi map explicitly uses raster, even
+with a configured vector map ID, and does not allocate a cinematic overlay.
 Google may reject a software-only or performance-caveated WebGL context and
 fall back to raster even with a valid vector map ID. Navigator reports that
 actual rendering mode, releases its vector overlay and retains standard routes;
@@ -331,10 +332,9 @@ normal user-facing copy nor sent to a server.
 An absent vector ID, unavailable context or shader failure explicitly reports
 the cinematic layer unavailable and keeps the standard map and controls usable.
 Raster or unavailable overlays select the standard/Eco presentation.
-Balanced/Cinematic remain clickable and rebuild the map to retry the requested
-quality; a failed retry still reports standard rendering, never active cinematic
-graphics. Missing vector-map configuration disables advanced choices until setup.
-Reload map also rebuilds the map and retries the overlay.
+Theme visual quality changes do not recreate the map. Use **Reload map** to
+explicitly retry renderer initialization; a failed retry still reports standard
+rendering, never active cinematic graphics.
 A runtime switch back to vector rendering restores the overlay with
 the current route, selected quality and driving-safe state; obsolete asynchronous
 callbacks cannot restore a discarded overlay. Both the operator's JavaScript

@@ -553,8 +553,15 @@ async function checkMap() {
   target.closest = () => target;
   targets = [target];
   const cleanup = widgets.bind(root, {
-    getMapConfiguration: async () => { calls.push('configuration'); return { provider: 'google', configured: true, browserKey: 'test-only-key' }; },
-    loadMapModule: async () => ({ createNavigatorMap: async () => map }),
+    getMapConfiguration: async () => {
+      calls.push('configuration');
+      return { provider: 'google', configured: true, browserKey: 'test-only-key', vectorMapId: 'fixture-vector' };
+    },
+    loadMapModule: async () => ({ createNavigatorMap: async (_host, config, options) => {
+      assert.equal(config.vectorMapId, 'fixture-vector');
+      assert.equal(options.enhanced, false, 'the Audi map must not request vector even with a configured map ID');
+      return map;
+    } }),
   });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls[0], 'configuration');

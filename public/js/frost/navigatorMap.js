@@ -3,7 +3,9 @@ import { createNavigatorVisuals } from './navigatorVisuals.js?v=6';
 
 let loader = null;
 let loadedKey = '';
-export async function createNavigatorMap(host, configuration, { onSelect, onView, onVisualStatus = () => {}, quality = 2 } = {}) {
+export async function createNavigatorMap(host, configuration, {
+  onSelect, onView, onVisualStatus = () => {}, quality = 2, enhanced = true, shouldMount = () => true,
+} = {}) {
   if (!configuration?.configured || !configuration.browserKey) throw new Error('Restricted browser mapping key is not configured.');
   if (loadedKey && loadedKey !== configuration.browserKey) throw new Error(assistantText('Mapping configuration changed. Reload Frost.'));
   if (!loader) {
@@ -27,7 +29,9 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
   if (!maps?.importLibrary) throw new Error('Mapping library did not become ready.');
   const { ColorScheme } = await maps.importLibrary('core');
   const { RenderingType } = await maps.importLibrary('maps');
-  await maps.importLibrary('marker');
+  const { AdvancedMarkerElement } = configuration.vectorMapId ? await maps.importLibrary('marker') : {};
+  if (!shouldMount()) return null;
+  const vectorRequested = enhanced && !!configuration.vectorMapId;
   const viewport = host.ownerDocument.createElement('div');
   viewport.className = 'frost-navigator-map-viewport';
   host.appendChild(viewport);
@@ -35,7 +39,8 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
     center: { lat: 0, lng: 0 }, zoom: 2, mapTypeControl: false, streetViewControl: false,
     fullscreenControl: false, gestureHandling: 'cooperative', keyboardShortcuts: true,
     colorScheme: ColorScheme.DARK,
-    ...(configuration.vectorMapId ? { mapId: configuration.vectorMapId, renderingType: RenderingType.VECTOR } : {}),
+    renderingType: vectorRequested ? RenderingType.VECTOR : RenderingType.RASTER,
+    ...(configuration.vectorMapId ? { mapId: configuration.vectorMapId } : {}),
   });
   let overlays = [];
   let disposed = false;
@@ -43,12 +48,12 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
   let fittedJourney = '';
   let manualUntil = 0, cameraTimer = null, pendingBounds = null, visuals = null;
   let gpuReady = false, drivingSafe = false;
-  let visualGeneration = 0, visualLoading = false, selectedQuality = quality, activity = 'idle';
+  let visualGeneration = 0, visualAttempted = false, selectedQuality = quality, activity = 'idle';
   let latestUpdate = null, replay = () => {};
   function visualStatus(status) {
     if (status.startsWith('quality:')) { onVisualStatus(status); return; }
     gpuReady = status === 'ready';
-    for (const overlay of overlays) if (overlay.__navigatorNode) overlay.setOpacity(gpuReady ? .15 : 1);
+    for (const overlay of overlays) if (overlay.cinematicNode) overlay.element.style.opacity = gpuReady ? '.15' : '1';
     onVisualStatus(status);
   }
   const manual = (event = {}) => {
@@ -76,22 +81,63 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
     }, 250);
   });
   function clear() {
-    for (const overlay of overlays) { maps.event.clearInstanceListeners(overlay); overlay.setMap(null); }
+    for (const overlay of overlays) overlay.remove();
     overlays = [];
   }
+  function retainLine(line) {
+    overlays.push({ remove() { maps.event.clearInstanceListeners(line); line.setMap(null); } });
+  }
+  function addMarker(position, title, select, cinematicNode) {
+    const element = host.ownerDocument.createElement('span');
+    Object.assign(element.style, {
+      display: 'block', width: '16px', height: '16px', boxSizing: 'border-box', borderRadius: '50%',
+      border: '2px solid #50d8ff', background: 'rgba(16, 24, 33, .8)', opacity: gpuReady && cinematicNode ? '.15' : '1',
+    });
+    let remove;
+    if (availableMarkers) {
+      const marker = new AdvancedMarkerElement({ map, position, title, anchorTop: '-50%' });
+      marker.append(element);
+      const click = marker.addListener('click', select);
+      remove = () => { click.remove(); marker.map = null; };
+    } else {
+      // A key without a map ID still supports ordinary route markers.
+      const button = host.ownerDocument.createElement('button');
+      button.type = 'button'; button.title = title; button.setAttribute('aria-label', title);
+      Object.assign(button.style, { position: 'absolute', transform: 'translate(-50%, -50%)',
+        padding: '0', border: '0', background: 'none', cursor: 'pointer' });
+      button.append(element);
+      button.addEventListener('click', select);
+      const marker = new maps.OverlayView();
+      const coordinates = new maps.LatLng(position);
+      marker.onAdd = () => marker.getPanes().overlayMouseTarget.append(button);
+      marker.draw = () => {
+        const point = marker.getProjection().fromLatLngToDivPixel(coordinates);
+        button.hidden = !point;
+        if (point) { button.style.left = `${point.x}px`; button.style.top = `${point.y}px`; }
+      };
+      marker.onRemove = () => button.remove();
+      maps.OverlayView.preventMapHitsAndGesturesFrom(button);
+      marker.setMap(map);
+      remove = () => marker.setMap(null);
+    }
+    overlays.push({ remove, cinematicNode, element });
+  }
+  const canUseAdvancedMarkers = () => !!AdvancedMarkerElement && map.getMapCapabilities().isAdvancedMarkersAvailable === true;
+  const canUseVisuals = () => map.getRenderingType() === RenderingType.VECTOR
+    && map.getMapCapabilities().isWebGLOverlayViewAvailable === true;
+  let availableMarkers = canUseAdvancedMarkers();
   async function initializeVisuals() {
-    if (disposed || visuals || visualLoading || !configuration.vectorMapId) return;
-    if (map.getRenderingType() === RenderingType.RASTER) { visualStatus('raster'); return; }
+    if (disposed || visualAttempted || !canUseVisuals()) return;
     const version = ++visualGeneration;
-    visualLoading = true;
+    visualAttempted = true;
     visualStatus('initializing');
     try {
       const created = await createNavigatorVisuals(map, maps, { document: host.ownerDocument,
         quality: drivingSafe ? 0 : selectedQuality,
         onStatus: status => {
-          if (!disposed && version === visualGeneration && map.getRenderingType() !== RenderingType.RASTER) visualStatus(status);
+          if (!disposed && version === visualGeneration && canUseVisuals()) visualStatus(status);
         } });
-      if (disposed || version !== visualGeneration || map.getRenderingType() === RenderingType.RASTER) {
+      if (disposed || version !== visualGeneration || !canUseVisuals()) {
         created.destroy(); return;
       }
       visuals = created;
@@ -103,22 +149,26 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
       console.warn('[Frost] Navigator vector-map layer could not initialize.', error.name);
       if (map.getRenderingType() === RenderingType.RASTER) visualStatus('raster');
       else visualStatus('unavailable');
-    } finally {
-      if (version === visualGeneration) visualLoading = false;
     }
   }
   function renderingChanged() {
     if (disposed) return;
-    if (map.getRenderingType() === RenderingType.RASTER) {
-      visualGeneration++; visualLoading = false;
-      visuals?.destroy(); visuals = null;
-      visualStatus('raster');
-    } else void initializeVisuals();
+    if (canUseVisuals()) { void initializeVisuals(); return; }
+    visualGeneration++; visualAttempted = false;
+    visuals?.destroy(); visuals = null;
+    const rendering = map.getRenderingType();
+    visualStatus(rendering === RenderingType.RASTER ? 'raster'
+      : rendering === RenderingType.VECTOR ? 'unavailable' : 'initializing');
   }
-  const renderingListener = configuration.vectorMapId
+  const capabilityListener = configuration.vectorMapId ? map.addListener('mapcapabilities_changed', () => {
+    const next = canUseAdvancedMarkers();
+    if (next !== availableMarkers) { availableMarkers = next; replay(); }
+    if (vectorRequested) renderingChanged();
+  }) : null;
+  const renderingListener = vectorRequested
     ? map.addListener('renderingtype_changed', renderingChanged) : null;
-  if (configuration.vectorMapId) await initializeVisuals();
-  else visualStatus('unconfigured');
+  if (vectorRequested) renderingChanged();
+  else visualStatus(enhanced ? 'unconfigured' : 'standard');
   const api = {
     update(journey, places = [], { dayPath = [], selectedDayEventId = null, weather, history = [] } = {}) {
       if (disposed) return;
@@ -131,7 +181,7 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
       if (history.length > 1) {
         const path = history.map(point => ({ lat: point.latitude, lng: point.longitude }));
         const line = new maps.Polyline({ map, path, strokeColor: '#50d8ff', strokeWeight: 3, strokeOpacity: .7 });
-        overlays.push(line);
+        retainLine(line);
       }
       const selectedDay = dayPath.find(row => row.id === selectedDayEventId);
       const dayColors = { impossible: '#ff8b89', tight: '#ffd27d', feasible: '#50d8ff' };
@@ -151,7 +201,7 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
         const target = event ? { kind: 'day-event', id: event.id } : { kind: 'route', id: route.id };
         line.addListener('click', () => onSelect?.(target));
         line.addListener('mouseover', () => onSelect?.({ ...target, hover: true }));
-        overlays.push(line);
+        retainLine(line);
         if (!selectedDay || event?.id === selectedDayEventId) for (const point of path) bounds.extend(point);
       }
       const markers = [...dayPath.filter(row => row.place).map(row => ({
@@ -170,13 +220,7 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
           title += ` - Arrival forecast: ${weather.condition}, ${weather.temperatureC} C, ${weather.precipitationProbability}% rain probability`
             + ` (${weather.sourceRef}; checked ${weather.dataFreshness.checkedAt})`;
         }
-        const cinematicNode = markerPoints.length < 20;
-        const marker = new maps.Marker({ map, position, title, opacity: gpuReady && cinematicNode ? .15 : 1,
-          icon: { path: maps.SymbolPath.CIRCLE, scale: 8, strokeColor: '#50d8ff', strokeWeight: 2,
-            fillColor: '#101821', fillOpacity: .8 } });
-        marker.__navigatorNode = cinematicNode;
-        marker.addListener('click', () => onSelect?.(entry.target || { kind: 'place', id: place.id }));
-        overlays.push(marker);
+        addMarker(position, title, () => onSelect?.(entry.target || { kind: 'place', id: place.id }), markerPoints.length < 20);
         if (!selectedDay || entry.target?.id === selectedDayEventId) bounds.extend(position);
         markerPoints.push(place.coordinates);
       }
@@ -208,7 +252,7 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
       disposed = true; visualGeneration++; latestUpdate = null;
       clearTimeout(viewTimer); clearTimeout(cameraTimer); visuals?.destroy(); visuals = null;
       for (const name of ['pointerdown', 'pointermove', 'wheel', 'keydown']) host.removeEventListener(name, manual);
-      clear(); viewListener.remove(); renderingListener?.remove();
+      clear(); viewListener.remove(); renderingListener?.remove(); capabilityListener?.remove();
       maps.event.clearInstanceListeners(map); viewport.remove();
     },
   };

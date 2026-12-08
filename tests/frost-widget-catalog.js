@@ -1147,6 +1147,7 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }, source =
     },
     getBoundingClientRect() { return this.bounds; },
     get firstElementChild() { return this.children[0] || null; },
+    get nextElementSibling() { return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1] || null; },
     get childElementCount() { return this.children.length; },
     insertBefore(panel, before) {
       if (before === panel) return;
@@ -1247,6 +1248,17 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }, source =
     },
   };
 }
+
+check('a resize with the same layout does not reinsert docked widgets or reload their iframe', () => {
+  const h = layoutHarness();
+  h.resize(1279);
+  const column = h.column(h.railLeft);
+  for (const id of ['clock', 'infrastructure']) column.appendChild(h.widgetRegistry.get(id));
+  h.resize(1279);
+  column.insertBefore = () => assert.fail('an unchanged column must not disconnect an embedded document');
+  h.resize(1279);
+  assert.deepEqual(h.order(h.railLeft), ['clock', 'infrastructure']);
+});
 
 check('actual widget removal/catalogue re-add preserves a dragged rail and order across reload', () => {
   const h = layoutHarness();

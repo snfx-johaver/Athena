@@ -2,13 +2,13 @@ import { assistantText } from './identity.js?v=4';
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=6';
 import { attachHomeAutomationEditor } from './homeAutomationEditor.js?v=4';
 import { isFrostDialogBackdropClick } from './dialogWindow.js?v=3';
-import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=12';
+import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=13';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=3';
 import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=23';
 import { createMediaWidget } from './mediaWidgets.js?v=7';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=9';
-import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=17';
-import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=27';
+import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=18';
+import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=28';
 import { createCallsWidget } from './callsWidget.js?v=8';
 import { widgetIcon } from './widgetIcons.js?v=6';
 import { solarPhase } from './solarPhase.js?v=1';
@@ -2384,6 +2384,12 @@ async function setupVoice() {
       return widgetColumns(rail)[Math.min(column, visibleWidgetColumnCount(side) - 1)];
     }
 
+    function insertWidget(panel, target, before) {
+      if (panel === before || panel.parentNode === target && panel.nextElementSibling === before) return;
+      if (panel.isConnected && target.isConnected && typeof target.moveBefore === 'function') target.moveBefore(panel, before);
+      else target.insertBefore(panel, before);
+    }
+
     function reflowWidgetColumns() {
       const focused = document.activeElement;
       for (const [side, rail] of [['left', railLeft], ['right', railRight]]) {
@@ -2395,11 +2401,15 @@ async function setupVoice() {
         const visibleColumns = visibleWidgetColumnCount(side);
         const needsAttachedRebalance = visibleColumns > 1 && panels.length > 1
           && !panels.some(panel => Number(panel.dataset.widgetColumn) > 0);
-        panels.forEach((panel, index) => {
+        const nextByColumn = new Map();
+        for (let index = panels.length - 1; index >= 0; index--) {
+          const panel = panels[index];
           const column = needsAttachedRebalance ? index % visibleColumns : widgetColumn(panel, side);
           panel.dataset.widgetColumn = String(column);
-          widgetColumnTarget(side, column).appendChild(panel);
-        });
+          const target = widgetColumnTarget(side, column);
+          insertWidget(panel, target, nextByColumn.get(target) || null);
+          nextByColumn.set(target, panel);
+        }
       }
       refreshWidgetColumns();
       if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
@@ -2511,13 +2521,13 @@ async function setupVoice() {
           : defaultOrder[childId];
         return childOrder > wantedOrder;
       });
-      target.insertBefore(panel, before || null);
+      insertWidget(panel, target, before || null);
       refreshWidgetColumns();
     }
 
     function moveWidget(panel, target, before = null, column = Number(target.dataset.columnIndex)) {
       if (Number.isInteger(column)) panel.dataset.widgetColumn = String(column);
-      target.insertBefore(panel, before);
+      insertWidget(panel, target, before);
       persistWidgetLayout();
       refreshWidgetColumns();
     }
@@ -4597,10 +4607,16 @@ async function setupVoice() {
           floating: defaultCameraFloatingGeometry(window.innerWidth, window.innerHeight) };
       }
       for (const [id, panel] of widgetRegistry) {
-        if (floatingWidgets.contains(panel)) floatingWidgets.release(panel);
-        panel.remove();
+        const saved = savedWidgetLayout[id];
+        const staysDocked = widgetConnected(panel) && !floatingWidgets.contains(panel) && !saved?.floating
+          && widgetRail(panel) === (saved?.rail || panel.dataset.defaultRail);
+        if (!staysDocked) {
+          if (floatingWidgets.contains(panel)) floatingWidgets.release(panel);
+          panel.remove();
+        }
         delete panel.dataset.widgetColumn;
-        setWidgetMinimized(panel, savedWidgetLayout[id]?.minimized === true);
+        if (staysDocked) panel.dataset.widgetColumn = String(widgetColumn(panel, widgetRail(panel)));
+        setWidgetMinimized(panel, saved?.minimized === true);
       }
       widgetManager.reconcile();
       reflowWidgetColumns();

@@ -1339,6 +1339,10 @@ app.use(createMusicAdmission(() => instancePresentationSettings?.music));
 app.use('/uploads/wake', sessionGuard.requireAuth);
 const { createBuiltInAssetAliases, includeAssetAliases } = require('./lib/builtInAssetAliases');
 app.use(createBuiltInAssetAliases(path.join(__dirname, 'public')));
+const calendarFrameAssets = new Set([
+  '/js/frost/calendarFrame.js', '/js/frost/widgetIcons.js',
+  '/vendor/calendar-card-pro/calendar-card-pro.js', '/ui/styles/frost-calendar-frame.css',
+]);
 app.use(express.static(path.join(__dirname, 'public'), {
   dotfiles: 'deny',
   maxAge: process.env.NODE_ENV === 'production' ? '7d' : '0',
@@ -1347,6 +1351,9 @@ app.use(express.static(path.join(__dirname, 'public'), {
   redirect: false,
   // --- SECURITY: Serve uploaded SVGs as plain data, not executable ---
   setHeaders: (res, filePath) => {
+    const assetPath = '/' + path.relative(path.join(__dirname, 'public'), filePath).split(path.sep).join('/');
+    // The sandboxed renderer has an opaque origin; allow only its public, static dependencies.
+    if (calendarFrameAssets.has(assetPath)) res.setHeader('Access-Control-Allow-Origin', 'null');
     if (path.extname(filePath).toLowerCase() === '.html') {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       res.setHeader('Pragma', 'no-cache');
