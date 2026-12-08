@@ -6,7 +6,7 @@
     grid: [['actions', 'Infrastructure Actions', 'private']],
     hearth: [['household-pulse', 'Home', 'private']],
     atlas: [['research-learning', 'Research & Learning', 'private']],
-    nexus: [['daily-brief', 'Daily Brief + Open Loops', 'private'], ['communication', 'Communication', 'private']],
+    nexus: [['daily-brief', 'Daily Brief + Open Loops', 'private']],
     echo: [['frost-health', 'Frost Health', 'private']],
     forge: [['build-delivery', 'Build & Delivery', 'private']],
     keeper: [['source-coverage', 'Data, Models & Governance', 'private'], ['knowledge-browser', 'Knowledge Source Browser', 'private']],
@@ -37,9 +37,7 @@
     return find(board)?.title || board.title || board.slug;
   }
   function resolveLink(role, boardSlug) {
-    return ['openclaw-hearth-presentation-communication', 'openclaw-hearth-channels'].includes(boardSlug)
-      ? { role: 'nexus', slug: slug('nexus', 'communication', 'private') }
-      : { role, slug: boardSlug };
+    return { role, slug: boardSlug };
   }
   const retiredRoles = Object.freeze(['governance', 'mcp', 'hub', 'scout']);
   const privateOnlyRoles = Object.freeze(Object.keys(rows));
@@ -64,6 +62,9 @@
       return 'All boards must remain private';
     }
     if (retiredEngagement(board)) return 'Social Engagement is retired; preserve its records without republishing them';
+    if (board.slug === 'openclaw-nexus-presentation-communication') {
+      return 'The Communication board is retired; use the Communication sections instead';
+    }
     return retiredWork(board) ? 'Work boards and HUB products are retired; preserve their records without republishing them' : '';
   }
   const api = Object.freeze({ definitions, retiredRoles, privateOnlyRoles, externalRoles, retiredWork, retiredEngagement, publicationError, slug, find, title, resolveLink });

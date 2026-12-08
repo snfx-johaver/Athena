@@ -881,14 +881,13 @@ const snapshot = {
       Element.prototype.focus = oldFocus;
     }
   });
-  await check('Communication reports and permissions align with NEXUS while HEARTH keeps Home', async () => {
-    const communication = canonicalReport('nexus', 'communication');
+  await check('retired Communication boards are not NEXUS catalogue products while HEARTH keeps Home', async () => {
+    const communication = { ...canonicalReport('nexus', 'daily-brief'), slug: 'openclaw-nexus-presentation-communication' };
     const retired = { ...communication, agent_key: 'hearth', slug: 'openclaw-hearth-presentation-communication' };
     const data = { boards: { boards: [communication, retired] } };
     assert.equal(rows('nexus', data).Briefings, 1);
-    assert.equal(rows('hearth', data).Briefings, 0);
-    assert(agentBoardSummary('nexus', data).products.some(product => product.id === 'communication'
-      && product.reports[0]?.board === communication));
+    assert.equal(rows('hearth', data).Briefings, 1);
+    assert.equal(agentBoardSummary('nexus', data).products.some(product => product.id === 'communication'), false);
     assert.equal(agentBoardSummary('hearth', data).products.length, 0);
     assert.match(CATALOG.find(item => item.agentKey === 'nexus').description, /family Mail, Calendar, OneDrive and To Do/);
     assert.doesNotMatch(CATALOG.find(item => item.agentKey === 'hearth').description, /channel readiness/);
@@ -900,7 +899,7 @@ const snapshot = {
       leave() {},
     });
     assert.equal(result.ok, true);
-    assert.deepEqual(opened, ['nexus', communication.slug]);
+    assert.deepEqual(opened, ['hearth', retired.slug]);
   });
   await check('persisted ungrouped boards do not poison grouped briefings, actions or source refresh', async () => {
     const grouped = canonicalReport('nexus', 'daily-brief');
@@ -1282,8 +1281,7 @@ const snapshot = {
     state.loaded = false;
     sandbox.window.location.search = '?frostBoard=openclaw-hearth-presentation-communication';
     await sandbox.window.loadFrostCommand(false);
-    assert.equal(state.activeTab, 'nexus');
-    assert.equal(state.activeBoard, 'openclaw-nexus-presentation-communication');
+    assert.notEqual(state.activeBoard, 'openclaw-nexus-presentation-communication');
   });
   await check('ENVOY navigation reaches the same Social queue from embedded and standalone Frost', async () => {
     let url = '', selected;
@@ -1404,9 +1402,7 @@ const snapshot = {
     assert.equal(selected, null);
     assert.ok(loaded > 0);
     for (const oldSlug of ['openclaw-hearth-presentation-communication', 'openclaw-hearth-channels']) {
-      assert.equal((await win.openFrostAgentBoard('hearth', oldSlug)).ok, true);
-      assert.deepEqual(selected, ['nexus', 'openclaw-nexus-presentation-communication']);
-      assert.equal(communicationTab, 'reports');
+      assert.equal((await win.openFrostAgentBoard('hearth', oldSlug)).ok, false);
     }
     const beforeHeart = loaded;
     assert.equal((await win.openFrostAgentBoard('hearth', 'openclaw-hearth-presentation-household-pulse')).ok, false);

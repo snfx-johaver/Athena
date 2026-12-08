@@ -708,7 +708,7 @@ async function main() {
   assert.equal(keeperCatalog.catalog, undefined);
   assert(Buffer.byteLength(JSON.stringify(keeperCatalog)) < 1500, 'Scoped catalogue must stay bounded');
   const nexusCatalog = (await invoke('presentation_catalog', { persona: 'nexus' })).details;
-  assert.deepEqual(nexusCatalog.boards.targets.map(target => target.id), ['daily-brief', 'communication']);
+  assert.deepEqual(nexusCatalog.boards.targets.map(target => target.id), ['daily-brief']);
   assert.deepEqual((await invoke('presentation_catalog', { persona: 'hearth' })).details.boards.targets, []);
   await assert.rejects(invoke('presentation_catalog', { persona: 'invented' }), /Unknown Council persona/);
   for (const widgetId of ['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']) {
@@ -767,12 +767,8 @@ async function main() {
   assert.equal(payload.metadata.agentId, 'main');
   assert.equal(payload.metadata.sessionKey, actor.sessionKey);
   assert.equal(payload.metadata.executive.kpis[0].value, '1');
-  await invoke('presentation_publish_board', { ...board, persona: 'nexus', boardId: 'communication' });
-  const communication = JSON.parse(requests.at(-1).body).boards[0];
-  assert.equal(communication.slug, 'openclaw-nexus-presentation-communication');
-  assert.equal(communication.title, 'Communication');
-  assert.equal(communication.agent_key, 'nexus');
-  assert.equal(communication.metadata.acting_agent_id, 'main');
+  await assert.rejects(invoke('presentation_publish_board', { ...board, persona: 'nexus', boardId: 'communication' }),
+    /Unknown|not found|unavailable|canonical/i);
   for (const mutate of [
     (executive, future) => { executive.as_of = future; executive.stale_after = new Date(Date.parse(future) + 3600000).toISOString(); },
     (executive, future) => { executive.kpis[0].measured_at = future; },

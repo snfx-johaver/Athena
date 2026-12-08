@@ -25,7 +25,6 @@
   }
   const personalBoards = Object.freeze([
     'openclaw-nexus-presentation-daily-brief',
-    'openclaw-nexus-presentation-communication',
   ]);
   const isNexus = board => ['nexus', 'nexus-life'].includes(board?.agent_key || board?.agentKey);
   const isPersonalBoard = board => isNexus(board) && personalBoards.includes(board.slug)

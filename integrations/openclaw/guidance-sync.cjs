@@ -204,9 +204,26 @@ function communicationCronPatch(job) {
         || /persona=hearth;|boardId=household-pulse;/.test(message)) {
       throw new Error('Missing or ambiguous installed NEXUS board targets; inspect the actual job before migration');
     }
-    if (!message.includes(communication)) message = replaceExact(message, brief, `${brief}\n${communication}`);
-    if (!message.includes(DOMAIN_SOURCE_GUIDANCE.nexus)) {
-      message = replaceExact(message, brief, `${DOMAIN_SOURCE_GUIDANCE.nexus}\n${brief}`);
+    const guidance = DOMAIN_SOURCE_GUIDANCE.nexus;
+    const lines = message.split(/\r?\n/);
+    if (lines.filter(line => line === guidance).length > 1
+        || message.split(guidance).length > 2
+        || message.split('Communication is a separate private NEXUS board').length > 2
+        || (message.includes('Communication is a separate private NEXUS board')
+          && !lines.includes(guidance))) {
+      throw new Error('Missing or ambiguous installed Communication guidance; inspect the actual job before migration');
+    }
+    for (const line of [communication, guidance]) {
+      if (!lines.includes(line)) continue;
+      let start = message.indexOf(line);
+      let end = start + line.length;
+      if (message.slice(end, end + 2) === '\r\n') end += 2;
+      else if (message[end] === '\n') end++;
+      else if (end === message.length && start > 0) {
+        start--;
+        if (start > 0 && message[start - 1] === '\r') start--;
+      }
+      message = message.slice(0, start) + message.slice(end);
     }
   }
   const enabled = role === 'hearth' ? false : job.enabled;

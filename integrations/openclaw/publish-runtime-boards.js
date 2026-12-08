@@ -17,15 +17,6 @@ function metric(id, label, value, measuredAt) {
   return { id, label, value: String(value), status: 'neutral', measured_at: measuredAt };
 }
 
-function messagingStatus(text) {
-  const connected = String(text || '').match(/\bConnected:\s*(Yes|No)\b/i);
-  const approvals = String(text || '').match(/\bPending Approvals:\s*(\d+)\b/i);
-  return {
-    connected: connected ? connected[1].toLowerCase() === 'yes' : null,
-    approvals: approvals ? Number(approvals[1]) : null,
-  };
-}
-
 function board(agent, slug, headline, items, kpis, measuredAt, sourceSections) {
   const construction = !sourceSections.some(section => ['available', 'stale'].includes(section.state));
   if (construction) headline = `Under construction: ${headline}`;
@@ -212,28 +203,6 @@ function buildRuntimeBoards(source, measuredAt) {
     gridItems.length ? `${gridItems.length} infrastructure checks need attention` : 'Tool hub and Gateway respond',
     gridItems, gridKpis, measuredAt, gridSections));
 
-  const communicationItems = [];
-  const communicationKpis = [];
-  const messaging = source.messaging;
-  if (messaging?.connected === false) communicationItems.push(item('whatsapp-disconnected',
-    'WhatsApp is disconnected', 'Check the existing linked device before sending private messages.', { priority: 'high' }));
-  else if (messaging?.connected !== true) communicationItems.push(item('whatsapp-unavailable',
-    'WhatsApp connection could not be verified', 'Check channel readiness before retrying a message.'));
-  const approvals = count(messaging?.approvals);
-  if (approvals !== null) {
-    communicationKpis.push(metric('pending-approvals', 'Pending WhatsApp approvals', approvals, sourceTime('messaging')));
-    if (approvals > 0) communicationItems.push(item('whatsapp-approvals', `Review ${approvals} pending WhatsApp approvals`,
-      'Confirm the intended sender and request before approving.', { type: 'approval', priority: 'high' }));
-  }
-  const communicationSections = [section('messaging', 'Private channel readiness', 'whatsapp__get_connection_status',
-    typeof messaging?.connected === 'boolean',
-    messaging?.connected ? 'WhatsApp reports connected; sending still requires the existing owner approval.'
-      : 'WhatsApp reports disconnected. Restore the existing linked device before preparing a send.',
-    'WhatsApp readiness could not be read. Check the configured channel source; no message has been sent.')];
-  boards.push(board('nexus', 'openclaw-nexus-presentation-communication',
-    communicationItems.length ? `${communicationItems.length} communication items need attention` : 'Private channel connection observed',
-    communicationItems, communicationKpis, measuredAt, communicationSections));
-
   const memoryItems = [item('memory-evidence-unavailable',
     'Private-memory hygiene cannot be verified',
     'The Athena database table check does not locate the authoritative OpenClaw SQLite/workspace or Scout knowledge stores. Verify the correct source before approving cleanup; do not recreate or erase memory.')];
@@ -336,7 +305,6 @@ async function collectRuntimeSources(settings, env) {
     movieSubtitles: () => jsonRead('movieSubtitles', 'media__get_subtitle_status', { kind: 'movies', limit: 1 }),
     episodeSubtitles: () => jsonRead('episodeSubtitles', 'media__get_subtitle_status', { kind: 'episodes', limit: 1 }),
     sessions: () => jsonRead('sessions', 'media__get_active_sessions'),
-    messaging: async () => messagingStatus(await read('messaging', 'whatsapp__get_connection_status')),
     hub: () => probeMcpHub({ origins: candidateHubOrigins(servers) }),
     gateway: () => getGatewayStatus(),
     memory: async () => (await dal.getPool().query("SELECT to_regclass('public.frost_memory') IS NOT NULL AS present")).rows[0]?.present,
@@ -402,4 +370,4 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { buildRuntimeBoards, collectRuntimeSources, messagingStatus, publishBoards, settleSources };
+module.exports = { buildRuntimeBoards, collectRuntimeSources, publishBoards, settleSources };

@@ -311,41 +311,33 @@ an automation output or a canonical board; retained board history is not deleted
 
 ## NEXUS Communication
 
-Communication is a private **NEXUS** board alongside Daily Brief + Open Loops,
-with canonical identity `openclaw-nexus-presentation-communication`. NEXUS owns
-Signal/WhatsApp channel inspection and message preparation/send operations;
-HEARTH retains Home Assistant and household responsibilities, not messaging
-tools or operations. Agent widgets use the same catalogue and execution
-contracts, so Communication and its inspection action appear under NEXUS.
-Saved HEARTH Communication and legacy channel-board links resolve to the NEXUS
-product; old reports and receipts remain retained history, not active controls.
+Communication's **Daily Brief & Tasks** tab displays the existing private NEXUS
+`openclaw-nexus-presentation-daily-brief` board directly, with Executive,
+Markdown and History views. Its identity, open loops and refresh sources remain
+unchanged. Calendar, To Do, Messaging, Calls, Contacts, Email and Search / History
+remain independent sections with their existing grants and controls.
 
-This transfer does not expand native authority. Frost remains the native acting
-agent; personas are contextual lenses, not new identities. Existing exact
-caller/session grants, private/work isolation and target/content send approval
-remain mandatory. Cron readiness reads only the bounded connection flag and
-never gains private message-history or send permission.
+The separate `openclaw-nexus-presentation-communication` board is retired.
+Existing independently installed native publisher/catalogue packages are not
+replaced by the Athena app update; update those through their supported native
+installation path. Inventory all native jobs, including disabled pages, and
+inspect extra references. For the idle revisioned `frost-private-nexus-boards`
+job, `communicationCronPatch` in `integrations/openclaw/guidance-sync.cjs`
+removes the exact obsolete target and its exact old guidance, leaving the Daily
+Brief target, source instructions, cadence, authority and receipts intact.
+Apply only a returned `status: update` through native `cron.update`, then use
+`verifyCommunicationCronReadback`; `status: current` is a no-op. A changed or
+ambiguous target or guidance requires operator review, not a guessed rewrite.
 
-For an existing deployment, update the app and installed native publisher/core
-guidance together through their supported, separately owned update paths.
-Refreshing source defaults does not rewrite installed jobs: disable the retired
-HEARTH board job and revision-guard the existing NEXUS message using
-`communicationCronPatch` from `integrations/openclaw/guidance-sync.cjs`.
-It retires HEARTH's payload as well as disabling it, and adds the Communication
-target/readiness guidance to NEXUS without replacing local guidance.
-Apply only a returned `status: update` request through native `cron.update`;
-`status: current` is an explicitly verified no-op. Use
-`verifyCommunicationCronReadback` against the fresh native result. It checks
-projected next-run fields against scheduler state and accepts a retirement
-activation reset only when it matches the job's update timestamp.
-Preserve the actual cadence, time zone, NEXUS enabled state, agent identity,
-tool policy, delivery settings and existing run receipts. Inventory all native
-job pages first, including disabled jobs; detect duplicate declarations and
-inspect any additional job still referring to retired HEARTH products rather
-than treating a scoped list as complete. Wait for affected runs and global
-mutation lanes to drain before changing definitions. Read back the exact definition, publish and
-verify the new NEXUS target before considering the transfer live; do not delete
-history, recreate grants or run a real send to test it.
+After confirming an appropriate deployment backup and retiring the installed
+producer, an authenticated administrator may POST to
+`/api/admin/communication/retire-obsolete-board` using the usual CSRF-protected
+admin session with JSON confirmation `PERMANENTLY REMOVE OBSOLETE COMMUNICATION BOARD`.
+This removes only that exact private NEXUS board, its publications, completed
+action history and board-index entries. Pending actions block the transaction;
+resolve them first. It does not delete Daily Brief, shared knowledge, grants,
+communications or external backups. The older `retire-nexus-history` work
+history control retains its original protected-board scope.
 
 ## Architecture products
 
@@ -356,7 +348,7 @@ history, recreate grants or run a real send to test it.
 | GRID | - | Actions (Architecture) |
 | HEARTH | - | Home (site section) |
 | ATLAS | - | Research & Learning |
-| NEXUS | - | Daily Brief + Open Loops; Communication |
+| NEXUS | - | Daily Brief + Open Loops |
 | ECHO | - | Frost Health |
 | FORGE | - | Build & Delivery; Repository status |
 | KEEPER | - | Data, Models & Governance; Knowledge Source Browser |

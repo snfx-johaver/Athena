@@ -276,7 +276,7 @@
   window.loadCommunication = async function () {
     const token = communicationGeneration;
     try {
-      communicationView = await import('/js/communication/index.js?v=29');
+      communicationView = await import('/js/communication/index.js?v=30');
       if (token !== communicationGeneration) return;
       communicationView.mountCommunicationSections({
         authenticated: window.SNFXAuthenticated === true,
@@ -2048,10 +2048,10 @@
         : '<p role="status">No private draft queue has been published.</p>';
     }
     if (key === 'nexus' && frostState.activeSurface === 'communication') {
-      const boards = (data.boards || []).filter(window.SNFXCommunication.isPersonalBoard);
-      const board = boards.find(entry => entry.slug === frostState.activeBoard) || boards[0];
+      const board = (data.boards || []).find(entry => window.SNFXCommunication.isPersonalBoard(entry)
+        && entry.slug === 'openclaw-nexus-presentation-daily-brief');
       return board ? frostBoardCard(board, frostState.activeView)
-        : '<p role="status">No personal reports have been published. Existing board content has not been replaced.</p>';
+        : '<p role="status">The Daily Brief has not been published. Existing board content has not been replaced.</p>';
     }
     if (key === 'grid') return frostRenderIndex(key, data);
     if (key === 'overview' && !frostState.activeBoard) return frostRenderOverview(data);
@@ -2316,22 +2316,19 @@
   }
 
   function frostRenderCommunication(container, data) {
-    const boards = (data.boards || []).filter(window.SNFXCommunication.isPersonalBoard);
+    const board = (data.boards || []).find(entry => window.SNFXCommunication.isPersonalBoard(entry)
+      && entry.slug === 'openclaw-nexus-presentation-daily-brief');
     let reports = container.querySelector('[data-communication-reports]');
     if (!reports) {
       reports = document.createElement('div');
       reports.setAttribute('data-communication-reports', '');
       container.appendChild(reports);
     }
-    reports.innerHTML = '<div class="fcc-cockpit"><div class="fcc-tabstrip communication-board-tabs" role="tablist" aria-label="Communication reports">'
-      + boards.map(board => '<button class="fcc-tab" type="button" role="tab" aria-selected="false" data-fcc-board="'
-        + escapeHtml(board.slug) + '"><span class="fcc-tab-label">'
-        + escapeHtml(window.SNFXBoardProducts.title(board)) + '</span></button>').join('')
-      + '</div><div class="fcc-panel" role="tabpanel"></div></div>';
+    reports.innerHTML = '<div class="fcc-cockpit"><div class="fcc-panel" role="tabpanel"></div></div>';
     frostWireBoardEvents(reports);
     const saved = frostState.surfaceSelections?.communication;
-    const selected = boards.some(board => board.slug === saved?.activeBoard) ? saved.activeBoard : boards[0]?.slug;
-    frostSetTab('nexus', selected, saved?.activeView, { updateUrl: false, surface: 'communication' });
+    frostSetTab('nexus', board?.slug, saved?.activeBoard === board?.slug ? saved?.activeView : 'executive',
+      { updateUrl: false, surface: 'communication' });
   }
 
   function frostWireBoardEvents(container) {

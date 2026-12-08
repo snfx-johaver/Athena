@@ -591,7 +591,7 @@ check('MUST-FAIL CONTROL: a swallowed error would be caught', async () => {
 
 const { normaliseSynopsis, MAX_ITEMS } = require('../lib/frostSynopsis');
 
-check('NEXUS brief stays universal while channel publication requires Communication and corporate context is rejected', async () => {
+check('NEXUS brief stays universal while retired channel publication and corporate context are rejected', async () => {
   const personal = { slug: 'openclaw-nexus-presentation-daily-brief', agent_key: 'nexus',
     body_md: '# Exact personal Markdown\n\nRetained content.', metadata: { producer: 'openclaw' } };
   const normalized = normaliseFrostBoard(personal, knownTabKeys);
@@ -608,6 +608,9 @@ check('NEXUS brief stays universal while channel publication requires Communicat
   assert.strictEqual(channel.body.rejected, 1);
   const enabled = await runIngest([personal], knownTabKeys);
   assert.strictEqual(enabled.body.accepted, 1);
+  const retired = await runIngest([{ ...personal, slug: 'openclaw-nexus-presentation-communication' }], knownTabKeys);
+  assert.strictEqual(retired.body.accepted, 0);
+  assert.strictEqual(retired.body.rejected, 1);
 });
 
 check('synopsis absent: the board is still accepted', () => {
