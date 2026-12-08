@@ -4,6 +4,9 @@ export async function mountGithubAdmin(root, { headers, initHelp }) {
   let saved = null;
   let dirty = false;
   let discoveryInputs = [];
+  let discovering = false;
+  let discoveryGeneration = 0;
+  let operationBusy = false;
   const status = (message, error = false) => {
     field('status').textContent = message;
     field('status').className = 'status-msg' + (error ? ' error' : '');
@@ -15,9 +18,10 @@ export async function mountGithubAdmin(root, { headers, initHelp }) {
     element.title = detail;
   }
   function busy(value) {
+    operationBusy = value;
     controls.forEach(name => { field(name).disabled = value || !saved && name !== 'reload'; });
     field('test').disabled = value || !saved?.configured || dirty;
-    field('discover').disabled = value || !saved || dirty;
+    field('discover').disabled = value || !saved?.configured || discovering;
     discoveryInputs.forEach(input => { input.disabled = value || !saved; });
     field('token').disabled ||= field('clear').checked;
     field('source').disabled ||= field('clear').checked;
@@ -40,6 +44,8 @@ export async function mountGithubAdmin(root, { headers, initHelp }) {
         || !Array.isArray(data.repositories) || typeof data.defaultRepository !== 'string'
         || typeof data.widgetRepository !== 'string') throw new Error('Invalid settings response.');
     saved = data;
+    discoveryGeneration++;
+    discovering = false;
     dirty = false;
     field('token').value = '';
     field('token').placeholder = data.configured ? '•••• (saved; leave blank to keep)' : 'Not configured';
@@ -83,7 +89,11 @@ export async function mountGithubAdmin(root, { headers, initHelp }) {
   async function load() {
     busy(true);
     status('Loading…');
-    try { render(await request('')); status(''); }
+    try {
+      render(await request(''));
+      status('');
+      if (saved.configured) await discover();
+    }
     catch {
       saved = null;
       tile('credential', 'failed', 'Unavailable');
@@ -127,21 +137,29 @@ export async function mountGithubAdmin(root, { headers, initHelp }) {
     field('token').value = '';
     busy(true);
     status('Saving…');
+    let loadRepositories = false;
     try {
       render(await request('', { method: 'PUT', body: JSON.stringify(body) }));
       status(saved.selected ? 'Saved' : 'Settings saved. Select a credential to finish sharing.');
+      loadRepositories = saved.configured;
     } catch (error) {
       saved = null;
       tile('credential', 'failed', 'Save unconfirmed');
       tile('access', 'idle', 'Not tested');
       status(error.message + ' Reload before retrying.', true);
     } finally { busy(false); }
+    if (loadRepositories) await discover();
   });
-  field('discover').addEventListener('click', async () => {
-    busy(true);
+  async function discover({ refresh = false } = {}) {
+    if (!saved?.configured) return;
+    const snapshot = saved;
+    const generation = ++discoveryGeneration;
+    discovering = true;
+    busy(operationBusy);
     status('Discovering owned repositories…');
     try {
-      const data = await request('/repositories', { method: 'POST', body: '{}' });
+      const data = await request('/repositories', { method: 'POST', body: JSON.stringify({ refresh }) });
+      if (generation !== discoveryGeneration || saved !== snapshot) return;
       if (!Array.isArray(data.repositories) || data.repositories.some(entry => typeof entry?.repository !== 'string')) {
         throw new Error('Invalid repository discovery response.');
       }
@@ -169,9 +187,16 @@ export async function mountGithubAdmin(root, { headers, initHelp }) {
         field('discovered').appendChild(label);
       });
       status(`${data.repositories.length} owned or explicitly approved repositories listed. Uncheck to exclude, then save. No action approvals changed.`);
-    } catch (error) { status(error.message, true); }
-    finally { busy(false); }
-  });
+    } catch (error) {
+      if (generation === discoveryGeneration && saved === snapshot) status(error.message, true);
+    } finally {
+      if (generation === discoveryGeneration) {
+        discovering = false;
+        busy(operationBusy);
+      }
+    }
+  }
+  field('discover').addEventListener('click', () => discover({ refresh: true }));
   field('test').addEventListener('click', async () => {
     busy(true);
     tile('access', 'running', 'Checking…');
@@ -188,7 +213,7 @@ export async function mountGithubAdmin(root, { headers, initHelp }) {
     } finally { busy(false); }
   });
   field('reload').addEventListener('click', () => {
-    if (!dirty || window.confirm('Discard unsaved GitHub changes and reload?')) void load();
+    if (!dirty || window.confirm('Discard unsaved GitHub changes and reload?')) return load();
   });
   initHelp(root);
   await load();

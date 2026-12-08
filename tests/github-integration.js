@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const { randomBytes } = require('node:crypto');
 const { createInstanceSettingsPersistence } = require('../lib/instanceSettingsPersistence');
 const { githubConfiguration, githubChange, applyGithubConfiguration, testGithubAccess,
-  discoverGithubRepositories, visibleGithubRepositories } = require('../lib/githubIntegration');
+  discoverGithubRepositories, visibleGithubRepositories, createGithubRepositoryDiscovery } = require('../lib/githubIntegration');
 const { encrypt, decrypt, isEncrypted } = require('../social/crypto');
 const root = path.join(__dirname, '..');
 
@@ -250,6 +250,70 @@ async function discoveryChecks() {
   console.log('Owned discovery pagination, bounded failures and display-only exclusion controls passed');
 }
 
+async function discoveryReuseChecks() {
+  let time = 0, calls = 0, fail = false, release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const discover = createGithubRepositoryDiscovery({ now: () => time, fetchImpl: async () => {
+    calls++;
+    if (calls === 1) await pending;
+    return { ok: !fail, status: 403, json: async () => [{ full_name: 'owner/repo-' + calls }] };
+  } });
+  const first = discover({ token: 'fixture-first' });
+  const joined = discover({ token: 'fixture-first', refresh: true });
+  assert.equal(calls, 1, 'concurrent ordinary and forced reads share a bounded in-flight discovery');
+  release();
+  const [a, b] = await Promise.all([first, joined]);
+  assert.deepEqual(a, b);
+  a[0].repository = 'caller/changed';
+  assert.equal((await discover({ token: 'fixture-first' }))[0].repository, 'owner/repo-1');
+  assert.equal(calls, 1, 'ordinary reads reuse only a complete result for thirty seconds');
+  await discover({ token: 'fixture-first', refresh: true });
+  assert.equal(calls, 2, 'explicit refresh bypasses a completed cached result');
+  time = 30001;
+  await discover({ token: 'fixture-first' });
+  assert.equal(calls, 3, 'expired observations are fetched again');
+  await discover({ token: 'fixture-second' });
+  assert.equal(calls, 4, 'credential changes cannot reuse another token observation');
+  fail = true;
+  await assert.rejects(discover({ token: 'fixture-second', refresh: true }), /HTTP 403/);
+  await assert.rejects(discover({ token: 'fixture-second' }), /HTTP 403/);
+  assert.equal(calls, 6, 'failed refresh never falls back to or caches a stale success');
+  fail = false;
+  await discover({ token: 'fixture-second' });
+  await assert.rejects(discover({ token: '' }), /credential unavailable/);
+  await discover({ token: 'fixture-second' });
+  assert.equal(calls, 8, 'explicit removal clears the reusable observation');
+  await discover({ token: 'fixture-second', revision: 'new-settings-revision' });
+  assert.equal(calls, 9, 'clearing and reselecting the same token cannot reuse a prior settings revision');
+
+  let oldRelease, lateCalls = 0;
+  const oldPending = new Promise(resolve => { oldRelease = resolve; });
+  const late = createGithubRepositoryDiscovery({ fetchImpl: async (_url, options) => {
+    lateCalls++;
+    const old = options.headers.Authorization.endsWith('fixture-old');
+    if (old) await oldPending;
+    return { ok: true, json: async () => [{ full_name: old ? 'owner/old' : 'owner/new' }] };
+  } });
+  const old = late({ token: 'fixture-old' });
+  await late({ token: 'fixture-new' });
+  oldRelease();
+  await old;
+  assert.equal((await late({ token: 'fixture-new' }))[0].repository, 'owner/new');
+  assert.equal(lateCalls, 2, 'late completion cannot replace the selected credential cache');
+
+  let pageCalls = 0;
+  const paginated = createGithubRepositoryDiscovery({ fetchImpl: async url => {
+    pageCalls++;
+    const firstPage = url.endsWith('page=1');
+    return { ok: firstPage, status: 503,
+      json: async () => Array.from({ length: 100 }, (_, i) => ({ full_name: 'owner/repo-' + i })) };
+  } });
+  await assert.rejects(paginated({ token: 'fixture-paged' }), /HTTP 503/);
+  await assert.rejects(paginated({ token: 'fixture-paged' }), /HTTP 503/);
+  assert.equal(pageCalls, 4, 'a successful first page is never cached as complete discovery');
+  console.log('Token-scoped single-flight, expiry, refresh, failed-page and credential-race controls passed');
+}
+
 async function routeChecks() {
   const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
   const start = source.indexOf("app.get('/api/admin/github'");
@@ -323,18 +387,26 @@ async function boardRouteChecks() {
     forgeRepositories: [{ repository: 'team/approved', domain: 'Work' }, { repository: 'owner/hidden', domain: 'Private' }],
     githubExcludedRepositories: ['OWNER/HIDDEN'],
   } };
-  let handler, captured, failDiscovery = false;
+  let handler, captured, failDiscovery = false, changeDuringRead = false;
+  let revision = 'fixture-revision';
+  let discoveryRefresh;
   const auth = () => {};
   vm.runInNewContext(source.slice(start, end), {
     app: { get(_url, guard, fn) { assert.equal(guard, auth); handler = fn; } }, requireAuth: auth,
     normalizeSettingsStore: value => ({ settings: value }), readJSON: () => structuredClone(settings),
     defaultIntegrations: () => ({}), visibleGithubRepositories,
-    instanceSettingsPersistence: { readGithubCredential: () => ({ token: 'fixture-token' }) },
-    discoverGithubRepositories: async () => {
+    instanceSettingsPersistence: { readGithubCredential: () => ({ token: 'fixture-token' }),
+      githubStatus: () => ({ revision }) },
+    discoverGithubRepositories: async options => {
+      discoveryRefresh = options.refresh;
       if (failDiscovery) throw Error('fixture-token');
       return [{ repository: 'owner/discovered', domain: 'Private' }];
     },
-    forgeBoardData: async config => { captured = config; return { status: 'available', repositories: config.repositories }; },
+    forgeBoardData: async config => {
+      captured = config;
+      if (changeDuringRead) revision = 'changed-revision';
+      return { status: 'available', repositories: config.repositories };
+    },
     logger: { warn() {}, error() {} },
   });
   const res = { set() {}, status(code) { this.statusCode = code; return this; }, json(value) { this.value = value; return this; } };
@@ -342,12 +414,21 @@ async function boardRouteChecks() {
   assert.deepEqual(captured.repositories, [{ repository: 'owner/discovered', domain: 'Private' },
     { repository: 'team/approved', domain: 'Work' }]);
   assert.equal(settings.integrations.forgeRepositories.length, 2, 'Board discovery and exclusions do not mutate approvals');
+  assert.equal(discoveryRefresh, false);
+  await handler({ query: { refresh: '1' } }, res);
+  assert.equal(discoveryRefresh, true, 'explicit Board refresh bypasses discovery reuse too');
+  assert.equal(captured.refresh, true);
   failDiscovery = true;
   await handler({ query: {} }, res);
   assert.equal(res.value.status, 'partial', 'discovery failure cannot masquerade as a complete approved-only list');
   assert.match(res.value.discoveryError, /discovery failed/);
   assert.deepEqual(captured.repositories, [{ repository: 'team/approved', domain: 'Work' }]);
   assert(!JSON.stringify(res.value).includes('fixture-token'));
+  failDiscovery = false;
+  changeDuringRead = true;
+  await handler({ query: {} }, res);
+  assert.equal(res.statusCode, 409, 'changed credentials or exclusions invalidate the whole in-flight Board read');
+  assert.equal(res.value.repositories, undefined, 'no stale prior-credential catalogue is returned');
   console.log('Board discovery, visibility exclusions and explicit partial failure routes passed');
 }
 
@@ -358,7 +439,7 @@ async function uiChecks() {
     return { value: '', checked: false, disabled: true, dataset: {}, options: [], children: [], textContent: '', handlers: {},
       querySelector() { return this.small ||= { textContent: '' }; },
       addEventListener(event, handler) { this.handlers[event] = handler; },
-      replaceChildren(...options) { this.options = options; this.value = options[0]?.value || ''; },
+      replaceChildren(...options) { this.options = options; this.children = [...options]; this.value = options[0]?.value || ''; },
       append(...children) { this.children.push(...children); },
       appendChild(child) { this.children.push(child); },
       add(option) { this.options.push(option); } };
@@ -370,6 +451,9 @@ async function uiChecks() {
     repositories: [], defaultRepository: '', widgetRepository: '' };
   let failSave = false;
   let failDiscovery = false;
+  let discoveryBarrier = null, onDiscovery;
+  let saveBarrier = null, onSave;
+  let discoveryRepository = 'owner/discovered';
   const requests = [];
   const context = {
     Option: function(text, value) { this.text = text; this.value = value; },
@@ -378,15 +462,28 @@ async function uiChecks() {
     fetch: async (url, options) => {
       requests.push({ url, options });
       if (url.endsWith('/repositories')) {
+        const barrier = discoveryBarrier;
+        const repository = discoveryRepository;
+        discoveryBarrier = null;
+        onDiscovery?.();
+        onDiscovery = null;
+        if (barrier) await barrier;
         return { ok: !failDiscovery, json: async () => failDiscovery
           ? { error: 'Discovery unavailable; settings unchanged.' }
-          : { repositories: [{ repository: 'owner/discovered' }] } };
+          : { repositories: [{ repository }] } };
       }
       if (options.method === 'PUT') {
+        const barrier = saveBarrier;
+        saveBarrier = null;
+        onSave?.();
+        onSave = null;
+        if (barrier) await barrier;
         if (failSave) throw Error('private-error');
         snapshot.selected = true;
         snapshot.configured = true;
         snapshot.source = 'saved';
+        snapshot.revision += '-saved';
+        snapshot.excludedRepositories = JSON.parse(options.body).excludedRepositories;
       }
       return { ok: true, json: async () => structuredClone(snapshot) };
     },
@@ -399,10 +496,13 @@ async function uiChecks() {
   assert.equal(nodes.get('test').disabled, true, 'legacy presence is not a shared connection');
   nodes.get('source').value = 'widget';
   await nodes.get('save').handlers.click();
-  assert.equal(JSON.parse(requests.at(-1).options.body).source, 'widget');
+  assert.equal(JSON.parse(requests.findLast(request => request.options.method === 'PUT').options.body).source, 'widget');
+  assert.equal(requests.at(-1).url, '/api/admin/github/repositories', 'successful save automatically loads the catalogue');
+  assert.equal(nodes.get('discovered').children.length, 1);
   assert.equal(nodes.get('token').value, '');
   assert.equal(nodes.get('test').disabled, false);
   await nodes.get('discover').handlers.click();
+  assert.equal(JSON.parse(requests.at(-1).options.body).refresh, true);
   const discovered = nodes.get('discovered').children[0].children[0];
   assert.equal(discovered.checked, true);
   nodes.get('excluded').value = 'owner/retained';
@@ -413,7 +513,8 @@ async function uiChecks() {
     'checkbox changes must not discard exclusions edited in the text field');
   assert.equal(nodes.get('repositories').value, '', 'discovery and exclusion never add action authorization');
   await nodes.get('save').handlers.click();
-  assert.deepEqual(JSON.parse(requests.at(-1).options.body).excludedRepositories, ['owner/retained', 'owner/discovered']);
+  assert.deepEqual(JSON.parse(requests.findLast(request => request.options.method === 'PUT').options.body).excludedRepositories, ['owner/retained', 'owner/discovered']);
+  assert.equal(nodes.get('discovered').children[0].children[0].checked, false, 'post-save loading applies saved exclusions');
   failDiscovery = true;
   await nodes.get('discover').handlers.click();
   assert.match(nodes.get('status').textContent, /Discovery unavailable/);
@@ -427,6 +528,62 @@ async function uiChecks() {
   assert.equal(nodes.get('save').disabled, true, 'uncertain save requires fresh read');
   assert.equal(nodes.get('reload').disabled, false);
   assert(!nodes.get('status').textContent.includes('private-error'));
+  failSave = false;
+  failDiscovery = false;
+  for (const [id] of nodes) nodes.set(id, node());
+  const beforeMount = requests.length;
+  await context.mountGithubAdmin({ querySelector: selector => nodes.get(selector.slice(8)) },
+    { headers: async () => ({}), initHelp() {} });
+  assert.deepEqual(requests.slice(beforeMount).map(request => request.url),
+    ['/api/admin/github', '/api/admin/github/repositories'], 'a saved credential automatically loads on mount');
+
+  let releaseDiscovery;
+  discoveryBarrier = new Promise(resolve => { releaseDiscovery = resolve; });
+  const started = new Promise(resolve => { onDiscovery = resolve; });
+  const reload = nodes.get('reload').handlers.click();
+  await started;
+  assert.equal(nodes.get('excluded').disabled, false, 'automatic catalogue loading leaves draft fields editable');
+  nodes.get('excluded').value = 'owner/draft\nowner/discovered';
+  nodes.get('excluded').handlers.input();
+  releaseDiscovery();
+  await reload;
+  assert.equal(nodes.get('excluded').value, 'owner/draft\nowner/discovered', 'late automatic discovery preserves draft edits');
+  assert.equal(nodes.get('discovered').children[0].children[0].checked, false);
+  assert.equal(nodes.get('test').disabled, true, 'automatic discovery does not clear dirty state');
+
+  discoveryRepository = 'owner/old';
+  discoveryBarrier = new Promise(resolve => { releaseDiscovery = resolve; });
+  const oldStarted = new Promise(resolve => { onDiscovery = resolve; });
+  const oldDiscovery = nodes.get('discover').handlers.click();
+  await oldStarted;
+  discoveryRepository = 'owner/new';
+  nodes.get('token').value = 'fixture-new-token';
+  nodes.get('token').handlers.input();
+  await nodes.get('save').handlers.click();
+  releaseDiscovery();
+  await oldDiscovery;
+  assert.equal(nodes.get('discovered').children[0].children[0].value, 'owner/new',
+    'a late prior-credential catalogue cannot overwrite the post-save list');
+  assert.equal(JSON.parse(requests.findLast(request => request.url.endsWith('/repositories')).options.body).refresh, false);
+  discoveryBarrier = new Promise(resolve => { releaseDiscovery = resolve; });
+  const savingDiscoveryStarted = new Promise(resolve => { onDiscovery = resolve; });
+  const firstSave = nodes.get('save').handlers.click();
+  await savingDiscoveryStarted;
+  let releaseSave;
+  saveBarrier = new Promise(resolve => { releaseSave = resolve; });
+  const secondSaveStarted = new Promise(resolve => { onSave = resolve; });
+  const secondSave = nodes.get('save').handlers.click();
+  await secondSaveStarted;
+  releaseDiscovery();
+  await firstSave;
+  assert.equal(nodes.get('save').disabled, true, 'an earlier auto-load completion must not unlock an active settings write');
+  releaseSave();
+  await secondSave;
+  failDiscovery = true;
+  await nodes.get('save').handlers.click();
+  assert.match(nodes.get('status').textContent, /Discovery unavailable/);
+  assert.equal(nodes.get('save').disabled, false, 'post-save discovery failure is not an uncertain settings write');
+  assert.equal(nodes.get('token').value, '');
   console.log('GitHub UI explicit selection, secret clearing, stale evidence and uncertain-save controls passed');
 }
 
@@ -435,6 +592,7 @@ async function uiChecks() {
   await widgetRepositoryCompatibilityChecks();
   await accessChecks();
   await discoveryChecks();
+  await discoveryReuseChecks();
   await routeChecks();
   await boardRouteChecks();
   await uiChecks();

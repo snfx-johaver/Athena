@@ -162,7 +162,7 @@ const { nativeContentDiscoveryMessage } = require('./integrations/openclaw/frost
 const { loadOpenclawModels, modelRoute: openclawModelRoute, validateModelCatalogue } = require('./lib/openclawModels');
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
 const { forgeReadiness } = require('./lib/forgeReadiness');
-const { githubConfiguration, testGithubAccess, discoverGithubRepositories, visibleGithubRepositories } = require('./lib/githubIntegration');
+const { githubConfiguration, testGithubAccess, cachedGithubRepositories: discoverGithubRepositories, visibleGithubRepositories } = require('./lib/githubIntegration');
 const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/nativeBrowser');
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
 const { createCodeWorkspace, createCodeWorkspaceRouter } = require('./lib/codeWorkspace');
@@ -1526,7 +1526,8 @@ app.put('/api/admin/github', requireAuth, moduleAdministrator, verifyCsrf, async
 app.post('/api/admin/github/repositories', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
   try {
     const status = instanceSettingsPersistence.githubStatus();
-    const repositories = await discoverGithubRepositories({ token: instanceSettingsPersistence.readGithubCredential().token });
+    const repositories = await discoverGithubRepositories({ token: instanceSettingsPersistence.readGithubCredential().token,
+      revision: status.revision, refresh: req.body?.refresh === true });
     if (status.revision !== instanceSettingsPersistence.githubStatus().revision) {
       return res.status(409).json({ error: 'GitHub settings changed during discovery. Reload and refresh again.' });
     }
@@ -3457,10 +3458,11 @@ app.get('/api/frost/forge/board', requireAuth, async (req, res) => {
   try {
     const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
     const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+    const revision = instanceSettingsPersistence.githubStatus().revision;
     const token = instanceSettingsPersistence.readGithubCredential().token;
     let discovered = [];
     let discoveryError = '';
-    try { discovered = await discoverGithubRepositories({ token }); }
+    try { discovered = await discoverGithubRepositories({ token, revision, refresh: req.query.refresh === '1' }); }
     catch {
       discoveryError = 'Repository discovery failed or timed out. Check GitHub access and refresh.';
       logger.warn('app', 'Forge repository discovery failed', { code: 'github_discovery_failed' }, req.ip);
@@ -3473,6 +3475,9 @@ app.get('/api/frost/forge/board', requireAuth, async (req, res) => {
       includeHealth: req.query.health === '1',
       refresh: req.query.refresh === '1',
     });
+    if (revision !== instanceSettingsPersistence.githubStatus().revision) {
+      return res.status(409).json({ error: 'GitHub settings changed during the Board read. Refresh again.' });
+    }
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
     return res.json(discoveryError ? { ...board, status: 'partial', discoveryError } : board);

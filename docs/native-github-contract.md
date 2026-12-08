@@ -8,6 +8,16 @@ read, up to 100 pages of 100 entries within a 20-second deadline. A failed,
 invalid or capped read is explicitly unavailable, never a successful truncated
 list, and does not change saved settings or credentials.
 
+With a configured saved credential, the Admin catalogue loads automatically
+on mount/reload and after a successful Save. In-flight catalogue responses
+preserve draft edits and cannot replace a newer credential's catalogue.
+Ordinary reads share one token-fingerprinted complete observation for up to
+30 seconds; concurrent reads of that credential join its bounded in-flight
+request. The settings revision also scopes reuse, so switching, clearing or
+reselecting the credential cannot reuse the previous revision. Explicit Admin
+or Board refresh bypasses a completed cached result. Failed or incomplete
+discovery is never cached or replaced by an older successful result.
+
 The FORGE Board combines discovery with the existing explicit FORGE action
 approvals, retaining their Private/Work badges. Discovery alone never grants
 FORGE action authorization. Refresh my repositories provides include
