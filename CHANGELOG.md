@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.105.2](https://github.com/snfx-johaver/Athena/compare/v5.105.1...v5.105.2) (2026-12-08)
+
+
+### Fixed
+
+* **galaxy:** release WebGL contexts on disposal ([#606](https://github.com/snfx-johaver/Athena/issues/606)) ([2a89d5f](https://github.com/snfx-johaver/Athena/commit/2a89d5f29e79072ebb21cdd79074e2c542d4ec44))
+
 ## [5.105.1](https://github.com/snfx-johaver/Athena/compare/v5.105.0...v5.105.1) (2026-12-08)
 
 
