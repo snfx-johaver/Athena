@@ -110,8 +110,10 @@ npm ci
 npm run ci:fast
 ```
 
-Use Node.js **24.20 or newer**. PR and push CI runs the build and
-`npm run ci:fast`; draft PRs and documentation-only changes are skipped. The
+Use Node.js **24.20 or newer**. PR CI runs `npm run ci:fast`, which includes
+the build; push CI does the same on `main` and `dev`, skipping documentation-only
+pushes. PR checks still run for documentation-only changes so required guards
+are not bypassed. Draft PRs skip checks until marked ready for review. The
 signed Release workflow still requires the complete Regression workflow on the
 same exact source revision. Manual Regression runs remain available.
 

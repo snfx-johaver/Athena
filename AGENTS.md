@@ -94,7 +94,9 @@ v24.20.0 does not reproduce it (measured 0/300).
   invent those successes. Browser syntax remains covered by `test:client-js`.
   Fast unit suites have a finite 30-second per-suite deadline to accommodate
   filesystem-heavy Windows runs; CI controls reject nonzero exits and hangs.
-  PR/push CI runs the build and fast checks with a ten-minute job deadline.
+  PR/push CI runs `npm run ci:fast` (including the build) with a five-minute
+  job deadline. Documentation-only pushes are skipped; PR checks still run
+  for documentation-only changes so required guards are not bypassed.
 - The signed Release workflow retains full Regression on the exact source
   revision; manual Regression runs remain available.
   New regression tests must still be enrolled in `test:unit`. Add to the fast

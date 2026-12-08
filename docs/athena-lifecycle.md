@@ -11,9 +11,9 @@ merge commit message. This skips only the Release job, not CI or regression.
 It does not change the installed app; delivery still requires a later signed
 release and the normal update procedure.
 
-PR and push CI run the build and `npm run ci:fast`. Signed releases retain the
-complete Regression workflow on the exact source revision, including unit,
-security integration, dependency audit and offline secrets scan.
+PR and push CI run `npm run ci:fast`, which includes the build. Signed releases
+retain the complete Regression workflow on the exact source revision, including
+unit, security integration, dependency audit and offline secrets scan.
 
 ## Module deployment packaging
 

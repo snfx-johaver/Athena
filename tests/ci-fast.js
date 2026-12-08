@@ -14,28 +14,41 @@ const pkg = require('../package.json');
 
 function checkWorkflow(ci, regression, release) {
   assert.deepEqual(ci.on.pull_request.branches, ['main']);
+  for (const event of ['opened', 'reopened', 'synchronize', 'ready_for_review', 'converted_to_draft']) {
+    assert(ci.on.pull_request.types.includes(event), `PR CI must run on ${event}`);
+  }
+  assert.equal(ci.on.pull_request['paths-ignore'], undefined,
+    'Required PR guards must still run for documentation-only changes');
+  assert.deepEqual(ci.on.push['paths-ignore'], ['**/*.md', 'docs/**']);
   assert.equal(ci.permissions.contents, 'read');
   assert.equal(ci.concurrency['cancel-in-progress'], true);
-  assert(ci.on.pull_request.types.includes('ready_for_review'));
-  assert(ci.on.pull_request.types.includes('converted_to_draft'));
-  assert(ci.on.pull_request['paths-ignore'].includes('**/*.md'));
   assert(ci.on.push.branches.includes('main'));
-  assert(ci.on.push['paths-ignore'].includes('docs/**'));
   assert.equal(regression.on.pull_request, undefined);
   assert.equal(regression.on.push, undefined, 'Main regression runs once through the release dependency');
   assert(Object.hasOwn(regression.on, 'workflow_call'));
   assert(Object.hasOwn(regression.on, 'workflow_dispatch'));
   const fast = ci.jobs['lint-and-test'];
   assert.equal(fast.services, undefined, 'PR must not boot services');
-  assert.equal(fast['timeout-minutes'], 10);
-  assert(fast.if.includes('github.event.pull_request.draft'));
+  assert.equal(fast['timeout-minutes'], 5, 'CI must remain within the documented five-minute budget');
+  assert.equal(fast.if, '${{ github.event_name != \'pull_request\' || !github.event.pull_request.draft }}',
+    'Drafts may skip checks, but ready_for_review must run them');
   assert.equal(fast.steps.find(step => step.uses?.startsWith('actions/checkout@')).with['fetch-depth'], 0,
     'Release version guard needs complete tag history');
   const runs = fast.steps.filter(step => step.run).map(step => step.run);
-  assert(runs.includes('npm run build'));
   assert(runs.includes('npm run ci:fast'));
+  assert(!runs.includes('npm run build'), 'ci:fast already includes the build');
   assert(!runs.some(run => /\bnpm test\b|test:(?:unit|site|security)|npm audit|node server\.js|curl|git push/.test(run)));
   assert(!fast.steps.some(step => step['continue-on-error'] || step.if === 'false'));
+  const commitlint = fast.steps.find(step => step.name === 'Validate commit messages (Conventional Commits)');
+  assert(commitlint, 'PR commitlint guard must remain enabled');
+  assert.equal(commitlint.if, '${{ github.event_name == \'pull_request\' }}');
+  assert.equal(commitlint.env.BASE_SHA, '${{ github.event.pull_request.base.sha }}');
+  assert.equal(commitlint.env.HEAD_SHA, '${{ github.event.pull_request.head.sha }}');
+  assert.equal(commitlint.run, 'npx --no-install commitlint --from "$BASE_SHA" --to "$HEAD_SHA" --verbose');
+  const collisionGuard = fast.steps.find(step => step.name === 'Cache-key collision guard (vs checked-out origin/main)');
+  assert(collisionGuard, 'PR asset-version collision guard must remain enabled');
+  assert.equal(collisionGuard.if, '${{ github.event_name == \'pull_request\' }}');
+  assert.equal(collisionGuard.run, 'node scripts/asset-version-collision-guard.js');
   const regressionSteps = regression.jobs['full-regression'].steps;
   assert(regressionSteps.some(step => step.run === 'npm test'));
   assert(regressionSteps.some(step => step.name === 'Audit production dependencies'));
@@ -80,6 +93,16 @@ async function main() {
     value => { value.jobs['lint-and-test'].steps.push({ run: 'npm test' }); },
     value => { value.jobs['lint-and-test'].services = { postgres: {} }; },
     value => { value.jobs['lint-and-test'].steps = []; },
+    value => { value.jobs['lint-and-test']['timeout-minutes'] = 10; },
+    value => {
+      value.jobs['lint-and-test'].steps = value.jobs['lint-and-test'].steps
+        .filter(step => step.name !== 'Validate commit messages (Conventional Commits)');
+    },
+    value => {
+      value.jobs['lint-and-test'].steps = value.jobs['lint-and-test'].steps
+        .filter(step => step.name !== 'Cache-key collision guard (vs checked-out origin/main)');
+    },
+    value => { value.jobs['lint-and-test'].steps.push({ run: 'npm run build' }); },
   ]) {
     const broken = structuredClone(ci);
     mutate(broken);
