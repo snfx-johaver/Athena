@@ -1,4 +1,4 @@
-import { createCalendarWidget } from '../frost/calendarWidget.js?v=15';
+import { createCalendarWidget } from '../frost/calendarWidget.js?v=16';
 import { createWidgetLayoutStore } from '../frost/widgetLayoutStore.js?v=23';
 import { draftNavigatorRequest } from '../frost/navigatorWidget.js?v=26';
 

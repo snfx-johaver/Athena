@@ -29,7 +29,7 @@ class CalendarIcon extends HTMLElement {
 customElements.define('ha-icon', CalendarIcon);
 customElements.define('ha-ripple', class extends HTMLElement {});
 customElements.define('ha-card', class extends HTMLElement {});
-await import('/vendor/calendar-card-pro/calendar-card-pro.js?v=7');
+await import('/vendor/calendar-card-pro/calendar-card-pro.js?v=8');
 
 const host = document.getElementById('calendar');
 let card = null, hass = null, sequence = 0;
@@ -57,6 +57,7 @@ function applyTheme(data) {
 function configure(data) {
   reset();
   if (!data.config?.entities?.length) { host.textContent = 'Choose calendars in Settings.'; return; }
+  if (!data.calendars.length) { host.textContent = 'Calendars are unavailable. Reload calendars in Settings.'; return; }
   const states = Object.fromEntries(data.calendars.map(calendar => [calendar.entityId, {
     entity_id: calendar.entityId, state: 'off', attributes: { friendly_name: calendar.name, supported_features: 0 },
     last_changed: new Date().toISOString(), last_updated: new Date().toISOString(),

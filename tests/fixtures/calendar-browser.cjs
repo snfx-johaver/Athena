@@ -41,16 +41,23 @@ async function handleRequest(req, res) {
       res.end(`import {createCalendarWidget} from '/js/frost/calendarWidget.js';
       window.snfxCsrfFetch=fetch; window.SNFXTime={preferences:{siteTimeZone:'UTC',siteTimeFormat:'24'}};
       window.fixtureCalendar=createCalendarWidget({onConfig:config=>window.savedCalendarConfig=config,
+        fetch:(url,init)=>fetch(window.fixtureCalendarFailure&&url==='/api/frost/calendar'?url+'?fail=1':url,init),
         propose:text=>{document.querySelector('textarea.frost-input').value=text;return true;}});
       fixtureCalendar.configure({view:new URL(location.href).searchParams.get('view')||'list',
         entities:['${calendar.entityId}'],show_past_events:true});
       document.getElementById('host').append(fixtureCalendar.element);fixtureCalendar.start();`);
       return;
     }
+    if (url.pathname === '/api/communication/accounts') {
+      res.json({ accounts: [] }); return;
+    }
     if (url.pathname === '/api/frost/calendar') {
       let bytes = ''; for await (const chunk of req) bytes += chunk;
       const input = JSON.parse(bytes);
       res.setHeader('Content-Type', 'application/json');
+      if (input.operation === 'events' && url.searchParams.has('fail')) {
+        res.status(503).json({ message: 'Synthetic calendar provider denial.' }); return;
+      }
       res.end(JSON.stringify({ source: 'openclaw-m365', operation: input.operation, complete: true,
         checkedAt: new Date().toISOString(), ...(input.operation === 'calendars'
           ? { calendars: [calendar], defaultEntityId: calendar.entityId }

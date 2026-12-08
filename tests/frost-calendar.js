@@ -274,6 +274,66 @@ async function main() {
       assert.equal(rendered.event_tap_action.action, 'details');
     }
   });
+  await check('renderer adapter preserves event ranges and provider failures without external network access', async () => {
+    const vm = require('node:vm');
+    const source = fs.readFileSync(path.join(__dirname, '../public/js/frost/calendarFrame.js'), 'utf8');
+    const configure = source.match(/^function configure\(data\) \{[\s\S]*?^\}/m)?.[0];
+    const id = calendarEntityId('fixture'), pending = new Map(), posts = [];
+    let adapter;
+    const context = vm.createContext({
+      reset() {}, host: { append() {} }, URL, pending, setTimeout, clearTimeout,
+      send: (type, values) => posts.push({ type, ...values }),
+      document: { documentElement: { style: {} }, createElement: () => ({
+        setConfig() {}, set hass(value) { adapter = value; }, updateComplete: Promise.resolve(),
+      }) },
+    });
+    vm.runInContext(`let card = null, hass = null, sequence = 0; ${configure}`, context);
+    context.configure({ config: { entities: [id] }, calendars: [] });
+    assert.equal(adapter, undefined, 'unavailable calendars must not trigger renderer reads');
+    assert.match(context.host.textContent, /unavailable/);
+    context.configure({ config: { entities: [id] }, calendars: [{ entityId: id, name: 'Fixture' }] });
+    const read = adapter.callApi('GET', `calendars/${id}?start=${input.start}&end=${input.end}`);
+    const posted = posts.find(post => post.type === 'read');
+    assert.equal(posted.entityId, id); assert.equal(posted.start, input.start); assert.equal(posted.end, input.end);
+    const request = pending.get(posted.requestId);
+    clearTimeout(request.timer); pending.delete(posted.requestId);
+    request.reject(new Error('Synthetic provider denial'));
+    await assert.rejects(read, /Synthetic provider denial/);
+    for (const [method, target] of [['POST', `calendars/${id}`], ['GET', 'states'],
+      ['GET', 'calendars/calendar.other']]) {
+      await assert.rejects(adapter.callApi(method, target), /Unsupported calendar read/);
+    }
+    assert.equal(posts.filter(post => post.type === 'read').length, 1);
+    assert.equal(pending.size, 0);
+  });
+  await check('vendored renderer omits promotional startup output but keeps diagnostics and license attribution', () => {
+    const folder = path.join(__dirname, '../public/vendor/calendar-card-pro');
+    const renderer = fs.readFileSync(path.join(folder, 'calendar-card-pro.js'), 'utf8');
+    assert.equal(/console\.groupCollapsed|%c GitHub:|%c Description:/.test(renderer), false,
+      'renderer constructors must not print upstream promotion');
+    assert.match(renderer, /fetch(?:ing)? events for/);
+    assert.match(renderer, /console\.error/);
+    assert.match(fs.readFileSync(path.join(folder, 'LICENSE'), 'utf8'), /Copyright \(c\) 2025 Alex Pfau/);
+    assert.match(fs.readFileSync(path.join(folder, 'LICENSE'), 'utf8'), /Permission is hereby granted/);
+  });
+  await check('renderer fetch failures retain the actual provider error message instead of an empty Error spread', async () => {
+    const vm = require('node:vm');
+    const renderer = fs.readFileSync(path.join(__dirname, '../public/vendor/calendar-card-pro/calendar-card-pro.js'), 'utf8');
+    const logger = renderer.match(/function et\([\s\S]*?(?=function tt\()/)?.[0];
+    const prefix = renderer.match(/function at\([\s\S]*?(?=const st=)/)?.[0];
+    const fetchEvents = renderer.match(/async function mh\([\s\S]*?(?=function ph\()/)?.[0];
+    assert(logger && prefix && fetchEvents, 'exercise the shipped renderer fetch and logger');
+    const messages = [], id = calendarEntityId('fixture');
+    const context = vm.createContext({ Error, setTimeout, clearTimeout, Me: 30000,
+      Su: () => [id], it() {}, Xe: () => 0, Qe: { error: '' }, _e: 'Calendar',
+      console: { error: (...args) => messages.push(args) },
+    });
+    vm.runInContext(`${logger}${prefix}${fetchEvents}`, context);
+    const result = await context.mh({ callApi: async () => { throw new Error('Synthetic provider denial'); } },
+      [], { start: new Date(input.start), end: new Date(input.end) });
+    assert.equal(result.events.length, 0); assert.equal(result.failedEntities[0], id);
+    assert.match(messages.flat().join(' '), /Synthetic provider denial/);
+  });
   await check('native presentation admits bounded calendar display commands but not writes or other widgets', () => {
     const { validateWidgetPresentation } = require('../public/js/frost/widgetCoordinator');
     const policy = { knownWidgetIds: new Set(['calendar', 'clock']), enabledWidgetIds: new Set(['calendar', 'clock']),
@@ -309,22 +369,36 @@ async function main() {
       return element;
     };
     const { createCalendarWidget } = dom.load('calendarWidget.js', ['createCalendarWidget']);
-    let conversation = 'first', proposed = '';
+    let conversation = 'first', proposed = '', releaseDiscovery;
+    const discovery = new Promise(resolve => { releaseDiscovery = resolve; });
     const widget = createCalendarWidget({ document: doc, window: win,
       conversation: () => conversation, propose: value => { proposed = value; return true; },
       fetch: async url => url === '/api/communication/accounts'
         ? { ok: true, json: async () => ({ accounts: [] }) }
-        : ({ ok: true, json: async () => ({
-        source: 'openclaw-m365', operation: 'calendars', complete: true, checkedAt: new Date().toISOString(),
-        defaultEntityId: calendarEntityId('me'), calendars: [
-          { id: 'me', entityId: calendarEntityId('me'), name: 'Fixture calendar' },
-        ],
-      }) }) });
+        : { ok: true, json: async () => {
+          await discovery;
+          return {
+            source: 'openclaw-m365', operation: 'calendars', complete: true, checkedAt: new Date().toISOString(),
+            defaultEntityId: calendarEntityId('me'), calendars: [
+              { id: 'me', entityId: calendarEntityId('me'), name: 'Fixture calendar' },
+            ],
+          };
+        } } });
+    widget.configure({ entities: [calendarEntityId('me')] });
     doc.body.append(widget.element);
     widget.start(); await settle();
+    const initialFrame = widget.element.querySelector('iframe');
+    await listeners.message({ source: initialFrame.contentWindow, origin: win.location.origin,
+      data: { channel: 'frost-calendar', type: 'ready' } });
+    assert.equal(posts.some(post => post.type === 'configure'), false, 'discovery must precede renderer event reads');
+    releaseDiscovery(); await settle();
+    assert.equal(posts.filter(post => post.type === 'configure').length, 1, 'ready frame is configured after discovery');
+    widget.configure(widget.config()); await settle();
+    assert(widget.element.querySelector('iframe') === initialFrame, 'unchanged layout application must preserve the frame');
     const dialog = widget.element.querySelector('dialog'), form = dialog.querySelector('form');
     const settingsButton = dom.button(widget.element, 'Calendar settings');
-    assert.equal(dialog.open, false, 'discovery without a selection must not open settings');
+    assert.equal(widget.element.querySelector('a'), null, 'calendar settings must not link to an upstream integration');
+    assert.equal(dialog.open, false, 'calendar discovery must not open settings');
     assert.equal(widget.element.querySelector('.frost-calendar-content').contains(form), false);
     assert.equal(settingsButton.getAttribute('aria-haspopup'), 'dialog');
     settingsButton.fire('click');
@@ -359,6 +433,8 @@ async function main() {
     assert.equal(widget.context(), null);
     send({ type: 'selected', calendarId: calendarEntityId('me'), eventId: 'event' });
     assert.equal(widget.context().eventId, 'event');
+    widget.configure(widget.config());
+    assert.equal(widget.context().eventId, 'event', 'unchanged settings must retain the selected event');
     dom.button(widget.element, 'Edit selected event').fire('click');
     assert.match(proposed, /Re-read this exact event/);
     assert.match(proposed, /"eventId":"event"/);

@@ -52,7 +52,7 @@ export function createCalendarWidget(options = {}) {
     content: settingsContent, close: () => settingsDialog.close(), closeLabel: 'Close calendar settings', document: doc });
   const fields = new Map();
   let config = validate({}), calendars = [], frame = null, active = false, generation = 0, selected = null;
-  let ready = false, discoveryPending = false, readsPending = 0, readFailures = [], discoveryFailures = [];
+  let ready = false, discoveryPending = false, calendarsLoaded = false, readsPending = 0, readFailures = [], discoveryFailures = [];
   let configurationId = 0, displayReady = false, queuedCommands = [];
   const controllers = new Set();
   const eventDialogs = new Set();
@@ -71,7 +71,7 @@ export function createCalendarWidget(options = {}) {
       : win.matchMedia('(prefers-color-scheme: dark)').matches });
   }
   function sendConfig() {
-    if (!ready) return;
+    if (!ready || !calendarsLoaded) return;
     displayReady = false;
     post('configure', { configurationId: ++configurationId, config, calendars, language: doc.documentElement.lang || win.navigator.language || 'en',
       timeZone: win.SNFXTime?.preferences.siteTimeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -156,7 +156,7 @@ export function createCalendarWidget(options = {}) {
   }
   const calendarChoices = node('div', 'frost-calendar-choices');
   const advanced = node('textarea'); advanced.rows = 10; advanced.maxLength = 60000;
-  advanced.setAttribute('aria-label', 'Advanced Calendar Card Pro options');
+  advanced.setAttribute('aria-label', 'Advanced calendar options');
   function field(label, input, parent = settings) {
     const wrapper = node('label', 'frost-native-field', label); wrapper.append(input); parent.append(wrapper); return input;
   }
@@ -169,7 +169,7 @@ export function createCalendarWidget(options = {}) {
     catch (error) { notice(error.message, true); return; }
     for (const controller of controllers) controller.abort();
     generation++; readsPending = 0; readFailures = []; discoveryFailures = [];
-    discoveryPending = false; selected = null; calendars = [];
+    discoveryPending = false; calendarsLoaded = false; selected = null; calendars = [];
     options.onConfig?.(config); post('reset'); void discoverCalendars();
   });
   settings.append(discover, calendarChoices);
@@ -223,11 +223,8 @@ export function createCalendarWidget(options = {}) {
   }
   const extras = node('details'); extras.append(node('summary', '', 'All options'));
   extras.append(node('p', 'frost-native-message', 'Layout overrides, filters, labels and typography.'));
-  field('Calendar Card Pro options (JSON)', advanced, extras);
-  const reference = node('a', '', 'Option reference');
-  reference.href = 'https://calendar-card-pro.alexpfau.com/reference/configuration';
-  reference.target = '_blank'; reference.rel = 'noopener noreferrer';
-  extras.append(reference); settings.append(extras);
+  field('Calendar options (JSON)', advanced, extras);
+  settings.append(extras);
   const save = node('button', '', 'Apply settings'); save.type = 'submit'; settings.append(save);
   function renderSettings(value = config, updateJson = true) {
     agent.value = value.agentId;
@@ -344,6 +341,7 @@ export function createCalendarWidget(options = {}) {
         }));
       });
       discoveryFailures = failures;
+      calendarsLoaded = true;
       renderSettings(); sendConfig();
       if (failures.length) notice(failures.join(' '), true);
       else if (!config.entities.length) notice('Choose calendars using the settings cogwheel.');
@@ -425,7 +423,7 @@ export function createCalendarWidget(options = {}) {
   }
   function createFrame() {
     frame = node('iframe', 'frost-calendar-frame');
-    frame.title = 'Calendar'; frame.src = '/ui/calendar.html?v=10';
+    frame.title = 'Calendar'; frame.src = '/ui/calendar.html?v=11';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     frame.setAttribute('allow', 'fullscreen'); frame.referrerPolicy = 'no-referrer';
     host.append(frame);
@@ -487,7 +485,7 @@ export function createCalendarWidget(options = {}) {
   const themeObserver = new win.MutationObserver(theme);
   themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode'] });
   function stop() {
-    active = false; generation++; ready = false; discoveryPending = false;
+    active = false; generation++; ready = false; discoveryPending = false; calendarsLoaded = false;
     if (settingsDialog.open) settingsDialog.close();
     for (const dialog of eventDialogs) dialog.close();
     displayReady = false; queuedCommands = [];
@@ -518,7 +516,9 @@ export function createCalendarWidget(options = {}) {
   destroy() { stop(); themeObserver.disconnect(); win.removeEventListener('message', message); win.removeEventListener('snfx:time-settings', sendConfig); },
   configure(value) {
     if (settingsDialog.open || [...eventDialogs].some(dialog => dialog.open)) return false;
-    config = validate(value || {}); views.value = config.view; selected = null;
+    const next = validate(value || {});
+    if (JSON.stringify(next) === JSON.stringify(config)) return true;
+    config = next; views.value = config.view; selected = null;
     if (active) {
       stop(); active = true; createFrame(); void loadAccounts();
       if (options.surface !== 'page' || config.accountIds.length) void discoverCalendars();
