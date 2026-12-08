@@ -148,8 +148,8 @@ async function heartSectionContract() {
   let resets = 0, renders = 0;
   const site = { SNFXProductModules: { 'home-automation': { enabled: true } },
     resetHeart() { resets++; }, addEventListener(name, callback) { listeners.set(name, callback); } };
-  new Function('window', 'fetch', 'renderSections', app.slice(reloadStart, reloadEnd))(
-    site, async () => ({ ok: true, json: async () => ({ sections: [] }) }), () => { renders++; });
+  new Function('window', 'fetch', 'renderSections', 'frostStandalonePage', app.slice(reloadStart, reloadEnd))(
+    site, async () => ({ ok: true, json: async () => ({ sections: [] }) }), () => { renders++; }, false);
   assert.equal(typeof listeners.get('snfx:product-modules'), 'function', 'Module listener must register outside the reload function');
   const publish = async enabled => {
     listeners.get('snfx:product-modules')({ detail: { 'home-automation': { enabled } } });
