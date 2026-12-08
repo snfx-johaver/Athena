@@ -1,4 +1,5 @@
-import { widgetIcon } from './widgetIcons.js?v=7';
+// Keep the opaque frame's CORS response separate from a previously cached page response.
+import { widgetIcon } from './widgetIcons.js?v=6&context=calendar';
 
 // The third-party renderer's cache is private to this frame, never browser storage.
 const cache = new Map();
