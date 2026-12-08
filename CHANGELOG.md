@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.108.1](https://github.com/snfx-johaver/Athena/compare/v5.108.0...v5.108.1) (2026-12-08)
+
+
+### Fixed
+
+* **home:** align section and contain forge overflow ([747d98a](https://github.com/snfx-johaver/Athena/commit/747d98a604bb6289db7629547867e2b23e0cb799))
+
 ## [5.108.0](https://github.com/snfx-johaver/Athena/compare/v5.107.0...v5.108.0) (2026-12-08)
 
 
