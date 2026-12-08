@@ -185,13 +185,12 @@ export function createNavigatorWidget(options = {}) {
   origin.addEventListener('input', () => { currentOriginSelected = false; originEdited = true; });
   let displayState = 'expanded', map = null, mapLoading = false, mapGeneration = 0;
   const updateGlobalQuality = event => {
-    visualQuality = visualModeLevels[event.detail] ?? visualModeLevels[getVisualMode()] ?? 2;
+    const nextQuality = visualModeLevels[event.detail] ?? visualModeLevels[getVisualMode()] ?? 2;
+    if (nextQuality === visualQuality) return;
+    visualQuality = nextQuality;
     adaptedQuality = null;
     updateQuality();
     map?.quality(visualQuality);
-    if (['raster', 'unavailable'].includes(visualStatus) && visualQuality > 0) {
-      cancelMorph(); destroyMap(); void loadMap();
-    }
   };
   win.addEventListener('snfx-visual-mode-change', updateGlobalQuality);
   let localDisplayRequested = false;
@@ -274,7 +273,7 @@ export function createNavigatorWidget(options = {}) {
     widgetIconButton('Compare modes', 'compare', () => void mutate({ operation: 'compare-travel-modes' }), doc),
     widgetIconButton('Avoid tolls', 'toll', () => void mutate({ operation: 'calculate-route', avoidTolls: true }), doc),
     widgetIconButton('Save journey for 24 hours', 'save', () => void mutate({ operation: 'create-journey', persistent: true }), doc),
-    widgetIconButton('Clear journey', 'trash', () => { destroyMap(); void mutate({ operation: 'clear' }); }, doc));
+    widgetIconButton('Clear journey', 'trash', () => void mutate({ operation: 'clear' }), doc));
   const calendarButtons = [
     widgetIconButton(assistantText("Build today's Day Path through Frost"), 'calendar', () => proposeNative('day'), doc),
     widgetIconButton('Review calendar travel block', 'calendar', () => proposeNative('travel-block'), doc),
@@ -349,13 +348,16 @@ export function createNavigatorWidget(options = {}) {
     event.preventDefault();
     const sameDestination = state?.journey && destination.value === (state.journey.destination.symbolicName || state.journey.destination.name);
     const from = !originEdited && !sameDestination || !origin.value.trim() || origin.value === 'Current location' ? 'CURRENT_LOCATION' : origin.value;
+    if (from === 'CURRENT_LOCATION' && !receipt?.currentLocation?.available) {
+      notice('Use my location or enter an origin before checking routes.', true); return;
+    }
     void mutate({ operation: 'calculate-route', origin: from,
       destination: destination.value, mode: selectedMode });
   });
   searchForm.addEventListener('submit', event => { event.preventDefault(); void mutate({ operation: 'search-places', query: search.value }); });
   async function request(input) {
     const identity = conversation();
-    if (!identity.id) throw new Error(assistantText('Start an OpenClaw conversation with Frost before planning a journey.'));
+    if (!identity.id) throw new Error('Navigator conversation is unavailable. Refresh before retrying.');
     if (conversationId !== identity.id) reset(identity.id);
     const current = generation;
     const controller = new AbortController(); controllers.add(controller);
@@ -392,6 +394,8 @@ export function createNavigatorWidget(options = {}) {
       return false;
     }
     if (conversationId !== conversation().id) reset(conversation().id);
+    if (!state && !await refresh()) return false;
+    if (!state || conversationId !== conversation().id) return false;
     if (input.operation === 'clear') { locationGeneration++; pendingLocation = null; locationButton.disabled = false; }
     busy = true; panel.setAttribute('aria-busy', 'true');
     updateOrb();
@@ -422,13 +426,18 @@ export function createNavigatorWidget(options = {}) {
     }
   }
   async function refresh(announce = false) {
-    if (!active || busy || !conversation().id) return;
-    if (conversationId !== conversation().id) reset(conversation().id);
+    if (!active || busy) return false;
     busy = true;
-    const current = generation;
+    let current = generation;
     try {
+      if (!conversation().id) {
+        const id = await options.ensureConversation?.(() => active && current === generation);
+        if (!active || !id || id !== conversation().id) return false;
+      }
+      if (conversationId !== conversation().id) reset(conversation().id);
+      current = generation;
       const result = await request({ operation: 'snapshot' });
-      if (!result) return;
+      if (!result) return false;
       const changed = state?.revision !== result.state.revision;
       if (changed) handoffReview.replaceChildren();
       const nextDisplay = state?.revision === result.state.revision || !state && localDisplayRequested
@@ -438,6 +447,7 @@ export function createNavigatorWidget(options = {}) {
         ? 'Choose one of the highlighted places, then complete the route.'
         : state.journey?.status === 'stale' ? 'Route estimate expired. Recalculate before relying on departure.'
           : state.journey ? assistantText('Journey synchronized with Frost.') : assistantText('Ask Frost where you want to go.'));
+      return true;
     } catch (error) { if (current === generation) notice(error.message, true); }
     finally { busy = false; void shareLocation(); requestDefaultLocation(); }
   }
@@ -461,10 +471,11 @@ export function createNavigatorWidget(options = {}) {
     const version = ++mapGeneration;
     mapStatus.textContent = 'Loading map...';
     try {
-      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=16'));
-      if (version !== mapGeneration || !active || body.hidden) return;
+      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=17'));
+      const shouldMount = () => version === mapGeneration && active && !body.hidden;
+      if (!shouldMount()) return;
       const created = await module.createNavigatorMap(mapHost, receipt?.mapConfiguration, {
-        onSelect: select, onView: value => { mapView = value; openMorph(); }, quality: visualQuality,
+        onSelect: select, onView: value => { mapView = value; openMorph(); }, quality: visualQuality, shouldMount,
         onVisualStatus: status => {
           if (version !== mapGeneration) return;
           if (status.startsWith('quality:')) {
@@ -477,13 +488,14 @@ export function createNavigatorWidget(options = {}) {
           mapStatus.textContent = status === 'initializing' ? 'Loading Google map. Enhanced visuals wait for its vector renderer.'
             : status === 'ready' ? 'Google vector map. Route energy shows a plan, not live vehicle tracking.'
             : status === 'unconfigured' ? 'Google map. Enhanced visuals require a configured vector map ID.'
-              : status === 'raster' ? 'Google selected raster rendering; enhanced visuals are off. Change Visual Mode in the Theme & Visuals widget to retry. If it persists, check edge://gpu in the browser running Navigator; an enabled acceleration setting alone does not confirm hardware WebGL.'
+              : status === 'raster' ? "Google fell back to raster rendering; enhanced visuals are off. Use Reload map to retry. If it persists, check the configured map ID and this browser's WebGL support."
               : 'Google map. Enhanced WebGL layer unavailable; standard route controls remain available.';
           if (status === 'ready') openMorph();
           else cancelMorph();
         },
       });
-      if (version !== mapGeneration || !active || body.hidden) { created.destroy(); return; }
+      if (!created) return;
+      if (!shouldMount()) { created.destroy(); return; }
       map = created; updateMap();
       map.drivingSafe(state?.drivingSafe === true, visualQuality);
       map.activity(busy ? 'checking' : panel.dataset.voiceState || 'idle');
@@ -621,6 +633,9 @@ export function createNavigatorWidget(options = {}) {
   }
   async function reviewHandoff() {
     if (busy || !active) return;
+    if (conversationId !== conversation().id) reset(conversation().id);
+    if (!state && !await refresh()) return;
+    if (!state || conversationId !== conversation().id) return;
     try {
       const result = await request({ operation: 'handoff-navigation', expectedRevision: state?.revision });
       if (!result) return;

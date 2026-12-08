@@ -8,6 +8,14 @@ Once enabled or opened, Navigator starts expanded and loads its configured map
 automatically; collapse/minimize still releases the map. The existing Frost
 composer and microphone remain in the existing conversation.
 
+Navigator can be used before sending a chat message. Opening it reuses the
+selected conversation or creates only its normal conversation/session metadata
+through the existing APIs, preserving the selected Chat/Code/Agent context.
+An owned legacy conversation with no native session is materialized using
+stock `sessions.create` without starting a model run. Explicit removed native
+bindings are never recreated. The widget loads a snapshot before sending
+revision-dependent operations; no dummy prompt or shared journey is created.
+
 The Home Automation car map separately reads only the Google browser map
 configuration through an authenticated, CSRF-protected request and the native
 plugin's `operator.read` map-configuration method. It needs no selected
@@ -42,6 +50,14 @@ in the existing OpenClaw runtime separately from the Athena app update.
   that can expire while a map is off-screen. A confirmed raster fallback
   releases the cinematic overlay and preserves standard map controls; it is
   not reported as a successful WebGL initialization.
+  Enhanced overlays require both actual vector rendering and the SDK's WebGL
+  overlay capability. Obsolete asynchronous mounts cannot create a new map.
+  Visual-mode changes and clearing a journey do not recreate a fallback map;
+  **Reload map** is the explicit renderer retry. The shared car map requests
+  standard raster rendering, even when a vector map ID is configured.
+  Markers use `AdvancedMarkerElement` when available, including raster maps
+  with a configured map ID, or projectable accessible buttons otherwise.
+  Neither path uses the deprecated `google.maps.Marker`.
 - Icon-first action and travel-mode controls with accessible names/tooltips,
   compact 20-pixel desktop buttons with 44-pixel touch targets on mobile/touch
   screens, compact route metrics and graphical journey stages.
@@ -178,6 +194,10 @@ explicit from-to origin uses current location, not the previous journey's origin
 Route-only follow-ups keep the existing journey; a current-location origin is
 resolved against the latest unexpired observation. Explicit from-to requests
 always retain their supplied origin. Permission denial is not retried on polling.
+While a position is missing or permission is pending/denied, route submission
+asks the user to **Use my location** or enter an origin instead of sending a
+current-location route without coordinates. A native `current-location-required`
+rejection also returns that actionable message, not a generic provider failure.
 Frost can use that token for 15 minutes; normal prompt context includes only
 availability and observation time, never raw browser coordinates. Selection
 does not calculate a route or change Home. Conversation switches, account

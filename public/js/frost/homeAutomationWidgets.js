@@ -954,13 +954,14 @@
       }
       const latitude = Number(target.dataset.latitude), longitude = Number(target.dataset.longitude);
       if (!finite(latitude) || !finite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new Error('Location unavailable.');
-      const module = await (loadMapModule ? loadMapModule() : import('./navigatorMap.js?v=16'));
+      const module = await (loadMapModule ? loadMapModule() : import('./navigatorMap.js?v=17'));
       if (destroyed || !target.isConnected || !root.contains(target)) return;
       const host = target.parentElement.querySelector('.frost-ha-map');
       if (!host) throw new Error('Map container unavailable.');
       host.replaceChildren();
       let map = null, zoomApplied = false;
-      map = await module.createNavigatorMap(host, configuration, { quality: 0,
+      map = await module.createNavigatorMap(host, configuration, { quality: 0, enhanced: false,
+        shouldMount: () => !destroyed && target.isConnected && root.contains(target),
         onSelect: () => { if (target.dataset.mapProfile === 'true' && typeof onNavigate === 'function') {
           void Promise.resolve(onNavigate({ capabilityId: target.dataset.haMap, map: true })).catch(error => {
             if (!destroyed && typeof onError === 'function') onError(error);
@@ -972,6 +973,7 @@
             map.zoom(Number(target.dataset.mapZoom) - view.zoom);
           }
         } });
+      if (!map) return;
       if (destroyed || !target.isConnected || !root.contains(target)) { map.destroy(); return; }
       const location = { id: target.dataset.haMap, name: target.dataset.mapLabel || 'Vehicle',
         coordinates: { latitude, longitude } };

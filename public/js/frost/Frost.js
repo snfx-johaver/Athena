@@ -2,13 +2,13 @@ import { assistantText } from './identity.js?v=4';
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=6';
 import { attachHomeAutomationEditor } from './homeAutomationEditor.js?v=4';
 import { isFrostDialogBackdropClick } from './dialogWindow.js?v=3';
-import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=12';
+import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=13';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=3';
 import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=23';
 import { createMediaWidget } from './mediaWidgets.js?v=7';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=9';
 import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=17';
-import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=27';
+import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=28';
 import { createCallsWidget } from './callsWidget.js?v=8';
 import { widgetIcon } from './widgetIcons.js?v=6';
 import { solarPhase } from './solarPhase.js?v=1';
@@ -1830,6 +1830,7 @@ async function setupVoice() {
     const themeSelectorWidget = createThemeSelectorWidget();
     const navigatorWidget = createNavigatorWidget({
       conversation: () => window._frostNavigatorConversation?.() || { id: '' },
+      ensureConversation: isCurrent => window._frostEnsureNavigatorConversation?.(isCurrent),
       calendarAvailable: () => catalog.some(item => item.id === 'calendar'),
       openWidget: id => {
         const result = applyTargetedWidgetCommand({ action: 'open', ids: [id] }, `Open ${id} widget`);
