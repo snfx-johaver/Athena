@@ -323,6 +323,80 @@ async function main() {
         delete sessions.sonos;
       }
     });
+    await check('persisted retired HUB placements load without writes and normalize on a revision-checked save', async () => {
+      const { CATALOG, normalizeEnabled } = require('../lib/widgetCatalog');
+      const { defaultColumns } = require('../public/js/communication/contactsConfig');
+      assert.equal(CATALOG.some(item => item.id === 'agent-hub'), false);
+      assert.deepEqual(normalizeEnabled(['agent-hub', 'clock']), ['clock']);
+      const savedId = `saved-${crypto.randomUUID()}`;
+      const retained = { ...layout().widgets.clock, span: 'full', height: 360,
+        floating: { x: 25, y: 30, width: 640, height: 480 } };
+      const stored = {
+        columns: { left: 6, right: 4 },
+        widgets: { 'agent-hub': copy(retained), clock: retained },
+        contacts: { columns: defaultColumns(), savedLayouts: [], defaultLayoutId: '' },
+        savedLayouts: [{ id: savedId, name: 'Evening', subtitle: 'Retained preferences',
+          columns: { left: 2, right: 3 },
+          widgets: { clock: { ...retained, minimized: false }, 'agent-hub': copy(retained) } }],
+        activeLayoutId: savedId,
+      };
+      const expected = copy(stored);
+      delete expected.widgets['agent-hub'];
+      delete expected.savedLayouts[0].widgets['agent-hub'];
+      pool.rows.set('instance', { revision: 12, layout: copy(stored) });
+      try {
+        const response = await api();
+        assert.equal(response.status, 200);
+        assert.deepEqual(response.data, {
+          accountScope: widgetAccountScope('admin:11'), revision: 12, layout: expected,
+        });
+        assert.deepEqual((await client().store.load()).layout, expected);
+        assert.deepEqual((await api('b')).data.layout, expected);
+        assert.deepEqual(validateWidgetLayout(expected), expected, 'normalization is idempotent');
+        assert.deepEqual(pool.rows.get('instance'), { revision: 12, layout: stored }, 'reads do not rewrite storage');
+        const body = { expectedAccountScope: widgetAccountScope('admin:11'), revision: 12, layout: stored };
+        assert.equal((await api('b', 'PUT', body)).data.code, 'WIDGET_ACCOUNT_CHANGED');
+        const stale = await api('a', 'PUT', { ...body, revision: 11 });
+        assert.equal(stale.status, 409);
+        assert.equal(stale.data.code, 'WIDGET_LAYOUT_CONFLICT');
+        assert.equal(stale.data.revision, 12);
+        assert.deepEqual(pool.rows.get('instance'), { revision: 12, layout: stored });
+        const saved = await api('a', 'PUT', body);
+        assert.equal(saved.status, 200);
+        assert.equal(saved.data.revision, 13);
+        assert.deepEqual(pool.rows.get('instance'), { revision: 13, layout: expected });
+        assert.deepEqual((await client().store.load()).layout, expected);
+      } finally { pool.rows.clear(); }
+    });
+    await check('retirement compatibility still rejects malformed and unknown root or named placements', async () => {
+      const savedId = `saved-${crypto.randomUUID()}`;
+      const placement = layout().widgets.clock;
+      for (const widgets of [
+        { 'agent-hub': null },
+        { 'agent-hub': { ...placement, column: 6 } },
+        { 'agent-hub': { ...placement, floating: { x: 0, y: 0, width: 1, height: 1 } } },
+        { 'agent-hub': placement, clock: { ...placement, removed: 'false' } },
+        { 'agent-hub': placement, invented: placement },
+        { 'agent-hub-life': placement },
+        { 'agent-scout': placement },
+      ]) {
+        for (const value of [
+          { ...layout(), widgets },
+          { ...layout(), savedLayouts: [{ id: savedId, name: 'Invalid', subtitle: '',
+            columns: layout().columns, widgets }] },
+        ]) {
+          assert.throws(() => validateWidgetLayout(value), /Invalid widget placement:/);
+          pool.rows.set('instance', { revision: 12, layout: copy(value) });
+          try {
+            assert.equal((await api()).status, 503);
+            assert.equal((await api('a', 'PUT', {
+              expectedAccountScope: widgetAccountScope('admin:11'), revision: 12, layout: value,
+            })).status, 400);
+            assert.deepEqual(pool.rows.get('instance'), { revision: 12, layout: value });
+          } finally { pool.rows.clear(); }
+        }
+      }
+    });
     await check('alternate credentials share one atomic layout and body/query cannot select a storage owner', async () => {
       const result = await api('a', 'PUT', {
         expectedAccountScope: widgetAccountScope('admin:11'), revision: 0, layout: layout(), owner_id: 'admin:22',
