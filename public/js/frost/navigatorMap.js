@@ -95,10 +95,10 @@ export async function createNavigatorMap(host, configuration, {
     });
     let remove;
     if (availableMarkers) {
-      const marker = new AdvancedMarkerElement({ map, position, title, anchorTop: '-50%' });
+      const marker = new AdvancedMarkerElement({ map, position, title, anchorTop: '-50%', gmpClickable: true });
       marker.append(element);
-      const click = marker.addListener('click', select);
-      remove = () => { click.remove(); marker.map = null; };
+      marker.addEventListener('gmp-click', select);
+      remove = () => { marker.removeEventListener('gmp-click', select); marker.map = null; };
     } else {
       // A key without a map ID still supports ordinary route markers.
       const button = host.ownerDocument.createElement('button');

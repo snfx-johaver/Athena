@@ -899,9 +899,12 @@ test('day map selection uses supplied geometry, preserves uncertain status and s
   dom.globals.globalThis = { google: { maps: {
     importLibrary: async () => ({ ColorScheme: { DARK: 'dark' }, RenderingType: { RASTER: 'RASTER' },
       AdvancedMarkerElement: class extends Overlay {
-        constructor(options) { super(options); markers.push(this); }
+        constructor(options) { super(options); this.events = new EventTarget(); markers.push(this); }
         append(content) { this.content = content; }
-        addListener(event, callback) { super.addListener(event, callback); return { remove() {} }; }
+        addListener() { assert.fail('advanced markers must use a single DOM activation event'); }
+        addEventListener(...args) { this.events.addEventListener(...args); }
+        removeEventListener(...args) { this.events.removeEventListener(...args); }
+        activate() { this.events.dispatchEvent(new Event('gmp-click')); }
       } }),
     Map: class {
       addListener(name, callback) { listeners.set(name, callback); return { remove() { listeners.delete(name); } }; }
@@ -941,10 +944,16 @@ test('day map selection uses supplied geometry, preserves uncertain status and s
   markerPane.children[0].fire('click');
   capability = true; listeners.get('mapcapabilities_changed')();
   assert.equal(markerPane.children.length, 0, 'advanced markers replace rather than duplicate projectable fallback buttons');
-  markers[0].listeners.click();
+  assert.equal(markers[0].gmpClickable, true, 'Google must enable keyboard navigation and activation');
+  markers[0].activate();
   assert.deepEqual(selections, [{ kind: 'day-event', id: 'two' }, { kind: 'day-event', id: 'one' }, { kind: 'day-event', id: 'one' }]);
   assert.ok(markers[1].title.includes('impossible'));
   map.update(null, [], { dayPath, selectedDayEventId: 'one' });
+  const afterReplacement = selections.length;
+  markers[0].activate();
+  assert.equal(selections.length, afterReplacement, 'replaced markers must no longer select anything');
+  markers.at(-1).activate();
+  assert.equal(selections.length, afterReplacement + 1, 'one keyboard or mouse activation must select once');
   assert.deepEqual(fits.at(-1), [{ lat: origin.coordinates.latitude, lng: origin.coordinates.longitude }]);
   dayPath[1].route.dataFreshness.validUntil = new Date(Date.now() - 1).toISOString();
   map.update(null, [], { dayPath, selectedDayEventId: 'two' });
