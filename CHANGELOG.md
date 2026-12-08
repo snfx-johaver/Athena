@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.108.2](https://github.com/snfx-johaver/Athena/compare/v5.108.1...v5.108.2) (2026-12-08)
+
+
+### Fixed
+
+* **navigator:** enable planning before first chat and recover widget errors ([#622](https://github.com/snfx-johaver/Athena/issues/622)) ([82d41e4](https://github.com/snfx-johaver/Athena/commit/82d41e4842fdab22f86233b2c214db85e41af50f))
+
 ## [5.108.1](https://github.com/snfx-johaver/Athena/compare/v5.108.0...v5.108.1) (2026-12-08)
 
 
