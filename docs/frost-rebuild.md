@@ -1150,6 +1150,12 @@ instead of listening, and the transcription deadline also covers reading the
 response body. These are capture/presentation corrections, not another agent
 loop. Consistent physical wake recognition still needs user acceptance.
 
+When speculative transcription returns 429, the wake listener reports rate
+limiting and stops its rolling recorder until the server's `Retry-After` deadline
+(or one minute if no valid deadline is supplied). It resumes only if still armed.
+This does not change committed-turn limits or establish the source of a reported
+429.
+
 Post-deployment acceptance also exposed a real startup failure: the browser
 reported granted permission but enumerated no devices, and acquisition failed
 with `Requested device not found`. That is not silence or a healthy idle

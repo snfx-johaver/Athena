@@ -32,7 +32,11 @@ export function createCameraLivePlayer({ video, fetcher, document: doc, onError,
     video.load();
     video.hidden = true;
     if (previous) {
-      void stopSession(previous).catch(onError);
+      const stoppedGeneration = generation;
+      void stopSession(previous).catch(error => {
+        if (stoppedGeneration === generation && !id && !starting) onError(error);
+        else console.warn('[Frost] Previous camera stream shutdown failed:', error.message);
+      });
     }
   }
   async function start(cameraId, revision) {
@@ -70,9 +74,12 @@ export function createCameraLivePlayer({ video, fetcher, document: doc, onError,
         hls = new Hls({ enableWorker: false, lowLatencyMode: true,
           backBufferLength: 0, maxBufferLength: 6, liveSyncDurationCount: 2 });
         hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (current === generation && data.fatal) {
+          const terminal = Hls.ErrorTypes?.NETWORK_ERROR && data.type === Hls.ErrorTypes.NETWORK_ERROR
+            && [401, 403, 404, 410].includes(data.response?.code);
+          if (current === generation && (data.fatal || terminal)) {
             stop();
-            onError(new Error('Camera stream interrupted. Refresh to reconnect.'));
+            onError(new Error(terminal ? 'Camera viewing session ended or permission changed. Refresh the viewer to review its state.'
+              : 'Camera stream interrupted. Refresh to reconnect.'));
           }
         });
         hls.loadSource(result.url);

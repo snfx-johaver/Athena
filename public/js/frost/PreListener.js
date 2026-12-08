@@ -181,6 +181,9 @@ export class PreListener {
     // shared 30/minute budget.
     this._lastSendAt = 0;
     this._sendTimes = [];
+    this._retryAt = 0;
+    this._retryTimer = null;
+    this._retryNotice = false;
 
     // Measured per capture and sent with the transcription, so the corpus can
     // later answer "what level was this room actually at" without anyone
@@ -312,6 +315,7 @@ export class PreListener {
     if (this._pollTimer) { clearInterval(this._pollTimer); this._pollTimer = null; }
     if (this._recycleTimer) { clearTimeout(this._recycleTimer); this._recycleTimer = null; }
     if (this._maxCaptureTimer) { clearTimeout(this._maxCaptureTimer); this._maxCaptureTimer = null; }
+    if (this._retryTimer) { clearTimeout(this._retryTimer); this._retryTimer = null; }
 
     // Drop any capture in flight. Audio recorded up to the moment Frost
     // started speaking is not worth the risk of the tail containing his voice.
@@ -394,6 +398,7 @@ export class PreListener {
     if (this._pollTimer) { clearInterval(this._pollTimer); this._pollTimer = null; }
     if (this._recycleTimer) { clearTimeout(this._recycleTimer); this._recycleTimer = null; }
     if (this._maxCaptureTimer) { clearTimeout(this._maxCaptureTimer); this._maxCaptureTimer = null; }
+    if (this._retryTimer) { clearTimeout(this._retryTimer); this._retryTimer = null; }
 
     // Detach the discard handler before stopping, so a recycle in flight does
     // not fire a send after teardown.
@@ -427,6 +432,10 @@ export class PreListener {
   // -------------------------------------------------------------------------
 
   _startRecorderCycle() {
+    if (Date.now() < this._retryAt) {
+      this._scheduleRetry();
+      return true;
+    }
     try {
       if (!this._claim?.stream) throw new Error('Microphone stream is unavailable');
       if (typeof MediaRecorder === 'undefined') throw new Error('This browser has no MediaRecorder');
@@ -463,6 +472,7 @@ export class PreListener {
       rec.start();
       this._recorder = rec;
       this._scheduleRecycle();
+      if (this._retryNotice) this._report(null);
       return true;
     } catch (err) {
       this._recorderUnavailable(err);
@@ -475,6 +485,40 @@ export class PreListener {
     this._teardown();
     this._setState(PRE_LISTENER_STATES.UNAVAILABLE);
     this._report({ ok: false, reason: 'recorder-failed', message: error.message });
+  }
+
+  _scheduleRetry() {
+    if (this._retryTimer) clearTimeout(this._retryTimer);
+    this._retryTimer = setTimeout(() => {
+      this._retryTimer = null;
+      if (this.running && !this._recorder) this._startRecorderCycle();
+    }, Math.min(Math.max(0, this._retryAt - Date.now()), 2147483647));
+  }
+
+  _throttle(retryAfter) {
+    const now = Date.now();
+    const value = typeof retryAfter === 'string' ? retryAfter.trim() : '';
+    const seconds = /^\d+$/.test(value) ? Number(value) : NaN;
+    const date = value && !Number.isFinite(seconds) ? Date.parse(value) : NaN;
+    const retryAt = Number.isSafeInteger(seconds) && seconds >= 0
+      ? now + seconds * 1000 : Number.isFinite(date) ? Math.max(now, date) : now + 60000;
+    this._retryAt = Math.max(this._retryAt, Number.isSafeInteger(retryAt) ? retryAt : now + 60000);
+    if (this._recycleTimer) { clearTimeout(this._recycleTimer); this._recycleTimer = null; }
+    if (this._maxCaptureTimer) { clearTimeout(this._maxCaptureTimer); this._maxCaptureTimer = null; }
+    const rec = this._recorder;
+    this._recorder = null;
+    this._capturing = false;
+    this._chunks = [];
+    this._acoustics = null;
+    if (rec && rec.state !== 'inactive') {
+      try { rec.ondataavailable = null; rec.onstop = null; rec.stop(); } catch (error) {
+        this._recorderUnavailable(error);
+        return;
+      }
+    }
+    this._scheduleRetry();
+    this._report({ ok: false, reason: 'transcribe-throttled',
+      message: `Wake listener rate limited; retrying in ${Math.ceil((this._retryAt - now) / 1000)} seconds.` });
   }
 
   _scheduleRecycle() {
@@ -588,6 +632,7 @@ export class PreListener {
    * against.
    */
   _maySend(now) {
+    if (now < this._retryAt || !this._recorder) return false;
     if (now - this._lastSendAt < VOICE_CONFIG.PRE_LISTENER_MIN_INTERVAL_MS) return false;
     const windowStart = now - 60000;
     this._sendTimes = this._sendTimes.filter((t) => t > windowStart);
@@ -599,7 +644,7 @@ export class PreListener {
   // -------------------------------------------------------------------------
 
   async _send(chunks) {
-    if (!this.running) return;
+    if (!this.running || Date.now() < this._retryAt) return;
     if (!chunks || chunks.length === 0) { this._syncState(); return; }
     const generation = this._generation;
     this._pendingTranscriptions++;
@@ -616,7 +661,7 @@ export class PreListener {
     try {
       const blob = new Blob(chunks, { type: (chunks[0] && chunks[0].type) || 'audio/webm' });
       const base64 = await this._blobToBase64(blob);
-      if (generation !== this._generation || !this.running) return;
+      if (generation !== this._generation || !this.running || Date.now() < this._retryAt) return;
 
       // BOUNDED. Until 5.24.8 this was a bare `fetch` with no deadline, and it
       // was the only transcribe call site in the codebase without one --
@@ -633,7 +678,8 @@ export class PreListener {
       // silence. See errors.js for why the deadline carries our own name.
       const res = await fetchWithDeadline(async (url, options) => {
         const response = await fetch(url, options);
-        return { ok: response.ok, status: response.status, data: response.ok ? await response.json() : null };
+        return { ok: response.ok, status: response.status,
+          retryAfter: response.headers?.get('Retry-After'), data: response.ok ? await response.json() : null };
       }, VOICE_CONFIG.WHISPER_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -660,6 +706,10 @@ export class PreListener {
       if (generation !== this._generation || !this.running) return;
 
       if (!res.ok) {
+        if (res.status === 429) {
+          this._throttle(res.retryAfter);
+          return;
+        }
         // A failed request is NOT a non-match. Reporting it as one would put a
         // dead backend and a silent room in the same bucket, which is the
         // distinction this whole surface exists to preserve.
@@ -730,6 +780,7 @@ export class PreListener {
   }
 
   _report(result) {
+    this._retryNotice = result?.reason === 'transcribe-throttled';
     try { this.onHeard(result); } catch (err) {
       // A display must not break the mic -- but it must not be INVISIBLE
       // either, and until 5.24.8 this was a bare `catch {}`. When the
