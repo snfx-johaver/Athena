@@ -856,7 +856,7 @@
       const host = document.getElementById('github-integration');
       if (!host.dataset.mounting) {
         host.dataset.mounting = 'true';
-        import('/js/githubAdmin.js?v=1').then(module => module.mountGithubAdmin(
+        import('/js/githubAdmin.js?v=2').then(module => module.mountGithubAdmin(
           document.getElementById('panel-integrations'), {
             headers: async () => { if (!csrfToken) await fetchCsrf(); return headers(); }, initHelp: initAdminHelp,
           })).catch(() => {

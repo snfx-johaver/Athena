@@ -169,7 +169,7 @@
       }
       var count = 0;
       boardData.repositories.forEach(function(repo) {
-        if (repo.status !== 'available') return;
+        if (repo.status !== 'available' && !repo.coreComplete) return;
         (repo.issues || []).forEach(function(issue) {
           var linked = (repo.pullRequests || []).filter(pr => pr.issueNumbers.includes(issue.number));
           var column = window.SNFXForgeBoard.boardColumn(issue, linked);
@@ -201,14 +201,15 @@
         });
       });
       var unavailable = boardData.repositories.filter(repo => repo.status !== 'available');
-      status.textContent = boardData.status === 'unavailable'
+      status.textContent = boardData.discoveryError || (boardData.status === 'unavailable'
         ? 'GitHub read access unavailable. Check widget credentials.'
         : boardData.status === 'not_configured'
-          ? 'No scoped repos. Add repos in Admin Forge.'
+          ? 'No visible repositories. Refresh or review exclusions in GitHub settings.'
         : unavailable.length
-          ? 'Some repos incomplete. Check access and refresh.'
-          : count ? count + ' scoped issues · read-only GitHub data'
-            : 'No forge-labelled issues found in scoped repositories.';
+          ? unavailable.slice(0, 3).map(repo => repo.repository + ': ' + (repo.reason || 'Evidence incomplete. Refresh to retry.')).join(' · ')
+            + (unavailable.length > 3 ? ' · ' + (unavailable.length - 3) + ' more incomplete repositories.' : '')
+          : count ? count + ' visible issues · read-only GitHub data'
+            : 'No forge-labelled issues found in visible repositories.');
     }
     function renderPullRequest() {
       prPanel.replaceChildren();
@@ -218,12 +219,13 @@
         return;
       }
       if (boardData.status === 'not_configured') {
-        status.textContent = 'No scoped repos. Add repos in Admin Forge.';
-        prPanel.textContent = 'No scoped repos. Add repos in Admin Forge.';
+        status.textContent = 'No visible repositories. Review GitHub settings.';
+        prPanel.textContent = 'No visible repositories. Review GitHub settings.';
         return;
       }
       status.textContent = (boardData.repositories || []).some(repo => repo.status !== 'available')
         ? 'Some repos incomplete. Check access and refresh.' : 'Read-only GitHub data.';
+      if (boardData.discoveryError) status.textContent = boardData.discoveryError;
       if (!selectedCard) {
         prPanel.textContent = 'Select a delivery card to view its pull request.';
         return;
@@ -241,6 +243,7 @@
         var state = doc.createElement('p');
         state.textContent = (pr.draft ? 'Draft' : pr.state === 'merged' ? 'Merged' : 'Review')
           + ' · CI ' + pr.ciState;
+        if (selectedCard.repo.reason) state.textContent += ' · ' + selectedCard.repo.reason;
         var counters = doc.createElement('p');
         counters.textContent = '+' + (pr.additions ?? '?') + ' / −' + (pr.deletions ?? '?')
           + ' · ' + (pr.changedFiles ?? '?') + ' files';
@@ -284,7 +287,7 @@
         return;
       }
       if (boardData.status === 'not_configured') {
-        status.textContent = 'No scoped repos. Add repos in Admin Forge.';
+        status.textContent = 'No visible repositories. Review GitHub settings.';
         return;
       }
       (boardData && boardData.repositories || []).forEach(function(repo) {
@@ -297,8 +300,10 @@
           var unavailable = doc.createElement('p');
           unavailable.textContent = repo.reason || 'GitHub access unavailable. Check repository permissions.';
           section.appendChild(unavailable);
-          healthTiles.appendChild(section);
-          return;
+          if (!repo.coreComplete) {
+            healthTiles.appendChild(section);
+            return;
+          }
         }
         var metrics = summarizeHealth(repo);
         var first = metrics.firstPass;
@@ -336,14 +341,18 @@
       });
       status.textContent = (boardData.repositories || []).some(repo => repo.status !== 'available')
         ? 'Some repos incomplete. Check access and refresh.' : 'Health uses read-only GitHub evidence.';
+      if (boardData.discoveryError) status.textContent = boardData.discoveryError;
     }
-    async function readBoard() {
+    async function readBoard(force = false) {
       var current = generation;
       var request = ++boardRequest;
       var health = activeTab === 'health';
       if (health) status.textContent = 'Loading health.';
       try {
-        var response = await options.fetch('/api/frost/forge/board' + (health ? '?health=1' : ''), {
+        var query = new URLSearchParams();
+        if (health) query.set('health', '1');
+        if (force) query.set('refresh', '1');
+        var response = await options.fetch('/api/frost/forge/board' + (query.size ? '?' + query.toString() : ''), {
           credentials: 'same-origin', cache: 'no-store',
         });
         var payload = await response.json();
@@ -352,7 +361,7 @@
         boardData = payload;
         if (selectedCard) {
           var selectedRepo = (payload.repositories || []).find(repo =>
-            repo.status === 'available' && repo.repository === selectedCard.repo.repository);
+            (repo.status === 'available' || repo.coreComplete) && repo.repository === selectedCard.repo.repository);
           var selectedIssue = selectedRepo && (selectedRepo.issues || []).find(issue =>
             issue.number === selectedCard.issue.number);
           selectedCard = selectedIssue ? {
@@ -423,7 +432,7 @@
     refresh.addEventListener('click', function() {
       boardData = null;
       if (activeTab === 'changes') loadChanges();
-      else readBoard();
+      else readBoard(true);
     });
     workspace.append(title, tabs, refresh, status);
     Object.keys(views).forEach(function(name) { workspace.appendChild(views[name]); });
@@ -454,7 +463,7 @@
       },
       refresh: function() {
         if (activeTab === 'changes') loadChanges();
-        else { boardData = null; readBoard(); }
+        else { boardData = null; readBoard(true); }
       },
       hide: function() { workspace.hidden = true; widget.hide(); generation += 1; },
       clear: function() {

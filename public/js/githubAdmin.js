@@ -1,8 +1,12 @@
 export async function mountGithubAdmin(root, { headers, initHelp }) {
   const field = name => root.querySelector('#github-' + name);
-  const controls = ['save', 'test', 'reload', 'token', 'source', 'clear', 'repositories', 'default', 'widget-repository'];
+  const controls = ['save', 'test', 'reload', 'token', 'source', 'clear', 'repositories', 'default', 'widget-repository', 'excluded', 'discover'];
   let saved = null;
   let dirty = false;
+  let discoveryInputs = [];
+  let discovering = false;
+  let discoveryGeneration = 0;
+  let operationBusy = false;
   const status = (message, error = false) => {
     field('status').textContent = message;
     field('status').className = 'status-msg' + (error ? ' error' : '');
@@ -14,8 +18,11 @@ export async function mountGithubAdmin(root, { headers, initHelp }) {
     element.title = detail;
   }
   function busy(value) {
+    operationBusy = value;
     controls.forEach(name => { field(name).disabled = value || !saved && name !== 'reload'; });
     field('test').disabled = value || !saved?.configured || dirty;
+    field('discover').disabled = value || !saved?.configured || discovering;
+    discoveryInputs.forEach(input => { input.disabled = value || !saved; });
     field('token').disabled ||= field('clear').checked;
     field('source').disabled ||= field('clear').checked;
   }
@@ -37,6 +44,8 @@ export async function mountGithubAdmin(root, { headers, initHelp }) {
         || !Array.isArray(data.repositories) || typeof data.defaultRepository !== 'string'
         || typeof data.widgetRepository !== 'string') throw new Error('Invalid settings response.');
     saved = data;
+    discoveryGeneration++;
+    discovering = false;
     dirty = false;
     field('token').value = '';
     field('token').placeholder = data.configured ? '•••• (saved; leave blank to keep)' : 'Not configured';
@@ -52,6 +61,9 @@ export async function mountGithubAdmin(root, { headers, initHelp }) {
     repositoryOptions();
     field('default').value = data.defaultRepository;
     field('widget-repository').value = data.widgetRepository;
+    field('excluded').value = (data.excludedRepositories || []).join('\n');
+    field('discovered').replaceChildren();
+    discoveryInputs = [];
     const labels = { saved: 'Encrypted · saved', cleared: 'Removed · fallbacks off',
       unavailable: 'Saved token unavailable', legacy: 'Selection needed', unset: 'Not configured' };
     tile('credential', data.configured ? 'unverified' : data.source === 'cleared' || data.source === 'unset' ? 'idle' : 'failed',
@@ -77,7 +89,11 @@ export async function mountGithubAdmin(root, { headers, initHelp }) {
   async function load() {
     busy(true);
     status('Loading…');
-    try { render(await request('')); status(''); }
+    try {
+      render(await request(''));
+      status('');
+      if (saved.configured) await discover();
+    }
     catch {
       saved = null;
       tile('credential', 'failed', 'Unavailable');
@@ -87,10 +103,14 @@ export async function mountGithubAdmin(root, { headers, initHelp }) {
       busy(false);
     }
   }
-  for (const name of ['token', 'source', 'clear', 'repositories', 'default', 'widget-repository']) {
+  for (const name of ['token', 'source', 'clear', 'repositories', 'default', 'widget-repository', 'excluded']) {
     field(name).addEventListener('input', () => {
       dirty = true;
       if (name === 'repositories') repositoryOptions();
+      if (name === 'excluded') {
+        const excluded = new Set(field('excluded').value.split(/\r?\n/).map(name => name.trim().toLowerCase()));
+        discoveryInputs.forEach(input => { input.checked = !excluded.has(input.value); });
+      }
       if (name === 'clear' && field('clear').checked) {
         field('token').value = '';
         field('source').value = '';
@@ -111,21 +131,72 @@ export async function mountGithubAdmin(root, { headers, initHelp }) {
     } catch (error) { status(error.message, true); return; }
     const body = { revision: saved.revision, token: field('token').value.trim(), source: field('source').value,
       clear: field('clear').checked, repositories, defaultRepository: field('default').value,
-      widgetRepository: field('widget-repository').value.trim() };
+      widgetRepository: field('widget-repository').value.trim(),
+      excludedRepositories: field('excluded').value.split(/\r?\n/).map(line => line.trim()).filter(Boolean) };
     if (body.clear && !window.confirm('Erase saved Athena GitHub tokens and disable environment fallbacks? Native and host credentials are unchanged.')) return;
     field('token').value = '';
     busy(true);
     status('Saving…');
+    let loadRepositories = false;
     try {
       render(await request('', { method: 'PUT', body: JSON.stringify(body) }));
       status(saved.selected ? 'Saved' : 'Settings saved. Select a credential to finish sharing.');
+      loadRepositories = saved.configured;
     } catch (error) {
       saved = null;
       tile('credential', 'failed', 'Save unconfirmed');
       tile('access', 'idle', 'Not tested');
       status(error.message + ' Reload before retrying.', true);
     } finally { busy(false); }
+    if (loadRepositories) await discover();
   });
+  async function discover({ refresh = false } = {}) {
+    if (!saved?.configured) return;
+    const snapshot = saved;
+    const generation = ++discoveryGeneration;
+    discovering = true;
+    busy(operationBusy);
+    status('Discovering owned repositories…');
+    try {
+      const data = await request('/repositories', { method: 'POST', body: JSON.stringify({ refresh }) });
+      if (generation !== discoveryGeneration || saved !== snapshot) return;
+      if (!Array.isArray(data.repositories) || data.repositories.some(entry => typeof entry?.repository !== 'string')) {
+        throw new Error('Invalid repository discovery response.');
+      }
+      field('discovered').replaceChildren();
+      discoveryInputs = [];
+      const excluded = new Set(field('excluded').value.split(/\r?\n/).map(name => name.trim().toLowerCase()));
+      data.repositories.forEach(entry => {
+        const label = document.createElement('label');
+        label.className = 'checkbox-label';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.value = entry.repository.toLowerCase();
+        checkbox.checked = !excluded.has(entry.repository.toLowerCase());
+        checkbox.addEventListener('change', () => {
+          const excluded = new Set(field('excluded').value.split(/\r?\n/).map(name => name.trim().toLowerCase()));
+          if (checkbox.checked) excluded.delete(entry.repository.toLowerCase());
+          else excluded.add(entry.repository.toLowerCase());
+          field('excluded').value = [...excluded].filter(Boolean).join('\n');
+          dirty = true;
+          tile('access', 'idle', 'Save changes to test');
+          busy(false);
+        });
+        discoveryInputs.push(checkbox);
+        label.append(checkbox, document.createTextNode(entry.repository));
+        field('discovered').appendChild(label);
+      });
+      status(`${data.repositories.length} owned or explicitly approved repositories listed. Uncheck to exclude, then save. No action approvals changed.`);
+    } catch (error) {
+      if (generation === discoveryGeneration && saved === snapshot) status(error.message, true);
+    } finally {
+      if (generation === discoveryGeneration) {
+        discovering = false;
+        busy(operationBusy);
+      }
+    }
+  }
+  field('discover').addEventListener('click', () => discover({ refresh: true }));
   field('test').addEventListener('click', async () => {
     busy(true);
     tile('access', 'running', 'Checking…');
@@ -142,7 +213,7 @@ export async function mountGithubAdmin(root, { headers, initHelp }) {
     } finally { busy(false); }
   });
   field('reload').addEventListener('click', () => {
-    if (!dirty || window.confirm('Discard unsaved GitHub changes and reload?')) void load();
+    if (!dirty || window.confirm('Discard unsaved GitHub changes and reload?')) return load();
   });
   initHelp(root);
   await load();

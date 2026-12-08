@@ -52,6 +52,34 @@ sharedReportLayout(css);
 assert.throws(() => sharedReportLayout(css.replace(/--forge/g, '--removed')), /did not match/,
   'A missing Forge outer layout must not pass merely because the inner report renderer is shared');
 
+function partialBoardUiChecks() {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/js/frost/codeWorkspace.js'), 'utf8');
+  const start = source.indexOf('    function renderBoard()');
+  const end = source.indexOf('    function renderPullRequest()', start);
+  assert(start > 0 && end > start);
+  const node = () => ({ children: [], textContent: '', setAttribute() {}, addEventListener() {},
+    append(...values) { this.children.push(...values); }, appendChild(value) { this.children.push(value); },
+    replaceChildren() { this.children = []; } });
+  const columns = Object.fromEntries(['Scoped', 'Building', 'Review', 'Merged', 'Blocked'].map(name => [name, node()]));
+  const repo = { repository: 'owner/repo', domain: 'Private', status: 'partial', coreComplete: true,
+    reason: 'GitHub request timed out. Retry shortly.', issues: [{ ...issue, number: 1, title: 'Kept card' }],
+    pullRequests: [{ ...pr, issueNumbers: [1], ciState: 'unknown' }] };
+  const context = {
+    boardColumns: columns, boardData: { repositories: [repo] }, status: node(), doc: { createElement: node },
+    window: { SNFXForgeBoard: { boardColumn }, SNFXExecutiveBoards: { icon: () => '' } }, relativeAge: () => 'today',
+  };
+  require('node:vm').runInNewContext(source.slice(start, end) + '\nrenderBoard();', context);
+  assert.equal(columns.Review.children.length, 1, 'optional CI failure must not hide an otherwise readable card');
+  assert.match(context.status.textContent, /owner\/repo.*timed out/);
+  repo.coreComplete = false;
+  context.renderBoard();
+  assert.equal(columns.Review.children.length, 0, 'unconfirmed core links cannot fabricate Board state');
+  context.boardData.discoveryError = 'Repository discovery failed or timed out.';
+  context.renderBoard();
+  assert.equal(context.status.textContent, context.boardData.discoveryError);
+}
+partialBoardUiChecks();
+
 const connection = (nodes, hasNextPage = false, endCursor = null) => ({
   nodes, pageInfo: { hasNextPage, endCursor },
 });
@@ -120,6 +148,14 @@ async function exerciseBoardReads() {
           pullRequest: { commits: { nodes: [{ commit: firstCommit }] } },
         } } }) };
       }
+      if (query.includes('query ForgeCurrentChecks')) {
+        const checks = Object.fromEntries([...query.matchAll(/pr(\d+): pullRequest/g)].map(([, number]) =>
+          ['pr' + number, pullNode(Number(number), 'OPEN', 1)]));
+        return { ok: true, json: async () => ({ data: { repository: checks } }) };
+      }
+      assert.doesNotMatch(query, /checkSuites|statusCheckRollup|CheckRun|additions|deletions|changedFiles/,
+        'optional checks and expensive diff statistics must not gate core Board evidence');
+      assert.match(query, /pullRequests\(first: 50/);
       assert.match(query, /states: \[OPEN, CLOSED, MERGED\]/);
       const secondPage = variables.issueCursor === 'issues-1';
       const currentIssue = issueNode(secondPage ? 2 : 1);
@@ -158,6 +194,68 @@ async function exerciseBoardReads() {
     const incomplete = await forgeBoardData({ ...config, token: 'incomplete-token' });
     assert.equal(incomplete.repositories[0].status, 'partial');
     assert.match(incomplete.repositories[0].reason, /incomplete/i);
+    const workingFetch = global.fetch;
+    for (const mode of ['permission', 'timeout', 'partial', 'truncated', 'malformed', 'pathless']) {
+      global.fetch = async (url, options) => {
+        const { query } = JSON.parse(options.body);
+        if (!query.includes('query ForgeCurrentChecks')) return workingFetch(url, options);
+        if (mode === 'timeout') throw Object.assign(Error('private-timeout'), { name: 'TimeoutError' });
+        const checks = pullNode(11, 'MERGED', 1);
+        if (mode === 'truncated') checks.commits.nodes[0].commit.statusCheckRollup.contexts.pageInfo.hasNextPage = true;
+        if (mode === 'malformed') checks.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = 'not-an-array';
+        return { ok: true, json: async () => ({
+          ...(['truncated', 'malformed'].includes(mode) ? {} : { errors: [{ type: 'FORBIDDEN',
+            ...(mode === 'pathless' ? {} : { path: ['repository', 'pr12', 'commits'] }), message: 'private-denial' }] }),
+          data: { repository: mode === 'permission' ? null : { pr11: checks, pr12: null } },
+        }) };
+      };
+      const partial = (await forgeBoardData({ ...config, token: `optional-${mode}` })).repositories[0];
+      assert.equal(partial.status, 'partial', mode);
+      assert.equal(partial.coreComplete, true, mode);
+      assert.equal(partial.issues.length, 2, mode);
+      assert.equal(partial.pullRequests.length, 2, mode);
+      assert.equal(partial.pullRequests[0].ciState, mode === 'partial' ? 'success' : 'unknown', mode);
+      assert.equal(partial.pullRequests[1].ciState, 'unknown', mode);
+      assert(!JSON.stringify(partial).includes('private-'), mode);
+    }
+    let corePages = 0, optionalPages = 0;
+    global.fetch = async (_url, options) => {
+      const { query, variables } = JSON.parse(options.body);
+      if (query.includes('query ForgeCurrentChecks')) {
+        optionalPages++;
+        return { ok: true, json: async () => ({ data: { repository: { pr1: pullNode(1, 'OPEN', 1) } } }) };
+      }
+      const page = variables.pullCursor === null ? 0 : Number(variables.pullCursor);
+      const nodes = Array.from({ length: Math.min(50, 595 - page * 50) }, (_, index) => {
+        const number = page * 50 + index + 1;
+        return pullNode(number, 'OPEN', number === 1 ? 1 : 999);
+      });
+      corePages++;
+      return { ok: true, json: async () => ({ data: { repository: {
+        ...(variables.readIssues ? { issues: connection([issueNode(1)]) } : {}),
+        pullRequests: connection(nodes, page < 11, page < 11 ? String(page + 1) : null),
+      } } }) };
+    };
+    const large = (await forgeBoardData({ ...config, token: 'large-repository' })).repositories[0];
+    assert.equal(large.status, 'available');
+    assert.equal(large.pullRequests.length, 595);
+    assert.equal(corePages, 12, 'all 595 PRs are traversed in bounded lightweight pages');
+    assert.equal(optionalPages, 1, 'optional checks read only PRs linked to tracked FORGE issues');
+    const originalSetTimeout = global.setTimeout;
+    try {
+      global.setTimeout = (callback, _delay) => originalSetTimeout(callback, 5);
+      global.fetch = async (_url, options) => {
+        if (!JSON.parse(options.body).query.includes('query ForgeCurrentChecks')) return workingFetch(_url, options);
+        return { ok: true, json: () => new Promise((_resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(Object.assign(Error('private-body-timeout'), { name: 'AbortError' })), { once: true });
+        }) };
+      };
+      const timed = (await forgeBoardData({ ...config, token: 'body-timeout' })).repositories[0];
+      assert.equal(timed.coreComplete, true);
+      assert.equal(timed.status, 'partial');
+      assert.match(timed.reason, /timed out/);
+      assert.equal(timed.pullRequests[0].ciState, 'unknown', 'body timeout is bounded, not just response headers');
+    } finally { global.setTimeout = originalSetTimeout; }
     const privateMessage = 'PRIVATE_DIAGNOSTIC github_pat_private-token';
     const cases = [
       ['timeout', async () => { throw Object.assign(new Error(privateMessage), { name: 'AbortError' }); },
@@ -204,6 +302,11 @@ async function exerciseBoardReads() {
       data: { repository: { issues: connection([]), pullRequests: connection([]) } } }) });
     const empty = await forgeBoardData({ ...config, token: 'successful-empty-errors' });
     assert.equal(empty.repositories[0].status, 'available', 'confirmed empty connections are distinct from failed reads');
+    global.fetch = async () => ({ ok: false, status: 503 });
+    const cached = await forgeBoardData({ ...config, token: 'successful-empty-errors' });
+    assert.equal(cached.repositories[0].status, 'available');
+    const refreshed = await forgeBoardData({ ...config, token: 'successful-empty-errors', refresh: true });
+    assert.equal(refreshed.repositories[0].status, 'unavailable', 'explicit refresh must perform a new read instead of replaying cache');
   } finally {
     global.fetch = originalFetch;
   }
