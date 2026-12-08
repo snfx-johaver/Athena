@@ -397,6 +397,13 @@ check('installed Communication jobs migrate without changing schedule, authority
     }
   }
   const nexus = makeJob('nexus');
+  const mixed = { ...nexus, payload: { ...nexus.payload,
+    message: `Local guidance\r\n${DOMAIN_SOURCE_GUIDANCE.nexus}\n`
+      + 'persona=nexus; boardId=daily-brief; title=Daily Brief + Open Loops\r\n'
+      + 'persona=nexus; boardId=communication; title=Communication\nKeep this exact local line' } };
+  const mixedPlan = communicationCronPatch(mixed);
+  assert.equal(mixedPlan.request.patch.payload.message,
+    'Local guidance\r\npersona=nexus; boardId=daily-brief; title=Daily Brief + Open Loops\r\nKeep this exact local line');
   for (const change of [{ configRevision: '' }, { declarationKey: 'unrelated' }, { agentId: 'worker' },
     { name: 'frost-private-hearth-boards' },
     { delivery: { mode: 'announce' } }, { state: { runningAtMs: now } },
