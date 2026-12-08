@@ -54,6 +54,7 @@ class Element {
   }
   removeAttribute(key) { delete this.attributes[key]; if (key === 'src') delete this.src; }
   addEventListener(name, callback) { (this.listeners[name] ||= []).push(callback); }
+  removeEventListener(name, callback) { this.listeners[name] = (this.listeners[name] || []).filter(listener => listener !== callback); }
   contains(node) { return node === this || this.children.some(child => child.contains(node)); }
   get isConnected() { return this === this.ownerDocument.body || !!this.parent?.isConnected; }
   matches(selector) {

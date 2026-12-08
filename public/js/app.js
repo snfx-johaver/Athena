@@ -276,7 +276,7 @@
   window.loadCommunication = async function () {
     const token = communicationGeneration;
     try {
-      communicationView = await import('/js/communication/index.js?v=30');
+      communicationView = await import('/js/communication/index.js?v=31');
       if (token !== communicationGeneration) return;
       communicationView.mountCommunicationSections({
         authenticated: window.SNFXAuthenticated === true,
@@ -8887,6 +8887,16 @@
       var currentConversationId = '';
       window._frostNavigatorConversation = function() {
         return { id: currentConversationId, generation: browserConversationGeneration };
+      };
+      window._frostEnsureNavigatorConversation = async function(isCurrent) {
+        var generation = browserConversationGeneration;
+        var accountScope = mcpAccountScope;
+        await historyReady;
+        if (historyClearing || generation !== browserConversationGeneration || accountScope !== mcpAccountScope
+            || typeof isCurrent === 'function' && !isCurrent()) return null;
+        var id = await ensureConversation('Navigator');
+        return !historyClearing && generation === browserConversationGeneration && accountScope === mcpAccountScope
+          && id === currentConversationId ? id : null;
       };
       var nativeBrowserView = null;
       var nativeBrowserOpening = false;
