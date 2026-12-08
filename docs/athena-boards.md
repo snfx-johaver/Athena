@@ -471,9 +471,13 @@ No live source, job, credential or schedule is altered by editing this repo.
    Source edits do not change either installed scheduler. Resolve any running
    or queued Engagement actions with their owner before cleanup. If permanent
    deletion is desired, first verify a private backup and review the exact board,
-   publications, actions and search-index entries; use the existing explicit
-   Admin deletion/maintenance procedures only after approval. Do not remove the
-   private draft queue, Scout drafts, ambiguous legacy records or receipts.
+   publications, actions and search-index entries. The authenticated,
+   CSRF-protected `DELETE /api/admin/frost/boards/:slug` removes that exact
+   board and its search embedding; database cascades also permanently delete
+   its publication snapshots and action records, including receipts. The
+   retired board is no longer listed in Admin, so use the reviewed exact slug,
+   not a guessed or bulk target. Do not remove the private draft queue, Scout
+   drafts, ambiguous legacy records or unrelated receipts.
 
    GRID specifically refreshes **twice daily at 08:00 and 20:00 in its existing
    selected time zone**, publishing one source-backed Actions report. Read the
