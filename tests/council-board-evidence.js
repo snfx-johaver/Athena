@@ -175,11 +175,8 @@ async function main() {
     const hearth = await get('hearth', 'household-pulse');
     assert.equal(hearth.status, 404, 'Home is a site section, not a canonical board evidence product');
     assert.equal((await get('hearth', 'communication')).status, 404);
-    const communication = await get('nexus', 'communication');
-    assert.equal(communication.status, 200);
-    assert.match(communication.body.sections[0].detail, /NEXUS channels.inspect/);
-    assert.deepEqual(communication.body.kpis, []);
-    executive(communication);
+    assert.equal((await get('nexus', 'communication')).status, 404,
+      'The separate Communication board evidence product is retired');
     const pulse = await get('pulse', 'wellbeing-trends');
     assert.deepEqual(homeOptions, { environmentOnly: true });
     assert.equal(pulse.body.kpis[0].value, '0');
@@ -201,8 +198,10 @@ async function main() {
     assert(!JSON.stringify(oneDraft.body).includes('PRIVATE POST'));
     const before = architectureReads;
     const nexus = await get('nexus', 'daily-brief');
+    assert.equal(nexus.status, 200);
     assert.equal(nexus.body.sections[0].state, 'unavailable');
     assert.deepEqual(nexus.body.kpis, []);
+    executive(nexus);
     assert.equal(architectureReads, before);
     assert.equal(queries, 0);
     const disabled = await fetch(`http://127.0.0.1:${server.address().port}/disabled/openclaw-keeper-presentation-database-health/evidence`,
