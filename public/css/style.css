@@ -5836,6 +5836,11 @@ body.blog-reader-open .blog-card {
   -webkit-backdrop-filter: blur(18px);
 }
 
+.custom-body--forge .fcc-cockpit {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* Keep browser-relative small text and minor headings on the same absolute step. */
 :where(.fcc-cockpit) small {
   font-size: max(var(--site-min-font-size), calc(0.833333em + var(--fcc-font-step, 0pt) * 0.166667));
