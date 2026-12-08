@@ -108,7 +108,8 @@ async function main() {
   boardResponse = { status: 'not_configured', repositories: [] };
   workspace.refresh();
   await tick();
-  assert.match(section.children[3].textContent, /No scoped repos/, 'missing repo configuration is explicit');
+  assert.equal(section.children[3].textContent, 'No visible repositories. Review GitHub settings.',
+    'the empty repository state directs users to GitHub settings');
   workspace.show(second);
   await tick();
   await tick();
