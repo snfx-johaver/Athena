@@ -57,7 +57,9 @@ function applyTheme(data) {
 function configure(data) {
   reset();
   if (!data.config?.entities?.length) { host.textContent = 'Choose calendars in Settings.'; return; }
-  if (!data.calendars.length) { host.textContent = 'Calendars are unavailable. Reload calendars in Settings.'; return; }
+  const available = new Set(data.calendars.map(calendar => calendar.entityId));
+  const selected = data.config.entities.filter(entry => available.has(typeof entry === 'string' ? entry : entry.entity));
+  if (!selected.length) { host.textContent = 'Selected calendars are unavailable. Refresh to retry discovery.'; return; }
   const states = Object.fromEntries(data.calendars.map(calendar => [calendar.entityId, {
     entity_id: calendar.entityId, state: 'off', attributes: { friendly_name: calendar.name, supported_features: 0 },
     last_changed: new Date().toISOString(), last_updated: new Date().toISOString(),
@@ -90,7 +92,7 @@ function configure(data) {
   };
   const { agentId, googleAgentId, googleAccount, sources, accountIds, ...config } = data.config;
   const colors = new Map(data.calendars.map(calendar => [calendar.entityId, calendar.color]));
-  const entities = config.entities.map(value => {
+  const entities = selected.map(value => {
     const entry = typeof value === 'string' ? { entity: value } : { ...value };
     delete entry.label;
     return { ...entry, accent_color: entry.color || colors.get(entry.entity) || entry.accent_color

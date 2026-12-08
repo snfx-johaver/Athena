@@ -56,7 +56,14 @@ export function createCalendarWidget(options = {}) {
   let configurationId = 0, displayReady = false, queuedCommands = [];
   const controllers = new Set();
   const eventDialogs = new Set();
+  function discoveryIssues() {
+    const missing = calendarsLoaded && config.entities.some(entry => !calendars.some(
+      calendar => calendar.entityId === (typeof entry === 'string' ? entry : entry.entity)));
+    return [...discoveryFailures, ...(missing ? ['Some selected calendars are unavailable. Refresh to retry discovery.'] : [])];
+  }
   const notice = (text, error = false) => {
+    const issues = error ? [] : discoveryIssues();
+    if (issues.length) { text = [text, ...issues].join(' '); error = true; }
     for (const target of [status, settingsStatus]) {
       target.textContent = text; target.dataset.state = error ? 'error' : 'ready';
     }
@@ -343,7 +350,8 @@ export function createCalendarWidget(options = {}) {
       discoveryFailures = failures;
       calendarsLoaded = true;
       renderSettings(); sendConfig();
-      if (failures.length) notice(failures.join(' '), true);
+      const issues = discoveryIssues();
+      if (issues.length) notice(issues.join(' '), true);
       else if (!config.entities.length) notice('Choose calendars using the settings cogwheel.');
       else notice('Calendars loaded.');
     } catch (error) { if (active && token === generation) notice(error.message, true); }
@@ -423,7 +431,7 @@ export function createCalendarWidget(options = {}) {
   }
   function createFrame() {
     frame = node('iframe', 'frost-calendar-frame');
-    frame.title = 'Calendar'; frame.src = '/ui/calendar.html?v=11';
+    frame.title = 'Calendar'; frame.src = '/ui/calendar.html?v=12';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     frame.setAttribute('allow', 'fullscreen'); frame.referrerPolicy = 'no-referrer';
     host.append(frame);
@@ -435,7 +443,7 @@ export function createCalendarWidget(options = {}) {
     if (data.type === 'ready') { ready = true; sendConfig(); return; }
     if (data.type === 'configured' && data.configurationId === configurationId) {
       displayReady = true;
-      for (const action of queuedCommands) post(action === 'refresh' ? 'refresh' : 'command', { action });
+      for (const action of queuedCommands) post('command', { action });
       queuedCommands = [];
       return;
     }
@@ -474,7 +482,7 @@ export function createCalendarWidget(options = {}) {
     } finally {
       if (token === generation) {
         readsPending--;
-        const failures = [...discoveryFailures, ...readFailures];
+        const failures = [...discoveryIssues(), ...readFailures];
         if (failures.length) notice([...new Set(failures)].join(' '), true);
         else if (!readsPending && checkedAt) notice(`Updated ${new Date(checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
       }
@@ -493,16 +501,21 @@ export function createCalendarWidget(options = {}) {
     for (const controller of controllers) controller.abort();
     controllers.clear(); frame?.remove(); frame = null; calendars = []; selected = null;
   }
-  function refresh() { if (active) { selected = null; post('refresh'); if (!calendars.length) void discoverCalendars(); } }
+  function refresh() {
+    if (!active || discoveryPending) return;
+    selected = null;
+    if (!calendars.length || discoveryIssues().length) void discoverCalendars();
+    else post('refresh');
+  }
   function command(value) {
     if (!active || !value) return null;
     if (value.action === 'view') changeView(value.view);
-    else if (['refresh', 'next', 'previous'].includes(value.action)) {
+    else if (value.action === 'refresh') refresh();
+    else if (['next', 'previous'].includes(value.action)) {
       if (!displayReady) {
         if (queuedCommands.length >= 10) throw new Error('Calendar is still loading. Try again shortly.');
         queuedCommands.push(value.action);
-      } else if (value.action === 'refresh') refresh();
-      else { selected = null; post('command', { action: value.action }); }
+      } else { selected = null; post('command', { action: value.action }); }
     }
     else return null;
     return { handled: true, message: value.action === 'view' ? 'Calendar layout updated.'

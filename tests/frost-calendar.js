@@ -306,6 +306,35 @@ async function main() {
     assert.equal(posts.filter(post => post.type === 'read').length, 1);
     assert.equal(pending.size, 0);
   });
+  await check('frame renders only discovered selections and restores unavailable choices without changing saved configuration', async () => {
+    const vm = require('node:vm');
+    const source = fs.readFileSync(path.join(__dirname, '../public/js/frost/calendarFrame.js'), 'utf8');
+    const configure = source.match(/^function configure\(data\) \{[\s\S]*?^\}/m)?.[0];
+    const first = calendarEntityId('first'), second = calendarEntityId('second'), other = calendarEntityId('other');
+    let rendered;
+    const context = vm.createContext({
+      reset() { rendered = null; }, host: { append() {} }, send() {},
+      document: { documentElement: { style: {} }, createElement: () => ({
+        setConfig(value) { rendered = value; }, updateComplete: Promise.resolve(),
+      }) },
+    });
+    vm.runInContext(`let card = null, hass = null; ${configure}`, context);
+    const config = { entities: [{ entity: first, blocklist: 'Private' }, second,
+      { entity: first, allowlist: 'Shared' }] };
+    const saved = JSON.stringify(config);
+    context.configure({ config, calendars: [{ entityId: other, name: 'Unselected' }] });
+    assert.equal(rendered, null, 'zero available selections must not create a renderer or provoke reads');
+    assert.match(context.host.textContent, /unavailable/);
+    context.configure({ config, calendars: [{ entityId: first, name: 'First' }] });
+    assert.deepEqual(Array.from(rendered.entities, entry => entry.entity), [first, first],
+      'mixed discovery must omit missing entities while retaining repeated selected entries');
+    assert.equal(rendered.entities[0].blocklist, 'Private');
+    assert.equal(rendered.entities[1].allowlist, 'Shared');
+    context.configure({ config, calendars: [{ entityId: first, name: 'First' }, { entityId: second, name: 'Second' }] });
+    assert.deepEqual(Array.from(rendered.entities, entry => entry.entity), [first, second, first]);
+    assert.equal(JSON.stringify(config), saved, 'render filtering must never erase the saved selection');
+    await Promise.resolve();
+  });
   await check('vendored renderer omits promotional startup output but keeps diagnostics and license attribution', () => {
     const folder = path.join(__dirname, '../public/vendor/calendar-card-pro');
     const renderer = fs.readFileSync(path.join(folder, 'calendar-card-pro.js'), 'utf8');
@@ -448,6 +477,72 @@ async function main() {
     widget.stop(); assert.equal(widget.element.querySelector('iframe'), null);
     assert.equal(dialog.open, false, 'stopping the widget dismisses settings');
     assert.equal(dom.timers.size, 0);
+  });
+  await check('Refresh rediscovers partial failures and missing selections without rewriting saved configuration', async () => {
+    const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+    const first = calendarEntityId('first'), second = calendarEntityId('second', 'google');
+    for (const mode of ['failure', 'missing']) for (const entities of [[second], [first, second]]) {
+      const dom = fixtureDom(), win = dom.globals.window, doc = dom.document, listeners = {}, posts = [], calls = [];
+      doc.documentElement = doc.createElement('html'); doc.documentElement.lang = 'en';
+      win.FrostCalendarConfig = require('../public/js/frost/calendarConfig');
+      win.location = { origin: 'http://fixture.invalid' }; win.navigator = { language: 'en' };
+      win.getComputedStyle = () => ({ getPropertyValue: () => '' });
+      win.matchMedia = () => ({ matches: false });
+      win.MutationObserver = class { observe() {} };
+      win.addEventListener = (name, listener) => { listeners[name] = listener; };
+      const create = doc.createElement;
+      doc.createElement = tag => {
+        const element = create(tag);
+        if (tag === 'iframe') element.contentWindow = { postMessage: message => posts.push(message) };
+        return element;
+      };
+      let recovered = false;
+      const { createCalendarWidget } = dom.load('calendarWidget.js', ['createCalendarWidget']);
+      const widget = createCalendarWidget({ document: doc, window: win, fetch: async (url, init) => {
+        if (url === '/api/communication/accounts') return { ok: true, json: async () => ({ accounts: [] }) };
+        const request = JSON.parse(init.body); calls.push(request);
+        if (!recovered && mode === 'failure' && request.provider === 'google') {
+          throw new Error('Synthetic Google discovery failure.');
+        }
+        return { ok: true, json: async () => ({
+          source: request.provider === 'google' ? 'openclaw-google' : 'openclaw-m365',
+          operation: request.operation, complete: true, checkedAt: new Date().toISOString(),
+          ...(request.operation === 'events' ? { events: [] } : {
+            defaultEntityId: calendarEntityId('me'), calendars: request.provider === 'google'
+              ? recovered ? [{ id: 'second', entityId: second, name: 'Second' }] : []
+              : [{ id: 'first', entityId: first, name: 'First' }],
+          }),
+        }) };
+      } });
+      widget.configure({ sources: ['outlook', 'google'], entities });
+      const saved = JSON.stringify(widget.config());
+      doc.body.append(widget.element); widget.start(); await settle();
+      const frame = widget.element.querySelector('iframe');
+      const send = data => listeners.message({ source: frame.contentWindow, origin: win.location.origin,
+        data: { channel: 'frost-calendar', ...data } });
+      await send({ type: 'ready' });
+      const status = widget.element.querySelector('.frost-native-message');
+      assert.equal(status.dataset.state, 'error', 'missing selected calendars must stay visibly unavailable');
+      if (mode === 'failure') assert.match(status.textContent, /Synthetic Google discovery failure/);
+      if (entities.includes(first)) {
+        await send({ type: 'configured', configurationId: posts.findLast(post => post.type === 'configure').configurationId });
+        await send({ type: 'read', requestId: 1, entityId: first, start: input.start, end: input.end });
+        assert.equal(status.dataset.state, 'error', 'a successful source read must not conceal partial discovery');
+        await send({ type: 'selected', calendarId: first, eventId: 'fixture-event' });
+        assert.equal(status.dataset.state, 'error', 'selecting an available event must retain the partial-failure notice');
+      }
+      recovered = true;
+      widget.voice('Refresh calendar'); await settle();
+      assert.equal(calls.filter(call => call.operation === 'calendars').length, 4,
+        'Refresh must rediscover when another provider succeeded, including before any renderer is configured');
+      assert(posts.findLast(post => post.type === 'configure').calendars.some(calendar => calendar.entityId === second));
+      assert.equal(JSON.stringify(widget.config()), saved, 'recovery must preserve the saved configuration');
+      await send({ type: 'read', requestId: 2, entityId: second, start: input.start, end: input.end });
+      assert.equal(status.dataset.state, 'ready', 'recovered discovery clears the partial-failure notice');
+      assert(posts.some(post => post.type === 'result' && post.requestId === 2 && !post.error));
+      widget.stop();
+      assert.equal(dom.timers.size, 0);
+    }
   });
   await check('router logs native denial, enforces enabled state and closes the Gateway', async () => {
     const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
