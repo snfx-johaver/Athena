@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.105.1](https://github.com/snfx-johaver/Athena/compare/v5.105.0...v5.105.1) (2026-12-08)
+
+
+### Fixed
+
+* **frost:** migrate retired HUB widget placements ([#605](https://github.com/snfx-johaver/Athena/issues/605)) ([1601826](https://github.com/snfx-johaver/Athena/commit/160182680394a7f8f856db16e587e3a563e3720c))
+
 ## [5.105.0](https://github.com/snfx-johaver/Athena/compare/v5.104.2...v5.105.0) (2026-12-08)
 
 
