@@ -304,6 +304,7 @@ async function main() {
         require('../lib/envoyDraftContract').draftTransportReady(gateEnv),
     } : require(name),
     frostActions, frostSlug: value => value, frostActionOwner: () => 'fixture-owner',
+    frostBoardProducts: require('../public/js/frost/boardProducts'),
     communicationModule: require('../lib/communicationModule'),
     productModules: { isEnabled: () => false },
     process: { env: gateEnv },
@@ -803,6 +804,15 @@ async function main() {
       idempotencyKey: 'native-preview-test-1234',
     });
     assert.ifError(nativePrepared.error);
+    const retiredSlug = 'openclaw-envoy-presentation-social-engagement';
+    await db.query('INSERT INTO frost_boards (slug,checksum,agent_key,visibility,source_path,metadata) VALUES ($1,$2,$3,$4,$5,$6)',
+      [retiredSlug, publicBoard.checksum, 'envoy', 'private', 'openclaw:presentation:envoy:social-engagement', JSON.stringify(publicBoard.metadata)]);
+    const retiredAction = await store.create({ ...nativePrepared.action, boardSlug: retiredSlug,
+      idempotencyKey: 'retired-engagement-test-1234' });
+    assert.equal(await store.claim('openclaw', 'retired-worker', 300), null);
+    await db.query(`UPDATE frost_board_actions SET status='running', claimed_by='retired-worker',
+      lease_expires_at=NOW() + INTERVAL '5 minutes' WHERE id=$1`, [retiredAction.id]);
+    assert.equal(await store.getClaimedSource(retiredAction.id, 'openclaw', 'retired-worker'), null);
     const beforePreview = (await db.query('SELECT COUNT(*) AS count FROM social_posts')).rows[0].count;
     const nativeAction = await store.create(nativePrepared.action);
     assert.equal((await db.query('SELECT COUNT(*) AS count FROM social_posts')).rows[0].count, beforePreview,

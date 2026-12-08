@@ -24,8 +24,11 @@ Pages & Order; it is always authentication-only.
 The dated `private-only-council-v1` migration is not extended. Other retained
 Work/HUB records and receipts remain unchanged but hidden from active products;
 new Work, Scout and HUB publication is rejected, not relabelled as ECHO.
-CURATOR, GRID and HEARTH do not appear in Boards navigation.
-Media, Home and **Architecture > Actions** remain their separate destinations.
+CURATOR, GRID, HEARTH and ENVOY do not appear in Boards navigation.
+Media, Home, **Architecture > Actions**, and Social > Draft queue are their
+separate destinations. Social retains Scheduling and Social Insights
+(Overview, LinkedIn, Website and Articles). Draft queue retains Executive,
+Markdown, History and the same private board identity and action grants.
 GRID's existing infrastructure reports remain available in Architecture
 (third tab), where one Infrastructure Actions page replaces Topology, trends &
 causal insights and Infra Pulse. Executive / Markdown / History are retained
@@ -243,8 +246,8 @@ Attention and result lists use compact one- or two-line rows with inline status,
 source/action links and follow-up controls. Repeated title/description text is
 shown once; expanding a follow-up retains the complete context and reviewed prompt.
 
-Canonical GRID, NEXUS Communication, KEEPER Knowledge Source Browser, PULSE and
-ENVOY Social Engagement boards reuse only existing strict operational actions,
+Canonical GRID, NEXUS Communication, KEEPER Knowledge Source Browser and PULSE
+boards reuse only existing strict operational actions,
 with exact private visibility, role and OpenClaw runtime checks at catalogue and
 preparation boundaries, including previously stored action items. Owner feedback
 remains available without granting execution. CURATOR's existing action remains.
@@ -359,15 +362,14 @@ history, recreate grants or run a real send to test it.
 | KEEPER | - | Data, Models & Governance; Knowledge Source Browser |
 | AUREUS | - | Wealth & Risk; AI Spend |
 | PULSE | - | Wellbeing Trends; Quiet weekly review |
-| ENVOY | - | Draft queue; Social Engagement |
+| ENVOY | - | Draft queue (Social) |
 
 Stable IDs and exact titles are shared with `frost-core/automations.cjs` through
 the product catalogue. Historical HUB records keep their identity.
 NEXUS `daily-brief`
 now includes open loops; KEEPER `source-coverage` includes models, connections,
-schema evidence and the complete boundaries/policy register. ENVOY
-`social-engagement` includes relationship follow-ups, events/appearances and
-measured performance. ATLAS publishes `research-learning`; ECHO publishes
+schema evidence and the complete boundaries/policy register. Social Engagement
+is retired. ATLAS publishes `research-learning`; ECHO publishes
 `frost-health`. CURATOR opens Media. All new jobs ship disabled.
 NEXUS's brief, Boards tab and widget are independent of optional Communication;
 family Mail, Calendar, OneDrive and To Do reads retain their own source gates.
@@ -414,6 +416,13 @@ does not queue or persist a scheduler draft on publication. Arbitrary executive
 action bindings remain rejected. The existing direct ENVOY prompt lifecycle
 also remains available. Private draft evidence excludes Scout/work posts.
 
+Social Engagement (`openclaw-envoy-presentation-social-engagement` and
+`envoy-social-engagement`) is no longer an active publication, read or new
+action target. Queued actions for those exact IDs are not claimed. Existing
+records, publications and action receipts are retained; this change does not
+silently delete or replay them. An already-running external action cannot be
+undone by deploying this code.
+
 Private admission requires verified deployed transport and
 `FROST_ENVOY_DRAFT_TRANSPORT_READY`. That switch does not prove a working consumer;
 never flip it merely to hide an
@@ -452,6 +461,19 @@ No live source, job, credential or schedule is altered by editing this repo.
    `guidance-sync.cjs` `cronMessagePatch(job, message)` when applying native
    `cron.update`, then read back the exact new message and unchanged scheduling
    fields. Never overwrite a concurrent revision or create duplicate jobs.
+
+   For ENVOY, update the existing `frost-private-envoy-boards` job this way;
+   verify its only board target is `draft-queue` and that the message no longer
+   requests Social Engagement. Do not disable the shared job. Separately
+   inventory installed Scout jobs and definitions for the exact Engagement
+   target; review their scope and disable or edit only the relevant job through
+   its owning supported scheduler, preserving unrelated work and schedules.
+   Source edits do not change either installed scheduler. Resolve any running
+   or queued Engagement actions with their owner before cleanup. If permanent
+   deletion is desired, first verify a private backup and review the exact board,
+   publications, actions and search-index entries; use the existing explicit
+   Admin deletion/maintenance procedures only after approval. Do not remove the
+   private draft queue, Scout drafts, ambiguous legacy records or receipts.
 
    GRID specifically refreshes **twice daily at 08:00 and 20:00 in its existing
    selected time zone**, publishing one source-backed Actions report. Read the

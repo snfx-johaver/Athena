@@ -251,7 +251,8 @@
     function listen(target, event, fn) { target.addEventListener(event, fn, { signal: listeners.signal }); }
     function urlState() {
       const url = new URL(location.href);
-      return { view: url.searchParams.get('socialView') === 'insights' ? 'insights' : 'scheduling',
+      const requestedView = url.searchParams.get('socialView');
+      return { view: ['insights', 'draft-queue'].includes(requestedView) ? requestedView : 'scheduling',
         tab: TABS.includes(url.searchParams.get('insightTab')) ? url.searchParams.get('insightTab') : 'overview',
         days: ['7', '28', '90'].includes(url.searchParams.get('insightDays')) ? url.searchParams.get('insightDays') : '28',
         cumulative: url.searchParams.get('insightMode') === 'cumulative' };
@@ -339,8 +340,12 @@
       const oldDays = days;
       tab = state.tab; days = state.days; cumulative = state.cumulative;
       host.hidden = state.view !== 'insights';
-      if (heading) heading.textContent = host.hidden ? schedulingTitle : 'Social Insights';
-      section.querySelector('#socialScheduling').hidden = !host.hidden;
+      if (heading) heading.textContent = state.view === 'insights' ? 'Social Insights'
+        : state.view === 'draft-queue' ? 'Draft queue' : schedulingTitle;
+      section.querySelector('#socialScheduling').hidden = state.view !== 'scheduling';
+      const queue = section.querySelector('#socialDraftQueue');
+      queue.hidden = state.view !== 'draft-queue';
+      if (!queue.hidden) void window.mountSocialDraftQueue();
       links.forEach(link => {
         if (link.dataset.socialView === state.view) link.setAttribute('aria-current', 'page');
         else link.removeAttribute('aria-current');

@@ -1,5 +1,10 @@
 # Scout board alignment prompt
 
+**Historical reference; do not install this prompt or recreate its jobs.**
+Scout/work board publication is retired, including Social Engagement. The
+current operator procedure is in `docs/athena-boards.md`; existing Scout and
+private draft records remain separate and must not be copied or replayed.
+
 Copy the following prompt to Scout in the work environment. Supply the existing
 Athena connection through its approved secret/configuration mechanism, never in
 a board, chat prompt, repository, or private OpenClaw workspace.

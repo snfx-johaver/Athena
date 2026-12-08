@@ -177,7 +177,7 @@ check('native automation outputs follow the architecture without duplicate board
     aureus: ['wealth-risk', 'ai-spend'],
     curator: [],
     pulse: ['wellbeing-trends', 'quiet-weekly-review'],
-    envoy: ['draft-queue', 'social-engagement'],
+    envoy: ['draft-queue'],
     keeper: ['source-coverage', 'knowledge-browser'],
     echo: ['frost-health'],
   };

@@ -1151,6 +1151,13 @@
 
   function frostBoardViewUrl(board, view) {
     const url = new URL(window.location.href);
+    if (board.slug === 'openclaw-envoy-presentation-draft-queue') {
+      for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
+      url.searchParams.set('socialView', 'draft-queue');
+      url.searchParams.set('socialDraftView', view);
+      url.hash = 'social';
+      return url.href;
+    }
     if (board.sourceBoards) {
       for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
       if (board.section === 'forge') url.searchParams.set('forgeView', view);
@@ -2028,6 +2035,12 @@
   }
 
   function frostRenderPanel(key, data) {
+    if (frostState.activeSurface === 'social') {
+      const board = window.SNFXExecutiveBoards.visibleBoards(data.boards || []).find(entry =>
+        entry.slug === 'openclaw-envoy-presentation-draft-queue');
+      return board ? frostBoardCard(board, frostState.activeView)
+        : '<p role="status">No private draft queue has been published.</p>';
+    }
     if (key === 'nexus' && frostState.activeSurface === 'communication') {
       const boards = (data.boards || []).filter(window.SNFXCommunication.isPersonalBoard);
       const board = boards.find(entry => entry.slug === frostState.activeBoard) || boards[0];
@@ -2144,12 +2157,12 @@
   function frostSetTab(key, boardSlug, boardView, options) {
     frostPaintArchitectureActions();
     const board = (frostState.data?.boards || []).find(entry => entry.slug === boardSlug);
-    const surface = options?.surface || (['nexus', 'nexus-life'].includes(key)
+    const surface = options?.surface || (frostState.activeSurface === 'social' && key === 'envoy' ? 'social' : ['nexus', 'nexus-life'].includes(key)
       && (window.SNFXCommunication.requiresModule(board)
         || frostState.activeSurface === 'communication' && frostState.activeTab === key)
       ? 'communication' : 'command');
     const communication = surface === 'communication';
-    const root = document.querySelector(communication
+    const root = document.querySelector(surface === 'social' ? '#socialDraftQueue .fcc-cockpit' : communication
       ? '.custom-body--communication .fcc-cockpit' : '.custom-body--command .fcc-cockpit');
     if (!root || !frostState.data) return;
     const tabs = frostState.data.tabs || [];
@@ -2158,7 +2171,7 @@
     // activity row pointing at a private member would miss the `tabs` lookup
     // below and silently land on Overview -- the blank-pane failure.
     key = frostResolveTab(key, frostState.data) || key;
-    if (!tabs.some(t => t.key === key)) key = 'overview';
+    if (surface !== 'social' && !tabs.some(t => t.key === key)) key = 'overview';
     const boardChanged = !!boardSlug && boardSlug !== frostState.activeBoard;
     if (boardChanged || !boardSlug) frostState.employeeViews = {};
     frostState.activeTab = key;
@@ -2172,8 +2185,10 @@
     const selection = { activeTab: key, activeSurface: surface, activeBoard: frostState.activeBoard,
       activeView: frostState.activeView, employeeViews: { ...frostState.employeeViews } };
     if (!frostState.surfaceSelections) frostState.surfaceSelections = {};
-    frostState.surfaceSelections[communication ? 'communication' : 'command'] = selection;
-    const selectedBoard = (frostState.data.boards || []).find(board => board.slug === frostState.activeBoard);
+    frostState.surfaceSelections[surface] = selection;
+    const selectable = surface === 'social'
+      ? window.SNFXExecutiveBoards.visibleBoards(frostState.data.boards || []) : frostState.data.boards || [];
+    const selectedBoard = selectable.find(board => board.slug === frostState.activeBoard);
 
     root.querySelectorAll('.fcc-tab').forEach(btn => {
       const active = communication ? btn.dataset.fccBoard === frostState.activeBoard : btn.dataset.fccTab === key;
@@ -2201,17 +2216,24 @@
     }
     if (!options || options.updateUrl !== false) {
       const url = new URL(window.location.href);
-      url.searchParams.set('frostTab', frostState.activeTab);
-      if (frostState.activeBoard) {
-        url.searchParams.set('frostBoard', frostState.activeBoard);
-        url.searchParams.set('frostView', frostState.activeView);
-        const person = frostState.employeeViews[frostState.activeView];
-        if (person && person.startsWith('employee:')) url.searchParams.set('frostPerson', person.slice(9));
-        else url.searchParams.delete('frostPerson');
+      if (surface === 'social') {
+        for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
+        url.searchParams.set('socialView', 'draft-queue');
+        url.searchParams.set('socialDraftView', frostState.activeView);
+        url.hash = 'social';
       } else {
-        url.searchParams.delete('frostBoard');
-        url.searchParams.delete('frostView');
-        url.searchParams.delete('frostPerson');
+        url.searchParams.set('frostTab', frostState.activeTab);
+        if (frostState.activeBoard) {
+          url.searchParams.set('frostBoard', frostState.activeBoard);
+          url.searchParams.set('frostView', frostState.activeView);
+          const person = frostState.employeeViews[frostState.activeView];
+          if (person && person.startsWith('employee:')) url.searchParams.set('frostPerson', person.slice(9));
+          else url.searchParams.delete('frostPerson');
+        } else {
+          url.searchParams.delete('frostBoard');
+          url.searchParams.delete('frostView');
+          url.searchParams.delete('frostPerson');
+        }
       }
       window.history.replaceState(window.history.state, '', url);
     }
@@ -2228,7 +2250,8 @@
     // Rendering replaces the pressed button. Restore focus without putting
     // untrusted names into a selector (quotes and brackets are valid labels).
     const selector = person !== undefined ? '[data-fcc-person]' : '[data-fcc-view]';
-    const surface = frostState.activeSurface === 'communication' ? '.custom-body--communication' : '.custom-body--command';
+    const surface = frostState.activeSurface === 'social' ? '#socialDraftQueue'
+      : frostState.activeSurface === 'communication' ? '.custom-body--communication' : '.custom-body--command';
     const target = Array.from(document.querySelectorAll(surface + ' .fcc-panel ' + selector))
       .find(tab => person !== undefined ? tab.dataset.fccPerson === person : tab.dataset.fccView === view);
     if (target) target.focus({ preventScroll: true });
@@ -2310,7 +2333,8 @@
     container.dataset.fccBoardWired = '1';
     container.addEventListener('click', () => {
       if (container.matches('[data-architecture-actions], .custom-body--forge')) return;
-      const surface = container.closest('.custom-body--communication') ? 'communication' : 'command';
+      const surface = container.id === 'socialDraftQueue' ? 'social'
+        : container.closest('.custom-body--communication') ? 'communication' : 'command';
       const saved = frostState.surfaceSelections?.[surface];
       if (saved) Object.assign(frostState, saved, { activeSurface: surface, employeeViews: { ...saved.employeeViews } });
     }, true);
@@ -2775,7 +2799,7 @@
   async function loadFrostCommand(force) {
     const hosts = document.querySelectorAll('.custom-body--command');
     const communicationHosts = document.querySelectorAll('.custom-body--communication');
-    if (!hosts.length && !communicationHosts.length && !document.querySelector('[data-architecture-actions], .custom-body--forge')) return;
+    if (!hosts.length && !communicationHosts.length && !document.querySelector('[data-architecture-actions], .custom-body--forge, #socialDraftQueue:not([hidden])')) return;
     if (frostState.loaded && !force) return;
     const requestState = frostState;
     try {
@@ -2835,6 +2859,9 @@
       communicationHosts.forEach(host => frostRenderCommunication(host, data));
       frostPaintArchitectureActions();
       if (requestedTab === 'forge') void window.openForgeSection(requestedView || 'executive');
+      if (requestedTab === 'envoy' && requestedBoard === 'openclaw-envoy-presentation-draft-queue') {
+        void window.openFrostAgentBoard('envoy', requestedBoard, requestedView || 'executive');
+      }
       hosts.forEach(host => {
         const section = host.closest('section[id]');
         if (section && window.location.hash === `#${encodeURIComponent(section.id)}`) {
@@ -2852,10 +2879,45 @@
   }
   window.loadFrostCommand = loadFrostCommand;
 
+  window.mountSocialDraftQueue = async function () {
+    const host = document.querySelector('#socialDraftQueue');
+    if (!host || host.hidden || !window.SNFXProductModules?.social?.enabled) return;
+    const state = frostState;
+    if (!state.loaded) {
+      host.innerHTML = '<p role="status">Loading private draft queue...</p>';
+      await loadFrostCommand(false);
+    }
+    if (state !== frostState || host.hidden) return;
+    if (!state.loaded) {
+      host.innerHTML = '<p role="alert">Private draft queue could not be loaded.</p><button type="button" data-social-draft-retry>Retry</button>';
+      host.querySelector('[data-social-draft-retry]').addEventListener('click', () => window.mountSocialDraftQueue());
+      return;
+    }
+    host.innerHTML = '<div class="fcc-cockpit"><div class="fcc-panel"></div></div>';
+    frostWireBoardEvents(host);
+    const requestedView = new URL(window.location.href).searchParams.get('socialDraftView');
+    const view = ['executive', 'markdown', 'history'].includes(requestedView) ? requestedView : 'executive';
+    frostSetTab('envoy', 'openclaw-envoy-presentation-draft-queue', view, { surface: 'social', updateUrl: false });
+  };
+
   window.openFrostAgentBoard = async function (key, boardSlug, view = 'executive') {
     if (typeof key !== 'string' || !key) return { ok: false, error: 'An agent ID is required.' };
     const resolved = window.SNFXBoardProducts.resolveLink(key, boardSlug);
     key = resolved.role; boardSlug = resolved.slug;
+    if (key === 'envoy' && (!boardSlug || boardSlug === 'openclaw-envoy-presentation-draft-queue')) {
+      if (!window.SNFXProductModules?.social?.enabled || !document.querySelector('#socialDraftQueue')) {
+        return { ok: false, error: 'Social is unavailable.' };
+      }
+      const url = new URL(window.location.href);
+      for (const name of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(name);
+      url.searchParams.set('socialView', 'draft-queue');
+      url.searchParams.set('socialDraftView', ['executive', 'markdown', 'history'].includes(view) ? view : 'executive');
+      url.hash = 'social';
+      window.history.pushState(null, '', url);
+      window.SNFXSocialInsights?.mount();
+      document.querySelector('#social').scrollIntoView({ block: 'start' });
+      return { ok: true, key, boardSlug: 'openclaw-envoy-presentation-draft-queue' };
+    }
     if (key === 'hearth' && boardSlug === 'openclaw-hearth-presentation-household-pulse') {
       return typeof window.openHeartSection === 'function' ? window.openHeartSection()
         : { ok: false, error: 'Home section is unavailable.' };
@@ -2907,6 +2969,7 @@
     document.querySelectorAll('[data-communication-reports]').forEach(h => { h.innerHTML = ''; });
     document.querySelectorAll('[data-architecture-actions]').forEach(h => { h.innerHTML = ''; });
     document.querySelectorAll('.custom-body--forge').forEach(h => { h.innerHTML = ''; });
+    document.querySelectorAll('#socialDraftQueue').forEach(h => { h.innerHTML = ''; });
   }
   window.resetFrostCommand = resetFrostCommand;
 
