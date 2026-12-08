@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { randomBytes } = require('node:crypto');
 const { createInstanceSettingsPersistence } = require('../lib/instanceSettingsPersistence');
-const { githubChange, applyGithubConfiguration, testGithubAccess } = require('../lib/githubIntegration');
+const { githubConfiguration, githubChange, applyGithubConfiguration, testGithubAccess } = require('../lib/githubIntegration');
 const { encrypt, decrypt, isEncrypted } = require('../social/crypto');
 const root = path.join(__dirname, '..');
 
@@ -120,6 +120,44 @@ async function persistenceChecks() {
   console.log('GitHub encrypted selection, conflicts, atomicity, removal, restart and stale-save controls passed');
 }
 
+async function widgetRepositoryCompatibilityChecks() {
+  const env = { GITHUB_WIDGET_REPOSITORY: 'legacy/environment' };
+  for (const widgets of [{}, { githubRepository: '' }]) {
+    const repo = repository();
+    const create = () => createInstanceSettingsPersistence({ repository: repo, crypto: { encrypt, decrypt, isEncrypted } });
+    const persistence = create();
+    await persistence.initialize({ legacyPresent: true, legacySettings: { integrations: {}, frostWidgets: widgets } });
+    const stale = persistence.read();
+    assert.equal(persistence.githubStatus(env).widgetRepository, 'legacy/environment');
+    assert.equal(githubConfiguration(persistence.read(), env).widgetRepository, 'legacy/environment',
+      'runtime consumers retain legacy environment fallback');
+    await persistence.write(stale);
+    const restartedLegacy = create();
+    await restartedLegacy.initialize();
+    assert.equal(restartedLegacy.githubStatus(env).widgetRepository, 'legacy/environment',
+      'legacy fallback survives unrelated saves and restart');
+
+    const result = await restartedLegacy.writeGithubIntegration({
+      revision: restartedLegacy.githubStatus(env).revision, widgetRepository: '',
+    }, 'admin', env);
+    assert.equal(result.widgetRepository, '');
+    assert.equal((await repo.get('system', 'settings')).frostWidgets.githubRepositoryExplicit, true);
+    await restartedLegacy.write({ ...stale, frostWidgets: { ...stale.frostWidgets,
+      githubRepository: 'stale/repository', githubRepositoryExplicit: false } });
+    assert.equal(githubConfiguration(restartedLegacy.read(), env).widgetRepository, '',
+      'unrelated stale writes cannot reenable the fallback or change the selection');
+    const restartedExplicit = create();
+    await restartedExplicit.initialize();
+    assert.equal(restartedExplicit.githubStatus(env).widgetRepository, '',
+      'explicit empty selection survives restart with the environment still configured');
+    assert.equal(githubConfiguration(restartedExplicit.read(), env).widgetRepository, '');
+  }
+  assert.equal(githubConfiguration({ frostWidgets: { githubRepository: 'saved/repo' } }, env).widgetRepository, 'saved/repo');
+  assert.equal(githubConfiguration({ frostWidgets: { githubRepository: '   ' } }, env).widgetRepository, '',
+    'legacy fallback is evaluated before trimming, as in the previous implementation');
+  console.log('Legacy widget repository fallback and explicit blank persistence controls passed');
+}
+
 async function accessChecks() {
   const calls = [];
   const configuration = { repositories: [{ repository: 'owner/repo', domain: 'Private' }], widgetRepository: 'owner/repo' };
@@ -132,7 +170,16 @@ async function accessChecks() {
   } });
   assert.deepEqual(calls, ['https://api.github.com/user', 'https://api.github.com/repos/owner/repo']);
   assert.equal(result.state, 'unverified', 'read access cannot prove write permissions');
-  assert.match(result.detail, /Write, Actions and Copilot assignment permissions remain unverified/);
+  assert.equal(result.label, 'Repository visibility confirmed');
+  assert.match(result.detail, /Board, Contents, Issues, Pull requests, Actions, write permissions and Copilot assignment remain unverified/);
+  const identityOnly = await testGithubAccess({ token: 'fixture-token',
+    configuration: { repositories: [], widgetRepository: '' },
+    fetchImpl: async url => {
+      assert.equal(url, 'https://api.github.com/user');
+      return { ok: true, json: async () => ({ id: 1, login: 'fixture' }) };
+    } });
+  assert.equal(identityOnly.label, 'Identity confirmed');
+  assert.match(identityOnly.detail, /Board, Contents, Issues, Pull requests, Actions, write permissions and Copilot assignment remain unverified/);
   for (const response of [
     { ok: false }, { ok: true, json: async () => ({}) }, { ok: true, json: async () => { throw Error('fixture-token'); } },
   ]) {
@@ -180,7 +227,7 @@ async function routeChecks() {
         return safe;
       },
     },
-    testGithubAccess: async () => ({ state: 'unverified', label: 'Read access confirmed', detail: 'No writes performed.' }),
+    testGithubAccess: async () => ({ state: 'unverified', label: 'Repository visibility confirmed', detail: 'No writes performed.' }),
     dal: { audit: { log: (...args) => logs.push(args) } }, logger: { error: (...args) => logs.push(args) },
   };
   vm.runInNewContext(source.slice(start, end), context);
@@ -261,6 +308,7 @@ async function uiChecks() {
 
 (async () => {
   await persistenceChecks();
+  await widgetRepositoryCompatibilityChecks();
   await accessChecks();
   await routeChecks();
   await uiChecks();

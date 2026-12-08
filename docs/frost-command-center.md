@@ -156,17 +156,22 @@ empty project.
    cannot resurrect stale tokens or repository scope. If restoring a database
    backup, recheck the token status: a
    checkpoint can restore an older credential or clear state.
+   Before the widget repository is explicitly saved here, a legacy empty or
+   absent value still uses `GITHUB_WIDGET_REPOSITORY` when set. Saving an
+   empty widget repository explicitly disables that fallback, including after
+   restarts and unrelated settings saves.
    Use a fine-grained user token restricted to the configured repositories.
    GitHub documents metadata read and actions, contents, issues and pull
    requests read/write for Copilot assignment; see [GitHub's API guide](https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-via-the-api).
-   Admin reports presence and read reachability for all configured repositories,
+   Admin reports token presence and metadata visibility for configured repositories,
    not the token's complete repository scope, write permissions or assignability.
    The shared credential serves widget metrics, Board/repository evidence,
    app-side release checks and confirmed Deliver issue-create-and-assign
    requests. Sharing changes neither native tool permissions nor action
    approval. It is not sent to FORGE prompts or OpenClaw's execution environment.
-   Test saved connection performs only bounded identity/repository GETs; write
-   permissions, Actions access and Copilot assignability remain unverified.
+   Test saved connection performs only bounded identity/repository metadata GETs;
+   Board, Contents, Issues, Pull requests, Actions, write permissions and
+   Copilot assignability remain unverified.
    Widget setup and FORGE settings link here instead of exposing duplicate
    token inputs. Old credential-edit APIs return a settings-moved conflict.
    Native `gh` login, native Copilot model/provider sign-in and the lifecycle
