@@ -162,7 +162,7 @@ const { nativeContentDiscoveryMessage } = require('./integrations/openclaw/frost
 const { loadOpenclawModels, modelRoute: openclawModelRoute, validateModelCatalogue } = require('./lib/openclawModels');
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
 const { forgeReadiness } = require('./lib/forgeReadiness');
-const { forgeTokenChange } = require('./lib/forgeSettings');
+const { githubConfiguration, testGithubAccess } = require('./lib/githubIntegration');
 const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/nativeBrowser');
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
 const { createCodeWorkspace, createCodeWorkspaceRouter } = require('./lib/codeWorkspace');
@@ -1492,17 +1492,54 @@ app.use('/api/auth/passkey', createPasskeyLoginRouter({
 }));
 
 const platformUpdateService = createUpdateService({
-  getGithubToken: () => {
-    const settings = readJSON('settings.json')?.frostWidgets || {};
-    return settings.githubTokenDisabled === true ? ''
-      : String(decrypt(String(settings.githubTokenEncrypted || '')) || process.env.GITHUB_WIDGET_TOKEN || '').trim();
-  },
+  getGithubToken: () => instanceSettingsPersistence.readGithubCredential().token,
 });
 app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, users: dal.users,
   service: platformUpdateService, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')) }));
 
 const moduleAdministrator = createAdministratorGuard({
   users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+});
+app.get('/api/admin/github', requireAuth, moduleAdministrator, async (req, res) => {
+  try {
+    const status = await instanceSettingsPersistence.refreshGithubIntegration();
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(status);
+  } catch {
+    logger.error('app', 'GitHub settings read failed', { code: 'github_settings_read_failed' }, req.ip);
+    res.status(503).json({ error: 'GitHub settings unavailable. No changes were made.' });
+  }
+});
+app.put('/api/admin/github', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
+  try {
+    const status = await instanceSettingsPersistence.writeGithubIntegration(req.body, req.session.username);
+    dal.audit.log(req.session.username, 'github_settings_updated', { configured: status.configured,
+      source: status.source }, req.ip);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(status);
+  } catch (error) {
+    if ([400, 409].includes(error.status)) return res.status(error.status).json({ error: error.message });
+    logger.error('app', 'GitHub settings save failed', { code: 'github_settings_save_failed' }, req.ip);
+    res.status(503).json({ error: 'Save not confirmed. Reload GitHub settings before retrying.' });
+  }
+});
+app.post('/api/admin/github/test', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
+  try {
+    const status = instanceSettingsPersistence.githubStatus();
+    if (!status.selected) return res.status(409).json({ error: 'Select and save a shared credential first.' });
+    const result = await testGithubAccess({
+      token: instanceSettingsPersistence.readGithubCredential().token,
+      configuration: status,
+    });
+    if (status.revision !== instanceSettingsPersistence.githubStatus().revision) {
+      return res.status(409).json({ error: 'GitHub settings changed during the check. Reload and test again.' });
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(result);
+  } catch {
+    logger.error('app', 'GitHub access check failed', { code: 'github_test_failed' }, req.ip);
+    res.status(503).json({ error: 'GitHub check unavailable.' });
+  }
 });
 app.get('/api/admin/forge/health', requireAuth, moduleAdministrator, async (req, res) => {
   try {
@@ -1526,18 +1563,7 @@ app.get('/api/admin/forge/health', requireAuth, moduleAdministrator, async (req,
   }
 });
 app.put('/api/admin/forge/token', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
-  try {
-    const change = forgeTokenChange(req.body);
-    if (change !== null) {
-      await instanceSettingsPersistence.writeForgeGithubToken(change, req.session.username);
-      dal.audit.log(req.session.username, change ? 'forge_token_saved' : 'forge_token_cleared', null, req.ip);
-    }
-    res.json({ tokenSource: instanceSettingsPersistence.readForgeGithubToken().source });
-  } catch (error) {
-    if (error.code === 'FORGE_INVALID_TOKEN') return res.status(400).json({ error: error.message });
-    logger.error('app', 'Forge token save failed', { code: 'forge_token_save_failed' }, req.ip);
-    return res.status(503).json({ error: 'Could not confirm the Forge token change. Refresh before retrying.' });
-  }
+  res.status(409).json({ error: 'GitHub credentials moved to Integrations > GitHub.', settingsUrl: '/admin#integrations/github' });
 });
 app.get('/api/admin/modules', requireAuth, moduleAdministrator, async (req, res) => {
   try { await productModules.reconcile('media'); }
@@ -2955,10 +2981,7 @@ app.get(['/api/frost/widgets', '/api/admin/frost/widgets'], requireAuth, (req, r
     : enabled;
   const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
   const weather = resolveWeatherConfig(integrations);
-  const storedGithubToken = decrypt(String(widgetSettings.githubTokenEncrypted || ''));
-  const githubToken = widgetSettings.githubTokenDisabled === true
-    ? ''
-    : String(storedGithubToken || process.env.GITHUB_WIDGET_TOKEN || '').trim();
+  const githubToken = instanceSettingsPersistence.readGithubCredential().token;
   const storedHomeAssistantMcpUrl = decrypt(String(widgetSettings.homeAssistantMcpUrlEncrypted || ''));
   const homeAssistantMcpUrl = widgetSettings.homeAssistantMcpDisabled === true
     ? ''
@@ -3097,14 +3120,8 @@ app.get(['/api/frost/widgets', '/api/admin/frost/widgets'], requireAuth, (req, r
       homeAssistantMcpUrlConfigured: Boolean(homeAssistantMcpUrl),
       homeAssistantMcpToken: '',
       homeAssistantMcpTokenConfigured: Boolean(homeAssistantMcpToken),
-      githubRepository: String(
-        widgetSettings.githubRepository
-          || process.env.GITHUB_WIDGET_REPOSITORY
-          || ''
-      ).trim(),
-      githubToken: githubToken
-        ? `••••••••${githubToken.slice(-4)}`
-        : '',
+      githubRepository: githubConfiguration(settings).widgetRepository,
+      githubToken: '',
       githubTokenConfigured: Boolean(githubToken),
       weatherLocation: weather.location,
       weatherLatitude: weather.latitude,
@@ -3116,6 +3133,12 @@ app.get(['/api/frost/widgets', '/api/admin/frost/widgets'], requireAuth, (req, r
 });
 
 app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) => {
+  if (req.body?.clearGithubToken === true || Object.hasOwn(req.body || {}, 'githubToken')
+      && (typeof req.body.githubToken !== 'string'
+        || req.body.githubToken.trim() && !req.body.githubToken.startsWith('••'))
+      || Object.hasOwn(req.body || {}, 'githubRepository')) {
+    return res.status(409).json({ error: 'GitHub settings moved to Integrations > GitHub.', settingsUrl: '/admin#integrations/github' });
+  }
   if (!req.body || !Array.isArray(req.body.enabled)) {
     return res.status(400).json({ error: 'enabled must be an array of widget ids' });
   }
@@ -3196,31 +3219,6 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
       homeAssistantMcpTokenDisabled = false;
     }
   }
-  const rawGithubRepository = Object.prototype.hasOwnProperty.call(req.body, 'githubRepository')
-    ? String(req.body.githubRepository || '').trim()
-    : String(currentWidgetSettings.githubRepository || process.env.GITHUB_WIDGET_REPOSITORY || '').trim();
-  const githubRepository = rawGithubRepository;
-  if (githubRepository && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(githubRepository)) {
-    return res.status(400).json({ error: 'GitHub repository must use the owner/repository format' });
-  }
-  const storedGithubToken = decrypt(String(currentWidgetSettings.githubTokenEncrypted || ''));
-  let githubToken = currentWidgetSettings.githubTokenDisabled === true
-    ? ''
-    : String(storedGithubToken || process.env.GITHUB_WIDGET_TOKEN || '').trim();
-  let githubTokenDisabled = currentWidgetSettings.githubTokenDisabled === true;
-  if (req.body.clearGithubToken === true) {
-    githubToken = '';
-    githubTokenDisabled = true;
-  } else if (Object.prototype.hasOwnProperty.call(req.body, 'githubToken')) {
-    const submittedToken = String(req.body.githubToken || '').trim().slice(0, 500);
-    if (submittedToken && !submittedToken.startsWith('••')) {
-      if (!/^(github_pat_|ghp_)[A-Za-z0-9_]+$/.test(submittedToken)) {
-        return res.status(400).json({ error: 'GitHub token format is not recognized' });
-      }
-      githubToken = submittedToken;
-      githubTokenDisabled = false;
-    }
-  }
   let integrations;
   try {
     const weatherUpdate = { weatherEnabled: enabled.includes('weather') };
@@ -3250,9 +3248,6 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
     homeAssistantMcpDisabled,
     homeAssistantMcpTokenEncrypted: homeAssistantMcpToken ? encrypt(homeAssistantMcpToken) : '',
     homeAssistantMcpTokenDisabled,
-    githubRepository,
-    githubTokenEncrypted: githubToken ? encrypt(githubToken) : '',
-    githubTokenDisabled,
   };
   delete normalized.settings.frostWidgets.githubToken;
   delete normalized.settings.frostWidgets.homeAssistantMcpUrl;
@@ -3263,15 +3258,12 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
   clearMcpCatalogueCache();
   dal.audit.log(req.session.username, 'frost.widgets.updated', {
     enabled,
-    githubRepository,
-    githubTokenConfigured: Boolean(githubToken),
     homeAssistantMcpUrlConfigured: Boolean(homeAssistantMcpUrl),
     homeAssistantMcpTokenConfigured: Boolean(homeAssistantMcpToken),
   }, req.ip);
   res.json({
     success: true,
     enabled,
-    githubTokenConfigured: Boolean(githubToken),
     homeAssistantMcpUrlConfigured: Boolean(homeAssistantMcpUrl),
     homeAssistantMcpTokenConfigured: Boolean(homeAssistantMcpToken),
   });
@@ -3422,12 +3414,8 @@ app.get('/api/frost/widgets/data', requireAuth, async (req, res) => {
       dataDir: DATA_DIR,
       env: process.env,
       github: {
-        repository: settings.frostWidgets && settings.frostWidgets.githubRepository,
-        token: settings.frostWidgets && settings.frostWidgets.githubTokenDisabled === true
-          ? ''
-          : decrypt(String(
-            settings.frostWidgets && settings.frostWidgets.githubTokenEncrypted || ''
-          )) || process.env.GITHUB_WIDGET_TOKEN,
+        repository: githubConfiguration(settings).widgetRepository,
+        token: instanceSettingsPersistence.readGithubCredential().token,
       },
       username: req.session.username,
       dal,
@@ -3455,9 +3443,7 @@ app.get('/api/frost/forge/board', requireAuth, async (req, res) => {
   try {
     const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
     const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
-    const widgetSettings = settings.frostWidgets || {};
-    const token = widgetSettings.githubTokenDisabled === true ? ''
-      : String(decrypt(String(widgetSettings.githubTokenEncrypted || '')) || process.env.GITHUB_WIDGET_TOKEN || '').trim();
+    const token = instanceSettingsPersistence.readGithubCredential().token;
     const board = await forgeBoardData({
       repositories: integrations.forgeRepositories || [],
       token,
@@ -3910,11 +3896,10 @@ const architecture = architectureService.createArchitectureService({
 });
 
 function readBoardRepositoryEvidence() {
-  const settings = normalizeSettingsStore(readJSON('settings.json')).settings.frostWidgets || {};
-  const token = settings.githubTokenDisabled === true ? ''
-    : String(decrypt(String(settings.githubTokenEncrypted || '')) || process.env.GITHUB_WIDGET_TOKEN || '').trim();
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const token = instanceSettingsPersistence.readGithubCredential().token;
   return require('./lib/repositoryBoardEvidence').repositoryBoardEvidence({
-    repository: String(settings.githubRepository || process.env.GITHUB_WIDGET_REPOSITORY || '').trim(), token,
+    repository: githubConfiguration(settings).widgetRepository, token,
   });
 }
 
@@ -7228,6 +7213,10 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
   const current = settings.integrations || {};
   const body = req.body;
 
+  if (['forgeRepositories', 'forgeDefaultRepository', 'forgeIssueLabel', 'forgeGithubToken', 'githubToken']
+    .some(key => Object.hasOwn(body, key))) {
+    return res.status(409).json({ error: 'GitHub settings moved to Integrations > GitHub.', settingsUrl: '/admin#integrations/github' });
+  }
   const updated = { ...current };
   try { Object.assign(updated, elevenlabsSpeech.settingsPatch(body), azureSpeech.settingsPatch(body)); }
   catch (error) { return res.status(error.status || 400).json({ error: error.message }); }
@@ -11064,9 +11053,9 @@ app.use((req, res) => {
 // --- LOGGING: Express error handler — logs to PG before responding ---
 const logExpressError = logger.expressErrorHandler();
 app.use((err, req, res, next) => {
-  if (req.method === 'PUT' && /^\/api\/admin\/forge\/token\/?$/i.test(req.path)) {
+  if (req.method === 'PUT' && /^\/api\/admin\/(?:forge\/token|github|frost\/widgets|integrations)\/?$/i.test(req.path)) {
     // JSON parse errors can include excerpts of the submitted credential.
-    logger.error('app', 'Forge token request failed', { code: 'forge_token_request_failed' }, req.ip);
+    logger.error('app', 'GitHub token request failed', { code: 'github_token_request_failed' }, req.ip);
     return next({ status: Number(err.status || err.statusCode) });
   }
   logExpressError(err, req, res, next);
@@ -11162,11 +11151,10 @@ initData().then(async () => {
         [{ scope: 'system', key: 'wakeProfiles', value: config }]);
     },
     readGithubCredentials() {
-      const settings = normalizeSettingsStore(readJSON('settings.json')).settings.frostWidgets || {};
+      const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
       return {
-        repository: String(settings.githubRepository || process.env.GITHUB_WIDGET_REPOSITORY || '').trim(),
-        token: settings.githubTokenDisabled === true ? ''
-          : String(decrypt(String(settings.githubTokenEncrypted || '')) || process.env.GITHUB_WIDGET_TOKEN || '').trim(),
+        repository: githubConfiguration(settings).widgetRepository,
+        token: instanceSettingsPersistence.readGithubCredential().token,
       };
     },
     onUpdate(key, value) {

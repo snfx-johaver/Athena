@@ -439,7 +439,8 @@ No live source, job, credential or schedule is altered by editing this repo.
    native `tool_call` with object args `{}`. Verify the configured inventory,
    original observation times, stale/missing coverage and actual repository,
    ref/SHA and CI links. Configure GitHub's selected repository/read credential
-   in Admin > Frost widgets if absent. Do not copy that credential to `gh`,
+   in Admin > Integrations > GitHub if absent. Explicitly reuse an existing
+   token or save a replacement to share it across Athena. Do not copy it to `gh`,
    grant arbitrary shell execution or substitute a fictional inspection skill.
 3. Inventory the actual installed native publishing jobs, including their
    scope, job IDs, revisions, enabled state, cron and time zone. The checked-in

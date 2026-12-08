@@ -1040,6 +1040,13 @@ check('browser task creation rejects invalid initial URLs before ownership looku
       && request.headers.Authorization === 'Bearer saved-token'));
   });
   const githubRequestCount = requested.filter(url => url.includes('api.github.com')).length;
+  const explicitlyRemoved = await isolated.exports.buildWidgetData({
+    ...options, github: { repository: 'owner/private', token: '' },
+  });
+  check('an explicitly removed token cannot fall back to the environment', () => {
+    assert.strictEqual(explicitlyRemoved.github.profile, null);
+    assert.strictEqual(requested.filter(url => url.includes('api.github.com')).length, githubRequestCount);
+  });
   const withoutGithubToken = await isolated.exports.buildWidgetData({
     ...options,
     env: {

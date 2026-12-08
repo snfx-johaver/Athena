@@ -1749,6 +1749,7 @@ snfx-online/
     forgeDelivery.js         Forge issue draft validation and approval constants
     forgeReadiness.js        Evidence-based Forge Gateway readiness
     forgeSettings.js         Forge repository, model and timeout settings
+    githubIntegration.js     Shared GitHub credential selection and repository settings
     markdownWorkspace.js      Native bounded Markdown browsing and revision-checked saves
     mediaWidgets.js           Authenticated native Sonos and Spotify widget bridge
     nativeBrowser.js          Owner-bound native Browser dashboard UI transport
@@ -1903,6 +1904,7 @@ snfx-online/
       native-execution-details.js Collapsed, silent, lazy OpenClaw activity disclosure
       embedding-status.js     Truthful indexed/total RAG status presentation
       admin.js                Admin panel logic
+      githubAdmin.js          Unified GitHub integration settings and read-only access checks
       account-security.js     Local MFA/passkey/recovery enrollment and system access-token management
       scene.js                Three.js 3D scene
       frost/
@@ -2084,6 +2086,7 @@ snfx-online/
     frost-experiences-browser.cjs Disposable real-browser project editor and preview acceptance
     forge-board.js           Forge board mapping and health evidence
     forge-settings.js        Forge settings defaults and readiness evidence
+    github-integration.js    Shared credential selection, conflicts, removal and Admin controls
     code-workspace.js        Native Quick project diff controls
     native-reply-media.js     Native media delivery, persistence, downloads and rejecting controls
     openclaw-runtime-patches.js Generic native patch and transactional preflight controls
