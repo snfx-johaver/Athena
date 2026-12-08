@@ -264,6 +264,9 @@ global animation loop, voice renderer or post-processing pipeline. Both standard
 and vector maps use Google's built-in dark color scheme. An explicit viewport
 height lets the SDK's percentage-height content render.
 The SDK owns drawing; one cancellable redraw timer requests bounded active/idle frames.
+On context loss, scene resources release their Three.js disposal listeners before
+the renderer is disposed. Restoration reuses the CPU-side route buffers with a
+new renderer on the same map-owned context; teardown never forces context loss.
 Route projection uses the SDK's exact latitude/longitude transformation rather
 than guessed local Cartesian coordinates. GPU ribbons and arclength-following
 particles use pooled buffers with the existing 1,500-point limit. Destination

@@ -154,6 +154,20 @@ renderer, with Frost colors, icons and shared widget controls:
 - Per-calendar names/colors, filters, text replacement, privacy masking and typography.
 - Per-view overrides and supported overlay settings through **All options** JSON.
 
+The renderer is vendored and served locally, not launched as a Home Assistant
+integration or fetched from an upstream repository. Athena omits the upstream
+promotional console banner and settings link; copyright, permission and
+dependency notices remain in `THIRD_PARTY_NOTICES.md` and the vendor licenses.
+Event-read failures remain visible in the widget and console. Calendar discovery
+finishes before the renderer starts reading events, and reapplying unchanged
+saved calendar settings keeps the current iframe and event selection.
+Partial discovery renders only selected calendars that are currently available,
+without deleting unavailable selections or their per-calendar options. Missing
+selections and provider discovery failures stay visible even when another
+calendar loads successfully. Refresh retries discovery, including when none of
+the selected calendars are available, and restores recovered sources using the
+unchanged saved configuration.
+
 Visual settings preserve unchanged advanced options, including repeated calendar
 entries. Account layouts retain these settings across devices; event data stays
 in the iframe's memory rather than persistent browser storage.

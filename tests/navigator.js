@@ -709,14 +709,18 @@ test('raster-to-vector recovery replays current state and rejects obsolete pendi
   assert.equal(statuses.length, beforeLate);
   assert.equal(listeners.size, 0); assert.equal(host.children.length, 0);
 });
-test('shared-map visuals surface shader failure, release resources and never destroy the map context', async () => {
+test('shared-map visuals recover context generations, surface shader failure and release only their own resources', async () => {
   const source = await fs.readFile(path.join(__dirname, '..', 'public', 'js', 'frost', 'navigatorVisuals.js'), 'utf8');
   const { createNavigatorVisuals } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   const resources = new Set(), statuses = [], projections = [];
-  let overlay, shaderFailure = false, resets = 0, rendererOptions;
+  let overlay, shaderFailure = false, resets = 0, rendererOptions, rendererCount = 0, rendererDisposals = 0;
+  let bufferReleases = 0;
   class Resource {
-    constructor() { resources.add(this); }
-    dispose() { resources.delete(this); }
+    constructor() { resources.add(this); this.listeners = new Set(); }
+    dispose() {
+      resources.delete(this);
+      for (const listener of [...this.listeners]) listener();
+    }
   }
   class Attribute {
     constructor(array, size) { this.array = array; this.size = size; }
@@ -741,29 +745,47 @@ test('shared-map visuals surface shader failure, release resources and never des
   class Value { set() {} copy() {} }
   class Renderer {
     constructor(options) {
-      rendererOptions = options; this.debug = {};
+      rendererOptions = options; this.debug = {}; this.gl = options.context; this.bindings = new Map();
+      rendererCount++;
       this.info = { render: { calls: 1, triangles: 2 }, memory: { geometries: 4, textures: 1 } };
     }
     setViewport() {}
-    render() { if (shaderFailure) this.debug.onShaderError(); }
+    render(scene) {
+      for (const resource of scene.meshes.flatMap(mesh => [mesh.geometry, mesh.material,
+        ...Object.values(mesh.material.uniforms).map(uniform => uniform.value).filter(value => value instanceof Resource)])) {
+        if (this.bindings.has(resource)) continue;
+        const generation = this.gl.generation;
+        const listener = () => {
+          assert.ok(this.gl.lost || generation === this.gl.generation,
+            'a stale renderer must not delete buffers from a previous context generation');
+          bufferReleases++;
+          this.bindings.delete(resource); resource.listeners.delete(listener);
+        };
+        resources.add(resource); resource.listeners.add(listener); this.bindings.set(resource, listener);
+      }
+      if (shaderFailure) this.debug.onShaderError();
+    }
     resetState() { resets++; }
-    dispose() {}
+    // Like Three r170, renderer disposal does not detach geometry dispose listeners.
+    dispose() { rendererDisposals++; }
     forceContextLoss() { assert.fail('Navigator must not destroy the shared Google map context'); }
   }
-  const THREE = { Scene: class { add() {} }, Camera: class {}, Color: Value, Vector2: Value,
+  const THREE = { Scene: class { constructor() { this.meshes = []; } add(mesh) { this.meshes.push(mesh); } },
+    Camera: class {}, Color: Value, Vector2: Value,
     BufferGeometry: Geometry, BufferAttribute: Attribute, ShaderMaterial: Material,
     Mesh, Points: Mesh, DataTexture: Resource, WebGLRenderer: Renderer };
   const doc = { hidden: false, defaultView: { matchMedia: () => ({
     matches: true, addEventListener() {}, removeEventListener() {},
   }) }, addEventListener() {}, removeEventListener() {} };
-  const visual = await createNavigatorVisuals({}, { WebGLOverlayView: class {
+  const create = () => createNavigatorVisuals({}, { WebGLOverlayView: class {
     constructor() { overlay = this; }
     setMap(value) { if (value === null) this.onRemove(); }
     requestRedraw() {}
   } }, { document: doc, loadThree: async () => THREE, onStatus: value => statuses.push(value), wallNow: () => at, now: () => 100 });
+  const visual = await create();
   assert.equal(visual.metrics().quality, 'Cinematic');
   const gl = { canvas: { clientWidth: 800, getBoundingClientRect: () => ({ left: 12, top: 30, width: 800, height: 400 }) },
-    drawingBufferWidth: 800, drawingBufferHeight: 400, getContextAttributes: () => ({}) };
+    generation: 0, lost: false, drawingBufferWidth: 800, drawingBufferHeight: 400, getContextAttributes: () => ({}) };
   const transformer = { fromLatLngAltitude(value) {
     projections.push({ ...value });
     const matrix = new Float64Array(16);
@@ -784,16 +806,59 @@ test('shared-map visuals surface shader failure, release resources and never des
   assert.equal(visual.screenRoute().points[0].x, (origin.coordinates.longitude + 1) * 400);
   assert.equal(visual.screenRoute().fresh, true);
   assert.ok(projections.some(point => point.lat === destination.coordinates.latitude && point.lng === destination.coordinates.longitude));
+  for (let cycle = 0; cycle < 3; cycle++) {
+    gl.lost = true; overlay.onContextLost();
+    assert.equal(visual.metrics().ready, false);
+    assert.equal(visual.screenRoute(), null);
+    const released = bufferReleases, created = rendererCount;
+    overlay.onContextLost();
+    assert.equal(bufferReleases, released, 'repeated loss must not release a generation twice');
+    const updatedRoute = { ...receipt.state.journey.routeOptions[0], id: 'restored-' + cycle, mode: 'cycling' };
+    visual.update(updatedRoute, [destination.coordinates]);
+    visual.quality(1); visual.activity('checking');
+    gl.generation++; gl.lost = false;
+    overlay.onContextRestored({ gl });
+    assert.equal(rendererCount, created + 1);
+    overlay.onDraw({ gl, transformer });
+    assert.equal(visual.metrics().ready, true);
+    assert.equal(visual.screenRoute().id, updatedRoute.id, 'restoration must retain updates received while lost');
+    assert.equal(visual.metrics().quality, 'Balanced');
+  }
+  overlay.onContextRestored({ gl });
+  overlay.onDraw({ gl, transformer });
+  assert.equal(visual.metrics().ready, true, 'a repeated restoration without loss must remain usable');
+  const resetsBeforeFailure = resets;
   shaderFailure = true;
   overlay.onDraw({ gl, transformer });
   assert.equal(visual.metrics().ready, false, 'a failed shader must not retain an earlier ready signal');
   assert.equal(visual.screenRoute(), null, 'an unavailable map context cannot supply morph geometry');
   assert.equal(statuses.at(-1), 'unavailable');
-  assert.equal(resets, 2, 'shared GL state must reset even after shader failure');
+  assert.equal(resets, resetsBeforeFailure + 1, 'shared GL state must reset even after shader failure');
   visual.destroy();
   visual.destroy();
   assert.equal(resources.size, 0);
   assert.equal(visual.metrics().ready, false);
+  assert.ok(bufferReleases > 0, 'the context-generation control must actually release allocated resources');
+  assert.equal(rendererDisposals, rendererCount);
+  shaderFailure = false;
+  for (const beforeRestore of [false, true]) {
+    const next = await create();
+    if (!beforeRestore) {
+      next.update(receipt.state.journey.routeOptions[0], [destination.coordinates]);
+      overlay.onContextRestored({ gl }); overlay.onDraw({ gl, transformer });
+      gl.lost = true; overlay.onContextLost();
+    }
+    next.destroy(); next.destroy();
+    const created = rendererCount, statusCount = statuses.length, released = bufferReleases;
+    gl.generation++; gl.lost = false;
+    overlay.onContextRestored({ gl }); overlay.onContextLost(); overlay.onDraw({ gl, transformer });
+    assert.equal(rendererCount, created, 'late callbacks must not recreate a destroyed renderer');
+    assert.equal(statuses.length, statusCount, 'late callbacks must not publish stale status');
+    assert.equal(bufferReleases, released, 'destroy while lost must not release the same GPU generation twice');
+    assert.equal(resources.size, 0);
+    assert.equal(next.metrics().ready, false);
+  }
+  assert.equal(rendererDisposals, rendererCount);
 });
 test('day map selection uses supplied geometry, preserves uncertain status and sends no route selection', async () => {
   const dom = fixtureDom();

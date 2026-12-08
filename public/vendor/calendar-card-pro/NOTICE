@@ -5,6 +5,13 @@ its shadow-DOM dialogs use max(--site-min-font-size, original size), preserving
 larger type while sharing the site's readable minimum. Retain this typography
 patch when refreshing the vendored renderer.
 
+Local Athena modification: remove the promotional constructor console banner
+and use "Calendar" as the diagnostic prefix. Keep event-read errors and other
+runtime diagnostics visible. Retain these adaptations when refreshing the
+vendored renderer; no upstream repository is needed at runtime.
+Event-fetch failures pass the Error as the logger's first argument so its
+message and stack are preserved instead of spreading an empty Error context.
+
 Calendar Card Pro is licensed under the MIT License (see LICENSE).
 
 It incorporates code and design elements from the following projects:

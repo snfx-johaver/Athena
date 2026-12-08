@@ -276,7 +276,7 @@
   window.loadCommunication = async function () {
     const token = communicationGeneration;
     try {
-      communicationView = await import('/js/communication/index.js?v=26');
+      communicationView = await import('/js/communication/index.js?v=29');
       if (token !== communicationGeneration) return;
       communicationView.mountCommunicationSections({
         authenticated: window.SNFXAuthenticated === true,
@@ -645,7 +645,7 @@
     window.SNFXProductModules = event.detail;
     if (previous === next) return;
     if (!next && typeof window.resetHeart === 'function') window.resetHeart();
-    void reloadSections();
+    if (!frostStandalonePage) void reloadSections();
   });
 
   // ---- FROST COMMAND CENTER ----
