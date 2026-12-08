@@ -468,9 +468,16 @@ No live source, job, credential or schedule is altered by editing this repo.
    inventory installed Scout jobs and definitions for the exact Engagement
    target; review their scope and disable or edit only the relevant job through
    its owning supported scheduler, preserving unrelated work and schedules.
-   Source edits do not change either installed scheduler. Resolve any running
-   or queued Engagement actions with their owner before cleanup. If permanent
-   deletion is desired, first verify a private backup and review the exact board,
+   Source edits do not change either installed scheduler. If the installed
+   publisher already supports the unchanged private Draft queue contract, the
+   revised job and deployed ingest guard stop Engagement publications without a
+   publisher upgrade. An older publisher can still list the retired target
+   until a separately reviewed package is installed. Do not replace the package
+   just to remove that entry if the replacement changes unrelated capabilities.
+   The app excludes retired Engagement records from indexing and retrieval;
+   this does not purge existing records. Resolve any running or queued
+   Engagement actions with their owner before cleanup. If permanent deletion
+   is desired, first verify a private backup and review the exact board,
    publications, actions and search-index entries. The authenticated,
    CSRF-protected `DELETE /api/admin/frost/boards/:slug` removes that exact
    board and its search embedding; database cascades also permanently delete

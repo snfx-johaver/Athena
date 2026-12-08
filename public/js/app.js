@@ -1828,6 +1828,11 @@
   }
 
   function frostRenderIndex(key, data) {
+    if (key === 'envoy') {
+      return '<div class="fcc-empty"><h3>Draft queue</h3>' +
+        '<p>The private ENVOY report is maintained once in Social.</p>' +
+        '<a class="eb-button" href="/?socialView=draft-queue#social">Open Social Draft queue</a></div>';
+    }
     if (key === 'grid') {
       return '<div class="fcc-empty"><h3>Infrastructure Actions</h3>' +
         '<p>Infrastructure findings, topology insights and follow-ups are maintained once in Architecture.</p>' +
@@ -1920,6 +1925,7 @@
   }
 
   function frostRenderDetail(key, data, slug, activeView) {
+    if (key === 'envoy') return frostRenderIndex(key, data);
     const boards = frostBoardsForRole(key, data);
     const board = boards.find(b => b.slug === slug);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };

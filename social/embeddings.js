@@ -245,10 +245,12 @@ async function search(queryText, config, opts = {}) {
       LIMIT $7`,
     [vectorLiteral(embedding), sourceTypes, resolved.model, resolved.dimensions, isAdmin, username, limit, trustDomains]
   );
-  return result.rows.filter(row => row.source_type !== SOURCE_FROST_BOARD
-    || ((isAdmin || username && row.owner_username === username)
-      && !boardProducts.retiredWork({ slug: row.metadata?.board_slug,
-        agent_key: row.metadata?.agent_key, metadata: row.metadata })));
+  return result.rows.filter(row => {
+    if (row.source_type !== SOURCE_FROST_BOARD) return true;
+    const board = { slug: row.metadata?.board_slug, agent_key: row.metadata?.agent_key, metadata: row.metadata };
+    return (isAdmin || username && row.owner_username === username)
+      && !boardProducts.retiredWork(board) && !boardProducts.retiredEngagement(board);
+  });
 }
 
 function buildContext(results) {

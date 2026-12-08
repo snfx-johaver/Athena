@@ -7772,7 +7772,7 @@ async function syncFrostBoardEmbedding(slug) {
   const config = getSiteRagConfig(settings);
   const board = await dal.frost.getBoard(slug);
   if (!board) return;
-  if (!settings.embeddings?.enabled) {
+  if (!settings.embeddings?.enabled || frostBoardProducts.retiredEngagement(board)) {
     await siteEmbeddings.deleteEmbeddings(siteEmbeddings.SOURCE_FROST_BOARD, board.id, config);
     return;
   }

@@ -88,7 +88,7 @@ const state = (appJs.match(/let frostState = \{(?:[^\n]*\};|[\s\S]*?^\s*\};)/m) 
 const poll = (appJs.match(/let frostActionPollTimer = null;\n/) || [''])[0];
 const exportedFunctions = [
   'frostTabOf', 'frostBoardsFor', 'frostRoleTabs', 'frostBoardsForRole',
-  'frostResolveTab', 'frostRenderIndex', 'frostRenderOverview',
+  'frostResolveTab', 'frostRenderIndex', 'frostRenderDetail', 'frostRenderOverview',
   'frostBadge', 'frostSynopsis', 'frostWorstStatus',
 ];
 // eslint-disable-next-line no-new-func
@@ -172,9 +172,8 @@ console.log('\nfrost canonical agent grouping\n');
 check('general Boards navigation includes the core Nexus brief and Echo lens', () => {
   const html = F.frostRenderOverview(data);
   const keys = tileKeys(html);
-  assert.strictEqual(keys.length, 8);
   assert.deepStrictEqual(keys, ['sentinel', 'atlas', 'nexus',
-    'echo', 'keeper', 'aureus', 'pulse', 'envoy']);
+    'echo', 'keeper', 'aureus', 'pulse']);
   assert.ok(!keys.some(key => key.endsWith('-life')));
 });
 
@@ -204,7 +203,7 @@ check('desktop Council cards form two rows of six', () => {
 
 check('the general Boards count includes the core Nexus role', () => {
   const html = F.frostRenderOverview(data);
-  assert.match(html, /<span class="fcc-stat-num">8<\/span><span class="fcc-stat-label">Council/);
+  assert.match(html, /<span class="fcc-stat-num">7<\/span><span class="fcc-stat-label">Council/);
 });
 
 check('one canonical tile reports private board status', () => {
@@ -232,7 +231,7 @@ check('private-only roles omit Work even with retained dual-runtime configuratio
     assert.doesNotMatch(F.frostRenderIndex(key, { ...data, boards: [] }), /WORK \(Scout\)/);
   }
   for (const [key] of agents) {
-    if (['curator', 'grid'].includes(key)) continue;
+    if (['curator', 'grid', 'envoy'].includes(key)) continue;
     const empty = F.frostRenderIndex(key, { ...data, boards: [], ingestConfigured: true });
     assert.match(empty, /Under construction/, key);
     assert.match(empty, /publisher/, key);
@@ -290,11 +289,12 @@ check('MUST-FAIL CONTROL: removing the upgrade ALTER is detected', () => {
   assert.throws(() => assertRoleKeySchema(mutated), /do not add role_key idempotently/);
 });
 
-check('Envoy remains a private lens without reactivating retained work reports', () => {
-  const html = F.frostRenderIndex('envoy', data);
-  assert.match(html, /Private reports/);
-  assert.doesNotMatch(html, /envoy scout report|WORK \(Scout\)/);
-  assert.match(html, /envoy openclaw report/);
+check('old ENVOY index and detail routes link to the private queue without rendering a second board', () => {
+  const slug = board('envoy', 'openclaw', 'private').slug;
+  for (const html of [F.frostRenderIndex('envoy', data), F.frostRenderDetail('envoy', data, slug, 'markdown')]) {
+    assert.match(html, /href="\/\?socialView=draft-queue#social"/);
+    assert.doesNotMatch(html, /envoy (scout|openclaw) report|fcc-board-view-panel/);
+  }
 });
 
 check('effective publication access stays private even for historical public records', () => {
@@ -304,14 +304,14 @@ check('effective publication access stays private even for historical public rec
     assert.doesNotMatch(html, /fcc-badge[^>]*>(Private|Public)<\/span>/);
   };
   for (const visibility of ['private', 'public', undefined]) {
-    const work = { ...board('envoy', 'scout', 'access'), visibility };
-    const personal = { ...board('envoy', 'openclaw', 'access'), visibility };
-    const html = F.frostRenderIndex('envoy', { ...data, boards: [work, personal] });
+    const work = { ...board('keeper', 'scout', 'access'), visibility };
+    const personal = { ...board('keeper', 'openclaw', 'access'), visibility };
+    const html = F.frostRenderIndex('keeper', { ...data, boards: [work, personal] });
     const sections = [...html.matchAll(/<section class="fcc-role-section"[\s\S]*?<\/section>/g)]
       .map(match => match[0]);
     assert.strictEqual(sections.length, 1);
-    assert.doesNotMatch(html, /WORK \(Scout\)|envoy scout report|Access: Public/);
-    assert.match(sections[0], /PRIVATE \(OpenClaw\)[\s\S]*envoy openclaw report/);
+    assert.doesNotMatch(html, /WORK \(Scout\)|keeper scout report|Access: Public/);
+    assert.match(sections[0], /PRIVATE \(OpenClaw\)[\s\S]*keeper openclaw report/);
     sections.forEach(assertAccess);
     assertAccess(F.frostBadge(work));
   }
@@ -319,8 +319,8 @@ check('effective publication access stays private even for historical public rec
     '<span class="fcc-badge fcc-badge--private">Private</span>', 'Restricted',
   ), assert.AssertionError);
   const overview = F.frostRenderOverview({
-    ...data, boards: [board('envoy', 'scout', 'restricted'), {
-      ...board('envoy', 'openclaw', 'public'), visibility: 'public',
+    ...data, boards: [board('keeper', 'scout', 'restricted'), {
+      ...board('keeper', 'openclaw', 'public'), visibility: 'public',
     }],
   });
   assert.match(overview, />1<\/span><span class="fcc-stat-label">Restricted access<\/span>/);
