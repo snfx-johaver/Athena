@@ -596,6 +596,92 @@ ok(!/\.section-title (h1|h2|p)[^{]*\{[^}]*color:\s*inherit/.test(STYLE_CSS),
   'the reset does not force colour to inherit',
   'an inline colour in a stored title is the author\'s choice');
 
+async function checkProductModuleReload() {
+  const assert = require('node:assert/strict');
+  const ownership = APP_JS.match(/^  const frostStandalonePage = .+;$/m)?.[0];
+  const listener = APP_JS.match(/^  window\.addEventListener\('snfx:product-modules', event => \{[^]*?^  \}\);/m)?.[0];
+  const validator = APP_JS.match(/^  function requireContentSections\(content\) \{[^]*?^  \}/m)?.[0];
+  const start = APP_JS.indexOf('  function renderSections(content) {');
+  const end = APP_JS.indexOf('    // Fill custom page content', start);
+  const reload = APP_JS.match(/^  async function reloadSections\(\) \{[^]*?^  \}/m)?.[0];
+  assert(ownership && listener && validator && start > 0 && end > start && reload,
+    'Execute the shipped page ownership, module listener and section reload path');
+  const frostHtml = fs.readFileSync(path.join(ROOT, 'public/frost/index.html'), 'utf8');
+  assert.match(frostHtml, /<body data-frost-standalone="true">/);
+  assert(!/id="scroll-container"/.test(frostHtml), 'Standalone Frost deliberately has no section container');
+  for (const standalone of [true, false]) {
+    let onModules;
+    let modules;
+    let fetches = 0, renders = 0, resets = 0, reveals = 0, refreshes = 0;
+    let missingContainer = standalone;
+    const warnings = [];
+    const context = {
+      window: {
+        SNFXProductModules: { 'home-automation': { enabled: false } },
+        SNFXCommunication: COMMUNICATION_CONFIG,
+        addEventListener(name, callback) {
+          assert.equal(name, 'snfx:product-modules');
+          onModules = callback;
+        },
+        resetHeart() { resets++; },
+        wireCustomPageReveals() { reveals++; },
+        ScrollTrigger: { refresh() { refreshes++; } },
+      },
+      document: {
+        body: { dataset: { frostStandalone: String(standalone) } },
+        getElementById(id) {
+          if (id !== 'scroll-container') return null;
+          renders++;
+          return missingContainer ? null : { appendChild() {} };
+        },
+      },
+      renderedCustomIds: new Set(), renderedAuthState: false,
+      console: { warn: (...args) => warnings.push(args) },
+      fetch: async url => {
+        assert.equal(url, '/api/content');
+        fetches++;
+        return { ok: true, json: async () => ({ sections: [], productModules: modules }) };
+      },
+    };
+    vm.createContext(context);
+    vm.runInContext(ownership + '\n' + validator + '\n' + APP_JS.slice(start, end)
+      + '\n  }\n' + reload + '\n' + listener, context);
+    async function dispatch(detail) {
+      modules = detail;
+      onModules({ detail });
+      await new Promise(setImmediate);
+    }
+    for (const enabled of [true, false]) {
+      const detail = { 'home-automation': { enabled }, media: { enabled: true } };
+      await dispatch(detail);
+      assert.equal(context.window.SNFXProductModules, detail, 'Module state still propagates on either page');
+    }
+    assert.equal(warnings.length, 0,
+      'Valid module changes do not emit reload errors: ' + warnings.map(args => args[1].message).join('; '));
+    assert(resets >= 1, 'Disabling home automation still clears its runtime');
+    if (standalone) assert.equal(resets, 1, 'Standalone Frost only performs module cleanup');
+    assert.equal(fetches, standalone ? 0 : 2, 'Only the main site fetches sections when modules change');
+    assert.equal(renders, standalone ? 0 : 2, 'Only the main site renders sections when modules change');
+    assert.equal(reveals, standalone ? 0 : 2, 'Main-site reloads still reveal new sections');
+    assert.equal(refreshes, standalone ? 0 : 2, 'Main-site reloads still refresh scroll animations');
+    const previous = { 'home-automation': { enabled: false }, media: { enabled: false } };
+    await dispatch(previous);
+    assert.equal(context.window.SNFXProductModules, previous, 'Unchanged home automation still propagates other module changes');
+    await dispatch({ 'home-automation': { enabled: 'true' } });
+    assert.equal(context.window.SNFXProductModules, previous, 'Invalid events do not replace module state');
+    assert.equal(fetches, standalone ? 0 : 2, 'Unchanged and invalid events do not reload sections');
+    if (!standalone) {
+      missingContainer = true;
+      await dispatch({ 'home-automation': { enabled: true } });
+      assert.equal(fetches, 3, 'A section page with a broken DOM still attempts its reload');
+      assert.equal(warnings.length, 1, 'A missing container on the main site is still reported');
+      assert.match(warnings[0][1].message, /^Missing #scroll-container; cannot render sections:/);
+    }
+  }
+  pass++;
+  console.log('  \u2713 product-module events skip standalone section work, preserve cleanup and reload the main site');
+}
+
 async function checkVisibilityFailures() {
   const assert = require('node:assert/strict');
   const ids = ['about', 'blog', 'shop', 'tubeqr', 'contact', 'infra', 'social'];
@@ -761,7 +847,7 @@ async function checkVisibilityFailures() {
   console.log('  \u2713 saved visibility fails closed on network, HTTP, malformed and missing content; explicit visibility and empty lists recover correctly');
 }
 
-checkVisibilityFailures().then(() => {
+checkProductModuleReload().then(checkVisibilityFailures).then(() => {
   console.log(`\npassed ${pass}   failed ${fail}\n`);
   process.exitCode = fail ? 1 : 0;
 }).catch(error => { console.error(error); process.exitCode = 1; });

@@ -645,7 +645,7 @@
     window.SNFXProductModules = event.detail;
     if (previous === next) return;
     if (!next && typeof window.resetHeart === 'function') window.resetHeart();
-    void reloadSections();
+    if (!frostStandalonePage) void reloadSections();
   });
 
   // ---- FROST COMMAND CENTER ----
