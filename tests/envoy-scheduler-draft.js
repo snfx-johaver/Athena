@@ -813,6 +813,21 @@ async function main() {
     await db.query(`UPDATE frost_board_actions SET status='running', claimed_by='retired-worker',
       lease_expires_at=NOW() + INTERVAL '5 minutes' WHERE id=$1`, [retiredAction.id]);
     assert.equal(await store.getClaimedSource(retiredAction.id, 'openclaw', 'retired-worker'), null);
+    const retiredCommunication = 'openclaw-nexus-presentation-communication';
+    const communicationBoard = { slug: retiredCommunication, agent_key: 'nexus', visibility: 'private',
+      metadata: { action_runtime: 'openclaw' } };
+    assert.deepEqual(catalogActionItems(communicationBoard), []);
+    assert.deepEqual(catalogActionItems({ ...communicationBoard, slug: 'openclaw-nexus-channels' }), []);
+    await db.query('INSERT INTO frost_boards (slug,checksum,agent_key,visibility,source_path,metadata) VALUES ($1,$2,$3,$4,$5,$6)',
+      [retiredCommunication, publicBoard.checksum, 'nexus', 'private',
+        'openclaw:presentation:nexus:communication', JSON.stringify(communicationBoard.metadata)]);
+    const communicationAction = await store.create({ ...nativePrepared.action, boardSlug: retiredCommunication,
+      agentKey: 'nexus', idempotencyKey: 'retired-communication-test-1234' });
+    assert.equal(await store.claim('openclaw', 'communication-worker', 300), null);
+    assert.equal((await db.query('SELECT status FROM frost_board_actions WHERE id=$1', [communicationAction.id])).rows[0].status, 'queued');
+    await db.query(`UPDATE frost_board_actions SET status='running', claimed_by='communication-worker',
+      lease_expires_at=NOW() + INTERVAL '5 minutes' WHERE id=$1`, [communicationAction.id]);
+    assert.equal(await store.getClaimedSource(communicationAction.id, 'openclaw', 'communication-worker'), null);
     const beforePreview = (await db.query('SELECT COUNT(*) AS count FROM social_posts')).rows[0].count;
     const nativeAction = await store.create(nativePrepared.action);
     assert.equal((await db.query('SELECT COUNT(*) AS count FROM social_posts')).rows[0].count, beforePreview,

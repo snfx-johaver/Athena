@@ -953,7 +953,7 @@ async function main() {
     errors: [],
   }), 'channels.inspect', { statusChannels: ['signal', 'whatsapp'] }).status, 'failed');
   const statusAction = {
-    board_slug: 'openclaw-nexus-presentation-communication',
+    board_slug: 'fixture-nexus-channel-status',
     item_label: 'Inspect private channel readiness',
     agent_key: 'nexus',
     action_type: 'do_now',
@@ -1015,9 +1015,9 @@ async function main() {
     if (String(url).endsWith('/claim')) {
       return { status: 200, ok: true, text: async () => JSON.stringify({ action: {
         id: '22345678-1234-4234-9234-123456789abc',
-        board_slug: 'openclaw-nexus-presentation-communication',
+        board_slug: 'fixture-nexus-channel-status',
         board_checksum: 'a'.repeat(64),
-        item_id: 'nexus-channels-inspect',
+        item_id: 'fixture-channel-status',
         item_label: 'Check private messaging readiness',
         agent_key: 'nexus',
         action_type: 'do_now',
@@ -1083,13 +1083,12 @@ async function main() {
   const { prepareActionRequest } = require('../lib/frostActions');
   const owners = {
     'openclaw-grid-runtime': 'grid', 'openclaw-curator-library': 'curator',
-    'openclaw-nexus-channels': 'nexus', 'openclaw-keeper-memory': 'keeper',
+    'openclaw-keeper-memory': 'keeper',
     'aureus-mandate': 'aureus', 'pulse-mandate': 'pulse', 'envoy-private-mandate': 'envoy',
   };
   let inspectionCase = 0;
   for (const [slug, entries] of Object.entries(ACTIONS)) {
     for (const item of entries) {
-      if (item.target.operation === 'channels.inspect') continue; // Dedicated minimized adapter covered above.
       for (const actionType of item.immediate ? ['do_now', 'send'] : ['send']) {
         for (const legacy of [false, true]) {
           const prepared = prepareActionRequest({
