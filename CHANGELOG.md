@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.105.0](https://github.com/snfx-johaver/Athena/compare/v5.104.2...v5.105.0) (2026-12-08)
+
+
+### Added
+
+* **forge:** manage the delivery token in Admin ([#594](https://github.com/snfx-johaver/Athena/issues/594)) ([8371492](https://github.com/snfx-johaver/Athena/commit/8371492b38a52f52de3c10e33916669827f24951))
+* **frost:** isolate durable native tasks and align reversible controls ([#596](https://github.com/snfx-johaver/Athena/issues/596)) ([f5b718b](https://github.com/snfx-johaver/Athena/commit/f5b718ba1a985901a5d7cd44f53e730049e52eb7))
+
+
+### Fixed
+
+* **forge:** isolate delivery credential from runtime ([#601](https://github.com/snfx-johaver/Athena/issues/601)) ([77c757e](https://github.com/snfx-johaver/Athena/commit/77c757eefed85c9bbbc0be9b2320e0c2db0de1eb))
+* **frost:** align home control skill approval metadata ([#597](https://github.com/snfx-johaver/Athena/issues/597)) ([b21115b](https://github.com/snfx-johaver/Athena/commit/b21115b9291db006ecd2edaefa771700dbffd920))
+* **frost:** align KEEPER proposal contract validation ([#600](https://github.com/snfx-johaver/Athena/issues/600)) ([7368260](https://github.com/snfx-johaver/Athena/commit/7368260c7d791bd9d067eb307f6df4f8b8a25f88))
+* **frost:** align private lens boards and observed health ([#595](https://github.com/snfx-johaver/Athena/issues/595)) ([5c5e374](https://github.com/snfx-johaver/Athena/commit/5c5e3744535e6c6159458259a25e2227aa09f287))
+* **navigator:** allow Google vector map resources ([#602](https://github.com/snfx-johaver/Athena/issues/602)) ([4a523bb](https://github.com/snfx-johaver/Athena/commit/4a523bbe08b4071c07870d65245ee7520bd3defe))
+
 ## [5.104.2](https://github.com/snfx-johaver/Athena/compare/v5.104.1...v5.104.2) (2026-12-07)
 
 
