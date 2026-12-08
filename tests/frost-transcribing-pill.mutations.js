@@ -95,11 +95,13 @@ const MUTANTS = [
     file: 'pl',
     from: `      const res = await fetchWithDeadline(async (url, options) => {
         const response = await fetch(url, options);
-        return { ok: response.ok, status: response.status, data: response.ok ? await response.json() : null };
+        return { ok: response.ok, status: response.status,
+          retryAfter: response.headers?.get('Retry-After'), data: response.ok ? await response.json() : null };
       }, VOICE_CONFIG.WHISPER_ENDPOINT, {`,
     to: `      const res = await (async (url, options) => {
         const response = await fetch(url, options);
-        return { ok: response.ok, status: response.status, data: response.ok ? await response.json() : null };
+        return { ok: response.ok, status: response.status,
+          retryAfter: response.headers?.get('Retry-After'), data: response.ok ? await response.json() : null };
       })(VOICE_CONFIG.WHISPER_ENDPOINT, {`,
   },
   {
