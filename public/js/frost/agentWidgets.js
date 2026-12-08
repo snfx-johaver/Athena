@@ -474,6 +474,18 @@ export async function openAgentDestination(template, component, {
     const resolved = globalThis.SNFXBoardProducts.resolveLink(component, boardSlug);
     component = resolved.role; boardSlug = resolved.slug;
   }
+  if (template === 'command' && component === 'envoy'
+      && (!boardSlug || boardSlug === 'openclaw-envoy-presentation-draft-queue')) {
+    const view = ['executive', 'markdown', 'history'].includes(boardView) ? boardView : 'executive';
+    if (doc.body?.dataset.frostStandalone === 'true') {
+      win.location.assign(`/?socialView=draft-queue&socialDraftView=${view}#social`);
+      return { ok: true, navigating: true };
+    }
+    if (typeof win.openFrostAgentBoard !== 'function') return { ok: false, error: 'Social navigation is unavailable.' };
+    const result = await win.openFrostAgentBoard(component, boardSlug, view);
+    if (result.ok) leave();
+    return result;
+  }
   const gridActions = template === 'command' && component === 'grid';
   if (gridActions) { template = 'architecture'; component = null; }
   const forgeSection = template === 'command' && component === 'forge';

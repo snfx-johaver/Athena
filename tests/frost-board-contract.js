@@ -105,6 +105,14 @@ function buildNormalise(mutate) {
 
 const normaliseFrostBoard = buildNormalise();
 
+check('retired Social Engagement rejects ingest without affecting the private draft queue', () => {
+  for (const slug of ['openclaw-envoy-presentation-social-engagement', 'envoy-social-engagement']) {
+    const result = normaliseFrostBoard(fixtureBoard(slug), knownTabKeys);
+    assert.match(result.error, /Social Engagement is retired/);
+  }
+  assert.ok(normaliseFrostBoard(fixtureBoard('openclaw-envoy-presentation-draft-queue'), knownTabKeys).board);
+});
+
 // Runs the extracted ingest loop against fakes, and hands back everything the
 // route would have emitted: the JSON body, the audit log call, and the security
 // log call. The last of those is the one that matters for the secrets check.
@@ -230,7 +238,6 @@ const CURRENT_SLUGS = [
   'openclaw-echo-presentation-frost-health',
   'openclaw-atlas-presentation-research-learning',
   'openclaw-envoy-presentation-draft-queue',
-  'openclaw-envoy-presentation-social-engagement',
 ];
 
 // Fixture at the CURRENT payload shape: every field the publisher sends.

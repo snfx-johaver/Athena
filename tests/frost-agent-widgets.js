@@ -798,8 +798,8 @@ const snapshot = {
     assert.equal(result.reports[0].kpis[0].value, 0);
   });
   await check('attention items expose reviewed follow-ups, safe sources and bound actions without sending or crossing Work/Private', async () => {
-    const privateBoard = canonicalReport('envoy', 'social-engagement');
-    const workBoard = canonicalReport('envoy', 'social-engagement', 'work');
+    const privateBoard = canonicalReport('envoy', 'draft-queue');
+    const workBoard = canonicalReport('envoy', 'draft-queue', 'work');
     privateBoard.metadata.executive.items = [
       { id: 'done', title: 'Already resolved', status: 'done' },
       { id: 'inspect', title: 'Inspect missing provider', status: 'blocked', priority: 'high',
@@ -859,7 +859,7 @@ const snapshot = {
       assert.match(work.text, /Copy failed/);
       assert.doesNotMatch(work.text, /Prompt copied; not sent/);
       await all.find(element => element.textContent === 'Inspect provider').events.click();
-      assert.deepEqual(selected[0], ['envoy', privateBoard.slug, 'actions']);
+      assert.deepEqual(selected[0], ['envoy', privateBoard.slug, 'executive']);
       assert(requests.every(request => request.url === '/api/frost/boards' && request.method === 'GET'));
       work.open = true;
       document.activeElement = prompt;
@@ -1285,6 +1285,48 @@ const snapshot = {
     assert.equal(state.activeTab, 'nexus');
     assert.equal(state.activeBoard, 'openclaw-nexus-presentation-communication');
   });
+  await check('ENVOY navigation reaches the same Social queue from embedded and standalone Frost', async () => {
+    let url = '', selected;
+    const slug = 'openclaw-envoy-presentation-draft-queue';
+    const standalone = await openAgentDestination('command', 'envoy', {
+      doc: { body: { dataset: { frostStandalone: 'true' } } },
+      win: { location: { assign(value) { url = value; } } }, boardSlug: slug, boardView: 'history',
+    });
+    assert.equal(standalone.ok, true);
+    assert.equal(url, '/?socialView=draft-queue&socialDraftView=history#social');
+    const embedded = await openAgentDestination('command', 'envoy', {
+      doc: { body: { dataset: {} } }, boardSlug: slug, boardView: 'markdown',
+      win: { async openFrostAgentBoard(...args) { selected = args; return { ok: true }; } },
+    });
+    assert.equal(embedded.ok, true);
+    assert.deepEqual(selected, ['envoy', slug, 'markdown']);
+  });
+  await check('Social renders only the canonical private queue and loads its history through the shared board view', () => {
+    const source = read('public/js/app.js');
+    const panelFn = source.slice(source.indexOf('  function frostRenderPanel('), source.indexOf('  // Client-side filtering'));
+    const selectFn = source.slice(source.indexOf('  function frostSetTab('), source.indexOf('  function frostActivateReportTab('));
+    const board = canonicalReport('envoy', 'draft-queue');
+    const work = canonicalReport('envoy', 'draft-queue', 'work');
+    const panel = { innerHTML: '', style: { setProperty() {} }, querySelector() { return null; } };
+    const root = { querySelectorAll: () => [], querySelector: () => panel };
+    const state = { data: { boards: [board], tabs: [] }, employeeViews: {} };
+    const historyReads = [];
+    const sandbox = { frostState: state, document: { querySelector: () => root }, URL,
+      window: { SNFXExecutiveBoards: require('../public/js/executive-boards'),
+        SNFXCommunication: require('../public/js/communication/config') },
+      frostPaintArchitectureActions() {}, frostResolveTab: key => key, frostBoardCard: (value, view) => value.slug + ':' + view,
+      frostWireFilter() {}, frostRestorePanelState() {}, frostLoadPublicationHistory(value) { historyReads.push(value); } };
+    vm.runInNewContext(panelFn + selectFn, sandbox);
+    for (const view of ['executive', 'markdown', 'history']) {
+      sandbox.frostSetTab('envoy', board.slug, view, { surface: 'social', updateUrl: false });
+      assert.equal(panel.innerHTML, board.slug + ':' + view);
+    }
+    assert.equal(historyReads[0], board);
+    state.data.boards = [work];
+    sandbox.frostSetTab('envoy', board.slug, 'history', { surface: 'social', updateUrl: false });
+    assert.match(panel.innerHTML, /No private draft queue/);
+    assert.equal(historyReads[1], undefined, 'work content cannot be used as private queue history');
+  });
   await check('embedded action refresh preserves pending receipts on errors and resumes until real completion', async () => {
     const source = read('public/js/app.js');
     const polling = source.slice(source.indexOf('  function frostScheduleActionRefresh() {'),
@@ -1671,14 +1713,14 @@ const snapshot = {
       visible: () => true, leave() {}, async fetchImpl(url) {
         return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
           : url.includes('boards')
-          ? { boards: [canonicalReport('envoy', 'draft-queue'),
-            canonicalReport('envoy', 'social-engagement')].slice(0, current), tabs: [] }
+          ? { boards: [canonicalReport('pulse', 'wellbeing-trends'),
+            canonicalReport('pulse', 'quiet-weekly-review')].slice(0, current), tabs: [] }
           : { tasks: [] } };
       } });
-    widgets.add(CATALOG.find(item => item.agentKey === 'envoy'));
+    widgets.add(CATALOG.find(item => item.agentKey === 'pulse'));
     widgets.start();
     await new Promise(resolve => setImmediate(resolve));
-    const panel = registered.get('agent-envoy'), body = panel.children[1];
+    const panel = registered.get('agent-pulse'), body = panel.children[1];
     const metric = body.children[0], reading = metric.children[2];
     reading.animate = () => { animations++; };
     await widgets.refresh();
@@ -1695,7 +1737,7 @@ const snapshot = {
     assert.equal(animations, 1);
     context.window.matchMedia = () => ({ matches: false });
     const portrait = panel.children[0].children[0];
-    assert.equal(portrait.src, '/images/agents/envoy.png');
+    assert.equal(portrait.src, '/images/agents/pulse.png');
     portrait.events.error();
     assert.equal(portrait.hidden, true);
     widgets.stop();

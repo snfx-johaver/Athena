@@ -2328,8 +2328,9 @@ app.use('/api/boards', require('./lib/boardFrameworkRouter').createBoardFramewor
   writeLimiter: frostIngestLimiter,
   normaliseBoard: normaliseFrostBoard,
   indexBoard: syncFrostBoardEmbedding,
-  boardEnabled: board => !communicationModule.requiresModule(board)
-    || productModules.isEnabled('communication') && communicationModule.isPersonalBoard(board),
+  boardEnabled: board => !frostBoardProducts.retiredEngagement(board)
+    && (!communicationModule.requiresModule(board)
+    || productModules.isEnabled('communication') && communicationModule.isPersonalBoard(board)),
   audit: (...args) => dal.audit.log(...args),
   logger,
 }));
@@ -2575,7 +2576,7 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
     const agents = registeredAgents.filter(agent => agent.visible === true
       && !frostBoardProducts.retiredRoles.includes(agent.key));
     const personaTabs = presentationBoardTabs(registeredAgents, occupiedKeys);
-    const cataloguedBoards = boards.filter(board => !frostBoardProducts.retiredWork(board)
+    const cataloguedBoards = boards.filter(board => !frostBoardProducts.retiredWork(board) && !frostBoardProducts.retiredEngagement(board)
       && (!communicationModule.requiresModule(board)
         || productModules.isEnabled('communication') && communicationModule.isPersonalBoard(board))).map(withCatalogActionItems);
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -2667,8 +2668,9 @@ app.get('/api/frost/actions', requireAuth, async (req, res) => {
     });
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
-    res.json({ actions: rows.filter(row => !['nexus', 'nexus-life'].includes(row.agent_key)
-      || productModules.isEnabled('communication') && communicationModule.personalBoards.includes(row.board_slug))
+    res.json({ actions: rows.filter(row => !frostBoardProducts.retiredEngagement({ slug: row.board_slug })
+      && (!['nexus', 'nexus-life'].includes(row.agent_key)
+      || productModules.isEnabled('communication') && communicationModule.personalBoards.includes(row.board_slug)))
       .map(frostActions.publicAction) });
   } catch (err) {
     logger.error('app', 'Frost actions read failed', { message: err.message }, req.ip);
@@ -2681,7 +2683,7 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
     const boardSlug = frostSlug(req.body && req.body.board_slug);
     const itemId = String(req.body && req.body.item_id || '').trim();
     const board = withCatalogActionItems(await dal.frost.getBoard(boardSlug));
-    if (!board || board.visibility !== 'private' || communicationModule.isNexus(board)
+    if (!board || frostBoardProducts.retiredEngagement(board) || board.visibility !== 'private' || communicationModule.isNexus(board)
         && (!productModules.isEnabled('communication') || !communicationModule.isPersonalBoard(board))) {
       return res.status(404).json({ error: 'Private board not found' });
     }
@@ -7770,7 +7772,7 @@ async function syncFrostBoardEmbedding(slug) {
   const config = getSiteRagConfig(settings);
   const board = await dal.frost.getBoard(slug);
   if (!board) return;
-  if (!settings.embeddings?.enabled) {
+  if (!settings.embeddings?.enabled || frostBoardProducts.retiredEngagement(board)) {
     await siteEmbeddings.deleteEmbeddings(siteEmbeddings.SOURCE_FROST_BOARD, board.id, config);
     return;
   }
