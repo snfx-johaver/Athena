@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.108.0](https://github.com/snfx-johaver/Athena/compare/v5.107.0...v5.108.0) (2026-12-08)
+
+
+### Added
+
+* **communication:** retire obsolete board ([#619](https://github.com/snfx-johaver/Athena/issues/619)) ([bb36c57](https://github.com/snfx-johaver/Athena/commit/bb36c57eb560619593500055184b56d700c999ab))
+
+
+### Fixed
+
+* **communication:** retire obsolete board actions ([#620](https://github.com/snfx-johaver/Athena/issues/620)) ([914f027](https://github.com/snfx-johaver/Athena/commit/914f02793e9b8a6d4ed52cab6e95ea1c393ee1b2))
+
 ## [5.107.0](https://github.com/snfx-johaver/Athena/compare/v5.106.1...v5.107.0) (2026-12-08)
 
 
