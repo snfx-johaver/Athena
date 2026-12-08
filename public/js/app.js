@@ -4245,7 +4245,7 @@
     if (!Array.isArray(data.libraries)) throw new Error('Plex library response is incomplete.');
     const collections = kometaGalaxyMergeLibraries(data.libraries);
     if (!collections.length) throw new Error('Plex returned no movie titles for this galaxy.');
-    const { Galaxy3D } = await import('/js/galaxy3d.js?v=7');
+    const { Galaxy3D } = await import('/js/galaxy3d.js?v=8');
     signal.throwIfAborted();
     const incomplete = data.truncated === true || data.truncatedLibraries > 0 || data.unreadableSections?.length > 0;
     const returnedMovies = collections.reduce((total, collection) => total + collection.items.length, 0);
@@ -4463,7 +4463,7 @@
     kometaGalaxyMountPromise = (async () => {
       const status = kometaState.galaxyPlex;
       if (kometaGalaxy3D) kometaGalaxyUnmount3D();
-      const mod = await import('/js/galaxy3d.js?v=7');
+      const mod = await import('/js/galaxy3d.js?v=8');
       if (generation !== kometaGalaxyGeneration || !canvas.isConnected ||
           !kometaGalaxyIsOpen()) return;
       const list = kometaState.galaxyCollections;
@@ -4498,6 +4498,7 @@
       await kometaGalaxyMountPromise;
     } catch (err) {
       // A WebGL failure is reported, not swallowed into an empty black box.
+      kometaGalaxyUnmount3D();
       kometaState.galaxy3D = false;
       kometaSetNotice('error',
         'The 3D view could not start in this browser, so the flat map is still shown.',
@@ -4510,7 +4511,10 @@
 
   function kometaGalaxyUnmount3D() {
     if (kometaGalaxy3D) {
+      const canvas = kometaGalaxy3D.canvas;
       kometaGalaxy3D.dispose();
+      // A force-lost context cannot be reused when the page mounts again.
+      canvas.replaceWith(canvas.cloneNode(false));
       kometaGalaxy3D = null;
     }
   }
