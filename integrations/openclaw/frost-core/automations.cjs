@@ -85,7 +85,7 @@ function buildNativeAutomation(personaId, { cron, timeZone = 'UTC' } = {}) {
     'Use configured private sources only. Work/Scout systems remain out of scope.',
     'Read evidence and prepare board content; this refresh does not authorize sending messages, publishing externally, transactions or estate changes.',
     ...(personaId === 'nexus' ? [NEXUS_SOURCE_GUIDANCE] : []),
-    ...(DOMAIN_SOURCE_GUIDANCE[personaId] ? [DOMAIN_SOURCE_GUIDANCE[personaId]] : []),
+    ...(personaId !== 'nexus' && DOMAIN_SOURCE_GUIDANCE[personaId] ? [DOMAIN_SOURCE_GUIDANCE[personaId]] : []),
     'Keep current observations separate from remembered facts. Preserve source and observation time. Show unavailable or stale sources explicitly, never as a healthy empty result.',
     'Use executive schema_version 1 for every board: a short domain-specific headline, as_of, stale_after, a few material items, measured kpis only and honest source_sections. Keep the executive view concise; put detailed evidence in body_md. The KEEPER full boundary register remains mandatory, not a top-items-only summary.',
     'Observation times must not be in the future. Z means UTC: retain the source offset or correctly convert local time to UTC; never append Z to local clock time. The publisher rejects future as_of, observed_at or measured_at and reports the current UTC clock for correction. Future agenda dates belong in event/due dates, not observation timestamps.',

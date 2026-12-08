@@ -123,7 +123,7 @@ async function main() {
     host.querySelector('.custom-body--communication-todo').scrollIntoView = () => {};
     const buttons = host.querySelectorAll('[role="tab"]');
     assert.deepEqual(buttons.map(button => button.textContent),
-      ['Reports', 'Calendar', 'To Do', 'Messaging', 'Calls', 'Contacts', 'Email', 'Search / History']);
+      ['Daily Brief & Tasks', 'Calendar', 'To Do', 'Messaging', 'Calls', 'Contacts', 'Email', 'Search / History']);
     assert.equal(host.contains(reports), true);
     assert.equal([...views.values()].every(view => view.starts === 0), true);
     window.dispatchEvent(new Event('snfx:native-conversation-changed'));
@@ -151,9 +151,19 @@ async function main() {
     const renderer = app.match(/^  function frostRenderCommunication\(container, data\) \{[^]*?^  \}/m)?.[0];
     assert(renderer, 'Execute the shipped board refresh renderer');
     Object.defineProperty(host, 'innerHTML', { set() { this.replaceChildren(); } });
+    const calls = [];
+    const state = { surfaceSelections: { communication: { activeBoard: 'openclaw-nexus-presentation-communication',
+      activeView: 'history' } } };
     const renderReports = new Function('document', 'window', 'frostState', 'frostWireBoardEvents', 'frostSetTab',
-      renderer + '\nreturn frostRenderCommunication;')(document, window, {}, () => {}, () => {});
-    renderReports(host, { boards: [] });
+      renderer + '\nreturn frostRenderCommunication;')(document, window, state, () => {}, (...args) => calls.push(args));
+    const obsolete = { agent_key: 'nexus', slug: 'openclaw-nexus-presentation-communication', metadata: {} };
+    const brief = { agent_key: 'nexus', slug: 'openclaw-nexus-presentation-daily-brief', metadata: {} };
+    renderReports(host, { boards: [obsolete, brief] });
+    assert.deepEqual(calls.at(-1), ['nexus', brief.slug, 'executive', { updateUrl: false, surface: 'communication' }]);
+    state.surfaceSelections.communication = { activeBoard: brief.slug, activeView: 'history' };
+    renderReports(host, { boards: [obsolete, brief] });
+    assert.deepEqual(calls.at(-1), ['nexus', brief.slug, 'history', { updateUrl: false, surface: 'communication' }]);
+    assert.doesNotMatch(reports.innerHTML, /communication-board-tabs|data-fcc-board/);
     assert.equal(host.querySelectorAll('[role="tab"]').length, 8, 'Report refresh cannot replace workspace tabs');
     assert.equal(host.contains(views.get('todo').draft), true, 'Report refresh cannot discard task drafts');
     assert.equal(views.get('todo').draft.value, 'Review this message');
@@ -186,12 +196,18 @@ async function main() {
     assert.equal(normaliseKnowledgeDocument(document, 'openclaw').error, undefined);
     assert.equal(normaliseKnowledgeDocument({ ...document, agent_key: 'atlas' }, 'scout').error, undefined);
   });
+  await check('obsolete board publication is rejected without retiring the Daily Brief', async () => {
+    const products = require('../public/js/frost/boardProducts');
+    assert.match(products.publicationError({ slug: 'openclaw-nexus-presentation-communication', visibility: 'private' }), /retired/);
+    assert.equal(products.publicationError({ slug: 'openclaw-nexus-presentation-daily-brief', visibility: 'private' }), '');
+  });
   await check('permanent retirement uses real transactional SQL, refuses pending actions and preserves both personal boards byte-for-byte', async () => {
     const db = new PGlite({ extensions: { uuid_ossp } });
     try {
       await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
       await db.exec('CREATE TABLE IF NOT EXISTS embeddings (source_type TEXT, source_id TEXT, content TEXT)');
-      for (const slug of [...communication.personalBoards, 'retired-nexus-work', 'unrelated-work']) {
+      for (const slug of [...communication.personalBoards, 'openclaw-nexus-presentation-communication',
+        'retired-nexus-work', 'unrelated-work']) {
         await db.query(`INSERT INTO frost_boards(slug,agent_key,title,body_md,checksum,metadata)
           VALUES($1,$2,$3,$4,$5,$6)`, [slug, slug === 'unrelated-work' ? 'atlas' : 'nexus',
           'Exact title ' + slug, 'Unmodified Markdown ' + slug, crypto.createHash('sha256').update(slug).digest('hex'),
@@ -243,6 +259,33 @@ async function main() {
       assert.equal(after.frost_board_actions.length, 0);
       assert.equal(after.embeddings.length, 5);
       assert.equal((await communication.purgeNexusHistory(pool)).boards, 0);
+      const obsolete = 'openclaw-nexus-presentation-communication';
+      await db.query(`INSERT INTO frost_board_actions(board_slug,item_id,item_label,runtime,agent_key,action_type,
+        capability,authorization_mode,requested_by,idempotency_key,expires_at)
+        VALUES($1,'existing','Pending control','openclaw','nexus','done','board.feedback',
+          'feedback','synthetic-operator','obsolete-control','2100-01-01')`, [obsolete]);
+      const beforeObsolete = await snapshot();
+      await assert.rejects(communication.purgeObsoleteCommunicationBoard(pool), /pending board actions/);
+      assert.deepEqual(await snapshot(), beforeObsolete);
+      await db.query("UPDATE frost_board_actions SET status='completed' WHERE board_slug = $1", [obsolete]);
+      const beforeRemoval = await snapshot();
+      const failedObsolete = { connect: async () => ({ release() {}, query: (sql, params) => {
+        if (sql.startsWith('DELETE FROM frost_boards WHERE id')) throw new Error('planted board deletion failure');
+        return query(sql, params);
+      } }) };
+      await assert.rejects(communication.purgeObsoleteCommunicationBoard(failedObsolete), /planted board deletion failure/);
+      assert.deepEqual(await snapshot(), beforeRemoval);
+      const removed = await communication.purgeObsoleteCommunicationBoard(pool);
+      assert.equal(removed.boards, 1);
+      assert.equal(removed.publications, 1);
+      assert.equal(removed.actions, 1);
+      assert.equal(removed.embeddings, 1);
+      const afterRemoval = await snapshot();
+      assert.deepEqual(afterRemoval.frost_boards, beforeRemoval.frost_boards.filter(board => board.slug !== obsolete));
+      assert.deepEqual(afterRemoval.knowledge_documents, beforeRemoval.knowledge_documents);
+      assert.deepEqual(afterRemoval.athena_board_publications,
+        beforeRemoval.athena_board_publications.filter(publication => publication.board_slug !== obsolete));
+      assert.equal((await communication.purgeObsoleteCommunicationBoard(pool)).boards, 0);
     } finally { await db.close(); }
   });
   await check('bridge rotation stores only a hash and invalidates the previously issued credential', async () => {

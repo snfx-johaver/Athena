@@ -204,10 +204,16 @@ function communicationCronPatch(job) {
         || /persona=hearth;|boardId=household-pulse;/.test(message)) {
       throw new Error('Missing or ambiguous installed NEXUS board targets; inspect the actual job before migration');
     }
-    if (!message.includes(communication)) message = replaceExact(message, brief, `${brief}\n${communication}`);
-    if (!message.includes(DOMAIN_SOURCE_GUIDANCE.nexus)) {
-      message = replaceExact(message, brief, `${DOMAIN_SOURCE_GUIDANCE.nexus}\n${brief}`);
+    const guidance = DOMAIN_SOURCE_GUIDANCE.nexus;
+    const lines = message.split(/\r?\n/);
+    if (lines.filter(line => line === guidance).length > 1
+        || message.split(guidance).length > 2
+        || (message.includes('Communication is a separate private NEXUS board')
+          && !lines.includes(guidance))) {
+      throw new Error('Missing or ambiguous installed Communication guidance; inspect the actual job before migration');
     }
+    const newline = message.includes('\r\n') ? '\r\n' : '\n';
+    message = lines.filter(line => line !== communication && line !== guidance).join(newline);
   }
   const enabled = role === 'hearth' ? false : job.enabled;
   if (message === job.payload.message && enabled === job.enabled) return { status: 'current', id: job.id };

@@ -8,7 +8,7 @@ const path = require('node:path');
 const { PERSONAS, personaContext } = require('../integrations/openclaw/frost-core/personas.cjs');
 const { createStage, writeStage } = require('../integrations/openclaw/frost-core/stage.cjs');
 const { createTarget } = require('../integrations/openclaw/frost-core/target.cjs');
-const { AUTOMATIONS, buildNativeAutomation, NEXUS_SOURCE_GUIDANCE,
+const { AUTOMATIONS, buildNativeAutomation, NEXUS_SOURCE_GUIDANCE, DOMAIN_SOURCE_GUIDANCE,
   gridActionsCronPatch, verifyGridActionsCronReadback } = require('../integrations/openclaw/frost-core/automations.cjs');
 const { buildNativeCandidate } = require('../integrations/openclaw/build-native-candidate.cjs');
 const { replaceExact, cronMessagePatch, verifyCronReadback, communicationCronPatch,
@@ -168,7 +168,7 @@ check('Frost policy is goal-led and preserves the native authority boundary', ()
 check('native automation outputs follow the architecture without duplicate boards or private work reports', () => {
   assert.deepEqual(AUTOMATIONS.map(entry => entry.persona), PERSONAS.map(persona => persona.id));
   const expected = {
-    nexus: ['daily-brief', 'communication'],
+    nexus: ['daily-brief'],
     grid: ['actions'],
     sentinel: ['risk-assurance', 'boundary-watch'],
     hearth: [],
@@ -251,8 +251,8 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert.doesNotMatch(job.nativeArguments.at(-1), /Update each following durable board through the discovered presentation_publish_board tool/);
   assert.throws(() => buildNativeAutomation('curator', { cron: '0 8 * * *' }), /Media is maintained once/);
   assert.throws(() => buildNativeAutomation('hearth', { cron: '0 8 * * *' }), /Home section; Communication is refreshed by NEXUS/);
-  assert.match(job.nativeArguments.at(-1), /persona=nexus; boardId=communication; title=Communication/);
-  assert.match(job.nativeArguments.at(-1), /messaging_readiness by exact name/);
+  assert.doesNotMatch(job.nativeArguments.at(-1), /persona=nexus; boardId=communication; title=Communication/);
+  assert.doesNotMatch(job.nativeArguments.at(-1), /messaging_readiness by exact name/);
   assert.doesNotMatch(job.nativeArguments.at(-1), /persona=hearth;/);
   assert.match(buildNativeAutomation('atlas', { cron: '0 8 * * *' }).nativeArguments.at(-1), /boardId=research-learning/);
   assert.match(job.nativeArguments.at(-1), /If a tool search returns no matches, do not repeat that query/);
@@ -342,7 +342,9 @@ check('installed Communication jobs migrate without changing schedule, authority
     delivery: { mode: 'none', channel: 'last' }, scheduledToolPolicy: { version: 1, mode: 'trusted' },
     payload: { kind: 'agentTurn', toolsAllow: ['presentation_catalog', 'tool_search'],
       message: role === 'nexus'
-        ? 'Preserve this locally reviewed guidance.\npersona=nexus; boardId=daily-brief; title=Daily Brief + Open Loops'
+        ? 'Preserve this locally reviewed guidance.\n' + DOMAIN_SOURCE_GUIDANCE.nexus
+          + '\npersona=nexus; boardId=daily-brief; title=Daily Brief + Open Loops'
+          + '\npersona=nexus; boardId=communication; title=Communication'
         : 'Old household and Communication refresh instructions.' },
     state: { lastStatus: 'ok', nextRunAtMs: now + 60000 } });
   for (const role of ['nexus', 'hearth']) {
@@ -375,8 +377,8 @@ check('installed Communication jobs migrate without changing schedule, authority
       if (role === 'nexus') {
         assert.equal(after.enabled, enabled);
         assert(after.payload.message.startsWith('Preserve this locally reviewed guidance.\n'));
-        assert.match(after.payload.message, /persona=nexus; boardId=communication; title=Communication/);
-        assert.match(after.payload.message, /messaging_readiness by exact name/);
+        assert.doesNotMatch(after.payload.message, /persona=nexus; boardId=communication; title=Communication/);
+        assert.doesNotMatch(after.payload.message, /messaging_readiness by exact name/);
       } else {
         assert.equal(after.enabled, false);
         assert.match(after.payload.message, /refresh is retired/);
@@ -431,6 +433,7 @@ check('Keeper delegates factual construction to source-backed native publication
 check('all private board jobs require concise source-backed domain findings without fictional charts', () => {
   const { DOMAIN_SOURCE_GUIDANCE } = require('../integrations/openclaw/frost-core/automations.cjs');
   for (const [persona, guidance] of Object.entries(DOMAIN_SOURCE_GUIDANCE)) {
+    if (persona === 'nexus') continue;
     if (!AUTOMATIONS.find(entry => entry.persona === persona).boards.length) continue;
     const message = buildNativeAutomation(persona, { cron: '0 8 * * *', timeZone: 'Europe/Amsterdam' }).nativeArguments.at(-1);
     assert(message.includes(guidance), persona);

@@ -4,8 +4,6 @@
 .communication-surface .frost-native-toolbar{flex-wrap:wrap;gap:.5rem}
 .communication-surface :is(input,textarea,select){max-width:100%;font:inherit}
 .communication-surface :is(button,input,textarea,select):focus-visible{outline:2px solid var(--focus-ring,var(--accent));outline-offset:3px}
-.communication-board-tabs{display:flex;flex-wrap:wrap;gap:.5rem}
-.communication-board-tabs [role=tab]{flex:1;min-width:12rem}
 .communication-console{min-width:0}
 .communication-console>.kmt-tabstrip{overflow-x:auto;flex-wrap:nowrap}
 .communication-console>.kmt-tabstrip>.kmt-tab{flex-shrink:0}

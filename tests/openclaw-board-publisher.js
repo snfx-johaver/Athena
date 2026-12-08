@@ -456,13 +456,10 @@ async function main() {
   assert.equal(jsonExecutive.metadata.executive.items[0].id, 'service-down');
   assert.equal(jsonExecutive.summary, 'Two services need attention');
 
-  const { buildRuntimeBoards, messagingStatus, publishBoards, settleSources, collectRuntimeSources } = require('../integrations/openclaw/publish-runtime-boards');
+  const { buildRuntimeBoards, publishBoards, settleSources, collectRuntimeSources } = require('../integrations/openclaw/publish-runtime-boards');
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8'),
     /^COPY integrations\/openclaw\/publish-runtime-boards\.js \.\/integrations\/openclaw\/publish-runtime-boards\.js$/m,
     'The actual production image must contain the scheduled board producer');
-  assert.deepEqual(messagingStatus('- Connected: Yes\n- Pending Approvals: 0'), { connected: true, approvals: 0 });
-  assert.deepEqual(messagingStatus('Connected: No\nPending Approvals: 3'), { connected: false, approvals: 3 });
-  assert.deepEqual(messagingStatus('Status unavailable'), { connected: null, approvals: null });
   const at = '2026-10-11T19:30:00.000Z';
   const observed = {
     library: { sections: [{ items: 785 }, { items: 36 }] },
@@ -478,7 +475,7 @@ async function main() {
     memoryStorePresent: false,
   };
   const snapshots = buildRuntimeBoards(observed, at);
-  assert.equal(snapshots.length, 4);
+  assert.equal(snapshots.length, 3);
   assert.ok(snapshots.every(snapshot => snapshot.visibility === 'private'));
   const curator = snapshots.find(snapshot => snapshot.agent_key === 'curator');
   assert.match(curator.summary, /1 blocked import/);
@@ -506,16 +503,12 @@ async function main() {
   }, at);
   assert.ok(quiet[0].metadata.executive.source_sections.every(section => section.state === 'available'));
   assert.ok(quiet[0].metadata.executive.kpis.every(kpi => kpi.value === '0'));
-  assert.ok(quiet[2].metadata.executive.source_sections.every(section => section.state === 'available'));
-  assert.doesNotMatch(quiet[2].summary, /Under construction/);
-  assert.equal(snapshots[2].agent_key, 'nexus');
-  assert.equal(snapshots[2].slug, 'openclaw-nexus-presentation-communication');
-  assert.deepEqual(snapshots[2].metadata.executive.source_sections.map(section => section.id), ['messaging']);
+  assert(!snapshots.some(board => board.slug === 'openclaw-nexus-presentation-communication'));
   assert(!snapshots.some(board => board.agent_key === 'hearth'), 'Household readings live in Home, not a legacy board');
   const activeAlert = buildRuntimeBoards({ ...observed, home: { connected: true, alertSignals: [
     { id: 'binary_sensor.all_smoke_sensors', label: 'Smoke', state: 'on', href: '/household' },
   ] } }, at)[2];
-  assert.deepEqual(activeAlert, snapshots[2], 'Household alerts must not leak into NEXUS Communication');
+  assert.deepEqual(activeAlert, snapshots[2], 'Household alerts must not change unrelated board content');
   const downloadsOf = downloads => {
     const board = buildRuntimeBoards({ ...observed, downloads }, at)[0].metadata.executive;
     return { board, section: board.source_sections.find(entry => entry.id === 'downloads') };
@@ -639,7 +632,8 @@ async function main() {
     dal.getPool = () => ({ query: async sql => ({ rows: sql.includes('to_regclass') ? [{ present: false }] : [] }) });
     console.error = () => {};
     const collected = await collectRuntimeSources({ integrations: {} }, {});
-    assert.equal(calls.length, 6);
+    assert.equal(calls.length, 5);
+    assert.equal(calls.some(call => call.name === 'whatsapp__get_connection_status'), false);
     assert.equal(collected.sessions.activeSessions, 0);
     assert.equal(collected.memoryStorePresent, false);
     assert.deepEqual(collected.sourceStates, {});
@@ -687,7 +681,7 @@ async function main() {
   }
   const fetchReceipt = value => async () => ({ ok: true, json: async () => value });
   const receipt = {
-    accepted: 4, rejected: 0,
+    accepted: 3, rejected: 0,
     results: snapshots.map(snapshot => ({ slug: snapshot.slug, agent_key: snapshot.agent_key, visibility: 'private' })),
   };
   await publishBoards(snapshots, 'https://example.test/boards', 'test-only', fetchReceipt(receipt));
