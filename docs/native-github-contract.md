@@ -1,5 +1,37 @@
 # Native GitHub contract qualification
 
+## Athena repository discovery and visibility
+
+Admin > Integrations > GitHub can refresh the credential user's owned,
+token-visible repositories (`/user/repos?affiliation=owner`). All pages are
+read, up to 100 pages of 100 entries within a 20-second deadline. A failed,
+invalid or capped read is explicitly unavailable, never a successful truncated
+list, and does not change saved settings or credentials.
+
+The FORGE Board combines discovery with the existing explicit FORGE action
+approvals, retaining their Private/Work badges. Discovery alone never grants
+FORGE action authorization. Refresh my repositories provides include
+checkboxes; uncheck entries and Save to persist case-insensitive exclusions.
+The exclusion text field also supports repositories absent from the current
+token's result. Exclusions affect Board visibility only: existing FORGE action
+approvals, delivery defaults, widget repository, credentials and native
+OpenClaw permissions remain unchanged. Change action approvals separately
+to revoke FORGE delivery access.
+
+Board core reads use 50-entry issue/PR pages, with explicit incompleteness at
+nested-connection and pagination limits. CI checks and diff statistics are
+separate optional reads, batched for PRs linked to tracked FORGE issues only.
+Permission failures or timeouts in those reads retain the core cards and
+report partial evidence with unknown CI, not a passing check. At most four
+repositories are read concurrently within a shared 25-second Board budget;
+each repository has a 100-request budget and 8-second request limit. Discovery
+errors are surfaced even when explicitly configured repositories remain
+readable. Explicit Board refresh bypasses its 45-second observation cache.
+These are bounded observations, not proof of the live token's
+permissions, successful deployment or write access.
+
+## Native surfaces
+
 There are two distinct native GitHub surfaces. The bundled OpenClaw `github`
 skill documents GitHub CLI commands for issues, pull requests, checks, reviews,
 releases and repository queries. It requires `gh` and native authentication.

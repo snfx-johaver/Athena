@@ -162,7 +162,7 @@ const { nativeContentDiscoveryMessage } = require('./integrations/openclaw/frost
 const { loadOpenclawModels, modelRoute: openclawModelRoute, validateModelCatalogue } = require('./lib/openclawModels');
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
 const { forgeReadiness } = require('./lib/forgeReadiness');
-const { githubConfiguration, testGithubAccess } = require('./lib/githubIntegration');
+const { githubConfiguration, testGithubAccess, discoverGithubRepositories, visibleGithubRepositories } = require('./lib/githubIntegration');
 const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/nativeBrowser');
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
 const { createCodeWorkspace, createCodeWorkspaceRouter } = require('./lib/codeWorkspace');
@@ -1521,6 +1521,20 @@ app.put('/api/admin/github', requireAuth, moduleAdministrator, verifyCsrf, async
     if ([400, 409].includes(error.status)) return res.status(error.status).json({ error: error.message });
     logger.error('app', 'GitHub settings save failed', { code: 'github_settings_save_failed' }, req.ip);
     res.status(503).json({ error: 'Save not confirmed. Reload GitHub settings before retrying.' });
+  }
+});
+app.post('/api/admin/github/repositories', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
+  try {
+    const status = instanceSettingsPersistence.githubStatus();
+    const repositories = await discoverGithubRepositories({ token: instanceSettingsPersistence.readGithubCredential().token });
+    if (status.revision !== instanceSettingsPersistence.githubStatus().revision) {
+      return res.status(409).json({ error: 'GitHub settings changed during discovery. Reload and refresh again.' });
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ repositories: visibleGithubRepositories(status.repositories || [], repositories) });
+  } catch {
+    logger.error('app', 'GitHub repository discovery failed', { code: 'github_discovery_failed' }, req.ip);
+    res.status(503).json({ error: 'Repository discovery failed or timed out. Check token access and retry. Saved settings are unchanged.' });
   }
 });
 app.post('/api/admin/github/test', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
@@ -3444,15 +3458,24 @@ app.get('/api/frost/forge/board', requireAuth, async (req, res) => {
     const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
     const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
     const token = instanceSettingsPersistence.readGithubCredential().token;
+    let discovered = [];
+    let discoveryError = '';
+    try { discovered = await discoverGithubRepositories({ token }); }
+    catch {
+      discoveryError = 'Repository discovery failed or timed out. Check GitHub access and refresh.';
+      logger.warn('app', 'Forge repository discovery failed', { code: 'github_discovery_failed' }, req.ip);
+    }
     const board = await forgeBoardData({
-      repositories: integrations.forgeRepositories || [],
+      repositories: visibleGithubRepositories(integrations.forgeRepositories || [], discovered,
+        integrations.githubExcludedRepositories || []),
       token,
       label: 'forge',
       includeHealth: req.query.health === '1',
+      refresh: req.query.refresh === '1',
     });
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
-    return res.json(board);
+    return res.json(discoveryError ? { ...board, status: 'partial', discoveryError } : board);
   } catch (error) {
     logger.error('app', 'Forge board read failed', { reason: error.message });
     return res.status(500).json({ error: 'Forge board data could not be read.' });
