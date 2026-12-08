@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.107.0](https://github.com/snfx-johaver/Athena/compare/v5.106.1...v5.107.0) (2026-12-08)
+
+
+### Added
+
+* **social:** move private draft queue and retire engagement ([#618](https://github.com/snfx-johaver/Athena/issues/618)) ([4753284](https://github.com/snfx-johaver/Athena/commit/4753284aee25c86b58330921cecb3d8b7e484bbd))
+
 ## [5.106.1](https://github.com/snfx-johaver/Athena/compare/v5.106.0...v5.106.1) (2026-12-08)
 
 
