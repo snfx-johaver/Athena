@@ -461,7 +461,7 @@ export function createNavigatorWidget(options = {}) {
     const version = ++mapGeneration;
     mapStatus.textContent = 'Loading map...';
     try {
-      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=15'));
+      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=16'));
       if (version !== mapGeneration || !active || body.hidden) return;
       const created = await module.createNavigatorMap(mapHost, receipt?.mapConfiguration, {
         onSelect: select, onView: value => { mapView = value; openMorph(); }, quality: visualQuality,

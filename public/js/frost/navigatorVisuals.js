@@ -188,6 +188,16 @@ export async function createNavigatorVisuals(map, maps, {
   const projected = new Float32Array(CAPACITY * 4);
   const clipW = new Float32Array(CAPACITY);
   const meshes = [line, oldLine, particles, nodeMesh];
+  let resourcesReleased = false;
+  function disposeRenderer() {
+    // Three retains geometry dispose listeners after renderer.dispose().
+    // Detach them before a lost shared context can enter its next generation.
+    if (!resourcesReleased) {
+      for (const mesh of meshes) { mesh.geometry.dispose(); mesh.material.dispose(); }
+      texture.dispose(); resourcesReleased = true;
+    }
+    renderer?.dispose(); renderer = null;
+  }
   const coordinate = { lat: 0, lng: 0, altitude: 2 };
   function project(model, mesh, transformer, width, height, updateTexture) {
     const count = model?.points.length || 0;
@@ -239,8 +249,9 @@ export async function createNavigatorVisuals(map, maps, {
   overlay.onContextRestored = ({ gl }) => {
     if (disposed) return;
     try {
-      renderer?.dispose();
+      if (renderer) disposeRenderer();
       renderer = new THREE.WebGLRenderer({ canvas: gl.canvas, context: gl, ...gl.getContextAttributes() });
+      resourcesReleased = false;
       projectionCanvas = gl.canvas;
       renderer.autoClear = false;
       renderer.debug.onShaderError = () => fail(new Error('Navigator shader compilation failed.'));
@@ -248,8 +259,9 @@ export async function createNavigatorVisuals(map, maps, {
     } catch (error) { fail(error); }
   };
   overlay.onContextLost = () => {
+    if (disposed) return;
     clearTimeout(timer); timer = null; suspended = true; ready = false;
-    renderer?.dispose(); renderer = null; onStatus('unavailable');
+    disposeRenderer(); onStatus('unavailable');
   };
   overlay.onDraw = ({ gl, transformer }) => {
     if (disposed || suspended || doc.hidden || !renderer) return;
@@ -334,8 +346,7 @@ export async function createNavigatorVisuals(map, maps, {
     if (disposed) return;
     disposed = true; ready = false; suspended = true; clearTimeout(timer); timer = null;
     doc.removeEventListener('visibilitychange', visibility); motion.removeEventListener('change', wake);
-    for (const mesh of meshes) { mesh.geometry.dispose(); mesh.material.dispose(); }
-    texture.dispose(); renderer?.dispose(); renderer = null; projectionCanvas = null; nodes = []; current = previous = null;
+    disposeRenderer(); projectionCanvas = null; nodes = []; current = previous = null;
     telemetry.fps = telemetry.particles = telemetry.drawCalls = telemetry.triangles = telemetry.geometries = telemetry.textures = 0;
   }
   overlay.onRemove = () => {
