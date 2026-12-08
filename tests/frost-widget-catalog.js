@@ -1053,9 +1053,8 @@ check('admin Widgets navigation round-trips the exact backend contract', () => {
   assert.match(adminJs, /fetch\('\/api\/admin\/frost\/widgets'/);
   assert.match(adminJs, /fetch\('\/api\/admin\/frost\/widgets', \{/);
   assert.match(adminJs, /method: 'PUT'/);
-  assert.match(adminJs, /githubRepository/);
-  assert.match(adminJs, /githubToken/);
-  assert.match(adminJs, /clearGithubToken/);
+  assert.doesNotMatch(adminJs, /clearGithubToken/);
+  assert.match(adminJs, /githubAdmin\.js/);
   assert.match(adminJs, /headers: headers\(\)/);
   assert.match(adminJs, /typeof settings\.homeAssistantUrl === 'string'/);
   assert.match(adminJs, /setValue\('widget-home-assistant-url'/);
@@ -1066,18 +1065,18 @@ check('admin Widgets navigation round-trips the exact backend contract', () => {
   assert.match(adminHtml, /id="widget-home-assistant-url"/);
   assert.match(adminHtml, /id="widget-home-assistant-mcp-url"/);
   assert.match(adminHtml, /id="widget-home-assistant-mcp-token"/);
-  assert.match(adminHtml, /id="widget-github-repository"/);
-  assert.match(adminHtml, /id="widget-github-token"/);
+  assert.match(adminHtml, /id="github-widget-repository"/);
+  assert.match(adminHtml, /id="github-token"/);
+  assert.doesNotMatch(adminHtml, /id="(?:widget-github-token|int-forge-token)"/);
   assert.match(adminHtml, /id="widget-weather-settings-template"/);
   assert.match(adminHtml, /id="widget-github-settings-template"/);
   assert.match(adminHtml, /id="widget-home-assistant-settings-template"/);
   assert.match(adminJs, /document\.getElementById\(`widget-\$\{item\.id\}-settings-template`\)/);
   assert.match(adminJs, /checkbox\.setAttribute\('aria-labelledby', title\.id\)/);
-  assert.match(adminHtml, /github\.com\/settings\/personal-access-tokens\/new/);
-  assert.match(adminHtml, /read-only Metadata, Contents, Issues, Pull requests, and Actions permissions/);
-  assert.match(adminHtml, /saved token is encrypted server-side/);
-  assert.match(server, /githubTokenEncrypted:\s*githubToken \? encrypt\(githubToken\) : ''/);
-  assert.match(server, /decrypt\(String\(widgetSettings\.githubTokenEncrypted \|\| ''\)\)/);
+  assert.match(adminHtml, /github\.com\/settings\/personal-access-tokens/);
+  assert.match(adminHtml, /Metadata, Contents, Issues, Pull requests and Actions read access/);
+  assert.match(server, /instanceSettingsPersistence\.readGithubCredential\(\)\.token/);
+  assert.doesNotMatch(server, /githubTokenEncrypted:\s*githubToken \? encrypt\(githubToken\) : ''/);
   assert.doesNotMatch(server, /settings:\s*\{[^}]*githubTokenEncrypted/);
 });
 

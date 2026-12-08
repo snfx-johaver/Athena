@@ -42,7 +42,7 @@
 | Activity | Native task/model events | `/api/frost/tasks`, events/stream | NEXUS / ECHO | on | works |
 | Social | Scheduler/blog statistics | `/api/frost/widgets/data` | ENVOY | Social module; on | works |
 | Infrastructure | DSM/Unraid collectors | `/api/frost/widgets/data` | GRID | Collector settings; on | works; actual sources unverified |
-| GitHub | Configured repo / GitHub API | `/api/frost/widgets/data` | FORGE | Read credential; on | works; not native write authentication |
+| GitHub | Configured repo / GitHub API | `/api/frost/widgets/data` | FORGE | Shared Admin credential, read-only requests; on | works; not native write authentication |
 | Lights / Energy / Home | Home Assistant | `/api/frost/widgets/control`, `/api/frost/widgets/home-assistant` | HEARTH | `home-automation`; off/off/on | works; ! some native control gates exceed target |
 | Browser tasks | Separate browser worker | `/api/frost/browser/tasks` | FORGE | Browser worker; on | works; ! separate task path and broad gates |
 | Agent tasks | Sole durable task ledger | `/api/frost/tasks`, native `frost_tasks` facade | NEXUS / FORGE | `frost.backgroundTasks=true`; native entry deployment-enabled | works: isolated sessions/progress/cancel; steering needs qualified stock support |
@@ -120,7 +120,7 @@
 | UniFi Network / Protect | Network inventory, cameras, security evidence, controls | `integrations/openclaw/snfx-unifi`; actual controller/camera state unknown |
 | Synology DSM / Unraid / NAS | Infrastructure telemetry, knowledge files, media storage | `widgetData.js:99-129`, `serviceCollectors.js`, media worker |
 | M365 family | Mail, Calendar, OneDrive, To Do | Private native connector; tenant identity unverified; active Teams/WorkIQ/HUB grants retired |
-| GitHub / Copilot | FORGE repo inspection, issues/PRs/CI and coding workers | #591, `repositoryBoardEvidence.js`, `forgeDelivery.js`; widget read credential is not native write login |
+| GitHub / Copilot | FORGE repo inspection, issues/PRs/CI and coding workers | #591, `repositoryBoardEvidence.js`, `forgeDelivery.js`; shared Admin PAT is not native gh or model-provider login |
 | SearXNG | Research / public search / source-grounded drafts | `lib/searxngSearch.js`, native search plugin/config |
 | Grafana / Loki / Alloy | Estate metrics / logs / collectors | Architecture/service declarations; running deployments and credentials not inspected |
 | Portainer | Container inventory / GRID evidence | `snfx-portainer/index.mjs:8-37`; read adapter is not arbitrary container control |

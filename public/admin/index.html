@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=8" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=68" />
+  <link rel="stylesheet" href="/css/admin.css?v=69" />
   <link rel="stylesheet" href="/css/keeper-discovery-admin.css?v=2" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=5" />
   <link rel="stylesheet" href="/css/wake-configurator.css?v=6" />
@@ -142,6 +142,7 @@
       </div>
       <div class="admin-section-tablist integration-section-nav" data-admin-tabs="connections" role="group" aria-label="Integration categories" hidden>
         <a href="#integrations/assistant" class="sidebar-link active" data-integration-group="assistant" aria-current="page">AI &amp; Knowledge</a>
+        <a href="#integrations/github" class="sidebar-link" data-integration-group="github">GitHub</a>
         <a href="#integrations/voice" class="sidebar-link" data-integration-group="voice">Voice &amp; Listening</a>
         <a href="#integrations/communication" class="sidebar-link" data-integration-group="communication">Communication</a>
         <a href="#integrations/media" class="sidebar-link" data-integration-group="media">Media</a>
@@ -723,6 +724,12 @@
               <div id="integrations-status" class="status-msg" role="status" aria-live="polite"></div>
               <button class="btn btn-primary" id="save-integrations-btn">💾 Save Service Integrations</button>
             </div>
+            <div id="github-save-actions" hidden>
+              <div id="github-status" class="status-msg" role="status" aria-live="polite"></div>
+              <button type="button" class="btn btn-primary" id="github-save" disabled>💾 Save GitHub Settings</button>
+              <button type="button" class="btn btn-secondary" id="github-test" disabled>↻ Test saved connection</button>
+              <button type="button" class="btn btn-secondary" id="github-reload" disabled>Reload</button>
+            </div>
             <div id="database-save-actions" hidden>
               <div id="db-save-status" class="status-msg" role="status" aria-live="polite"></div>
               <button class="btn btn-primary" id="db-save-btn" disabled>💾 Save Database &amp; Social Settings</button>
@@ -1038,6 +1045,74 @@
             </div>
           </div>
 
+          <section class="content-block" id="github-integration" data-integration-section="github" hidden aria-labelledby="github-settings-title">
+            <h3 id="github-settings-title">GitHub</h3>
+            <p class="block-desc">One encrypted token for Athena widgets, boards, FORGE delivery and app update checks. Sharing does not enable tools or authorize actions.</p>
+            <div class="forge-admin-health github-health" aria-label="GitHub integration status">
+              <div class="forge-admin-tile" id="github-credential-state" data-state="idle">
+                <span class="forge-admin-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7Z" /><path d="m8 12 3 3 5-6" /></svg></span>
+                <strong>Credential</strong><small>Not checked</small>
+              </div>
+              <div class="forge-admin-tile" id="github-access-state" data-state="idle">
+                <span class="forge-admin-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 8h10M7 12h7M7 16h4" /></svg></span>
+                <strong>Repository access</strong><small>Not tested</small>
+              </div>
+              <div class="forge-admin-tile" data-state="idle">
+                <span class="forge-admin-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" /></svg></span>
+                <strong>Native sign-in</strong><small>Managed in OpenClaw</small>
+              </div>
+            </div>
+            <p id="github-selection-notice" class="form-hint" role="status"></p>
+            <div class="github-settings-grid">
+              <div class="form-group">
+                <label for="github-token">Personal access token</label>
+                <details class="report-field-help"><summary aria-label="Help: GitHub personal access token">?</summary><div>
+                  <p>Create or update a <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener noreferrer">fine-grained token</a>. Select the intended repositories. Widgets and boards need Metadata, Contents, Issues, Pull requests and Actions read access. Required for Copilot assignment: metadata read; actions, contents, issues and pull requests read/write. Actual token permissions are unverified until the relevant operation succeeds.</p>
+                  <p>Check organization approval, SSO and expiry. See <a href="https://docs.github.com/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens" target="_blank" rel="noopener noreferrer">GitHub token permissions</a>.</p>
+                  <p>Blank keeps the saved selection. Replace or reuse explicitly shares that credential across Athena. It never grants native tool permissions.</p>
+                </div></details>
+                <input type="password" id="github-token" class="input" maxlength="500" autocomplete="new-password" placeholder="Leave blank to keep" disabled />
+              </div>
+              <div class="form-group">
+                <label for="github-source">Reuse an existing credential</label>
+                <details class="report-field-help"><summary aria-label="Help: Reuse an existing credential">?</summary><div>
+                  <p>Choose an existing encrypted token or environment credential, then save. No token is revealed. Conflicting credentials are never selected automatically. Previous encrypted entries remain inactive after selection; Remove erases saved Athena tokens and disables environment fallbacks.</p>
+                </div></details>
+                <select id="github-source" class="input" disabled><option value="">Keep current selection</option></select>
+              </div>
+            </div>
+            <label class="checkbox-label"><input type="checkbox" id="github-clear" disabled /> Remove shared token &amp; disable Athena fallbacks</label>
+            <div class="github-settings-grid">
+              <div class="form-group">
+                <label for="github-repositories">Repository scope</label>
+                <details class="report-field-help"><summary aria-label="Help: Repository scope">?</summary><div>
+                  <p>Up to 25 repositories. One per line: <code>Private owner/repo</code> or <code>Work org/repo</code>. Badges are labels, not access controls. This scope drives the FORGE board and delivery choices; it does not expand the token's GitHub permissions or restrict native gh.</p>
+                </div></details>
+                <textarea id="github-repositories" class="input" rows="4" placeholder="Private owner/repo&#10;Work org/repo" disabled></textarea>
+              </div>
+              <div>
+                <div class="form-group">
+                  <label for="github-default">Default repository</label>
+                  <details class="report-field-help"><summary aria-label="Help: Default repository">?</summary><div><p>Choose a FORGE delivery default from the saved scope. Deliver retains the <code>forge</code> issue label and its existing approval flow.</p></div></details>
+                  <select id="github-default" class="input" disabled><option value="">No default</option></select>
+                </div>
+                <div class="form-group">
+                  <label for="github-widget-repository">Widget repository</label>
+                  <details class="report-field-help"><summary aria-label="Help: Widget repository">?</summary><div><p>The GitHub widget and repository evidence use this repository. Leave empty to show no repository. Token access is still required; this may differ from the FORGE default.</p></div></details>
+                  <input type="text" id="github-widget-repository" class="input" maxlength="200" autocomplete="off" placeholder="owner/repo" disabled />
+                </div>
+              </div>
+            </div>
+            <div class="admin-field-heading">
+              <a href="#integrations/assistant">OpenClaw accounts</a>
+              <details class="report-field-help"><summary aria-label="Help: Native authentication and release access">?</summary><div>
+                <p>Native GitHub CLI authentication stays in the OpenClaw runtime's private <code>gh</code> configuration. This page does not copy or claim to verify that login. See <a href="https://cli.github.com/manual/gh_auth_login" target="_blank" rel="noopener noreferrer">gh authentication</a>.</p>
+                <p>Copilot model-provider sign-in is a separate native account, not a repository PAT. Use AI &amp; Knowledge for its supported device flow. See <a href="https://docs.openclaw.ai/providers/github-copilot" target="_blank" rel="noopener noreferrer">OpenClaw Copilot setup</a>.</p>
+                <p>The host's signed-release trust and optional private token file stay operator-managed. Saving here does not update host files, sign in native gh or change release verification.</p>
+              </div></details>
+            </div>
+          </section>
+
           <!-- Native agent runtime -->
           <div class="content-block" id="int-openclaw-connection" data-integration-section="assistant">
             <h3>Gateway connection &amp; provider account</h3>
@@ -1066,7 +1141,7 @@
               <div class="forge-admin-health" aria-label="Forge health">
                 <div id="forge-health-token" class="forge-admin-tile" data-state="running" title="Health check pending">
                   <span class="forge-admin-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" /></svg></span>
-                  <strong>Forge token</strong><small>Checking</small>
+                  <strong>GitHub token</strong><small>Checking</small>
                 </div>
                 <div id="forge-health-tools" class="forge-admin-tile" data-state="running" title="Health check pending">
                   <span class="forge-admin-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" /></svg></span>
@@ -1081,15 +1156,8 @@
                   <strong>Quick timeout</strong><small>Checking</small>
                 </div>
               </div>
-              <div class="form-group">
-                <label for="int-forge-token">Dedicated Forge GitHub token</label>
-                <input type="password" id="int-forge-token" class="input" maxlength="500" autocomplete="new-password" />
-                <button type="button" class="btn" id="int-forge-token-save">Save Forge token</button>
-                <button type="button" class="btn" id="int-forge-token-clear">Clear Forge token</button>
-                <p class="form-hint">Blank preserves the current setting. Clear removes the saved token and disables the environment fallback.</p>
-                <p id="int-forge-token-status" class="form-hint" role="status">Checking token configuration.</p>
-              </div>
-              <p class="form-hint">Required for Copilot assignment: metadata read; actions, contents, issues and pull requests read/write. Actual token permissions are unverified.</p>
+              <p id="int-forge-token-status" class="form-hint" role="status">Checking token configuration.</p>
+              <a href="#integrations/github">Manage GitHub integration</a>
               <p class="form-hint">FORGE must be restricted to drafting and chat by the native agent policy. Tool previews do not establish the effective tool boundary.</p>
             </section>
             <div class="form-group">
@@ -1104,16 +1172,6 @@
               </select>
               <p id="int-forge-model-status" class="form-hint" role="status">Models come from the Gateway catalogue.</p>
             </div>
-            <div class="form-group">
-              <label for="int-forge-repositories">Repos in scope</label>
-              <textarea id="int-forge-repositories" class="input" rows="4" placeholder="Private owner/repo&#10;Work org/repo"></textarea>
-              <p class="form-hint">One repo per line: Private or Work, then owner/repo.</p>
-            </div>
-            <div class="form-group">
-              <label for="int-forge-default-repository">Default repo</label>
-              <select id="int-forge-default-repository" class="input"></select>
-            </div>
-            <p class="form-hint">Deliver uses the <code>forge</code> issue label.</p>
             <div class="form-group">
               <h4>GitHub Copilot subscription account</h4>
               <p class="form-hint">Managed by OpenClaw's native provider. Changing this account affects the selected OpenClaw agent's subscription access, not your Athena login.</p>
@@ -1832,20 +1890,7 @@
             </template>
             <template id="widget-github-settings-template">
               <div class="widget-admin-settings">
-                <div class="form-group">
-                  <label for="widget-github-repository">GitHub repository</label>
-                  <input type="text" id="widget-github-repository" class="input" maxlength="200" autocomplete="off" placeholder="owner/repository" />
-                  <p class="block-desc">Repository shown by the GitHub widget, in owner/repository format.</p>
-                </div>
-                <div class="form-group">
-                  <label for="widget-github-token">GitHub fine-grained access token</label>
-                  <input type="password" id="widget-github-token" class="input" maxlength="500" autocomplete="new-password" placeholder="Not configured" />
-                  <p class="block-desc" id="widget-github-token-help">Create a fine-grained token in <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub token settings</a>. Select the intended repository scope and grant read-only Metadata, Contents, Issues, Pull requests, and Actions permissions. Contents access is needed to verify the current commit. The saved token is encrypted server-side; this field returns only a masked value.</p>
-                  <label class="checkbox-label">
-                    <input type="checkbox" id="widget-github-token-clear" />
-                    Remove the stored GitHub token
-                  </label>
-                </div>
+                <a class="btn btn-secondary" href="#integrations/github">Manage GitHub integration →</a>
               </div>
             </template>
             <template id="widget-unifi-cameras-settings-template">
@@ -2577,7 +2622,7 @@
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=4"></script>
   <script src="/js/frost/forgeBoard.js?v=2"></script>
-  <script src="/js/admin.js?v=183"></script>
+  <script src="/js/admin.js?v=184"></script>
   <script src="/js/keeper-discovery-admin.js?v=7"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=4"></script>
   <script src="/js/platform-updates.js?v=7"></script>

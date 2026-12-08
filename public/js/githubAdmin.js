@@ -1,0 +1,149 @@
+export async function mountGithubAdmin(root, { headers, initHelp }) {
+  const field = name => root.querySelector('#github-' + name);
+  const controls = ['save', 'test', 'reload', 'token', 'source', 'clear', 'repositories', 'default', 'widget-repository'];
+  let saved = null;
+  let dirty = false;
+  const status = (message, error = false) => {
+    field('status').textContent = message;
+    field('status').className = 'status-msg' + (error ? ' error' : '');
+  };
+  function tile(name, state, label, detail = '') {
+    const element = field(name + '-state');
+    element.dataset.state = state;
+    element.querySelector('small').textContent = label;
+    element.title = detail;
+  }
+  function busy(value) {
+    controls.forEach(name => { field(name).disabled = value || !saved && name !== 'reload'; });
+    field('test').disabled = value || !saved?.configured || dirty;
+    field('token').disabled ||= field('clear').checked;
+    field('source').disabled ||= field('clear').checked;
+  }
+  function repositoryOptions() {
+    const previous = field('default').value;
+    const select = field('default');
+    select.replaceChildren(new Option('No default', ''));
+    field('repositories').value.split(/\r?\n/).forEach(line => {
+      const match = /^(Private|Work)\s+([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/.exec(line.trim());
+      if (match && !Array.from(select.options).some(option => option.value === match[2])) {
+        select.add(new Option(`${match[1]}: ${match[2]}`, match[2]));
+      }
+    });
+    select.value = Array.from(select.options).some(option => option.value === previous) ? previous : '';
+  }
+  function render(data) {
+    if (!data || typeof data.revision !== 'string' || typeof data.selected !== 'boolean'
+        || typeof data.configured !== 'boolean' || !Array.isArray(data.candidates)
+        || !Array.isArray(data.repositories) || typeof data.defaultRepository !== 'string'
+        || typeof data.widgetRepository !== 'string') throw new Error('Invalid settings response.');
+    saved = data;
+    dirty = false;
+    field('token').value = '';
+    field('token').placeholder = data.configured ? '•••• (saved; leave blank to keep)' : 'Not configured';
+    field('clear').checked = false;
+    const source = field('source');
+    source.replaceChildren(new Option(data.selected ? 'Keep current selection' : 'Choose explicitly, or paste a new token', ''));
+    data.candidates.forEach(candidate => {
+      const option = new Option(candidate.label + (candidate.state === 'available' ? '' : ' — unavailable'), candidate.id);
+      option.disabled = candidate.state !== 'available';
+      source.add(option);
+    });
+    field('repositories').value = data.repositories.map(entry => `${entry.domain} ${entry.repository}`).join('\n');
+    repositoryOptions();
+    field('default').value = data.defaultRepository;
+    field('widget-repository').value = data.widgetRepository;
+    const labels = { saved: 'Encrypted · saved', cleared: 'Removed · fallbacks off',
+      unavailable: 'Saved token unavailable', legacy: 'Selection needed', unset: 'Not configured' };
+    tile('credential', data.configured ? 'unverified' : data.source === 'cleared' || data.source === 'unset' ? 'idle' : 'failed',
+      labels[data.source] || 'Unknown', 'Configuration is not proof of GitHub permissions.');
+    tile('access', 'idle', 'Not tested');
+    field('selection-notice').textContent = data.conflict
+      ? 'Different credentials found. Choose one to share; existing uses stay unchanged until you save a selection.'
+      : !data.selected && data.candidates.length
+        ? 'Reuse or replace a credential to share it across Athena. Existing uses stay unchanged until selected.'
+        : data.source === 'unavailable' ? 'Replace the token or reuse an available credential. No fallback is used.'
+          : '';
+    busy(false);
+  }
+  async function request(path, options = {}) {
+    let response, data;
+    try {
+      response = await fetch('/api/admin/github' + path, { ...options, headers: await headers(), cache: 'no-store' });
+      data = await response.json();
+    } catch { throw new Error('Request not confirmed.'); }
+    if (!response.ok) throw new Error(data.error || 'GitHub settings unavailable.');
+    return data;
+  }
+  async function load() {
+    busy(true);
+    status('Loading…');
+    try { render(await request('')); status(''); }
+    catch {
+      saved = null;
+      tile('credential', 'failed', 'Unavailable');
+      tile('access', 'idle', 'Not tested');
+      field('token').value = '';
+      status('Settings unavailable. Reload before saving.', true);
+      busy(false);
+    }
+  }
+  for (const name of ['token', 'source', 'clear', 'repositories', 'default', 'widget-repository']) {
+    field(name).addEventListener('input', () => {
+      dirty = true;
+      if (name === 'repositories') repositoryOptions();
+      if (name === 'clear' && field('clear').checked) {
+        field('token').value = '';
+        field('source').value = '';
+      }
+      tile('access', 'idle', 'Save changes to test');
+      busy(false);
+    });
+  }
+  field('save').addEventListener('click', async () => {
+    if (!saved) return;
+    let repositories;
+    try {
+      repositories = field('repositories').value.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+        const match = /^(Private|Work)\s+([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/.exec(line);
+        if (!match) throw new Error('Use Private owner/repo or Work org/repo, one per line.');
+        return { domain: match[1], repository: match[2] };
+      });
+    } catch (error) { status(error.message, true); return; }
+    const body = { revision: saved.revision, token: field('token').value.trim(), source: field('source').value,
+      clear: field('clear').checked, repositories, defaultRepository: field('default').value,
+      widgetRepository: field('widget-repository').value.trim() };
+    if (body.clear && !window.confirm('Erase saved Athena GitHub tokens and disable environment fallbacks? Native and host credentials are unchanged.')) return;
+    field('token').value = '';
+    busy(true);
+    status('Saving…');
+    try {
+      render(await request('', { method: 'PUT', body: JSON.stringify(body) }));
+      status(saved.selected ? 'Saved' : 'Settings saved. Select a credential to finish sharing.');
+    } catch (error) {
+      saved = null;
+      tile('credential', 'failed', 'Save unconfirmed');
+      tile('access', 'idle', 'Not tested');
+      status(error.message + ' Reload before retrying.', true);
+    } finally { busy(false); }
+  });
+  field('test').addEventListener('click', async () => {
+    busy(true);
+    tile('access', 'running', 'Checking…');
+    status('');
+    try {
+      const result = await request('/test', { method: 'POST', body: '{}' });
+      if (!['failed', 'unverified'].includes(result.state)
+          || typeof result.label !== 'string' || typeof result.detail !== 'string') throw new Error('Invalid check response.');
+      tile('access', result.state, result.label, result.detail);
+      status(result.detail, result.state === 'failed');
+    } catch {
+      tile('access', 'failed', 'Check unavailable');
+      status('Access check not confirmed. No GitHub writes were performed.', true);
+    } finally { busy(false); }
+  });
+  field('reload').addEventListener('click', () => {
+    if (!dirty || window.confirm('Discard unsaved GitHub changes and reload?')) void load();
+  });
+  initHelp(root);
+  await load();
+}

@@ -40,27 +40,19 @@ async function tokenAdminChecks() {
   const server = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
   const start = server.indexOf("app.put('/api/admin/forge/token'");
   const end = server.indexOf('\n});', start);
-  assert(start >= 0 && end > start, 'Dedicated Forge token route is present');
+  assert(start >= 0 && end > start, 'Legacy Forge token route points to the shared settings destination');
   const auth = () => {};
   const admin = () => {};
   const csrf = () => {};
   let handler;
-  let token = 'fixture-existing';
-  const writes = [], logs = [];
+  const logs = [];
   vm.runInNewContext(server.slice(start, end + '\n});'.length), {
     app: { put(route, a, b, c, fn) {
       assert.equal(route, '/api/admin/forge/token');
       assert.deepEqual([a, b, c], [auth, admin, csrf]);
       handler = fn;
     } },
-    requireAuth: auth, moduleAdministrator: admin, verifyCsrf: csrf, forgeTokenChange,
-    instanceSettingsPersistence: {
-      readForgeGithubToken: () => ({ token, source: token ? 'saved' : 'cleared' }),
-      async writeForgeGithubToken(value, actor) {
-        if (value === 'fixture-failing') throw new Error(value);
-        writes.push([value, actor]); token = value;
-      },
-    },
+    requireAuth: auth, moduleAdministrator: admin, verifyCsrf: csrf,
     dal: { audit: { log: (...value) => logs.push(value) } },
     logger: { error: (...value) => logs.push(value) },
   });
@@ -74,15 +66,13 @@ async function tokenAdminChecks() {
     assert(!result.includes('fixture-'));
   }
   for (const body of [{}, { token: ' ' }, { token: '••••' }]) {
-    await save(body, 200, { tokenSource: 'saved' });
+    await save(body, 409, { error: 'GitHub credentials moved to Integrations > GitHub.',
+      settingsUrl: '/admin#integrations/github' });
   }
-  assert.deepEqual(writes, []);
-  await save({ token: 'bad\nfixture-invalid' }, 400, { error: 'Enter a valid GitHub token.' });
-  await save({ token: 'fixture-failing' }, 503,
-    { error: 'Could not confirm the Forge token change. Refresh before retrying.' });
-  await save({ token: 'fixture-replacement' }, 200, { tokenSource: 'saved' });
-  await save({ clear: true }, 200, { tokenSource: 'cleared' });
-  assert.deepEqual(writes, [['fixture-replacement', 'admin'], ['', 'admin']]);
+  for (const body of [{ token: 'fixture-replacement' }, { clear: true }]) {
+    await save(body, 409, { error: 'GitHub credentials moved to Integrations > GitHub.',
+      settingsUrl: '/admin#integrations/github' });
+  }
   assert(!JSON.stringify(logs).includes('fixture-'));
 
   const logStart = server.indexOf('const logExpressError = logger.expressErrorHandler();');
@@ -96,8 +86,11 @@ async function tokenAdminChecks() {
   });
   const parseError = Object.assign(new SyntaxError('Unexpected fixture-malformed-token'), { status: 400 });
   const forward = (error) => assert.equal(JSON.stringify(error), '{"status":400}');
-  logError(parseError, { method: 'PUT', path: '/api/admin/FORGE/token/' }, {}, forward);
-  assert.equal(logs.at(-1)[1], 'Forge token request failed');
+  for (const path of ['/api/admin/FORGE/token/', '/api/admin/github', '/api/admin/frost/widgets',
+    '/api/admin/integrations']) {
+    logError(parseError, { method: 'PUT', path }, {}, forward);
+  }
+  assert.equal(logs.at(-1)[1], 'GitHub token request failed');
   assert(!JSON.stringify(logs).includes('fixture-'));
   console.log('Forge token Admin authorization, preservation and redaction passed');
 }

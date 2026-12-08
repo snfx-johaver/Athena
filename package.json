@@ -157,7 +157,7 @@
     "test:media": "node tests/media-widgets.js && npm run test:native-widgets",
     "test:calendar": "node tests/frost-calendar.js",
     "test:native-widgets": "node tests/microsoft-todo.js && node tests/unifi-camera-widget.js && node tests/camera-live-streams.js",
-    "test:frost-experiences": "node tests/forge-settings.js && node tests/forge-board.js && node tests/frost-experience-context.js && node tests/frost-experiences.cjs && node tests/code-workspace.js && node tests/media-model-policy.js && node tests/media-capture.js && npm run test:calendar",
+    "test:frost-experiences": "node tests/github-integration.js && node tests/forge-settings.js && node tests/forge-board.js && node tests/frost-experience-context.js && node tests/frost-experiences.cjs && node tests/code-workspace.js && node tests/media-model-policy.js && node tests/media-capture.js && npm run test:calendar",
     "test:frost-experiences:browser": "node tests/frost-experiences-browser.cjs"
   },
   "keywords": [],

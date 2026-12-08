@@ -818,6 +818,7 @@
 
   // ---- INTEGRATION GROUPS ----
   const integrationGroupCopy = {
+    github: 'One connection. Clear scope. Native execution stays native.',
     communication: 'Accounts, calls and private messaging.',
     assistant: 'Native AI Gateway, provider accounts, writing assistance and site knowledge. Service settings and database-backed knowledge use their existing separate save controls.',
     voice: 'Speech providers, local synthesis/transcription endpoints, turn-taking and wake detection.',
@@ -847,9 +848,23 @@
     });
     const summary = document.getElementById('integration-group-summary');
     if (summary) summary.textContent = assistantText(integrationGroupCopy[group]);
-    document.getElementById('integration-save-actions').hidden = ['database', 'social', 'home-automation', 'communication'].includes(group);
+    document.getElementById('integration-save-actions').hidden = ['database', 'social', 'home-automation', 'communication', 'github'].includes(group);
+    document.getElementById('github-save-actions').hidden = group !== 'github';
     document.getElementById('database-save-actions').hidden = !['assistant', 'database', 'social'].includes(group);
     if (group === 'home-automation' && productModuleStates['home-automation']?.enabled) void loadHomeAutomation();
+    if (group === 'github') {
+      const host = document.getElementById('github-integration');
+      if (!host.dataset.mounting) {
+        host.dataset.mounting = 'true';
+        import('/js/githubAdmin.js?v=1').then(module => module.mountGithubAdmin(
+          document.getElementById('panel-integrations'), {
+            headers: async () => { if (!csrfToken) await fetchCsrf(); return headers(); }, initHelp: initAdminHelp,
+          })).catch(() => {
+          delete host.dataset.mounting;
+          document.getElementById('github-status').textContent = 'GitHub setup could not load. Reopen this page to retry.';
+        });
+      }
+    }
     if (updateLocation && document.getElementById('panel-integrations')?.classList.contains('active')) {
       window.history.replaceState(null, '', `#integrations/${group}`);
     }
@@ -4079,21 +4094,11 @@
       setValue('widget-vehicle-mapping', JSON.stringify(vehicleMapping, null, 2));
       setValue('widget-home-assistant-mcp-url', '');
       setValue('widget-home-assistant-mcp-token', '');
-      setValue('widget-github-repository',
-        typeof settings.githubRepository === 'string' ? settings.githubRepository : '');
-      setValue('widget-github-token',
-        typeof settings.githubToken === 'string' ? settings.githubToken : '');
       setValue('widget-weather-location', settings.weatherLocation || '');
       setValue('widget-weather-latitude', settings.weatherLatitude ?? '');
       setValue('widget-weather-longitude', settings.weatherLongitude ?? '');
       setValue('widget-weather-timezone', settings.weatherTimezone || 'Etc/UTC');
       setValue('widget-weather-refresh', settings.weatherRefreshMinutes || '30');
-      const githubToken = document.getElementById('widget-github-token');
-      if (githubToken) {
-        githubToken.placeholder = settings.githubTokenConfigured ? 'Configured' : 'Not configured';
-      }
-      const clearGithubToken = document.getElementById('widget-github-token-clear');
-      if (clearGithubToken) clearGithubToken.checked = false;
       const homeAssistantMcpUrl = document.getElementById('widget-home-assistant-mcp-url');
       if (homeAssistantMcpUrl) {
         homeAssistantMcpUrl.placeholder = settings.homeAssistantMcpUrlConfigured ? 'Dedicated override configured' : 'No dedicated override';
@@ -4146,9 +4151,6 @@
       } else {
         Object.assign(body, {
           controlWidgets: JSON.parse(document.getElementById('widget-control-settings').value || '{}'),
-          githubRepository: document.getElementById('widget-github-repository').value.trim(),
-          githubToken: document.getElementById('widget-github-token').value.trim(),
-          clearGithubToken: document.getElementById('widget-github-token-clear').checked,
           weatherLocation: document.getElementById('widget-weather-location').value.trim(),
           weatherLatitude: document.getElementById('widget-weather-latitude').value.trim(),
           weatherLongitude: document.getElementById('widget-weather-longitude').value.trim(),
@@ -4630,33 +4632,7 @@
       Object.hasOwn(labels, source) ? labels[source] : 'Token configuration unavailable';
   }
 
-  async function saveForgeToken(clear) {
-    const input = document.getElementById('int-forge-token');
-    const buttons = ['save', 'clear'].map(action => document.getElementById('int-forge-token-' + action));
-    if (clear && !window.confirm('Clear the saved Forge token and disable the environment fallback?')) return;
-    const body = clear ? { clear: true } : { token: input.value.trim() };
-    input.value = '';
-    ++forgeHealthRevision;
-    buttons.forEach(button => { button.disabled = true; });
-    try {
-      const response = await fetch('/api/admin/forge/token', {
-        method: 'PUT', headers: headers(), body: JSON.stringify(body),
-      });
-      if (!response.ok) throw new Error('Forge token change unavailable');
-      const { tokenSource } = await response.json();
-      showForgeTokenSource(tokenSource);
-      void refreshForgeHealth();
-    } catch {
-      document.getElementById('int-forge-token-status').textContent =
-        'Token change not confirmed. Refresh health before retrying.';
-    } finally {
-      buttons.forEach(button => { button.disabled = false; });
-    }
-  }
-
   document.getElementById('forge-health-refresh').addEventListener('click', () => void refreshForgeHealth());
-  document.getElementById('int-forge-token-save').addEventListener('click', () => void saveForgeToken(false));
-  document.getElementById('int-forge-token-clear').addEventListener('click', () => void saveForgeToken(true));
 
   async function loadIntegrations() {
     if (moduleInstalled('social')) void loadSocialReportAccess('google');
@@ -4760,14 +4736,6 @@
       if (data.forgeQuickModel && Array.from(forgeQuickModel.options).some(option => option.value === data.forgeQuickModel)) {
         forgeQuickModel.value = data.forgeQuickModel;
       }
-      document.getElementById('int-forge-repositories').value = (Array.isArray(data.forgeRepositories)
-        ? data.forgeRepositories : []).map(entry => `${entry.domain} ${entry.repository}`).join('\n');
-      const forgeDefaultRepository = document.getElementById('int-forge-default-repository');
-      forgeDefaultRepository.replaceChildren(new Option('No default', ''));
-      (Array.isArray(data.forgeRepositories) ? data.forgeRepositories : []).forEach(entry => {
-        forgeDefaultRepository.add(new Option(`${entry.domain}: ${entry.repository}`, entry.repository));
-      });
-      forgeDefaultRepository.value = data.forgeDefaultRepository || '';
       document.getElementById('int-seerr-url').value = data.seerrUrl || '';
       document.getElementById('int-seerr-key').value = '';
       document.getElementById('int-seerr-key').placeholder = data.seerrApiKey || '(not set)';
@@ -5409,19 +5377,6 @@
       statusEl.className = 'status-msg error';
       return;
     }
-    let forgeRepositories;
-    try {
-      forgeRepositories = document.getElementById('int-forge-repositories').value.split(/\r?\n/)
-        .map(line => line.trim()).filter(Boolean).map(line => {
-          const match = /^(Private|Work)\s+([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/.exec(line);
-          if (!match) throw new Error('Use one line per repo: Private or Work, then owner/repo.');
-          return { domain: match[1], repository: match[2] };
-        });
-    } catch (error) {
-      statusEl.textContent = error.message;
-      statusEl.className = 'status-msg error';
-      return;
-    }
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving...';
     const data = {
@@ -5462,8 +5417,6 @@
       openclawTimeoutMs: document.getElementById('int-openclaw-timeout').value,
       forgeQuickTimeoutMinutes: Number(document.getElementById('int-forge-quick-timeout').value),
       forgeQuickModel: document.getElementById('int-forge-quick-model').value,
-      forgeRepositories,
-      forgeDefaultRepository: document.getElementById('int-forge-default-repository').value,
       seerrUrl: document.getElementById('int-seerr-url').value.trim(),
       seerrApiKey: document.getElementById('int-seerr-key').value.trim(),
       radarrUrl: document.getElementById('int-radarr-url').value.trim(),

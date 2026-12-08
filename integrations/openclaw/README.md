@@ -2945,7 +2945,7 @@ selected archive against that release's checksum manifest, and fails the image
 build for unsupported architectures or a mismatched binary version.
 
 The image includes no GitHub credential. Native `gh` authentication must be
-configured separately in the OpenClaw runtime; Frost's encrypted dashboard
-widget token is a different integration credential and must not be copied or
+configured separately in the OpenClaw runtime; Athena's shared encrypted GitHub
+token (Admin > Integrations > GitHub) is a different integration credential and must not be copied or
 used as native skill authentication. Confirm the built image with
 `gh --version` before attempting read-only GitHub retrieval.

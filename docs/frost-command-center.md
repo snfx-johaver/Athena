@@ -94,7 +94,7 @@ Quick still requires both before creating its isolated project.
 
 The FORGE widget keeps the standard Frost widget shell and persisted layout.
 Board reads forge-labelled issues, linked pull requests and current CI checks
-through the existing read-only GitHub widget credential. It pages through the
+through Athena's shared GitHub credential, using read-only requests. It pages through the
 repository and reports incomplete data rather than treating it as complete.
 Unavailable reads distinguish timeout, network, HTTP status, recognized GraphQL
 error categories and missing repository projections, with a short cause and
@@ -108,7 +108,7 @@ for linked issues, and rollback rate uses the explicit `rollback` label.
 First-pass results without complete GitHub Actions attempt evidence are
 unknown, not passes. Security alerts count open code-scanning, secret-scanning
 and Dependabot alerts; missing permissions or disabled sources are shown as
-unavailable or partial. The widget credential needs read access to those
+unavailable or partial. The shared credential needs read access to those
 sources and GitHub Actions for the corresponding health evidence. No GitHub
 status is presented as verified when the connection cannot read a repository.
 
@@ -135,28 +135,44 @@ empty project.
    Verify the effective tools independently; skill visibility alone is not
    proof of the effective boundary. Pair Athena's native device as required
    for its other native conversations.
-4. Configure scoped repositories and the default repo in Admin → FORGE, then
+4. Configure scoped repositories and the default repo in Admin → Integrations → GitHub, then
    deploy Athena; startup applies Forge defaults and the browser clears any
    saved per-user Code model choice.
-5. Save the dedicated token in Admin → FORGE. Athena stores it encrypted in
+5. Save the shared token in Admin → Integrations → GitHub. Athena stores it encrypted in
    PostgreSQL using the existing instance credentials store. Saves take effect
    without restarting or changing the Compose deployment review. An empty input
-   preserves the current setting. Before any Admin token is set, the private
-   server environment variable `FORGE_GITHUB_TOKEN` remains a fallback. A saved
-   token takes precedence; Clear removes it and disables that fallback until a
-   replacement is saved. An unreadable saved credential never falls back to the
-   environment. If restoring a database backup, recheck the token status: a
+   preserves the current selection. Existing deployments keep their separate
+   widget and FORGE credentials (including `GITHUB_WIDGET_TOKEN` and
+   `FORGE_GITHUB_TOKEN` fallbacks) until an administrator explicitly replaces
+   or reuses one on this page. Mere presence never grants shared authority.
+   The page lists credential sources without revealing values and flags
+   conflicting values; no credential is chosen automatically, even if only
+   one exists. Reuse decrypts only server-side and saves a shared encrypted
+   credential. Inactive legacy ciphertext is retained until explicit removal.
+   Remove erases saved Athena GitHub tokens and disables both environment
+   fallbacks until a replacement or explicit reuse is saved.
+   An unreadable selected credential never falls back to another source.
+   Revision-guarded saves reject concurrent edits; unrelated settings saves
+   cannot resurrect stale tokens or repository scope. If restoring a database
+   backup, recheck the token status: a
    checkpoint can restore an older credential or clear state.
    Use a fine-grained user token restricted to the configured repositories.
    GitHub documents metadata read and actions, contents, issues and pull
    requests read/write for Copilot assignment; see [GitHub's API guide](https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-via-the-api).
    Admin reports presence and read reachability for all configured repositories,
    not the token's complete repository scope, write permissions or assignability.
-   Apart from these read-only readiness probes, Athena uses this credential only
-   for the confirmed Deliver issue-create-and-assign request; it does not send
-   the credential to FORGE. This does not restrict other uses of the same
-   credential outside Athena.
-   The separate read-only Board widget credential must not be reused.
+   The shared credential serves widget metrics, Board/repository evidence,
+   app-side release checks and confirmed Deliver issue-create-and-assign
+   requests. Sharing changes neither native tool permissions nor action
+   approval. It is not sent to FORGE prompts or OpenClaw's execution environment.
+   Test saved connection performs only bounded identity/repository GETs; write
+   permissions, Actions access and Copilot assignability remain unverified.
+   Widget setup and FORGE settings link here instead of exposing duplicate
+   token inputs. Old credential-edit APIs return a settings-moved conflict.
+   Native `gh` login, native Copilot model/provider sign-in and the lifecycle
+   host's optional release-token file remain separately operator-managed.
+   This page neither reads native credentials nor updates host files. A PAT
+   cannot substitute for Copilot's native model-provider device login.
    The FORGE tools tile shows a bounded preview for up to 25 visible,
    non-archived sessions, including recognized incomplete MCP notices. The preview
    can be cached or omit undiscovered tools; it is not the active run's
