@@ -1,27 +1,28 @@
-# PR = obviously safe to merge. Main/manual = whole-system regression.
 name: CI
 
 on:
   pull_request:
     branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
   push:
-    branches: [dev]
+    branches: [main, dev]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
 
 permissions:
   contents: read
 
-# Read-only checks are cancellable; release.yml is a writer and must never be.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   lint-and-test:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # v6 preserves annotated tags. Full history also supports commitlint and
-      # the existing pre-merge asset collision guard.
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
@@ -30,7 +31,6 @@ jobs:
         with:
           node-version: '24.23.0'
           cache: npm
-      # Fast checks do not need native install hooks or binary downloads.
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Validate commit messages (Conventional Commits)
         if: ${{ github.event_name == 'pull_request' }}
