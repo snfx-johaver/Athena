@@ -30,6 +30,18 @@ function test(name, fn) {
 
 console.log('frost-background-tasks-wiring');
 
+test('both Frost entrypoints load local phrases before their consumers', () => {
+  for (const entry of [['public', 'index.html'], ['public', 'frost', 'index.html']]) {
+    const html = fs.readFileSync(path.join(root, ...entry), 'utf8');
+    const phrases = [...html.matchAll(/<script src="\/js\/frost\/acknowledgements\.js\?v=\d+"><\/script>/g)];
+    assert.equal(phrases.length, 1, `${entry.join('/')} must load the local selector once`);
+    const appIndex = html.indexOf('<script src="/js/app.js?');
+    const frostIndex = html.indexOf('<script type="module" src="/js/frost/Frost.js?');
+    assert.ok(phrases[0].index < appIndex && appIndex < frostIndex,
+      `${entry.join('/')} must load phrases before app and Frost`);
+  }
+});
+
 test('voice and chat controls recognize status, safe single-task cancel, and explicit targets', () => {
   const parse = new Function('text', extractFunction(app, 'parseBackgroundTaskCommand'));
   assert.deepEqual(parse("How's it going?"), { type: 'status' });
