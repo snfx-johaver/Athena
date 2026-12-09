@@ -1458,6 +1458,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
       appendChild(child) { this.children.push(child); },
       append(child) { this.children.push(child); },
       replaceChildren(...children) { this.children = children; },
+      updateTask() {},
     };
   }
   const voice = {
@@ -1764,6 +1765,39 @@ async function appPendingControls(source) {
       assert.equal(native.requests.filter(request => request.url === '/api/ai/chat').length, 0,
         'speech integration must not start a legacy model turn');
     }
+  }
+
+  {
+    const native = appHarness(source, false, true);
+    const abort = new AbortController();
+    const started = native.sandbox.doAgentTask('A native question.', 'voice', 'openclaw', abort.signal);
+    await settle();
+    native.requests[0].resolve({ ok: true, json: async () => ({ task: {
+      id: 'timeout-task', status: 'queued', repository_context: { nativeAgent: { runId: 'owned-run' } },
+    } }) });
+    await settle();
+    const message = 'Native response timed out. The outcome is unknown; reconcile the reserved run. This turn will not be replayed.';
+    const snapshot = { id: 'timeout-task', status: 'running', error_code: 'native_submission_unknown',
+      current_activity: message };
+    native.recovery.onSnapshot(snapshot);
+    const result = await started;
+    assert.equal(result.status, 'unconfirmed', 'voice wait must settle without inventing a native terminal result');
+    assert.equal(native.messages[0].textContent, message);
+    assert.equal(native.speechStops, 1);
+    assert.equal(native.sandbox.chatInFlight, false, 'unconfirmed work releases the client turn');
+    abort.abort();
+    assert.equal(native.events.filter(event => event.type === 'frost-response').length, 1);
+    assert.equal(native.events.at(-1).detail.text, message);
+    native.recovery.onSnapshot(snapshot);
+    native.recovery.onProgress({ safe_summary: 'late progress' });
+    native.recovery.onReconnecting(snapshot);
+    assert.equal(native.messages[0].textContent, message, 'reconciliation must not hide the timeout');
+    assert.equal(native.events.filter(event => event.type === 'frost-response').length, 1);
+    assert.equal(native.requests.length, 1, 'the timed-out native turn is never resent');
+    native.recovery.onTerminal({ id: 'timeout-task', status: 'completed', result_summary: 'A later confirmed answer.',
+      repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+    assert.equal(native.events.filter(event => event.type === 'frost-response').length, 2);
+    assert.equal(native.events.at(-1).detail.text, 'A later confirmed answer.');
   }
 
   {

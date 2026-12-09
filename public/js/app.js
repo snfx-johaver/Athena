@@ -12908,6 +12908,8 @@
           var nativeDecisionInFlight = false;
           var nativeDecisionNeedsRefresh = false;
           var waitingForNativeContinuation = false;
+          var unconfirmedOutcomeReported = false;
+          var unconfirmedOutcomePending = false;
           var nativeContinuationNotice = assistantText('The native turn ended, but its delegated reply has not been verified. Frost will keep checking without resending the request.');
           function renderNativeProgress(latest, progress) {
             if (nativeAnswerText && !waitingForNativeContinuation) {
@@ -13140,6 +13142,23 @@
             onSnapshot: function(latest) {
               cancelControl.updateTask(latest);
               waitingForNativeContinuation = latest.error_code === 'native_continuation_unavailable';
+              unconfirmedOutcomePending = latest.error_code === 'native_submission_unknown';
+              if (!turn.interrupted && nativeTurn && latest.error_code === 'native_submission_unknown'
+                  && ownsConversation() && !unconfirmedOutcomeReported) {
+                unconfirmedOutcomeReported = true;
+                var unconfirmedMessage = latest.current_activity
+                  || 'The native response could not be confirmed. Checking the existing run without resending.';
+                clearNativeAnswerPreview(true);
+                if (nativeSpeech) { nativeSpeech.stop(); nativeSpeech = null; }
+                taskMessage.textContent = unconfirmedMessage;
+                if (nativeActivity) taskMessage.appendChild(nativeActivity);
+                taskMessage.appendChild(cancelControl);
+                finishVoiceTask({ status: 'unconfirmed', result_summary: unconfirmedMessage });
+                detachBackgroundTurn();
+                document.dispatchEvent(new CustomEvent('frost-response', {
+                  detail: { text: unconfirmedMessage, backgroundTask: true },
+                }));
+              }
               if (turn.interrupted || !latest.native_projection) return;
               var approvals = latest.native_pending_approvals || [];
               if (approvals.length) {
@@ -13149,6 +13168,7 @@
               if (nativeDecisionInFlight || nativeDecisionNeedsRefresh) return;
               visibleNativeApproval = null;
               if (nativeTurn) {
+                if (unconfirmedOutcomePending) return;
                 renderNativeProgress(latest);
                 renderNativeAnswerPreview();
                 return;
@@ -13252,6 +13272,7 @@
             },
             onProgress: function(data) {
               if (turn.interrupted) return;
+              if (nativeTurn && unconfirmedOutcomePending) return;
               updateRequestPath('responding', null, requestPath.id);
               if (visibleNativeApproval || nativeDecisionInFlight) return;
               if (nativeTurn) {
@@ -13271,6 +13292,7 @@
             },
             onReconnecting: function(latest) {
               if (turn.interrupted) return;
+              if (nativeTurn && unconfirmedOutcomePending) return;
               updateRequestPath('interrupted', null, requestPath.id);
               if (visibleNativeApproval || nativeDecisionInFlight) return;
               if (nativeTurn) {
@@ -13355,7 +13377,7 @@
                 }
                 var durableResult = latest.result_summary
                   || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
-                if (backgroundMode) {
+                if (backgroundMode || unconfirmedOutcomeReported) {
                   var completionText = latest.status === 'completed'
                     ? latest.result_summary || 'Background task completed, but no result summary was returned.'
                     : 'Background task ' + String(latest.status || 'ended').replace(/_/g, ' ')
@@ -13379,7 +13401,7 @@
                     privacyLabel: taskExecution.privacyLabel,
                     routingReason: taskExecution.routingReason,
                   }, conversationGeneration);
-                  if (!backgroundMode && surface !== 'voice' && !nativeSpeech
+                  if (!backgroundMode && !unconfirmedOutcomeReported && surface !== 'voice' && !nativeSpeech
                       && window.Frost?.voiceController?.outputMuted !== true
                       && latest.status === 'completed' && latest.result_summary) {
                     document.dispatchEvent(new CustomEvent('frost-response', {

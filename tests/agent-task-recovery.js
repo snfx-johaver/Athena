@@ -392,6 +392,7 @@ async function main() {
         nativeTurn,
         nativeSpeech: null,
         backgroundMode: false,
+        unconfirmedOutcomeReported: false,
         taskExperience: 'agent',
         window: { SNFXNativeReplyMedia: require('../public/js/frost/nativeReplyMedia') },
         surface: 'voice',

@@ -1061,6 +1061,10 @@ function memoryRepository() {
       objective: 'Private prompt must not be persisted in timing events', conversationId: crypto.randomUUID(),
       turnId: crypto.randomUUID() }, 'alice');
     await service.executeTask(created.task.id);
+    const timedOut = await repository.getTask(created.task.id, 'alice');
+    assert.equal(timedOut.status, 'running', 'an unconfirmed native timeout remains under reconciliation');
+    assert.equal(timedOut.error_code, 'native_submission_unknown');
+    assert.match(timedOut.current_activity, /timed out.*outcome is unknown.*not be replayed/i);
     const progress = repository.events.find(event => event.event_type === 'task.progress'
       && event.metadata.milestone === 'first_tool');
     const projection = repository.events.find(event => event.event_type === 'task.native_projection');
