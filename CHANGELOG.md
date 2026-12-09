@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.109.0](https://github.com/snfx-johaver/Athena/compare/v5.108.2...v5.109.0) (2026-12-09)
+
+
+### Added
+
+* **frost:** stream voice sentences and follow-up listening ([aa23a2c](https://github.com/snfx-johaver/Athena/commit/aa23a2c6f8206a134ea187b4f373a01589368a95))
+
+
+### Fixed
+
+* **calendar:** isolate renderer and avoid console focus warnings [skip release] ([1458ac1](https://github.com/snfx-johaver/Athena/commit/1458ac19096b7d37b7de898b0253116ef5b92419))
+
+
+### Documentation
+
+* **architecture:** add Frost target architecture [skip release] ([b5cea05](https://github.com/snfx-johaver/Athena/commit/b5cea051cc2a1cbbfb3009c197bd0f1817e51c08))
+
 ## [5.108.2](https://github.com/snfx-johaver/Athena/compare/v5.108.1...v5.108.2) (2026-12-08)
 
 
