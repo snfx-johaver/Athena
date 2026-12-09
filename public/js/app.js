@@ -12247,7 +12247,9 @@
           chatHistory.push(nativeUserEntry);
           persistDurableMessage('user', displayed, { mode: 'agent', provider: 'openclaw' });
           var nativeInput = { attachments: attachments, draftText: inputEl.value };
-          if (useBackgroundTasks) nativeInput.backgroundTask = true;
+          if (useBackgroundTasks && (experience !== 'chat' || isExplicitAgentDelegation(objective))) {
+            nativeInput.backgroundTask = true;
+          }
           if (useBackgroundTasks && experience === 'chat' && !attachments.length
               && !window.FrostPersona.simpleCommandKind(objective)) {
             isStreaming = true;

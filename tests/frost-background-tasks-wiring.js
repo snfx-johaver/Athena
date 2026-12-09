@@ -42,6 +42,23 @@ test('both Frost entrypoints load local phrases before their consumers', () => {
   }
 });
 
+test('ordinary typed Chat retains foreground audio while explicit work can run in background', () => {
+  const start = app.indexOf('var nativeInput = { attachments: attachments, draftText: inputEl.value };');
+  const end = app.indexOf("if (useBackgroundTasks && experience === 'chat'", start);
+  assert.ok(start >= 0 && end > start);
+  const admission = new Function('useBackgroundTasks', 'experience', 'isExplicitAgentDelegation',
+    'objective', 'attachments', 'inputEl', app.slice(start, end) + 'return nativeInput;');
+  for (const [enabled, experience, delegated, expected] of [
+    [true, 'chat', false, false], [true, 'chat', true, true],
+    [true, 'agent', false, true], [true, 'code', false, true],
+    [false, 'chat', true, false], [false, 'agent', false, false],
+  ]) {
+    const input = admission(enabled, experience, () => delegated, 'A request', [], { value: '' });
+    assert.equal(input.backgroundTask === true, expected,
+      `${experience}, enabled=${enabled}, delegated=${delegated}`);
+  }
+});
+
 test('voice and chat controls recognize status, safe single-task cancel, and explicit targets', () => {
   const parse = new Function('text', extractFunction(app, 'parseBackgroundTaskCommand'));
   assert.deepEqual(parse("How's it going?"), { type: 'status' });
