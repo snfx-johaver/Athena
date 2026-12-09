@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const speech = require('../lib/elevenlabsSpeech');
 const azure = require('../lib/azureSpeech');
-const { resolveEffectiveTtsRoute, resolveEffectiveSttRoute } = require('../lib/ttsProvider');
+const { resolveEffectiveTtsRoute, resolveEffectiveSttRoute, speechLatencyMetadata } = require('../lib/ttsProvider');
 const { bindClientAbandonment } = require('../lib/clientAbandonment');
 const { transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage } = require('../lib/transcriptionLanguage');
 const { assessTranscription } = require('../lib/speechEvidence');
@@ -32,7 +32,7 @@ function route(method, url, additions = {}) {
   vm.runInNewContext(server.slice(start, end + 4), {
     app: { [method]: (...args) => { handler = args.at(-1); } },
     requireAuth() {}, verifyCsrf() {}, aiLimiter() {}, transcribeLimiter() {},
-    Buffer, AbortController, AbortSignal, process: { env: {} },
+    Buffer, AbortController, AbortSignal, performance, speechLatencyMetadata, process: { env: {} },
     elevenlabsSpeech: speech, azureSpeech: azure, bindClientAbandonment,
     STT_TIMEOUT_MS: 30000, transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage,
     assessTranscription, sanitiseAcoustics, sanitiseTurnSource,

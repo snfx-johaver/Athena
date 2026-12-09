@@ -50,6 +50,7 @@ const {
   selectTtsProvider,
   createXttsHealthChecker,
   createSingleFlightQueue,
+  speechLatencyMetadata,
 } = require('../lib/ttsProvider');
 
 let pass = 0, fail = 0;
@@ -418,6 +419,7 @@ function fakeXtts({ up = true } = {}) {
 
     const sandbox = {
       console: { log() {}, warn() {}, error() {} },
+      performance, speechLatencyMetadata,
       Buffer,
       URL,
       process: { env },

@@ -2593,7 +2593,8 @@ export class VoiceController {
       if (!timing || timing.events.has(event)) return;
       timing.events.add(event);
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      const record = { turn: timing.id, event, elapsedMs: Math.max(0, now - timing.start), ...details };
+      const record = { turn: timing.id, ...(timing.nativeRun ? { nativeRun: timing.nativeRun } : {}),
+        clock: 'browser', event, elapsedMs: Math.max(0, now - timing.start), ...details };
       setTimeout(() => {
         try { console.log('[Frost] voice timing', record); } catch { /* telemetry is optional */ }
       }, 0);
@@ -3301,6 +3302,10 @@ export class VoiceController {
       stopped = true;
       if (speech) speech.stop();
     };
+    const bindRun = nativeRun => {
+      if (timing && current() && typeof nativeRun === 'string'
+          && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(nativeRun)) timing.nativeRun = nativeRun;
+    };
     const update = (next) => {
       if (!current() || finished || typeof next !== 'string') return;
       if (revised) { text = next; return; }
@@ -3318,6 +3323,7 @@ export class VoiceController {
         return;
       }
       if (next.length === text.length) return;
+      if (timing) this._markVoiceTiming(timing, 'first_answer_text');
       if (!speech) speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing, onReveal: reveal });
       speech.feed(next.slice(text.length));
       text = next;
@@ -3325,7 +3331,9 @@ export class VoiceController {
     const handle = {
       update,
       stop,
-      modelDelta: () => {
+      bindRun,
+      modelDelta: (nativeRun) => {
+        bindRun(nativeRun);
         if (timing && current()) this._markVoiceTiming(timing, 'first_model_token');
       },
       finish: async (finalText) => {
@@ -3424,6 +3432,7 @@ export class VoiceController {
     // "first chunk of this answer" from "continuation". See the separator
     // restoration there.
     this._revealedChunk = false;
+    let latencyChunk = 0;
     const pipeline = pipelineApi.createSpeechPipeline({
       // SINGLE-FLIGHT. Deliberately 1, not the DEFAULT_LOOKAHEAD of 2.
       //
@@ -3457,7 +3466,14 @@ export class VoiceController {
       // and raising it reinstates the corruption. tests/tts-single-flight.js
       // fails in both directions.
       lookahead: 1,
-      synthesize: (text) => this._synthesizeSpeech(this._cleanForSpeech(text)),
+      synthesize: async (text) => {
+        const chunk = ++latencyChunk;
+        const latency = timing ? { turn: timing.id, chunk, ...(timing.nativeRun ? { nativeRun: timing.nativeRun } : {}) } : null;
+        if (timing) this._markVoiceTiming(timing, 'tts_requested_' + chunk, { chunk });
+        const handle = await this._synthesizeSpeech(this._cleanForSpeech(text), latency);
+        if (handle && latency) handle.latency = latency;
+        return handle;
+      },
       play: (handle, text) => this._playSynthesized(handle, (syncText || onReveal) ? text : null, timing, onReveal),
       onSkip: (text) => {
         if (syncText || onReveal) this._revealSpeechChunk(text, onReveal);
@@ -3474,7 +3490,14 @@ export class VoiceController {
     this._activeSpeech = pipeline;
     if (voiceInput) this._armHttpBargeIn();
 
-    const enqueue = (raw) => { if (raw) pipeline.enqueue(raw); };
+    const enqueue = (raw) => {
+      if (!raw) return;
+      if (timing && speechText.hasSpeakableText(this._cleanForSpeech(raw))) {
+        this._markVoiceTiming(timing, 'first_speech_chunk_eligible');
+        this._markVoiceTiming(timing, 'first_tts_enqueue');
+      }
+      pipeline.enqueue(raw);
+    };
 
     return {
       streaming: true,
@@ -3628,7 +3651,7 @@ export class VoiceController {
   // small: this is browser I/O that cannot be exercised in CI, so all the
   // ordering and interruption logic lives in speechPipeline.js where it can be
   // tested against fakes.
-  async _synthesizeSpeech(text) {
+  async _synthesizeSpeech(text, latency = null) {
     // Emoji are removed for SPEECH ONLY, at the request boundary. `text` is
     // not reused for display on this path -- the transcript is driven by
     // `syncText` in _playSynthesized -- so nothing visible loses a glyph here.
@@ -3654,6 +3677,7 @@ export class VoiceController {
           voice: this.config.VOICE_ID,
           speed: this.config.SPEECH_SPEED,
           providerPin: this._ttsProviderPin || undefined,
+          ...(latency ? { latency } : {}),
         }),
       }, { timeoutMs: TTS_TIMEOUT_MS, maxRetries: 2, retryOnTimeout: false });
 
@@ -3707,7 +3731,7 @@ export class VoiceController {
     audio.addEventListener('playing', () => {
       if (this.currentAudio !== audio || audio.paused
           || generation !== (this._speechGeneration || 0)) return;
-      if (timing) this._markVoiceTiming(timing, 'first_audio_played');
+      if (timing) this._markVoiceTiming(timing, 'first_audio_played', handle.latency ? { chunk: handle.latency.chunk } : undefined);
       if (syncText && !revealed) {
         revealed = true;
         this._revealSpeechChunk(syncText, onReveal);

@@ -358,6 +358,35 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(result.nativeTimings.cachedTokens, 13432);
     assert.equal(result.nativeTimings.outputTokens, 14);
   });
+  await check('native latency logs distinguish acceptance from real answer deltas without content', async () => {
+    const previous = console.log, logs = [];
+    console.log = (...args) => { if (args[0] === '[Frost] latency') logs.push(JSON.parse(args[1])); };
+    try {
+      const empty = fixture({ progress: true, deltaEvents: [{ state: 'delta', deltaText: '' }] });
+      await empty.run();
+      assert(logs.some(row => row.event === 'native_accepted'));
+      assert(!logs.some(row => row.event === 'native_first_text_delta'));
+      logs.length = 0;
+      const streamed = fixture({ deltaEvents: [{ state: 'delta', deltaText: 'private-answer-tripwire' }] });
+      await streamed.run();
+      assert.equal(logs.filter(row => row.event === 'native_first_text_delta').length, 1);
+      assert.equal(logs[0].event, 'native_request_dispatched');
+      assert.equal(logs.at(-1).event, 'native_returned');
+      assert.equal(logs.at(-1).outcome, 'ok');
+      assert.equal(logs.at(-1).submission, 'terminal');
+      assert(logs.every(row => row.clock === 'server' && row.turn === 'reserved-run'
+        && Number.isFinite(row.elapsedMs) && row.elapsedMs >= 0));
+      assert.doesNotMatch(JSON.stringify(logs), /private-answer-tripwire|Original public-only user intent|sessionKey|password/);
+      for (const [failure, submission] of [['sessions.describe', 'not_submitted'], ['chat.send', 'submission_unknown']]) {
+        logs.length = 0;
+        await fixture({ failure }).run();
+        const returned = logs.find(row => row.event === 'native_returned');
+        assert.equal(returned.outcome, 'failed');
+        assert.equal(returned.submission, submission);
+        assert(!logs.some(row => row.event === 'native_terminal' || row.event === 'native_completed'));
+      }
+    } finally { console.log = previous; }
+  });
   await check('native media-only and mixed replies survive final projection without reasoning or tool observations', async () => {
     const png = 'data:image/png;base64,aW1hZ2U=';
     const image = fixture({ mutateChat: value => ({ ...value, message: { content: [

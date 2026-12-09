@@ -315,7 +315,7 @@ test('control: methodBody returns real method bodies', () => {
   // Vacuity probe. A body that is short, or that lacks the thing every one of
   // these methods provably does, means the extractor is misaligned and the
   // assertions below are inspecting the wrong text.
-  for (const sig of ['async _synthesizeSpeech(text)', 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null } = {})']) {
+  for (const sig of ['async _synthesizeSpeech(text, latency = null)', 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null } = {})']) {
     const body = methodBody(vcCode, sig);
     assert.ok(body.length > 200, `${sig} body is only ${body.length} chars; ` +
       'the extractor is misaligned');
@@ -349,7 +349,7 @@ test('_cleanForSpeech does NOT strip emoji', () => {
   );
 });
 
-for (const sig of ['async _synthesizeSpeech(text)', 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null } = {})']) {
+for (const sig of ['async _synthesizeSpeech(text, latency = null)', 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null } = {})']) {
   test(`${sig.replace(/async |\(.*/g, '')} sanitises before the TTS request`, () => {
     const body = methodBody(vcCode, sig);
     assert.ok(/sanitizeForSpeech\(/.test(body),

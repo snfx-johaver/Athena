@@ -320,6 +320,29 @@ check('vehicle location is checked and images stay same-origin with explicit sta
   assert.match(pictures, /draggable="false"/);
   assert.doesNotMatch(widgets.renderCar(data), /Map privacy|Map is not loaded|>Load map</);
 });
+check('nocarmap removes rendered maps and blocks the actual automatic creation boundary', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/js/frost/homeAutomationWidgets.js'), 'utf8');
+  for (const search of ['?mapdebug=nocarmap', '?mapdebug=baseline', '?mapdebug=nocarmap&mapdebug=novisuals']) {
+    const module = { exports: {} };
+    new Function('module', 'URLSearchParams', 'globalThis', source)(module, URLSearchParams, { location: { search } });
+    const debugWidgets = module.exports;
+    const html = debugWidgets.renderCar(snapshot([capability('position', 'vehicle.location', 'Parked',
+      { attributes: { latitude: 52, longitude: 5 } })]));
+    const disabled = search === '?mapdebug=nocarmap';
+    assert.equal(html.includes('data-ha-map="position"'), !disabled);
+    if (!disabled) continue;
+    assert.doesNotMatch(html, /class="frost-ha-map"/);
+    let reads = 0;
+    const root = { addEventListener() {}, removeEventListener() {}, querySelector: () => null,
+      querySelectorAll: selector => selector === '[data-ha-map]' ? [{ dataset: { haMap: 'position' }, parentElement: {} }] : [] };
+    const cleanup = debugWidgets.bind(root, {
+      getMapConfiguration() { reads++; throw Error('nocarmap must not request configuration'); },
+      loadMapModule() { throw Error('nocarmap must not import or construct a map'); },
+    });
+    assert.equal(reads, 0);
+    cleanup();
+  }
+});
 check('unchanged parked vehicle readings remain current, but stale sources and snapshots still fail closed', () => {
   const old = new Date(now - 48 * 3600000).toISOString();
   const attrs = { vehicleId: 'parked', vehicleLabel: 'Family car', stale: false };

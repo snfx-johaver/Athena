@@ -511,6 +511,7 @@ function mapDom() {
   const createElement = dom.document.createElement;
   dom.document.createElement = tag => {
     const element = createElement(tag);
+    Object.defineProperty(element, 'parentElement', { get: () => element.parent });
     element.size = { width: 640, height: 400 };
     element.getBoundingClientRect = () => element.className === 'frost-navigator-map-viewport'
       ? element.parent?.getBoundingClientRect() || { width: 0, height: 0 } : element.size;
@@ -543,8 +544,74 @@ function mapDom() {
     return host;
   };
   dom.document.head = dom.document.createElement('head');
+  dom.document.querySelectorAll = selector => [...dom.document.head.querySelectorAll(selector), ...dom.document.body.querySelectorAll(selector)];
   return dom;
 }
+test('mapdebug isolates one flag, samples actual per-map rendering, and cancels diagnostic timers', async () => {
+  for (const flag of ['', 'baseline', 'novisuals', 'nomarkers', 'nocss', 'nocarmap', 'noloader',
+    'unknown', 'novisuals&mapdebug=nomarkers']) {
+    const dom = mapDom(), libraries = [], logs = [], instances = [];
+    let visualCalls = 0;
+    const enabled = ['baseline', 'novisuals', 'nomarkers', 'nocss', 'nocarmap', 'noloader'].includes(flag);
+    const maps = {
+      importLibrary: async name => {
+        libraries.push(name);
+        return { ColorScheme: { DARK: 'DARK' }, RenderingType: { VECTOR: 'VECTOR', RASTER: 'RASTER' } };
+      },
+      Map: class {
+        constructor(viewport, options) { this.rendering = options.renderingType; instances.push(this); this.viewport = viewport; }
+        getRenderingType() { return this.rendering; }
+        getMapCapabilities() { return { isWebGLOverlayViewAvailable: true, isAdvancedMarkersAvailable: false }; }
+        addListener() { return { remove() {} }; }
+        unbindAll() {}
+      },
+      event: { clearInstanceListeners() {} },
+    };
+    dom.globals.globalThis = { location: { search: flag ? '?mapdebug=' + flag : '' }, google: { maps } };
+    dom.globals.console = { log: line => logs.push(line), warn() {} };
+    dom.globals.createNavigatorVisuals = async () => {
+      visualCalls++;
+      return { destroy() {}, quality() {}, activity() {} };
+    };
+    const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
+    const host = dom.host();
+    host.style.filter = 'blur(1px)'; host.style.opacity = '.7';
+    const pending = createNavigatorMap(host, { configured: true, browserKey: 'secret-key-tripwire', vectorMapId: 'private-id-tripwire' });
+    const script = dom.document.head.querySelector('script');
+    const url = new URL(script.src);
+    assert.equal(url.searchParams.get('v'), flag === 'noloader' ? null : 'quarterly');
+    dom.globals.globalThis[url.searchParams.get('callback')]();
+    const api = await pending;
+    await settle();
+    assert.equal(libraries.includes('marker'), flag !== 'nomarkers', flag);
+    assert.equal(visualCalls, flag === 'novisuals' ? 0 : 1, flag);
+    assert.equal(host.style.filter, flag === 'nocss' ? 'none' : 'blur(1px)');
+    assert.equal(host.style.opacity, flag === 'nocss' ? '1' : '.7');
+    if (flag === 'nocss') {
+      for (const element of [instances[0].viewport, host, dom.document.body]) {
+        for (const property of ['filter', 'transform', 'backdrop-filter', 'contain']) assert.equal(element.style[property], 'none');
+        assert.equal(element.style['will-change'], 'auto'); assert.equal(element.style.opacity, '1');
+      }
+    }
+    assert.deepEqual([...dom.timers.values()].map(timer => timer.delay), enabled ? [1000, 3000, 8000] : []);
+    if (enabled) {
+      if (flag === 'noloader') { const extra = dom.document.createElement('script'); extra.src = script.src; dom.document.head.append(extra); }
+      for (const [id, timer] of [...dom.timers]) {
+        instances[0].rendering = timer.delay === 8000 ? 'RASTER' : 'VECTOR';
+        dom.timers.delete(id); timer.callback();
+      }
+      assert.equal(logs.length, 3);
+      assert.equal(logs[2], `[Frost] mapdebug ${flag} Navigator RASTER {"isWebGLOverlayViewAvailable":true,"isAdvancedMarkersAvailable":false} scripts=${flag === 'noloader' ? 2 : 1}`);
+      assert.doesNotMatch(logs.join('\n'), /secret-key-tripwire|private-id-tripwire/);
+      const car = await createNavigatorMap(dom.host(), { configured: true, browserKey: 'secret-key-tripwire' }, { enhanced: false });
+      assert.equal(dom.timers.size, 3);
+      car.destroy();
+    }
+    api.destroy();
+    assert.equal(dom.timers.size, 0);
+    assert.equal(dom.observers.size, 0);
+  }
+});
 test('standard and vector maps initialize with the stock dark color scheme', async () => {
   const dom = mapDom();
   const constructed = [], libraries = [];
