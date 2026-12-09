@@ -14,6 +14,23 @@ release and the normal update procedure.
 PR and push CI run `npm run ci:fast`, which includes the build. Signed releases
 retain the complete Regression workflow on the exact source revision, including
 unit, security integration, dependency audit and offline secrets scan.
+The fast command enforces a shared 240-second execution budget across all stages,
+runs at most two independent checks concurrently, prints individual durations,
+and fails on a nonzero exit or deadline.
+On expiry it terminates the active process tree; Windows tree cleanup has a
+separate five-second ceiling. The unchanged five-minute workflow deadline leaves
+one minute for checkout, dependency installation and PR-only guards.
+Fast offline units share 100 seconds, with a 30-second per-suite ceiling.
+The measured slow `media-processing.js`, `product-modules.js` and `navigator.js`
+suites remain in the full `test:unit` graph, not the fast allowlist; CI controls
+reject removing their full-regression enrollment.
+Fast CI runs workflow/enrollment, offline-denial and deadline controls. Full
+Regression retains the complete `test:ci-controls` command, including the slower
+lint-baseline, syntax/secrets fixtures and cross-spawn contracts. No assertions
+or planted failures are removed.
+Browser and server module syntax checks compile with V8 `SourceTextModule` in
+one flagged process per runner rather than spawning Node per module. They never
+link imports or execute module bodies; classic-script checks remain unchanged.
 
 ## Module deployment packaging
 

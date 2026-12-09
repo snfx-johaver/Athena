@@ -34,10 +34,16 @@
 // Run: node tests/client-js-parse.js
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const vm = require('vm');
 const { spawnSync } = require('child_process');
+
+// Compile all modules in one V8 process; never link or evaluate browser code.
+if (typeof vm.SourceTextModule !== 'function') {
+  const result = spawnSync(process.execPath, ['--experimental-vm-modules', __filename], { stdio: 'inherit' });
+  if (result.error) throw result.error;
+  process.exit(result.status === null ? 1 : result.status);
+}
 
 const ROOT = path.join(__dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -52,12 +58,6 @@ console.log('\nbrowser javascript parses\n' + '\u2500'.repeat(52));
 
 // ---- the parser ----
 
-let tmpDir = null, tmpSeq = 0;
-function tmpModulePath() {
-  if (!tmpDir) tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-client-js-'));
-  return path.join(tmpDir, `probe-${tmpSeq++}.mjs`);
-}
-
 // Classic script: sloppy mode, no import/export. This is how a plain
 // <script src> and an AudioWorklet are actually evaluated.
 function parseAsScript(source, label) {
@@ -69,25 +69,20 @@ function parseAsScript(source, label) {
   }
 }
 
-// ES module: strict mode, import/export allowed. node --check honours the
-// module goal when the file is named .mjs, which is why we copy rather than
-// check the .js in place.
-function parseAsModule(source) {
-  const file = tmpModulePath();
-  fs.writeFileSync(file, source);
-  const run = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
-  if (run.error) return { ok: false, error: `could not run node --check: ${run.error.message}` };
-  if (run.status === 0) return { ok: true };
-  const stderr = run.stderr || '';
-  const reported = stderr.split(/\r?\n/).map(l => l.trim())
-    .find(l => /^[A-Za-z]*Error: /.test(l));
-  return { ok: false, error: reported || stderr.trim().split(/\r?\n/)[0] || 'unknown parse failure' };
+// ES module: the same V8 module grammar, without a process and temp file per file.
+function parseAsModule(source, label) {
+  try {
+    new vm.SourceTextModule(source, { identifier: label });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: `${err.name}: ${err.message}` };
+  }
 }
 
 function parseCheck(source, label) {
   const asScript = parseAsScript(source, label);
   if (asScript.ok) return { ok: true, goal: 'script' };
-  const asModule = parseAsModule(source);
+  const asModule = parseAsModule(source, label);
   if (asModule.ok) return { ok: true, goal: 'module' };
   // Report whichever error describes the file the author meant to write.
   const moduleish = /^\s*(?:export\b|import\s|import\()/m.test(source);
@@ -106,6 +101,8 @@ ok(validModule.ok, 'a valid ES module is accepted, not rejected for using export
 const validImport = parseCheck("import { y } from './y.js';\nconsole.log(y);\n", 'self:valid-import');
 ok(validImport.ok, 'a valid ES module with an import statement is accepted',
   validImport.ok ? '' : `harness reported: ${validImport.error}`);
+const inertModule = parseCheck("import './nonexistent-parser-control.js';\nthrow new Error('must not execute');\n", 'self:inert-module');
+ok(inertModule.ok, 'module parsing neither resolves imports nor executes top-level code');
 
 const dupScript = parseCheck('const a = 1;\nconst a = 2;\n', 'self:dup-script');
 ok(!dupScript.ok, 'a duplicate declaration in a classic script is rejected',
@@ -173,8 +170,6 @@ for (const file of files) {
   const result = parseCheck(fs.readFileSync(file, 'utf8'), name);
   ok(result.ok, `${name} parses`, result.ok ? '' : result.error);
 }
-
-if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
 
 console.log(`\npassed ${pass}   failed ${fail}\n`);
 process.exit(fail === 0 ? 0 : 1);

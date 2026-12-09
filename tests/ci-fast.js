@@ -7,10 +7,30 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const vm = require('node:vm');
 const YAML = require('yaml');
+const { performance } = require('node:perf_hooks');
+const { CI_BUDGET_MS, checks, runChecks } = require('../scripts/ci-fast');
 
 const root = path.join(__dirname, '..');
 const readWorkflow = name => YAML.parse(fs.readFileSync(path.join(root, '.github', 'workflows', name), 'utf8'));
 const pkg = require('../package.json');
+
+function checkSlowCoverage(scripts) {
+  const pending = ['test:unit'];
+  const visited = new Set();
+  const commands = [];
+  while (pending.length) {
+    const name = pending.pop();
+    if (visited.has(name)) continue;
+    visited.add(name);
+    const command = scripts[name] || '';
+    commands.push(command);
+    pending.push(...[...command.matchAll(/npm\s+run\s+([\w:-]+)/g)].map(match => match[1]));
+  }
+  for (const suite of ['media-processing.js', 'product-modules.js', 'navigator.js', 'ci-fast.js', 'cross-spawn-backport.js']) {
+    assert(commands.some(command => command.includes(`node tests/${suite}`)),
+      `${suite} must remain reachable through test:unit, not just exist in an unused script`);
+  }
+}
 
 function checkWorkflow(ci, regression, release) {
   assert.deepEqual(ci.on.pull_request.branches, ['main']);
@@ -79,16 +99,24 @@ function checkWorkflow(ci, regression, release) {
   assert.equal(releaseSteps[uploaded].with.fail_on_unmatched_files, true);
   assert(releaseSteps[uploaded].with.files.includes('release-output/athena-app.tar.gz'));
   assert(releaseSteps[uploaded].with.files.includes('release-output/athena-operator.tar.gz'));
-  for (const script of ['build', 'check:server-js', 'lint', 'test:fast', 'validate:schema', 'scan:secrets', 'test:ci-controls']) {
-    assert(pkg.scripts['ci:fast'].includes(`npm run ${script}`), `Missing fast check ${script}`);
-  }
+  assert.equal(pkg.scripts['ci:fast'], 'node scripts/ci-fast.js');
+  assert.deepEqual(checks, ['build', 'check:server-js', 'lint', 'test:fast', 'validate:schema', 'scan:secrets', 'test:ci-fast-controls']);
+  assert.equal(pkg.scripts['test:ci-fast-controls'], 'node tests/ci-fast.js --fast');
+  assert.equal(pkg.scripts['test:ci-controls'], 'node tests/ci-fast.js && node tests/cross-spawn-backport.js');
+  assert.equal(CI_BUDGET_MS, 240000, 'Leave one minute of the five-minute job for setup and PR-only guards');
 }
 
-async function main() {
+async function checkWorkflowControls() {
   const ci = readWorkflow('ci.yml');
   const regression = readWorkflow('regression.yml');
   const release = readWorkflow('release.yml');
   checkWorkflow(ci, regression, release);
+  checkSlowCoverage(pkg.scripts);
+  for (const suite of ['media-processing.js', 'product-modules.js', 'navigator.js']) {
+    const broken = Object.fromEntries(Object.entries(pkg.scripts)
+      .map(([name, command]) => [name, command.replaceAll(`node tests/${suite}`, 'node omitted-suite.js')]));
+    assert.throws(() => checkSlowCoverage(broken), /must remain reachable/);
+  }
   for (const mutate of [
     value => { value.jobs['lint-and-test'].steps.push({ run: 'npm test' }); },
     value => { value.jobs['lint-and-test'].services = { postgres: {} }; },
@@ -120,7 +148,9 @@ async function main() {
   const incompleteRelease = structuredClone(release);
   incompleteRelease.jobs.release.steps.find(step => step.name === 'Create GitHub Release').with.draft = false;
   assert.throws(() => checkWorkflow(ci, regression, incompleteRelease));
+}
 
+async function checkLintControls() {
   const { ESLint } = require('eslint');
   const eslint = new ESLint({ cwd: root });
   const valid = await eslint.lintText('const value = { key: 1 };', { filePath: 'scripts/ci-lint-probe.js' });
@@ -147,7 +177,9 @@ async function main() {
     fs.unlinkSync(path.join(lintDir, 'server.js'));
     fs.rmdirSync(lintDir);
   }
+}
 
+async function checkRuntimeControls() {
   const guard = path.join(root, 'scripts', 'offline-unit-guard.js');
   const runGuard = source => spawnSync(process.execPath, ['--require', guard, '--eval', source],
     { encoding: 'utf8' });
@@ -163,23 +195,29 @@ async function main() {
   }
 
   const fastRunner = new vm.Script(fs.readFileSync(path.join(root, 'scripts', 'fast-unit-tests.js'), 'utf8'));
-  const runFastControl = source => {
+  const runFastControl = (source, durations = []) => {
     let calls = 0;
+    let elapsed = 0;
     return fastRunner.runInNewContext({
       __dirname: path.join(root, 'scripts'),
       process,
       console: { log() {} },
       require(name) {
+        if (name === 'node:perf_hooks') return { performance: { now: () => elapsed } };
         if (name !== 'node:child_process') return require(name);
         return { spawnSync(program, args, options) {
           assert.equal(program, process.execPath);
           assert.equal(args[0], '--require');
           assert.equal(args[1], guard);
-          const expectedTimeout = path.basename(args[2]) === 'media-processing.js' ? 120000 : 30000;
-          assert.equal(options.timeout, expectedTimeout,
-            'Fast suites must retain a finite, bounded deadline');
-          return spawnSync(program, ['--eval', calls++ === 0 ? source : 'process.exit(0)'],
-            { ...options, stdio: 'pipe', encoding: 'utf8' });
+          assert(!['media-processing.js', 'product-modules.js', 'navigator.js'].includes(path.basename(args[2])),
+            'Measured slow suites belong in full Regression, not the fast allowlist');
+          assert.equal(options.timeout, Math.min(30000, Math.floor(100000 - elapsed)),
+            'Fast suites share a total budget as well as a per-suite deadline');
+          const result = calls === 0 ? spawnSync(program, ['--eval', source],
+            { ...options, timeout: source.includes('setInterval') ? 250 : options.timeout, stdio: 'pipe', encoding: 'utf8' })
+            : { status: 0 };
+          elapsed += durations[calls++] || 0;
+          return result;
         } };
       },
     });
@@ -187,9 +225,48 @@ async function main() {
   runFastControl('setTimeout(() => {}, 11000)');
   assert.throws(() => runFastControl('process.exit(7)'), /Fast unit suite failed: .*exit 7/);
   assert.throws(() => runFastControl('setInterval(() => {}, 1000)'), error => error.code === 'ETIMEDOUT');
+  runFastControl('process.exit(0)', [30000, 30000, 30000.5]);
+  assert.throws(() => runFastControl('process.exit(0)', [30000, 30000, 30000, 10000]), /total budget/);
+  assert.throws(() => runFastControl('process.exit(0)', [100001]), /total budget/);
 
+  await runChecks([{ name: 'positive control', args: ['--eval', 'process.exit(0)'] }], 10000);
+  await assert.rejects(runChecks([{ name: 'nonzero control', args: ['--eval', 'process.exit(7)'] }], 10000),
+    /nonzero control \(exit 7/);
+  await assert.rejects(runChecks([{ name: 'hang control', args: ['--eval', 'setInterval(() => {}, 1000)'] }], 500),
+    /total budget during hang control/);
+
+  const budgetRunner = new vm.Script(fs.readFileSync(path.join(root, 'scripts', 'ci-fast.js'), 'utf8'));
+  let elapsed = 0;
+  let launched = 0;
+  let active = 0;
+  let peak = 0;
+  const budgetModule = { exports: {} };
+  budgetRunner.runInNewContext({
+    module: budgetModule, process, console: { log() {} }, setTimeout, clearTimeout,
+    require(name) {
+      if (name === 'node:perf_hooks') return { performance: { now: () => elapsed } };
+      if (name !== 'node:child_process') return require(name);
+      return { spawn() {
+        const child = new (require('node:events').EventEmitter)();
+        launched++;
+        peak = Math.max(peak, ++active);
+        process.nextTick(() => { active--; elapsed += 600; child.emit('close', 0); });
+        return child;
+      } };
+    },
+  });
+  await assert.rejects(budgetModule.exports.runChecks([
+    { name: 'first stage', args: [] }, { name: 'second stage', args: [] }, { name: 'must not start', args: [] },
+  ], 1000), /total budget during second stage/);
+  assert.equal(launched, 2, 'The total budget must not reset per stage or launch subsequent checks');
+  assert.equal(peak, 2, 'Independent checks use bounded concurrency, not unbounded fan-out');
+}
+
+function checkSyntaxSecrets() {
   const syntaxProbe = path.join(root, 'scripts', 'ci-syntax-probe.cjs');
+  const moduleProbe = path.join(root, 'scripts', 'ci-syntax-probe.mjs');
   assert(!fs.existsSync(syntaxProbe), 'Control paths must not overwrite existing files');
+  assert(!fs.existsSync(moduleProbe), 'Module controls must not overwrite existing files');
   const secretDirectory = fs.mkdtempSync(path.join(root, '.ci-secret-control-'));
   const secretProbe = path.join(secretDirectory, 'ci-secret-probe.txt');
   try {
@@ -199,6 +276,16 @@ async function main() {
     assert.equal(syntax.status, 1);
     assert((syntax.stderr || '').includes('ci-syntax-probe.cjs'), 'Syntax runner must identify the planted file');
     fs.unlinkSync(syntaxProbe);
+    fs.writeFileSync(moduleProbe, "import './nonexistent-parser-control.js';\nthrow new Error('must not execute');\n");
+    const inert = spawnSync(process.execPath, [path.join(root, 'scripts', 'check-server-js.js')],
+      { cwd: root, encoding: 'utf8' });
+    assert.equal(inert.status, 0, `Module syntax checks must not resolve or execute code: ${inert.stderr}`);
+    fs.writeFileSync(moduleProbe, 'export const duplicate = 1; const duplicate = 2;');
+    const moduleSyntax = spawnSync(process.execPath, [path.join(root, 'scripts', 'check-server-js.js')],
+      { cwd: root, encoding: 'utf8' });
+    assert.equal(moduleSyntax.status, 1, 'Module compilation must reject duplicate lexical bindings');
+    assert((moduleSyntax.stderr || '').includes('ci-syntax-probe.mjs'));
+    fs.unlinkSync(moduleProbe);
     fs.mkdirSync(path.join(secretDirectory, 'scripts'));
     for (const file of ['scripts/scan-secrets.js', '.secretlintrc.json']) {
       fs.copyFileSync(path.join(root, file), path.join(secretDirectory, file));
@@ -220,9 +307,24 @@ async function main() {
     assert(!(secrets.stdout || '').includes('ghp_' + 'A'.repeat(36)), 'Secret output must be masked');
   } finally {
     if (fs.existsSync(syntaxProbe)) fs.unlinkSync(syntaxProbe);
+    if (fs.existsSync(moduleProbe)) fs.unlinkSync(moduleProbe);
     fs.rmSync(secretDirectory, { recursive: true, force: true });
   }
-  console.log('CI controls: workflow split, lint, syntax, bounded units, offline enforcement and masked secrets rejected planted failures');
+}
+
+async function main() {
+  const fastOnly = process.argv.includes('--fast');
+  const controls = [
+    ['workflow and enrollment', checkWorkflowControls],
+    ['offline and deadlines', checkRuntimeControls],
+    ...fastOnly ? [] : [['lint', checkLintControls], ['syntax and masked secrets', checkSyntaxSecrets]],
+  ];
+  for (const [name, check] of controls) {
+    const start = performance.now();
+    await check();
+    console.log(`CI control ${name}: ${((performance.now() - start) / 1000).toFixed(2)}s`);
+  }
+  console.log(`CI controls: ${fastOnly ? 'fast' : 'complete'} positive and planted-failure controls passed`);
 }
 main().catch(error => {
   console.error(error);

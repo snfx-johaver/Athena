@@ -14,9 +14,7 @@ const suites = [
   'elevenlabs-speech.js',
   'kometa-sort.js',
   'media-workbench.js',
-  'media-processing.js',
   'service-collectors.js',
-  'product-modules.js',
   'home-automation-config.js',
   'home-automation-backend.js',
   'home-automation-widgets.js',
@@ -36,19 +34,26 @@ const suites = [
   'social-insights-admin.js',
   'communication-messaging-supervisor.js',
   'whisper-clean-source.js',
-  'navigator.js',
   'frost-background-tasks-flag.js',
   'frost-background-task-speech.js',
   'frost-background-tasks-wiring.js',
 ];
 const start = performance.now();
+const budgetMs = 100000;
 for (const suite of suites) {
-  const timeout = suite === 'media-processing.js' ? 120000 : 30000;
+  const remaining = Math.floor(budgetMs - (performance.now() - start));
+  if (remaining <= 0) throw new Error(`Fast offline units exceeded ${budgetMs}ms total budget before ${suite}`);
+  const suiteStart = performance.now();
+  const timeout = Math.min(30000, remaining);
   const result = spawnSync(process.execPath, [
     '--require', path.join(__dirname, 'offline-unit-guard.js'),
     path.join(__dirname, '..', 'tests', suite),
   ], { stdio: 'inherit', timeout });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`Fast unit suite failed: ${suite} (exit ${result.status})`);
+  if (performance.now() - start >= budgetMs) {
+    throw new Error(`Fast offline units exceeded ${budgetMs}ms total budget during ${suite}`);
+  }
+  console.log(`Fast unit ${suite}: ${((performance.now() - suiteStart) / 1000).toFixed(2)}s`);
 }
-console.log(`Fast offline units: ${suites.length} suites in ${((performance.now() - start) / 1000).toFixed(2)}s`);
+console.log(`Fast offline units: ${suites.length} suites in ${((performance.now() - start) / 1000).toFixed(2)}s (budget ${budgetMs / 1000}s)`);

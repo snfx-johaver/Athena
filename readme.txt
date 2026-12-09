@@ -56,6 +56,11 @@ Host updates require a configured signed release source and separate host worker
 the web app never receives Docker access. No release source means unavailable.
 
 Before a PR: npm run ci:fast (Node >=24.20.0).
+The command has a shared 240-second execution budget, runs at most two independent
+checks concurrently and reports each stage's duration. Deadline expiry fails
+the gate and terminates its active process trees
+(Windows cleanup has a separate five-second ceiling). PR/push jobs still have
+a five-minute deadline, leaving one minute for setup and PR-only guards.
 PR CI = obviously safe to merge: existing build/browser syntax and Docker
 context guards, server/tool syntax compilation, scoped JavaScript correctness
 lint, curated pure offline units, real PostgreSQL schema validation in PGlite,
@@ -66,6 +71,12 @@ the existing classic-script/ES-module parser, not an invented typecheck.
 Offline release-version and release-workflow guards remain in the lint gate.
 No application server, production endpoint, publishing or action execution
 runs in PR CI. Tests in the fast allowlist reject network and child processes.
+Fast units share 100 seconds, capped at 30 seconds per suite. The measured slow
+media-processing, product-modules and navigator suites run only in the complete
+test:unit graph; the CI controls verify that enrollment remains reachable.
+Fast CI runs the workflow/enrollment, offline-denial and deadline controls.
+The complete test:ci-controls command (including duplicate lint/syntax/secrets
+fixtures and cross-spawn contracts) stays enrolled in full Regression.
 Main/manual Regression CI = npm test (the complete enrolled regression suite),
 dependency audit, and site/security checks against disposable local PostgreSQL
 and an application server. Existing mocked action/publishing contracts stay
@@ -1972,6 +1983,7 @@ snfx-online/
     audit-exceptions.js       Time-boxed npm audit exceptions for unpublished fixes
     validate-athena-lifecycle.js Explicit disposable Linux Docker lifecycle acceptance
     check-server-js.js         Compile server/tool syntax without executing services
+    ci-fast.js                 Total-budget fast CI supervisor and stage timings
     fast-unit-tests.js         Bounded pure-function allowlist for PR iteration
     offline-unit-guard.js      Fail fast suites on network/server/process attempts
     validate-schema.js         Apply SQL twice in disposable offline PostgreSQL

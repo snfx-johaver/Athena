@@ -6,6 +6,12 @@ const vm = require('node:vm');
 const Module = require('node:module');
 const { execFileSync, spawnSync } = require('node:child_process');
 
+if (typeof vm.SourceTextModule !== 'function') {
+  const result = spawnSync(process.execPath, ['--experimental-vm-modules', __filename], { stdio: 'inherit' });
+  if (result.error) throw result.error;
+  process.exit(result.status === null ? 1 : result.status);
+}
+
 const root = path.join(__dirname, '..');
 const deleted = new Set(execFileSync('git', ['ls-files', '-z', '--deleted'],
   { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean));
@@ -38,10 +44,7 @@ for (const file of files) {
   const full = path.join(root, file);
   const source = fs.readFileSync(full, 'utf8').replace(/^#![^\n]*\n/, '\n');
   if (isModule(full)) {
-    const result = spawnSync(process.execPath, ['--check', '--input-type=module'],
-      { input: source, encoding: 'utf8' });
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error(`Module syntax check failed: ${file}\n${result.stderr}`);
+    new vm.SourceTextModule(source, { identifier: file });
   } else {
     new vm.Script(Module.wrap(source), { filename: file });
   }
