@@ -4,6 +4,8 @@
 (function (scope) {
   'use strict';
 
+  const mapDebugFlags = new URLSearchParams(scope.location?.search || '').getAll('mapdebug');
+  const carMapDisabled = mapDebugFlags.length === 1 && mapDebugFlags[0] === 'nocarmap';
   const record = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
   const finite = value => typeof value === 'number' && Number.isFinite(value);
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -617,6 +619,7 @@
       homeDistanceKm: numeric(attrs.homeDistanceKm), mapUrl: localUrl(attrs.mapUrl) ? attrs.mapUrl : null };
   }
   function vehicleMap(vehicle, config) {
+    if (carMapDisabled) return '<p>Car map disabled by mapdebug=nocarmap.</p>';
     const capability = config.trackerId ? vehicle.capabilities.find(item => item.id === config.trackerId && role(item) === 'vehicle.location')
       : vehicle.capabilities.find(item => role(item) === 'vehicle.location');
     if (!capability) return '';
@@ -946,6 +949,7 @@
         : target.hasAttribute('data-ha-hue') ? '\u00b0' : ' K');
     };
     async function showMap(target) {
+      if (carMapDisabled) return;
       if (typeof getMapConfiguration !== 'function') throw new Error('Configure the restricted browser mapping key in Admin > Widgets > Navigator.');
       const configuration = await getMapConfiguration();
       if (destroyed || !target.isConnected || !root.contains(target)) return;
@@ -954,7 +958,7 @@
       }
       const latitude = Number(target.dataset.latitude), longitude = Number(target.dataset.longitude);
       if (!finite(latitude) || !finite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new Error('Location unavailable.');
-      const module = await (loadMapModule ? loadMapModule() : import('./navigatorMap.js?v=19'));
+      const module = await (loadMapModule ? loadMapModule() : import('./navigatorMap.js?v=20'));
       if (destroyed || !target.isConnected || !root.contains(target)) return;
       const host = target.parentElement.querySelector('.frost-ha-map');
       if (!host) throw new Error('Map container unavailable.');
@@ -1001,6 +1005,7 @@
       entry.map.update(null, [entry.location], { history: entry.history });
     }
     async function loadVehicleMap(target) {
+      if (carMapDisabled) return;
       const key = mapKey(target);
       if (destroyed || inFlight.has(key) || maps.has(key) && !mapErrors.has(key)) return;
       inFlight.add(key);

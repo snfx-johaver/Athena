@@ -276,7 +276,7 @@
   window.loadCommunication = async function () {
     const token = communicationGeneration;
     try {
-      communicationView = await import('/js/communication/index.js?v=34');
+      communicationView = await import('/js/communication/index.js?v=35');
       if (token !== communicationGeneration) return;
       communicationView.mountCommunicationSections({
         authenticated: window.SNFXAuthenticated === true,
@@ -12803,6 +12803,7 @@
           });
         }).then(function(task) {
           createdTask = task;
+          if (task && nativeTurn && ownsConversation()) nativeSpeech?.bindRun?.(task.repository_context?.nativeAgent?.runId);
           if (task && nativeTurn) updateRequestPath(task.status, { taskId: task.id }, requestPath.id);
           if (task && nativeTurn && nativeInput && !forgeTask && ownsConversation()) {
             nativeComposer.commit(taskAttachments);
@@ -12930,7 +12931,7 @@
             nativeAnswerLastSequence = metadata.sequence;
             if (!nativeModelDeltaObserved && metadata.text && metadata.observedModelDelta === true) {
               nativeModelDeltaObserved = true;
-              nativeSpeech?.modelDelta?.();
+              nativeSpeech?.modelDelta?.(metadata.correlationId);
             }
             if (metadata.replace) {
               nativeAnswerSpeechReady = true;

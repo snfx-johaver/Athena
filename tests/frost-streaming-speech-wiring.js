@@ -115,7 +115,7 @@ asyncTest('voice timing records actual playback and native deltas once without r
   assert.equal(interruptedTiming.events.has('first_audio_played'), false);
   controller._createStreamingSpeech = () => ({ feed() {}, stop() {}, finish: async () => {} });
   const native = controller.createNativeSpeech({ voiceInput: true, timing });
-  native.modelDelta();
+  native.modelDelta('12345678-1234-1234-1234-123456789abc');
   native.modelDelta();
   native.stop();
   native.modelDelta();
@@ -125,10 +125,61 @@ asyncTest('voice timing records actual playback and native deltas once without r
     ['recording_ended', 'transcript_ready', 'first_audio_played', 'ollama_durations', 'first_model_token']);
   assert(records.every(row => row.turn === 'turn-1'));
   assert.equal(records.find(row => row.event === 'ollama_durations').load_duration, 'unavailable');
+  assert.equal(records.find(row => row.event === 'first_model_token').nativeRun, '12345678-1234-1234-1234-123456789abc');
+  assert(records.every(row => row.clock === 'browser'));
   assert(!JSON.stringify(records).includes('blob:fixture'));
   context.console.log = () => { throw new Error('logger failed'); };
   controller._markVoiceTiming({ id: 'turn-2', start: 100, events: new Set() }, 'recording_ended');
   assert.doesNotThrow(() => queued.at(-1)());
+});
+
+asyncTest('native speech correlates eligible chunks and TTS requests without changing sentence order', async () => {
+  const vm = require('vm'), queued = [], logs = [], requests = [], played = [];
+  const context = {
+    console: { log: (...args) => logs.push(args), warn() {}, error() {} },
+    performance: { now: () => 120 }, setTimeout: fn => queued.push(fn),
+    window: {
+      FrostSpeechText: require('../public/js/frost/speechText'),
+      FrostSpeechChunker: require('../public/js/frost/speechChunker'),
+      FrostSpeechPipeline: require('../public/js/frost/speechPipeline'),
+    },
+  };
+  vm.createContext(context);
+  const Controller = vm.runInContext(raw.slice(raw.indexOf('export class VoiceController'))
+    .replace('export class', 'class') + '\nVoiceController;', context);
+  const controller = Object.create(Controller.prototype);
+  controller.config = { VOICE_ID: 'frost' };
+  for (const name of ['_setState', '_pauseTriggerSources', '_armHttpBargeIn', '_cancelHttpBargeInMonitor', '_afterSpeaking']) {
+    controller[name] = () => {};
+  }
+  controller._synthesizeSpeech = async (text, latency) => { requests.push({ text, latency }); return { text }; };
+  controller._playSynthesized = async handle => { played.push(handle.latency.chunk); };
+  const timing = { id: 'mivrmg00-abcdefgh', start: 100, events: new Set() };
+  const speech = controller.createNativeSpeech({ voiceInput: true, timing });
+  speech.modelDelta('12345678-1234-1234-1234-123456789abc');
+  const text = 'First private phrase. Second private phrase.';
+  speech.update(text);
+  await speech.finish(text);
+  queued.forEach(fn => fn());
+  assert.deepStrictEqual(requests.map(row => row.text), ['First private phrase.', 'Second private phrase.']);
+  assert.deepStrictEqual(played, [1, 2]);
+  assert(requests.every(row => row.latency.turn === timing.id && row.latency.nativeRun === timing.nativeRun));
+  const records = logs.map(row => row[1]);
+  for (const event of ['first_model_token', 'first_answer_text', 'first_speech_chunk_eligible', 'first_tts_enqueue', 'tts_requested_1', 'tts_requested_2']) {
+    assert.equal(records.filter(row => row.event === event).length, 1, event);
+  }
+  assert.doesNotMatch(JSON.stringify(records), /private phrase/);
+  requests.length = 0; logs.length = 0; queued.length = 0;
+  const finalTiming = { id: 'mivrmg01-abcdefgh', start: 100, events: new Set() };
+  const finalOnly = controller.createNativeSpeech({ voiceInput: true, timing: finalTiming });
+  finalOnly.bindRun('12345678-1234-1234-1234-123456789abc');
+  finalOnly.update('Final-only private phrase.');
+  await finalOnly.finish('Final-only private phrase.');
+  queued.forEach(fn => fn());
+  assert.equal(finalTiming.events.has('first_model_token'), false, 'binding a run must not manufacture a model delta');
+  assert.equal(requests[0].latency.nativeRun, '12345678-1234-1234-1234-123456789abc');
+  assert.equal(requests[0].latency.turn, finalTiming.id);
+  assert(!logs.some(row => row[1].event === 'first_model_token'));
 });
 
 test('THE ANSWER IS NO LONGER BUFFERED BEFORE SPEAKING', () => {
@@ -203,9 +254,9 @@ test('the stream is closed and awaited', () => {
 
 test('synthesis and playback are separable', () => {
   // The pipeline can only overlap them if they are distinct operations.
-  assert.match(src, /_synthesizeSpeech\(text\)/, 'synthesis must be callable on its own');
+  assert.match(src, /_synthesizeSpeech\(text, latency = null\)/, 'synthesis must be callable on its own');
   assert.match(src, /_playSynthesized\(handle/, 'playback must be callable on its own');
-  assert.match(src, /synthesize: \(text\) => this\._synthesizeSpeech\(this\._cleanForSpeech\(text\)\)/);
+  assert.match(src, /await this\._synthesizeSpeech\(this\._cleanForSpeech\(text\), latency\)/);
   assert.match(src, /play: \(handle, text\) => this\._playSynthesized/);
 });
 

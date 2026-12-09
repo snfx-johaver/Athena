@@ -83,6 +83,7 @@ const {
   selectTtsProvider,
   createXttsHealthChecker,
   createSingleFlightQueue,
+  speechLatencyMetadata,
   resolveEffectiveTtsRoute,
   resolveEffectiveSttRoute,
   resolveEffectiveVoiceChatRoute,
@@ -10662,6 +10663,16 @@ app.post('/api/ai/wake-word-report', aiLimiter, requireAuth, (req, res) => {
 // Text-to-speech — self-hosted voices, OpenAI or ElevenLabs
 app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   const { model, input, voice, speed } = req.body;
+  const latency = speechLatencyMetadata(req.body.latency);
+  const latencyStartedAt = performance.now();
+  const logLatency = (event, details = {}) => {
+    if (latency) console.log('[Frost] latency', JSON.stringify({
+      clock: 'server', ...latency, event, elapsedMs: Math.max(0, Math.round(performance.now() - latencyStartedAt)), ...details,
+    }));
+  };
+  if (req.body.latency !== undefined && !latency) console.warn('[Frost] latency metadata rejected');
+  logLatency('tts_admitted');
+  if (latency) res.once('finish', () => logLatency('tts_response_finished', { status: res.statusCode }));
   const providerPin = String(req.body.providerPin || '').trim().toLowerCase();
   if (providerPin && !['xtts', 'kokoro', 'openai', 'localai', 'elevenlabs'].includes(providerPin)) {
     return res.status(400).json({ error: 'Invalid TTS provider pin' });
@@ -10830,7 +10841,9 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
       // the previous one is still being drained, which is the overlap we are
       // here to prevent. Streaming to the client is preserved; only the
       // START of the next synthesis waits.
+      logLatency('tts_queue_admitted', { queueDepth: xttsSynthesisQueue.depth() });
       const relayed = await xttsSynthesisQueue(async () => {
+        logLatency('tts_synthesis_started');
         const resp = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -10854,16 +10867,17 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
         await new Promise(function(resolve) {
           function pump() {
             reader.read().then(function({ done, value }) {
-              if (done) { res.end(); resolve(); return; }
+              if (done) { logLatency('tts_synthesis_complete'); res.end(); resolve(); return; }
               res.write(value);
               pump();
-            }).catch(function() { res.end(); resolve(); });
+            }).catch(function() { logLatency('tts_synthesis_transfer_failed'); res.end(); resolve(); });
           }
           pump();
         });
         return { resp, ok: true };
       });
 
+      logLatency(relayed.ok ? 'tts_queue_finished' : 'tts_synthesis_failed');
       const resp = relayed.resp;
       if (!relayed.ok) {
         const err = await resp.text().catch(() => 'unknown');

@@ -3,6 +3,10 @@ import { createNavigatorVisuals } from './navigatorVisuals.js?v=6';
 
 let loader = null;
 let loadedKey = '';
+const debugFlags = new URLSearchParams(globalThis.location?.search || '').getAll('mapdebug');
+const mapDebug = debugFlags.length === 1
+  && ['baseline', 'novisuals', 'nomarkers', 'nocss', 'nocarmap', 'noloader'].includes(debugFlags[0])
+  ? debugFlags[0] : '';
 function waitForMapViewport(viewport, shouldMount, signal) {
   return new Promise((resolve, reject) => {
     let resize, intersection, poll, deadline, finished = false;
@@ -46,7 +50,7 @@ export async function createNavigatorMap(host, configuration, {
       const deadline = setTimeout(() => { cleanup(); script.remove(); reject(new Error('Map loading timed out.')); }, 15000);
       globalThis[callback] = () => { cleanup(); resolve(); };
       script.src = 'https://maps.googleapis.com/maps/api/js?' + new URLSearchParams({
-        key: configuration.browserKey, v: 'quarterly', loading: 'async', callback,
+        key: configuration.browserKey, ...(mapDebug === 'noloader' ? {} : { v: 'quarterly' }), loading: 'async', callback,
       });
       script.referrerPolicy = 'strict-origin-when-cross-origin';
       script.onerror = () => { cleanup(); script.remove(); reject(new Error('Map loading failed. Check browser-key restrictions and CSP.')); };
@@ -58,7 +62,7 @@ export async function createNavigatorMap(host, configuration, {
   if (!maps?.importLibrary) throw new Error('Mapping library did not become ready.');
   const { ColorScheme } = await maps.importLibrary('core');
   const { RenderingType } = await maps.importLibrary('maps');
-  const { AdvancedMarkerElement } = configuration.vectorMapId ? await maps.importLibrary('marker') : {};
+  const { AdvancedMarkerElement } = configuration.vectorMapId && mapDebug !== 'nomarkers' ? await maps.importLibrary('marker') : {};
   if (!shouldMount()) return null;
   const vectorRequested = enhanced && !!configuration.vectorMapId;
   const lifetime = new AbortController();
@@ -69,6 +73,13 @@ export async function createNavigatorMap(host, configuration, {
     return element;
   };
   let viewport = createViewport(), map = null;
+  if (mapDebug === 'nocss') {
+    for (let element = viewport; element; element = element.parentElement) {
+      for (const property of ['filter', 'transform', 'backdrop-filter', 'contain']) element.style.setProperty(property, 'none', 'important');
+      element.style.setProperty('will-change', 'auto', 'important');
+      element.style.setProperty('opacity', '1', 'important');
+    }
+  }
   const mapOptions = {
     center: { lat: 0, lng: 0 }, zoom: 2, mapTypeControl: false, streetViewControl: false,
     fullscreenControl: false, gestureHandling: 'cooperative', keyboardShortcuts: true,
@@ -93,6 +104,12 @@ export async function createNavigatorMap(host, configuration, {
   let visualGeneration = 0, visualAttempted = false, selectedQuality = quality, activity = 'idle';
   let latestUpdate = null, replay = () => {};
   let viewListener, capabilityListener, renderingListener;
+  const debugTimers = mapDebug ? [1000, 3000, 8000].map(delay => setTimeout(() => {
+    if (disposed || !map) return;
+    const scripts = [...host.ownerDocument.querySelectorAll('script')]
+      .filter(script => /^https:\/\/maps\.googleapis\.com\/maps\/api\/js(?:\?|$)/.test(script.src)).length;
+    console.log(`[Frost] mapdebug ${mapDebug} ${enhanced ? 'Navigator' : 'Car'} ${map.getRenderingType() ?? 'UNINITIALIZED'} ${JSON.stringify(map.getMapCapabilities() ?? null)} scripts=${scripts}`);
+  }, delay)) : [];
   function visualStatus(status) {
     if (status.startsWith('quality:')) { onVisualStatus(status); return; }
     gpuReady = status === 'ready';
@@ -161,6 +178,7 @@ export async function createNavigatorMap(host, configuration, {
     && map.getMapCapabilities().isWebGLOverlayViewAvailable === true;
   let availableMarkers = canUseAdvancedMarkers();
   async function initializeVisuals() {
+    if (mapDebug === 'novisuals') { visualStatus('unavailable'); return; }
     if (disposed || visualAttempted || !canUseVisuals()) return;
     const version = ++visualGeneration;
     visualAttempted = true;
@@ -195,6 +213,7 @@ export async function createNavigatorMap(host, configuration, {
       : rendering === RenderingType.VECTOR ? 'unavailable' : 'initializing');
   }
   function releaseMap() {
+    for (const timer of debugTimers) clearTimeout(timer);
     visualGeneration++; visualAttempted = false;
     clearTimeout(viewTimer); clearTimeout(cameraTimer);
     visuals?.destroy(); visuals = null;
