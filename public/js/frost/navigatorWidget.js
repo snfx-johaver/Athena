@@ -69,7 +69,7 @@ export function createNavigatorWidget(options = {}) {
   let visualQuality = visualModeLevels[getVisualMode()] ?? 2;
   let visualStatus = 'loading', adaptedQuality = null;
   function updateQuality() {
-    const unavailable = ['unconfigured', 'raster', 'unavailable'].includes(visualStatus);
+    const unavailable = ['unconfigured', 'raster', 'unavailable', 'quota'].includes(visualStatus);
     const labels = ['Eco', 'Balanced', 'Cinematic'];
     const selected = unavailable ? 0 : adaptedQuality ?? visualQuality;
     qualityLabel.textContent = unavailable ? 'Standard map only'
@@ -269,7 +269,7 @@ export function createNavigatorWidget(options = {}) {
     control.dataset.navigatorDisplay = value; toolbar.append(control);
   }
   toolbar.append(widgetIconButton('Refresh journey', 'refresh', () => void refresh(true), doc));
-  controls.append(widgetIconButton('Reload map', 'map', () => { cancelMorph(); destroyMap(); void loadMap(); }, doc),
+  controls.append(widgetIconButton('Recenter map', 'map', () => { cancelMorph(); map?.recenter(); }, doc),
     widgetIconButton('Compare modes', 'compare', () => void mutate({ operation: 'compare-travel-modes' }), doc),
     widgetIconButton('Avoid tolls', 'toll', () => void mutate({ operation: 'calculate-route', avoidTolls: true }), doc),
     widgetIconButton('Save journey for 24 hours', 'save', () => void mutate({ operation: 'create-journey', persistent: true }), doc),
@@ -461,7 +461,7 @@ export function createNavigatorWidget(options = {}) {
     else if (state?.places.some(place => place.id === target.id)) void mutate({ operation: 'select-place', placeId: target.id });
   }
   async function loadMap() {
-    if (map || mapLoading || !active || body.hidden || !receipt) return;
+    if (map || mapLoading || visualStatus === 'quota' || !active || body.hidden || !receipt) return;
     if (!receipt.mapConfiguration?.configured || !receipt.mapConfiguration.browserKey) {
       mapStatus.textContent = 'Configure the restricted browser mapping key in Admin > Widgets > Navigator.';
       return;
@@ -471,7 +471,7 @@ export function createNavigatorWidget(options = {}) {
     const version = ++mapGeneration;
     mapStatus.textContent = 'Loading map...';
     try {
-      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=20'));
+      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=22'));
       const shouldMount = () => version === mapGeneration && active && !body.hidden;
       if (!shouldMount()) return;
       const created = await module.createNavigatorMap(mapHost, receipt?.mapConfiguration, {
@@ -488,7 +488,8 @@ export function createNavigatorWidget(options = {}) {
           mapStatus.textContent = status === 'initializing' ? 'Loading Google map. Enhanced visuals wait for its vector renderer.'
             : status === 'ready' ? 'Google vector map. Route energy shows a plan, not live vehicle tracking.'
             : status === 'unconfigured' ? 'Google map. Enhanced visuals require a configured vector map ID.'
-              : status === 'raster' ? 'Google raster map. Routes and controls remain available; enhanced visuals are off. Use Reload map to retry vector rendering.'
+              : status === 'quota' ? 'Map quota reached'
+              : status === 'raster' ? 'Google raster map. Routes and controls remain available; enhanced visuals are off.'
               : 'Google map. Enhanced WebGL layer unavailable; standard route controls remain available.';
           if (status === 'ready') openMorph();
           else cancelMorph();
@@ -499,7 +500,10 @@ export function createNavigatorWidget(options = {}) {
       map = created; updateMap();
       map.drivingSafe(state?.drivingSafe === true, visualQuality);
       map.activity(busy ? 'checking' : panel.dataset.voiceState || 'idle');
-    } catch (error) { if (version === mapGeneration) { cancelMorph(); mapStatus.textContent = error.message; } }
+    } catch (error) { if (version === mapGeneration) {
+      cancelMorph(); mapStatus.textContent = error.message;
+      if (error.message === 'Map quota reached') { visualStatus = 'quota'; updateQuality(); }
+    } }
     finally { if (version === mapGeneration) mapLoading = false; }
   }
   function dayPreview() {

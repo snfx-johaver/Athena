@@ -4,8 +4,6 @@
 (function (scope) {
   'use strict';
 
-  const mapDebugFlags = new URLSearchParams(scope.location?.search || '').getAll('mapdebug');
-  const carMapDisabled = mapDebugFlags.length === 1 && mapDebugFlags[0] === 'nocarmap';
   const record = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
   const finite = value => typeof value === 'number' && Number.isFinite(value);
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -619,7 +617,6 @@
       homeDistanceKm: numeric(attrs.homeDistanceKm), mapUrl: localUrl(attrs.mapUrl) ? attrs.mapUrl : null };
   }
   function vehicleMap(vehicle, config) {
-    if (carMapDisabled) return '<p>Car map disabled by mapdebug=nocarmap.</p>';
     const capability = config.trackerId ? vehicle.capabilities.find(item => item.id === config.trackerId && role(item) === 'vehicle.location')
       : vehicle.capabilities.find(item => role(item) === 'vehicle.location');
     if (!capability) return '';
@@ -855,11 +852,22 @@
   }
 
   function bind(root, { onAction, onNavigate, onError, getMapConfiguration, getVehicleHistory, loadMapModule, confirm = message => root.ownerDocument.defaultView.confirm(message) } = {}) {
-    let destroyed = false;
+    let destroyed = false, quotaReached = false;
     const inFlight = new Set();
     const maps = new Map();
     const mapAttempts = new Set();
     const mapErrors = new Map();
+    const viewport = root.ownerDocument?.defaultView;
+    const mapVisibility = viewport?.IntersectionObserver ? new viewport.IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) loadMaps();
+    }) : null;
+    function mapVisible(target) {
+      const container = target.parentElement;
+      if (container?.checkVisibility && !container.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+      const rect = container?.getBoundingClientRect?.();
+      return !rect || rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0
+        && rect.top < viewport.innerHeight && rect.left < viewport.innerWidth;
+    }
     let drag;
     let draggedTrack;
     function paintScenes(track) {
@@ -949,7 +957,6 @@
         : target.hasAttribute('data-ha-hue') ? '\u00b0' : ' K');
     };
     async function showMap(target) {
-      if (carMapDisabled) return;
       if (typeof getMapConfiguration !== 'function') throw new Error('Configure the restricted browser mapping key in Admin > Widgets > Navigator.');
       const configuration = await getMapConfiguration();
       if (destroyed || !target.isConnected || !root.contains(target)) return;
@@ -958,7 +965,7 @@
       }
       const latitude = Number(target.dataset.latitude), longitude = Number(target.dataset.longitude);
       if (!finite(latitude) || !finite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new Error('Location unavailable.');
-      const module = await (loadMapModule ? loadMapModule() : import('./navigatorMap.js?v=20'));
+      const module = await (loadMapModule ? loadMapModule() : import('./navigatorMap.js?v=22'));
       if (destroyed || !target.isConnected || !root.contains(target)) return;
       const host = target.parentElement.querySelector('.frost-ha-map');
       if (!host) throw new Error('Map container unavailable.');
@@ -966,6 +973,13 @@
       let map = null, zoomApplied = false;
       map = await module.createNavigatorMap(host, configuration, { quality: 0, enhanced: false,
         shouldMount: () => !destroyed && target.isConnected && root.contains(target),
+        onVisualStatus(status) {
+          if (destroyed || status !== 'quota') return;
+          quotaReached = true;
+          mapErrors.set(mapKey(target), 'Map quota reached');
+          const feedback = root.querySelector('.frost-ha-feedback');
+          if (feedback) feedback.textContent = 'Map quota reached';
+        },
         onSelect: () => { if (target.dataset.mapProfile === 'true' && typeof onNavigate === 'function') {
           void Promise.resolve(onNavigate({ capabilityId: target.dataset.haMap, map: true })).catch(error => {
             if (!destroyed && typeof onError === 'function') onError(error);
@@ -1005,7 +1019,7 @@
       entry.map.update(null, [entry.location], { history: entry.history });
     }
     async function loadVehicleMap(target) {
-      if (carMapDisabled) return;
+      if (quotaReached || !mapVisible(target)) return;
       const key = mapKey(target);
       if (destroyed || inFlight.has(key) || maps.has(key) && !mapErrors.has(key)) return;
       inFlight.add(key);
@@ -1021,6 +1035,7 @@
         } else await showMap(target);
       }
       catch (error) {
+        if (error.message === 'Map quota reached') quotaReached = true;
         const existing = maps.get(key);
         if (existing) { existing.history = undefined; existing.map.update(null, [existing.location]); }
         if (!destroyed) {
@@ -1029,7 +1044,7 @@
           if (currentFeedback) currentFeedback.textContent = mapErrors.get(key);
         }
         const placeholder = target.parentElement?.querySelector('.frost-ha-location-grid span:last-child');
-        if (placeholder) placeholder.textContent = 'Map unavailable';
+        if (placeholder) placeholder.textContent = error.message === 'Map quota reached' ? error.message : 'Map unavailable';
         if (!destroyed && typeof onError === 'function') onError(error);
       } finally {
         inFlight.delete(key);
@@ -1043,8 +1058,11 @@
       }
     }
     function loadMaps() {
+      if (destroyed || quotaReached) return;
       for (const target of root.querySelectorAll('[data-ha-map]')) {
+        mapVisibility?.observe(target.parentElement);
         if (target.parentElement?.closest?.('[data-ha-card-page][hidden]')) continue;
+        if (!mapVisible(target)) continue;
         const key = mapKey(target);
         if (!mapAttempts.has(key)) void loadVehicleMap(target);
         else if (!maps.has(key) && !inFlight.has(key)) {
@@ -1184,7 +1202,6 @@
     root.addEventListener('pointerup', scenePointerUp);
     root.addEventListener('pointercancel', scenePointerUp);
     root.addEventListener('keydown', imageKey);
-    const viewport = root.ownerDocument?.defaultView;
     viewport?.addEventListener('resize', paintAllScenes);
     root.addEventListener('error', imageError, true);
     paintAllScenes();
@@ -1192,6 +1209,7 @@
     loadMaps();
     function cleanup() {
       destroyed = true;
+      mapVisibility?.disconnect();
       for (const { map } of maps.values()) map.destroy();
       maps.clear();
       root.removeEventListener('click', handle);
@@ -1211,6 +1229,7 @@
     }
     cleanup.render = html => {
       if (destroyed) return;
+      mapVisibility?.disconnect();
       const sliders = new Map([...root.querySelectorAll('[data-ha-controls]')]
         .map(controls => [controls.dataset.haControls, controls.dataset.control]));
       const tracks = new Map([...root.querySelectorAll('[data-ha-scene-track]')]

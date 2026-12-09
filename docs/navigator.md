@@ -5,7 +5,8 @@ It is not a site section, route, assistant or voice pipeline. Enable/use it in
 the existing widget catalogue. It starts removed from the layout and can open
 for a spatial request such as “Show me the route” or “When should I leave?”
 Once enabled or opened, Navigator starts expanded and loads its configured map
-automatically; collapse/minimize still releases the map. The existing Frost
+automatically; collapse/minimize releases the widget's ownership and pauses its
+visuals, while retaining the document's map and viewport for reuse. The existing Frost
 composer and microphone remain in the existing conversation.
 
 Navigator can be used before sending a chat message. Opening it reuses the
@@ -52,11 +53,27 @@ in the existing OpenClaw runtime separately from the Athena app update.
   renderer lifecycle, not an off-screen graphics deadline. A confirmed raster
   fallback releases only the enhanced graphics, never the usable map.
   Routes, markers, zoom and driving-safe controls remain available in raster.
-  Enhanced overlays require both actual vector rendering and the SDK's WebGL
-  overlay capability. Obsolete asynchronous mounts cannot create a new map.
-  Visual-mode changes and clearing a journey do not recreate a fallback map;
-  **Reload map** starts a fresh attempt. The shared car map explicitly requests
-  standard raster rendering, even when a vector map ID is configured.
+  Enhanced overlays require actual vector rendering, the SDK's WebGL overlay
+  capability and the first vector `idle` before attachment. Scene setup belongs
+  to `onAdd`; GPU setup uses only `onContextRestored`'s supplied context, drawing
+  uses `onDraw` and `requestRedraw`, and every draw restores changed shared GL
+  state, including failure paths. A bounded direct-GL renderer supports WebGL1
+  with `OES_vertex_array_object` and WebGL2; Three remains CPU geometry/color
+  data only, not a second GPU renderer. Ribbons, route crossfades, grouped flow
+  particles and place rings share the supplied context without creating or
+  resizing a canvas. Particle interpolation is bounded CPU work, with no float
+  texture or vertex-texture requirement. Partial allocation/compile failures
+  release only owned shaders, programs, buffers and vertex arrays.
+  Layer failures detach the overlay, never replace or downgrade the map.
+  Obsolete asynchronous mounts cannot create a new map.
+  A document constructs at most one Navigator map and one Car map: refresh,
+  configuration presentation changes, collapse, conversation switches and
+  re-enabling a widget rehost the actual retained viewport/instance.
+  An active waiter can take over a cancelled pre-construction owner without a
+  second map load; SDK/constructor failures remain latched, not retried.
+  **Recenter map** refits the existing map rather than requesting another load.
+  The Car map explicitly requests raster rendering and waits until its widget
+  is visible and in the viewport before reading configuration or constructing.
   Markers use `AdvancedMarkerElement` when available, including raster maps
   with a configured map ID, or projectable accessible buttons otherwise.
   Neither path uses the deprecated `google.maps.Marker`.
@@ -82,23 +99,14 @@ These are source-level capabilities, not a claim of live deployment acceptance.
 widget code with isolated fixtures. It is enrolled in `test:unit` through
 `test:native-entry`. Fixture routes never appear in production.
 
-For renderer isolation, open a fresh Frost page with exactly one
-`?mapdebug=<value>` parameter. Missing, unknown or repeated parameters leave
-normal behavior and logging unchanged. Each selected mode logs the actual
-renderer, SDK capabilities and current Maps script count at 1, 3 and 8 seconds
-after each map is constructed; destroying a map cancels its pending samples.
-The fixed map names are `Navigator` and `Car`; logs contain no keys, map IDs,
-coordinates or conversation content. `VECTOR` is a renderer report, not proof
-that tiles or enhanced graphics have been drawn.
-
-| Value | Only behavior changed |
-|---|---|
-| `baseline` | None; diagnostic logging only. |
-| `novisuals` | Skip Navigator enhanced/WebGL overlay initialization. |
-| `nomarkers` | Skip the marker library and advanced markers; keep accessible fallback markers. |
-| `nocss` | Neutralize filter, transform, backdrop-filter, contain, will-change and opacity on each map viewport and its ancestors for this diagnostic page. |
-| `nocarmap` | Omit Car map presentation and block its actual map-creation path. |
-| `noloader` | Omit the Maps SDK version pin; logs still report the number of SDK script tags. |
+The temporary `mapdebug` switches and timed sampling have been removed.
+`[Frost] map <Navigator|Car> <renderingType>` reports actual renderer changes,
+without keys, map IDs, coordinates or conversation content. `VECTOR` is a
+renderer report, not proof that tiles or enhanced graphics have been drawn.
+Google's exact `OverQuotaMapError` console record is forwarded unchanged and
+latches a document-wide stop: show **Map quota reached**, stop layer work and
+do not construct another map. Thrown errors with the same code also stop
+construction. No keys, map ID, project quota or operator configuration change.
 
 Expanded Navigator stays in the normal widget flow, including stacked mobile
 rails. Only focused layout reserves the existing conversation beside the journey
