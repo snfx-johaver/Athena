@@ -1,4 +1,5 @@
-import { widgetIcon } from './widgetIcons.js?v=6';
+// Keep the opaque frame's CORS response separate from a previously cached page response.
+import { widgetIcon } from './widgetIcons.js?v=6&context=calendar';
 
 // The third-party renderer's cache is private to this frame, never browser storage.
 const cache = new Map();
@@ -29,13 +30,14 @@ class CalendarIcon extends HTMLElement {
 customElements.define('ha-icon', CalendarIcon);
 customElements.define('ha-ripple', class extends HTMLElement {});
 customElements.define('ha-card', class extends HTMLElement {});
-await import('/vendor/calendar-card-pro/calendar-card-pro.js?v=8');
+await import('/vendor/calendar-card-pro/calendar-card-pro.js?v=9');
 
 const host = document.getElementById('calendar');
 let card = null, hass = null, sequence = 0;
 const pending = new Map();
 const dialogs = new Set();
-const send = (type, values = {}) => parent.postMessage({ channel: 'frost-calendar', type, ...values }, location.origin);
+const bridge = new MessageChannel();
+const send = (type, values = {}) => bridge.port1.postMessage({ type, ...values });
 function cancelPending() {
   for (const { reject, timer } of pending.values()) { clearTimeout(timer); reject(new Error('Calendar view closed.')); }
   pending.clear(); cache.clear();
@@ -135,9 +137,7 @@ document.addEventListener('click', event => {
   const link = event.composedPath().find(node => node instanceof HTMLAnchorElement);
   if (link) { event.preventDefault(); event.stopPropagation(); }
 }, true);
-window.addEventListener('message', event => {
-  if (event.source !== parent || event.origin !== location.origin || event.data?.channel !== 'frost-calendar') return;
-  const data = event.data;
+bridge.port1.onmessage = ({ data }) => {
   try {
     if (data.type === 'configure') configure(data);
     else if (data.type === 'theme') applyTheme(data);
@@ -160,6 +160,9 @@ window.addEventListener('message', event => {
       }
     }
   } catch { send('error'); }
-});
-window.addEventListener('pagehide', reset);
-send('ready');
+};
+window.addEventListener('pagehide', () => { reset(); bridge.port1.close(); });
+const nonce = location.hash.slice(1);
+if (parent !== window && /^[a-f0-9]{32}$/.test(nonce)) {
+  parent.postMessage({ channel: 'frost-calendar', nonce }, new URL(location.href).origin, [bridge.port2]);
+}
