@@ -485,23 +485,43 @@ test('briefing editor adds and removes individual repositories, normalizes paste
 
 test('wake acknowledgement pauses capture before lookup and suppresses late replies after close', async () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'VoiceController.js'), 'utf8');
-  const start = source.indexOf('  async greet(resolveGreeting) {');
-  const end = source.indexOf('\n  /**', start);
-  assert.ok(start > 0 && end > start);
-  const greet = new Function(`return ({${source.slice(start, end)}}).greet;`)();
+  function method(signature, name) {
+    const start = source.indexOf(signature);
+    const end = source.indexOf('\n  /**', start);
+    assert.ok(start > 0 && end > start);
+    return new Function('clearTimeout', `return (class {${source.slice(start, end)}}).prototype.${name};`)(clearTimeout);
+  }
+  const greet = method('  async greet(resolveGreeting) {', 'greet');
+  const beginConversation = method('  beginConversation() {', 'beginConversation');
+  const endConversation = method('  _endConversation() {', '_endConversation');
   function controller() {
     const calls = [];
     return { calls, _speechGeneration: 0,
-      beginConversation() { this.conversationActive = true; },
+      beginConversation, _endConversation: endConversation,
+      _followUpPending: true, _followUpAfterMonitor() {},
       _pauseTriggerSources() { calls.push('pause'); },
       _setState(key, value) { calls.push([key, value]); },
+      _setStates(states) { calls.push(['states', states]); },
       async speak(text, options) { calls.push(['speak', text, options]); },
-      _afterSpeaking() { calls.push('resume'); },
+      resumeListening() { calls.push('resume'); },
     };
+  }
+  function assertEnded(c) {
+    assert.equal(c.conversationActive, false);
+    assert.equal(c._conversationStartedAt, 0);
+    assert.equal(c._followUpPending, false);
+    assert.equal(c._followUpAfterMonitor, null);
+    assert.equal(c._realtimeFollowUpTimer, null);
+    assert.deepEqual(c.calls.find(call => call[0] === 'states'),
+      ['states', { isRecording: false, isProcessing: false }]);
+    assert.equal(c.calls.filter(call => call === 'resume').length, 1);
   }
   let resolve;
   const c = controller();
-  const operation = greet.call(c, () => new Promise(done => { resolve = done; }));
+  const operation = greet.call(c, () => {
+    assert.equal(c.calls[0], 'pause', 'Capture must pause before the greeting lookup starts');
+    return new Promise(done => { resolve = done; });
+  });
   assert.equal(c.calls[0], 'pause');
   c.conversationActive = false;
   c._speechGeneration++;
@@ -514,10 +534,11 @@ test('wake acknowledgement pauses capture before lookup and suppresses late repl
   assert.deepEqual(active.calls.find(call => call[0] === 'speak'), ['speak', 'Good morning', { allowBargeIn: false }]);
   const silent = controller();
   await greet.call(silent, async () => '');
-  assert.equal(silent.calls.includes('resume'), true);
+  assertEnded(silent);
   const failed = controller();
-  await assert.rejects(greet.call(failed, async () => { throw new Error('Fixture failure'); }), /Fixture failure/);
-  assert.equal(failed.calls.includes('resume'), true);
+  const failure = new Error('Fixture failure');
+  await assert.rejects(greet.call(failed, async () => { throw failure; }), error => error === failure);
+  assertEnded(failed);
 });
 
 test('browser classifier validation runs the actual input shape, rejects invalid scores and releases sessions', async t => {
