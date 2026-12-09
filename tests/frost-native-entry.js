@@ -693,7 +693,7 @@ async function voiceTransportControl(source, native) {
   });
   await check('actual browser event consumer presents only the current native task/run/request binding', () => {
     const source = read('public/js/app.js');
-    const match = source.match(/            onEvent: function\(eventType, eventData\) \{([\s\S]*?)\n            \},/);
+    const match = source.match(/            onEvent: function\(eventType, eventData, replaying\) \{([\s\S]*?)\n            \},/);
     assert(match, 'actual durable task event callback must be extracted');
     const f = runtimeFixture();
     const action = bindNativePresentation(f.task, {
@@ -722,7 +722,7 @@ async function voiceTransportControl(source, native) {
     vm.runInContext(source.slice(beginStart, beginEnd), context);
     context.turn = context.beginClientTurn(() => {});
     assert.equal(context.turn.generation, context.clientTurnGeneration);
-    const callback = vm.runInContext(`(function(eventType, eventData) {${match[1]}})`, context);
+    const callback = vm.runInContext(`(function(eventType, eventData, replaying) {${match[1]}})`, context);
     callback('task.presentation_requested', { metadata: { presentation: action } });
     assert.equal(dispatched.length, 1);
     assert.equal(dispatched[0].type, 'frost:native-presentation');
