@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.109.4](https://github.com/snfx-johaver/Athena/compare/v5.109.3...v5.109.4) (2026-12-09)
+
+
+### Fixed
+
+* **frost:** add map isolation and voice latency diagnostics ([#640](https://github.com/snfx-johaver/Athena/issues/640)) ([3eb75b7](https://github.com/snfx-johaver/Athena/commit/3eb75b78192986f3c88f837801e1fb033f905ec4))
+* **test:** bind TTS diagnostics in installation route fixture ([#641](https://github.com/snfx-johaver/Athena/issues/641)) ([d775ef2](https://github.com/snfx-johaver/Athena/commit/d775ef2ff3b3db90ed2346ca22ca2b1a1eddebe6))
+
 ## [5.109.3](https://github.com/snfx-johaver/Athena/compare/v5.109.2...v5.109.3) (2026-12-09)
 
 
