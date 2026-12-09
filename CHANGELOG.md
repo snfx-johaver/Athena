@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.109.5](https://github.com/snfx-johaver/Athena/compare/v5.109.4...v5.109.5) (2026-12-09)
+
+
+### Fixed
+
+* **frost:** preserve vector map lifecycle and map-load budget ([be6b579](https://github.com/snfx-johaver/Athena/commit/be6b57922168f15f3fcc555b69674cdeeea9117e))
+
 ## [5.109.4](https://github.com/snfx-johaver/Athena/compare/v5.109.3...v5.109.4) (2026-12-09)
 
 
