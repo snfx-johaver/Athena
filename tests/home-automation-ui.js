@@ -177,7 +177,7 @@ test('native security DOM scopes coverage to mapped readings and never invents c
   assert.match(widget.element.textContent, /Disarmed does not mean/);
   assert.equal(widget.element.querySelectorAll('button').length, 0,
     'No placeholder alarm buttons masquerading as exposed controls');
-  assert(widget.element.querySelectorAll('.frost-ha-opening-chip').every(chip => chip.textContent === '?'),
+  assert(widget.element.querySelectorAll('.frost-ha-opening-chip').every(chip => chip.textContent.endsWith(': Unknown')),
     'Unknown door/window coverage is never shown as zero');
   widget.clear();
   assert.doesNotMatch(widget.element.textContent, /Alarmdisarmed/);
@@ -237,6 +237,39 @@ test('security controls send only exposed revision-bound plugin actions and show
   assert.doesNotMatch(widget.element.textContent, /Device action accepted/);
 });
 
+test('security preserves the HA entity icon and labels source state-change time rather than poll time', () => {
+  const { projectSnapshot } = require('../lib/homeAutomationCompanion');
+  const dom = fixtureDom();
+  let listener;
+  const { createHomeSecurityWidget } = dom.load('homeAutomationRuntime.js', ['createHomeSecurityWidget']);
+  const widget = createHomeSecurityWidget({ document: dom.document, source: {
+    subscribe(callback) { listener = callback; return () => {}; },
+  } });
+  const now = Date.now();
+  const snapshot = projectSnapshot({
+    version: 1, companionVersion: 'fixture', generatedAt: new Date(now).toISOString(), revision: 'icons',
+    groups: { home: [], lights: [], energy: [], vehicles: [], security: ['alarm', 'lock'], environment: [] },
+    capabilities: [{ id: 'alarm', kind: 'security.alarm', label: 'Alarm', available: true, state: 'disarmed',
+      observedAt: new Date(now - 28 * 3600000).toISOString(), unit: null,
+      controls: ['arm_home', 'arm_away', 'arm_night', 'arm_vacation', 'disarm']
+        .map(action => ({ action, parameters: {}, iconPath: 'untrusted-input' })),
+      attributes: { icon: 'mdi:shield-home', iconPath: 'untrusted-input' } },
+    { id: 'lock', kind: 'security.lock', label: 'Door', available: true, state: 'locked', unit: null,
+      observedAt: new Date(now).toISOString(), attributes: {},
+      controls: ['lock', 'unlock'].map(action => ({ action, parameters: {} })) }],
+  }, now);
+  assert.equal(snapshot.capabilities[0].attributes.iconPath, require('@mdi/js').mdiShieldHome);
+  widget.start();
+  listener(snapshot, '');
+  const icon = widget.element.querySelector('.frost-ha-security-icon').querySelector('path');
+  assert.equal(icon.getAttribute('d'), require('@mdi/js').mdiShieldHome);
+  assert.deepEqual(widget.element.querySelectorAll('button').map(button => button.querySelector('path').getAttribute('d')),
+    ['mdiShieldHome', 'mdiShieldLock', 'mdiShieldMoon', 'mdiShieldAirplane', 'mdiShieldOff', 'mdiLock', 'mdiLockOpenVariant']
+      .map(key => require('@mdi/js')[key]));
+  assert.match(widget.element.textContent, /Changed 28h ago/);
+  assert.doesNotMatch(widget.element.textContent, /Updated/);
+});
+
 test('security counters map Companion door/window classes and accept boolean coverage without hiding missing sources', () => {
   const { projectSnapshot } = require('../lib/homeAutomationCompanion');
   const dom = fixtureDom();
@@ -267,7 +300,7 @@ test('security counters map Companion door/window classes and accept boolean cov
   const update = () => listener(projectSnapshot(data, now), '');
   const counts = () => widget.element.querySelectorAll('.frost-ha-opening-chip').map(chip => chip.textContent);
   update();
-  assert.deepEqual(counts(), ['2', '0'], 'Only exposed security openings count, separated by device class');
+  assert.deepEqual(counts(), ['Doors: 2', 'Windows: 0'], 'Only exposed security openings count, separated by device class');
   assert.equal(securityModel(projectSnapshot(data, now)).openingsText, '2 open among 4 mapped readings');
   const aggregate = capability('door-group', 'security.opening', 'on', 'door');
   aggregate.attributes.memberIds = ['door', 'gate', 'garage'];
@@ -275,17 +308,17 @@ test('security counters map Companion door/window classes and accept boolean cov
   data.capabilities.push(aggregate);
   data.groups.security.push(aggregate.id);
   update();
-  assert.deepEqual(counts(), ['2', '0'], 'Groups must not double-count their exposed physical openings');
+  assert.deepEqual(counts(), ['Doors: 2', 'Windows: 0'], 'Groups must not double-count their exposed physical openings');
   assert.equal(securityModel(projectSnapshot(data, now)).openingsText, '2 open among 4 mapped readings');
   data.capabilities[3].available = false;
   data.capabilities[3].attributes.coverage.available = 0;
   update();
-  assert.deepEqual(counts(), ['2', '?']);
+  assert.deepEqual(counts(), ['Doors: 2', 'Windows: Unknown']);
   data.capabilities[0].attributes.coverage = { configured: true, total: 2, available: 1 };
   update();
-  assert.deepEqual(counts(), ['2+', '?'], 'Boolean configured does not imply complete member availability');
+  assert.deepEqual(counts(), ['Doors: 2+', 'Windows: Unknown'], 'Boolean configured does not imply complete member availability');
   listener({ ...projectSnapshot(data, now), stale: true }, '');
-  assert.deepEqual(counts(), ['?', '?']);
+  assert.deepEqual(counts(), ['Doors: Unknown', 'Windows: Unknown']);
 });
 
 test('security motion and camera privacy start collapsed and retain independent disclosure state on refresh', () => {

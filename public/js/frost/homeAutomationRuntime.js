@@ -159,12 +159,12 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
             && (item.attributes?.memberIds || []).every(id => model.sections.openings.items.some(member => member.id === id)));
           const chip = doc.createElement('span');
           chip.className = 'frost-ha-opening-chip';
-          const count = complete ? String(active) : active ? active + '+' : '?';
+          const count = complete ? String(active) : active ? active + '+' : 'Unknown';
           chip.setAttribute('aria-label', label + ' open: ' + count + (complete ? ' among mapped readings' : ' (coverage incomplete)'));
           chip.title = label + ': ' + model.openingsText;
           chip.dataset.state = complete && !active ? 'clear' : active ? 'attention' : 'unavailable';
           const number = doc.createElement('span');
-          number.textContent = count;
+          number.textContent = label + ': ' + count;
           chip.append(widgetIcon(icon, doc), number);
           counts.append(chip);
         }
@@ -220,8 +220,14 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
             if (!available && presentation.unavailable === 'hide') continue;
             const row = doc.createElement('div');
             row.className = 'frost-ha-security-reading';
-            const icon = widgetIcon({ alarm: 'lock', locks: 'lock', motion: 'walking', smoke: 'weather',
-              water: 'weather', 'camera-privacy': 'eye' }[section.id], doc);
+            const icon = widgetIcon(item.attributes?.icon || { alarm: 'mdi:shield-lock', locks: 'mdi:lock',
+              motion: 'walking', smoke: 'weather', water: 'weather', 'camera-privacy': 'eye' }[section.id], doc);
+            if (item.attributes?.iconPath) {
+              const path = icon.querySelector('path');
+              path.setAttribute('d', item.attributes.iconPath);
+              icon.setAttribute('fill', 'currentColor');
+              icon.setAttribute('stroke', 'none');
+            }
             const iconShape = doc.createElement('span');
             iconShape.className = 'frost-ha-security-icon';
             iconShape.append(icon);
@@ -239,7 +245,7 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
               const timestamp = doc.createElement('time');
               timestamp.dateTime = item.observedAt;
               const minutes = Math.max(0, Math.floor((Date.now() - at) / 60000));
-              timestamp.textContent = minutes < 1 ? 'Updated now' : 'Updated ' + (minutes < 60 ? minutes + 'm' : Math.floor(minutes / 60) + 'h') + ' ago';
+              timestamp.textContent = minutes < 1 ? 'Changed now' : 'Changed ' + (minutes < 60 ? minutes + 'm' : Math.floor(minutes / 60) + 'h') + ' ago';
               row.append(timestamp);
             }
             if (showActions && item.controls?.length) {
@@ -247,14 +253,22 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
               controls.className = 'frost-ha-security-controls';
               for (const control of item.controls) {
                 const label = control.action.replace(/_/g, ' ').replace(/^\w/, value => value.toUpperCase());
-                const symbol = /home/.test(control.action) ? 'home' : /night/.test(control.action) ? 'moon'
-                  : section.id === 'camera-privacy' ? 'eye' : 'lock';
+                const symbol = { arm_home: 'mdi:shield-home', arm_away: 'mdi:shield-lock',
+                  arm_night: 'mdi:shield-moon', arm_vacation: 'mdi:shield-airplane', disarm: 'mdi:shield-off',
+                  lock: 'mdi:lock', unlock: 'mdi:lock-open-variant' }[control.action]
+                  || (section.id === 'camera-privacy' ? 'eye' : 'mdi:shield-lock');
                 const button = doc.createElement('button');
                 button.type = 'button';
                 button.disabled = target !== body || !available || pendingActions.has(item.id);
                 button.setAttribute('aria-label', label + ': ' + item.label);
                 button.title = label;
-                button.append(widgetIcon(symbol, doc));
+                const actionIcon = widgetIcon(symbol, doc);
+                if (control.iconPath) {
+                  actionIcon.querySelector('path').setAttribute('d', control.iconPath);
+                  actionIcon.setAttribute('fill', 'currentColor');
+                  actionIcon.setAttribute('stroke', 'none');
+                }
+                button.append(actionIcon);
                 button.addEventListener('click', async () => {
                   if (pendingActions.has(item.id) || !button.isConnected) return;
                   const current = generation;
