@@ -544,6 +544,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     const context = vm.createContext({
       nativeTurn: true,
       nativeSpeech: { update: text => spoken.push(text), stop: () => { speechStops++; } },
+      surface: 'text', nativeVoiceSpokenText: '', nativeVoiceRender: null,
       ownsConversation: () => true,
       turn: { generation: 7 },
       clientTurnGeneration: 7,
@@ -612,6 +613,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     const activity = { open: true };
     const message = { innerHTML: '', appendChild(node) { children.push(node); } };
     const context = vm.createContext({ taskMessage: message, cancelControl: {}, nativeActivity: activity,
+      surface: 'text', nativeSpeech: null, nativeVoiceSpokenText: '', nativeVoiceRender: null,
       assistantText: require('../public/js/frost/persona').displayText,
       formatMarkdown: value => value });
     vm.runInContext(source.slice(start, end), context);

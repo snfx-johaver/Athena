@@ -1,5 +1,20 @@
 # Frost architecture rebuild
 
+## Voice turns
+
+HTTP voice replies and native Agent voice replies queue complete sentences for
+the existing single-flight TTS provider. Each sentence appears when its audio
+starts; text-only replies retain their streaming presentation. Unusually long
+sentences still split at the provider's size limit. Failed speech remains
+readable and is reported as an error.
+
+After playback ends, follow-up listening defaults to on for eight seconds.
+Admin can turn it off or select a window of 1–30 seconds. Silence returns to
+wake-word mode; accepted speech starts the next turn. The browser requests echo
+cancellation, but this is not a measurement of acoustic cancellation. Realtime
+audio also waits for the final buffer's end before its follow-up timer; its
+transcript deltas do not have a verified sentence-to-audio mapping.
+
 ## Session presentation
 
 Closing Frost returns to the site without signing out. Navigation and the Frost

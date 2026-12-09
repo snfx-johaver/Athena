@@ -223,7 +223,7 @@ function createSpeechChunker(options) {
         let cut = -1;
         const limit = limitFor(buffer);
 
-        if (emitted === 0) {
+        if (emitted === 0 && !opts.sentenceOnly) {
           const firstBoundaries = [
             findFirstCommaBoundary(buffer, limit - 1),
             findWordCountBoundary(buffer, limit, 10),

@@ -63,6 +63,7 @@ function createSpeechPipeline(options) {
     ? opts.lookahead
     : DEFAULT_LOOKAHEAD;
   const onError = typeof opts.onError === 'function' ? opts.onError : () => {};
+  const onSkip = typeof opts.onSkip === 'function' ? opts.onSkip : () => {};
 
   // Each item: { text, promise } where promise resolves to the synthesised
   // handle, or to null if synthesis failed. It never rejects -- an unhandled
@@ -125,7 +126,10 @@ function createSpeechPipeline(options) {
         // chunk was being synthesised, and playing it now would mean an
         // interruption that did not interrupt.
         if (stopped) break;
-        if (!handle) continue;
+        if (!handle) {
+          onSkip(item.text);
+          continue;
+        }
         try {
           await play(handle, item.text);
           spoken += 1;
