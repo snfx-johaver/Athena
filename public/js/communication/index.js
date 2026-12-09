@@ -1,6 +1,6 @@
 import { createCalendarWidget } from '../frost/calendarWidget.js?v=18';
 import { createWidgetLayoutStore } from '../frost/widgetLayoutStore.js?v=23';
-import { draftNavigatorRequest } from '../frost/navigatorWidget.js?v=29';
+import { draftNavigatorRequest } from '../frost/navigatorWidget.js?v=30';
 
 const mounted = new Map();
 const navigation = new Map();

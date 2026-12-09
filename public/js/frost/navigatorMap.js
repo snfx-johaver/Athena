@@ -92,7 +92,7 @@ export async function createNavigatorMap(host, configuration, {
   let gpuReady = false, drivingSafe = false;
   let visualGeneration = 0, visualAttempted = false, selectedQuality = quality, activity = 'idle';
   let latestUpdate = null, replay = () => {};
-  let viewListener, capabilityListener, renderingListener, retryStarted = false, replacing = false;
+  let viewListener, capabilityListener, renderingListener;
   function visualStatus(status) {
     if (status.startsWith('quality:')) { onVisualStatus(status); return; }
     gpuReady = status === 'ready';
@@ -186,13 +186,13 @@ export async function createNavigatorMap(host, configuration, {
     }
   }
   function renderingChanged() {
-    if (disposed || replacing) return;
+    if (disposed) return;
     if (canUseVisuals()) { void initializeVisuals(); return; }
     visualGeneration++; visualAttempted = false;
     visuals?.destroy(); visuals = null;
     const rendering = map.getRenderingType();
-    if (rendering === RenderingType.RASTER) { void retryVectorMap(); return; }
-    visualStatus(rendering === RenderingType.VECTOR ? 'unavailable' : 'initializing');
+    visualStatus(rendering === RenderingType.RASTER ? 'raster'
+      : rendering === RenderingType.VECTOR ? 'unavailable' : 'initializing');
   }
   function releaseMap() {
     visualGeneration++; visualAttempted = false;
@@ -223,30 +223,6 @@ export async function createNavigatorMap(host, configuration, {
     renderingListener = vectorRequested ? map.addListener('renderingtype_changed', () => {
       if (current === map) renderingChanged();
     }) : null;
-  }
-  async function retryVectorMap() {
-    if (retryStarted) { api.destroy(); visualStatus('failed'); return; }
-    retryStarted = true; replacing = true;
-    const camera = { center: map.getCenter?.() || mapOptions.center, zoom: map.getZoom?.() ?? mapOptions.zoom };
-    visualStatus('retrying');
-    releaseMap();
-    viewport = createViewport();
-    try {
-      if (!await waitForMapViewport(viewport, shouldMount, lifetime.signal) || !shouldMount()) {
-        api.destroy(); return;
-      }
-      map = new maps.Map(viewport, { ...mapOptions, ...camera,
-        ...(drivingSafe ? { gestureHandling: 'none', keyboardShortcuts: false, draggable: false, scrollwheel: false } : {}) });
-      replacing = false; availableMarkers = canUseAdvancedMarkers();
-      listen(); replay(); renderingChanged();
-    } catch (error) {
-      const cancelled = lifetime.signal.aborted || !shouldMount();
-      api.destroy();
-      if (!cancelled) {
-        console.warn('[Frost] Navigator vector-map retry failed.', error.name);
-        visualStatus('failed');
-      }
-    }
   }
   const api = {
     update(journey, places = [], { dayPath = [], selectedDayEventId = null, weather, history = [] } = {}) {
