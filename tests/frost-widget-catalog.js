@@ -392,6 +392,21 @@ check('catalogue settings shortcut opens the existing Admin widgets destination 
   assert.match(adminHtml, /data-panel="widgets"/);
 });
 
+check('security MDI fallbacks distinguish alarm and lock actions and safely handle unknown names', () => {
+  const { fixtureDom } = require('./helpers/native-widget-dom.cjs');
+  const { document } = fixtureDom();
+  const widgetIcon = new Function('document', read('public/js/frost/widgetIcons.js').replace(/^export /gm, '')
+    + '\nreturn widgetIcon;')(document);
+  const iconPath = name => widgetIcon(name, document).querySelector('path').getAttribute('d');
+  const names = ['mdi:shield-home', 'mdi:shield-lock', 'mdi:shield-moon', 'mdi:shield-airplane',
+    'mdi:shield-off', 'mdi:lock', 'mdi:lock-open-variant'];
+  const icons = names.map(iconPath);
+  assert.equal(new Set(icons).size, names.length);
+  assert.ok(icons.every(icon => icon && icon !== iconPath('not-an-icon')));
+  assert.equal(iconPath('mdi:lock'), iconPath('lock'));
+  assert.equal(iconPath('__proto__'), iconPath('not-an-icon'));
+});
+
 check('server catalogue availability is authoritative', () => {
   assert.match(frost, /fetch\('\/api\/frost\/widgets', \{ cache: 'no-store' \}\)/);
   assert.match(frost, /let enabledWidgetIds = new Set\(\)/);

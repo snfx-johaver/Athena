@@ -2,6 +2,13 @@ const paths = {
   pause: 'M8 5v14M16 5v14',
   play: 'm8 5 11 7-11 7Z',
   lock: 'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+  'mdi:lock': 'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+  'mdi:lock-open-variant': 'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0M12 14v3',
+  'mdi:shield-home': 'M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5ZM8 13l4-3 4 3M9 12v4h6v-4',
+  'mdi:shield-lock': 'M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5ZM9 12h6v5H9ZM10 12v-2a2 2 0 0 1 4 0v2',
+  'mdi:shield-moon': 'M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5ZM14 8a4 4 0 1 0 3 6 4 4 0 0 1-3-6Z',
+  'mdi:shield-airplane': 'M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5ZM12 7v10M8 13l4-2 4 2M10 17l2-1 2 1',
+  'mdi:shield-off': 'M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5ZM3 3l18 18',
   charge: 'M8 3v5M16 3v5M6 8h12v4a6 6 0 0 1-12 0ZM12 18v4',
   power: 'm13 2-9 12h7l-1 8 10-13h-7Z',
   info: 'M12 11v6M12 7h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
@@ -63,7 +70,7 @@ export function widgetIcon(name, doc = document) {
     svg.setAttribute(key, value);
   }
   const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', paths[name] || paths.circle);
+  path.setAttribute('d', Object.hasOwn(paths, name) ? paths[name] : paths.circle);
   svg.appendChild(path);
   return svg;
 }
