@@ -770,7 +770,7 @@ async function thinkingWrites() {
   await failure;
   assert.equal(c.nativeModelWriteError, true, 'Unconfirmed current settings must fence new native turns');
   assert.match(reports.at(-1), /could not be saved/);
-  assert.match(app, /return Promise\.resolve\(historyWriteChain\)\.then[^]*?nativeTurn && nativeModelWriteError[^]*?\/api\/frost\/tasks/);
+  assert.match(shipped('doAgentTask'), /Promise\.resolve\(historyWriteChain\)\.then[^]*?nativeTurn && nativeModelWriteError[^]*?\/api\/frost\/tasks/);
   console.log('ok native thinking writes: serialization, stale-failure fencing, confirmed saves and visible send-blocking failure');
 }
 
