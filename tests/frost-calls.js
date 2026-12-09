@@ -240,6 +240,37 @@ test('the actual Calls route explains a stock compliance refusal without exposin
   assert.match(result.message, /never automatically redial/);
   assert.doesNotMatch(JSON.stringify({ result, logged }), /provider-private-detail/);
 });
+test('Calls route exposes safe actionable readiness and owning-agent errors', async () => {
+  for (const [operation, remote, status, expected] of [
+    ['readiness', 'calls-readiness-unavailable', 503, /plugin configuration/],
+    ['snapshot', 'call-owner-unavailable', 409, /conversation.*agent configured/i],
+  ]) {
+    const router = createFrostCallsRouter({
+      enabled: () => true,
+      readConversation: async () => ({ mode: 'agent', provider: 'openclaw' }),
+      connect: async () => ({
+        methods: ['snfx.calls.readiness', 'snfx.calls.execute'],
+        async request(method, params) {
+          if (method === 'sessions.describe') return { session: { key: params.key, sessionId: 'session' } };
+          throw new Error(`${remote} private-provider-detail`);
+        },
+        async stop() {},
+      }),
+      onError() {},
+    });
+    const result = await new Promise((resolve, reject) => {
+      const res = { statusCode: 200, set() { return this; }, status(code) { this.statusCode = code; return this; },
+        json(body) { resolve({ status: this.statusCode, ...body }); } };
+      router.handle({ method: 'POST', url: '/', session: { username: 'owner' },
+        body: { operation, ...(operation === 'snapshot' ? { conversationId: randomUUID() } : {}) } }, res,
+      error => reject(error || new Error('The Calls route did not respond')));
+    });
+    assert.equal(result.status, status);
+    assert.equal(result.code, remote);
+    assert.match(result.message, expected);
+    assert.doesNotMatch(result.message, /private-provider-detail/);
+  }
+});
 test('external Calls tool prepares and starts through caller-bound SDK admission, never privileged plugin RPC', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(');
@@ -340,6 +371,29 @@ test('Calls contact picker loads all provider pages, chooses an exact number and
   assert.equal(operations.some(row => row.operation === 'start' || row.operation === 'prepare'), false);
   widget.stop();
   assert.equal(numbers.options.length, 1, 'Private contacts are cleared when the widget stops');
+});
+test('Calls widget clears a stale owner error after selecting a working conversation', async () => {
+  const dom = fixtureDom();
+  const { createCallsWidget } = dom.load('callsWidget.js', ['createCallsWidget']);
+  let selected = 'wrong';
+  const widget = createCallsWidget({ document: dom.document, window: dom.globals.window,
+    conversation: () => ({ id: selected }),
+    fetch: async (_url, init) => {
+      const input = JSON.parse(init.body);
+      if (input.operation === 'snapshot' && input.conversationId === 'wrong') return {
+        ok: false, status: 409, json: async () => ({ code: 'call-owner-unavailable', message: 'Select the owning agent conversation.' }),
+      };
+      return { ok: true, json: async () => input.operation === 'readiness'
+        ? { source: 'frost-calls', ready: true, checks: [], outboundNumber: '+15******34' }
+        : { source: 'frost-calls', calls: [] } };
+    } });
+  widget.start(); await settle();
+  assert.match(widget.element.textContent, /Select the owning agent conversation/);
+  assert.equal(widget.element.querySelector('.frost-calls-ask').querySelector('button').disabled, true);
+  selected = 'right'; widget.conversationChanged(); await settle();
+  assert.doesNotMatch(widget.element.textContent, /Select the owning agent conversation/);
+  assert.equal(widget.element.querySelector('.frost-calls-ask').querySelector('button').disabled, false);
+  widget.stop();
 });
 test('Calls contact loading rejects repeated pagination and discards late responses after stopping', async () => {
   const dom = fixtureDom();

@@ -109,8 +109,8 @@
   .ge-heading h2 { margin-top: 5px; }
   .ge-eyebrow { font-size: max(var(--site-min-font-size), calc(9px * var(--site-font-scale, 1))); }
   .ge-summary { font-size: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1))); max-width: 310px; }
-  .ge-tools { margin-top: 12px; max-width: none; justify-content: flex-start; gap: 3px; }
-  .arch-graph-explorer .ge-tools .ge-icon { width: 44px; min-width: 44px; min-height: 44px; }
+  .ge-tools { margin-top: 12px; max-width: none; display: grid; grid-template-columns: repeat(6, minmax(0, 44px)); justify-content: flex-start; gap: 3px; }
+  .arch-graph-explorer .ge-tools > .ge-icon, .ge-tools-menu > summary { width: 100%; min-width: 0; min-height: 44px; }
   .ge-breadcrumb { left: 16px; }
   .ge-context { left: 16px; right: 16px; }
   .ge-chips > span { font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))); }

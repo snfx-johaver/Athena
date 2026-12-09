@@ -1,5 +1,5 @@
 import { assistantText } from './identity.js?v=4';
-import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=6';
+import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=7';
 import { getVisualMode } from './visualMode.js?v=1';
 
 export function draftNavigatorRequest(input, text) {
@@ -71,9 +71,8 @@ export function createNavigatorWidget(options = {}) {
   function updateQuality() {
     const unavailable = ['unconfigured', 'raster', 'unavailable', 'quota'].includes(visualStatus);
     const labels = ['Eco', 'Balanced', 'Cinematic'];
-    const selected = unavailable ? 0 : adaptedQuality ?? visualQuality;
     qualityLabel.textContent = unavailable ? 'Standard map only'
-      : `Map visuals: ${labels[selected]}${adaptedQuality !== null ? ' (adapted)' : ''}`;
+      : `Map visuals: ${labels[visualQuality]}${adaptedQuality !== null && adaptedQuality < visualQuality ? ' (reduced)' : ''}`;
   }
   updateQuality();
   const routeList = node('div', 'frost-navigator-routes');
@@ -460,10 +459,28 @@ export function createNavigatorWidget(options = {}) {
     } else if (target.kind === 'route') { scrubAt = null; void mutate({ operation: 'select-route', routeId: target.id }); }
     else if (state?.places.some(place => place.id === target.id)) void mutate({ operation: 'select-place', placeId: target.id });
   }
+  function mapCenter() {
+    const candidates = [
+      state?.journey?.origin?.coordinates,
+      receipt?.currentLocation?.available ? state?.currentLocation?.coordinates : null,
+      receipt?.homeCoordinates,
+      state?.places?.find(place => place.symbolicName === 'HOME')?.coordinates,
+      state?.places?.length === 1 ? state.places[0].coordinates : null,
+      ...(state?.places || []).map(place => place.coordinates),
+      ...(state?.dayPath || []).map(row => row.place?.coordinates),
+    ];
+    return candidates.find(value => value && Number.isFinite(value.latitude) && Math.abs(value.latitude) <= 90
+      && Number.isFinite(value.longitude) && Math.abs(value.longitude) <= 180) || null;
+  }
   async function loadMap() {
     if (map || mapLoading || visualStatus === 'quota' || !active || body.hidden || !receipt) return;
     if (!receipt.mapConfiguration?.configured || !receipt.mapConfiguration.browserKey) {
       mapStatus.textContent = 'Configure the restricted browser mapping key in Admin > Widgets > Navigator.';
+      return;
+    }
+    const center = mapCenter();
+    if (!center) {
+      mapStatus.textContent = 'Use my location or select a place to center the map.';
       return;
     }
     mapLoading = true;
@@ -471,17 +488,19 @@ export function createNavigatorWidget(options = {}) {
     const version = ++mapGeneration;
     mapStatus.textContent = 'Loading map...';
     try {
-      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=22'));
+      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=23'));
       const shouldMount = () => version === mapGeneration && active && !body.hidden;
       if (!shouldMount()) return;
       const created = await module.createNavigatorMap(mapHost, receipt?.mapConfiguration, {
-        onSelect: select, onView: value => { mapView = value; openMorph(); }, quality: visualQuality, shouldMount,
+        onSelect: select, onView: value => { mapView = value; openMorph(); }, quality: visualQuality, shouldMount, initialCenter: center,
         onVisualStatus: status => {
           if (version !== mapGeneration) return;
           if (status.startsWith('quality:')) {
             adaptedQuality = ['Eco', 'Balanced', 'Cinematic'].indexOf(status.slice(8));
             updateQuality();
-            mapStatus.textContent = `Google vector map. Visual quality adapted to ${status.slice(8)} to reduce rendering cost.`;
+            mapStatus.textContent = adaptedQuality < visualQuality
+              ? `Google vector map. ${['Eco', 'Balanced', 'Cinematic'][visualQuality]} visuals temporarily reduced to ${status.slice(8)} for sustained overlay CPU load.`
+              : 'Google vector map. Selected visual quality restored after stable overlay rendering.';
             return;
           }
           visualStatus = status; adaptedQuality = null; updateQuality();
@@ -515,7 +534,7 @@ export function createNavigatorWidget(options = {}) {
   function updateMap() {
     updateOrb();
     map?.update(state?.journey, state?.places, { dayPath: state?.dayPath || [],
-      selectedDayEventId: dayPreview()?.eventId || null, weather: receipt?.journeyWeather });
+      selectedDayEventId: dayPreview()?.eventId || null, weather: receipt?.journeyWeather, center: mapCenter() });
   }
   function updateOrb() {
     const preview = dayPreview(), journey = state?.journey;

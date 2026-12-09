@@ -389,6 +389,8 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
     assertCurrent();
     return receipt(next, result);
     function receipt(current, value) {
+      const savedHome = savedPlaces.find(place => place.name.toUpperCase() === 'HOME');
+      const home = savedHome ? savedHome.coordinates : symbolicPlaces.HOME;
       return { source: 'navigator', executionId: randomUUID(), capability: input.operation,
         sessionId, status: 'complete', completedAt: new Date(now()).toISOString(), state: current,
         result: value, mapConfiguration: provider.getMapConfiguration(),
@@ -396,6 +398,7 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
           ...Object.keys(symbolicPlaces).filter(name => !savedPlaces.some(place => place.name.toUpperCase() === name))],
         currentLocation: { available: currentLocationAvailable(current.currentLocation, now()),
           observedAt: current.currentLocation?.observedAt || null },
+        homeCoordinates: home ? coordinates(home) : null,
         approvalRequired: input.operation === 'handoff-navigation', reversible: true };
     }
   }

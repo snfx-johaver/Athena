@@ -148,9 +148,16 @@ function projectStatus(provider, raw, deviceId) {
   }
   if (!object(raw.transport) || typeof raw.transport.State !== 'string' || !Number.isInteger(raw.volume)
       || raw.volume < 0 || raw.volume > 100 || typeof raw.mute !== 'boolean') fail('Invalid Sonos status response');
+  const uri = text(raw.position?.TrackURI);
+  const source = /^x-sonos-htastream:/i.test(uri) ? 'TV audio'
+    : /^x-rincon-stream:/i.test(uri) ? 'Line-in'
+      : /^(?:spotify:|x-sonos-spotify:)/i.test(uri) ? 'Spotify on Sonos'
+        : /^x-sonosapi-(?:stream|radio|hls):/i.test(uri) ? 'Sonos radio'
+          : /^x-rincon-queue:/i.test(uri) ? 'Sonos queue'
+            : /^https?:/i.test(uri) ? 'Sonos network stream' : '';
   return { playing: raw.transport.State === 'PLAYING', state: text(raw.transport.State), deviceId,
     title: text(raw.nowPlaying?.title), artist: text(raw.nowPlaying?.artist), album: text(raw.nowPlaying?.album),
-    volume: raw.volume, muted: raw.mute };
+    source, volume: raw.volume, muted: raw.mute };
 }
 function runCli(binary, args, { signal, env }) {
   return new Promise((resolve, reject) => {

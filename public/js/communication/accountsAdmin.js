@@ -262,5 +262,5 @@ export async function mountAccountsAdmin(host, options = {}) {
 }
 import { assistantText } from '../frost/identity.js?v=4';
 
-import { communicationAdminUi } from './adminUi.js?v=2';
+import { communicationAdminUi } from './adminUi.js?v=3';
 

@@ -276,7 +276,7 @@
   window.loadCommunication = async function () {
     const token = communicationGeneration;
     try {
-      communicationView = await import('/js/communication/index.js?v=37');
+      communicationView = await import('/js/communication/index.js?v=38');
       if (token !== communicationGeneration) return;
       communicationView.mountCommunicationSections({
         authenticated: window.SNFXAuthenticated === true,
@@ -11862,7 +11862,10 @@
             if (generation !== browserConversationGeneration || signal?.aborted) {
               throw new Error('Conversation changed before the voice question was submitted.');
             }
-            var navigation = !attachments.length && tryNativeBrowserNavigation(text, signal);
+            var navigation = !attachments.length && backgroundTasksOn
+              && !window.SNFXNativeBrowser?.isCloseCommand(text)
+              ? queueNativeBrowserNavigation(text, 'voice')
+              : !attachments.length && tryNativeBrowserNavigation(text, signal);
             if (navigation) return navigation;
             var nativeLast = chatHistory[chatHistory.length - 1];
             if (!nativeLast || nativeLast.role !== 'user' || nativeLast.content !== text) {
@@ -12040,6 +12043,41 @@
         });
       }
 
+      function queueNativeBrowserNavigation(text, surface) {
+        if (!window.SNFXNativeBrowser
+            || !window.SNFXNativeBrowser.navigationUrl(text) && !window.SNFXNativeBrowser.isOpenCommand(text)) return null;
+        var generation = browserConversationGeneration;
+        var operation = tryNativeBrowserNavigation(text);
+        var acknowledgement = "I'm on it.";
+        if (surface === 'text') {
+          appendMessage('user', text);
+          chatHistory.push({ role: 'user', content: text, channel: 'agent' });
+          persistDurableMessage('user', text, { mode: interactionMode, provider: 'openclaw' });
+          inputEl.value = '';
+          inputEl.style.height = 'auto';
+        }
+        appendMessage('assistant', acknowledgement);
+        reportBrowserTaskState({ label: 'OpenClaw Browser', status: 'starting' });
+        Promise.resolve(operation).then(function(result) {
+          if (generation !== browserConversationGeneration) return;
+          var message = result ? 'Browser view opened.' : 'Browser opening was interrupted; its outcome is unconfirmed.';
+          if (!result) reportBrowserTaskState({ label: 'OpenClaw Browser', status: 'failed', error: message });
+          appendMessage('assistant', message);
+          document.dispatchEvent(new CustomEvent('frost-response', {
+            detail: { text: message, backgroundTask: true },
+          }));
+        }).catch(function(error) {
+          if (generation !== browserConversationGeneration) return;
+          var message = 'Browser could not open: ' + (error.message || 'unknown error');
+          reportBrowserTaskState({ label: 'OpenClaw Browser', status: 'failed', error: message });
+          appendMessage('assistant', message);
+          document.dispatchEvent(new CustomEvent('frost-response', {
+            detail: { text: message, backgroundTask: true },
+          }));
+        });
+        return Promise.resolve({ status: 'background_pending', backgroundPending: true });
+      }
+
       window.addEventListener('frost:browser-task-launch', function(event) {
         if (window.SNFXNativeAgentModeEnabled === true) {
           var operation = openNativeBrowser().catch(function(error) {
@@ -12160,8 +12198,12 @@
             });
             return;
           }
-          var navigation = !attachments.length && tryNativeBrowserNavigation(text);
+          var navigation = !attachments.length && useBackgroundTasks
+            && !window.SNFXNativeBrowser?.isCloseCommand(text)
+            ? queueNativeBrowserNavigation(text, 'text')
+            : !attachments.length && tryNativeBrowserNavigation(text);
           if (navigation) {
+            if (useBackgroundTasks && !window.SNFXNativeBrowser?.isCloseCommand(text)) return navigation;
             var draft = inputEl.value;
             var navigationGeneration = browserConversationGeneration;
             isStreaming = true;
@@ -12605,18 +12647,25 @@
         var cancellationMessage = null;
         var taskRecovery;
         var nativeActivity = null;
+        var toolTimers = new Map();
+        var nativeTaskFinished = false;
+        function clearNativeToolTimers() {
+          toolTimers.forEach(function(timer) { clearTimeout(timer); });
+          toolTimers.clear();
+        }
         var nativeVoiceSpokenText = '';
         var nativeTerminalBody = null;
         var nativeVoiceRender = null;
         var nativeSpeech = nativeTurn && !backgroundMode && window.Frost?.voiceController?.createNativeSpeech
+          && (surface === 'voice' || window.Frost.voiceController.outputMuted !== true)
           ? window.Frost.voiceController.createNativeSpeech({
             voiceInput: surface === 'voice', timing: voiceTiming,
-            onReveal: surface === 'voice' ? function(chunk) {
-              if (!ownsConversation() || turn.interrupted || turn.generation !== clientTurnGeneration) return;
+            onReveal: function(chunk) {
+              if (!nativeSpeech || !ownsConversation() || turn.interrupted || turn.generation !== clientTurnGeneration) return;
               nativeVoiceSpokenText += chunk;
               if (nativeTerminalBody) nativeTerminalBody.textContent = nativeVoiceSpokenText;
               else if (nativeVoiceRender) nativeVoiceRender();
-            } : null,
+            },
           }) : null;
         var settleVoiceTask;
         var voiceTaskCompletion = surface === 'voice' ? new Promise(function(resolve) {
@@ -12645,10 +12694,11 @@
           playback.then(function() {
             settle(result && nativeSpeech
               ? { ...result, speechHandled: result.status === 'completed' }
-              : result && backgroundMode ? { ...result, backgroundTask: true } : result || null);
+              : result && backgroundMode && !result.backgroundPending ? { ...result, backgroundTask: true } : result || null);
           });
         }
         var turn = beginClientTurn(function() {
+          clearNativeToolTimers();
           hideTyping();
           endChatTurn(turn);
           cancellationMessage = taskMessage || appendMessage('assistant', '');
@@ -12865,6 +12915,8 @@
           var nativeDecisionInFlight = false;
           var nativeDecisionNeedsRefresh = false;
           var waitingForNativeContinuation = false;
+          var unconfirmedOutcomeReported = false;
+          var unconfirmedOutcomePending = false;
           var nativeContinuationNotice = assistantText('The native turn ended, but its delegated reply has not been verified. Frost will keep checking without resending the request.');
           function renderNativeProgress(latest, progress) {
             if (nativeAnswerText && !waitingForNativeContinuation) {
@@ -12876,11 +12928,11 @@
             if (waitingForNativeContinuation) {
               text = nativeContinuationNotice;
             } else if (metadata && metadata.rootTerminal === true && typeof metadata.rootAnswer === 'string') {
-              text = surface === 'voice' && nativeSpeech ? 'Finishing delegated work...'
+              text = nativeSpeech ? 'Finishing delegated work...'
                 : metadata.rootAnswer + '\n\nFinishing delegated work...';
             } else if (latest && ['native_delegation_unreconciled', 'native_root_failed_unreconciled']
               .includes(latest.error_code)) {
-              text = (latest.result_summary && !(surface === 'voice' && nativeSpeech) ? latest.result_summary + '\n\n' : '')
+              text = (latest.result_summary && !nativeSpeech ? latest.result_summary + '\n\n' : '')
                 + 'Checking unfinished work; no action has been resent.';
             } else if (metadata && ['tool_failed', 'tool_unavailable'].includes(metadata.code)) {
               text = assistantText('A tool could not complete its request. Frost is checking the next step.');
@@ -12897,7 +12949,7 @@
           var nativeAnswerSpeechReady = false;
           var nativeModelDeltaObserved = false;
           function renderNativeAnswerPreview() {
-            var visibleText = surface === 'voice' && nativeSpeech ? nativeVoiceSpokenText : nativeAnswerText;
+            var visibleText = nativeSpeech ? nativeVoiceSpokenText : nativeAnswerText;
             if (!visibleText && !nativeAnswerTruncated) return;
             if (!nativeAnswerPreview) {
               nativeAnswerPreview = document.createElement('div');
@@ -13097,6 +13149,24 @@
             onSnapshot: function(latest) {
               cancelControl.updateTask(latest);
               waitingForNativeContinuation = latest.error_code === 'native_continuation_unavailable';
+              unconfirmedOutcomePending = latest.error_code === 'native_submission_unknown';
+              if (!turn.interrupted && nativeTurn && latest.error_code === 'native_submission_unknown'
+                  && ownsConversation() && !unconfirmedOutcomeReported) {
+                unconfirmedOutcomeReported = true;
+                clearNativeToolTimers();
+                var unconfirmedMessage = latest.current_activity
+                  || 'The native response could not be confirmed. Checking the existing run without resending.';
+                clearNativeAnswerPreview(true);
+                if (nativeSpeech) { nativeSpeech.stop(); nativeSpeech = null; }
+                taskMessage.textContent = unconfirmedMessage;
+                if (nativeActivity) taskMessage.appendChild(nativeActivity);
+                taskMessage.appendChild(cancelControl);
+                finishVoiceTask({ status: 'unconfirmed', result_summary: unconfirmedMessage });
+                detachBackgroundTurn();
+                document.dispatchEvent(new CustomEvent('frost-response', {
+                  detail: { text: unconfirmedMessage, backgroundTask: true },
+                }));
+              }
               if (turn.interrupted || !latest.native_projection) return;
               var approvals = latest.native_pending_approvals || [];
               if (approvals.length) {
@@ -13106,6 +13176,7 @@
               if (nativeDecisionInFlight || nativeDecisionNeedsRefresh) return;
               visibleNativeApproval = null;
               if (nativeTurn) {
+                if (unconfirmedOutcomePending) return;
                 renderNativeProgress(latest);
                 renderNativeAnswerPreview();
                 return;
@@ -13147,12 +13218,47 @@
             },
             onEvent: function(eventType, eventData) {
               if (turn.interrupted) return;
+              if (['task.completed', 'task.failed', 'task.cancelled'].includes(eventType)) {
+                clearNativeToolTimers();
+                nativeTaskFinished = true;
+              }
               if (nativeTurn && eventType === 'task.answer_delta') {
                 showNativeAnswerDelta(eventData);
                 return;
               }
               if (nativeActivity) nativeActivity.updateLive(eventData);
               var nativeBrowserProgress = eventData && eventData.metadata;
+              if (nativeTurn && typeof backgroundTasksEnabled !== 'undefined' && backgroundTasksEnabled === true
+                  && !nativeTaskFinished && !unconfirmedOutcomePending
+                  && eventType === 'task.progress' && nativeBrowserProgress
+                  && typeof task.repository_context?.nativeAgent?.runId === 'string'
+                  && task.repository_context.nativeAgent.runId.length > 0
+                  && nativeBrowserProgress.runtimeRunId === task.repository_context?.nativeAgent?.runId
+                  && typeof nativeBrowserProgress.toolCallId === 'string'
+                  && /^[a-zA-Z0-9_.:-]{1,256}$/.test(nativeBrowserProgress.toolCallId)) {
+                var toolCallId = nativeBrowserProgress.toolCallId;
+                if (nativeBrowserProgress.code === 'tool_started' && !backgroundMode && !toolTimers.has(toolCallId)) {
+                  toolTimers.set(toolCallId, setTimeout(function() {
+                    toolTimers.delete(toolCallId);
+                    if (nativeTaskFinished || turn.interrupted || backgroundMode || !ownsConversation()
+                        || turn.generation !== clientTurnGeneration) return;
+                    clearNativeToolTimers();
+                    clearNativeAnswerPreview(true);
+                    if (nativeSpeech) { nativeSpeech.stop(); nativeSpeech = null; }
+                    var acknowledgement = "I'm on it.";
+                    appendMessage('assistant', acknowledgement);
+                    finishVoiceTask({ status: 'background_pending', backgroundPending: true });
+                    backgroundMode = true;
+                    detachBackgroundTurn();
+                    if (surface !== 'voice') document.dispatchEvent(new CustomEvent('frost-response', {
+                      detail: { text: acknowledgement, backgroundTask: true },
+                    }));
+                  }, 3000));
+                } else if (['tool_result_received', 'tool_failed', 'tool_unavailable'].includes(nativeBrowserProgress.code)) {
+                  clearTimeout(toolTimers.get(toolCallId));
+                  toolTimers.delete(toolCallId);
+                }
+              }
               if (nativeTurn && eventType === 'task.progress' && ownsConversation()
                   && turn.generation === clientTurnGeneration) {
                 nativeComposer.applyRuntimeProgress(nativeBrowserProgress, task.repository_context?.nativeAgent?.runId);
@@ -13209,6 +13315,7 @@
             },
             onProgress: function(data) {
               if (turn.interrupted) return;
+              if (nativeTurn && unconfirmedOutcomePending) return;
               updateRequestPath('responding', null, requestPath.id);
               if (visibleNativeApproval || nativeDecisionInFlight) return;
               if (nativeTurn) {
@@ -13228,6 +13335,8 @@
             },
             onReconnecting: function(latest) {
               if (turn.interrupted) return;
+              clearNativeToolTimers();
+              if (nativeTurn && unconfirmedOutcomePending) return;
               updateRequestPath('interrupted', null, requestPath.id);
               if (visibleNativeApproval || nativeDecisionInFlight) return;
               if (nativeTurn) {
@@ -13261,6 +13370,8 @@
               taskMessage.appendChild(cancelControl);
             },
             onTerminal: function(latest) {
+              nativeTaskFinished = true;
+              clearNativeToolTimers();
               clearNativeAnswerPreview(true);
               if (turn.interrupted) {
                 reportInterruptedTaskStatus(latest);
@@ -13278,7 +13389,7 @@
                   : '**' + agentLabel + ' ' + latest.status + '**'
                     + (latest.result_summary ? '\n\n' + latest.result_summary : '');
                 if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
-                if (nativeTurn && nativeSpeech && surface === 'voice' && latest.status === 'completed') {
+                if (nativeTurn && nativeSpeech && latest.status === 'completed') {
                   nativeTerminalBody = document.createElement('div');
                   nativeTerminalBody.textContent = nativeVoiceSpokenText;
                   taskMessage.replaceChildren(nativeTerminalBody);
@@ -13312,7 +13423,7 @@
                 }
                 var durableResult = latest.result_summary
                   || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
-                if (backgroundMode) {
+                if (backgroundMode || unconfirmedOutcomeReported) {
                   var completionText = latest.status === 'completed'
                     ? latest.result_summary || 'Background task completed, but no result summary was returned.'
                     : 'Background task ' + String(latest.status || 'ended').replace(/_/g, ' ')
@@ -13336,7 +13447,8 @@
                     privacyLabel: taskExecution.privacyLabel,
                     routingReason: taskExecution.routingReason,
                   }, conversationGeneration);
-                  if (!backgroundMode && surface !== 'voice' && !nativeSpeech
+                  if (!backgroundMode && !unconfirmedOutcomeReported && surface !== 'voice' && !nativeSpeech
+                      && window.Frost?.voiceController?.outputMuted !== true
                       && latest.status === 'completed' && latest.result_summary) {
                     document.dispatchEvent(new CustomEvent('frost-response', {
                       detail: { text: latest.result_summary },
@@ -14329,14 +14441,14 @@
           var tokenCount = 0;
           var msgDiv = appendMessage('assistant', '', executionVisibility);
           var voiceInput = voiceOptions && voiceOptions.voiceInput === true;
-          if (voiceInput) {
-            var voice = window.Frost?.voiceController;
+          var voice = window.Frost?.voiceController;
+          if (voiceInput || voice?.createNativeSpeech && voice.outputMuted !== true) {
             if (!voice || typeof voice.createNativeSpeech !== 'function') {
               throw new Error('Voice playback is unavailable.');
             }
             turn.speech = voice.createNativeSpeech({
-              voiceInput: true,
-              timing: voiceOptions.timing,
+              voiceInput: voiceInput,
+              timing: voiceOptions?.timing,
               onReveal: function(chunk) {
                 if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
                 visibleVoiceText += chunk;
@@ -14430,7 +14542,9 @@
                     window._frostSetSpeaking(false);
                     window._frostSetAudioLevel(0);
                   }, 1500);
-                  if (!turn.speech) document.dispatchEvent(new CustomEvent('frost-response', { detail: { text: assistantText } }));
+                  if (!turn.speech && voice?.outputMuted !== true) {
+                    document.dispatchEvent(new CustomEvent('frost-response', { detail: { text: assistantText } }));
+                  }
                   updateRequestPath('completed', {
                     runtimeId: executionVisibility && executionVisibility.runtimeId,
                   });
@@ -14443,7 +14557,7 @@
               if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
               if (turn.speech) {
                 turn.speech.stop();
-                window.Frost.voiceController._endConversation();
+                if (voiceInput) window.Frost.voiceController._endConversation();
               }
               var reason = error && error.reason;
               var failureText = chatFailureMessage(undefined, reason,

@@ -1,4 +1,4 @@
-import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=7';
+import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=8';
 import { initializeVisualMode } from './visualMode.js?v=1';
 
 export function mountHomeThemeSelector({ button, popover, content, createWidget = createThemeSelectorWidget }) {

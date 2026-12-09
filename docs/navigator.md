@@ -54,8 +54,9 @@ in the existing OpenClaw runtime separately from the Athena app update.
   fallback releases only the enhanced graphics, never the usable map.
   Routes, markers, zoom and driving-safe controls remain available in raster.
   Enhanced overlays require actual vector rendering, the SDK's WebGL overlay
-  capability and the first vector `idle` before attachment. Scene setup belongs
-  to `onAdd`; GPU setup uses only `onContextRestored`'s supplied context, drawing
+  capability and the first vector `idle` before attachment. CPU meshes are ready
+  before `setMap`, so route/quality/activity replay is safe even if Google defers
+  `onAdd`; GPU setup uses only `onContextRestored`'s supplied context, drawing
   uses `onDraw` and `requestRedraw`, and every draw restores changed shared GL
   state, including failure paths. A bounded direct-GL renderer supports WebGL1
   with `OES_vertex_array_object` and WebGL2; Three remains CPU geometry/color
@@ -216,6 +217,13 @@ or localhost, once per conversation while the widget is active and expanded.
 **Use my location** explicitly retries after a denial or failed observation.
 After consent, the widget shares the observed position with native Navigator
 in the current conversation and defaults an empty origin to `CURRENT_LOCATION`.
+Without a journey, the map starts at that available position at zoom 13, otherwise
+the configured pinned Home (or legacy `HOME` coordinates), then a resolved
+selected place. The widget-only receipt carries Home coordinates without adding
+them to model/tool receipts. An unpinned address still needs normal resolution.
+It waits for a real location rather
+than displaying the world at 0,0. No instance coordinates are built into source;
+ordinary refreshes retain the viewport, and Recenter restores the location view.
 Automatic sharing never overwrites an explicitly entered origin or existing
 journey. With native plugin **1.0.6 or later**, a new destination without an
 explicit from-to origin uses current location, not the previous journey's origin.
@@ -326,9 +334,15 @@ fades over 700 ms. Manual map manipulation suppresses automatic route fitting
 until six seconds of quiet. Eco, Balanced and Cinematic icon controls bound
 particles at 0, 128 and 256; Balanced requests 26 idle frames per second and
 60 during activity. Cinematic is the default on desktop and mobile, requesting
-30 idle frames per second and 60 during activity. Visual quality automatically
-degrades after sustained expensive callbacks or missed frame budgets; explicit
-Eco/Balanced choices remain available. Driving-safe presentation still uses Eco.
+30 idle frames per second and 60 during activity. Theme & Visuals owns the selected
+quality. Only a full three-second window with overlay CPU p95 above 33 ms can
+temporarily reduce Cinematic to Balanced; automatic reduction never selects Eco,
+including from Balanced. Scheduling delays caused by other canvases do not count
+as overlay CPU load. Ten seconds of stable overlay frames restore Cinematic;
+hiding, context loss and callback gaps reset the observation window rather than
+counting suspended time as stable rendering. The label retains the selected theme,
+showing **Cinematic (reduced)** while degraded. Explicit Eco remains available,
+and driving-safe presentation still uses Eco.
 These are requested budgets, **not measured live Google-map performance**.
 Reduced motion removes particle flow and redraw scheduling while idle;
 document hiding cancels redraws, and minimizing/closing releases the overlay.
@@ -371,7 +385,8 @@ Frost receives bounded event IDs, location labels, status and preview time, not
 map coordinates, as untrusted display context.
 
 `visualMetrics()` on the widget exposes local, coordinate-free development
-measurements: callback/frame timing, draw calls, triangles, particles and
+measurements: callback/frame timing, overlay CPU p95 (null until a complete
+three-second observation window), selected/effective quality, draw calls, triangles, particles and
 renderer resource counts. Native base-map cost is explicitly unavailable;
 overlay CPU time is not represented as GPU/base-map cost. Metrics are neither
 normal user-facing copy nor sent to a server.
@@ -419,6 +434,11 @@ This is the first cinematic map layer, **not completion of the cinematic
 addendum**. Spatial plan/time preview and a projected-route orb morph are
 implemented in source, but live spatial continuity, Audi acknowledgements, richer qualified weather/Audi
 visuals, camera timing and live/mobile performance acceptance remain outstanding.
+
+**Navigator live acceptance (2026-12-09):** VECTOR, tilt and rotate are
+user-confirmed and done. Sustained-load quality/recovery and the no-journey
+shared-location/Home zoom-13 start are follow-ups awaiting the signed app-only
+patch and live recheck; source controls alone do not establish deployment.
 
 **Audi is sourced from the existing Home Assistant integration.** No separate
 vehicle service or duplicate Audi visualization is introduced. Navigator reuses

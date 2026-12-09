@@ -1,5 +1,5 @@
 import './homeAutomationConfig.js?v=2';
-import { enhanceFrostDialog } from './dialogWindow.js?v=3';
+import { enhanceFrostDialog } from './dialogWindow.js?v=4';
 
 let editorSequence = 0;
 export function attachHomeAutomationEditor({ element, kind, sections, fields = [], getConfig, onSave, onPreview }) {

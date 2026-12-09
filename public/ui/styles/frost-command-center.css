@@ -1384,16 +1384,12 @@
   white-space: nowrap;
 }
 .frost-cc-panel .frost-theme-active-description {
-  position: absolute;
-  right: 25%;
-  bottom: 38%;
-  left: 25%;
-  overflow: hidden;
+  display: block;
   color: var(--muted);
-  font-size: max(var(--site-min-font-size), 0.59rem);
+  font-size: max(var(--site-min-font-size), 0.7rem);
   text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  overflow-wrap: normal;
 }
 .frost-cc-panel .frost-theme-section-title {
   margin: 4px 0 0;

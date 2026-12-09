@@ -32,7 +32,8 @@ const WRITE_TOOLS = {
     required: ['lease_id', 'candidates'],
   },
   keeper_knowledge_project: {
-    method: 'POST', path: '/knowledge/projection', maxBytes: 64 * 1024, operatorOnly: true,
+    method: 'POST', path: '/knowledge/projection',
+    requestTimeoutMs: 50000, maxBytes: 64 * 1024, operatorOnly: true,
     description: 'Operator automation only: publish one complete, coherent stock Knowledge vocabulary and typed metadata snapshot '
       + 'to private/home Keeper. No raw conversations, inferred links, model-authored snapshots or owner overrides. '
       + 'Exact retries require the same retained idempotency_key and payload.',
@@ -438,6 +439,7 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch, now
       }
       return { content: [{ type: 'text', text: JSON.stringify(await requestKeeper({
         config, context: current, method: 'POST', path: route, params, signal, fetchImpl, toolCallId: callId,
+        timeoutMs: name === 'keeper_graph_traverse' ? 22000 : 12000,
       })) }] };
     },
   }, context);

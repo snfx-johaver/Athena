@@ -241,9 +241,9 @@ export function createMediaWidget(provider, options = {}) {
       devices.appendChild(option);
     }
     devices.value = data.selectedDeviceId || '';
-    track.textContent = data.status.title || 'No track reported';
-    track.title = data.status.title || '';
-    artist.textContent = data.status.artist || '';
+    track.textContent = data.status.title || data.status.source || 'Track metadata unavailable';
+    track.title = data.status.title || data.status.source || '';
+    artist.textContent = data.status.artist || (data.status.title ? data.status.source || '' : '');
     artist.title = artist.textContent;
     album.textContent = data.status.album || '';
     album.title = album.textContent;

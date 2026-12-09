@@ -850,21 +850,18 @@
     if (['unraid', 'synology', 'unraid-storage', 'synology-storage'].includes(node.id)) {
       const widgets = model.readings.widgets;
       const hostId = node.id.replace(/-storage$/, '');
-      const metrics = widgets?.data?.infrastructure?.[hostId];
+      const { metrics, checkedAt: resourceAt, source } = infrastructureReading(widgets, hostId);
       const storage = node.id.endsWith('-storage');
       const measured = Object.entries(metrics || {}).some(([key, value]) =>
         (!storage || key === 'diskPercent') && typeof value === 'number' && Number.isFinite(value));
-      checkedAt = widgets?.checkedAt;
-      ttl = 90000;
+      checkedAt = resourceAt;
+      ttl = 120000;
       evidence = { state: measured ? 'implemented' : 'unknown', badge: measured ? storage ? 'capacity' : 'metrics' : 'unmeasured',
         source: 'infrastructure widget providers',
         reason: widgets?.error || (storage ? 'Capacity is not disk, redundancy or backup health'
           : 'Resource measurements are not an overall host health probe') };
       for (const [key, value] of Object.entries(metrics || {})) if (!storage || key === 'diskPercent') add(key, value);
-      if (hostId === 'synology') add('Sensor freshness', 'Response receipt time; underlying sensor update time is not exposed here');
-      add('Metric source', hostId === 'unraid'
-        ? 'CPU / uptime: Linux host; GPU / disk: configured external metrics endpoint'
-        : 'Configured external metrics endpoint; Home Assistant sensor values take precedence');
+      add('Metric source', source);
       if (node.id === 'unraid') add('Host load (1 / 5 / 15m)',
         pulse?.data?.load && [pulse.data.load.avg1, pulse.data.load.avg5, pulse.data.load.avg15].join(' / '));
     }
@@ -1387,18 +1384,33 @@
     if (typeof model.afterPaint === 'function') model.afterPaint();
   }
 
+  function infrastructureReading(reading, type) {
+    const infrastructure = reading?.data?.infrastructure;
+    if (!Array.isArray(infrastructure?.devices)) {
+      return { metrics: infrastructure?.[type], checkedAt: reading?.checkedAt, source: 'Legacy infrastructure providers' };
+    }
+    const device = infrastructure.devices.find(item => item.type === type);
+    const checkedAt = Date.parse(device?.checkedAt);
+    const fresh = Number.isFinite(checkedAt) && checkedAt <= Date.now() + 60000 && Date.now() - checkedAt <= 120000;
+    const metrics = fresh ? Object.fromEntries(
+      ['cpuPercent', 'memoryPercent', 'gpuPercent', 'gpuMemoryPercent', 'diskPercent', 'uptimeSeconds']
+        .map(key => [key, device[key]])) : undefined;
+    return { metrics, checkedAt: Number.isFinite(checkedAt) ? checkedAt : null,
+      source: device ? 'Infrastructure: ' + device.name : 'No configured ' + type + ' device' };
+  }
+
   function compactMetrics(model = state) {
     const state = model;
     const widgets = state.readings.widgets;
-    const metrics = widgets?.data?.infrastructure?.unraid;
+    const { metrics, checkedAt, source } = infrastructureReading(widgets, 'unraid');
     const pulse = state.readings.pulse;
     return [
-      ['CPU', metrics?.cpuPercent, widgets?.checkedAt, 'Linux host sampling', true],
-      ['GPU', metrics?.gpuPercent, widgets?.checkedAt, 'Configured external metrics', true],
+      ['CPU', metrics?.cpuPercent, checkedAt, source, true],
+      ['GPU', metrics?.gpuPercent, checkedAt, source, true],
       ['XTTS queue', pulse?.data?.queue?.xtts?.depth, pulse?.checkedAt, 'Process queue snapshot', false],
     ].map(([name, value, checked, source, percent]) => {
       const measured = typeof value === 'number' && Number.isFinite(value);
-      const stale = checked && Date.now() - checked >= 90000;
+      const stale = checked && Date.now() - checked > (percent ? 120000 : 90000);
       const title = source + (checked ? ' / ' + window.SNFXTime.dateTime(checked) : ' / not measured');
       return '<div title="' + esc(title) + '"><span>' + name + '</span><strong>'
         + (measured ? Number(value.toFixed(1)) + (percent ? '%' : '') : 'Unmeasured')
@@ -1606,10 +1618,10 @@
           && row.digest === installed.find(item => item.name === details.name)?.digest).map(row => row.name).join(', ') || 'None observed'],
       ]) : '';
     const readings = state.readings.widgets;
-    const metrics = readings?.data?.infrastructure?.unraid;
+    const { metrics, checkedAt } = infrastructureReading(readings, 'unraid');
     root.querySelector('.arch-ollama-metrics').innerHTML =
-      modelGauge('GPU utilization', metrics?.gpuPercent, readings?.checkedAt)
-      + modelGauge('GPU memory', metrics?.gpuMemoryPercent, readings?.checkedAt);
+      modelGauge('GPU utilization', metrics?.gpuPercent, checkedAt)
+      + modelGauge('GPU memory', metrics?.gpuMemoryPercent, checkedAt);
     root.querySelector('.arch-ollama-operations').innerHTML = (data?.operations || []).map(operation =>
       '<div class="arch-ollama-operation"><strong>' + esc(operation.id)
       + '</strong> \u00b7 ' + esc(operation.reason) + '</div>').join('');

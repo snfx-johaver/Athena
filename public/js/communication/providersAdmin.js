@@ -1,4 +1,4 @@
-import { communicationAdminUi } from './adminUi.js?v=2';
+import { communicationAdminUi } from './adminUi.js?v=3';
 
 export async function mountCommunicationProvidersAdmin(host, options = {}) {
   const doc = host.ownerDocument;

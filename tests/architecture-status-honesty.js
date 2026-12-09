@@ -1662,8 +1662,20 @@ async function main() {
     assert.match(html, /0%/);
     assert.match(html, /2 · stale/);
     assert.strictEqual((html.match(/<progress/g) || []).length, 2);
-    assert.match(html, /Linux host sampling/);
-    assert.match(html, /Configured external metrics/);
+    assert.match(html, /Legacy infrastructure providers/);
+    state.readings.widgets.data.infrastructure.devices = [{
+      type: 'unraid', name: 'Compute NAS', cpuPercent: 23, gpuPercent: 7,
+      checkedAt: new Date().toISOString(),
+    }];
+    const configured = api.compactMetrics();
+    assert.match(configured, /23%/);
+    assert.match(configured, /7%/);
+    assert.match(configured, /Infrastructure: Compute NAS/);
+    assert.doesNotMatch(configured, /12\.3%/);
+    state.readings.widgets.data.infrastructure.devices[0].checkedAt = new Date(Date.now() - 121000).toISOString();
+    const stale = api.compactMetrics();
+    assert.strictEqual((stale.match(/Unmeasured/g) || []).length, 2, 'stale configured readings must not fall back to another source');
+    assert.doesNotMatch(stale, /23%|7%|12\.3%/);
   }
   check('compact charts retain measured zero, missing values, source timestamps and staleness', () => assertCompactMetrics());
   control('compact charts cannot silently replace missing measurements with zero', () =>

@@ -214,7 +214,7 @@ export function createCallsWidget(options = {}) {
   panel.append(body);
   let active = false, generation = 0, pending = false, busy = false, timer = null, clockTimer = null;
   let ready = null, calls = [], selectedId = '', signature = '', editorDraft = null;
-  let boundConversation = '';
+  let boundConversation = '', ownerUnavailable = false, refreshError = false;
   let durationNode = null, durationBase = null;
   let transcriptOpen = false;
   let transcript = null;
@@ -303,8 +303,8 @@ export function createCallsWidget(options = {}) {
     panel.setAttribute('aria-busy', String(busy || pending));
     for (const item of body.querySelectorAll('button')) item.disabled = busy || pending
       && item.getAttribute('aria-label') !== 'End call';
-    ask.disabled = busy || !conversation().id;
-    manual.disabled = busy || !conversation().id;
+    ask.disabled = busy || !conversation().id || ownerUnavailable;
+    manual.disabled = busy || !conversation().id || ownerUnavailable;
     const start = current.querySelector('[data-call-start]');
     if (start) start.disabled = busy || pending || !ready?.ready;
     removeAll.disabled = busy || pending || !calls.some(eligible);
@@ -321,8 +321,13 @@ export function createCallsWidget(options = {}) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ operation, ...(retained || operation === 'readiness' ? {} : { conversationId: conversation().id }), ...extra }),
         signal: controller.signal });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || 'The call request could not be confirmed.');
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        const error = new Error(data?.message || `Calls request failed (HTTP ${response.status}). Check the Gateway connection.`);
+        error.code = data?.code;
+        throw error;
+      }
+      if (!data) throw new Error('The Calls service returned an unreadable response.');
       if (data.source !== (retained ? 'frost-calls-history' : 'frost-calls')) throw new Error('Invalid native call response.');
       return data;
     } finally { clearTimeout(deadline); controllers.delete(controller); }
@@ -654,6 +659,9 @@ export function createCallsWidget(options = {}) {
       if (id) {
         const data = await request('snapshot');
         if (!active || currentGeneration !== generation) return;
+        ownerUnavailable = false;
+        if (refreshError) tell('');
+        refreshError = false;
         calls = data.calls || [];
         if (!selectedId || !calls.some(call => call.id === selectedId)) selectedId = calls[0]?.id || '';
         renderCurrent(); renderHistory();
@@ -661,6 +669,10 @@ export function createCallsWidget(options = {}) {
       } else tell(assistantText('Select and start a native Frost Agent conversation to prepare calls.'));
     } catch (error) {
       if (active && currentGeneration === generation) {
+        ownerUnavailable = error.code === 'call-owner-unavailable';
+        refreshError = true;
+        calls = []; selectedId = ''; signature = ''; transcript = null; transcriptOpen = false;
+        current.replaceChildren(); history.replaceChildren();
         ready = null; readyText.textContent = 'Call connection unavailable';
         readiness.dataset.state = 'blocked'; tell(error.message, true);
       }
@@ -693,6 +705,7 @@ export function createCallsWidget(options = {}) {
   }
   function reset(id = '') {
     generation++; boundConversation = id; calls = []; selectedId = ''; signature = '';
+    ownerUnavailable = false; refreshError = false; tell('');
     transcript = null; transcriptOpen = false; current.replaceChildren(); history.replaceChildren();
     editor.hidden = true; editorDraft = null; orb.dataset.state = 'idle'; waves.dataset.state = 'idle';
     history.dataset.signature = ''; durationNode = null; durationBase = null;
@@ -712,5 +725,5 @@ export function createCallsWidget(options = {}) {
     conversationChanged() { reset(conversation().id); if (active) void refresh(); },
   };
 }
-import { widgetIconButton } from './widgetIcons.js?v=6';
+import { widgetIconButton } from './widgetIcons.js?v=7';
 

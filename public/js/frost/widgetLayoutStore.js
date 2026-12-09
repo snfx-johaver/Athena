@@ -1,4 +1,4 @@
-import { validFloatingWidget } from './floatingWidgets.js?v=8';
+import { validFloatingWidget } from './floatingWidgets.js?v=9';
 import './calendarConfig.js?v=5';
 import './todoConfig.js?v=1';
 import './homeAutomationConfig.js?v=2';

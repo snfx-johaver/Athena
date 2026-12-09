@@ -201,6 +201,7 @@ test('simple URL controls are narrow, explicit and never consume compound, quote
     ['Can you navigate to www.example.com', 'https://www.example.com/'],
     ['Go to https://example.com/path please', 'https://example.com/path'],
     ['Open the browser at example.com', 'https://example.com/'],
+    ['open google.com in my browser', 'https://google.com/'],
   ]) assert.equal(ui.navigationUrl(text), url, text);
   for (const text of [null, '', 'Do not open a browser to example.com', 'Never open https://example.com',
     'Explain "Open https://example.com"', 'Open https://example.com and sign in',
@@ -216,6 +217,61 @@ test('simple URL controls are narrow, explicit and never consume compound, quote
   assert.equal(ui.isCloseCommand('Close the browser window'), true);
   assert.equal(ui.isCloseCommand('Do not close the browser'), false);
   assert.equal(ui.isCloseCommand('Close the browser and delete the history'), false);
+});
+
+test('native browser deadline reports an unconfirmed outcome and never retries a stalled request', async () => {
+  const operations = [], statuses = [];
+  let signal;
+  const controller = ui.createController({
+    timeoutMs: 20,
+    status: value => statuses.push(value),
+    render() {},
+    fetch: async (url, init) => {
+      const operation = url.split('/').at(-1);
+      operations.push(operation);
+      if (operation === 'state') return { ok: true, json: async () => ({ available: true, dashboards: [] }) };
+      signal = init.signal;
+      return new Promise(() => {});
+    },
+  });
+  await assert.rejects(controller.open({ conversationId: id, url: image.url, isCurrent: () => true }),
+    /timed out.*outcome is unconfirmed/);
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(operations, ['state', 'open']);
+  assert.match(statuses.at(-1), /timed out/);
+});
+
+test('native browser background acknowledgement precedes the actual result and failures remain failures', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  const start = source.indexOf('      function queueNativeBrowserNavigation(');
+  const end = source.indexOf("\n      window.addEventListener('frost:browser-task-launch'", start);
+  assert(start >= 0 && end > start);
+  for (const fail of [false, true]) {
+    let settle;
+    const operation = new Promise((resolve, reject) => { settle = fail ? reject : resolve; });
+    const messages = [], reports = [], events = [];
+    const sandbox = {
+      window: { SNFXNativeBrowser: ui }, browserConversationGeneration: 1,
+      tryNativeBrowserNavigation: () => operation,
+      appendMessage: (role, text) => messages.push({ role, text }),
+      chatHistory: [], persistDurableMessage() {}, interactionMode: 'agent',
+      inputEl: { value: 'open google.com in my browser', style: {} },
+      reportBrowserTaskState: detail => reports.push(detail),
+      document: { dispatchEvent: event => events.push(event.detail) },
+      CustomEvent: class { constructor(_name, options) { this.detail = options.detail; } },
+    };
+    vm.runInNewContext(source.slice(start, end), sandbox);
+    const acknowledgement = await sandbox.queueNativeBrowserNavigation('open google.com in my browser', 'text');
+    assert.equal(acknowledgement.backgroundPending, true);
+    assert.deepEqual(messages.map(row => row.text), ['open google.com in my browser', "I'm on it."]);
+    assert.equal(events.length, 0);
+    settle(fail ? new Error('timed out; outcome unconfirmed') : { status: 'completed' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(messages.at(-1).text, fail ? /could not open.*timed out/ : /Browser view opened/);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].backgroundTask, true);
+    if (fail) assert.equal(reports.at(-1).status, 'failed');
+  }
 });
 
 test('browser addresses normalize scheme-less web URLs while preserving HTTP(S) and rejecting non-web schemes', () => {

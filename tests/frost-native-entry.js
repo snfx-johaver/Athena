@@ -706,6 +706,7 @@ async function voiceTransportControl(source, native) {
     let browserRefreshes = 0;
     const context = vm.createContext({
       nativeTurn: true, turn: { interrupted: false, generation: 1 }, clientTurnGeneration: 1, task: f.task,
+      backgroundTasksEnabled: true, nativeTaskFinished: false, unconfirmedOutcomePending: false, clearNativeToolTimers() {},
       nativeActivity: { updateLive: data => activity.push(data) },
       nativeComposer: { applyRuntimeProgress() {} },
       nativeBrowserView: { isOpen: () => true, refresh: () => { browserRefreshes++; } },

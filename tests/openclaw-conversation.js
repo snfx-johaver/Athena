@@ -15,7 +15,7 @@ const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
   abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts,
-  terminalOutcome, steerTarget, steerReceipt, agentId = 'main' } = {}) {
+  terminalOutcome, steerTarget, steerReceipt, agentId = 'main', providerStart = false } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture', agentId),
@@ -62,10 +62,21 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
         else if (signal) signal.abort();
         else {
           let chatSequence = 0;
+          if (providerStart) {
+            this.options.onEvent({ event: 'chat', payload: { runId: 'foreign-run',
+              sessionKey: native.sessionKey, seq: 1, state: 'status', phase: 'starting_model' } });
+            this.options.onEvent({ event: 'chat', payload: { runId: native.runId, agentId: 'foreign-agent',
+              sessionKey: native.sessionKey, seq: ++chatSequence, state: 'status', phase: 'starting_model' } });
+            if (providerStart !== 'foreign-only') {
+              this.options.onEvent({ event: 'chat', payload: { runId: native.runId,
+                sessionKey: native.sessionKey, seq: ++chatSequence, state: 'status', phase: 'starting_model' } });
+              this.options.onEvent({ event: 'chat', payload: { runId: native.runId,
+                sessionKey: native.sessionKey, seq: ++chatSequence, state: 'status', phase: 'starting_model' } });
+            }
+          }
           if (progress) {
-            chatSequence = 1;
             this.options.onEvent({ event: 'chat', payload: { runId: native.runId,
-              sessionKey: native.sessionKey, seq: 1, state: 'status' } });
+              sessionKey: native.sessionKey, seq: ++chatSequence, state: 'status' } });
             this.options.onEvent({ event: 'agent', payload: { runId: native.runId,
               sessionKey: native.sessionKey, agentId, stream: 'tool', seq: 1,
               data: { phase: 'start', name: 'fixture_tool', toolCallId: 'fixture-call' } } });
@@ -365,10 +376,20 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       const empty = fixture({ progress: true, deltaEvents: [{ state: 'delta', deltaText: '' }] });
       await empty.run();
       assert(logs.some(row => row.event === 'native_accepted'));
+      assert.equal(logs.filter(row => row.event === 'native_first_status').length, 1);
+      assert.equal(logs.filter(row => row.event === 'native_first_tool').length, 1);
+      assert(!logs.some(row => row.event === 'native_provider_start'));
       assert(!logs.some(row => row.event === 'native_first_text_delta'));
       logs.length = 0;
-      const streamed = fixture({ deltaEvents: [{ state: 'delta', deltaText: 'private-answer-tripwire' }] });
+      await fixture({ providerStart: 'foreign-only' }).run();
+      assert(!logs.some(row => row.event === 'native_provider_start'),
+        'foreign runs and agents do not claim a provider start');
+      logs.length = 0;
+      const streamed = fixture({ providerStart: true,
+        deltaEvents: [{ state: 'delta', deltaText: 'private-answer-tripwire' }] });
       await streamed.run();
+      assert.equal(logs.filter(row => row.event === 'native_provider_start').length, 1,
+        'only the first owned provider-start event is logged');
       assert.equal(logs.filter(row => row.event === 'native_first_text_delta').length, 1);
       assert.equal(logs[0].event, 'native_request_dispatched');
       assert.equal(logs.at(-1).event, 'native_returned');
@@ -500,6 +521,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     const updates = [];
     const context = vm.createContext({
       nativeTurn: true, eventType: 'task.progress', ownsConversation: () => true,
+      backgroundTasksEnabled: true, nativeTaskFinished: false, unconfirmedOutcomePending: false,
       turn: { generation: 7 }, clientTurnGeneration: 7,
       task: { repository_context: { nativeAgent: { runId: 'owned-run' } } },
       eventData: { metadata: { model: 'github-copilot/frontier' } },
@@ -572,7 +594,11 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     let speechStops = 0;
     const context = vm.createContext({
       nativeTurn: true,
-      nativeSpeech: { update: text => spoken.push(text), stop: () => { speechStops++; } },
+      nativeSpeech: { update: text => {
+        spoken.push(text);
+        context.nativeVoiceSpokenText = text;
+        context.nativeVoiceRender();
+      }, stop: () => { speechStops++; } },
       surface: 'text', nativeVoiceSpokenText: '', nativeVoiceRender: null,
       ownsConversation: () => true,
       turn: { generation: 7 },
@@ -606,7 +632,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     delta(2, 'foreign', { correlationId: 'foreign-run', runtimeRunId: 'foreign-run' });
     delta(2, 'mismatched runtime', { runtimeRunId: 'foreign-run' });
     delta(2, 'x'.repeat(4097));
-    assert.equal(appended.length, 2, 'foreign and oversized deltas are rejected');
+    assert.equal(appended.length, 1, 'foreign and oversized deltas are rejected');
     assert.equal(spoken.length, 1, 'foreign or malformed deltas cannot be spoken');
     delta(2, 'replacement', { replace: true });
     assert.equal(appended.at(-1).textContent, 'replacement');

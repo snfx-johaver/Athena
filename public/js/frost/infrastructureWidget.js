@@ -1,4 +1,4 @@
-import { enhanceFrostDialog } from './dialogWindow.js?v=3';
+import { enhanceFrostDialog } from './dialogWindow.js?v=4';
 
 const NS = 'http://www.w3.org/2000/svg';
 const METRICS = [['cpuPercent', 'CPU'], ['memoryPercent', 'Memory'], ['gpuPercent', 'GPU'],

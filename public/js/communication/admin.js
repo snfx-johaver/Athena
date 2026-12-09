@@ -1,4 +1,4 @@
-import { communicationAdminUi } from './adminUi.js?v=2';
+import { communicationAdminUi } from './adminUi.js?v=3';
 
 export async function mountCommunicationAdmin(host, options) {
   const doc = host.ownerDocument;
@@ -105,7 +105,7 @@ export async function mountCommunicationAdmin(host, options) {
     } finally { submit.disabled = false; }
   });
   try {
-    const { mountAccountsAdmin } = await import('./accountsAdmin.js?v=4');
+    const { mountAccountsAdmin } = await import('./accountsAdmin.js?v=5');
     await mountAccountsAdmin(accounts, options);
   } catch (error) { accounts.textContent = 'Account setup could not be loaded: ' + error.message; }
   try {
@@ -113,7 +113,7 @@ export async function mountCommunicationAdmin(host, options) {
     await mountEmailCacheAdmin(emailCache, options);
   } catch (error) { emailCache.textContent = 'Email cache settings could not be loaded: ' + error.message; }
   try {
-    const { mountCommunicationProvidersAdmin } = await import('./providersAdmin.js?v=4');
+    const { mountCommunicationProvidersAdmin } = await import('./providersAdmin.js?v=5');
     await mountCommunicationProvidersAdmin(providers, options);
   } catch (error) { providers.textContent = 'Native provider setup could not be loaded: ' + error.message; }
   if (legacyTodoTemplate) {

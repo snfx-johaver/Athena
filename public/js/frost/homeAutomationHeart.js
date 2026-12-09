@@ -1,7 +1,7 @@
-import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=18';
-import { createUnifiCameraWidget } from './unifiCameraWidget.js?v=11';
-import { attachHomeAutomationEditor } from './homeAutomationEditor.js?v=4';
-import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=23';
+import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=19';
+import { createUnifiCameraWidget } from './unifiCameraWidget.js?v=12';
+import { attachHomeAutomationEditor } from './homeAutomationEditor.js?v=5';
+import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=24';
 
 export function createHomeAutomationHeart({ homeWidget }) {
   const element = document.createElement('div');

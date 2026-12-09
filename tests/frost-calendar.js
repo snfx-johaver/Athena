@@ -362,6 +362,22 @@ async function main() {
       [], { start: new Date(input.start), end: new Date(input.end) });
     assert.equal(result.events.length, 0); assert.equal(result.failedEntities[0], id);
     assert.match(messages.flat().join(' '), /Synthetic provider denial/);
+    messages.length = 0;
+    const closed = new Error('Calendar view closed.');
+    closed.name = 'AbortError';
+    await context.mh({ callApi: async () => { throw closed; } },
+      [], { start: new Date(input.start), end: new Date(input.end) });
+    assert.equal(messages.length, 0, 'expected view teardown is not a provider error');
+    const adapter = fs.readFileSync(path.join(__dirname, '../public/js/frost/calendarFrame.js'), 'utf8');
+    const cancel = adapter.match(/^function cancelPending\(\) \{[\s\S]*?^\}/m)?.[0];
+    assert(cancel);
+    const pending = new Map(), cache = new Map([['old', []]]);
+    let cancellation;
+    pending.set(1, { reject: error => { cancellation = error; }, timer: setTimeout(() => {}, 1000) });
+    vm.runInNewContext(`${cancel}; cancelPending();`, { pending, cache, clearTimeout, DOMException });
+    assert.equal(cancellation.name, 'AbortError');
+    assert.equal(pending.size, 0);
+    assert.equal(cache.size, 0);
   });
   await check('native presentation admits bounded calendar display commands but not writes or other widgets', () => {
     const { validateWidgetPresentation } = require('../public/js/frost/widgetCoordinator');
