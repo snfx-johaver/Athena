@@ -95,8 +95,19 @@ check('a flag records whether sound was heard', /let heardSound\s*=\s*false/.tes
 check('the flag is set when sound crosses the threshold',
   /maxAmplitude > SPEECH_LEVEL_THRESHOLD\)\s*\{[\s\S]{0,160}heardSound\s*=\s*true/.test(code),
   'set in the same branch that refreshes lastSoundTime, or the two disagree');
-check('the flag chooses which window applies',
-  /heardSound\s*\?\s*afterSpeechMs\s*:\s*SILENCE_BEFORE_SPEECH_MS/.test(code));
+const windowSelection = code.match(/const window\s*=\s*(heardSound[\s\S]*?);/);
+check('the silence window selection is extractable', Boolean(windowSelection));
+if (windowSelection) {
+  const selectWindow = new Function('heardSound', 'followUp', 'afterSpeechMs', 'VOICE_CONFIG',
+    'SILENCE_BEFORE_SPEECH_MS', `return ${windowSelection[1]};`);
+  for (const heardSound of [false, true]) {
+    for (const followUp of [false, true]) {
+      check(`sound=${heardSound}, follow-up=${followUp} selects its own silence window`,
+        selectWindow(heardSound, followUp, 1200, { FOLLOW_UP_SECONDS: 8 }, 2500)
+          === (heardSound ? 1200 : followUp ? 8000 : 2500));
+    }
+  }
+}
 check('the flag is not named as though it detects speech',
   !/heardSpeech/.test(code),
   'amplitude is not speech; a name that claims otherwise makes the endpointing '

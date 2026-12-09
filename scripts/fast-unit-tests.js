@@ -26,6 +26,7 @@ const suites = [
   'media-model-policy.js',
   'media-capture.js',
   'openclaw-conversation.js',
+  'agent-task-recovery.js',
   'plugin-effect-async-probe.mjs',
   'plugin-effect-async-consumers.mjs',
   'app-deployment-readiness.js',

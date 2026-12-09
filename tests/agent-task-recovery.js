@@ -390,6 +390,7 @@ async function main() {
         requestPath: { id: 'request-1' },
         agentLabel: 'GRID',
         nativeTurn,
+        nativeSpeech: null,
         backgroundMode: false,
         taskExperience: 'agent',
         window: { SNFXNativeReplyMedia: require('../public/js/frost/nativeReplyMedia') },
@@ -673,7 +674,7 @@ async function main() {
         _setState(key, value) { this[key] = value; },
         _setStates(values) { Object.assign(this, values); },
         _continueConversation(delay, usable) {
-          assert.equal(delay, 400);
+          assert.equal(delay, kind === 'widget' ? 0 : 400);
           assert.equal(usable, status === 'completed');
           followed++;
           return status !== 'inactive';
