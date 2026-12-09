@@ -506,9 +506,47 @@ test('Navigator Admin icon controls save through the real contract without rende
   mountNavigatorAdmin(dom.document.body, async () => ({}));
   assert.equal(calls, count, 'repeated mounting must not duplicate requests or event handlers');
 });
-test('standard and vector maps initialize with the stock dark color scheme', async () => {
+function mapDom() {
   const dom = fixtureDom();
+  const createElement = dom.document.createElement;
+  dom.document.createElement = tag => {
+    const element = createElement(tag);
+    element.size = { width: 640, height: 400 };
+    element.getBoundingClientRect = () => element.className === 'frost-navigator-map-viewport'
+      ? element.parent?.getBoundingClientRect() || { width: 0, height: 0 } : element.size;
+    element.checkVisibility = () => {
+      for (let node = element; node; node = node.parent) {
+        if (node.hidden || node.style.display === 'none' || node.style.visibility === 'hidden' || node.style.opacity === '0') return false;
+      }
+      return true;
+    };
+    return element;
+  };
+  const observers = new Set();
+  dom.document.defaultView = {
+    ResizeObserver: class {
+      constructor(callback) { this.callback = callback; observers.add(this); }
+      observe(target) { this.target = target; }
+      disconnect() { observers.delete(this); }
+    },
+    IntersectionObserver: class {
+      constructor(callback) { this.callback = callback; observers.add(this); }
+      observe(target) { this.target = target; }
+      disconnect() { observers.delete(this); }
+    },
+  };
+  dom.observers = observers;
+  dom.layout = () => { for (const observer of [...observers]) observer.callback(); };
+  dom.host = () => {
+    const host = dom.document.createElement('div');
+    dom.document.body.append(host);
+    return host;
+  };
   dom.document.head = dom.document.createElement('head');
+  return dom;
+}
+test('standard and vector maps initialize with the stock dark color scheme', async () => {
+  const dom = mapDom();
   const constructed = [], libraries = [];
   dom.globals.globalThis = { google: { maps: {
     importLibrary: async name => {
@@ -521,6 +559,7 @@ test('standard and vector maps initialize with the stock dark color scheme', asy
       addListener() { return { remove() {} }; }
       getRenderingType() { return 'fixture-vector-rendering'; }
       getMapCapabilities() { return { isWebGLOverlayViewAvailable: true }; }
+      unbindAll() {}
     },
     event: { clearInstanceListeners() {} },
   } } };
@@ -534,8 +573,7 @@ test('standard and vector maps initialize with the stock dark color scheme', asy
     ['fixture-vector', true, 'fixture-vector-rendering'],
     ['fixture-vector', false, 'fixture-raster-rendering'],
   ]) {
-    const host = dom.document.createElement('div');
-    host.removeEventListener = () => {};
+    const host = dom.host();
     const pending = createNavigatorMap(host, { configured: true, browserKey: 'fixture-key', vectorMapId }, { enhanced });
     if (!constructed.length) {
       const script = dom.document.head.querySelector('script');
@@ -551,6 +589,7 @@ test('standard and vector maps initialize with the stock dark color scheme', asy
     assert.equal(constructed.at(-1).mapId, vectorMapId || undefined);
     assert.equal(constructed.at(-1).renderingType, renderer);
     map.destroy();
+    assert.equal(dom.observers.size, 0); assert.equal(dom.timers.size, 0);
   }
   const obsoleteHost = dom.document.createElement('div');
   assert.equal(await createNavigatorMap(obsoleteHost,
@@ -559,23 +598,132 @@ test('standard and vector maps initialize with the stock dark color scheme', asy
   assert.equal(constructed.length, 3, 'cancelled mounts must never construct a Google map');
   assert.ok(libraries.includes('core'));
 });
-test('Google raster fallback never claims vector readiness and releases pending graphics', async () => {
-  const dom = fixtureDom();
-  dom.document.head = dom.document.createElement('head');
-  let raster = true, overlayAvailable = true, instances = 0, disposed = 0, visualOptions;
-  const listeners = new Map(), statuses = [];
+test('map construction waits for attached visible non-zero layout and cancels or times out cleanly', async () => {
+  const dom = mapDom(), constructed = [];
+  dom.globals.globalThis = { google: { maps: {
+    importLibrary: async () => ({ ColorScheme: { DARK: 'DARK' }, RenderingType: { RASTER: 'RASTER' } }),
+    Map: class {
+      constructor(viewport) {
+        assert.equal(viewport.isConnected, true); assert.equal(viewport.checkVisibility(), true);
+        assert.ok(viewport.getBoundingClientRect().width > 0 && viewport.getBoundingClientRect().height > 0);
+        constructed.push(this);
+      }
+      addListener() { return { remove() {} }; }
+      unbindAll() {}
+    },
+    event: { clearInstanceListeners() {} },
+  } } };
+  const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
+  const create = (host, shouldMount = () => true) => createNavigatorMap(host,
+    { configured: true, browserKey: 'fixture-key' }, { enhanced: false, shouldMount });
+  const host = dom.host();
+  host.remove(); host.size.width = 0; host.size.height = 0; host.hidden = true;
+  const pending = create(host);
+  const script = dom.document.head.querySelector('script');
+  dom.globals.globalThis[new URL(script.src).searchParams.get('callback')]();
+  await settle();
+  assert.equal(constructed.length, 0); assert.equal(dom.observers.size, 2);
+  dom.document.body.append(host); dom.layout(); await settle();
+  assert.equal(constructed.length, 0, 'attachment alone is not a layout control');
+  host.size = { width: 600, height: 400 }; dom.layout(); await settle();
+  assert.equal(constructed.length, 0, 'non-zero dimensions cannot authorize a hidden viewport');
+  host.hidden = false; host.style.visibility = 'hidden'; dom.layout(); await settle();
+  assert.equal(constructed.length, 0);
+  host.style.visibility = 'visible'; host.style.opacity = '0'; dom.layout(); await settle();
+  assert.equal(constructed.length, 0, 'transparent ancestors are not visible');
+  host.style.opacity = '1';
+  const poll = [...dom.timers.values()].find(timer => timer.delay === 100);
+  poll.callback();
+  const map = await pending;
+  assert.equal(constructed.length, 1); assert.equal(dom.observers.size, 0);
+  assert.equal(dom.timers.size, 0, 'the resolving poll must not reschedule itself');
+  map.destroy();
+  let mounted = true;
+  const cancelled = dom.host(); cancelled.size.width = 0;
+  const obsolete = create(cancelled, () => mounted);
+  await settle(); mounted = false; dom.layout();
+  assert.equal(await obsolete, null); assert.equal(cancelled.children.length, 0);
+  assert.equal(dom.observers.size, 0); assert.equal(dom.timers.size, 0);
+  const hidden = dom.host(); hidden.style.display = 'none';
+  const timedOut = create(hidden);
+  const rejected = assert.rejects(timedOut, /viewport did not become visible/);
+  await settle();
+  [...dom.timers.values()].find(timer => timer.delay === 10000).callback();
+  await rejected;
+  assert.equal(hidden.children.length, 0); assert.equal(constructed.length, 1);
+  assert.equal(dom.observers.size, 0); assert.equal(dom.timers.size, 0);
+});
+test('initial raster fallback has one bounded replacement and cancels, times out or fails without retaining a map', async () => {
+  for (const outcome of ['recover', 'cancel', 'timeout', 'raster', 'throw']) {
+    const dom = mapDom(), statuses = [], instances = [], released = [];
+    const host = dom.host();
+    let mounted = true;
+    dom.globals.globalThis = { google: { maps: {
+      importLibrary: async () => ({ ColorScheme: { DARK: 'DARK' }, RenderingType: { VECTOR: 'VECTOR', RASTER: 'RASTER' } }),
+      Map: class {
+        constructor(viewport, options) {
+          assert.equal(options.renderingType, 'VECTOR'); assert.equal(options.colorScheme, 'DARK');
+          assert.equal(viewport.isConnected, true); assert.ok(viewport.getBoundingClientRect().width > 0);
+          if (instances.length && outcome === 'throw') throw new Error('fixture constructor failure');
+          this.rendering = instances.length && outcome !== 'raster' ? 'VECTOR' : 'RASTER';
+          this.listeners = new Map(); instances.push(this); host.size.width = 0;
+        }
+        getRenderingType() { return this.rendering; }
+        getMapCapabilities() { return {}; }
+        addListener(name, callback) { this.listeners.set(name, callback); return { remove: () => this.listeners.delete(name) }; }
+        unbindAll() { this.unbound = true; }
+      },
+      event: { clearInstanceListeners(map) { released.push(map); } },
+    } } };
+    const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
+    const pending = createNavigatorMap(host, { configured: true, browserKey: 'fixture-key', vectorMapId: 'fixture-vector' },
+      { shouldMount: () => mounted, onVisualStatus: value => statuses.push(value) });
+    const script = dom.document.head.querySelector('script');
+    dom.globals.globalThis[new URL(script.src).searchParams.get('callback')]();
+    const map = await pending;
+    assert.equal(instances.length, 1); assert.equal(statuses.at(-1), 'retrying');
+    assert.equal(released[0], instances[0]); assert.equal(instances[0].unbound, true);
+    if (outcome === 'cancel') {
+      mounted = false; [...dom.timers.values()].find(timer => timer.delay === 100).callback();
+    } else if (outcome === 'timeout') {
+      [...dom.timers.values()].find(timer => timer.delay === 10000).callback();
+    } else {
+      host.size.width = 600; dom.layout();
+    }
+    await settle();
+    assert.equal(instances.length, ['recover', 'raster'].includes(outcome) ? 2 : 1, outcome);
+    if (outcome === 'recover') {
+      assert.equal(statuses.at(-1), 'unavailable', 'vector without an overlay capability stays an honest vector map');
+      assert.equal(host.children.length, 1);
+    } else {
+      assert.equal(host.children.length, 0, outcome);
+      assert.equal(statuses.at(-1), outcome === 'cancel' ? 'retrying' : 'failed', outcome);
+    }
+    map.destroy(); map.destroy();
+    assert.equal(released.length, instances.length, outcome);
+    assert.ok(instances.every(instance => instance.listeners.size === 0 && instance.unbound));
+    assert.equal(dom.observers.size, 0); assert.equal(dom.timers.size, 0);
+    assert.ok(Object.values(host.listeners).every(listeners => listeners.length === 0));
+  }
+});
+test('persistent Google raster fallback retries exactly once and never remains the final vector map', async () => {
+  const dom = mapDom();
+  let overlayAvailable = true, instances = 0, disposed = 0, visualOptions;
+  const maps = [], statuses = [], released = [];
   dom.globals.globalThis = { google: { maps: {
     importLibrary: async name => name === 'core' ? { ColorScheme: { DARK: 'DARK' } }
       : name === 'maps' ? { RenderingType: { VECTOR: 'VECTOR', RASTER: 'RASTER' } } : {},
     Map: class {
-      getRenderingType() { return raster ? 'RASTER' : 'VECTOR'; }
+      constructor(_host, options) { this.rendering = options.renderingType; this.listeners = new Map(); maps.push(this); }
+      getRenderingType() { return this.rendering; }
       getMapCapabilities() { return { isWebGLOverlayViewAvailable: overlayAvailable }; }
+      unbindAll() {}
       addListener(name, callback) {
-        listeners.set(name, callback);
-        return { remove() { listeners.delete(name); } };
+        this.listeners.set(name, callback);
+        return { remove: () => this.listeners.delete(name) };
       }
     },
-    event: { clearInstanceListeners() {} },
+    event: { clearInstanceListeners(map) { released.push(map); } },
   } } };
   dom.globals.createNavigatorVisuals = async (_map, _maps, options) => {
     instances++; visualOptions = options;
@@ -584,39 +732,45 @@ test('Google raster fallback never claims vector readiness and releases pending 
   };
   const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
   const create = () => {
-    const host = dom.document.createElement('div'); host.removeEventListener = () => {};
-    return createNavigatorMap(host, { configured: true, browserKey: 'fixture-key', vectorMapId: 'fixture-vector' },
-      { onVisualStatus: status => statuses.push(status) });
+    const host = dom.host();
+    return { host, pending: createNavigatorMap(host, { configured: true, browserKey: 'fixture-key', vectorMapId: 'fixture-vector' },
+      { onVisualStatus: status => statuses.push(status) }) };
   };
-  const pending = create();
+  const { host, pending } = create();
   const script = dom.document.head.querySelector('script');
   dom.globals.globalThis[new URL(script.src).searchParams.get('callback')]();
   const rasterMap = await pending;
-  assert.equal(instances, 0, 'a configured ID does not authorize attaching WebGL to a raster map');
-  assert.equal(statuses.at(-1), 'raster');
+  await settle();
+  maps[0].rendering = 'RASTER'; maps[0].listeners.get('renderingtype_changed')();
+  await settle();
+  assert.equal(maps.length, 2);
+  assert.equal(maps[0].listeners.size, 0);
+  maps[1].rendering = 'RASTER'; maps[1].listeners.get('renderingtype_changed')();
+  assert.equal(statuses.at(-1), 'failed');
+  assert.equal(host.children.length, 0, 'a failed vector request must not leave a raster viewport');
+  assert.equal(released.length, 2);
+  assert.equal(maps[1].listeners.size, 0);
+  const count = statuses.length;
+  visualOptions.onStatus('ready'); await settle();
+  assert.equal(statuses.length, count, 'a late WebGL callback must not overwrite final failure');
   rasterMap.destroy();
-  assert.equal(listeners.size, 0);
-  raster = false; overlayAvailable = false;
-  const vectorMap = await create();
+  assert.equal(released.length, 2);
+  assert.equal(dom.observers.size, 0); assert.equal(dom.timers.size, 0);
+  overlayAvailable = false;
+  const { pending: vectorPending } = create();
+  const vectorMap = await vectorPending;
   assert.equal(statuses.at(-1), 'unavailable');
-  assert.equal(instances, 0, 'VECTOR alone does not authorize a WebGL overlay');
-  overlayAvailable = true; listeners.get('mapcapabilities_changed')();
+  const before = instances;
+  overlayAvailable = true; maps.at(-1).listeners.get('mapcapabilities_changed')();
   await settle();
   assert.equal(statuses.at(-1), 'ready');
-  assert.equal(instances, 1);
-  raster = true;
-  listeners.get('renderingtype_changed')();
-  assert.equal(disposed, 1, 'Google falling back after startup must release the shared overlay');
-  assert.equal(statuses.at(-1), 'raster');
-  visualOptions.onStatus('ready');
-  assert.equal(statuses.at(-1), 'raster', 'a late WebGL callback must not overwrite the actual raster fallback');
+  assert.equal(instances, before + 1);
   vectorMap.destroy();
-  assert.equal(disposed, 1);
-  assert.equal(listeners.size, 0);
+  assert.equal(disposed, instances);
+  assert.equal(maps.at(-1).listeners.size, 0);
 });
 test('deferred map rendering does not attach an overlay before the renderer resolves', async () => {
-  const dom = fixtureDom();
-  dom.document.head = dom.document.createElement('head');
+  const dom = mapDom();
   const listeners = new Map(), statuses = [];
   let rendering = 'UNINITIALIZED', destroyed = 0, visualStatus;
   dom.globals.globalThis = { google: { maps: {
@@ -625,6 +779,7 @@ test('deferred map rendering does not attach an overlay before the renderer reso
     Map: class {
       getRenderingType() { return rendering; }
       getMapCapabilities() { return { isWebGLOverlayViewAvailable: true }; }
+      unbindAll() {}
       addListener(name, callback) {
         listeners.set(name, callback);
         return { remove() { listeners.delete(name); } };
@@ -637,7 +792,7 @@ test('deferred map rendering does not attach an overlay before the renderer reso
     return { destroy() { destroyed++; }, quality() {}, activity() {} };
   };
   const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
-  const host = dom.document.createElement('div'); host.removeEventListener = () => {};
+  const host = dom.host();
   const pending = createNavigatorMap(host,
     { configured: true, browserKey: 'fixture-key', vectorMapId: 'fixture-vector' },
     { onVisualStatus: value => statuses.push(value) });
@@ -650,15 +805,18 @@ test('deferred map rendering does not attach an overlay before the renderer reso
   assert.equal(statuses.at(-1), 'initializing');
   rendering = 'VECTOR'; listeners.get('renderingtype_changed')(); visualStatus('ready'); await settle();
   assert.equal(statuses.at(-1), 'ready');
-  rendering = 'RASTER'; listeners.get('renderingtype_changed')();
-  assert.equal(statuses.at(-1), 'raster');
+  const lateStatus = visualStatus;
+  rendering = 'RASTER'; host.size.width = 0; listeners.get('renderingtype_changed')();
+  assert.equal(statuses.at(-1), 'retrying');
   assert.equal(destroyed, 1);
-  assert.equal(host.children.length, 1, 'raster fallback must preserve the Google viewport');
-  visualStatus('ready');
-  assert.equal(statuses.at(-1), 'raster');
+  assert.equal(host.children.length, 1, 'the retry owns a fresh viewport while waiting for layout');
+  lateStatus('ready');
+  assert.equal(statuses.at(-1), 'retrying');
   map.destroy();
+  await settle();
   assert.equal(destroyed, 1);
   assert.equal(listeners.size, 0);
+  assert.equal(host.children.length, 0); assert.equal(dom.observers.size, 0); assert.equal(dom.timers.size, 0);
 });
 function fallbackMarkerFixture(pane) {
   return class {
@@ -668,11 +826,10 @@ function fallbackMarkerFixture(pane) {
     setMap(map) { if (map) { this.onAdd(); this.draw(); } else this.onRemove(); }
   };
 }
-test('raster-to-vector recovery replays current state and rejects obsolete pending overlays', async () => {
-  const dom = fixtureDom();
-  dom.document.head = dom.document.createElement('head');
-  const listeners = new Map(), statuses = [], pendingVisuals = [], updates = [], qualities = [], activities = [];
-  let rendering = 'RASTER', destroyed = 0;
+test('vector retry replays current state and rejects obsolete pending overlays and map callbacks', async () => {
+  const dom = mapDom();
+  const instances = [], statuses = [], pendingVisuals = [], updates = [], qualities = [], activities = [], released = [];
+  let destroyed = 0;
   class Overlay {
     addListener() {}
     setMap() {}
@@ -682,11 +839,17 @@ test('raster-to-vector recovery replays current state and rejects obsolete pendi
     importLibrary: async name => name === 'core' ? { ColorScheme: { DARK: 'DARK' } }
       : name === 'maps' ? { RenderingType: { VECTOR: 'VECTOR', RASTER: 'RASTER' } } : {},
     Map: class {
-      getRenderingType() { return rendering; }
+      constructor(viewport, options) {
+        this.options = options; this.viewport = viewport; this.rendering = 'VECTOR'; this.listeners = new Map(); instances.push(this);
+      }
+      getRenderingType() { return this.rendering; }
       getMapCapabilities() { return { isWebGLOverlayViewAvailable: true }; }
+      unbindAll() {}
       setOptions() {}
       fitBounds() {}
-      addListener(name, callback) { listeners.set(name, callback); return { remove() { listeners.delete(name); } }; }
+      getZoom() { return 12; }
+      getCenter() { return { lat: 52, lng: 4 }; }
+      addListener(name, callback) { this.listeners.set(name, callback); return { remove: () => this.listeners.delete(name) }; }
     },
     LatLngBounds: class {
       constructor() { this.points = []; }
@@ -694,7 +857,7 @@ test('raster-to-vector recovery replays current state and rejects obsolete pendi
       isEmpty() { return !this.points.length; }
     },
     Polyline: Overlay, OverlayView: fallbackMarkerFixture(dom.document.createElement('div')), LatLng: class {},
-    event: { clearInstanceListeners() {} },
+    event: { clearInstanceListeners(map) { released.push(map); } },
   } } };
   dom.globals.createNavigatorVisuals = (_map, _maps, options) => new Promise(resolve => {
     pendingVisuals.push({ options, resolve: () => {
@@ -704,7 +867,7 @@ test('raster-to-vector recovery replays current state and rejects obsolete pendi
     } });
   });
   const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
-  const host = dom.document.createElement('div'); host.removeEventListener = () => {};
+  const host = dom.host();
   const pending = createNavigatorMap(host, { configured: true, browserKey: 'fixture-key', vectorMapId: 'fixture-vector' },
     { onVisualStatus: value => statuses.push(value) });
   const script = dom.document.head.querySelector('script');
@@ -712,27 +875,41 @@ test('raster-to-vector recovery replays current state and rejects obsolete pendi
   const map = await pending, f = fixture();
   await f.change({ operation: 'calculate-route', origin, destination });
   map.update(f.state().journey); map.quality(1); map.drivingSafe(true, 1); map.activity('checking');
-  rendering = 'VECTOR'; listeners.get('renderingtype_changed')();
-  assert.equal(pendingVisuals[0].options.quality, 0, 'recovery must honor driving-safe mode before its first draw');
-  rendering = 'RASTER'; listeners.get('renderingtype_changed')();
-  rendering = 'VECTOR'; listeners.get('renderingtype_changed')();
+  const original = instances[0], lateMapEvent = original.listeners.get('mapcapabilities_changed');
+  original.rendering = 'RASTER'; host.size.width = 0; original.listeners.get('renderingtype_changed')();
+  assert.equal(original.viewport.isConnected, false);
+  assert.equal(original.listeners.size, 0);
+  assert.ok(released.includes(original));
+  map.zoom(1); map.drivingSafe(false, 2); map.drivingSafe(true, 1); map.activity('refreshing');
+  map.update(null, [destination]);
+  assert.equal(instances.length, 1, 'a zero-sized retry must wait instead of constructing a second map immediately');
+  host.size.width = 600; dom.layout(); await settle();
+  assert.equal(instances.length, 2); assert.notEqual(instances[1].viewport, original.viewport);
+  assert.equal(instances[1].options.zoom, 12); assert.deepEqual(instances[1].options.center, { lat: 52, lng: 4 });
+  assert.equal(instances[1].options.gestureHandling, 'none');
+  assert.equal(pendingVisuals[1].options.quality, 0, 'recovery must honor driving-safe mode before its first draw');
+  lateMapEvent();
   const statusCount = statuses.length;
   pendingVisuals[0].resolve(); await settle();
   assert.equal(destroyed, 1);
   assert.equal(statuses.length, statusCount, 'an obsolete overlay cannot report ready even after a newer vector switch');
   pendingVisuals[1].resolve(); await settle();
   assert.equal(statuses.at(-1), 'ready');
-  assert.equal(updates.at(-1), f.state().journey.selectedRouteId, 'recovered graphics must receive the current route');
-  assert.equal(qualities.at(-1), 0); assert.equal(activities.at(-1), 'checking');
+  assert.equal(updates.at(-1), undefined, 'the latest update during retry replaces the old journey');
+  map.update(f.state().journey);
+  assert.equal(updates.at(-1), f.state().journey.selectedRouteId);
+  assert.equal(qualities.at(-1), 0); assert.equal(activities.at(-1), 'refreshing');
   map.drivingSafe(false, 1); assert.equal(qualities.at(-1), 1);
-  rendering = 'RASTER'; listeners.get('renderingtype_changed')();
-  rendering = 'VECTOR'; listeners.get('renderingtype_changed')();
+  const current = instances[1], lateRendering = current.listeners.get('renderingtype_changed');
+  current.rendering = 'RASTER'; lateRendering();
+  assert.equal(statuses.at(-1), 'failed');
   map.destroy();
   const beforeLate = statuses.length;
-  pendingVisuals[2].resolve(); await settle();
-  assert.equal(destroyed, 3, 'destroyed maps release both established and late-arriving graphics');
+  lateRendering(); lateMapEvent(); await settle();
+  assert.equal(destroyed, 2, 'destroyed maps release both established and late-arriving graphics');
   assert.equal(statuses.length, beforeLate);
-  assert.equal(listeners.size, 0); assert.equal(host.children.length, 0);
+  assert.equal(current.listeners.size, 0); assert.equal(host.children.length, 0);
+  assert.equal(dom.observers.size, 0); assert.equal(dom.timers.size, 0);
 });
 test('shared-map visuals recover context generations, surface shader failure and release only their own resources', async () => {
   const source = await fs.readFile(path.join(__dirname, '..', 'public', 'js', 'frost', 'navigatorVisuals.js'), 'utf8');
@@ -886,8 +1063,7 @@ test('shared-map visuals recover context generations, surface shader failure and
   assert.equal(rendererDisposals, rendererCount);
 });
 test('day map selection uses supplied geometry, preserves uncertain status and sends no route selection', async () => {
-  const dom = fixtureDom();
-  dom.document.head = dom.document.createElement('head');
+  const dom = mapDom();
   const lines = [], markers = [], fits = [], selections = [];
   const markerPane = dom.document.createElement('div'), listeners = new Map();
   let capability = false;
@@ -909,6 +1085,7 @@ test('day map selection uses supplied geometry, preserves uncertain status and s
     Map: class {
       addListener(name, callback) { listeners.set(name, callback); return { remove() { listeners.delete(name); } }; }
       getMapCapabilities() { return { isAdvancedMarkersAvailable: capability }; }
+      unbindAll() {}
       fitBounds(bounds) { fits.push(bounds.points); }
     },
     LatLngBounds: class {
@@ -920,8 +1097,7 @@ test('day map selection uses supplied geometry, preserves uncertain status and s
     OverlayView: fallbackMarkerFixture(markerPane), LatLng: class {}, event: { clearInstanceListeners() {} },
   } } };
   const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
-  const host = dom.document.createElement('div');
-  host.removeEventListener = () => {};
+  const host = dom.host();
   const pending = createNavigatorMap(host, { configured: true, browserKey: 'fixture-key', vectorMapId: 'fixture' },
     { enhanced: false, onSelect: value => selections.push(value) });
   const script = dom.document.head.querySelector('script');
@@ -1876,14 +2052,14 @@ test('orb toggles the real panel and exits card minimization with synchronized c
   assert.deepEqual(displays.slice(-2), ['minimized', 'expanded']);
   widget.destroy();
 });
-test('raster visuals stay honest and only explicit map reload retries the renderer', async () => {
+test('vector failure stays explicit and only map reload grants a fresh renderer attempt', async () => {
   const dom = fixtureDom();
   const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
   const f = fixture();
   let loads = 0, destroyed = 0, report;
   const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id: 'fallback-fixture' }),
     loadMapModule: async () => ({ createNavigatorMap: async (_host, _configuration, options) => {
-      loads++; report = options.onVisualStatus; report('raster');
+      loads++; report = options.onVisualStatus; report('retrying'); report('failed');
       return { update() {}, destroy() { destroyed++; }, activity() {}, drivingSafe() {}, quality() {} };
     } }),
     fetch: async (_url, init) => new Response(JSON.stringify({
@@ -1892,13 +2068,13 @@ test('raster visuals stay honest and only explicit map reload retries the render
     })) });
   dom.document.body.append(widget.element); widget.start(); await settle();
   assert.equal(dom.button(widget.element, 'Eco map visuals'), null);
-  assert.match(widget.element.querySelector('.frost-navigator-quality-label').textContent, /Standard map only/);
-  assert.match(widget.element.querySelector('.frost-navigator-map').parent.textContent, /Use Reload map to retry/);
+  assert.match(widget.element.querySelector('.frost-navigator-quality-label').textContent, /Map unavailable/);
+  assert.match(widget.element.querySelector('.frost-navigator-map').parent.textContent, /failed after one retry.*Use Reload map/);
   dom.setVisualMode('cinematic');
   dom.setVisualMode('balanced'); await settle();
   assert.equal(loads, 1); assert.equal(destroyed, 0);
-  assert.match(widget.element.querySelector('.frost-navigator-quality-label').textContent, /Standard map only/,
-    'a raster fallback must not claim enhanced visuals after a global mode change');
+  assert.match(widget.element.querySelector('.frost-navigator-quality-label').textContent, /Map unavailable/,
+    'a failed vector map must not claim enhanced visuals after a global mode change');
   dom.button(widget.element, 'Reload map').fire('click'); await settle();
   assert.equal(loads, 2); assert.equal(destroyed, 1);
   dom.button(widget.element, 'Clear journey').fire('click'); await settle();

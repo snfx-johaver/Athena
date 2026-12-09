@@ -954,7 +954,7 @@
       }
       const latitude = Number(target.dataset.latitude), longitude = Number(target.dataset.longitude);
       if (!finite(latitude) || !finite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new Error('Location unavailable.');
-      const module = await (loadMapModule ? loadMapModule() : import('./navigatorMap.js?v=17'));
+      const module = await (loadMapModule ? loadMapModule() : import('./navigatorMap.js?v=18'));
       if (destroyed || !target.isConnected || !root.contains(target)) return;
       const host = target.parentElement.querySelector('.frost-ha-map');
       if (!host) throw new Error('Map container unavailable.');
