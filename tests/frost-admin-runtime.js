@@ -196,7 +196,7 @@ async function main() {
   assert.deepEqual(Object.keys(loadContext.getCurrentModelSelections()),
     ['localaiWhisperModel', 'localaiTtsModel']);
   const saveStart = source.indexOf("  document.getElementById('save-integrations-btn').addEventListener");
-  const saveEnd = source.indexOf('\n  // Test the configured AI provider', saveStart);
+  const saveEnd = source.indexOf("\n  document.getElementById('refresh-models-btn').addEventListener", saveStart);
   assert.ok(saveStart > 0 && saveEnd > saveStart);
   let save;
   getElement('save-integrations-btn').addEventListener = (_event, handler) => { save = handler; };

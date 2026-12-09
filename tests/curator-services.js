@@ -276,7 +276,10 @@ async function main() {
     assert.throws(() => api.collectAdditionalCuratorFields({}), { code: 'MEDIA_ADMIN_JSON' });
     assert.strictEqual(nodes['int-media-index-options'].value, '{invalid', 'Invalid edits remain available for correction');
     assert.strictEqual(nodes['int-sabnzbd-key'].value, 'edited-fixture-key');
-    const saveHandler = source.slice(source.indexOf("// Save integrations"), source.indexOf('// Test the configured AI provider'));
+    const saveStart = source.indexOf('// Save integrations');
+    const saveEnd = source.indexOf("\n  document.getElementById('refresh-models-btn').addEventListener", saveStart);
+    assert.ok(saveStart >= 0 && saveEnd > saveStart, 'The retained refresh control must bound the integration save handler');
+    const saveHandler = source.slice(saveStart, saveEnd);
     assert(saveHandler.indexOf('try {') < saveHandler.indexOf('collectAdditionalCuratorFields(data)'),
       'Field parsing must execute inside the save error boundary');
     assert.match(saveHandler, /e\.code === 'MEDIA_ADMIN_JSON' \? e\.message/);
@@ -290,8 +293,9 @@ async function main() {
       assert.strictEqual(nodes[`int-${id}-key`].placeholder, refreshed[`${id}ApiKey`]);
       assert.strictEqual(nodes[`int-${id}-url`].value, refreshed[`${id}Url`]);
     }
-    const confirmedBranch = source.slice(source.indexOf("const res = await fetch('/api/admin/integrations', {"),
-      source.indexOf('// Test the configured AI provider'));
+    const confirmedStart = source.indexOf("const res = await fetch('/api/admin/integrations', {", saveStart);
+    assert.ok(confirmedStart > saveStart && confirmedStart < saveEnd);
+    const confirmedBranch = source.slice(confirmedStart, saveEnd);
     assert.ok(confirmedBranch.indexOf('if (res.ok)') < confirmedBranch.indexOf('applyAdditionalCuratorFields(refreshed)'));
   });
 
