@@ -31,9 +31,9 @@ export function createThemeSelectorWidget({ document: doc = document, fetch: fet
   const orbit = node('div', 'frost-theme-orbit');
   const activeTheme = node('strong', 'frost-theme-active');
   const activeDescription = node('span', 'frost-theme-active-description', 'Choose a visual theme');
-  dial.append(orbit, activeTheme, activeDescription);
+  dial.append(orbit, activeTheme);
   const overview = node('div', 'frost-theme-overview');
-  overview.appendChild(dial);
+  overview.append(dial, activeDescription);
   const fontControl = node('div', 'frost-theme-font-control');
   const fontButtons = node('div', 'frost-theme-font-buttons');
   fontButtons.setAttribute('role', 'group');

@@ -358,7 +358,7 @@
         return block ? `<section class="frost-ha-section" data-section="${escape(section.id)}">${block}</section>` : '';
       }).join('');
       const status = `${health(light) || light.state || 'Unavailable'}${light.area?.label ? ' / ' + light.area.label : ''}`;
-      return `<details class="frost-ha-light" data-ha-light="${escape(light.id)}" data-state="${escape(light.state)}"${tint}><summary class="frost-ha-light-summary"><span class="frost-ha-light-orb" aria-hidden="true"></span><strong>${escape(light.label || 'Lights')}</strong><span class="frost-ha-light-status">${escape(status)}</span></summary>${content}</details>`;
+      return `<details class="frost-ha-light" data-ha-light="${escape(light.id)}" data-state="${escape(light.state)}"${tint}><summary class="frost-ha-light-summary"><span class="frost-ha-light-orb" aria-hidden="true"></span><strong>${escape(light.label || 'Lights')}</strong><span class="frost-ha-sr-only"> ${escape(status)}</span></summary><p class="frost-ha-light-status">${escape(status)}</p>${content}</details>`;
     }).join('');
     return shell('lights', config, body || empty('No exposed lights. Select lights in the Home Assistant Companion integration.'));
   }
@@ -558,7 +558,11 @@
       'vehicle.lock_state': { locked: 'Locked', unlocked: 'Unlocked' }, 'vehicle.lock': { locked: 'Locked', unlocked: 'Unlocked' },
       'vehicle.climate': { heat_cool: 'Heat/Cool', heat: 'Heat', cool: 'Cool', off: 'Off' },
     };
-    return labels[role(capability)]?.[capability.state] || displayValue(capability);
+    const mapped = labels[role(capability)]?.[capability.state];
+    if (mapped) return mapped;
+    const value = displayValue(capability);
+    return typeof capability.state === 'string' && capability.state.includes('_')
+      ? value.replace(/_/g, ' ').replace(/^\w/, letter => letter.toUpperCase()) : value;
   }
   function iconHtml(name) {
     const paths = {
@@ -702,7 +706,7 @@
       control = `<input type="number" min="${number.min}" max="${number.max}" step="${number.step}" value="${escape(item.state)}" ${controlData(item, 'set_value', revision)}${disabled ? ' disabled' : ''} aria-label="${escape(label)}">`;
     } else if (editable && select?.type === 'string' && Array.isArray(select.options)
         && select.options.length <= 200 && select.options.every(option => typeof option === 'string')) {
-      control = `<select ${controlData(item, 'select_option', revision)}${disabled ? ' disabled' : ''} aria-label="${escape(label)}">${select.options.map(option => `<option value="${escape(option)}"${option === item.state ? ' selected' : ''}>${escape(option)}</option>`).join('')}</select>`;
+      control = `<select ${controlData(item, 'select_option', revision)}${disabled ? ' disabled' : ''} aria-label="${escape(label)}">${select.options.map(option => `<option value="${escape(option)}"${option === item.state ? ' selected' : ''}>${escape(option.replace(/_/g, ' '))}</option>`).join('')}</select>`;
     } else if (editable && item.kind === 'vehicle.switch') {
       const action = item.state === 'on' ? 'turn_off' : 'turn_on';
       control = actionButton(item, action, item.state === 'on' ? 'Turn off' : 'Turn on', revision,
@@ -815,7 +819,7 @@
     const tiles = cardPages.map(([id, label, icon]) => `<button type="button" class="frost-ha-vehicle-tile" data-ha-card-open="${id}">${iconHtml(icon)}<span><strong>${escape(label)}</strong>${notices[id] ? '<span aria-label="Attention">●</span>' : ''}</span></button>`).join('');
     const miniMap = locationCapability ? vehicleMap(vehicle, { ...config, trackerId: locationCapability.id, mapZoom: 15,
       mapHeight: 180, enablePopup: false, showHomeDistance: false, disableMapInteraction: false, profileHistory: true, mapInstance: 'main', revision }) : empty('Location not exposed.');
-    return `<article class="frost-ha-vehicle frost-ha-profile" data-ha-card="${escape(vehicle.id)}"><div data-ha-card-main><div class="frost-ha-card-indicators">${indicators}<details data-ha-openings="${escape(vehicle.id)}"><summary>Openings</summary><div class="frost-ha-card-indicators">${openings}</div></details></div>${cardRange(vehicle)}${cardImages(vehicle, revision)}${miniMap}<div class="frost-ha-button-grid">${tiles}</div></div>${cardPages.map(([id, label]) => `<section data-ha-card-page="${id}" hidden><nav class="frost-ha-card-nav"><button type="button" data-ha-card-close>Close</button><button type="button" data-ha-card-step="-1" aria-label="Previous">Previous</button><strong>${escape(label)}</strong><button type="button" data-ha-card-step="1" aria-label="Next">Next</button></nav>${pages[id]}</section>`).join('')}</article>`;
+    return `<article class="frost-ha-vehicle frost-ha-profile" data-ha-card="${escape(vehicle.id)}"><div data-ha-card-main><div class="frost-ha-card-indicators">${indicators}<details data-ha-openings="${escape(vehicle.id)}"><summary class="frost-ha-card-indicator">${iconHtml('openings')}<span>Openings</span></summary><div class="frost-ha-card-indicators">${openings}</div></details></div>${cardRange(vehicle)}${cardImages(vehicle, revision)}${miniMap}<div class="frost-ha-button-grid">${tiles}</div></div>${cardPages.map(([id, label]) => `<section data-ha-card-page="${id}" hidden><nav class="frost-ha-card-nav"><button type="button" data-ha-card-close>Close</button><button type="button" data-ha-card-step="-1" aria-label="Previous">Previous</button><strong>${escape(label)}</strong><button type="button" data-ha-card-step="1" aria-label="Next">Next</button></nav>${pages[id]}</section>`).join('')}</article>`;
   }
   function renderCar(data, value = {}) {
     const config = normalizeConfig('car', value);
@@ -879,12 +883,7 @@
       }
     }
     const paintAllScenes = () => root.querySelectorAll('[data-ha-scene-track]').forEach(paintScenes);
-    function syncCardOpenings(disclosure) {
-      if (!disclosure.matches?.('[data-ha-openings]') || !disclosure.closest?.('.frost-ha-profile')) return;
-      const row = disclosure.parentElement;
-      for (const button of row.querySelectorAll(':scope > .frost-ha-card-indicator')) button.disabled = disclosure.open;
-    }
-    const handleToggle = event => { paintAllScenes(); syncCardOpenings(event.target); };
+    const handleToggle = () => { paintAllScenes(); };
     function paintImages(track) {
       if (!track?.clientWidth) return;
       const index = Math.round(track.scrollLeft / track.clientWidth);
@@ -1265,7 +1264,6 @@
       for (const id of mapErrors.keys()) if (!currentMapIds.has(id)) { mapErrors.delete(id); mapAttempts.delete(id); }
       for (const disclosure of staging.querySelectorAll('[data-ha-openings]')) {
         if (openings.has(disclosure.dataset.haOpenings)) disclosure.open = openings.get(disclosure.dataset.haOpenings);
-        syncCardOpenings(disclosure);
       }
       for (const light of staging.querySelectorAll('[data-ha-light]')) {
         const previous = disclosures.get(light.dataset.haLight);

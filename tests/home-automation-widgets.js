@@ -58,6 +58,7 @@ check('light members and scene selection use adapter association without raw IDs
     /<summary class="frost-ha-disclosure-title">Lamps \(1\)<\/summary>/);
   assert.match(html, /data-ha-action="activate_scene"/);
   assert.equal((html.match(/class="frost-ha-light"/g) || []).length, 1);
+  assert.match(html, /<summary class="frost-ha-light-summary">[\s\S]*?class="frost-ha-sr-only"> on<\/span><\/summary><p class="frost-ha-light-status">on<\/p>/);
   assert.doesNotMatch(widgets.renderLights(data, { sceneItems: [] }), /data-ha-action="activate_scene"/);
   assert.match(widgets.renderLights(data, { sceneItems: [], discoverScenes: true }), /data-ha-action="activate_scene"/);
   assert.doesNotMatch(widgets.renderLights(data, { sections: [] }), /data-ha-action=/);
@@ -398,6 +399,7 @@ check('opt-in car profile uses two current images and six inline pages without e
   assert.match(html, /title="Charge target 80%"/);
   assert.match(html, /<dt>Climatisation<\/dt><dd>Heat<\/dd>/);
   assert.match(html, /<dt>Climate state<\/dt><dd>on<\/dd>/);
+  assert.match(html, /<summary class="frost-ha-card-indicator"><svg[^>]*data-icon="openings"/);
   assert.doesNotMatch(html, /data-ha-capability="climate-entity"/);
   assert.match(widgets.cardMoreInfo(data.capabilities[0], data.revision), /data-ha-action="unlock"/);
   assert.doesNotMatch(html.slice(0, html.indexOf('data-ha-card-page=')), /data-ha-action="stop_charger"/);
@@ -407,6 +409,11 @@ check('opt-in car profile uses two current images and six inline pages without e
   assert.match(widgets.renderCar(data), /vehicle-images\/picture1\?revision=exposure-1&amp;observed=static/);
   const unavailable = widgets.cardMoreInfo({ ...data.capabilities[0], state: 'unknown' }, data.revision);
   assert.match(unavailable, /data-ha-action="unlock"[^>]* disabled/);
+  data.capabilities.find(value => value.id === 'mode').state = 'charge_at_home';
+  data.capabilities.find(value => value.id === 'mode').controls[0].parameters.option.options.push('charge_at_home');
+  const humanized = widgets.renderCar(data);
+  assert.match(humanized, /<dd>Charge at home<\/dd>/);
+  assert.match(humanized, /<option value="charge_at_home" selected>charge at home<\/option>/);
 });
 
 check('profile slots give Companion readings semantic icons and states, and charging animates only from charge state', () => {
