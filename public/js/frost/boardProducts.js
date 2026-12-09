@@ -9,9 +9,9 @@
     nexus: [['daily-brief', 'Daily Brief + Tasks', 'private']],
     echo: [['frost-health', 'AI Health', 'private']],
     forge: [['build-delivery', 'Build & Delivery', 'private']],
-    keeper: [['source-coverage', 'Data, Models & Governance', 'private'], ['knowledge-browser', 'Knowledge Source Browser', 'private']],
+    keeper: [['source-coverage', 'Data, Models & Governance', 'private']],
     aureus: [['wealth-risk', 'Wealth & Risk', 'private'], ['ai-spend', 'AI Spend', 'private']],
-    pulse: [['wellbeing-trends', 'Wellbeing Trends', 'private'], ['quiet-weekly-review', 'Quiet weekly review', 'private']],
+    pulse: [['wellbeing-trends', 'Wellbeing Trends', 'private']],
     envoy: [['draft-queue', 'Draft queue', 'private']],
   };
   const definitions = Object.freeze(Object.fromEntries(Object.entries(rows).map(([role, entries]) => [

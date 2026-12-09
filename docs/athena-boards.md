@@ -97,7 +97,7 @@ GitHub credentials stay app-side in existing Admin/private configuration.
 The same trusted credential also reads the bounded configured environment
 projection at `POST /api/frost/presentation/pulse` with `{}` only. It accepts no
 entity, history, target or fact overrides. Native `pulse_boards_refresh` publishes
-both PULSE products from those code-generated facts, with exact paired receipts
+the Wellbeing Trends product from those code-generated facts, with its exact receipt
 and source-hash provenance. It does not infer wellbeing from room temperature or
 turn missing weekly history/goals into completed reviews. The generic native
 publisher rejects model-authored PULSE reports; operator correction APIs are
@@ -246,7 +246,7 @@ Attention and result lists use compact one- or two-line rows with inline status,
 source/action links and follow-up controls. Repeated title/description text is
 shown once; expanding a follow-up retains the complete context and reviewed prompt.
 
-Canonical GRID, NEXUS Communication, KEEPER Knowledge Source Browser and PULSE
+Canonical GRID, NEXUS Communication, historically stored KEEPER Knowledge Source Browser and PULSE
 boards reuse only existing strict operational actions,
 with exact private visibility, role and OpenClaw runtime checks at catalogue and
 preparation boundaries, including previously stored action items. Owner feedback
@@ -355,9 +355,9 @@ top-level site section. Other subsections are pages, not boards.
 | Social | ENVOY | Draft queue |
 | Boards | ATLAS | Research & Learning |
 | Boards | ECHO | AI Health |
-| Boards | KEEPER | Data, Models & Governance; Knowledge Source Browser |
+| Boards | KEEPER | Data, Models & Governance |
 | Boards | AUREUS | Wealth & Risk; AI Spend |
-| Boards | PULSE | Wellbeing Trends; Quiet weekly review |
+| Boards | PULSE | Wellbeing Trends |
 
 Stable IDs and exact titles are shared with `frost-core/automations.cjs` through
 the product catalogue. Historical HUB records keep their identity.

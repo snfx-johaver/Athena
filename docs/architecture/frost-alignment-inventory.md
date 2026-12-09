@@ -64,9 +64,9 @@
 | Retired HUB/work boards | Retained historical records | Retired | Hidden from active reads/RAG/catalogue | Never republish old people content as ECHO evidence |
 | AI Health | Observed gateway/task status | ECHO | Private; disabled jobs | works for measured status; voice/eval/cost sources explicitly unavailable |
 | Build & Delivery | `repository_inspect`, task records | FORGE | Private; disabled job | works |
-| Data, Models & Governance; Knowledge Source Browser | `keeper_board_snapshot` / `keeper_board_publish` | KEEPER | Private; disabled jobs | works; Graph dependency |
+| Data, Models & Governance | `keeper_board_snapshot` / `keeper_board_publish` | KEEPER | Private; disabled jobs | works; Graph dependency; Knowledge Source Browser retired, records retained |
 | Wealth & Risk; AI Spend | Quotes / configured usage; no verified bank connector | AUREUS | Private; disabled jobs | stub for holdings/cash-flow; never invent holdings |
-| Wellbeing Trends; Quiet weekly review | `pulse_boards_refresh` / measured environment | PULSE | Private; disabled jobs | works for environment; stub for wearables/history/goals |
+| Wellbeing Trends | `pulse_boards_refresh` / measured environment | PULSE | Private; disabled jobs | works for environment; wearables/history/goals unavailable; Quiet weekly review retired, records retained |
 | Draft queue (Social) | `envoy_queue_inspect` / scheduler | ENVOY | Private; disabled jobs | works; legacy draft-preview confirmation remains |
 | Catalogue / publication evidence | `boardProducts.js:47,58`; `frost-core/automations.cjs:38,111` | Private publication/read/RAG | Fresh jobs disabled | Retired work retained; frozen live jobs require qualification |
 

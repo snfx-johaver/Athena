@@ -16,9 +16,8 @@ async function main() {
     id: 'configured-room-temperature', value: 0, unit: '°C', observed_at: measured, source_updated_at: measured,
   }] };
   const facts = buildPulseBoardFacts(snapshot, now);
-  assert.deepEqual(facts.boards.map(board => board.boardId), ['wellbeing-trends', 'quiet-weekly-review']);
+  assert.deepEqual(facts.boards.map(board => board.boardId), ['wellbeing-trends']);
   assert.deepEqual(facts.boards[0].executive.kpis.map(kpi => [kpi.value, kpi.unit, kpi.measured_at]), [['0', '°C', measured]]);
-  assert.equal(facts.boards[1].executive.kpis.length, 0, 'A current room reading is not a weekly series');
   for (const board of facts.boards) {
     assert.equal(board.executive.source_sections[1].state, 'unavailable');
     assert.match(board.body_md, /No wellbeing trend, diagnosis, score or progress is inferred/);
@@ -78,7 +77,7 @@ async function main() {
     const finalized = tool.finalizeBeforeToolCallParams({ ...prepared }, prepared);
     return tool.execute(id, finalized, signal);
   }
-  let reads = 0, writes = 0, secondFails = false;
+  let reads = 0, writes = 0, writeFails = false;
   const store = new Map();
   const receipt = payload => ({ details: { status: 'persisted',
     slug: `openclaw-pulse-presentation-${payload.boardId}`, agent_key: 'pulse', visibility: 'private' } });
@@ -87,7 +86,7 @@ async function main() {
     publisher: acting => ({ async execute(_id, payload) {
       acting.assertInvocationCurrent();
       writes++;
-      if (secondFails && payload.boardId === 'quiet-weekly-review') throw new Error('Connection lost after request');
+      if (writeFails) throw new Error('Connection lost after request');
       return receipt(payload);
     } }),
   });
@@ -113,16 +112,16 @@ async function main() {
   const completed = await invoke(tool);
   assert.equal(completed.details.status, 'partial');
   assert.equal(completed.details.publication, 'persisted');
-  assert.equal(completed.details.receipts.length, 2);
+  assert.deepEqual(completed.details.receipts.map(item => item.slug), ['openclaw-pulse-presentation-wellbeing-trends']);
   await invoke(tool);
   assert.equal(reads, 1);
-  assert.equal(writes, 2, 'Same-run confirmed receipts must not replay publication');
-  store.clear(); reads = 0; writes = 0; secondFails = true;
-  await assert.rejects(invoke(tool), /confirmed 1\/2.*do not retry/);
+  assert.equal(writes, 1, 'Same-run confirmed receipts must not replay publication');
+  store.clear(); reads = 0; writes = 0; writeFails = true;
+  await assert.rejects(invoke(tool), /confirmed 0\/1.*do not retry/);
   await assert.rejects(invoke(tool, {}, { ...hook, runId: 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff' }), /outcome is uncertain/);
-  assert.equal(reads, 1); assert.equal(writes, 2);
-  assert.equal([...store.values()][0].receipts[0].slug, 'openclaw-pulse-presentation-wellbeing-trends');
-  secondFails = false;
+  assert.equal(reads, 1); assert.equal(writes, 1);
+  assert.deepEqual([...store.values()][0].receipts, []);
+  writeFails = false;
   let releaseRead;
   const waiting = new Promise(resolve => { releaseRead = resolve; });
   const concurrent = createPulseRefreshTool({ context, store: new Map(),
@@ -134,6 +133,10 @@ async function main() {
   const rejected = createPulseRefreshTool({ context, store: new Map(), readFacts: async () => ({ ...facts, facts_sha256: 'wrong' }),
     publisher: () => ({ execute() { throw new Error('Invalid source reached publisher'); } }) });
   await assert.rejects(invoke(rejected), /source facts/);
+  const extraTarget = createPulseRefreshTool({ context, store: new Map(),
+    readFacts: async () => ({ ...facts, boards: [...facts.boards, { persona: 'pulse', boardId: 'quiet-weekly-review' }] }),
+    publisher: () => ({ execute() { throw new Error('Retired target reached publisher'); } }) });
+  await assert.rejects(invoke(extraTarget), /source facts/);
   const expired = createPulseRefreshTool({ context, store: new Map(), now: () => now + 300001,
     readFacts: async () => facts, publisher: () => ({ execute() { throw new Error('Expired source reached publisher'); } }) });
   await assert.rejects(invoke(expired), /source facts/);
@@ -190,8 +193,8 @@ async function main() {
     await assert.rejects(tools.presentation_publish_board.execute('unsafe', facts.boards[0]), /requires pulse_boards_refresh/);
     assert.equal(sourceReads, 0); assert.equal(persisted.length, 0);
     const refreshed = await invoke(tools.pulse_boards_refresh);
-    assert.equal(refreshed.details.receipts.length, 2);
-    assert.equal(sourceReads, 1); assert.equal(persisted.length, 2);
+    assert.deepEqual(refreshed.details.receipts.map(item => item.slug), ['openclaw-pulse-presentation-wellbeing-trends']);
+    assert.equal(sourceReads, 1); assert.equal(persisted.length, 1);
     for (const board of persisted) {
       assert.equal(board.metadata.runId, runId);
       assert.equal(board.metadata.acting_agent_id, 'main');
@@ -203,7 +206,7 @@ async function main() {
     revokeInCatalog = true;
     await assert.rejects(invoke(tools.pulse_boards_refresh, {}, { ...hook,
       runId: 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff' }), /Invocation revoked/);
-    assert.equal(persisted.length, 2, 'Native tool authority revoked during catalogue read must prevent the next POST');
+    assert.equal(persisted.length, 1, 'Native tool authority revoked during catalogue read must prevent the next POST');
     revoked = false; revokeInCatalog = false;
     sourceError = true;
     assert.equal((await fetch(origin + '/api/frost/presentation/pulse', { method: 'POST',
@@ -211,6 +214,6 @@ async function main() {
     revoked = true;
     assert.throws(() => invoke(tools.pulse_boards_refresh), /Invocation revoked/);
   } finally { await new Promise(resolve => server.close(resolve)); }
-  console.log('PULSE source facts, exact two receipts, native authority/revocation, no-replay and authenticated adapter controls passed');
+  console.log('PULSE source facts, exact receipt, native authority/revocation, no-replay and authenticated adapter controls passed');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

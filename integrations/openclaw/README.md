@@ -1191,7 +1191,7 @@ projection did not change any record.
 Keeper board refreshes use `keeper_board_snapshot {}` followed by
 `keeper_board_publish {snapshot_id, interpretation?}`. Code, not the model,
 constructs the factual content and executive metadata for the exact
-`source-coverage` and `knowledge-browser` products. The optional interpretation
+`source-coverage` product. The optional interpretation
 is fenced separately as unverified interpretation/proposed next steps; it
 cannot replace source values, timestamps, coverage or metadata.
 
@@ -1199,7 +1199,7 @@ The snapshot reads allowlisted native configuration declarations (never raw
 credentials/accounts), the complete current workspace `FROST.md`, Keeper
 capabilities, the latest 12 authorized observations by recorded time, and the
 existing configured infrastructure adapter. It preserves ordinary guidance,
-exact record values and returned validity/provenance, distinguishes declarations
+source coverage and the bounded observation count, distinguishes declarations
 from effective enforcement/health, and leaves uninspected estate areas unknown.
 It does not infer a Gateway-wide schedule count, semantic similarity score,
 live connector health or changes from an old board. Failed reads are explicit;
@@ -1208,8 +1208,8 @@ an unavailable record source is not an empty result.
 Snapshots are agent/session-bound, hash-checked and shared across factory
 contexts within the plugin generation. Concurrent collection is coalesced.
 Confirmed receipts are reused, while an uncertain write blocks automatic retry
-and identifies the unconfirmed canonical targets. Both exact persisted receipts
-are required for publication completion. Cancellation and admitted current native
+and identifies the unconfirmed canonical target. Its exact persisted receipt
+is required for publication completion. Cancellation and admitted current native
 tool authority apply to each outgoing request. This adds no alternate
 ingest path, approval bypass, action binding or estate mutation.
 
@@ -1221,6 +1221,14 @@ exact canonical rows/receipts first. Oversized factual registers fail rather
 than silently dropping rules or records. Publication proves storage, not source
 truth or rendered delivery. Historical summaries, shell discovery and legacy
 publication scripts are not fallbacks.
+
+The retired `knowledge-browser` and PULSE `quiet-weekly-review` rows are not
+deleted or migrated. An app update alone does not replace the independently
+installed `snfx-keeper-native` and `snfx-board-publisher` plugin packages or
+existing persisted native cron messages. Coordinate replacement of both packages
+and review/update those job contracts before enabling a refresh; old packages
+or messages still expect the retired targets and paired receipts. Do not replay
+old inputs or infer successful replacement from an app update.
 
 The two tools are optional native v2 tools. Deployment must review their actual
 selection/grants and linked publisher packaging; source availability is not
