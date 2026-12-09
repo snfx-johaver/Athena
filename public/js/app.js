@@ -1312,7 +1312,7 @@
         && action.receipt.scheduler_draft.readback_verified === true
         ? '<div class="fcc-action-preview"><span>Saved ' + (action.runtime === 'scout' ? 'work' : 'private') + ' unscheduled draft</span>' +
           escapeHtml(action.receipt.final_preview || '') + '</div>' +
-          '<a class="fcc-action-source" href="/#social">Open social scheduler</a>' : '') +
+          '<a class="fcc-action-source" href="/#social">Open Social</a>' : '') +
     '</div>';
   }
 
@@ -1649,7 +1649,7 @@
 
   function frostExecutiveView(board, report) {
     if (board.agent_key === 'curator' && board.slug === window.SNFXCuratorPulse?.SLUG) {
-      return '<div class="fcc-exec-empty"><strong>Media Pulse lives in Media</strong>' +
+      return '<div class="fcc-exec-empty"><strong>Overview lives in Media</strong>' +
         '<p>Library, requests, service readiness and pipeline actions are maintained once in Media.</p>' +
         '<a class="eb-button" href="/?mediaView=overview">Open Media overview</a> ' +
         '<a class="eb-button" href="/?mediaView=operations">Open Media operations</a></div>';
@@ -1834,12 +1834,12 @@
         '<a class="eb-button" href="/?socialView=draft-queue#social">Open Social Draft queue</a></div>';
     }
     if (key === 'grid') {
-      return '<div class="fcc-empty"><h3>Infrastructure Actions</h3>' +
-        '<p>Infrastructure findings, topology insights and follow-ups are maintained once in Architecture.</p>' +
-        '<a class="eb-button" href="/?architectureTab=actions">Open Architecture Actions</a></div>';
+      return '<div class="fcc-empty"><h3>Actions</h3>' +
+        '<p>Infrastructure findings, topology insights and follow-ups are maintained once in Grid.</p>' +
+        '<a class="eb-button" href="/?architectureTab=actions">Open Actions</a></div>';
     }
     if (key === 'curator') {
-      return '<div class="fcc-empty"><h3>Media Pulse</h3>' +
+      return '<div class="fcc-empty"><h3>Overview</h3>' +
         '<p>Media is maintained once, with service readiness, library charts and pipeline actions.</p>' +
         '<a class="eb-button" href="/?mediaView=overview">Open Media overview</a> ' +
         '<a class="eb-button" href="/?mediaView=operations">Open Media operations</a></div>';
@@ -2508,7 +2508,7 @@
     await loadFrostCommand(force);
     if (host.isConnected === false) return;
     if (!frostState.loaded) {
-      host.innerHTML = '<p class="fcc-empty" role="alert">Infrastructure actions could not be loaded.</p>' +
+      host.innerHTML = '<p class="fcc-empty" role="alert">Actions could not be loaded.</p>' +
         '<button type="button" class="eb-button" data-architecture-retry>Retry</button>';
       return;
     }

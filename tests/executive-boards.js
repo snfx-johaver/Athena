@@ -190,7 +190,7 @@ async function main() {
       }
     }
     assert.equal(products.title({ ...team, title: 'One-on-One Prep Board' }), 'One-on-One Prep Board');
-    assert.equal(products.title({ ...current, title: 'Infrastructure status - date' }), 'Infrastructure Actions');
+    assert.equal(products.title({ ...current, title: 'Infrastructure status - date' }), 'Actions');
     assert.equal(products.find({ ...current, agent_key: 'constructor' }), null);
     const household = { ...current, agent_key: 'hearth', slug: 'openclaw-hearth-presentation-household-pulse' };
     const communication = { ...household, slug: 'openclaw-hearth-presentation-communication' };
@@ -275,7 +275,7 @@ async function main() {
       return { input, started, opened, errors };
     }
     const result = await run();
-    assert.match(result.input.value, /Infrastructure Actions: Current finding/);
+    assert.match(result.input.value, /Actions: Current finding/);
     assert.match(result.input.value, /reviewed checksum: b{64}/);
     assert.equal(result.started, 1);
     assert.equal(result.opened, 1);

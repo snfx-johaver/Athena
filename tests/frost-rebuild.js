@@ -21,6 +21,18 @@ const FROST_CONTEXT_SKILL = fs.readFileSync(
   path.join(__dirname, '../integrations/openclaw/frost-core/skills/frost-context/SKILL.md'), 'utf8');
 const CAPABILITY_COMPOSITION_SKILL = fs.readFileSync(
   path.join(__dirname, '../integrations/openclaw/frost-core/skills/capability-composition/SKILL.md'), 'utf8');
+const PREVIOUS_NEXUS_COMMUNICATION_GUIDANCE = [
+  'Communication is a separate private NEXUS board, not part of Daily Brief + Open Loops or HEARTH.',
+  'Discover messaging_readiness by exact name with tool_search limit:1 and invoke the returned ID through tool_call with {} once.',
+  'Only accept schemaVersion:1, channel:whatsapp, connected:boolean, observedAt and scope:connection-only from its structured result.',
+  'Preserve the actual observedAt.',
+  'This is only the source-reported WhatsApp connection flag, not history authorization, send readiness or successful delivery.',
+  'Errors, denied/malformed evidence and unavailable tools mean unavailable, never disconnected.',
+  'Do not query raw whatsapp__get_connection_status or private history to work around the status-only path; do not infer Signal status from WhatsApp or transport reachability.',
+  'Inspect only supported connector readiness unless message content retrieval is independently authorized and necessary; do not infer unread counts, recent contacts or successful delivery from connector status.',
+  'No pairing, sends or security-sensitive controls.',
+  'Mail/calendar source failures must not erase independently observed Communication evidence or be presented as channel failures.',
+].join(' ');
 
 const fixture = {
   gateway: { port: 18789, auth: { token: 'fixture-old-gateway-token' } },
@@ -195,7 +207,7 @@ check('GRID refresh publishes one actionable target twice daily and offers only 
   assert.deepEqual(definition.schedule, { cron: '0 8,20 * * *', timeZone: 'Europe/Amsterdam' });
   const message = definition.nativeArguments.at(-1);
   assert.equal((message.match(/persona=grid; boardId=/g) || []).length, 1);
-  assert.match(message, /boardId=actions; title=Infrastructure Actions/);
+  assert.match(message, /boardId=actions; title=Actions/);
   assert.doesNotMatch(message, /boardId=infrastructure-pulse|boardId=graphs-insights/);
   assert.match(message, /next 08:00 or 20:00 refresh/);
   assert.match(message, /one concrete proposed next step/);
@@ -238,7 +250,7 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert(job.nativeArguments.includes('--declaration-key'));
   assert.match(job.nativeArguments.at(-1), /boardId=daily-brief/);
   assert.doesNotMatch(job.nativeArguments.at(-1), /boardId=open-loops/);
-  assert.match(job.nativeArguments.at(-1), /title=Daily Brief \+ Open Loops/);
+  assert.match(job.nativeArguments.at(-1), /title=Daily Brief \+ Tasks/);
   assert.match(job.nativeArguments.at(-1), /Discover presentation_catalog and presentation_publish_board by their exact tool names/);
   assert.match(job.nativeArguments.at(-1), /tool_search limit:1 for each exact tool name/);
   assert.match(job.nativeArguments.at(-1), /presentation_catalog only with \{"persona":"nexus"\}/);
@@ -333,6 +345,57 @@ check('installed Nexus evidence correction is an exact message-only revision-gua
   assert.throws(() => replaceExact('changed live prompt', anchor, NEXUS_SOURCE_GUIDANCE), /Missing/);
 });
 
+check('previous-release NEXUS cron guidance migrates to the renamed brief without relaxing guards', () => {
+  const now = Date.now();
+  const previousBrief = 'persona=nexus; boardId=daily-brief; title=Daily Brief + Open Loops';
+  const currentBrief = 'persona=nexus; boardId=daily-brief; title=Daily Brief + Tasks';
+  const communication = 'persona=nexus; boardId=communication; title=Communication';
+  const before = {
+    id: 'legacy-nexus',
+    declarationKey: 'frost-private-nexus-boards',
+    name: 'Operator label nexus',
+    configRevision: 'opaque-before',
+    enabled: true,
+    agentId: 'main',
+    sessionTarget: 'isolated',
+    schedule: { kind: 'cron', expr: '17 6 * * 1-5', tz: 'Pacific/Auckland' },
+    delivery: { mode: 'none', channel: 'last' },
+    payload: { kind: 'agentTurn', toolsAllow: ['presentation_catalog', 'tool_search'],
+      message: [
+        'Preserve this locally reviewed guidance.',
+        PREVIOUS_NEXUS_COMMUNICATION_GUIDANCE,
+        previousBrief,
+        communication,
+      ].join('\n') },
+    state: { lastStatus: 'ok', nextRunAtMs: now + 60000 },
+  };
+  const originalMessage = before.payload.message;
+  const plan = communicationCronPatch(before);
+  assert.equal(plan.status, 'update');
+  assert.equal(plan.request.expectedConfigRevision, before.configRevision);
+  assert.equal(plan.request.patch.payload.message,
+    `Preserve this locally reviewed guidance.\n${currentBrief}`);
+  assert.equal(before.payload.message, originalMessage, 'Planning is read-only');
+  const after = { ...before, configRevision: 'opaque-after',
+    payload: { ...before.payload, ...plan.request.patch.payload } };
+  assert(verifyCommunicationCronReadback(before, after, now));
+  assert.deepEqual(communicationCronPatch(after), { status: 'current', id: before.id });
+  assert.deepEqual(after.schedule, before.schedule);
+  assert.deepEqual(after.payload.toolsAllow, before.payload.toolsAllow);
+
+  for (const message of [
+    `${originalMessage}\n${previousBrief}`,
+    `${originalMessage}\n${currentBrief}`,
+    `${originalMessage}\n${PREVIOUS_NEXUS_COMMUNICATION_GUIDANCE}`,
+    originalMessage.replace('Daily Brief + Open Loops or HEARTH',
+      'Daily Brief + Unrecognized or HEARTH'),
+  ]) {
+    assert.throws(() => communicationCronPatch({ ...before,
+      payload: { ...before.payload, message } }), /Missing or ambiguous/);
+  }
+  assert.throws(() => communicationCronPatch({ ...before, agentId: 'worker' }), /Expected an idle/);
+});
+
 check('installed Communication jobs migrate without changing schedule, authority, local guidance or receipts', () => {
   const now = Date.now();
   const makeJob = role => ({ id: `native-${role}`, declarationKey: `frost-private-${role}-boards`,
@@ -343,7 +406,7 @@ check('installed Communication jobs migrate without changing schedule, authority
     payload: { kind: 'agentTurn', toolsAllow: ['presentation_catalog', 'tool_search'],
       message: role === 'nexus'
         ? 'Preserve this locally reviewed guidance.\n' + DOMAIN_SOURCE_GUIDANCE.nexus
-          + '\npersona=nexus; boardId=daily-brief; title=Daily Brief + Open Loops'
+          + '\npersona=nexus; boardId=daily-brief; title=Daily Brief + Tasks'
           + '\npersona=nexus; boardId=communication; title=Communication'
         : 'Old household and Communication refresh instructions.' },
     state: { lastStatus: 'ok', nextRunAtMs: now + 60000 } });
@@ -399,11 +462,11 @@ check('installed Communication jobs migrate without changing schedule, authority
   const nexus = makeJob('nexus');
   const mixed = { ...nexus, payload: { ...nexus.payload,
     message: `Local guidance\r\n${DOMAIN_SOURCE_GUIDANCE.nexus}\n`
-      + 'persona=nexus; boardId=daily-brief; title=Daily Brief + Open Loops\r\n'
+      + 'persona=nexus; boardId=daily-brief; title=Daily Brief + Tasks\r\n'
       + 'persona=nexus; boardId=communication; title=Communication\nKeep this exact local line' } };
   const mixedPlan = communicationCronPatch(mixed);
   assert.equal(mixedPlan.request.patch.payload.message,
-    'Local guidance\r\npersona=nexus; boardId=daily-brief; title=Daily Brief + Open Loops\r\nKeep this exact local line');
+    'Local guidance\r\npersona=nexus; boardId=daily-brief; title=Daily Brief + Tasks\r\nKeep this exact local line');
   for (const change of [{ configRevision: '' }, { declarationKey: 'unrelated' }, { agentId: 'worker' },
     { name: 'frost-private-hearth-boards' },
     { delivery: { mode: 'announce' } }, { state: { runningAtMs: now } },

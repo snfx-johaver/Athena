@@ -139,7 +139,7 @@
     return {
       ...sourceBoards[0], slug: forge ? forgeBuildSlug : gridActionsSlug,
       agent_key: forge ? 'forge' : sourceBoards[0].agent_key,
-      title: forge ? 'Build & Delivery' : 'Infrastructure Actions',
+      title: forge ? 'Build & Delivery' : 'Actions',
       ...(forge ? { section: 'forge' } : {}),
       sourceBoards, historyBoards, retainedActionBoards, actionControls: [...controls.values()],
       metadata: { ...sourceBoards[0].metadata, action_items: [], executive: {

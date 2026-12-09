@@ -56,13 +56,13 @@
 | Board(s) | Data source / backend | Lens | Flags / initial state | State / target conflict |
 | --- | --- | --- | --- | --- |
 | Security Posture; Risk Watch | Native source evidence -> `/api/frost/boards` | SENTINEL | Private; jobs disabled | works: GRID-directed suggestions, never a gate |
-| Media Pulse | Existing Media section / `/api/curator/overview` | CURATOR | Private; no duplicate refresh | works; keep existing section |
-| Infrastructure Actions | `infrastructure_inspect` -> presentation infrastructure endpoint | GRID | Private; disabled job; 08:00/20:00 when explicitly configured | works |
+| Overview | Existing Media section / `/api/curator/overview` | CURATOR | Private; no duplicate refresh | works; keep existing section |
+| Actions | `infrastructure_inspect` -> presentation infrastructure endpoint | GRID | Private; disabled job; 08:00/20:00 when explicitly configured | works |
 | Home | Existing Home section / HA | HEARTH | Private; no duplicate refresh | works |
 | Research & Learning | Private research and learning evidence | ATLAS | Private; disabled jobs | works; no work-only strategy persona |
-| Daily Brief + Open Loops; Communication | Private board roll-up / authenticated task observations | NEXUS | Private; disabled jobs | works: freshness/coverage explicit; board-token tool cannot read owner task ledger |
+| Daily Brief + Tasks | Private board roll-up / authenticated task observations | NEXUS | Private; disabled jobs | works: freshness/coverage explicit; board-token tool cannot read owner task ledger |
 | Retired HUB/work boards | Retained historical records | Retired | Hidden from active reads/RAG/catalogue | Never republish old people content as ECHO evidence |
-| Frost Health | Observed gateway/task status | ECHO | Private; disabled jobs | works for measured status; voice/eval/cost sources explicitly unavailable |
+| AI Health | Observed gateway/task status | ECHO | Private; disabled jobs | works for measured status; voice/eval/cost sources explicitly unavailable |
 | Build & Delivery | `repository_inspect`, task records | FORGE | Private; disabled job | works |
 | Data, Models & Governance; Knowledge Source Browser | `keeper_board_snapshot` / `keeper_board_publish` | KEEPER | Private; disabled jobs | works; Graph dependency |
 | Wealth & Risk; AI Spend | Quotes / configured usage; no verified bank connector | AUREUS | Private; disabled jobs | stub for holdings/cash-flow; never invent holdings |
