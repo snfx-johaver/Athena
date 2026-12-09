@@ -224,7 +224,7 @@
     if (capability.attributes?.stale === true) return 'Stale data source';
     const updated = Date.parse(capability.observedAt || '');
     if (!Number.isFinite(updated) || updated > now + 60000) return 'Not specified';
-    // Light/vehicle observedAt is HA's last state change, not its last successful poll.
+    // Unchanged HA readings need not advance observedAt; vehicle measurement freshness is projected separately.
     return !/^(?:vehicle|light)\./.test(role(capability)) && now - updated > age * 60000 ? 'Stale data source' : undefined;
   }
   function stateText(capability) {
@@ -535,8 +535,30 @@
     const gauge = number !== undefined && number >= 0 && number <= max && !health(capability);
     return `<div class="frost-ha-indicator" data-state="${escape(health(capability) ? 'unavailable' : capability.state)}" data-presentation="${escape(capability.presentation || 'state')}"><dt class="frost-ha-indicator-heading">${capability.showIcon !== false ? iconHtml(vehicleIcon(capability)) : ''}<span${capability.showName === false ? ' class="frost-ha-sr-only"' : ''}>${escape(capability.label || capability.kind.replace('vehicle.', '').replace(/_/g, ' '))}</span></dt><dd${capability.showState === false ? ' class="frost-ha-sr-only"' : ''}>${escape(vehicleValue(capability))}</dd>${gauge && capability.presentation === 'bar' ? `<meter min="0" max="${max}" value="${number}" aria-label="${escape(capability.label)}"></meter>${capability.targetValue !== undefined ? `<span class="frost-ha-charge-target">Target ${capability.targetValue}%</span>` : ''}` : ''}</div>`;
   }
+  function vehicleProvenance(capability) {
+    const source = capability?.attributes?.provenance;
+    if (!source) return '';
+    const measured = Number.isFinite(Date.parse(source.measuredAt || ''))
+      ? 'Measured ' + source.measuredAt + ' via ' + source.measurementSourceLabel : 'Measurement time unavailable';
+    return 'Source: ' + source.label + ' (' + stateText(source) + '); ' + measured
+      + (source.reportedState !== undefined ? '; reported state: ' + source.reportedState : '');
+  }
+  function isVehicleCharging(capability) {
+    return capability && !health(capability)
+      && (capability.attributes?.displayState === 'charging' || capability.state === 'charging');
+  }
   function vehicleValue(capability) {
+    if (health(capability) === 'Stale data source' && capability?.attributes?.provenance
+        && (role(capability) === 'vehicle.range' || ['range', 'engine_range'].includes(capability.attributes.cardSlot))) {
+      return stateText(capability) + ' (stale)';
+    }
     if (health(capability)) return displayValue(capability);
+    if (capability.attributes?.displayState === 'charging') return 'Charging';
+    if (capability.attributes?.displayState === 'plugged_in') return 'Plugged in';
+    if (capability.state === 'notReadyForCharging'
+        && (role(capability) === 'vehicle.charging' || ['charge_state', 'charging'].includes(capability.attributes?.cardSlot))) {
+      return 'Not ready for charging';
+    }
     if (capability.attributes?.cardProfile === 'vehicle_card_v1') {
       const slot = capability.attributes.cardSlot;
       const slots = {
@@ -712,7 +734,7 @@
       control = actionButton(item, action, item.state === 'on' ? 'Turn off' : 'Turn on', revision,
         disabled || !['on', 'off'].includes(item.state));
     }
-    return `<div><dt>${escape(label)}</dt><dd>${escape(vehicleValue(item))}</dd>${control}</div>`;
+    return `<div${item.attributes?.provenance ? ` title="${escape(vehicleProvenance(item))}"` : ''}><dt>${escape(label)}</dt><dd>${escape(vehicleValue(item))}</dd>${control}</div>`;
   }
   function cardCommand(vehicle, action, label, revision, confirmation) {
     if (action === 'refresh_vehicle_data') {
@@ -728,13 +750,13 @@
   function cardIndicator(vehicle, slot, label) {
     const item = cardSlot(vehicle, slot);
     if (!item) return `<div class="frost-ha-card-indicator">${escape(label)}<strong>Not exposed</strong></div>`;
-    return `<button type="button" class="frost-ha-card-indicator" data-ha-detail="${escape(item.id)}">${iconHtml(vehicleIcon(item))}<span>${escape(label)}<strong>${escape(vehicleValue(item))}</strong></span></button>`;
+    return `<button type="button" class="frost-ha-card-indicator" data-ha-detail="${escape(item.id)}"${item.attributes?.provenance ? ` title="${escape(vehicleProvenance(item))}"` : ''}>${iconHtml(vehicleIcon(item))}<span>${escape(label)}<strong>${escape(vehicleValue(item))}</strong></span></button>`;
   }
   function cardMoreInfo(item, revision) {
     const controls = ['vehicle.lock_state', 'vehicle.lock'].includes(item.kind)
       ? `<div class="frost-ha-card-commands">${actionButton(item, 'lock', 'Lock', revision, Boolean(health(item)))}${actionButton(item, 'unlock', 'Unlock', revision, Boolean(health(item)))}</div>`
       : '';
-    return `<section class="frost-ha-widget frost-ha-card-detail"><h3>${escape(item.label)}</h3><p>${escape(vehicleValue(item))}</p>${controls}<p class="frost-ha-feedback" role="status" aria-live="polite"></p></section>`;
+    return `<section class="frost-ha-widget frost-ha-card-detail"><h3>${escape(item.label)}</h3><p>${escape(vehicleValue(item))}</p>${item.attributes?.provenance ? `<p class="frost-ha-note">${escape(vehicleProvenance(item))}</p>` : ''}${controls}<p class="frost-ha-feedback" role="status" aria-live="polite"></p></section>`;
   }
   function cardMapDetails(vehicle, revision) {
     const location = cardSlot(vehicle, 'location');
@@ -757,13 +779,13 @@
   }
   function cardRange(vehicle) {
     const battery = cardSlot(vehicle, 'battery_soc'), range = cardSlot(vehicle, 'range'), target = cardSlot(vehicle, 'charge_target');
-    const charging = cardSlot(vehicle, 'charge_state');
+    const charging = cardSlot(vehicle, 'charge_state') || cardSlot(vehicle, 'charging');
     const charge = numeric(battery?.state), goal = numeric(target?.state);
     const valid = !health(battery) && charge !== undefined && charge >= 0 && charge <= 100;
     const targetValid = !health(target) && goal !== undefined && goal >= 0 && goal <= 100;
     const color = charge >= 80 ? '#2e7d32' : charge >= 60 ? '#66bb6a' : charge >= 40 ? '#ffd54f' : charge >= 20 ? '#f0ad4e' : '#d9534f';
-    const batteryIcon = `<span class="frost-ha-card-battery${!health(charging) && charging.state === 'charging' ? ' is-charging' : ''}">${iconHtml('battery')}</span>`;
-    const content = [battery, range].map((item, index) => item ? `<button type="button" data-ha-detail="${escape(item.id)}">${index === 0 ? batteryIcon : ''}${escape(vehicleValue(item))}</button>` : `<span>${index === 0 ? batteryIcon : ''}Not exposed</span>`).join('');
+    const batteryIcon = `<span class="frost-ha-card-battery${isVehicleCharging(charging) ? ' is-charging' : ''}">${iconHtml('battery')}</span>`;
+    const content = [battery, range].map((item, index) => item ? `<button type="button" data-ha-detail="${escape(item.id)}"${item.attributes?.provenance ? ` title="${escape(vehicleProvenance(item))}"` : ''}>${index === 0 ? batteryIcon : ''}${escape(vehicleValue(item))}</button>` : `<span>${index === 0 ? batteryIcon : ''}Not exposed</span>`).join('');
     return `<div class="frost-ha-card-range" style="--ha-charge:${valid ? charge : 0}%;--ha-charge-color:${color}"><div>${content}</div><div class="frost-ha-card-range-bar">${targetValid ? `<span class="frost-ha-card-target" style="left:${goal}%" title="Charge target ${goal}%" aria-label="Charge target ${goal}%"></span>` : '<span class="frost-ha-card-target-unavailable">Charge target unavailable</span>'}</div></div>`;
   }
   function renderVehicleCard(vehicle, config, revision) {
@@ -807,7 +829,7 @@
       ['liability', 'Liability insurance'], ['recall', 'Pending recall'], ['inspection_expiry', 'Inspection expiry'],
       ['registration', 'Registration date']]);
     const pages = { charging, climate, locks, heating, location, details };
-    const chargingNotice = cardSlot(vehicle, 'charge_state')?.state === 'charging';
+    const chargingNotice = isVehicleCharging(cardSlot(vehicle, 'charge_state') || cardSlot(vehicle, 'charging'));
     const climateNotice = cardSlot(vehicle, 'climate_state')?.state !== 'off';
     const lockNotice = lock?.state !== 'locked' || ['opening_doors', 'opening_windows'].some(slot => cardSlot(vehicle, slot)?.state === 'on');
     const heatingNotice = ['window_heating', 'preheater'].some(slot => cardSlot(vehicle, slot)?.state === 'on');

@@ -454,6 +454,114 @@ check('profile slots give Companion readings semantic icons and states, and char
   assert.doesNotMatch(widgets.renderCar(data), /frost-ha-card-battery is-charging/);
 });
 
+function measuredCar() {
+  const attributes = { vehicleId: 'measured-car', cardProfile: 'vehicle_card_v1' };
+  const item = (id, slot, state, unit = null) => capability(id, 'vehicle.reading', state, {
+    label: id, unit, attributes: { ...attributes, cardSlot: slot },
+  });
+  return {
+    version: 1, companionVersion: 'fixture', generatedAt: new Date(now).toISOString(), revision: 'measurement',
+    groups: { home: [], lights: [], energy: [], vehicles: ['state', 'charging', 'power', 'plug', 'range', 'engine', 'update', 'soc'], security: [], environment: [] },
+    capabilities: [
+      item('state', 'charge_state', 'notReadyForCharging'), item('charging', 'charging', 'notReadyForCharging'),
+      item('power', 'charge_power', '3.2', 'kW'), item('plug', 'plug_state', 'off'),
+      item('range', 'range', 256, 'km'), item('engine', 'engine_range', 999, 'km'),
+      item('update', 'last_updated', new Date(now).toISOString()), item('soc', 'battery_soc', 91, '%'),
+    ],
+  };
+}
+check('positive measured vehicle power overrides a contradictory enum without replacing raw state or action identity', () => {
+  const { projectSnapshot } = require('../lib/homeAutomationCompanion');
+  const data = measuredCar();
+  data.capabilities.find(item => item.id === 'power').label = 'Charge power <measured>';
+  const projected = projectSnapshot(data, now);
+  const charging = projected.capabilities.find(item => item.id === 'charging');
+  assert.equal(charging.state, 'notReadyForCharging');
+  assert.equal(charging.attributes.displayState, 'charging');
+  assert.deepEqual(charging.controls, []);
+  const html = widgets.renderCar(projected);
+  assert.match(html, /data-ha-detail="charging"[^>]*>[\s\S]*?<strong>Charging<\/strong>/);
+  assert.match(html, /frost-ha-card-battery is-charging/);
+  assert.match(html, /Source: Charge power &lt;measured&gt; \(3.2 kW\)/);
+  const detail = widgets.cardMoreInfo(charging, projected.revision);
+  assert.match(detail, /Measured .* via update/);
+  assert.match(detail, /reported state: notReadyForCharging/);
+  assert.doesNotMatch(detail, /data-ha-action=/);
+  for (const [value, unit] of [[3200, 'W'], [0.0032, 'MW']]) {
+    const candidate = structuredClone(data);
+    Object.assign(candidate.capabilities.find(item => item.id === 'power'), { state: value, unit });
+    assert.equal(projectSnapshot(candidate, now).capabilities.find(item => item.id === 'charging').attributes.displayState, 'charging');
+  }
+  for (const change of [
+    power => { power.state = 0; }, power => { power.state = -1; }, power => { power.unit = 'kWh'; },
+    power => { power.available = false; }, power => { power.attributes.stale = true; },
+    power => { power.attributes.vehicleId = 'other-car'; },
+    power => { power.kind = 'energy.grid'; power.attributes = { gridPositive: 'import' }; },
+  ]) {
+    const candidate = measuredCar();
+    change(candidate.capabilities.find(item => item.id === 'power'));
+    assert.equal(projectSnapshot(candidate, now).capabilities.find(item => item.id === 'charging').attributes.displayState, undefined);
+  }
+});
+check('explicit charging can override the enum but connection and charger enablement do not invent active charging', () => {
+  const { projectSnapshot } = require('../lib/homeAutomationCompanion');
+  const data = measuredCar();
+  data.capabilities.find(item => item.id === 'power').state = 0;
+  const indicator = () => projectSnapshot(data, now).capabilities.find(item => item.id === 'charging');
+  const state = data.capabilities.find(item => item.id === 'state');
+  state.state = 'charging';
+  assert.equal(indicator().attributes.displayState, 'charging');
+  state.state = 'notReadyForCharging';
+  const plug = data.capabilities.find(item => item.id === 'plug');
+  plug.state = 'connected';
+  assert.equal(indicator().attributes.displayState, 'plugged_in');
+  assert.match(widgets.renderCar(projectSnapshot(data, now)), /<strong>Plugged in<\/strong>/);
+  assert.doesNotMatch(widgets.renderCar(projectSnapshot(data, now)), /frost-ha-card-battery is-charging/);
+  plug.state = 'charging';
+  assert.equal(indicator().attributes.displayState, 'charging');
+  plug.state = 'off';
+  state.kind = 'vehicle.switch';
+  state.state = 'on';
+  assert.equal(indicator().attributes.displayState, undefined);
+  state.kind = 'vehicle.reading';
+  state.state = 'notReadyForCharging';
+  state.attributes.displayState = 'charging';
+  state.attributes.provenance = { label: 'untrusted-input' };
+  assert.equal(indicator().attributes.displayState, undefined);
+  assert.notEqual(indicator().attributes.provenance.label, 'untrusted-input');
+});
+check('selected range keeps its own value and provenance with a strict 30-minute vehicle measurement deadline', () => {
+  const { projectSnapshot } = require('../lib/homeAutomationCompanion');
+  const data = measuredCar();
+  const range = data.capabilities.find(item => item.id === 'range');
+  const update = data.capabilities.find(item => item.id === 'update');
+  range.observedAt = new Date(now - 48 * 3600000).toISOString();
+  const projectedRange = () => projectSnapshot(data, now).capabilities.find(item => item.id === 'range');
+  assert.notEqual(projectedRange().attributes.stale, true, 'An unchanged range remains fresh after a confirmed vehicle update');
+  assert.equal(projectedRange().attributes.provenance.observedAt, range.observedAt);
+  assert.equal(projectedRange().attributes.provenance.measuredAt, update.state);
+  assert.equal(projectedRange().attributes.provenance.capabilityId, 'range', 'Never substitute primary-engine range or estimate from SoC');
+  update.state = new Date(now - 30 * 60000).toISOString();
+  assert.notEqual(projectedRange().attributes.stale, true);
+  update.state = new Date(now - 30 * 60000 - 1).toISOString();
+  assert.equal(projectedRange().attributes.stale, true, 'A fresh HA envelope does not refresh the vehicle measurement');
+  assert.match(projectedRange().attributes.reason, /older than 30 minutes/);
+  assert.match(widgets.renderCar(projectSnapshot(data, now)), /256 km \(stale\)/);
+  assert.match(widgets.cardMoreInfo(projectedRange(), data.revision), /Source: range \(256 km\); Measured/);
+  assert.doesNotMatch(widgets.renderCar(projectSnapshot(data, now)), /frost-ha-card-battery is-charging/,
+    'Old positive power cannot override the enum');
+  update.state = new Date(now + 61000).toISOString();
+  assert.equal(projectedRange().attributes.stale, true);
+  assert.match(projectedRange().attributes.reason, /in the future/);
+  data.capabilities = data.capabilities.filter(item => item.id !== 'update');
+  data.groups.vehicles = data.groups.vehicles.filter(id => id !== 'update');
+  range.observedAt = new Date(now - 30 * 60000 - 1).toISOString();
+  assert.equal(projectedRange().attributes.stale, true, 'Without a vehicle update timestamp, use the actual source last_updated');
+  range.observedAt = null;
+  assert.equal(projectedRange().attributes.stale, true, 'Missing measurement time is not fresh');
+  assert.match(projectedRange().attributes.reason, /time is unavailable/);
+});
+
 async function checkControls() {
   const listeners = new Map(), feedback = { textContent: '' }, errors = [], actions = [];
   const root = {

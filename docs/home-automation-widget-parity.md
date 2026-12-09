@@ -88,6 +88,23 @@ main card until closed; opening one never sends a device action.
 The separately selected climate entity is a read-only row, distinct from the
 climate state sensor; it grants no thermostat controls.
 
+Car range retains the explicitly selected Companion range source, never an
+estimate from battery percentage or a substitute primary-engine range. Range
+and charging readings are stale after 30 minutes without a vehicle measurement.
+The same vehicle's exposed `last_updated` timestamp value takes precedence over
+HA observation timestamps, so an unchanged range can remain current after a
+confirmed vehicle update. Without that timestamp, freshness uses the source's
+HA `last_updated` (`observedAt`), not the snapshot generation time. Missing or
+invalid measurement times are not fresh.
+
+Positive, available same-vehicle charging power in W/kW/MW or an explicit
+read-only charging state can override `notReadyForCharging` for display.
+Household grid power and a charger-enable switch never establish charging;
+plug connection alone is shown as **Plugged in**, not active charging.
+The original state, action identity and permissions remain unchanged.
+Range/charging tooltips and indicator details expose the measured source, value
+and measurement timestamp; a derived state also retains the reported enum.
+
 Companion must explicitly approve every source, switch and bounded native action.
 Number bounds and selection options are checked against the latest snapshot on
 every action. Stop charging requires the configurable confirmation text.
