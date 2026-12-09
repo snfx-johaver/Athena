@@ -131,11 +131,14 @@ async function main() {
     const failures = [];
     let attempts = 0;
     let enabled = false;
+    const contention = Object.assign(new Error('canceling statement due to lock timeout'), {
+      code: '55P03', indexedCount: 1,
+    });
     const service = createKeeperGraphSyncService({
       syncGraph: async () => ({ revision: 'graph-confirmed' }),
       syncEmbeddings: async () => {
         attempts++;
-        if (attempts === 1) throw new Error('fixture embedding failure');
+        if (attempts === 1) throw contention;
       },
       enabled: () => enabled,
       owner: 'private-owner',
@@ -148,7 +151,8 @@ async function main() {
     enabled = true;
     assert.deepEqual(await service.refresh(), { revision: 'graph-confirmed' },
       'an embedding failure does not invalidate a committed graph receipt');
-    assert.equal(failures[0].error.message, 'fixture embedding failure');
+    assert.equal(failures[0].error, contention, 'the scheduler reports the original lock error and partial progress');
+    assert.equal(failures[0].error.indexedCount, 1);
     assert.deepEqual(failures[0].context, { trigger: 'manual', stage: 'embeddings' });
     timers.callback();
     await nextTurn();

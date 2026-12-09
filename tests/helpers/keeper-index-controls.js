@@ -20,7 +20,9 @@ async function keeperIndexControls(pool) {
   }
   await pool.query(`INSERT INTO keeper.identities(owner,namespace,source_key,entity_id,observed_at)
     VALUES($1,'athena:content','hidden-index-fixture',$2,now())`, [owner, hidden]);
+  let onQuery = () => {};
   const query = async (sql, params) => {
+    onQuery(sql);
     if (sql.includes('FROM pg_extension')) return { rows: [{ extname: 'vector', nspname: 'public' }] };
     if (sql.includes('INSERT INTO keeper.revision_embeddings')) {
       assert(sql.includes('$4::public.vector'), 'the canonical indexer owns vector writes');
@@ -62,6 +64,7 @@ async function keeperIndexControls(pool) {
     await pool.query("UPDATE keeper.revisions SET status='retracted' WHERE owner=$1", [owner]);
     calls = 0;
     onEmbed = async () => {};
+    onQuery = () => {};
   }
   try {
     for (const limit of [0, 51, 1.5, '5']) {
@@ -108,6 +111,22 @@ async function keeperIndexControls(pool) {
     onEmbed = async () => {};
     assert.equal((await service.reconcileIndex(owner)).indexed.length, 1, 'retry indexes only the failed remainder');
     assert.equal((await service.reconcileIndex(owner)).indexed.length, 0);
+
+    await reset();
+    await observation();
+    await observation();
+    const contention = Object.assign(new Error('canceling statement due to lock timeout'), { code: '55P03' });
+    onQuery = sql => {
+      if (calls === 2 && sql === 'SELECT owner FROM keeper.owners WHERE owner=$1 FOR UPDATE') throw contention;
+    };
+    await assert.rejects(service.reconcileIndex(owner), error =>
+      error === contention && error.code === '55P03' && error.indexedCount === 1,
+    'owner-lock contention must surface unchanged with previously committed progress');
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM keeper.revision_embeddings WHERE owner=$1', [owner])).rows[0].n, 1);
+    onQuery = () => {};
+    assert.equal((await service.reconcileIndex(owner)).indexed.length, 1,
+      'the contended assertion remains eligible next cycle; it is not skipped as bad data');
+
     await reset();
     await observation();
     await observation();
