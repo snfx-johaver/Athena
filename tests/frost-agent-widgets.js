@@ -717,7 +717,7 @@ const snapshot = {
     const result = agentBoardSummary('keeper', { boards: { boards: [legacy, guide, privateReport, workReport] } }, now);
     assert.equal(result.reports.length, 1);
     assert.equal(result.open, 1);
-    assert.equal(result.missing, 1);
+    assert.equal(result.missing, 0);
     assert.equal(result.products[0].title, 'Data, Models & Governance');
     assert.deepEqual(Array.from(result.products[0].reports, report => report.domain), ['Private']);
     assert(result.reports.every(report => report.board.slug !== legacy.slug));
@@ -1709,27 +1709,32 @@ const snapshot = {
       visible: () => true, leave() {}, async fetchImpl(url) {
         return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
           : url.includes('boards')
-          ? { boards: [canonicalReport('pulse', 'wellbeing-trends'),
-            canonicalReport('pulse', 'quiet-weekly-review')].slice(0, current), tabs: [] }
+            ? (() => {
+              const report = canonicalReport('pulse', 'wellbeing-trends');
+              report.metadata.executive.items = current === 1
+                ? [] : [{ id: 'finding', title: 'Recorded finding', status: 'open' }];
+              return { boards: current === 1 ? [report]
+                : [report, canonicalReport('pulse', 'quiet-weekly-review')], tabs: [] };
+            })()
           : { tasks: [] } };
       } });
     widgets.add(CATALOG.find(item => item.agentKey === 'pulse'));
     widgets.start();
     await new Promise(resolve => setImmediate(resolve));
     const panel = registered.get('agent-pulse'), body = panel.children[1];
-    const metric = body.children[0], reading = metric.children[2];
+    const metric = body.children[1], reading = metric.children[2];
     reading.animate = () => { animations++; };
     await widgets.refresh();
     assert.equal(animations, 0);
     current = 2;
     await widgets.refresh();
-    assert.equal(body.children[0], metric);
-    assert.equal(reading.textContent, '2');
+    assert.equal(body.children[1], metric);
+    assert.equal(reading.textContent, '1');
     assert.equal(animations, 1);
     context.window.matchMedia = () => ({ matches: true });
     current = 1;
     await widgets.refresh();
-    assert.equal(reading.textContent, '1');
+    assert.equal(reading.textContent, '0');
     assert.equal(animations, 1);
     context.window.matchMedia = () => ({ matches: false });
     const portrait = panel.children[0].children[0];

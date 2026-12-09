@@ -110,11 +110,11 @@ export function createKeeperBoardTools({
       as_of: snapshot.facts.as_of, ...snapshot.facts.review,
       publication: snapshot.status,
       confirmed_receipts: snapshot.receipts,
-      instruction: 'Interpret only these source outcomes. keeper_board_publish constructs both factual boards and metadata from this snapshot; do not recreate or edit them.' });
+      instruction: 'Interpret only these source outcomes. keeper_board_publish constructs the factual board and metadata from this snapshot; do not recreate or edit them.' });
   }
   const snapshotTool = bindReadTool({
     name: 'keeper_board_snapshot',
-    description: 'Read current native configuration/guidance, Keeper capabilities and 12 latest observations, plus configured infrastructure evidence. Creates an immutable session-bound factual snapshot for both canonical Keeper boards. No estate changes, work/Scout reads or semantic ingestion. Returns compact review, not model-authored facts.',
+    description: 'Read current native configuration/guidance, Keeper capabilities and 12 latest observations, plus configured infrastructure evidence. Creates an immutable session-bound factual snapshot for the canonical Keeper board. No estate changes, work/Scout reads or semantic ingestion. Returns compact review, not model-authored facts.',
     parameters: empty,
     async execute(callId, params, signal, acting) {
       input(params);
@@ -181,7 +181,7 @@ export function createKeeperBoardTools({
   const prepared = new WeakMap(), finalized = new WeakMap();
   const publishTool = {
     name: 'keeper_board_publish',
-    description: 'Publish BOTH canonical private Keeper boards from the exact immutable keeper_board_snapshot. Code preserves factual rows, source identities and executive metadata; optional AI interpretation is clearly separate. Reuses confirmed receipts, never retries an uncertain write. No estate changes or new authority.',
+    description: 'Publish the canonical private Keeper board from the exact immutable keeper_board_snapshot. Code preserves factual rows, source identities and executive metadata; optional AI interpretation is clearly separate. Reuses confirmed receipts, never retries an uncertain write. No estate changes or new authority.',
     parameters: publishSchema,
     async prepareBeforeToolCallParams(value, { toolCallId, hookContext, signal } = {}) {
       const acting = bindNativeRun(context, toolCallId, hookContext);
@@ -255,7 +255,7 @@ export function createKeeperBoardTools({
           await assertAllowed();
         } catch (error) {
           snapshot.status = 'uncertain';
-          throw new Error(`Keeper publication interrupted; confirmed ${snapshot.receipts.length}/2; unconfirmed targets: ${remaining() || 'none, receipts retained'}. Write outcome may be uncertain; do not retry. ${error.message}`, { cause: error });
+          throw new Error(`Keeper publication interrupted; confirmed ${snapshot.receipts.length}/${payloads.length}; unconfirmed targets: ${remaining() || 'none, receipts retained'}. Write outcome may be uncertain; do not retry. ${error.message}`, { cause: error });
         }
         snapshot.status = 'publishing';
       }

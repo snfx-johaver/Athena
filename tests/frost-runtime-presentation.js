@@ -704,7 +704,7 @@ async function main() {
     'The direct target schema must remain bounded rather than copying full widget metadata');
   const keeperCatalog = (await invoke('presentation_catalog', { persona: 'keeper' })).details;
   assert.deepEqual(keeperCatalog.boards.personas, ['keeper']);
-  assert.deepEqual(keeperCatalog.boards.targets.map(target => target.id), ['source-coverage', 'knowledge-browser']);
+  assert.deepEqual(keeperCatalog.boards.targets.map(target => target.id), ['source-coverage']);
   assert.equal(keeperCatalog.catalog, undefined);
   assert(Buffer.byteLength(JSON.stringify(keeperCatalog)) < 1500, 'Scoped catalogue must stay bounded');
   const nexusCatalog = (await invoke('presentation_catalog', { persona: 'nexus' })).details;
@@ -759,7 +759,7 @@ async function main() {
   assert.equal((await invoke('presentation_publish_board', board)).details.status, 'persisted');
   const payload = JSON.parse(requests.at(-1).body).boards[0];
   assert.equal(payload.slug, 'openclaw-grid-presentation-actions');
-  assert.equal(payload.title, 'Infrastructure Actions', 'A producer headline must not rename the catalogue product');
+  assert.equal(payload.title, 'Actions', 'A producer headline must not rename the catalogue product');
   assert.equal(payload.visibility, 'private');
   assert.equal(payload.metadata.trust_domain, 'private');
   assert.equal(payload.agent_key, 'grid');

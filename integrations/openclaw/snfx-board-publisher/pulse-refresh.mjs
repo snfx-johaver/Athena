@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 const empty = { type: 'object', additionalProperties: false, properties: {} };
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const targets = ['wellbeing-trends', 'quiet-weekly-review'];
+const targets = ['wellbeing-trends'];
 const result = details => ({ content: [{ type: 'text', text: JSON.stringify(details) }], details });
 function input(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length) {
@@ -15,7 +15,7 @@ export function createPulseRefreshTool({ context, store, readFacts, publisher, n
   const prepared = new WeakMap(), finalized = new WeakMap();
   return {
     name: 'pulse_boards_refresh',
-    description: 'Read one explicitly configured environment source and publish BOTH canonical private PULSE boards from code-generated source facts. No model-authored readings, clinical claims, history inference or external actions. Missing health/history/goals remain explicit. Requires admitted current native tool authority; uncertain writes are never retried.',
+    description: 'Read one explicitly configured environment source and publish the canonical private PULSE board from code-generated source facts. No model-authored readings, clinical claims, history inference or external actions. Missing health/history remain explicit. Requires admitted current native tool authority; uncertain writes are never retried.',
     parameters: empty,
     prepareBeforeToolCallParams(value, { toolCallId, hookContext, signal } = {}) {
       input(value);
@@ -77,10 +77,10 @@ export function createPulseRefreshTool({ context, store, readFacts, publisher, n
             || typeof facts.scope !== 'string' || !facts.scope.trim() || facts.scope.length > 1000
             || !Number.isFinite(Date.parse(facts.checkedAt)) || Date.parse(facts.checkedAt) > now()
             || now() - Date.parse(facts.checkedAt) > 300000
-            || !Array.isArray(facts.boards) || facts.boards.length !== 2
+            || !Array.isArray(facts.boards) || facts.boards.length !== targets.length
             || facts.boards.some((board, index) => board.persona !== 'pulse' || board.boardId !== targets[index])
             || hash(facts.boards) !== facts.facts_sha256) {
-          throw new Error('PULSE source facts do not match both current canonical targets');
+          throw new Error('PULSE source facts do not match the current canonical target');
         }
       } catch (error) {
         store.delete(owner);
@@ -102,13 +102,13 @@ export function createPulseRefreshTool({ context, store, readFacts, publisher, n
           current();
         } catch (error) {
           state.status = 'uncertain';
-          throw new Error(`PULSE publication interrupted; confirmed ${state.receipts.length}/2: ${state.receipts.map(receipt => receipt.slug).join(', ') || 'none'}. Unconfirmed: openclaw-pulse-presentation-${payload.boardId}. Write outcome may be uncertain; do not retry. ${error.message}`, { cause: error });
+          throw new Error(`PULSE publication interrupted; confirmed ${state.receipts.length}/${facts.boards.length}: ${state.receipts.map(receipt => receipt.slug).join(', ') || 'none'}. Unconfirmed: openclaw-pulse-presentation-${payload.boardId}. Write outcome may be uncertain; do not retry. ${error.message}`, { cause: error });
         }
       }
       state.status = 'persisted';
       state.result = { status: facts.source_status, publication: 'persisted', facts_sha256: facts.facts_sha256,
         source_scope: facts.scope, receipts: state.receipts,
-        instruction: 'Both board receipts are confirmed. Report the explicit partial/blocked source coverage, not a completed health review. Do not invent extra readings or prior persona work.' };
+        instruction: 'The exact board receipt is confirmed. Report the explicit partial/blocked source coverage, not a completed health review. Do not invent extra readings or prior persona work.' };
       return result(state.result);
     },
   };

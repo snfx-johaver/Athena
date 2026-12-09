@@ -8,7 +8,7 @@ categories and the duplicate Recent Activity list are not separate products.
 All active boards are PRIVATE (OpenClaw). Frost is the sole identity; the twelve
 personas are lenses, not separate authorities. ECHO replaces active HUB, never
 its historical people records.
-FORGE is a private main-menu section directly after Media, available in Admin
+Build is a private main-menu section directly after Media, available in Admin
 Pages & Order. One Build & Delivery page retains its existing Executive /
 Markdown / History renderer, layout, graphics and controls, incorporating
 missing Repository Status evidence without duplicate findings or KPIs.
@@ -25,12 +25,12 @@ The dated `private-only-council-v1` migration is not extended. Other retained
 Work/HUB records and receipts remain unchanged but hidden from active products;
 new Work, Scout and HUB publication is rejected, not relabelled as ECHO.
 CURATOR, GRID, HEARTH and ENVOY do not appear in Boards navigation.
-Media, Home, **Architecture > Actions**, and Social > Draft queue are their
+Media, Home, **Grid > Actions**, and Social > Draft queue are their
 separate destinations. Social retains Scheduling and Social Insights
 (Overview, LinkedIn, Website and Articles). Draft queue retains Executive,
 Markdown, History and the same private board identity and action grants.
-GRID's existing infrastructure reports remain available in Architecture
-(third tab), where one Infrastructure Actions page replaces Topology, trends &
+GRID's existing infrastructure reports remain available in Grid
+(third tab), where one Actions page replaces Topology, trends &
 causal insights and Infra Pulse. Executive / Markdown / History are retained
 there, including source-bound approvals, follow-ups, action receipts and both
 legacy publication histories. New private GRID publications use only board ID
@@ -246,7 +246,7 @@ Attention and result lists use compact one- or two-line rows with inline status,
 source/action links and follow-up controls. Repeated title/description text is
 shown once; expanding a follow-up retains the complete context and reviewed prompt.
 
-Canonical GRID, NEXUS Communication, KEEPER Knowledge Source Browser and PULSE
+Canonical GRID, NEXUS Communication and PULSE
 boards reuse only existing strict operational actions,
 with exact private visibility, role and OpenClaw runtime checks at catalogue and
 preparation boundaries, including previously stored action items. Owner feedback
@@ -339,22 +339,25 @@ resolve them first. It does not delete Daily Brief, shared knowledge, grants,
 communications or external backups. The older `retire-nexus-history` work
 history control retains its original protected-board scope.
 
-## Architecture products
+## Athena boards
 
-| Role | Work / Scout | Private / OpenClaw |
+A board lives under Boards, grouped by persona, or in that persona's own
+top-level site section. Other subsections are pages, not boards.
+
+| Site section | Persona | Boards |
 |---|---|---|
-| SENTINEL | - | Security Posture; Risk Watch |
-| CURATOR | - | Media Pulse (link to existing Media) |
-| GRID | - | Actions (Architecture) |
-| HEARTH | - | Home (site section) |
-| ATLAS | - | Research & Learning |
-| NEXUS | - | Daily Brief + Open Loops |
-| ECHO | - | Frost Health |
-| FORGE | - | Build & Delivery; Repository status |
-| KEEPER | - | Data, Models & Governance; Knowledge Source Browser |
-| AUREUS | - | Wealth & Risk; AI Spend |
-| PULSE | - | Wellbeing Trends; Quiet weekly review |
-| ENVOY | - | Draft queue (Social) |
+| Communication | NEXUS | Daily Brief + Tasks |
+| Build | FORGE | Build & Delivery |
+| Security | SENTINEL | Security Posture; Risk Watch |
+| Grid | GRID | Actions |
+| Media | CURATOR | Overview; Operations |
+| Home | HEARTH | Home |
+| Social | ENVOY | Draft queue |
+| Boards | ATLAS | Research & Learning |
+| Boards | ECHO | AI Health |
+| Boards | KEEPER | Data, Models & Governance |
+| Boards | AUREUS | Wealth & Risk; AI Spend |
+| Boards | PULSE | Wellbeing Trends |
 
 Stable IDs and exact titles are shared with `frost-core/automations.cjs` through
 the product catalogue. Historical HUB records keep their identity.

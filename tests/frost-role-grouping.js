@@ -239,7 +239,7 @@ check('private-only roles omit Work even with retained dual-runtime configuratio
   }
   const grid = F.frostRenderIndex('grid', data);
   assert.match(grid, /architectureTab=actions/);
-  assert.match(grid, /Open Architecture Actions/);
+  assert.match(grid, /Open Actions/);
   assert.doesNotMatch(grid, /Under construction|grid openclaw report|grid scout report/);
 });
 
@@ -370,7 +370,7 @@ check('Boards and Media menus stay on one horizontally scrollable row at every w
 check('single-runtime agents do not grow an invented empty section', () => {
   const html = F.frostRenderIndex('curator', data);
   assert.doesNotMatch(html, /fcc-role-columns/);
-  assert.match(html, /Media Pulse/);
+  assert.match(html, /Overview/);
   const aureus = F.frostRenderIndex('aureus', data);
   assert.doesNotMatch(aureus, /WORK \(Scout\)/);
   assert.match(aureus, /PRIVATE \(OpenClaw\)/);

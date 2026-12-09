@@ -2,16 +2,16 @@
   'use strict';
   const rows = {
     sentinel: [['risk-assurance', 'Security Posture', 'private'], ['boundary-watch', 'Risk Watch', 'private']],
-    curator: [['media-pulse', 'Media Pulse', 'private']],
-    grid: [['actions', 'Infrastructure Actions', 'private']],
+    curator: [['media-pulse', 'Overview', 'private']],
+    grid: [['actions', 'Actions', 'private']],
     hearth: [['household-pulse', 'Home', 'private']],
     atlas: [['research-learning', 'Research & Learning', 'private']],
-    nexus: [['daily-brief', 'Daily Brief + Open Loops', 'private']],
-    echo: [['frost-health', 'Frost Health', 'private']],
+    nexus: [['daily-brief', 'Daily Brief + Tasks', 'private']],
+    echo: [['frost-health', 'AI Health', 'private']],
     forge: [['build-delivery', 'Build & Delivery', 'private']],
-    keeper: [['source-coverage', 'Data, Models & Governance', 'private'], ['knowledge-browser', 'Knowledge Source Browser', 'private']],
+    keeper: [['source-coverage', 'Data, Models & Governance', 'private']],
     aureus: [['wealth-risk', 'Wealth & Risk', 'private'], ['ai-spend', 'AI Spend', 'private']],
-    pulse: [['wellbeing-trends', 'Wellbeing Trends', 'private'], ['quiet-weekly-review', 'Quiet weekly review', 'private']],
+    pulse: [['wellbeing-trends', 'Wellbeing Trends', 'private']],
     envoy: [['draft-queue', 'Draft queue', 'private']],
   };
   const definitions = Object.freeze(Object.fromEntries(Object.entries(rows).map(([role, entries]) => [

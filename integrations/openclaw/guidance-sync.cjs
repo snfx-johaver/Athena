@@ -194,7 +194,7 @@ function communicationCronPatch(job) {
       + 'Communication is published only by the existing NEXUS refresh. '
       + 'Do not read sources, publish boards, send messages, change grants or create schedules. Report this job as retired.';
   } else {
-    const brief = 'persona=nexus; boardId=daily-brief; title=Daily Brief + Open Loops';
+    const brief = 'persona=nexus; boardId=daily-brief; title=Daily Brief + Tasks';
     const communication = 'persona=nexus; boardId=communication; title=Communication';
     message = job.payload.message;
     const targets = message.split(/\r?\n/).filter(line => /^persona=/.test(line));
