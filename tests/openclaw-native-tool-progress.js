@@ -139,6 +139,15 @@ function mutateConversation(before, after) {
     await Promise.resolve();
     assert.equal(failed.lifecycle.length, before, 'Callbacks after SDK cleanup cannot project late activity');
 
+    const promotedNames = ['browser', 'web_search', 'web_fetch', 'x_search', 'code_execution',
+      'apply_patch', 'edit', 'sessions_spawn'];
+    const promoted = await execute(promotedNames.map((name, index) => tool('start', name, `eligible-${index}`)));
+    assert.deepEqual(toolProgressEvents(promoted.events).map(event => ({
+      tool: event.metadata.tool, toolCallId: event.metadata.toolCallId, runtimeRunId: event.metadata.runtimeRunId,
+    })), promotedNames.map((name, index) => ({
+      tool: name, toolCallId: `eligible-${index}`, runtimeRunId: promoted.sent.idempotencyKey,
+    })), 'eligible tool-start identity must survive native event projection');
+
     const unavailable = await execute([tool('result', 'presentation_catalog', 'unavailable',
       { result: { details: { ok: false, error: 'capability_unavailable', body: PRIVATE } } })]);
     assert.equal(toolProgressEvents(unavailable.events)[0].metadata.code,

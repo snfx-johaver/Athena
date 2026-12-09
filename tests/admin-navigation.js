@@ -460,7 +460,7 @@ test('page and visual controls stay in their Content and Layout subsections', ()
   const panels = Object.fromEntries([...html.matchAll(/<div class="panel" id="panel-([^"]+)">([\s\S]*?)(?=\n      (?:<div class="panel"|<section class="panel"|<!--)|$)/g)]
     .map(match => [match[1], match[2]]));
   for (const id of ['set-accent', 'set-default-jellyfish', 'set-default-bubbles',
-    'set-default-snowflakes', 'set-default-coderain', 'set-default-theme']) {
+    'set-default-snowflakes', 'set-default-coderain']) {
     assert(panels.design.includes(`id="${id}"`), `${id} belongs in Theme`);
     assert(!panels.settings.includes(`id="${id}"`), `${id} must leave general settings`);
     assert.strictEqual(html.split(`id="${id}"`).length - 1, 1, `${id} must not be duplicated`);
@@ -474,6 +474,8 @@ test('page and visual controls stay in their Content and Layout subsections', ()
   assert.match(panels.design, /id="instance-color-mode"/);
   assert.strictEqual(html.split('id="instance-color-mode"').length - 1, 1,
     'color mode has one authoritative control');
+  assert.doesNotMatch(html, /id="set-default-theme"/, 'visual defaults must not duplicate color mode');
+  assert.doesNotMatch(js, /getElementById\('set-default-theme'\)/);
   assert.doesNotMatch(panels.design, /id="set-theme"/,
     'the legacy Colors mode selector is removed');
   assert.match(panels.design, /<h3>Visual Feature Defaults<\/h3>/);
@@ -486,6 +488,55 @@ test('page and visual controls stay in their Content and Layout subsections', ()
   assert.match(js, /getElementById\('save-layout-btn'\)\.addEventListener\('click', saveContentAndLayout\)/);
   assert.match(css, /\.admin-topnav\s*\{[^}]*overflow-x: auto/);
   assert.match(css, /\.admin-topnav > a\s*\{[^}]*flex-shrink: 0;[^}]*white-space: nowrap/);
+});
+
+test('Admin icons preserve contextual names, async receipts, handlers and hidden controls', () => {
+  function node() {
+    const attributes = new Map(), classes = new Set();
+    return {
+      dataset: {}, textContent: '', title: '', children: [],
+      classList: { add: (...names) => names.forEach(name => classes.add(name)) },
+      getAttribute: name => attributes.get(name) || null,
+      setAttribute: (name, value) => attributes.set(name, value),
+      append(child) { this.children.push(child); child.parent = this; },
+      remove() { this.parent.children = this.parent.children.filter(child => child !== this); },
+      querySelector() { return this.children.find(child => child.icon) || null; },
+    };
+  }
+  const context = {
+    document: { createElementNS: (_namespace, tag) => {
+      const element = node();
+      element.icon = tag === 'svg';
+      return element;
+    } },
+  };
+  const source = js.match(/^  function decorateAdminAction\([^]*?^  \}/m)?.[0];
+  assert(source, 'execute the shipped icon decorator');
+  vm.runInNewContext(source, context);
+  const button = node();
+  const handler = () => {};
+  button.onclick = handler;
+  button.textContent = 'Save wake settings';
+  context.decorateAdminAction(button);
+  assert.strictEqual(button.getAttribute('aria-label'), 'Save wake settings');
+  assert.strictEqual(button.dataset.tooltip, 'Save wake settings');
+  assert.strictEqual(button.children.length, 1);
+  context.decorateAdminAction(button);
+  assert.strictEqual(button.children.length, 1, 'redecorating must not add icons or cause observer loops');
+  button.textContent = 'Saving...';
+  button.children = [];
+  context.decorateAdminAction(button);
+  assert.strictEqual(button.getAttribute('aria-label'), 'Saving...');
+  assert.strictEqual(button.children.length, 1, 'textContent receipts must restore their icon');
+  assert.strictEqual(button.onclick, handler);
+  const remove = node();
+  remove.textContent = 'Remove';
+  remove.setAttribute('aria-label', 'Remove selected track');
+  context.decorateAdminAction(remove);
+  assert.strictEqual(remove.getAttribute('aria-label'), 'Remove selected track');
+  assert.strictEqual(remove.title, 'Remove selected track');
+  assert.match(css, /\.btn\.admin-icon-action\[hidden\]\s*\{\s*display:\s*none/);
+  assert.match(css, /\.btn\.admin-icon-action\s*\{[^}]*height:\s*56px/);
 });
 
 test('Identity and Sound & Music own their controls without duplicate Settings editors', () => {

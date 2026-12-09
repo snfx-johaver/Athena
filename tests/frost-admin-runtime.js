@@ -14,7 +14,7 @@ async function main() {
   const body = source.slice(start, end);
   const html = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
   for (const id of ['int-frost-runtime-status', 'int-frost-runtime-refresh']) assert.ok(html.includes(`id="${id}"`));
-  assert.match(source, /async function loadIntegrations\(\) \{(?:\s+(?:if \(moduleInstalled\('social'\)\) )?void loadSocialReportAccess\('google'\);)?(?:\s+void loadNativeInventorySettings\(\);)?\s+void refreshForgeHealth\(\);\s+integrationsLoaded = false;\s+await refreshFrostRuntime\(\)/);
+  assert.match(source, /async function loadIntegrations\(\) \{(?:\s+(?:if \(moduleInstalled\('social'\)\) )?void loadSocialReportAccess\('google'\);)?(?:\s+void loadNativeInventorySettings\(\);)?\s+void refreshForgeHealth\(\);\s+integrationsLoaded = false;\s+document.getElementById\('save-follow-up-btn'\).disabled = true;\s+await refreshFrostRuntime\(\)/);
   assert.match(source, /updateArchIntegrationStatus\(refreshed\);\s+void refreshFrostRuntime\(\)/);
   for (const secret of ['openclawPassword', 'localaiKey', 'openaiApiKey']) {
     assert.ok(source.includes(`if (!data.${secret}) delete data.${secret};`), 'Blank secrets must remain unchanged');
@@ -139,7 +139,7 @@ async function main() {
   assert.match(getElement('int-runtime-save-status').textContent, /saving is disabled/);
   assert.ok(source.includes('JSON.stringify(filterFrostIntegrationPayload(data, frostNativeMode))'));
   const loadStart = source.indexOf('  async function loadIntegrations() {');
-  const loadEnd = source.indexOf('\n  // The badge deliberately', loadStart);
+  const loadEnd = source.indexOf('\n  function collectFollowUpSettings()', loadStart);
   assert.ok(loadStart > 0 && loadEnd > loadStart);
   const errors = [];
   const reportLoads = [];
@@ -187,6 +187,22 @@ async function main() {
   assert.equal(forgeHealthLoads, 3, 'Forge health refreshes for each integration load');
   assert.equal(getElement('int-forge-model-status').textContent, 'Gateway-advertised models only.');
   assert.deepEqual(getElement('int-forge-quick-model').options.map(option => option.value), ['', 'fixture-model']);
+  retained.forgeQuickModel = 'saved-depth-model';
+  await loadContext.loadIntegrations();
+  assert.equal(getElement('int-forge-quick-model').value, 'saved-depth-model');
+  assert.equal(getElement('int-forge-quick-model').options.at(-1).disabled, true);
+  assert.match(getElement('int-forge-model-status').textContent, /unverified/);
+  const workingFetch = loadContext.fetch;
+  loadContext.fetch = async url => {
+    if (url === '/api/frost/code/models') throw new Error('fixture catalogue offline');
+    return workingFetch(url);
+  };
+  await loadContext.loadIntegrations();
+  assert.equal(getElement('int-forge-quick-model').value, 'saved-depth-model',
+    'A failed catalogue must not silently erase the saved model on the next integration save');
+  assert.match(getElement('int-forge-model-status').textContent, /Saved selection retained/);
+  loadContext.fetch = workingFetch;
+  vm.runInContext(source.match(/^  function collectFollowUpSettings\([^]*?^  \}/m)[0], loadContext);
   assert.equal(getElement('int-openai-key').value, '', 'Speech key keeps blank-means-unchanged behavior');
   assert.equal(getElement('int-localai-url').value, retained.localaiUrl, 'Writing assistant endpoint remains editable');
   assert.equal(getElement('int-tts-provider').value, retained.ttsProvider);
@@ -255,6 +271,43 @@ async function main() {
   assert.equal(loadContext.integrationsLoaded, true, 'A successful reload recovers the form');
   assert.equal(getElement('save-integrations-btn').disabled, false);
   assert.equal(getElement('int-localai-url').value, retained.localaiUrl);
+  vm.runInContext(source.match(/^  async function saveFollowUpSettings\([^]*?^  \}/m)[0], loadContext);
+  assert.match(html.slice(html.indexOf('id="panel-music"')), /id="save-follow-up-btn"/);
+  let wakeFailure = false, mismatch = false;
+  const wakeWrites = [];
+  getElement('int-voice-trigger-mode').value = 'speech-then-confirm';
+  getElement('int-prelistener-silence').value = '0600';
+  getElement('int-voice-follow-up-enabled').checked = false;
+  getElement('int-voice-follow-up-seconds').value = '012';
+  loadContext.fetch = async (_url, options = {}) => {
+    if (options.method === 'PUT') {
+      wakeWrites.push(JSON.parse(options.body));
+      return { ok: !wakeFailure, json: async () => wakeFailure
+        ? { error: 'fixture rejected follow-up settings' } : { success: true } };
+    }
+    return { ok: true, json: async () => ({
+      ...wakeWrites.at(-1), voiceFollowUpSeconds: '12',
+      ...(mismatch ? { voiceFollowUpEnabled: true } : {}),
+    }) };
+  };
+  await loadContext.saveFollowUpSettings();
+  assert.deepEqual(wakeWrites[0], {
+    voiceFollowUpEnabled: false, voiceFollowUpSeconds: '012',
+  }, 'The local follow-up save cannot overwrite trigger, pre-listener, phrase cards or unrelated integrations');
+  assert.equal(getElement('follow-up-status').className, 'status-msg success');
+  wakeFailure = true;
+  await loadContext.saveFollowUpSettings();
+  assert.match(getElement('follow-up-status').textContent, /fixture rejected/);
+  assert.equal(getElement('follow-up-status').className, 'status-msg error');
+  wakeFailure = false;
+  mismatch = true;
+  await loadContext.saveFollowUpSettings();
+  assert.match(getElement('follow-up-status').textContent, /did not match/);
+  assert.equal(getElement('follow-up-status').className, 'status-msg error');
+  const priorWakeWrites = wakeWrites.length;
+  loadContext.integrationsLoaded = false;
+  await loadContext.saveFollowUpSettings();
+  assert.equal(wakeWrites.length, priorWakeWrites, 'An unloaded follow-up form cannot overwrite saved values');
   const saveSource = source.slice(saveStart, saveEnd);
   const unguardedSave = saveSource.replace('if (!integrationsLoaded)', 'if (false)');
   assert.notEqual(unguardedSave, saveSource);

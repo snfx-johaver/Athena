@@ -24,9 +24,11 @@ async function main() {
   let linkedin = { clientId: 'fixture-id', clientSecret: '••••••••', redirectUri: 'https://fixture.invalid/callback',
     profileAccess: 'openid', analyticsEnabled: false, sharedConnection: false };
   let failure = null, invalidResponse = false, confirm = true;
-  let connectionRefreshes = 0;
+  let connectionRefreshes = 0, closeHelp;
+  let helpHovered = false;
   const requests = [];
   const help = { open: false, dataset: {}, listeners: new Map(),
+    matches: () => helpHovered,
     offsetWidth: 26.4,
     getBoundingClientRect: () => ({ left: 110, right: 131.12, width: 21.12 }),
     addEventListener(name, fn) { this.listeners.set(name, fn); },
@@ -36,6 +38,8 @@ async function main() {
     addEventListener(name, fn) { this.listeners.set(name, fn); },
     focus() { this.focused = true; } };
   const context = {
+    compactAdminHelp() {}, initAdminActions() {},
+    setTimeout: fn => { closeHelp = fn; }, clearTimeout() {},
     document: { getElementById: element, querySelectorAll: () => [help] },
     window: { confirm: () => confirm, innerWidth: 375 },
     csrfToken: '',
@@ -70,11 +74,18 @@ async function main() {
   assert.ok(Math.abs(Number.parseFloat(helpBody.style.left) + 107.5) < 0.01,
     'mobile tooltip positioning compensates for the shared 80% root zoom');
   help.listeners.get('pointerleave')();
+  assert.equal(help.open, true, 'a brief pointer gap must not close help before its portal links can be reached');
+  helpHovered = true;
+  closeHelp();
+  assert.equal(help.open, true, 'hovering the help content keeps portal links available');
+  helpHovered = false;
+  closeHelp();
   assert.equal(help.open, false, 'leaving hover closes unpinned help');
   help.listeners.get('pointerenter')({ pointerType: 'mouse' });
   let prevented = false;
   summary.listeners.get('click')({ preventDefault() { prevented = true; } });
   help.listeners.get('pointerleave')();
+  closeHelp();
   assert.equal(prevented, true);
   assert.equal(help.open, true, 'click pins hovered help for reading');
   help.listeners.get('keydown')({ key: 'Escape' });

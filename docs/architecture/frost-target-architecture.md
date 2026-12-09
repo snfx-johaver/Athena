@@ -21,6 +21,10 @@ Source: *Frost now.pptx* (deck dated 07-12-2026, boards revised; text regenerate
 
 `frost.backgroundTasks` (Admin: **Background Tasks**, default ON) enables background task handling in Chat, Agent and Code; Off restores legacy routing. It is separate from Keeper **Background AI** (default Off).
 
+The current native Chat handoff acknowledges an owned `browser`, `web_search`, `web_fetch`, `x_search`, `code_execution`, `apply_patch`, `edit` or `sessions_spawn` tool start, or a second distinct observed logical tool call. `exec` alone is not classified as code; repeated call IDs and nested calls attributed to the same `exec` do not constitute additional steps. Other active tools use a three-second fallback. These are observed events, not a duration prediction, and do not guarantee an acknowledgement within one second of the request.
+
+The handoff releases the foreground presentation while retaining the existing durable task, native run and conversation; it does not migrate work to an independent worker or establish parallel execution. Stream reconnection reconstructs active tool calls before acting on replayed history. A history at the 1,000-event limit is treated as potentially incomplete and cannot trigger a replay-based handoff or fallback timer. A complete replay's unknown active tool receives a new three-second fallback from the replay boundary. Later live events and the task's actual result or failure remain authoritative.
+
 ## 2. Frost Life Council: 12 personas
 
 | Persona | Domain | Where it lives |

@@ -4,7 +4,9 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { EventEmitter } = require('events');
 const { create } = require('../public/js/agent-task-recovery');
+const { createAgentRouter } = require('../lib/agentRouter');
 
 class FakeEventSource {
   constructor(url) {
@@ -36,6 +38,75 @@ function flush() {
 }
 
 async function main() {
+  {
+    const emitter = new EventEmitter();
+    const history = { id: 'h', event_type: 'task.progress', metadata: { code: 'tool_started' } };
+    const buffered = { id: 'b', event_type: 'task.progress', metadata: { code: 'tool_result_received' } };
+    let historyLength = 1;
+    const router = createAgentRouter({ service: { events: emitter }, repository: {
+      getTask: async () => ({ id: 'owned-task' }),
+      listEvents: async () => {
+        emitter.emit('owned-task', history);
+        emitter.emit('owned-task', buffered);
+        return Array.from({ length: historyLength }, (_, index) =>
+          index === 0 ? history : { id: `h-${index}`, event_type: 'task.progress' });
+      },
+    } });
+    const route = router.stack.find(layer => layer.route?.path === '/tasks/:taskId/events/stream').route.stack[0].handle;
+    const response = new EventEmitter();
+    const chunks = [];
+    Object.assign(response, { setHeader() {}, flushHeaders() {}, flush() {},
+      write(chunk) { chunks.push(chunk); }, writableEnded: false });
+    await route({ params: { taskId: 'owned-task' }, session: { username: 'alice' } }, response,
+      error => { throw error; });
+    const transcript = chunks.join('');
+    assert(transcript.indexOf('event: task.replay_started') < transcript.indexOf('"id":"h"'));
+    assert(transcript.indexOf('"id":"h"') < transcript.indexOf('"id":"b"'));
+    assert(transcript.indexOf('"id":"b"') < transcript.indexOf('event: task.replay_complete'));
+    assert(transcript.includes('event: task.replay_complete\ndata: {"complete":true}'));
+    assert.equal(transcript.match(/"id":"h"/g).length, 1, 'buffered history must be deduplicated');
+    emitter.emit('owned-task', { id: 'live', event_type: 'task.progress' });
+    assert(chunks.join('').indexOf('"id":"live"') > chunks.join('').indexOf('event: task.replay_complete'));
+    response.emit('close');
+    for (const [length, complete] of [[999, true], [1000, false]]) {
+      historyLength = length;
+      chunks.length = 0;
+      await route({ params: { taskId: 'owned-task' }, session: { username: 'alice' } }, response,
+        error => { throw error; });
+      assert(chunks.join('').includes(`event: task.replay_complete\ndata: {"complete":${complete}}`),
+        'the history cap must conservatively signal incomplete replay');
+      response.emit('close');
+    }
+  }
+  {
+    const delivered = [];
+    const handle = create({
+      task: { id: 'replay' }, EventSource: FakeEventSource,
+      fetch: async () => ({ ok: true, json: async () => ({ task: { status: 'running' } }) }),
+      schedule() { return 1; }, cancelSchedule() {}, onProgress() {},
+      onReplayStart() { delivered.push('start'); },
+      onReplayComplete(result) { delivered.push(result.complete ? 'complete' : 'incomplete'); },
+      onEvent(type, data, replaying) { delivered.push([type, data.id, replaying]); },
+      onReconnecting() {}, onTerminal() {},
+    }).start();
+    const stream = FakeEventSource.instances.at(-1);
+    for (let pass = 0; pass < 2; pass++) {
+      stream.emit('task.replay_started');
+      stream.emit('task.progress', { id: 'history' });
+      stream.emit('task.progress', { id: 'buffered' });
+      stream.emit('task.replay_complete', { complete: true });
+      stream.emit('task.progress', { id: 'live' });
+    }
+    assert.deepStrictEqual(delivered, Array(2).fill([
+      'start', ['task.progress', 'history', true], ['task.progress', 'buffered', true],
+      'complete', ['task.progress', 'live', false],
+    ]).flat(), 'first connection and reconnect must expose the same replay boundary');
+    stream.emit('task.replay_started');
+    stream.emit('task.replay_complete', { complete: false });
+    assert.strictEqual(delivered.at(-1), 'incomplete', 'truncated history must not be reported complete');
+    handle.stop();
+    FakeEventSource.instances = [];
+  }
   const scheduled = [];
   const fetches = [];
   const reconnecting = [];

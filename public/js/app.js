@@ -12666,6 +12666,8 @@
         var taskRecovery;
         var nativeActivity = null;
         var toolTimers = new Map();
+        var observedNativeTools = new Set();
+        var replayedNativeTools = new Map();
         var nativeTaskFinished = false;
         function clearNativeToolTimers() {
           toolTimers.forEach(function(timer) { clearTimeout(timer); });
@@ -13160,10 +13162,62 @@
             if (nativeActivity) taskMessage.appendChild(nativeActivity);
             taskMessage.appendChild(cancelControl);
           }
+          function isConcreteNativeTool(progress) {
+            return typeof progress.tool === 'string'
+              && /^[a-zA-Z0-9_.:-]{1,128}$/.test(progress.tool)
+              && !['tool_call', 'native_tool'].includes(progress.tool);
+          }
+          function observeNativeTool(progress) {
+            if (!isConcreteNativeTool(progress)) return;
+            var parentCallId = progress.parentToolCallId;
+            observedNativeTools.add(typeof parentCallId === 'string'
+              && /^[a-zA-Z0-9_.:-]{1,256}$/.test(parentCallId) ? parentCallId : progress.toolCallId);
+          }
+          function startNativeToolProgress(progress) {
+            var toolCallId = progress.toolCallId;
+            if (backgroundMode || nativeTaskFinished || unconfirmedOutcomePending || toolTimers.has(toolCallId)) return;
+            observeNativeTool(progress);
+            var promoteNativeTool = function() {
+              toolTimers.delete(toolCallId);
+              if (nativeTaskFinished || turn.interrupted || backgroundMode || !ownsConversation()
+                  || unconfirmedOutcomePending || turn.generation !== clientTurnGeneration) return;
+              clearNativeToolTimers();
+              clearNativeAnswerPreview(true);
+              if (nativeSpeech) { nativeSpeech.stop(); nativeSpeech = null; }
+              var acknowledgement = backgroundPhrase(objective, progress.tool === 'browser' ? 'browserWork' : undefined);
+              appendMessage('assistant', acknowledgement);
+              finishVoiceTask({ status: 'background_pending', backgroundPending: true, acknowledgement: acknowledgement });
+              backgroundMode = true;
+              detachBackgroundTurn();
+              if (surface !== 'voice') document.dispatchEvent(new CustomEvent('frost-response', {
+                detail: { text: acknowledgement, backgroundTask: true },
+              }));
+            };
+            if (['browser', 'web_search', 'web_fetch', 'x_search', 'code_execution',
+              'apply_patch', 'edit', 'sessions_spawn'].includes(progress.tool)
+                || isConcreteNativeTool(progress) && observedNativeTools.size > 1) {
+              promoteNativeTool();
+            } else {
+              toolTimers.set(toolCallId, setTimeout(promoteNativeTool, 3000));
+            }
+          }
           taskRecovery = window.SNFXAgentTaskRecovery.create({
             task: task,
             fetch: fetch,
             EventSource: EventSource,
+            onReplayStart: function() {
+              clearNativeToolTimers();
+              observedNativeTools.clear();
+              replayedNativeTools.clear();
+            },
+            onReplayComplete: function(replay) {
+              if (replay && replay.complete === true) {
+                replayedNativeTools.forEach(function(progress) { startNativeToolProgress(progress); });
+              } else {
+                observedNativeTools.clear();
+              }
+              replayedNativeTools.clear();
+            },
             onSnapshot: function(latest) {
               cancelControl.updateTask(latest);
               waitingForNativeContinuation = latest.error_code === 'native_continuation_unavailable';
@@ -13234,7 +13288,7 @@
               appendExecutionVisibility(taskMessage, taskExecution);
               taskMessage.appendChild(cancelControl);
             },
-            onEvent: function(eventType, eventData) {
+            onEvent: function(eventType, eventData, replaying) {
               if (turn.interrupted) return;
               if (['task.completed', 'task.failed', 'task.cancelled'].includes(eventType)) {
                 clearNativeToolTimers();
@@ -13255,25 +13309,13 @@
                   && typeof nativeBrowserProgress.toolCallId === 'string'
                   && /^[a-zA-Z0-9_.:-]{1,256}$/.test(nativeBrowserProgress.toolCallId)) {
                 var toolCallId = nativeBrowserProgress.toolCallId;
-                if (nativeBrowserProgress.code === 'tool_started' && !backgroundMode && !toolTimers.has(toolCallId)) {
-                  toolTimers.set(toolCallId, setTimeout(function() {
-                    toolTimers.delete(toolCallId);
-                    if (nativeTaskFinished || turn.interrupted || backgroundMode || !ownsConversation()
-                        || turn.generation !== clientTurnGeneration) return;
-                    clearNativeToolTimers();
-                    clearNativeAnswerPreview(true);
-                    if (nativeSpeech) { nativeSpeech.stop(); nativeSpeech = null; }
-                    var acknowledgement = backgroundPhrase(objective,
-                      nativeBrowserProgress.tool === 'browser' ? 'browserWork' : undefined);
-                    appendMessage('assistant', acknowledgement);
-                    finishVoiceTask({ status: 'background_pending', backgroundPending: true, acknowledgement: acknowledgement });
-                    backgroundMode = true;
-                    detachBackgroundTurn();
-                    if (surface !== 'voice') document.dispatchEvent(new CustomEvent('frost-response', {
-                      detail: { text: acknowledgement, backgroundTask: true },
-                    }));
-                  }, 3000));
+                if (nativeBrowserProgress.code === 'tool_started' && !backgroundMode) {
+                  if (replaying) {
+                    observeNativeTool(nativeBrowserProgress);
+                    replayedNativeTools.set(toolCallId, nativeBrowserProgress);
+                  } else startNativeToolProgress(nativeBrowserProgress);
                 } else if (['tool_result_received', 'tool_failed', 'tool_unavailable'].includes(nativeBrowserProgress.code)) {
+                  replayedNativeTools.delete(toolCallId);
                   clearTimeout(toolTimers.get(toolCallId));
                   toolTimers.delete(toolCallId);
                 }

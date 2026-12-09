@@ -92,8 +92,12 @@ v24.20.0 does not reproduce it (measured 0/300).
   validation, and offline secrets scan. Node v24.20.0 or later is required.
   This untyped JavaScript repo has no TypeScript check or bundler build; do not
   invent those successes. Browser syntax remains covered by `test:client-js`.
-  Fast unit suites have a finite 30-second per-suite deadline to accommodate
-  filesystem-heavy Windows runs; CI controls reject nonzero exits and hangs.
+  The command shares a 240-second execution budget across stages, runs at most
+  two independent checks concurrently and reports
+  their durations; expiry fails and terminates the active process tree (Windows
+  cleanup has a separate five-second ceiling). Fast unit suites share 100 seconds,
+  with a maximum 30-second per-suite deadline; CI controls reject nonzero exits,
+  hangs and cumulative deadline overruns.
   PR/push CI runs `npm run ci:fast` (including the build) with a five-minute
   job deadline. Documentation-only pushes are skipped; PR checks still run
   for documentation-only changes so required guards are not bypassed.

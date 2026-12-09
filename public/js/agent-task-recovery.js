@@ -143,6 +143,7 @@
     let latestTask = task;
     let rateLimitDelay = 0;
     let backingOff = false;
+    let replaying = true;
 
     function taskUrl() {
       return '/api/frost/tasks/' + encodeURIComponent(task.id);
@@ -242,6 +243,22 @@
 
     function start() {
       source = new EventSourceImpl(taskUrl() + '/events/stream');
+      source.addEventListener('task.replay_started', function() {
+        if (stopped) return;
+        replaying = true;
+        if (typeof options.onReplayStart === 'function') options.onReplayStart();
+      });
+      source.addEventListener('task.replay_complete', function(event) {
+        if (stopped || !replaying) return;
+        let complete = false;
+        try {
+          complete = JSON.parse(event.data).complete === true;
+        } catch (error) {
+          console.error('[Agent task recovery] invalid replay boundary:', error);
+        }
+        replaying = false;
+        if (typeof options.onReplayComplete === 'function') options.onReplayComplete({ complete });
+      });
       source.onopen = function() {
         if (stopped) return;
         streamDown = false;
@@ -256,7 +273,7 @@
           if (stopped) return;
           try {
             const data = JSON.parse(event.data);
-            if (typeof options.onEvent === 'function') options.onEvent(eventType, data);
+            if (typeof options.onEvent === 'function') options.onEvent(eventType, data, replaying);
             options.onProgress(data);
           } catch (_) {
             void reconcile(false);
@@ -267,7 +284,7 @@
         source.addEventListener(eventType, function(event) {
           if (stopped || typeof options.onEvent !== 'function') return;
           try {
-            options.onEvent(eventType, JSON.parse(event.data));
+            options.onEvent(eventType, JSON.parse(event.data), replaying);
           } catch (_) {
             void reconcile(false);
           }
@@ -278,7 +295,7 @@
           if (stopped) return;
           if (typeof options.onEvent === 'function') {
             try {
-              options.onEvent(eventType, JSON.parse(event.data));
+              options.onEvent(eventType, JSON.parse(event.data), replaying);
             } catch (_) {}
           }
           void reconcile(true);
@@ -287,6 +304,7 @@
       source.onerror = function() {
         if (stopped || streamDown) return;
         streamDown = true;
+        replaying = true;
         reconnecting = true;
         options.onReconnecting(latestTask);
         void reconcile(false);

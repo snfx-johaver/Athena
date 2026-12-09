@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=8" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=69" />
+  <link rel="stylesheet" href="/css/admin.css?v=70" />
   <link rel="stylesheet" href="/css/keeper-discovery-admin.css?v=2" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=5" />
   <link rel="stylesheet" href="/css/wake-configurator.css?v=6" />
@@ -866,6 +866,9 @@
 
           <div class="content-block" id="int-section-writing" data-integration-section="assistant">
             <h3>AI writing service</h3>
+            <details class="report-field-help"><summary aria-label="Help: Writing service setup">i</summary><div>
+              <ol><li>Serve a text model with <a href="https://docs.vllm.ai/en/latest/serving/openai_compatible_server/" target="_blank" rel="noopener noreferrer">vLLM</a> or <a href="https://docs.ollama.com/openai" target="_blank" rel="noopener noreferrer">Ollama's OpenAI-compatible API</a>.</li><li>Enter its origin, the exact served model ID and its key if required. Save integrations before using the writing editor.</li></ol>
+            </div></details>
             <p class="block-desc">Connect a local OpenAI-compatible service such as vLLM or Ollama. This is a direct, text-only connection with reasoning disabled: no tools, agent history or publishing access. Changes remain unsaved drafts.</p>
             <div class="form-group">
               <label for="int-writing-url">Writing service URL</label>
@@ -891,12 +894,12 @@
             <p class="block-desc">STT/TTS settings remain active for native spoken turns. Native reasoning models, tools and skills are configured in OpenClaw, not here. The writing editor has its own connection above.</p>
             <div class="integration-status" id="int-localai-status"></div>
             <div class="form-group">
-              <label for="int-localai-url">LLM Base URL</label>
+              <label for="int-localai-url">Speech model catalogue URL</label>
               <input type="text" id="int-localai-url" class="input" placeholder="http://server-host:10000" />
               <small class="form-hint">Local model catalogue used by the speech model selectors. Configure the writing editor separately above.</small>
             </div>
             <div class="form-group">
-              <label for="int-localai-key">API Key</label>
+              <label for="int-localai-key">Local service API key</label>
               <div class="input-secret-wrap">
                 <input type="password" id="int-localai-key" class="input" placeholder="(unchanged)" autocomplete="off" />
                 <button type="button" class="btn-reveal" data-target="int-localai-key" title="Show/hide">👁️</button>
@@ -956,6 +959,9 @@
 
           <div class="content-block" id="int-section-elevenlabs" data-integration-section="voice">
             <h3>ElevenLabs voice &amp; transcription</h3>
+            <details class="report-field-help"><summary aria-label="Help: ElevenLabs setup">i</summary><div>
+              <ol><li>In <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener noreferrer">ElevenLabs API keys</a>, create a key with only the voice-read, speech and transcription access you need.</li><li>Copy a voice ID from your account's voice library. Save the key and voice here, then check saved access.</li><li>Select ElevenLabs explicitly under Speech providers and save. Adding a key alone does not switch providers.</li></ol>
+            </div></details>
             <p class="block-desc">Use an existing voice from your ElevenLabs account, including a custom voice you have permission to use. Saving these settings does not change the selected speech providers.</p>
             <div class="form-group">
               <label for="int-elevenlabs-key">API key</label>
@@ -990,6 +996,9 @@
 
           <div class="content-block" id="int-section-azure-speech" data-integration-section="voice">
             <h3>Azure Speech backup transcription</h3>
+            <details class="report-field-help"><summary aria-label="Help: Azure Speech setup">i</summary><div>
+              <ol><li>Open your existing Speech resource in the <a href="https://portal.azure.com/" target="_blank" rel="noopener noreferrer">Azure portal</a>. Confirm Fast Transcription availability and billing for its region.</li><li>Under Keys and Endpoint, copy the resource key and region. Enter recognition locales, select Azure Speech as backup, then save integrations.</li></ol>
+            </div></details>
             <p class="block-desc">Optional backup for microphone recordings when the primary transcription service is unavailable. Your primary STT, TTS, voice and reasoning model remain unchanged. Telephone calls use their separate OpenClaw realtime connection.</p>
             <div class="form-group">
               <label for="int-stt-fallback">Backup provider</label>
@@ -1022,6 +1031,9 @@
           <!-- Independent OpenAI speech credentials -->
           <div class="content-block" id="int-section-openai" data-integration-section="voice">
             <h3>🟢 OpenAI speech credentials</h3>
+            <details class="report-field-help"><summary aria-label="Help: OpenAI speech setup">i</summary><div>
+              <ol><li>Create a key in your intended <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">OpenAI API project</a> with speech access and billing.</li><li>Save the key here. Select OpenAI for TTS or STT under Speech providers and save integrations. This is not the native reasoning account.</li></ol>
+            </div></details>
             <p class="block-desc">Used by OpenAI TTS or Whisper when selected above. Native <span data-assistant-name>Frost</span> reasoning uses OpenClaw's provider account, not this API key.</p>
             <div class="form-group">
               <label for="int-openai-key">API Key</label>
@@ -1122,6 +1134,9 @@
           <!-- Native agent runtime -->
           <div class="content-block" id="int-openclaw-connection" data-integration-section="assistant">
             <h3>Gateway connection &amp; provider account</h3>
+            <details class="report-field-help"><summary aria-label="Help: Gateway setup">i</summary><div>
+              <ol><li>Use your existing authenticated <a href="https://docs.openclaw.ai/gateway" target="_blank" rel="noopener noreferrer">OpenClaw Gateway</a> endpoint and gateway password. Use a protected connection outside a trusted local network.</li><li>Enable the connection, save integrations, then check its saved status. Models, tools, grants and provider accounts remain native-owned.</li></ol>
+            </div></details>
             <p class="block-desc">Enter your OpenClaw connection, enable it, then Save Integrations. Leave the password blank to keep its saved value. Use Check connection above to verify the saved connection.</p>
             <div class="form-group">
               <label><input type="checkbox" id="int-openclaw-enabled" /> Enable Gateway connection</label>
@@ -1458,7 +1473,7 @@
               <label for="int-searxng-url">SearXNG base URL</label>
               <input type="text" id="int-searxng-url" class="input" placeholder="http://server-host:10002" />
             </div>
-            <button class="btn btn-secondary" id="test-searxng-btn">🔍 Test Connection</button>
+            <button class="btn btn-secondary" id="test-searxng-btn">Check saved search endpoint</button>
             <h4>MCP hub discovery endpoints</h4>
             <p class="block-desc">Architecture identifies hubs from their health responses to report registry and upstream readiness, not target-service health. Native OpenClaw owns its own tools and access; this inventory does not configure native tools.</p>
             <p class="block-desc block-warn">⚠️ Only add hubs you control. Native tool configuration lives in OpenClaw.</p>
@@ -1500,6 +1515,9 @@
           </div>
           <section class="content-block" id="int-native-unifi" data-native-inventory="unifi" data-integration-section="tools" aria-labelledby="native-unifi-title">
               <h3 id="native-unifi-title">UniFi Network read setup</h3>
+              <details class="report-field-help"><summary aria-label="Help: UniFi read setup">i</summary><div>
+                <ol><li>In your UniFi console, create or select a local account with read access to the intended Network site. See <a href="https://help.ui.com/" target="_blank" rel="noopener noreferrer">UniFi Help</a> for your console version.</li><li>Enter the console origin, site, account and password under Edit connection. Keep certificate validation or use a separately verified certificate pin.</li><li>Save this native connection, then test saved access. Discovery inclusion and write-tool permissions remain separate.</li></ol>
+              </div></details>
               <p class="form-hint">Use a local console account authorized to read the selected Network site. This read override never redirects separately approved write tools.</p>
               <p class="native-inventory-state" id="int-native-unifi-state" role="status">Loading saved connection...</p>
               <dl class="native-inventory-summary">
@@ -1551,6 +1569,9 @@
           </section>
           <section class="content-block" id="int-native-portainer" data-native-inventory="portainer" data-integration-section="tools" aria-labelledby="native-portainer-title">
               <h3 id="native-portainer-title">Portainer read setup</h3>
+              <details class="report-field-help"><summary aria-label="Help: Portainer read setup">i</summary><div>
+                <ol><li>Use a read-only Portainer user scoped to the intended environments. Create an <a href="https://docs.portainer.io/api/access" target="_blank" rel="noopener noreferrer">API access token</a> for that user.</li><li>Enter the HTTPS origin and token under Edit connection. Save, then test saved access. A configured token is not evidence that inventory can be read.</li></ol>
+              </div></details>
               <p class="form-hint">Use an API access token belonging to a read-only Portainer user scoped to the intended Docker environments. HTTPS with normal CA validation or a separately verified certificate pin is required. No Docker socket or container actions are exposed.</p>
               <p class="native-inventory-state" id="int-native-portainer-state" role="status">Loading saved connection...</p>
               <dl class="native-inventory-summary">
@@ -1793,6 +1814,9 @@
           <!-- Instagram OAuth -->
           <div class="content-block" data-integration-section="social">
             <h3>📸 Instagram (Facebook) OAuth</h3>
+            <details class="report-field-help"><summary aria-label="Help: Instagram setup">i</summary><div>
+              <ol><li>Open your app in <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener noreferrer">Meta for Developers</a>. Configure Facebook Login with the exact redirect URI below.</li><li>Use an Instagram Business account linked to a Facebook Page. The existing connection requests Instagram basic and publishing access plus page-list and page-engagement read access; ensure your app is approved for the intended accounts.</li><li>Enter the app credentials, save Database &amp; Social Settings, then connect the account. Saving credentials alone does not grant publishing access.</li></ol>
+            </div></details>
             <p class="block-desc">Facebook App credentials for Instagram Business posting.</p>
             <div class="form-group">
               <label for="db-ig-client-id">App ID</label>
@@ -2217,14 +2241,6 @@
                 <option value="on">On</option>
               </select>
             </div>
-            <div class="form-group">
-              <label for="set-default-theme">Theme</label>
-              <select id="set-default-theme" class="input" title="Theme default">
-                <option value="auto">Auto (follow system)</option>
-                <option value="dark">Dark</option>
-                <option value="light">Light</option>
-              </select>
-            </div>
             <button class="btn btn-primary" id="save-visual-defaults-btn">Save Visual Defaults</button>
             <div id="visual-defaults-status" class="status-msg" role="status"></div>
           </div>
@@ -2262,6 +2278,9 @@
               <input type="number" id="int-voice-follow-up-seconds" class="input" placeholder="8" min="1" max="30" step="1" />
               <small class="form-hint">Leave empty for 8 seconds. Allowed range: 1–30 seconds.</small>
             </div>
+            <button type="button" class="btn btn-primary" id="save-follow-up-btn" disabled>Save follow-up listening</button>
+            <p class="form-hint">Saves follow-up listening and its window only. Save wake experience below owns the trigger, pre-listener endpoint and phrase cards.</p>
+            <div id="follow-up-status" class="status-msg" role="status" aria-live="polite"></div>
             <div id="wake-configurator" class="wake-configurator"></div>
             <div id="wake-config-status" class="status-msg" role="status" aria-live="polite"></div>
           </div>
@@ -2456,11 +2475,11 @@
 
         <div class="settings-sections">
           <div class="content-block">
-            <h3>Microsoft Authentication <button type="button" class="admin-help-button" id="ms-setup-help-toggle" aria-label="Microsoft authentication setup instructions" aria-expanded="false" aria-controls="ms-setup-help">?</button></h3>
+            <h3>Microsoft Authentication <button type="button" class="admin-help-button" id="ms-setup-help-toggle" aria-label="Microsoft authentication setup instructions" aria-expanded="false" aria-controls="ms-setup-help">i</button></h3>
             <p class="block-desc">Optional sign-in for personal Microsoft accounts using authorization code flow with PKCE. Local login remains available.</p>
             <div id="ms-setup-help" hidden>
               <ol>
-                <li>Open Microsoft Entra admin center, then Identity &gt; Applications &gt; App registrations &gt; New registration.</li>
+                <li>Open <a href="https://entra.microsoft.com/" target="_blank" rel="noopener noreferrer">Microsoft Entra admin center</a>, then Identity &gt; Applications &gt; App registrations &gt; New registration.</li>
                 <li>Choose <strong>Personal Microsoft accounts only</strong>, or the option including both organizational directories and personal accounts. This application uses the <code>consumers</code> authority: work/school-only registrations are not supported.</li>
                 <li>Under Authentication, add a <strong>Single-page application (SPA)</strong> platform with redirect URI <code id="ms-redirect-uri"></code>. Register the exact origin and <code>/auth-redirect.html</code> path for every deployed hostname. Use HTTPS except localhost development.</li>
                 <li>Copy the Application (client) ID from Overview below. No client secret is needed or accepted: the browser exchanges an authorization code using PKCE. Leave implicit access-token and ID-token grants disabled; do not enable the legacy implicit flow.</li>
@@ -2637,7 +2656,7 @@
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=5"></script>
   <script src="/js/frost/forgeBoard.js?v=2"></script>
-  <script src="/js/admin.js?v=188"></script>
+  <script src="/js/admin.js?v=189"></script>
   <script src="/js/keeper-discovery-admin.js?v=7"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=5"></script>
   <script src="/js/platform-updates.js?v=7"></script>

@@ -3728,7 +3728,7 @@
     help.className = 'report-field-help';
     const summary = document.createElement('summary');
     summary.setAttribute('aria-label', 'Help: ' + label);
-    summary.textContent = '?';
+    summary.textContent = 'i';
     const body = document.createElement('div');
     body.append(content);
     help.append(summary, body);
@@ -3737,6 +3737,7 @@
 
   function initAdminHelp(root = document) {
     root.querySelectorAll('.report-field-help').forEach(help => {
+      help.querySelector('summary').textContent = 'i';
       if (help.dataset.helpReady) return;
       help.dataset.helpReady = 'true';
       const label = help.previousElementSibling;
@@ -3758,15 +3759,21 @@
         body.style.right = 'auto';
       });
       let openedByHover = false;
+      let closeTimer;
       help.addEventListener('pointerenter', event => {
+        clearTimeout(closeTimer);
         if (event.pointerType === 'mouse' && !help.open) {
           help.open = true;
           openedByHover = true;
         }
       });
       help.addEventListener('pointerleave', () => {
-        if (openedByHover) help.open = false;
-        openedByHover = false;
+        closeTimer = setTimeout(() => {
+          if (openedByHover && !help.matches(':hover, :focus-within')) {
+            help.open = false;
+            openedByHover = false;
+          }
+        }, 180);
       });
       help.querySelector('summary').addEventListener('click', event => {
         if (openedByHover) {
@@ -3782,6 +3789,93 @@
         }
       });
     });
+  }
+
+  function compactAdminHelp(root) {
+    root.querySelectorAll('p.block-desc, small.form-hint, p.form-hint').forEach(copy => {
+      if (copy.id || copy.hasAttribute('role') || copy.hasAttribute('aria-live')
+        || copy.matches('.block-warn') || copy.closest('details, [role="status"], [role="alert"]')
+        || copy.querySelector('input, select, textarea, button')) return;
+      const group = copy.closest('.form-group, section, fieldset, .content-block');
+      const heading = group?.querySelector('label, h3, h4, legend');
+      if (!heading) return;
+      const existingToggle = heading.querySelector('.admin-help-button[aria-controls]');
+      if (existingToggle) {
+        document.getElementById(existingToggle.getAttribute('aria-controls')).prepend(copy);
+        return;
+      }
+      let help = heading.nextElementSibling?.matches('.report-field-help')
+        ? heading.nextElementSibling : heading.parentElement.querySelector(':scope > .report-field-help');
+      if (!help) {
+        help = createAdminHelp(heading.textContent.trim(), document.createElement('div'));
+        heading.after(help);
+      }
+      help.querySelector('div').append(copy);
+    });
+  }
+
+  function decorateAdminAction(button) {
+    const text = button.textContent.trim();
+    const label = text.replace(/^[^\p{L}\p{N}]+/u, '').trim()
+      || button.getAttribute('aria-label') || button.title;
+    if (!label) return;
+    // Keep contextual names (for example "Remove <track>") supplied by owners.
+    if (!button.dataset.adminActionLabel) {
+      button.dataset.adminActionName = button.getAttribute('aria-label') || '';
+    }
+    if (button.dataset.adminActionLabel === label && button.querySelector('.admin-action-icon')) return;
+    button.dataset.adminActionLabel = label;
+    button.setAttribute('aria-label', button.dataset.adminActionName || label);
+    button.title = button.getAttribute('aria-label');
+    button.dataset.tooltip = button.title;
+    button.classList.add('module-icon-button', 'admin-icon-action');
+    const icons = [
+      [/sav|apply|confirm|update credentials|use selected/i, 'M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8'],
+      [/remov|delet|clear|revok|disconnect|uninstall/i, 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6'],
+      [/cancel|close|hide|disable/i, 'm6 6 12 12M6 18 18 6'],
+      [/add|new|creat|generat|set up/i, 'M12 4v16M4 12h16'],
+      [/prev|back/i, 'm14 5-7 7 7 7'],
+      [/next|continue/i, 'm10 5 7 7-7 7'],
+      [/connect|pair|sign in|link|reauth/i, 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2'],
+      [/upload/i, 'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5'],
+      [/copy/i, 'M9 9h12v12H9zM15 9V3H3v12h6'],
+      [/test|check|validat/i, 'm5 12 4 4L19 6'],
+      [/preview|show/i, 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Zm7 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0'],
+      [/run|enable|use my|update$/i, 'm8 4 12 8-12 8Z'],
+      [/refresh|reload|load|rebuild|reconcil|retry|reset/i, 'M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 3M5 15a8 8 0 0 0 13 3'],
+    ];
+    const path = icons.find(([pattern]) => pattern.test(label))?.[1]
+      || 'M4 7h10m4 0h2M4 17h2m4 0h10M14 4v6M10 14v6';
+    button.querySelector('.admin-action-icon')?.remove();
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.classList.add('admin-action-icon');
+    for (const [name, value] of Object.entries({ viewBox: '0 0 24 24', fill: 'none',
+      stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round',
+      'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' })) icon.setAttribute(name, value);
+    const shape = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    shape.setAttribute('d', path);
+    icon.append(shape);
+    button.append(icon);
+  }
+
+  function initAdminActions(root) {
+    const decorate = node => {
+      if (node.nodeType !== 1) return;
+      if (node.matches('button.btn, a.btn')) decorateAdminAction(node);
+      node.querySelectorAll('button.btn, a.btn').forEach(decorateAdminAction);
+    };
+    decorate(root);
+    // Other Admin modules and async receipts replace button text or add rows.
+    new MutationObserver(records => {
+      const buttons = new Set();
+      for (const record of records) {
+        const element = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        const button = element?.closest('button.btn, a.btn');
+        if (button) buttons.add(button);
+        for (const node of record.addedNodes) decorate(node);
+      }
+      buttons.forEach(decorateAdminAction);
+    }).observe(root, { subtree: true, childList: true, characterData: true });
   }
 
   function compactWidgetHelp(root) {
@@ -4216,7 +4310,6 @@
     document.getElementById('set-default-bubbles').value = defaults.bubbles ? 'on' : 'off';
     document.getElementById('set-default-snowflakes').value = defaults.snowflakes ? 'on' : 'off';
     document.getElementById('set-default-coderain').value = defaults.coderain ? 'on' : 'off';
-    document.getElementById('set-default-theme').value = defaults.theme || 'auto';
 
     document.getElementById('set-default-frost-mic').value =
       defaults.frostMicEnabled === true ? 'on' : 'off';
@@ -4451,7 +4544,6 @@
       bubbles: document.getElementById('set-default-bubbles').value === 'on',
       snowflakes: document.getElementById('set-default-snowflakes').value === 'on',
       coderain: document.getElementById('set-default-coderain').value === 'on',
-      theme: document.getElementById('set-default-theme').value,
     }, 'visual-defaults-status');
   });
 
@@ -4639,6 +4731,7 @@
     void loadNativeInventorySettings();
     void refreshForgeHealth();
     integrationsLoaded = false;
+    document.getElementById('save-follow-up-btn').disabled = true;
     await refreshFrostRuntime();
     const statusEl = document.getElementById('integrations-status');
     statusEl.textContent = 'Loading saved integration settings...';
@@ -4733,9 +4826,15 @@
         });
         forgeModelStatus.textContent = 'Gateway-advertised models only.';
       } catch (error) {
-        forgeModelStatus.textContent = 'Model catalogue unavailable: ' + error.message + '. Runtime default only.';
+        forgeModelStatus.textContent = 'Model catalogue unavailable: ' + error.message + '. Saved selection retained.';
       }
-      if (data.forgeQuickModel && Array.from(forgeQuickModel.options).some(option => option.value === data.forgeQuickModel)) {
+      if (data.forgeQuickModel) {
+        if (!Array.from(forgeQuickModel.options).some(option => option.value === data.forgeQuickModel)) {
+          const saved = new Option(data.forgeQuickModel + ' (unverified)', data.forgeQuickModel);
+          saved.disabled = true;
+          forgeQuickModel.add(saved);
+          forgeModelStatus.textContent += ' Saved model is not in the current catalogue; availability is unverified.';
+        }
         forgeQuickModel.value = data.forgeQuickModel;
       }
       document.getElementById('int-seerr-url').value = data.seerrUrl || '';
@@ -4788,8 +4887,52 @@
       statusEl.className = 'status-msg error';
     } finally {
       applyFrostIntegrationMode(frostNativeMode);
+      document.getElementById('save-follow-up-btn').disabled = !integrationsLoaded;
     }
   }
+
+  function collectFollowUpSettings() {
+    return {
+      voiceFollowUpEnabled: document.getElementById('int-voice-follow-up-enabled').checked,
+      voiceFollowUpSeconds: document.getElementById('int-voice-follow-up-seconds').value.trim(),
+    };
+  }
+
+  async function saveFollowUpSettings() {
+    const button = document.getElementById('save-follow-up-btn');
+    const status = document.getElementById('follow-up-status');
+    if (!integrationsLoaded) {
+      status.textContent = 'Load saved integrations before saving follow-up listening; nothing was written.';
+      status.className = 'status-msg error';
+      return;
+    }
+    const settings = collectFollowUpSettings();
+    button.disabled = true;
+    status.textContent = 'Saving follow-up listening...';
+    status.className = 'status-msg';
+    try {
+      const response = await fetch('/api/admin/integrations', {
+        method: 'PUT', headers: headers(), body: JSON.stringify(settings),
+      });
+      const receipt = await response.json();
+      if (!response.ok || receipt.success !== true) throw new Error(receipt.error || 'Follow-up listening was not saved');
+      const readback = await fetch('/api/admin/integrations', { headers: headers(), cache: 'no-store' });
+      if (!readback.ok) throw new Error('Settings saved, but readback failed (HTTP ' + readback.status + ')');
+      const saved = await readback.json();
+      for (const [key, value] of Object.entries(settings)) {
+        const actual = typeof value === 'boolean' ? saved[key] : String(saved[key] ?? '');
+        const expected = typeof value === 'string' && value !== ''
+          ? String(Number(value)) : value;
+        if (actual !== expected) throw new Error('Saved follow-up listening did not match: ' + key);
+      }
+      status.textContent = 'Follow-up listening saved. Reload an open chat to apply it. Wake experience is unchanged.';
+      status.className = 'status-msg success';
+    } catch (error) {
+      status.textContent = error.message;
+      status.className = 'status-msg error';
+    } finally { button.disabled = !integrationsLoaded; }
+  }
+  document.getElementById('save-follow-up-btn').addEventListener('click', saveFollowUpSettings);
 
   // The badge deliberately does not say "connected" or "OK". Nothing here has
   // been probed at the moment this renders — these are configuration fields, and
@@ -5395,8 +5538,7 @@
       voiceSilenceAfterSpeechMs: document.getElementById('int-voice-silence-after-speech').value.trim(),
       voiceTriggerMode: document.getElementById('int-voice-trigger-mode').value,
       voicePreListenerSilenceMs: document.getElementById('int-prelistener-silence').value.trim(),
-      voiceFollowUpEnabled: document.getElementById('int-voice-follow-up-enabled').checked,
-      voiceFollowUpSeconds: document.getElementById('int-voice-follow-up-seconds').value.trim(),
+      ...collectFollowUpSettings(),
       sttStreaming: document.getElementById('int-stt-streaming').checked,
       localaiUrl: document.getElementById('int-localai-url').value.trim(),
       localaiKey: document.getElementById('int-localai-key').value.trim(),
@@ -5552,7 +5694,7 @@
       const res = await fetch('/api/admin/integrations/test-searxng', { method: 'POST', headers: headers() });
       const data = await res.json();
       if (data.ok) {
-        statusEl.innerHTML = integrationBadge('live', 'Connected — search working');
+        statusEl.innerHTML = integrationBadge('live', 'Saved search endpoint responded (HTTP only)');
       } else {
         statusEl.innerHTML = integrationBadge('down', `Failed: ${data.error}`);
       }
@@ -5567,8 +5709,14 @@
       const target = document.getElementById(btn.dataset.target);
       if (target) {
         target.type = target.type === 'password' ? 'text' : 'password';
+        const label = target.labels?.[0]?.textContent.trim() || 'secret';
+        btn.setAttribute('aria-label', (target.type === 'password' ? 'Show ' : 'Hide ') + label);
+        btn.setAttribute('aria-pressed', String(target.type === 'text'));
       }
     });
+    const target = document.getElementById(btn.dataset.target);
+    btn.setAttribute('aria-label', 'Show ' + (target?.labels?.[0]?.textContent.trim() || 'secret'));
+    btn.setAttribute('aria-pressed', 'false');
   });
 
   // Load integrations when panel is shown
@@ -5766,7 +5914,9 @@
     inputs.forEach(input => input.addEventListener('input', () => { socialReportState[group].dirty = true; }));
   }
   socialReportElement('google', 'clear').addEventListener('click', () => void saveSocialReportAccess('google', true));
+  compactAdminHelp(document.getElementById('admin-dashboard'));
   initAdminHelp();
+  initAdminActions(document.getElementById('admin-dashboard'));
 
   // ---- DATABASE & SERVICES PANEL ----
   let databaseSettingsLoaded = false;

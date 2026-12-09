@@ -38,6 +38,26 @@ numbers are logged, never answer content or credentials. `elapsedMs` is local
 to the labeled browser/server clock and that operation's start: compare stages
 within that clock domain, never subtract browser and server timestamps.
 Missing first-delta/playing records are not a synthetic zero-duration success.
+Native records identify the app version, millisecond units and runtime-reported
+model (`null` until reported). A `native_model_selected` record marks model
+changes so different models are not silently pooled. The terminal
+`native_provider_metrics` record explicitly reports load, prefill and provider
+first-token durations as unavailable: the observed stock Gateway contract does
+not retain these provider substages. If an owned final Ollama assistant message
+carries the stock `provider_timing` diagnostic, its `processingMs` is retained
+in logs and persisted native timings as `providerProcessingMs`. This is the
+provider's combined prompt-evaluation plus generation duration in milliseconds,
+not either individual stage or a total across the turn. It describes only the
+latest qualifying final assistant generation. A model change or a later
+qualifying final without a valid diagnostic clears the earlier value from both
+logs and persisted timing snapshots. Missing, invalid, duplicate, foreign or interim
+diagnostics stay unavailable; Gateway delivery of this diagnostic has not yet
+been observed in production. Neither the `starting_model` status nor
+its gap to the first answer delta measures provider load, prefill or reasoning.
+Unrecognized provider-looking usage fields are not treated as a supported
+timing receipt. Production percentiles must identify the deployed revision,
+model, time window and eligible sample count, excluding synthetic acceptance
+turns and separating before/after cohorts; an empty cohort has no percentiles.
 Sentence buffering, single-flight synthesis, retries and follow-up timing are
 unchanged.
 

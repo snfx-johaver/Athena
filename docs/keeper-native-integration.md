@@ -460,6 +460,17 @@ Missing extensions/provider configuration is an explicit error, not successful
 indexing. No automatic index dispatch is added to observation writes: call
 `keeper_semantic_index` on the returned IDs when indexing is wanted.
 
+The existing architecture-gated startup/five-minute graph reconciliation also
+selects at most 10 missing current assertions per cycle, using that same canonical
+indexer. Selection uses current validity, entity/target/source visibility and exact
+owner/revision/model/dimension coverage; historical vectors do not count.
+Assertions commit individually; interactive work or a 30-second elapsed budget
+defers the remaining batch before the next provider call (an in-flight call keeps
+its existing 15-second timeout). It is independent of discovery
+runs and AGE availability, adds no timer, and does not index inside observation
+writes. Failures report the committed count and retry missing work on the next cycle;
+the batch count is not a claim that the entire corpus is indexed.
+
 Version 1.1.1 follows native policy: ordinary entity resolution, append-only
 observation creation/correction, operational state updates and semantic indexing
 run without a Keeper-added approval prompt when the native host permits the

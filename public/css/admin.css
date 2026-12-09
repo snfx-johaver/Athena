@@ -5361,6 +5361,24 @@ input:checked + .toggle-slider--auth {
   outline-offset: 3px;
 }
 .btn-sm { padding: 8px 12px; min-height: 36px; font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); }
+.btn.admin-icon-action {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 56px;
+  height: 56px;
+  min-height: 56px;
+  padding: 10px;
+  font-size: 0;
+  gap: 0;
+  vertical-align: middle;
+}
+.btn.admin-icon-action > :not(.admin-action-icon) { display: none; }
+.btn.admin-icon-action[hidden] { display: none; }
+.btn.admin-icon-action > .admin-action-icon { display: block; width: 20px; height: 20px; flex: none; }
+.btn.admin-icon-action::after { font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); }
 .form-hint { color: var(--text); font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))); line-height: 1.6; }
 .forge-admin-card {
   margin: 18px 0;

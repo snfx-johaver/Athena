@@ -396,7 +396,15 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.equal(logs.at(-1).outcome, 'ok');
       assert.equal(logs.at(-1).submission, 'terminal');
       assert(logs.every(row => row.clock === 'server' && row.turn === 'reserved-run'
+        && row.unit === 'ms' && row.appVersion === require('../package.json').version
         && Number.isFinite(row.elapsedMs) && row.elapsedMs >= 0));
+      const provider = logs.find(row => row.event === 'native_provider_metrics');
+      assert.equal(provider.status, 'unavailable');
+      assert.equal(provider.reason, 'not_reported_by_runtime');
+      assert.equal(provider.loadMs, null);
+      assert.equal(provider.prefillMs, null);
+      assert.equal(provider.firstTokenMs, null);
+      assert.equal(provider.model, null, 'An unknown model must not become the requested or default model');
       assert.doesNotMatch(JSON.stringify(logs), /private-answer-tripwire|Original public-only user intent|sessionKey|password/);
       for (const [failure, submission] of [['sessions.describe', 'not_submitted'], ['chat.send', 'submission_unknown']]) {
         logs.length = 0;
@@ -405,6 +413,100 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
         assert.equal(returned.outcome, 'failed');
         assert.equal(returned.submission, submission);
         assert(!logs.some(row => row.event === 'native_terminal' || row.event === 'native_completed'));
+        assert.equal(logs.find(row => row.event === 'native_provider_metrics').reason,
+          submission === 'not_submitted' ? 'native_not_submitted' : 'not_reported_by_runtime');
+      }
+    } finally { console.log = previous; }
+  });
+  await check('provider-looking payloads cannot fabricate substages or contaminate model cohorts', async () => {
+    const previous = console.log, logs = [];
+    console.log = (...args) => { if (args[0] === '[Frost] latency') logs.push(JSON.parse(args[1])); };
+    try {
+      await fixture({ deltaEvents: [
+        { state: 'delta', deltaText: 'answer', message: { role: 'assistant', provider: 'ollama', model: 'fixture' },
+          usage: { load_duration: 0, prompt_eval_duration: 1000000, firstTokenMs: 1 } },
+        { state: 'delta', sessionKey: 'foreign', message: { role: 'assistant', provider: 'foreign', model: 'not-owned' } },
+        { state: 'delta', agentId: 'foreign', message: { role: 'assistant', provider: 'foreign', model: 'not-owned' } },
+        { state: 'delta', message: { role: 'user', provider: 'foreign', model: 'not-owned' } },
+      ], mutateChat: value => ({ ...value, usage: { load_duration: 4, prompt_eval_duration: 5, firstTokenMs: 6 } }) }).run();
+      assert.deepEqual(logs.filter(row => row.event === 'native_model_selected').map(row => row.model), ['ollama/fixture']);
+      assert.equal(logs.find(row => row.event === 'native_returned').model, 'ollama/fixture');
+      const provider = logs.find(row => row.event === 'native_provider_metrics');
+      assert.equal(provider.status, 'unavailable');
+      assert.deepEqual([provider.loadMs, provider.prefillMs, provider.firstTokenMs], [null, null, null]);
+      assert.doesNotMatch(JSON.stringify(logs), /not-owned|load_duration|prompt_eval_duration/);
+    } finally { console.log = previous; }
+  });
+  await check('only an owned final Ollama diagnostic reports combined processing, never invented substages', async () => {
+    const previous = console.log, logs = [];
+    console.log = (...args) => { if (args[0] === '[Frost] latency') logs.push(JSON.parse(args[1])); };
+    const diagnostic = value => ({ type: 'provider_timing', details: { processingMs: value } });
+    const message = { role: 'assistant', provider: 'ollama', model: 'fixture',
+      content: [{ type: 'text', text: 'answer' }] };
+    try {
+      for (const processingMs of [0, 1234.5]) {
+        logs.length = 0;
+        const result = await fixture({ mutateChat: value => ({ ...value,
+          message: { ...message, diagnostics: [diagnostic(processingMs)] } }) }).run();
+        assert.equal(result.nativeTimings.providerProcessingMs, processingMs);
+        const provider = logs.find(row => row.event === 'native_provider_metrics');
+        assert.equal(provider.status, 'partial');
+        assert.equal(provider.processingMs, processingMs);
+        assert.equal(provider.unit, 'ms');
+        assert.equal(provider.definition, 'prompt_eval_plus_eval');
+        assert.equal(provider.scope, 'latest_qualifying_final_generation');
+        assert.equal(provider.source, 'assistant.diagnostics.provider_timing');
+        assert.deepEqual([provider.loadMs, provider.prefillMs, provider.firstTokenMs], [null, null, null]);
+      }
+      for (const mutation of [
+        { runId: 'foreign-run' }, { sessionKey: 'foreign-session' },
+        { sessionId: 'foreign-incarnation' }, { agentId: 'foreign-agent' }, { seq: -1 },
+        ...['user', 'tool'].map(role => ({ message: { ...message, role, diagnostics: [diagnostic(1)] } })),
+        { message: { ...message, provider: 'other-provider', diagnostics: [diagnostic(1)] } },
+        { message: { ...message, model: 'invalid\nmodel', diagnostics: [diagnostic(1)] } },
+        ...[-1, NaN, Infinity, '1', null].map(value => ({ message: {
+          ...message, diagnostics: [diagnostic(value)] } })),
+        { message: { ...message, diagnostics: [diagnostic(1), diagnostic(2)] } },
+        { message: { ...message, diagnostics: { processingMs: 1 } } },
+        { message: { ...message, diagnostics: [{ type: 'unverified', details: { processingMs: 1 } }] } },
+        { message: { ...message, diagnostics: Array.from({ length: 33 }, () => diagnostic(1)) } },
+      ]) {
+        logs.length = 0;
+        const result = await fixture({ mutateChat: value => ({ ...value,
+          message: { ...message, diagnostics: [diagnostic(1)] }, ...mutation }) }).run();
+        assert.equal(result.nativeTimings.providerProcessingMs, undefined);
+        assert.equal(logs.find(row => row.event === 'native_provider_metrics').processingMs, null);
+      }
+      logs.length = 0;
+      const interim = await fixture({ deltaEvents: [{ state: 'delta', deltaText: 'answer',
+        message: { ...message, diagnostics: [diagnostic(123)] } }] }).run();
+      assert.equal(interim.nativeTimings.providerProcessingMs, undefined,
+        'An interim diagnostic is not a completed provider processing receipt');
+    } finally { console.log = previous; }
+  });
+  await check('later qualifying finals replace or clear processing in both logs and persisted timings', async () => {
+    const previous = console.log, logs = [];
+    console.log = (...args) => { if (args[0] === '[Frost] latency') logs.push(JSON.parse(args[1])); };
+    const diagnostic = value => ({ type: 'provider_timing', details: { processingMs: value } });
+    const first = { role: 'assistant', provider: 'ollama', model: 'first',
+      content: [{ type: 'text', text: 'first generation' }], diagnostics: [diagnostic(100)] };
+    try {
+      for (const item of [
+        { message: { ...first, diagnostics: undefined }, expected: null, model: 'ollama/first' },
+        { message: { ...first, diagnostics: [diagnostic(-1)] }, expected: null, model: 'ollama/first' },
+        { message: { ...first, diagnostics: [diagnostic(25)] }, expected: 25, model: 'ollama/first' },
+        { message: { ...first, provider: 'other', model: 'second' }, expected: null, model: 'other/second' },
+        { message: { ...first, model: 'second', diagnostics: undefined }, expected: null, model: 'ollama/second' },
+      ]) {
+        logs.length = 0;
+        const result = await fixture({ deltaEvents: [{ state: 'final', message: first }],
+          mutateChat: value => ({ ...value, message: item.message }) }).run();
+        const provider = logs.find(row => row.event === 'native_provider_metrics');
+        assert.equal(provider.model, item.model);
+        assert.equal(provider.processingMs, item.expected);
+        assert.equal(provider.status, item.expected === null ? 'unavailable' : 'partial');
+        assert.equal(result.nativeTimings.providerProcessingMs, item.expected === null ? undefined : item.expected);
+        assert.equal(Object.hasOwn(result.nativeTimings, 'providerProcessingMs'), item.expected !== null);
       }
     } finally { console.log = previous; }
   });
