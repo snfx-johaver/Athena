@@ -8,6 +8,7 @@ const root = path.join(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const base = read('public/ui/styles/base.css');
 const site = read('public/css/style.css');
+const authLogin = read('public/css/auth-login.css');
 const index = read('public/index.html');
 const adminIndex = read('public/admin/index.html');
 const admin = read('public/css/admin.css');
@@ -155,8 +156,18 @@ check('mobile effects dock uses the viewport bottom and leaves Frost in its corn
   assert.match(hologram, /\.frost-orb\.frost-hologram-mounted\s*\{[^}]*bottom:\s*max\(8px, env\(safe-area-inset-bottom, 0px\)\)[^}]*left:\s*max\(8px, env\(safe-area-inset-left, 0px\)\)/);
 });
 
-check('login and reader controls have 44px targets', () => {
-  assert.match(site, /\.login-modal input,[^]*?\.contact-links a\s*\{[^}]*min-height:\s*44px/);
+check('shared login and contact controls have 44px mobile targets', () => {
+  assert.match(authLogin,
+    /@media \(max-width: 768px\)\s*\{\s*\.login-modal-field input,\s*\.login-modal-btn,\s*\.login-modal-ms-btn\s*\{[^}]*min-height:\s*44px/);
+  assert.match(site,
+    /@media \(max-width: 768px\)[^]*?\.blog-reader-back,\s*\.contact-links a\s*\{[^}]*min-height:\s*44px/);
+});
+
+check('shared login inputs and contact links retain the readable font floor', () => {
+  assert.match(authLogin,
+    /\.login-modal-field input\s*\{[^}]*font-size:\s*max\(var\(--site-min-font-size\),\s*calc\(14px \* var\(--site-font-scale,\s*1\)\)\)/);
+  assert.match(site,
+    /\.contact-links a\s*\{[^}]*font-size:\s*max\(var\(--site-min-font-size\),\s*calc\(13px \* var\(--site-font-scale,\s*1\)\)\)/);
   assert.match(admin, /\.login-back,[^]*?\.login-card \.btn,[^]*?\{[^}]*min-height:\s*44px/);
 });
 
