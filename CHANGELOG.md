@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.109.6](https://github.com/snfx-johaver/Athena/compare/v5.109.5...v5.109.6) (2026-12-09)
+
+
+### Fixed
+
+* ship Navigator, widget and native task repairs ([#643](https://github.com/snfx-johaver/Athena/issues/643)) ([8ab6ca4](https://github.com/snfx-johaver/Athena/commit/8ab6ca4e75809d220b964489a0705a151eb6019f))
+
 ## [5.109.5](https://github.com/snfx-johaver/Athena/compare/v5.109.4...v5.109.5) (2026-12-09)
 
 
