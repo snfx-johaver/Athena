@@ -10042,6 +10042,10 @@
         )) return Promise.resolve(false);
         historyClearing = true;
         historyClearGeneration += 1;
+        if (activeClientTurn && activeClientTurn.speech) {
+          activeClientTurn.speech.stop();
+          window.Frost.voiceController._endConversation();
+        }
         browserConversationGeneration += 1;
         if (nativeBrowserView) nativeBrowserView.close();
         clearConversationsBtn.disabled = true;
@@ -11876,25 +11880,29 @@
                 }
                 if (isMcpRoutingFailure(route)) throw new Error(mcpRoutingFailureMessage(route));
                 if (!route || route.route === 'agent') {
-                  return acknowledgeBackgroundTask(doAgentTask(text, 'voice', 'openclaw', signal, {
-                    attachments: attachments, backgroundTask: true,
-                  }, options?.voiceTiming));
+                  var delegated = isExplicitAgentDelegation(text);
+                  var chatTask = doAgentTask(text, 'voice', 'openclaw', signal, {
+                    attachments: attachments, backgroundTask: delegated,
+                  }, options?.voiceTiming);
+                  return delegated ? acknowledgeBackgroundTask(chatTask) : chatTask;
                 }
                 var routedLast = chatHistory[chatHistory.length - 1];
                 if (!routedLast || routedLast.role !== 'user' || routedLast.content !== text) {
                   chatHistory.push({ role: 'user', content: text, channel: 'direct' });
                 } else routedLast.channel = 'direct';
                 pendingMcpTurnRoute = route;
-                return Promise.resolve(doChat(signal)).then(function() {
+                return Promise.resolve(doChat(signal, { voiceInput: true, timing: options?.voiceTiming })).then(function() {
                   return { status: 'direct_chat', speechHandled: true };
                 });
               });
             }
             var nativeInput = { attachments: attachments };
-            if (backgroundTasksOn) nativeInput.backgroundTask = true;
+            if (backgroundTasksOn && (experience !== 'chat' || isExplicitAgentDelegation(text))) {
+              nativeInput.backgroundTask = true;
+            }
             var nativeTask = doAgentTask(text, 'voice', 'openclaw', signal,
               nativeInput, options?.voiceTiming);
-            return backgroundTasksOn && experience !== 'chat'
+            return nativeInput.backgroundTask
               ? acknowledgeBackgroundTask(nativeTask) : nativeTask;
           })();
         }
@@ -11949,7 +11957,9 @@
             mcp: route.route !== 'conversation',
             runtimeId: route.route === 'conversation' ? currentProvider : route.provider,
           });
-          return doChat(signal);
+          return Promise.resolve(doChat(signal, { voiceInput: true, timing: options?.voiceTiming })).then(function() {
+            return { status: 'direct_chat', speechHandled: true };
+          });
         });
       };
 
@@ -14106,8 +14116,11 @@
         syncStopResponseControl();
       }
 
-      function doChat(signal) {
+      function doChat(signal, voiceOptions) {
         if (signal && signal.aborted) return Promise.resolve(null);
+        if (voiceOptions?.voiceInput && typeof window.Frost?.voiceController?.createNativeSpeech !== 'function') {
+          return Promise.reject(new Error('Voice playback is unavailable.'));
+        }
         // The guard lives HERE, with the state it protects, rather than at each
         // call site. sendMessage() checked isStreaming before calling; nothing
         // else did, so doSearchThenChat()'s handlers -- and any call site added
@@ -14115,19 +14128,23 @@
         // for -- could start a second turn on top of a live one. A call site
         // added later inherits this; a call site added later does not inherit a
         // convention.
-        if (chatInFlight) return;
+        if (chatInFlight) {
+          if (voiceOptions?.voiceInput) return Promise.reject(new Error('A chat turn is already in progress.'));
+          return;
+        }
         chatInFlight = true;
         isStreaming = true;
         sendBtn.disabled = true;
         var controller = new AbortController();
         var turn = beginClientTurn(function() {
           controller.abort();
+          if (turn.speech) turn.speech.stop();
           hideTyping();
           endChatTurn(turn);
         }, signal);
 
         try {
-          return doChatInner(turn, controller);
+          return doChatInner(turn, controller, voiceOptions);
         } catch (err) {
           // A synchronous throw in the prologue below is the ONLY thing that
           // ever produced the double dispatch, so it is also the one path that
@@ -14139,7 +14156,7 @@
         }
       }
 
-      function doChatInner(turn, controller) {
+      function doChatInner(turn, controller, voiceOptions) {
         var clearGeneration = historyClearGeneration;
         showTyping();
 
@@ -14307,8 +14324,28 @@
 
           var reader = response.body.getReader();
           var assistantText = '';
+          var visibleVoiceText = '';
           var tokenCount = 0;
           var msgDiv = appendMessage('assistant', '', executionVisibility);
+          var voiceInput = voiceOptions && voiceOptions.voiceInput === true;
+          if (voiceInput) {
+            var voice = window.Frost?.voiceController;
+            if (!voice || typeof voice.createNativeSpeech !== 'function') {
+              throw new Error('Voice playback is unavailable.');
+            }
+            turn.speech = voice.createNativeSpeech({
+              voiceInput: true,
+              timing: voiceOptions.timing,
+              onReveal: function(chunk) {
+                if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
+                visibleVoiceText += chunk;
+                msgDiv.innerHTML = formatMarkdown(visibleVoiceText, 'assistant');
+                appendExecutionVisibility(msgDiv, executionVisibility);
+                msgDiv.hidden = false;
+                messagesEl.scrollTop = messagesEl.scrollHeight;
+              },
+            });
+          }
           var streamParser = window.FrostChatStream.createChatStreamParser({
             provider: currentProvider,
             onMetadata: function(metadata) {
@@ -14326,10 +14363,15 @@
                   ? homeAssistantProgressIndex++ : homeAssistantProgressIndex,
               });
             },
-            onDelta: function(content) {
+            onDelta: function(content, info) {
               assistantText += content;
               tokensSinceTick++;
               tokenCount++;
+              if (turn.speech) {
+                if (!info?.buffered && (!requestMcpEnabled || info?.modelDelta)) turn.speech.modelDelta();
+                turn.speech.update(assistantText);
+                return;
+              }
               msgDiv.innerHTML = formatMarkdown(assistantText, 'assistant');
               appendExecutionVisibility(msgDiv, executionVisibility);
               msgDiv.hidden = !!assistantText.trim()
@@ -14347,14 +14389,17 @@
               }
               if (clearGeneration !== historyClearGeneration) {
                 clearInterval(streamPulse);
+                if (turn.speech) turn.speech.stop();
                 if (!result.done) read();
                 return;
               }
               if (result.done) {
                 streamParser.finish();
                 chatHistory.push({ role: 'assistant', content: assistantText, channel: 'direct' });
-                appendExecutionVisibility(msgDiv, executionVisibility);
-                appendRagCitations(msgDiv, ragSources, assistantText);
+                if (!turn.speech) {
+                  appendExecutionVisibility(msgDiv, executionVisibility);
+                  appendRagCitations(msgDiv, ragSources, assistantText);
+                }
                 persistDurableMessage('assistant', assistantText, {
                   mode: 'direct',
                   provider: executionVisibility && executionVisibility.runtimeId || currentProvider,
@@ -14363,7 +14408,6 @@
                   privacyLabel: executionVisibility && executionVisibility.privacyLabel,
                   routingReason: executionVisibility && executionVisibility.routingReason,
                 });
-                endChatTurn(turn, true);
                 recordActivity(
                   'model',
                   activityLabel,
@@ -14371,23 +14415,35 @@
                   performance.now() - chatStarted,
                   true
                 );
-                // Keep red/speaking for a moment after response finishes so user sees it
-                setTimeout(function() {
-                  if (turn.interrupted || activeClientTurn || clearGeneration !== historyClearGeneration) return;
-                  window._frostSetSpeaking(false);
-                  window._frostSetAudioLevel(0);
-                }, 1500);
-                document.dispatchEvent(new CustomEvent('frost-response', { detail: { text: assistantText } }));
-                updateRequestPath('completed', {
-                  runtimeId: executionVisibility && executionVisibility.runtimeId,
+                return Promise.resolve(turn.speech ? turn.speech.finish(assistantText) : null).then(function() {
+                  if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
+                  if (turn.speech) {
+                    msgDiv.innerHTML = formatMarkdown(assistantText, 'assistant');
+                    appendExecutionVisibility(msgDiv, executionVisibility);
+                    appendRagCitations(msgDiv, ragSources, assistantText);
+                  }
+                  endChatTurn(turn, true);
+                  // Keep red/speaking for a moment after response finishes so user sees it
+                  setTimeout(function() {
+                    if (turn.interrupted || activeClientTurn || clearGeneration !== historyClearGeneration) return;
+                    window._frostSetSpeaking(false);
+                    window._frostSetAudioLevel(0);
+                  }, 1500);
+                  if (!turn.speech) document.dispatchEvent(new CustomEvent('frost-response', { detail: { text: assistantText } }));
+                  updateRequestPath('completed', {
+                    runtimeId: executionVisibility && executionVisibility.runtimeId,
+                  });
                 });
-                return;
               }
               streamParser.push(result.value);
               return read();
             }).catch(function(error) {
               clearInterval(streamPulse);
               if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
+              if (turn.speech) {
+                turn.speech.stop();
+                window.Frost.voiceController._endConversation();
+              }
               var reason = error && error.reason;
               var failureText = chatFailureMessage(undefined, reason,
                 executionVisibility && executionVisibility.runtimeId || currentProvider,
@@ -14417,6 +14473,10 @@
         })
         .catch(function(err) {
           if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
+          if (turn.speech) {
+            turn.speech.stop();
+            window.Frost.voiceController._endConversation();
+          }
           hideTyping();
           if (executionVisibility) executionVisibility.failed = true;
           updateRequestPath('failed', {

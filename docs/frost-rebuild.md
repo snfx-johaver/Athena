@@ -8,6 +8,10 @@ starts; text-only replies retain their streaming presentation. Unusually long
 sentences still split at the provider's size limit. Failed speech remains
 readable and is reported as an error.
 
+Ordinary Chat voice turns stay foreground so native answer deltas can reach
+speech as they arrive. Explicitly delegated tasks still use the configured
+background-task behavior.
+
 After playback ends, follow-up listening defaults to on for eight seconds.
 Admin can turn it off or select a window of 1–30 seconds. Silence returns to
 wake-word mode; accepted speech starts the next turn. The browser requests echo

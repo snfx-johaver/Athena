@@ -158,6 +158,7 @@ async function testClearAndCancelControls() {
       Promise, JSON, Array,
       nativeConversationMode: false,
       nativeBrowserView: null,
+      activeClientTurn: { speech: { stop() { effects.push('stop-speech'); } } },
       historyClearing: false, historyClearGeneration: 0, browserConversationGeneration: 0,
       historyWriteChain: new Promise(resolve => { releaseWrites = resolve; }),
       pendingConversationCreates: new Set([new Promise(resolve => { releaseCreation = resolve; })]),
@@ -173,6 +174,7 @@ async function testClearAndCancelControls() {
       setHistoryDrawer() {}, hideTyping() {}, endChatTurn() {},
       selectedOpenclawModel: 'vllm/local-fixture', renderInteractionMode() {},
       window: {
+        Frost: { voiceController: { _endConversation() { effects.push('end-voice'); } } },
         confirm(text) { assert.match(text, /will not be cancelled/); return choice !== 'decline'; },
         async snfxCsrfFetch(url, init) {
           effects.push(['delete', url, init]);
@@ -184,6 +186,9 @@ async function testClearAndCancelControls() {
     vm.runInNewContext(`${clearSource}\nthis.clear = clearAllConversations;`, context);
     const pending = context.clear();
     await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(effects.includes('stop-speech'), choice !== 'decline',
+      'clearing history stops active voice playback immediately');
+    assert.strictEqual(effects.includes('end-voice'), choice !== 'decline');
     assert.ok(!effects.some(item => Array.isArray(item) && item[0] === 'delete'), 'DELETE must wait for in-flight writes');
     releaseWrites();
     await new Promise(resolve => setImmediate(resolve));
@@ -595,7 +600,7 @@ function testLateVoiceResponses() {
 }
 
 async function testLateDirectResponses(app) {
-  const source = app.match(/^      function doChatInner\(turn, controller\) \{[^]*?^      \}/m)[0];
+  const source = app.match(/^      function doChatInner\(turn, controller, voiceOptions\) \{[^]*?^      \}/m)[0];
   const statusSource = app.match(/^      function stripAssistantStatusBlocks\(text\) \{[^]*?^      \}/m)[0];
   for (const phase of ['before-response', 'during-stream', 'new-turn']) {
     const effects = [];

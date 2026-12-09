@@ -994,6 +994,12 @@ try {
     assert.strictEqual(modelVoice.isProcessing, true);
     newerPending.finish();
 
+    let extraRearms = 0;
+    modelVoice.tryAgentTask = async () => ({ status: 'direct_chat', speechHandled: true });
+    modelVoice._continueConversation = () => { extraRearms++; return true; };
+    await modelVoice._doChat('A routed direct voice question.');
+    assert.equal(extraRearms, 0, 'a direct speech owner controls its own follow-up');
+
     await import('./chatStream.js');
     const revealOrder = [];
     const attributedVoice = new VoiceController({}, {
@@ -1464,6 +1470,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   };
   if (nativePlayback) voice.createNativeSpeech = options => ({
     update(text) { speechUpdates.push({ text, options }); },
+    modelDelta() {},
     stop() { speechStops++; },
     finish(text) {
       speechFinishes.push(text);
@@ -1522,7 +1529,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
     appendExecutionVisibility(node, metadata) { node.metadata = metadata; },
     persistDurableMessage() {}, recordActivity() {}, chatFailureMessage: () => 'Model failed',
     readExecutionVisibility: () => null, readRagSources: () => [],
-    applyRequestPathSignal() {}, appendRagCitations() {},
+    applyRequestPathSignal() {}, appendRagCitations(node) { node.citationsAdded = true; },
   };
   sandbox.document.dispatchEvent = event => events.push(event);
   sandbox.CustomEvent = class { constructor(type, options) { this.type = type; this.detail = options.detail; } };
@@ -1575,6 +1582,64 @@ async function appPendingControls(source) {
     'typed response must not own a microphone monitor');
   assert.equal(ordinary.events.filter(e => e.type === 'frost-response').length, 1,
     'direct typed completion must emit exactly one spoken answer');
+
+  {
+    const direct = appHarness(source, false, true);
+    const pendingReads = [];
+    let completed = false;
+    const started = direct.sandbox.doChat(undefined, { voiceInput: true })
+      .then(() => { completed = true; });
+    direct.requests[0].resolve({ ok: true, headers: new Headers(), body: { getReader() {
+      return { read: () => new Promise(resolve => pendingReads.push(resolve)) };
+    } } });
+    await settle();
+    const sendFrame = async (text) => {
+      assert(pendingReads.length, 'the actual chat reader is waiting for a frame');
+      pendingReads.shift()({ done: false, value: Buffer.from(text) });
+      await settle();
+    };
+    await sendFrame('data: {"choices":[{"delta":{"content":"First sentence. "}}]}\n\n');
+    assert.equal(direct.speechUpdates.length, 1, 'speech receives the first sentence before EOF');
+    assert.equal(direct.messages[0].innerHTML, '', 'the voice answer is hidden before playback');
+    direct.speechUpdates[0].options.onReveal('First sentence.');
+    assert.equal(direct.messages[0].innerHTML, 'First sentence.', 'playback start reveals the first sentence');
+    await sendFrame('data: {"choices":[{"delta":{"content":"Second sentence."}}]}\n\n');
+    assert.equal(direct.messages[0].innerHTML, 'First sentence.', 'later text remains hidden before playback');
+    direct.speechUpdates[1].options.onReveal(' Second sentence.');
+    assert.equal(direct.messages[0].innerHTML, 'First sentence. Second sentence.');
+    await sendFrame('data: [DONE]\n\n');
+    pendingReads.shift()({ done: true });
+    await settle();
+    assert.equal(direct.speechFinishes.length, 1);
+    assert.equal(completed, false, 'voice turn remains active until playback ends');
+    assert.equal(direct.messages[0].citationsAdded, undefined, 'citations wait for the voice answer');
+    assert.equal(direct.events.filter(event => event.type === 'frost-response').length, 0,
+      'voice output must not replay the complete answer at EOF');
+    direct.releasePlayback();
+    await started;
+    assert.equal(completed, true);
+    assert.equal(direct.messages[0].citationsAdded, true, 'voice completion preserves citations');
+  }
+
+  {
+    const direct = appHarness(source, false, true);
+    let resolveRead;
+    const started = direct.sandbox.doChat(undefined, { voiceInput: true });
+    direct.requests[0].resolve({ ok: true, headers: new Headers(), body: { getReader() {
+      return { read: () => new Promise(resolve => { resolveRead = resolve; }) };
+    } } });
+    await settle();
+    resolveRead({ done: false, value: Buffer.from('data: {"choices":[{"delta":{"content":"An interrupted sentence. "}}]}\n\n') });
+    await settle();
+    const reveal = direct.speechUpdates[0].options.onReveal;
+    direct.sandbox.activeClientTurn.interrupt();
+    assert(direct.speechStops > 0, 'interruption stops the direct voice queue');
+    reveal('A stale sentence.');
+    assert.equal(direct.messages[0].innerHTML, '', 'late playback cannot reveal interrupted text');
+    resolveRead({ done: true });
+    await started;
+    assert.equal(direct.events.filter(event => event.type === 'frost-response').length, 0);
+  }
 
   for (const surface of ['text', 'voice']) {
     const native = appHarness(source);
