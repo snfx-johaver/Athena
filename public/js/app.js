@@ -13210,8 +13210,12 @@
               observedNativeTools.clear();
               replayedNativeTools.clear();
             },
-            onReplayComplete: function() {
-              replayedNativeTools.forEach(function(progress) { startNativeToolProgress(progress); });
+            onReplayComplete: function(replay) {
+              if (replay && replay.complete === true) {
+                replayedNativeTools.forEach(function(progress) { startNativeToolProgress(progress); });
+              } else {
+                observedNativeTools.clear();
+              }
               replayedNativeTools.clear();
             },
             onSnapshot: function(latest) {

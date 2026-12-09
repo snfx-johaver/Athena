@@ -1779,7 +1779,7 @@ async function appPendingControls(source) {
   }
 
   for (const phase of ['initial', 'reconnect']) {
-    for (const outcome of ['active', 'finished', 'terminal']) {
+    for (const outcome of ['active', 'finished', 'terminal', 'truncated']) {
       const native = appHarness(source, false, true);
       const started = native.sandbox.doAgentTask('Use a tool.', 'text', 'openclaw');
       await settle();
@@ -1795,9 +1795,9 @@ async function appPendingControls(source) {
       event('tool_started');
       assert(!native.messages.some(message => message.textContent === "I'm on it."),
         'a replayed start alone must not acknowledge before the replay boundary');
-      if (outcome !== 'active') event('tool_result_received');
+      if (['finished', 'terminal'].includes(outcome)) event('tool_result_received');
       if (outcome === 'terminal') native.recovery.onEvent('task.completed', {}, true);
-      native.recovery.onReplayComplete();
+      native.recovery.onReplayComplete({ complete: outcome !== 'truncated' });
       assert.equal(native.messages.some(message => message.textContent === "I'm on it."), outcome === 'active',
         'only an active replayed tool may be acknowledged at the replay boundary');
       native.advance(3000);
@@ -1829,7 +1829,7 @@ async function appPendingControls(source) {
     replay('tool_result_received', 'memory_get', 'nested', 'first');
     replay('tool_result_received', 'exec', 'first');
     replay('tool_started', 'exec', 'second');
-    native.recovery.onReplayComplete();
+    native.recovery.onReplayComplete({ complete: true });
     assert(native.messages.some(message => message.textContent === "I'm on it."),
       'an active second distinct exec must be acknowledged after replay, not counted as a nested alias');
     assert.equal(native.requests.length, 1);
@@ -2303,6 +2303,8 @@ async function runAppControls() {
       'a second distinct logical tool must immediately acknowledge'],
     ['completed replay suppression', 'if (replaying) {', 'if (false) {',
       'a replayed start alone must not acknowledge before the replay boundary'],
+    ['truncated replay suppression', 'if (replay && replay.complete === true) {', 'if (true) {',
+      'only an active replayed tool may be acknowledged at the replay boundary'],
   ];
   for (const [name, needle, replacement, expectedFailure] of mutations) {
     assert(appSource.includes(needle), `app mutation did not match: ${name}`);

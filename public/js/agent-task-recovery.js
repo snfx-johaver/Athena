@@ -248,10 +248,16 @@
         replaying = true;
         if (typeof options.onReplayStart === 'function') options.onReplayStart();
       });
-      source.addEventListener('task.replay_complete', function() {
+      source.addEventListener('task.replay_complete', function(event) {
         if (stopped || !replaying) return;
+        let complete = false;
+        try {
+          complete = JSON.parse(event.data).complete === true;
+        } catch (error) {
+          console.error('[Agent task recovery] invalid replay boundary:', error);
+        }
         replaying = false;
-        if (typeof options.onReplayComplete === 'function') options.onReplayComplete();
+        if (typeof options.onReplayComplete === 'function') options.onReplayComplete({ complete });
       });
       source.onopen = function() {
         if (stopped) return;
