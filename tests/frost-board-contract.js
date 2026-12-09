@@ -330,7 +330,7 @@ check('unknown metadata does NOT fail the board', () => {
 
 check('known legacy private identities are canonicalized at ingestion', () => {
   const b = norm({
-    slug: 'openclaw-keeper-presentation-knowledge-browser',
+    slug: 'openclaw-keeper-presentation-source-coverage',
     agent_key: 'keeper-life',
     metadata: {
       producer: 'openclaw',
@@ -338,7 +338,7 @@ check('known legacy private identities are canonicalized at ingestion', () => {
       sessionKey: 'agent:keeper-life:session-1',
     },
   });
-  assert.strictEqual(b.slug, 'openclaw-keeper-presentation-knowledge-browser');
+  assert.strictEqual(b.slug, 'openclaw-keeper-presentation-source-coverage');
   assert.strictEqual(b.agentKey, 'keeper');
   assert.strictEqual(b.metadata.agentId, 'keeper');
   assert.strictEqual(b.metadata.sessionKey, 'agent:keeper:session-1');
@@ -357,6 +357,8 @@ check('retired or invented Council products cannot be recreated by Scout or Open
     ['curator', 'openclaw-curator-presentation-media-pulse'],
     ['atlas', 'openclaw-atlas-presentation-cto-pulse'],
     ['grid', 'openclaw-grid-presentation-invented-product'],
+    ['keeper', 'openclaw-keeper-presentation-knowledge-browser'],
+    ['pulse', 'openclaw-pulse-presentation-quiet-weekly-review'],
   ]) {
     assert.ok(normaliseFrostBoard({ slug, agent_key, metadata: { producer: 'openclaw' } }, knownTabKeys).error,
       `${slug} must not create another product`);
@@ -378,7 +380,7 @@ check('declared private runtime cannot launder contradictory work metadata', () 
     { trust_domain: ' WORK ' }, { trustDomain: 'work' }, { runtime: ' SCOUT ' },
     { publisher: ' FROST-SNFX-BOARD-PUBLISHER ' }]) {
     const result = normaliseFrostBoard({
-      slug: 'openclaw-keeper-presentation-knowledge-browser', agent_key: 'keeper',
+      slug: 'openclaw-keeper-presentation-source-coverage', agent_key: 'keeper',
       metadata: { producer: 'openclaw', action_runtime: 'openclaw', trust_domain: 'private', ...work },
     }, knownTabKeys);
     assert.match(result.error, /retired/);

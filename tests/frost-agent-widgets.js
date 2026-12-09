@@ -717,7 +717,7 @@ const snapshot = {
     const result = agentBoardSummary('keeper', { boards: { boards: [legacy, guide, privateReport, workReport] } }, now);
     assert.equal(result.reports.length, 1);
     assert.equal(result.open, 1);
-    assert.equal(result.missing, 1);
+    assert.equal(result.missing, 0);
     assert.equal(result.products[0].title, 'Data, Models & Governance');
     assert.deepEqual(Array.from(result.products[0].reports, report => report.domain), ['Private']);
     assert(result.reports.every(report => report.board.slug !== legacy.slug));
@@ -1709,14 +1709,14 @@ const snapshot = {
       visible: () => true, leave() {}, async fetchImpl(url) {
         return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
           : url.includes('boards')
-          ? { boards: [canonicalReport('pulse', 'wellbeing-trends'),
-            canonicalReport('pulse', 'quiet-weekly-review')].slice(0, current), tabs: [] }
+          ? { boards: [canonicalReport('sentinel', 'risk-assurance'),
+            canonicalReport('sentinel', 'boundary-watch')].slice(0, current), tabs: [] }
           : { tasks: [] } };
       } });
-    widgets.add(CATALOG.find(item => item.agentKey === 'pulse'));
+    widgets.add(CATALOG.find(item => item.agentKey === 'sentinel'));
     widgets.start();
     await new Promise(resolve => setImmediate(resolve));
-    const panel = registered.get('agent-pulse'), body = panel.children[1];
+    const panel = registered.get('agent-sentinel'), body = panel.children[1];
     const metric = body.children[0], reading = metric.children[2];
     reading.animate = () => { animations++; };
     await widgets.refresh();
@@ -1733,7 +1733,7 @@ const snapshot = {
     assert.equal(animations, 1);
     context.window.matchMedia = () => ({ matches: false });
     const portrait = panel.children[0].children[0];
-    assert.equal(portrait.src, '/images/agents/pulse.png');
+    assert.equal(portrait.src, '/images/agents/sentinel.png');
     portrait.events.error();
     assert.equal(portrait.hidden, true);
     widgets.stop();
