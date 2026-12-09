@@ -521,6 +521,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     const updates = [];
     const context = vm.createContext({
       nativeTurn: true, eventType: 'task.progress', ownsConversation: () => true,
+      backgroundTasksEnabled: true, nativeTaskFinished: false, unconfirmedOutcomePending: false,
       turn: { generation: 7 }, clientTurnGeneration: 7,
       task: { repository_context: { nativeAgent: { runId: 'owned-run' } } },
       eventData: { metadata: { model: 'github-copilot/frontier' } },

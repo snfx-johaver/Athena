@@ -12647,6 +12647,12 @@
         var cancellationMessage = null;
         var taskRecovery;
         var nativeActivity = null;
+        var toolTimers = new Map();
+        var nativeTaskFinished = false;
+        function clearNativeToolTimers() {
+          toolTimers.forEach(function(timer) { clearTimeout(timer); });
+          toolTimers.clear();
+        }
         var nativeVoiceSpokenText = '';
         var nativeTerminalBody = null;
         var nativeVoiceRender = null;
@@ -12655,7 +12661,7 @@
           ? window.Frost.voiceController.createNativeSpeech({
             voiceInput: surface === 'voice', timing: voiceTiming,
             onReveal: function(chunk) {
-              if (!ownsConversation() || turn.interrupted || turn.generation !== clientTurnGeneration) return;
+              if (!nativeSpeech || !ownsConversation() || turn.interrupted || turn.generation !== clientTurnGeneration) return;
               nativeVoiceSpokenText += chunk;
               if (nativeTerminalBody) nativeTerminalBody.textContent = nativeVoiceSpokenText;
               else if (nativeVoiceRender) nativeVoiceRender();
@@ -12688,10 +12694,11 @@
           playback.then(function() {
             settle(result && nativeSpeech
               ? { ...result, speechHandled: result.status === 'completed' }
-              : result && backgroundMode ? { ...result, backgroundTask: true } : result || null);
+              : result && backgroundMode && !result.backgroundPending ? { ...result, backgroundTask: true } : result || null);
           });
         }
         var turn = beginClientTurn(function() {
+          clearNativeToolTimers();
           hideTyping();
           endChatTurn(turn);
           cancellationMessage = taskMessage || appendMessage('assistant', '');
@@ -13146,6 +13153,7 @@
               if (!turn.interrupted && nativeTurn && latest.error_code === 'native_submission_unknown'
                   && ownsConversation() && !unconfirmedOutcomeReported) {
                 unconfirmedOutcomeReported = true;
+                clearNativeToolTimers();
                 var unconfirmedMessage = latest.current_activity
                   || 'The native response could not be confirmed. Checking the existing run without resending.';
                 clearNativeAnswerPreview(true);
@@ -13210,12 +13218,47 @@
             },
             onEvent: function(eventType, eventData) {
               if (turn.interrupted) return;
+              if (['task.completed', 'task.failed', 'task.cancelled'].includes(eventType)) {
+                clearNativeToolTimers();
+                nativeTaskFinished = true;
+              }
               if (nativeTurn && eventType === 'task.answer_delta') {
                 showNativeAnswerDelta(eventData);
                 return;
               }
               if (nativeActivity) nativeActivity.updateLive(eventData);
               var nativeBrowserProgress = eventData && eventData.metadata;
+              if (nativeTurn && typeof backgroundTasksEnabled !== 'undefined' && backgroundTasksEnabled === true
+                  && !nativeTaskFinished && !unconfirmedOutcomePending
+                  && eventType === 'task.progress' && nativeBrowserProgress
+                  && typeof task.repository_context?.nativeAgent?.runId === 'string'
+                  && task.repository_context.nativeAgent.runId.length > 0
+                  && nativeBrowserProgress.runtimeRunId === task.repository_context?.nativeAgent?.runId
+                  && typeof nativeBrowserProgress.toolCallId === 'string'
+                  && /^[a-zA-Z0-9_.:-]{1,256}$/.test(nativeBrowserProgress.toolCallId)) {
+                var toolCallId = nativeBrowserProgress.toolCallId;
+                if (nativeBrowserProgress.code === 'tool_started' && !backgroundMode && !toolTimers.has(toolCallId)) {
+                  toolTimers.set(toolCallId, setTimeout(function() {
+                    toolTimers.delete(toolCallId);
+                    if (nativeTaskFinished || turn.interrupted || backgroundMode || !ownsConversation()
+                        || turn.generation !== clientTurnGeneration) return;
+                    clearNativeToolTimers();
+                    clearNativeAnswerPreview(true);
+                    if (nativeSpeech) { nativeSpeech.stop(); nativeSpeech = null; }
+                    var acknowledgement = "I'm on it.";
+                    appendMessage('assistant', acknowledgement);
+                    finishVoiceTask({ status: 'background_pending', backgroundPending: true });
+                    backgroundMode = true;
+                    detachBackgroundTurn();
+                    if (surface !== 'voice') document.dispatchEvent(new CustomEvent('frost-response', {
+                      detail: { text: acknowledgement, backgroundTask: true },
+                    }));
+                  }, 3000));
+                } else if (['tool_result_received', 'tool_failed', 'tool_unavailable'].includes(nativeBrowserProgress.code)) {
+                  clearTimeout(toolTimers.get(toolCallId));
+                  toolTimers.delete(toolCallId);
+                }
+              }
               if (nativeTurn && eventType === 'task.progress' && ownsConversation()
                   && turn.generation === clientTurnGeneration) {
                 nativeComposer.applyRuntimeProgress(nativeBrowserProgress, task.repository_context?.nativeAgent?.runId);
@@ -13292,6 +13335,7 @@
             },
             onReconnecting: function(latest) {
               if (turn.interrupted) return;
+              clearNativeToolTimers();
               if (nativeTurn && unconfirmedOutcomePending) return;
               updateRequestPath('interrupted', null, requestPath.id);
               if (visibleNativeApproval || nativeDecisionInFlight) return;
@@ -13326,6 +13370,8 @@
               taskMessage.appendChild(cancelControl);
             },
             onTerminal: function(latest) {
+              nativeTaskFinished = true;
+              clearNativeToolTimers();
               clearNativeAnswerPreview(true);
               if (turn.interrupted) {
                 reportInterruptedTaskStatus(latest);

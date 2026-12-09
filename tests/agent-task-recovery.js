@@ -41,6 +41,7 @@ async function main() {
   const reconnecting = [];
   const terminal = [];
   const events = [];
+  const toolEvents = [];
   let endCalls = 0;
   const task = { id: '05114493-ae15-4b0a-9d88-14211ab1d32a', title: 'Recover me' };
   const states = [
@@ -65,7 +66,10 @@ async function main() {
     },
     cancelSchedule() {},
     onProgress() {},
-    onEvent(type, data) { events.push([type, data.id]); },
+    onEvent(type, data) {
+      events.push([type, data.id]);
+      if (type === 'task.progress') toolEvents.push(data.metadata);
+    },
     onReconnecting(latest) { reconnecting.push(latest); },
     onTerminal(latest) {
       terminal.push(latest);
@@ -78,12 +82,19 @@ async function main() {
   source.emit('task.approval_requested', { id: 'event-approval' });
   source.emit('task.artifact_created', { id: 'event-artifact' });
   source.emit('task.handoff_received', { id: 'event-handoff' });
+  source.emit('task.progress', { id: 'event-tool', metadata: {
+    code: 'tool_started', toolCallId: 'tool-1', runtimeRunId: 'owned-run',
+  } });
   assert.deepStrictEqual(events, [
     ['task.answer_delta', 'event-delta'],
     ['task.approval_requested', 'event-approval'],
     ['task.artifact_created', 'event-artifact'],
     ['task.handoff_received', 'event-handoff'],
+    ['task.progress', 'event-tool'],
   ]);
+  assert.deepStrictEqual(toolEvents, [{
+    code: 'tool_started', toolCallId: 'tool-1', runtimeRunId: 'owned-run',
+  }], 'Tool correlation must survive the recovery event stream');
   {
     const presentationEvents = [
       ['task.presentation_requested', { id: 'event-widget', metadata: {
@@ -409,6 +420,8 @@ async function main() {
         conversationGeneration: 0,
         task,
         turn: { interrupted: false },
+        nativeTaskFinished: false,
+        clearNativeToolTimers() {},
         clearNativeAnswerPreview() {},
         endChatTurn() { unlocked++; },
         finishVoiceTask(latest) { voiceSettled++; assert.equal(latest.status, status); },

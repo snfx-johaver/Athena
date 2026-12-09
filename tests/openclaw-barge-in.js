@@ -1452,6 +1452,8 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   let releasePlayback;
   let recovery;
   let recoveryStops = 0;
+  let now = 0, nextTimer = 0;
+  const timers = new Map();
   function element() {
     return {
       textContent: '', innerHTML: '', children: [],
@@ -1483,7 +1485,13 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   const sandbox = {
     assistantText: require('../public/js/frost/persona').displayText,
     console, AbortController, AbortSignal, Headers, Intl, performance,
-    setInterval: () => 1, clearInterval() {}, setTimeout() {},
+    setInterval: () => 1, clearInterval() {},
+    setTimeout(callback, delay) {
+      const id = ++nextTimer;
+      timers.set(id, { callback, at: now + delay });
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); },
     window: {
       Frost: { voiceController: voice },
       SNFXTime: { preferences: { siteTimeZone: 'UTC' } },
@@ -1510,6 +1518,8 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
     openclawModelError: '', openclawModelEntries: [],
     codeModelError: '', codeModelEntries: [],
     nativeConversationReadOnly: false, nativeModelWriteError: false, currentNativeAgentId: 'main', nativeAgents: [],
+    backgroundTasksEnabled: true,
+    nativeComposer: { applyRuntimeProgress() {}, setBusy() {} },
     interactionMode: 'agent', createNativeTurnId: () => 'fixture-turn',
     isStreaming: false, pendingMcpTurnRoute: null, directCapabilityDefaults: [],
     isMcpEnabled: false, lifecycleProjector: null,
@@ -1556,6 +1566,12 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   }).join('\n');
   vm.runInContext(visibility + source.slice(agentStart, agentEnd) + source.slice(chatStart, chatEnd), sandbox);
   return { sandbox, requests, messages, voiceTurns, events, speechUpdates, speechFinishes,
+    advance(ms) {
+      now += ms;
+      for (const [id, timer] of [...timers]) {
+        if (timer.at <= now && timers.delete(id)) timer.callback();
+      }
+    },
     releasePlayback() { assert(releasePlayback, 'speech playback must have begun'); releasePlayback(); },
     get speechStops() { return speechStops; },
     get voiceEnds() { return voiceEnds; },
@@ -1765,6 +1781,90 @@ async function appPendingControls(source) {
       assert.equal(native.requests.filter(request => request.url === '/api/ai/chat').length, 0,
         'speech integration must not start a legacy model turn');
     }
+  }
+
+  for (const surface of ['text', 'voice']) {
+    for (const outcome of ['fast', 'completed', 'failed']) {
+      const slow = outcome !== 'fast';
+      const native = appHarness(source, false, true);
+      const started = native.sandbox.doAgentTask('Use a tool.', surface, 'openclaw');
+      await settle();
+      native.requests[0].resolve({ ok: true, json: async () => ({ task: {
+        id: 'tool-task', status: 'running', repository_context: { nativeAgent: { runId: 'owned-run' } },
+      } }) });
+      await settle();
+      const event = (code, id = 'tool-1', runId = 'owned-run') => native.recovery.onEvent('task.progress',
+        { metadata: { code, toolCallId: id, runtimeRunId: runId } });
+      native.recovery.onEvent('task.answer_delta', { metadata: {
+        purpose: 'interactive_chat', callerComponent: 'openclawConversation',
+        correlationId: 'owned-run', runtimeRunId: 'owned-run', sequence: 1,
+        replace: true, text: 'Partial response.',
+      } });
+      event('tool_started', 'foreign', 'other-run');
+      event('tool_started', 'invalid id');
+      event('tool_started');
+      event('tool_started', 'tool-2');
+      event('tool_result_received', 'tool-2');
+      native.advance(2999);
+      assert(!native.messages.some(message => message.textContent === "I'm on it."));
+      if (!slow) event('tool_result_received');
+      native.advance(1);
+      if (slow) {
+        assert(native.messages.some(message => message.textContent === "I'm on it."),
+          'a tool active for three seconds must be acknowledged');
+        assert.equal(native.sandbox.chatInFlight, false);
+        assert.equal(native.requests.length, 1, 'backgrounding must not dispatch another native run');
+        native.speechUpdates[0].options.onReveal('Stale playback.');
+        assert(!native.messages[0].children.some(child => child.textContent === 'Stale playback.'),
+          'detached speech cannot reveal a late playback sentence');
+        if (surface === 'voice') assert.equal((await started).backgroundPending, true);
+        event('tool_started', 'other-tool');
+        native.advance(3000);
+        assert.equal(native.messages.filter(message => message.textContent === "I'm on it.").length, 1);
+      } else {
+        assert(!native.messages.some(message => message.textContent === "I'm on it."),
+          'a completed tool must not generate a background acknowledgement');
+      }
+      native.recovery.onTerminal({ id: 'tool-task', status: outcome === 'failed' ? 'failed' : 'completed',
+        result_summary: 'Tool result.',
+        repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+      await settle();
+      if (!slow) native.releasePlayback();
+      await started;
+      const completions = native.events.filter(event => event.detail?.text ===
+        (outcome === 'failed' ? 'Background task failed: Tool result..' : 'Tool result.'));
+      assert.equal(completions.length, slow ? 1 : 0, 'only detached work emits background completion');
+    }
+  }
+
+  for (const stop of ['disabled', 'foreign', 'missing-run', 'invalid', 'reconnect', 'interrupted', 'terminal', 'unconfirmed']) {
+    const native = appHarness(source, false, true);
+    if (stop === 'disabled') native.sandbox.backgroundTasksEnabled = false;
+    const started = native.sandbox.doAgentTask('Use a tool.', 'text', 'openclaw');
+    await settle();
+    native.requests[0].resolve({ ok: true, json: async () => ({ task: {
+      id: 'tool-task', status: 'running',
+      repository_context: { nativeAgent: stop === 'missing-run' ? {} : { runId: 'owned-run' } },
+    } }) });
+    await settle();
+    native.recovery.onEvent('task.progress', { metadata: { code: 'tool_started',
+      toolCallId: stop === 'invalid' ? 'invalid id' : 'tool-1',
+      runtimeRunId: stop === 'foreign' ? 'other-run' : stop === 'missing-run' ? undefined : 'owned-run' } });
+    if (stop === 'reconnect') native.recovery.onReconnecting();
+    if (stop === 'interrupted') native.sandbox.activeClientTurn.interrupt();
+    if (stop === 'terminal') native.recovery.onEvent('task.completed', {});
+    if (stop === 'unconfirmed') {
+      native.recovery.onSnapshot({ error_code: 'native_submission_unknown' });
+      native.recovery.onEvent('task.progress', { metadata: {
+        code: 'tool_started', toolCallId: 'tool-2', runtimeRunId: 'owned-run',
+      } });
+    }
+    native.advance(3000);
+    assert(!native.messages.some(message => message.textContent === "I'm on it."),
+      `${stop} cannot acknowledge an unconfirmed active tool`);
+    native.recovery.onTerminal({ id: 'tool-task', status: 'failed',
+      repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+    await started;
   }
 
   {
@@ -2029,6 +2129,8 @@ async function runAppControls() {
       'pending delegated turn must visibly retain'],
     ['confirmed attribution', 'if (task) taskExecution = agentTaskVisibility(task, false);',
       '/* receipt identity ignored */', 'confirmed task owner must override'],
+    ['slow tool deadline', '}, 3000));', '}, 3001));',
+      'a tool active for three seconds must be acknowledged'],
   ];
   for (const [name, needle, replacement, expectedFailure] of mutations) {
     assert(appSource.includes(needle), `app mutation did not match: ${name}`);

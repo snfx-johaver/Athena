@@ -1046,6 +1046,10 @@ function memoryRepository() {
             code: 'native_milestone', milestone: 'first_tool', milestoneElapsedMs: 24,
             nativeTimings, safeSummary: 'First native tool activity observed' });
           const runId = task.repository_context.nativeAgent.runId;
+          await context.onLifecycleEvent({ type: 'runtime.progress', stage: 'tool', code: 'tool_started',
+            tool: 'browser', toolCallId: 'tool-1', runtimeRunId: runId, safeSummary: 'Native tool started' });
+          await context.onLifecycleEvent({ type: 'runtime.progress', stage: 'tool', code: 'tool_started',
+            tool: 'browser', toolCallId: 'invalid id with spaces', runtimeRunId: runId, safeSummary: 'Native tool started' });
           await context.onLifecycleEvent({ type: 'runtime.progress', stage: 'model',
             code: 'native_model_selected', purpose: 'interactive_chat', callerComponent: 'openclawConversation',
             correlationId: runId, runtimeRunId: runId, model: 'github-copilot/frontier', modelSequence: 1,
@@ -1069,6 +1073,9 @@ function memoryRepository() {
       && event.metadata.milestone === 'first_tool');
     const projection = repository.events.find(event => event.event_type === 'task.native_projection');
     const routing = repository.events.find(event => event.metadata.code === 'native_model_selected');
+    const tools = repository.events.filter(event => event.metadata.code === 'tool_started');
+    assert.equal(tools[0].metadata.toolCallId, 'tool-1');
+    assert.equal(Object.hasOwn(tools[1].metadata, 'toolCallId'), false);
     assert.equal(routing.event_type, 'task.progress');
     assert.equal(routing.metadata.model, 'github-copilot/frontier');
     assert.equal(routing.metadata.modelSequence, 1);
