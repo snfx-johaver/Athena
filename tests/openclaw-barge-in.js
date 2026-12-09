@@ -1448,6 +1448,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   const speechUpdates = [];
   const speechFinishes = [];
   let speechStops = 0;
+  let voiceEnds = 0;
   let releasePlayback;
   let recovery;
   let recoveryStops = 0;
@@ -1460,6 +1461,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
     };
   }
   const voice = {
+    _endConversation() { voiceEnds++; },
     beginPendingModelTurn(cancel, inputOptions) {
       const turn = { cancel, inputOptions, finished: false, finish(options) {
         this.finished = true; this.options = options;
@@ -1533,7 +1535,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   };
   sandbox.document.dispatchEvent = event => events.push(event);
   sandbox.CustomEvent = class { constructor(type, options) { this.type = type; this.detail = options.detail; } };
-  sandbox.fetch = (url, options) => new Promise(resolve => requests.push({ url, options, resolve }));
+  sandbox.fetch = (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject }));
   sandbox.window.snfxCsrfFetch = (url, options) => {
     if (url.endsWith('/cancel')) {
       requests.push({ url, options });
@@ -1555,6 +1557,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   return { sandbox, requests, messages, voiceTurns, events, speechUpdates, speechFinishes,
     releasePlayback() { assert(releasePlayback, 'speech playback must have begun'); releasePlayback(); },
     get speechStops() { return speechStops; },
+    get voiceEnds() { return voiceEnds; },
     get recovery() { return recovery; }, get recoveryStops() { return recoveryStops; } };
 }
 
@@ -1582,6 +1585,24 @@ async function appPendingControls(source) {
     'typed response must not own a microphone monitor');
   assert.equal(ordinary.events.filter(e => e.type === 'frost-response').length, 1,
     'direct typed completion must emit exactly one spoken answer');
+
+  for (const failure of ['http401', 'http500', 'fetch']) {
+    for (const voiceInput of [true, false]) {
+      const direct = appHarness(source, false, true);
+      const started = direct.sandbox.doChat(undefined, voiceInput ? { voiceInput: true } : undefined);
+      if (failure === 'fetch') direct.requests[0].reject(new Error('Network unavailable'));
+      else direct.requests[0].resolve({
+        ok: false, status: failure === 'http401' ? 401 : 500,
+        headers: new Headers(), json: async () => ({ reason: 'synthetic_failure' }),
+      });
+      await started;
+      assert.equal(direct.voiceEnds, voiceInput ? 1 : 0,
+        `${failure} must end only a voice conversation before speech is created`);
+      assert.equal(direct.speechUpdates.length, 0);
+      assert.equal(direct.sandbox.chatInFlight, false);
+      assert.equal(direct.messages.at(-1).textContent, 'Model failed');
+    }
+  }
 
   {
     const direct = appHarness(source, false, true);

@@ -14473,8 +14473,8 @@
         })
         .catch(function(err) {
           if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
-          if (turn.speech) {
-            turn.speech.stop();
+          if (turn.speech) turn.speech.stop();
+          if (voiceOptions?.voiceInput) {
             window.Frost.voiceController._endConversation();
           }
           hideTyping();
