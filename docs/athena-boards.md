@@ -246,7 +246,7 @@ Attention and result lists use compact one- or two-line rows with inline status,
 source/action links and follow-up controls. Repeated title/description text is
 shown once; expanding a follow-up retains the complete context and reviewed prompt.
 
-Canonical GRID, NEXUS Communication and PULSE
+Canonical GRID, NEXUS Communication, KEEPER Knowledge Source Browser and PULSE
 boards reuse only existing strict operational actions,
 with exact private visibility, role and OpenClaw runtime checks at catalogue and
 preparation boundaries, including previously stored action items. Owner feedback
@@ -355,9 +355,9 @@ top-level site section. Other subsections are pages, not boards.
 | Social | ENVOY | Draft queue |
 | Boards | ATLAS | Research & Learning |
 | Boards | ECHO | AI Health |
-| Boards | KEEPER | Data, Models & Governance |
+| Boards | KEEPER | Data, Models & Governance; Knowledge Source Browser |
 | Boards | AUREUS | Wealth & Risk; AI Spend |
-| Boards | PULSE | Wellbeing Trends |
+| Boards | PULSE | Wellbeing Trends; Quiet weekly review |
 
 Stable IDs and exact titles are shared with `frost-core/automations.cjs` through
 the product catalogue. Historical HUB records keep their identity.

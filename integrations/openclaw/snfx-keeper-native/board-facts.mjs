@@ -197,6 +197,26 @@ export function buildKeeperBoardFacts(sources, { now = Date.now() } = {}) {
     'Changes since a previous source snapshot are unknown; earlier boards are not a fresh baseline.',
   ].join('\n');
   const observations = sources.observations.error ? [] : sources.observations.value.observations;
+  const recordRows = observations.map(record => [
+    record.id, record.entity_id, record.predicate, json(record.value), record.status,
+    record.kind, record.target_id, record.revision, record.reason,
+    `${record.source?.system ?? record.source_system ?? ''}:${record.source?.key ?? record.source_key ?? ''}`,
+    record.observed_at, record.recorded_at, record.valid_from,
+    record.valid_until ?? 'no expiry supplied', record.validity,
+  ]);
+  const browser = [
+    '# Knowledge Source Browser', '', `Snapshot observed at ${asOf}.`,
+    'These are returned Keeper observations, not live device state or evidence of connector health.',
+    '', `Scope: ${sources.observations.scope}`,
+    sources.observations.error ? sourceError(sources.observations)
+      : `Returned records: ${observations.length}. Retrieval: keyword; no similarity score is supplied.`,
+    '', table(['Record ID', 'Entity ID', 'Predicate', 'Exact returned value', 'Status',
+      'Kind', 'Target ID', 'Revision', 'Reason', 'Source identity',
+      'Source observation', 'Recorded at', 'Valid from', 'Valid until', 'Returned validity'], recordRows),
+    '', '## Coverage limits', '',
+    'This bounded read does not enumerate the complete knowledge store. No unqueried source is declared empty.',
+    'No manufacturer, model, capacity, RAID level, health, timestamp or score is filled from memory.',
+  ].join('\n');
   const failed = sections.filter(s => s.state === 'error');
   const areas = AREAS.map(([id, label]) => {
     const declarations = configRows.filter(row => row.area === id);
@@ -216,6 +236,12 @@ export function buildKeeperBoardFacts(sources, { now = Date.now() } = {}) {
         ...executive(`${observedControls} observed configuration/guidance rows; ${failed.length} source-read errors; estate coverage remains partial`),
         source_sections: [...sections, ...areas],
       } },
+    { persona: 'keeper', boardId: 'knowledge-browser', title: 'Knowledge Source Browser',
+      summary: sources.observations.error ? 'Remembered records unavailable; the actual source failure is retained, not an empty-store result.'
+        : `${observations.length} returned remembered records in a bounded keyword read; not live connector state.`,
+      body_md: browser, executive: executive(sources.observations.error
+        ? 'Keeper records unavailable; actual source failure retained'
+        : `${observations.length} returned Keeper records; source values retained without inferred fields`) },
   ];
   for (const board of boards) {
     if (board.body_md.length > 17000) throw new Error(`${board.boardId} factual register exceeds the publication budget; no records were silently dropped`);

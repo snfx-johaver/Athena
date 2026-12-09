@@ -61,14 +61,14 @@ agent layer. The existing `snfx-board-publisher` plugin provides these capabilit
   Scout/WorkIQ refresh, and no deployment observation is supplied by this adapter.
 - Optional `pulse_boards_refresh` accepts `{}` and reads the explicitly configured
   Home Assistant room-temperature mapping through `/api/frost/presentation/pulse`.
-  Code, not the model, builds the private PULSE product and executive metadata.
+  Code, not the model, builds both private PULSE products and executive metadata.
   Original sample times/units and source-update times remain explicit; environment
   is not health, sleep, activity or a comparable weekly series. Missing history
   and chosen goals stay blocked. Malformed or future source observations fail.
   The native prepare/finalize binding requires the actual physical session,
   trusted run and current final-effect permission; permission/revocation is checked
-  again before publication. The exact receipt is required, stamped with the
-  source-facts hash and physical-session provenance. Same-run confirmed
+  again before publication. Both exact receipts are required, stamped with the
+  same source-facts hash and physical-session provenance. Same-run confirmed
   receipts do not republish; concurrent or uncertain writes cannot retry.
   Generic `presentation_publish_board` rejects PULSE model-authored content.
   Existing trusted operator publishing/correction APIs remain available.

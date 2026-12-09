@@ -704,7 +704,7 @@ async function main() {
     'The direct target schema must remain bounded rather than copying full widget metadata');
   const keeperCatalog = (await invoke('presentation_catalog', { persona: 'keeper' })).details;
   assert.deepEqual(keeperCatalog.boards.personas, ['keeper']);
-  assert.deepEqual(keeperCatalog.boards.targets.map(target => target.id), ['source-coverage']);
+  assert.deepEqual(keeperCatalog.boards.targets.map(target => target.id), ['source-coverage', 'knowledge-browser']);
   assert.equal(keeperCatalog.catalog, undefined);
   assert(Buffer.byteLength(JSON.stringify(keeperCatalog)) < 1500, 'Scoped catalogue must stay bounded');
   const nexusCatalog = (await invoke('presentation_catalog', { persona: 'nexus' })).details;

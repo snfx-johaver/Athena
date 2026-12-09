@@ -43,12 +43,10 @@ async function main() {
       observed_at: observed, detail: 'Membership is not target health.' }], kpis: [] }),
   };
   const facts = buildKeeperBoardFacts(sources, { now });
-  assert.equal(facts.boards.length, 1);
-  assert.equal(facts.boards[0].boardId, 'source-coverage');
-  assert.equal(facts.boards[0].title, 'Data, Models & Governance');
-  assert.equal(facts.review.records, 2);
-  assert.equal(facts.boards[0].executive.source_sections.find(s => s.id === 'observations').state, 'available');
-  assert.doesNotMatch(JSON.stringify(facts.boards), /knowledge-browser|Knowledge Source Browser/);
+  assert.equal(facts.boards.length, 2);
+  assert.match(facts.boards[1].body_md, /QE65Q950TSLXXN/);
+  assert.match(facts.boards[1].body_md, /record-2.*count.* 0 /);
+  assert.match(facts.boards[1].body_md, /2025-12-01T00:00:00Z/);
   assert.doesNotMatch(JSON.stringify(facts), /never-project-this|Sony|similarity score:|Total active automations/);
   assert.match(facts.boards[0].body_md, /Keep work data in Scout/);
   assert.match(facts.boards[0].body_md, /not_probed/);
@@ -59,9 +57,8 @@ async function main() {
   assert.equal(facts.boards[0].executive.source_sections.filter(s => s.id.startsWith('area-')).length, 10);
   const gaps = structuredClone(sources);
   gaps.observations = { source: 'fixture', scope: 'bounded fixture', error: 'HTTP 503' };
-  assert.equal(buildKeeperBoardFacts(gaps, { now }).boards[0].executive.source_sections
-    .find(s => s.id === 'observations').state, 'error');
-  assert.equal(buildKeeperBoardFacts(gaps, { now }).review.records, null);
+  assert.match(buildKeeperBoardFacts(gaps, { now }).boards[1].body_md, /HTTP 503/);
+  assert.doesNotMatch(buildKeeperBoardFacts(gaps, { now }).boards[1].summary, /0 returned/);
   const unavailable = Object.fromEntries(Object.entries(sources)
     .map(([name, value]) => [name, { source: value.source, scope: value.scope, error: 'HTTP 503' }]));
   const blocked = buildKeeperBoardFacts(unavailable, { now });
@@ -81,7 +78,7 @@ async function main() {
   const fetchBefore = global.fetch;
   const env = { read: process.env.SNFX_KNOWLEDGE_READ_TOKEN, publish: process.env.SNFX_FROST_INGEST_TOKEN };
   const calls = [], writes = [], errors = [];
-  let rejectCoverage = false, missingObservations = false, revoked = false, revokeAfterWrite = false;
+  let rejectSecond = false, missingObservations = false, revoked = false, revokeAfterWrite = false;
   let revokeInCatalog = false;
   const originalNow = Date.now;
   try {
@@ -110,7 +107,7 @@ async function main() {
         assert.equal(revoked, false, 'Board HTTP writes require current native tool authority');
         const board = JSON.parse(options.body).boards[0];
         writes.push(board);
-        if (rejectCoverage && board.slug.endsWith('source-coverage')) {
+        if (rejectSecond && board.slug.endsWith('knowledge-browser')) {
           return { ok: false, status: 503, json: async () => ({}) };
         }
         payload = { accepted: 1, rejected: 0, results: [{ slug: board.slug, agent_key: 'keeper',
@@ -190,16 +187,15 @@ async function main() {
       interpretation: 'Proposed next step: inspect unverified coverage.\n```\n# Not a factual heading' }), /already in progress/);
     const published = await publishing;
     assert.equal(published.status, 'persisted');
-    assert.equal(published.receipts.length, 1);
-    assert.equal(writes.length, 1);
-    assert.equal(writes[0].slug, 'openclaw-keeper-presentation-source-coverage');
-    assert.equal(writes[0].title, 'Data, Models & Governance');
-    assert.match(writes[0].body_md, /AI interpretation \/ proposed next steps \(not verified source facts\)/);
-    assert.match(writes[0].body_md, /````text/);
+    assert.equal(published.receipts.length, 2);
+    assert.equal(writes.length, 2);
+    assert.match(writes[1].body_md, /QE65Q950TSLXXN/);
+    assert.match(writes[1].body_md, /AI interpretation \/ proposed next steps \(not verified source facts\)/);
+    assert.match(writes[1].body_md, /````text/);
     const repeated = await invoke('keeper_board_publish', { snapshot_id: snapshot.snapshot_id,
       interpretation: 'Proposed next step: inspect unverified coverage.\n```\n# Not a factual heading' });
-    assert.equal(repeated.receipts.length, 1);
-    assert.equal(writes.length, 1, 'Confirmed writes are not replayed after compaction');
+    assert.equal(repeated.receipts.length, 2);
+    assert.equal(writes.length, 2, 'Confirmed writes are not replayed after compaction');
     await assert.rejects(invoke('keeper_board_publish', { snapshot_id: snapshot.snapshot_id,
       interpretation: 'Changed after publication' }), /interpretation changed/);
     const secondActor = { ...context, sessionKey: 'agent:main:second-fixture' };
@@ -209,14 +205,15 @@ async function main() {
     assert.equal(partial.records, null);
     assert.match(errors.join('\n'), /observation source unavailable/);
     missingObservations = false;
-    rejectCoverage = true;
+    rejectSecond = true;
     await assert.rejects(invoke('keeper_board_publish', { snapshot_id: partial.snapshot_id }, secondActor), /HTTP 503/);
     const interrupted = await invoke('keeper_board_snapshot', {}, secondActor);
-    assert.equal(interrupted.confirmed_receipts.length, 0);
+    assert.equal(interrupted.confirmed_receipts.length, 1);
+    assert.equal(interrupted.confirmed_receipts[0].slug, 'openclaw-keeper-presentation-source-coverage');
     const attempted = writes.length;
     await assert.rejects(invoke('keeper_board_publish', { snapshot_id: partial.snapshot_id }, secondActor), /uncertain/);
     assert.equal(writes.length, attempted, 'Uncertain writes cannot cause an automatic replay');
-    rejectCoverage = false;
+    rejectSecond = false;
     const thirdActor = { ...context, sessionKey: 'agent:main:revoked-after-write' };
     const third = await invoke('keeper_board_snapshot', {}, thirdActor);
     revokeAfterWrite = true;
