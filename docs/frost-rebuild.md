@@ -43,7 +43,13 @@ model (`null` until reported). A `native_model_selected` record marks model
 changes so different models are not silently pooled. The terminal
 `native_provider_metrics` record explicitly reports load, prefill and provider
 first-token durations as unavailable: the observed stock Gateway contract does
-not retain these provider substages. Neither the `starting_model` status nor
+not retain these provider substages. If an owned final Ollama assistant message
+carries the stock `provider_timing` diagnostic, its `processingMs` is retained
+in logs and persisted native timings as `providerProcessingMs`. This is the
+provider's combined prompt-evaluation plus generation duration in milliseconds,
+not either individual stage. Missing, invalid, duplicate, foreign or interim
+diagnostics stay unavailable; Gateway delivery of this diagnostic has not yet
+been observed in production. Neither the `starting_model` status nor
 its gap to the first answer delta measures provider load, prefill or reasoning.
 Unrecognized provider-looking usage fields are not treated as a supported
 timing receipt. Production percentiles must identify the deployed revision,

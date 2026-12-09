@@ -437,6 +437,52 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.doesNotMatch(JSON.stringify(logs), /not-owned|load_duration|prompt_eval_duration/);
     } finally { console.log = previous; }
   });
+  await check('only an owned final Ollama diagnostic reports combined processing, never invented substages', async () => {
+    const previous = console.log, logs = [];
+    console.log = (...args) => { if (args[0] === '[Frost] latency') logs.push(JSON.parse(args[1])); };
+    const diagnostic = value => ({ type: 'provider_timing', details: { processingMs: value } });
+    const message = { role: 'assistant', provider: 'ollama', model: 'fixture',
+      content: [{ type: 'text', text: 'answer' }] };
+    try {
+      for (const processingMs of [0, 1234.5]) {
+        logs.length = 0;
+        const result = await fixture({ mutateChat: value => ({ ...value,
+          message: { ...message, diagnostics: [diagnostic(processingMs)] } }) }).run();
+        assert.equal(result.nativeTimings.providerProcessingMs, processingMs);
+        const provider = logs.find(row => row.event === 'native_provider_metrics');
+        assert.equal(provider.status, 'partial');
+        assert.equal(provider.processingMs, processingMs);
+        assert.equal(provider.unit, 'ms');
+        assert.equal(provider.definition, 'prompt_eval_plus_eval');
+        assert.equal(provider.source, 'assistant.diagnostics.provider_timing');
+        assert.deepEqual([provider.loadMs, provider.prefillMs, provider.firstTokenMs], [null, null, null]);
+      }
+      for (const mutation of [
+        { runId: 'foreign-run' }, { sessionKey: 'foreign-session' },
+        { sessionId: 'foreign-incarnation' }, { agentId: 'foreign-agent' }, { seq: -1 },
+        ...['user', 'tool'].map(role => ({ message: { ...message, role, diagnostics: [diagnostic(1)] } })),
+        { message: { ...message, provider: 'other-provider', diagnostics: [diagnostic(1)] } },
+        { message: { ...message, model: 'invalid\nmodel', diagnostics: [diagnostic(1)] } },
+        ...[-1, NaN, Infinity, '1', null].map(value => ({ message: {
+          ...message, diagnostics: [diagnostic(value)] } })),
+        { message: { ...message, diagnostics: [diagnostic(1), diagnostic(2)] } },
+        { message: { ...message, diagnostics: { processingMs: 1 } } },
+        { message: { ...message, diagnostics: [{ type: 'unverified', details: { processingMs: 1 } }] } },
+        { message: { ...message, diagnostics: Array.from({ length: 33 }, () => diagnostic(1)) } },
+      ]) {
+        logs.length = 0;
+        const result = await fixture({ mutateChat: value => ({ ...value,
+          message: { ...message, diagnostics: [diagnostic(1)] }, ...mutation }) }).run();
+        assert.equal(result.nativeTimings.providerProcessingMs, undefined);
+        assert.equal(logs.find(row => row.event === 'native_provider_metrics').processingMs, null);
+      }
+      logs.length = 0;
+      const interim = await fixture({ deltaEvents: [{ state: 'delta', deltaText: 'answer',
+        message: { ...message, diagnostics: [diagnostic(123)] } }] }).run();
+      assert.equal(interim.nativeTimings.providerProcessingMs, undefined,
+        'An interim diagnostic is not a completed provider processing receipt');
+    } finally { console.log = previous; }
+  });
   await check('native media-only and mixed replies survive final projection without reasoning or tool observations', async () => {
     const png = 'data:image/png;base64,aW1hZ2U=';
     const image = fixture({ mutateChat: value => ({ ...value, message: { content: [
