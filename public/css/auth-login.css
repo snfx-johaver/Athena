@@ -1,0 +1,258 @@
+/* Shared sign-in presentation for the public site and admin page. */
+.login-modal-panel {
+  position: relative;
+  z-index: 1;
+  width: 380px;
+  max-width: 90vw;
+  padding: 48px 40px;
+  border-radius: 24px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  -webkit-backdrop-filter: blur(32px) saturate(1.5);
+  backdrop-filter: blur(32px) saturate(1.5);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  text-align: center;
+}
+
+[data-theme="light"] .login-modal-panel {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.8) 0%, rgba(255, 255, 255, 0.5) 100%);
+  border-color: rgba(255, 255, 255, 0.6);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.1);
+}
+
+.login-modal-logo {
+  font-family: var(--font);
+  font-size: calc(28px * var(--site-font-scale, 1));
+  font-weight: 700;
+  letter-spacing: 4px;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  margin-bottom: 16px;
+}
+
+.login-modal-logo-fox {
+  -webkit-text-fill-color: initial;
+  filter: hue-rotate(var(--fox-hue, 220deg));
+}
+
+.login-modal-title {
+  font-family: var(--font);
+  font-size: calc(20px * var(--site-font-scale, 1));
+  font-weight: 600;
+  margin: 0.83em 0 4px;
+}
+
+.login-modal-sub {
+  font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1)));
+  color: var(--muted);
+  margin-bottom: 32px;
+}
+
+.login-modal-field {
+  margin-bottom: 16px;
+  text-align: left;
+}
+
+.login-modal-field label {
+  display: block;
+  font-size: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1)));
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 6px;
+  font-family: var(--font);
+}
+
+.login-modal-field input {
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1)));
+  font-family: var(--font-body);
+  transition: border-color 0.3s ease;
+  outline: none;
+}
+
+[data-theme="light"] .login-modal-field input {
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.12);
+}
+
+.login-modal-field input:focus {
+  border-color: var(--accent);
+}
+
+.login-password-wrapper {
+  position: relative;
+}
+
+.login-password-wrapper input {
+  padding-right: 44px;
+}
+
+.login-password-toggle {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.2s ease;
+}
+
+.login-password-toggle:hover {
+  color: var(--text);
+}
+
+.login-modal-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0;
+  color: var(--muted);
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.login-modal-divider::before,
+.login-modal-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+[data-theme="light"] .login-modal-divider::before,
+[data-theme="light"] .login-modal-divider::after {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.login-modal-ms-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1)));
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.login-modal-ms-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+[data-theme="light"] .login-modal-ms-btn {
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.12);
+}
+
+[data-theme="light"] .login-modal-ms-btn:hover {
+  background: rgba(0, 0, 0, 0.08);
+  border-color: rgba(0, 0, 0, 0.2);
+}
+
+.login-modal-btn {
+  display: block;
+  width: 100%;
+  padding: 14px;
+  border: none;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #fff;
+  font-family: var(--font);
+  font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1)));
+  font-weight: 600;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  cursor: pointer;
+  margin-top: 8px;
+  transition: transform 0.2s ease, box-shadow 0.3s ease;
+  text-align: center;
+  text-decoration: none;
+}
+
+.login-modal-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 30px rgba(108, 99, 255, 0.3);
+}
+
+.login-modal-error {
+  color: #ff6b6b;
+  font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1)));
+  margin-top: 12px;
+  min-height: 20px;
+}
+
+.login-modal-loggedin {
+  text-align: center;
+}
+
+.login-modal-loggedin p {
+  color: var(--accent2);
+  font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1)));
+  margin-bottom: 12px;
+}
+
+.login-modal-countdown {
+  color: rgba(255, 255, 255, 0.45);
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
+  letter-spacing: 1px;
+  margin-bottom: 16px;
+}
+
+.login-modal-countdown span {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.login-modal-loggedin.hidden {
+  display: none;
+}
+
+.login-modal-logout {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid rgba(255, 107, 107, 0.3);
+  border-radius: 12px;
+  background: rgba(255, 107, 107, 0.08);
+  color: #ff6b6b;
+  font-family: var(--font);
+  font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1)));
+  cursor: pointer;
+  transition: color 0.3s ease, background-color 0.3s ease, border-color 0.3s ease;
+}
+
+.login-modal-logout:hover {
+  background: rgba(255, 107, 107, 0.15);
+  border-color: rgba(255, 107, 107, 0.5);
+}
+
+@media (max-width: 768px) {
+  .login-modal-field input,
+  .login-modal-btn,
+  .login-modal-ms-btn {
+    min-height: 44px;
+  }
+}

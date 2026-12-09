@@ -7,6 +7,8 @@ const modalFocus = require('../public/utils/modalFocus');
 
 const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+const adminHtml = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
+const loginCss = fs.readFileSync(path.join(root, 'public', 'css', 'auth-login.css'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
 
 let checks = 0;
@@ -40,6 +42,16 @@ check('markup exposes one labelled modal dialog and named close control', () => 
   assert.match(html, /id="loginModalClose" aria-label="Close sign in dialog"/);
   assert.match(html, /id="loginModalTitle">Sign In<\/h2>/);
   assert.match(html, /id="loginModalDescription">Access admin area<\/p>/);
+});
+
+check('main and admin sign-in share the layout and full-width controls', () => {
+  assert.match(html, /href="\/css\/auth-login\.css\?v=\d+"/);
+  assert.match(adminHtml, /href="\/css\/auth-login\.css\?v=\d+"/);
+  assert.match(adminHtml, /<div id="login-screen">[\s\S]*?<div class="login-modal-panel">/);
+  assert.match(adminHtml, /<button type="submit" class="login-modal-btn">/);
+  assert.match(adminHtml, /<button type="button" class="login-modal-btn" id="login-passkey-btn">/);
+  assert.match(loginCss, /\.login-modal-btn\s*\{[^}]*width:\s*100%/s);
+  assert.match(loginCss, /\.login-modal-ms-btn\s*\{[^}]*width:\s*100%/s);
 });
 
 check('CSS-hidden controls are excluded from the focus trap', () => {

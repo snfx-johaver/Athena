@@ -32,6 +32,7 @@
   <link rel="stylesheet" href="/ui/styles/frost-widget-controls.css?v=24" />
   <link rel="stylesheet" href="/ui/styles/frost-dialog.css?v=4" />
   <link rel="stylesheet" href="/ui/styles/geocities.css?v=4" />
+  <link rel="stylesheet" href="/css/auth-login.css?v=1" />
 </head>
 <body data-instance-title="My Space — {name} Admin">
   <!-- WebGL 3D Scene (same as main site) -->
@@ -47,30 +48,30 @@
 
   <!-- Login Screen -->
   <div id="login-screen">
-    <div class="login-container">
+    <div class="login-modal-panel">
       <a href="/" class="login-back" title="Back to site">← Back to site</a>
-      <div class="login-logo"><span class="fox-emoji">🦊</span> <span data-instance-name>Athena</span></div>
-      <h1>My Space</h1>
-      <p class="login-sub">Secure admin area</p>
+      <div class="login-modal-logo"><span class="login-modal-logo-fox">🦊</span> <span data-instance-name>Athena</span></div>
+      <h1 class="login-modal-title">My Space</h1>
+      <p class="login-modal-sub">Secure admin area</p>
       <form id="login-form">
-        <div class="form-group">
+        <div class="login-modal-field">
           <label for="username">Username</label>
           <input type="text" id="username" name="username" autocomplete="username" required />
         </div>
-        <div class="form-group">
+        <div class="login-modal-field">
           <label for="password">Password</label>
           <input type="password" id="password" name="password" autocomplete="current-password" required />
         </div>
-        <div class="form-group">
+        <div class="login-modal-field">
           <label for="login-factor">Authenticator code or recovery key (if enabled)</label>
           <input type="text" id="login-factor" autocomplete="one-time-code" spellcheck="false" />
         </div>
-        <button type="submit" class="btn btn-primary">Sign In</button>
-        <div id="login-error" class="error-msg"></div>
+        <button type="submit" class="login-modal-btn">Sign In</button>
+        <div id="login-error" class="login-modal-error"></div>
       </form>
-      <button type="button" class="btn" id="login-passkey-btn">Sign in with a passkey</button>
-      <div class="login-divider"><span>or</span></div>
-      <button type="button" class="btn btn-ms" id="login-ms-btn">
+      <button type="button" class="login-modal-btn" id="login-passkey-btn">Sign in with a passkey</button>
+      <div class="login-modal-divider"><span>or</span></div>
+      <button type="button" class="login-modal-ms-btn" id="login-ms-btn">
         <svg width="20" height="20" viewBox="0 0 21 21"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
         Sign in with Microsoft
       </button>
