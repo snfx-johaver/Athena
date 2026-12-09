@@ -84,15 +84,21 @@ const MUTANTS = [
   {
     name: 'delete the re-entrancy guard from doChat()',
     why: 'the guard is the part that generalises to every future call site',
-    from: '        if (chatInFlight) return;\n',
+    from: [
+      '        if (chatInFlight) {',
+      "          if (voiceOptions?.voiceInput) return Promise.reject(new Error('A chat turn is already in progress.'));",
+      '          return;',
+      '        }',
+      '',
+    ].join('\n'),
     to: '',
   },
   {
     name: 'guard on isStreaming instead of chatInFlight',
     why: 'THE TRAP. isStreaming is already true before the search, so this '
        + 'turns the double dispatch into NO dispatch -- the "too aggressive" arm',
-    from: '        if (chatInFlight) return;',
-    to: '        if (isStreaming) return;',
+    from: "        if (chatInFlight) {\n          if (voiceOptions?.voiceInput) return Promise.reject(new Error('A chat turn is already in progress.'));",
+    to: "        if (isStreaming) {\n          if (voiceOptions?.voiceInput) return Promise.reject(new Error('A chat turn is already in progress.'));",
   },
   {
     name: 'never release the guard in endChatTurn()',
@@ -106,11 +112,11 @@ const MUTANTS = [
     why: 'closing the double dispatch must not trade it for a stuck guard',
     from: [
       '        try {',
-      '          return doChatInner(turn, controller);',
+      '          return doChatInner(turn, controller, voiceOptions);',
       '        } catch (err) {',
     ].join('\n'),
     to: [
-      '        doChatInner(turn, controller);',
+      '        doChatInner(turn, controller, voiceOptions);',
       '        if (false) {',
     ].join('\n'),
   },

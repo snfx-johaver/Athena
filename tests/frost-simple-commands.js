@@ -189,6 +189,33 @@ function serverContext() {
     assert.equal(await context.resolve('Hey,Frost'), null);
   });
 
+  await check('native Chat voice keeps conversation foreground and explicit work in background', async () => {
+    async function runVoice(query, route) {
+      const run = client('', 'agent', 'openclaw');
+      run.window.SNFXNativeAgentModeEnabled = true;
+      Object.assign(run.context, {
+        backgroundTasksEnabled: true, experience: 'chat', browserConversationGeneration: 1,
+        nativeComposer: { prepare: () => [] }, tryNativeBrowserNavigation: () => null,
+        resolveMcpTurnRoute: async () => route,
+        doAgentTask: (...args) => { run.calls.push(['native-task', ...args]); return Promise.resolve({ status: 'completed' }); },
+        doChat: (...args) => { run.calls.push(['direct-chat', ...args]); return Promise.resolve(); },
+        acknowledgeBackgroundTask: promise => { run.calls.push(['background']); return promise; },
+      });
+      await run.window._frostTryAgentTask(query, { voiceTiming: { id: 'timing' } });
+      return run.calls;
+    }
+    const conversation = await runVoice('Say hello in two short sentences.', { route: 'agent' });
+    assert.equal(conversation.find(call => call[0] === 'native-task')[5].backgroundTask, false);
+    assert(!conversation.some(call => call[0] === 'background'));
+    const simple = await runVoice('Hey,Frost', null);
+    assert.equal(simple.find(call => call[0] === 'native-task')[5].backgroundTask, undefined);
+    const delegated = await runVoice('Ask GRID to tell me the time', { route: 'agent' });
+    assert.equal(delegated.find(call => call[0] === 'native-task')[5].backgroundTask, true);
+    assert(delegated.some(call => call[0] === 'background'));
+    const direct = await runVoice('A normal question', { route: 'conversation' });
+    assert.equal(direct.find(call => call[0] === 'direct-chat')[2].voiceInput, true);
+  });
+
   await check('MUST-FAIL controls detect removal of typed and spoken simple-route guards', async () => {
     const broken = app.replace('if (simpleCommand) {', 'if (false) {')
       .replace('|| window.FrostPersona.simpleCommandKind(text)', '|| false');

@@ -98,7 +98,7 @@ function lift(name, signature) {
 }
 
 const SRC_SEARCH = lift('doSearchThenChat', 'doSearchThenChat(query)');
-const SRC_DOCHAT = lift('doChat', 'doChat(signal)');
+const SRC_DOCHAT = lift('doChat', 'doChat(signal, voiceOptions)');
 const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn(turn, keepMonitor)');
 const SRC_BEGINTURN = lift('beginClientTurn', 'beginClientTurn(cancel, signal, voiceInput)');
 // The search fetch is wrapped in a deadline, so the helper that wraps it is
@@ -318,7 +318,7 @@ const SEARCH_FAILED = 'Search failed';
       'if this stops being true, the "guard is not isStreaming" argument below\n      '
       + 'stops being load-bearing and this suite gets weaker without failing');
 
-    ok(/if \(chatInFlight\) return;/.test(SRC_DOCHAT),
+    ok(/if \(chatInFlight\) \{[\s\S]*?return;[\s\S]*?\}/.test(SRC_DOCHAT),
       'doChat carries a re-entrancy guard of its own',
       'sendMessage() checked isStreaming, but nothing else did -- every other\n      '
       + 'call site could start a turn on top of a live one');
@@ -414,7 +414,7 @@ const SEARCH_FAILED = 'Search failed';
     // sites were open-coded before; a fourth condition to clear is exactly how
     // one gets missed, so assert the teardown is centralised rather than
     // trusting that it was.
-    const inner = APP_JS.slice(APP_JS.indexOf('      function doChatInner(turn, controller) {'));
+    const inner = APP_JS.slice(APP_JS.indexOf('      function doChatInner(turn, controller, voiceOptions) {'));
     const strayClears = (inner.match(/isStreaming = false;/g) || []).length;
     eq(strayClears, 0,
       'no open-coded `isStreaming = false` survives inside the chat turn',

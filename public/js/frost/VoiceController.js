@@ -3056,7 +3056,7 @@ export class VoiceController {
           (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
           agentResult?.status === 'completed',
         );
-        if (nativeAgentTurn && agentResult?.speechHandled) return;
+        if (agentResult?.speechHandled) return;
         if (nativeAgentTurn && agentResult?.status === 'completed' && agentResult.result_summary) {
           speech = this._createStreamingSpeech({ syncText: false, timing });
           speech.feed(agentResult.result_summary);
