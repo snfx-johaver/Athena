@@ -108,7 +108,7 @@ function liftOptional(signature) { return liftSig(signature) || ''; }
 const SRC_SEND = lift('sendMessage', 'sendMessage()');
 const SRC_SEARCH = lift('doSearchThenChat', 'doSearchThenChat(query)');
 const SRC_BEGINTURN = lift('beginClientTurn', 'beginClientTurn(cancel, signal, voiceInput)');
-const SRC_DOCHAT = lift('doChat', 'doChat(signal)');
+const SRC_DOCHAT = lift('doChat', 'doChat(signal, voiceOptions)');
 const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn(turn, keepMonitor)');
 const SRC_TIMEOUT_ERR = lift('searchTimeoutError', 'searchTimeoutError(url, timeoutMs)');
 const SRC_FAIL_SURFACE = lift('searchFailureSurface', 'searchFailureSurface(err)');

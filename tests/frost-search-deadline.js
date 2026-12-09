@@ -104,7 +104,7 @@ function lift(name, signature) {
 }
 
 const SRC_SEARCH = lift('doSearchThenChat', 'doSearchThenChat(query)');
-const SRC_DOCHAT = lift('doChat', 'doChat(signal)');
+const SRC_DOCHAT = lift('doChat', 'doChat(signal, voiceOptions)');
 const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn(turn, keepMonitor)');
 const SRC_BEGINTURN = lift('beginClientTurn', 'beginClientTurn(cancel, signal, voiceInput)');
 const SRC_TIMEOUT_ERR = lift('searchTimeoutError', 'searchTimeoutError(url, timeoutMs)');
