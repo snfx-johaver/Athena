@@ -66,36 +66,13 @@ void main() {
   gl_FragColor = vec4(uColor, halo * head * pulse * uOpacity * .6);
 }`;
 const PARTICLE_VERTEX = `
-attribute float aSeed;
-uniform sampler2D uPath;
-uniform float uCount;
-uniform float uTime;
-uniform float uReveal;
+attribute vec4 aParticle;
 uniform float uSize;
-uniform float uTransit;
 varying float vVisible;
-vec4 pointAt(float index) {
-  return texture2D(uPath, vec2((index + .5) / 1500.0, .25));
-}
 void main() {
-  float seed = mix(aSeed, floor(aSeed * 12.0) / 12.0 + fract(aSeed * 12.0) * .018, uTransit);
-  float progress = fract(seed + uTime * .065);
-  float low = 0.0;
-  float high = uCount - 1.0;
-  for (int step = 0; step < 11; step++) {
-    float middle = floor((low + high) * .5);
-    if (pointAt(middle).w < progress) low = middle + 1.0;
-    else high = middle;
-  }
-  vec4 b = pointAt(high);
-  vec4 a = pointAt(max(0.0, high - 1.0));
-  float portion = clamp((progress - a.w) / max(.000001, b.w - a.w), 0.0, 1.0);
-  gl_Position = vec4(mix(a.xyz, b.xyz, portion), 1.0);
+  gl_Position = vec4(aParticle.xyz, 1.0);
   gl_PointSize = uSize;
-  vVisible = 1.0 - smoothstep(uReveal - .02, uReveal + .02, progress);
-  float aW = texture2D(uPath, vec2((max(0.0, high - 1.0) + .5) / 1500.0, .75)).r;
-  float bW = texture2D(uPath, vec2((high + .5) / 1500.0, .75)).r;
-  vVisible *= step(.000001, min(aW, bW));
+  vVisible = aParticle.w;
 }`;
 const PARTICLE_FRAGMENT = `
 uniform vec3 uColor;
@@ -124,16 +101,145 @@ void main() {
   gl_FragColor = vec4(uColor, (ring * .65 + core * .8) * activity);
 }`;
 
+function sharedRenderer(gl, meshes) {
+  const webgl2 = typeof gl.createVertexArray === 'function';
+  const extension = webgl2 ? null : gl.getExtension('OES_vertex_array_object');
+  const vao = webgl2 ? { create: () => gl.createVertexArray(), bind: value => gl.bindVertexArray(value),
+    remove: value => gl.deleteVertexArray(value), binding: gl.VERTEX_ARRAY_BINDING } : extension ? {
+    create: () => extension.createVertexArrayOES(), bind: value => extension.bindVertexArrayOES(value),
+    remove: value => extension.deleteVertexArrayOES(value), binding: extension.VERTEX_ARRAY_BINDING_OES,
+  } : null;
+  if (!vao) throw new Error('Navigator shared-context vertex arrays are unavailable.');
+  const buffers = new Map(), programs = new Map(), shaders = new Set();
+  const locations = new Set();
+  let vertexArray = null;
+  const info = { render: { calls: 0, triangles: 0 }, memory: { geometries: 0, textures: 0 } };
+  function dispose() {
+    for (const buffer of buffers.values()) gl.deleteBuffer(buffer);
+    for (const value of programs.values()) gl.deleteProgram(value.program);
+    for (const shader of shaders) gl.deleteShader(shader);
+    if (vertexArray) vao.remove(vertexArray);
+    vertexArray = null; buffers.clear(); programs.clear(); shaders.clear();
+  }
+  function shader(type, source) {
+    const handle = gl.createShader(type);
+    if (!handle) throw new Error('Navigator shader allocation failed.');
+    shaders.add(handle);
+    source = source.replace(/\bvarying\b/g, 'varying mediump');
+    if (webgl2) source = '#version 300 es\n' + source.replace(/\battribute\b/g, 'in')
+      .replace(/\bvarying\b/g, type === gl.VERTEX_SHADER ? 'out' : 'in')
+      .replace(/\bgl_FragColor\b/g, 'fragmentColor');
+    const header = (type === gl.VERTEX_SHADER ? 'precision highp float;\n' : 'precision mediump float;\n') +
+      (webgl2 && type === gl.FRAGMENT_SHADER ? 'out vec4 fragmentColor;\n' : '');
+    source = webgl2 ? source.replace('\n', '\n' + header) : header + source;
+    gl.shaderSource(handle, source); gl.compileShader(handle);
+    if (!gl.getShaderParameter(handle, gl.COMPILE_STATUS)) throw new Error('Navigator shader compilation failed.');
+    return handle;
+  }
+  try {
+    if (vao) {
+      vertexArray = vao.create();
+      if (!vertexArray) throw new Error('Navigator vertex array allocation failed.');
+    }
+    for (const mesh of meshes) {
+      const { material, geometry } = mesh;
+      if (!programs.has(material.vertexShader)) {
+        const program = gl.createProgram();
+        if (!program) throw new Error('Navigator program allocation failed.');
+        const value = { program, attributes: [], uniforms: [] };
+        programs.set(material.vertexShader, value);
+        gl.attachShader(program, shader(gl.VERTEX_SHADER, material.vertexShader));
+        gl.attachShader(program, shader(gl.FRAGMENT_SHADER, material.fragmentShader));
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error('Navigator shader link failed.');
+        for (const name of Object.keys(geometry.attributes)) {
+          const location = gl.getAttribLocation(program, name);
+          if (location >= 0) { value.attributes.push({ name, location }); locations.add(location); }
+        }
+        for (const name of Object.keys(material.uniforms)) {
+          const location = gl.getUniformLocation(program, name);
+          if (location !== null) value.uniforms.push({ name, location });
+        }
+      }
+      for (const attribute of Object.values(geometry.attributes)) {
+        const buffer = gl.createBuffer();
+        if (!buffer) throw new Error('Navigator buffer allocation failed.');
+        buffers.set(attribute, buffer);
+      }
+    }
+    for (const handle of shaders) gl.deleteShader(handle);
+    shaders.clear(); info.memory.geometries = meshes.length;
+  } catch (error) { dispose(); throw error; }
+  function preserve() {
+    const read = name => gl.getParameter(gl[name]);
+    const program = read('CURRENT_PROGRAM'), arrayBuffer = read('ARRAY_BUFFER_BINDING');
+    const viewport = read('VIEWPORT'), depthMask = read('DEPTH_WRITEMASK'), depthFunc = read('DEPTH_FUNC');
+    const colorMask = read('COLOR_WRITEMASK');
+    const equation = [read('BLEND_EQUATION_RGB'), read('BLEND_EQUATION_ALPHA')];
+    const blend = ['BLEND_SRC_RGB', 'BLEND_DST_RGB', 'BLEND_SRC_ALPHA', 'BLEND_DST_ALPHA'].map(read);
+    const enabled = ['BLEND', 'DEPTH_TEST', 'CULL_FACE', 'SCISSOR_TEST', 'STENCIL_TEST', 'POLYGON_OFFSET_FILL',
+      ...(webgl2 ? ['RASTERIZER_DISCARD'] : [])].map(name => [gl[name], gl.isEnabled(gl[name])]);
+    const originalVao = gl.getParameter(vao.binding);
+    return () => {
+      vao.bind(originalVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, arrayBuffer); gl.useProgram(program);
+      gl.viewport(...viewport); gl.depthMask(depthMask); gl.depthFunc(depthFunc); gl.colorMask(...colorMask);
+      gl.blendEquationSeparate(...equation); gl.blendFuncSeparate(...blend);
+      for (const [capability, value] of enabled) gl[value ? 'enable' : 'disable'](capability);
+    };
+  }
+  return {
+    info, dispose,
+    render() {
+      const restore = preserve();
+      try {
+        if (vao) vao.bind(vertexArray);
+        gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+        gl.enable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.depthMask(false);
+        gl.depthFunc(gl.LEQUAL); gl.colorMask(true, true, true, true);
+        gl.disable(gl.SCISSOR_TEST); gl.disable(gl.STENCIL_TEST); gl.disable(gl.POLYGON_OFFSET_FILL);
+        if (webgl2) gl.disable(gl.RASTERIZER_DISCARD);
+        gl.blendEquationSeparate(gl.FUNC_ADD, gl.FUNC_ADD);
+        gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.SRC_ALPHA, gl.ONE);
+        info.render.calls = info.render.triangles = 0;
+        for (let index = 0; index < meshes.length; index++) {
+          const { material, geometry } = meshes[index], count = geometry.drawRange.count;
+          if (!count) continue;
+          const program = programs.get(material.vertexShader);
+          gl.useProgram(program.program);
+          for (const location of locations) gl.disableVertexAttribArray(location);
+          for (const { name, location } of program.attributes) {
+            const attribute = geometry.attributes[name];
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffers.get(attribute));
+            gl.bufferData(gl.ARRAY_BUFFER, attribute.array, gl.DYNAMIC_DRAW);
+            gl.enableVertexAttribArray(location);
+            gl.vertexAttribPointer(location, attribute.itemSize, gl.FLOAT, false, 0, 0);
+          }
+          for (const { name, location } of program.uniforms) {
+            const value = material.uniforms[name].value;
+            if (typeof value === 'number') gl.uniform1f(location, value);
+            else if (value.isColor) gl.uniform3f(location, value.r, value.g, value.b);
+            else if (value.isVector2) gl.uniform2f(location, value.x, value.y);
+          }
+          gl.drawArrays(index < 2 ? gl.TRIANGLES : gl.POINTS, 0, count);
+          info.render.calls++;
+          if (index < 2) info.render.triangles += count / 3;
+        }
+      } finally { restore(); }
+    },
+  };
+}
+
 export async function createNavigatorVisuals(map, maps, {
   document: doc = document, quality = 2, onStatus = () => {}, loadThree = () => import('three'),
-  now = () => performance.now(), wallNow = Date.now,
+  now = () => performance.now(), wallNow = Date.now, shouldMount = () => true,
 } = {}) {
   if (!maps.WebGLOverlayView) throw new Error('Vector-map WebGL overlays are unavailable.');
   const THREE = await loadThree();
+  if (!shouldMount()) return null;
   const overlay = new maps.WebGLOverlayView();
-  const scene = new THREE.Scene(), camera = new THREE.Camera();
   const motion = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
-  let renderer = null, disposed = false, suspended = false, timer = null, activity = false;
+  let renderer = null, disposed = false, failed = false, suspended = false, visible = true, timer = null, activity = false;
   let projectionCanvas = null;
   let level = Math.max(0, Math.min(2, quality)), autoLevel = level, expensiveFrames = 0;
   let current = null, previous = null, signature = '', nodes = [], projectionDirty = true;
@@ -149,54 +255,48 @@ export async function createNavigatorVisuals(map, maps, {
     mode === 'transit' ? '#b397ff' : '#50d8ff';
   const common = () => ({ uColor: { value: new THREE.Color('#50d8ff') },
     uViewport: { value: new THREE.Vector2(1, 1) }, uTime: { value: 0 } });
-  const material = (vertexShader, fragmentShader, uniforms) => new THREE.ShaderMaterial({
-    vertexShader, fragmentShader, uniforms, transparent: true,
-    depthTest: true, depthWrite: false, blending: THREE.AdditiveBlending,
-  });
+  const resources = new Set();
+  const own = resource => { resources.add(resource); return resource; };
+  const material = (vertexShader, fragmentShader, uniforms) => own(new THREE.ShaderMaterial({
+    vertexShader, fragmentShader, uniforms,
+  }));
   function ribbon() {
-    const geometry = new THREE.BufferGeometry();
+    const geometry = own(new THREE.BufferGeometry());
     for (const [name, size] of [['aPath', 4], ['aNormal', 2], ['aSide', 1], ['aClipW', 1]]) {
       geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array((CAPACITY - 1) * 6 * size), size));
     }
     geometry.setDrawRange(0, 0);
     const uniforms = { ...common(), uWidth: { value: 8 }, uReveal: { value: 1 }, uOpacity: { value: 1 } };
     const mesh = new THREE.Mesh(geometry, material(RIBBON_VERTEX, RIBBON_FRAGMENT, uniforms));
-    mesh.frustumCulled = false; scene.add(mesh);
     return mesh;
   }
-  const line = ribbon(), oldLine = ribbon();
+  let line, oldLine, particleGeometry, particles, nodeGeometry, nodeMesh;
+  let meshes = [];
   const textureData = new Float32Array(CAPACITY * 8);
-  const texture = new THREE.DataTexture(textureData, CAPACITY, 2, THREE.RGBAFormat, THREE.FloatType);
-  texture.magFilter = texture.minFilter = THREE.NearestFilter;
-  texture.generateMipmaps = false;
-  const particleGeometry = new THREE.BufferGeometry();
-  particleGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(256 * 3), 3));
-  particleGeometry.setAttribute('aSeed', new THREE.BufferAttribute(Float32Array.from({ length: 256 }, (_, i) => (i * .61803398875) % 1), 1));
-  const particles = new THREE.Points(particleGeometry, material(PARTICLE_VERTEX, PARTICLE_FRAGMENT, {
-    ...common(), uPath: { value: texture }, uCount: { value: 0 }, uReveal: { value: 1 },
-    uSize: { value: 10 }, uTransit: { value: 0 },
-  }));
-  particles.frustumCulled = false; particleGeometry.setDrawRange(0, 0); scene.add(particles);
-  const nodeGeometry = new THREE.BufferGeometry();
-  nodeGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(NODE_CAPACITY * 3), 3));
-  nodeGeometry.setAttribute('aClip', new THREE.BufferAttribute(new Float32Array(NODE_CAPACITY * 3), 3));
-  nodeGeometry.setDrawRange(0, 0);
-  const nodeMesh = new THREE.Points(nodeGeometry, material(NODE_VERTEX, NODE_FRAGMENT, {
-    ...common(), uSize: { value: 36 }, uActivity: { value: 0 },
-  }));
-  nodeMesh.frustumCulled = false; scene.add(nodeMesh);
+  overlay.onAdd = () => {
+    try {
+      meshes.push(line = ribbon()); meshes.push(oldLine = ribbon());
+      particleGeometry = own(new THREE.BufferGeometry());
+      particleGeometry.setAttribute('aParticle', new THREE.BufferAttribute(new Float32Array(256 * 4), 4));
+      particles = new THREE.Points(particleGeometry, material(PARTICLE_VERTEX, PARTICLE_FRAGMENT, {
+        ...common(), uSize: { value: 10 },
+      }));
+      particleGeometry.setDrawRange(0, 0);
+      meshes.push(particles);
+      nodeGeometry = own(new THREE.BufferGeometry());
+      nodeGeometry.setAttribute('aClip', new THREE.BufferAttribute(new Float32Array(NODE_CAPACITY * 3), 3));
+      nodeGeometry.setDrawRange(0, 0);
+      nodeMesh = new THREE.Points(nodeGeometry, material(NODE_VERTEX, NODE_FRAGMENT, {
+        ...common(), uSize: { value: 36 }, uActivity: { value: 0 },
+      }));
+      meshes.push(nodeMesh);
+    } catch (error) { fail(error); }
+  };
   const projected = new Float32Array(CAPACITY * 4);
   const clipW = new Float32Array(CAPACITY);
-  const meshes = [line, oldLine, particles, nodeMesh];
-  let resourcesReleased = false;
   function disposeRenderer() {
-    // Three retains geometry dispose listeners after renderer.dispose().
-    // Detach them before a lost shared context can enter its next generation.
-    if (!resourcesReleased) {
-      for (const mesh of meshes) { mesh.geometry.dispose(); mesh.material.dispose(); }
-      texture.dispose(); resourcesReleased = true;
-    }
-    renderer?.dispose(); renderer = null;
+    try { renderer?.dispose(); }
+    finally { renderer = null; }
   }
   const coordinate = { lat: 0, lng: 0, altitude: 2 };
   function project(model, mesh, transformer, width, height, updateTexture) {
@@ -231,50 +331,53 @@ export async function createNavigatorVisuals(map, maps, {
     if (updateTexture) {
       textureData.set(projected.subarray(0, count * 4));
       for (let index = 0; index < count; index++) textureData[CAPACITY * 4 + index * 4] = clipW[index];
-      texture.needsUpdate = true;
     }
   }
   function wake() {
     clearTimeout(timer); timer = null;
-    if (!disposed && !suspended && !doc.hidden) {
-      nextFrameAt = 0; requestedAt = now(); overlay.requestRedraw();
+    if (!disposed && !suspended && visible && !doc.hidden) {
+      nextFrameAt = 0; requestedAt = now();
+      try { overlay.requestRedraw(); } catch (error) { fail(error); }
     }
   }
   function fail(error) {
-    clearTimeout(timer); timer = null; suspended = true; ready = false;
+    if (disposed) return;
+    clearTimeout(timer); timer = null; suspended = true; ready = false; failed = true;
     telemetry.fps = telemetry.particles = telemetry.drawCalls = telemetry.triangles = 0;
     console.warn('[Frost] Navigator shared-map visual layer unavailable.', error?.name || 'WebGLContextUnavailable');
-    onStatus('unavailable');
+    try { overlay.setMap(null); }
+    catch (detachError) { console.warn('[Frost] Navigator visual layer detach failed.', detachError?.name || 'WebGLContextUnavailable'); }
+    finally { dispose(); onStatus('unavailable'); }
   }
   overlay.onContextRestored = ({ gl }) => {
     if (disposed) return;
+    let failure;
     try {
       if (renderer) disposeRenderer();
-      renderer = new THREE.WebGLRenderer({ canvas: gl.canvas, context: gl, ...gl.getContextAttributes() });
-      resourcesReleased = false;
+      renderer = sharedRenderer(gl, meshes);
       projectionCanvas = gl.canvas;
-      renderer.autoClear = false;
-      renderer.debug.onShaderError = () => fail(new Error('Navigator shader compilation failed.'));
-      suspended = false; projectionDirty = true; wake();
-    } catch (error) { fail(error); }
+      suspended = false; projectionDirty = true;
+    } catch (error) { failure = error; }
+    if (failure) fail(failure);
+    else wake();
   };
   overlay.onContextLost = () => {
     if (disposed) return;
     clearTimeout(timer); timer = null; suspended = true; ready = false;
-    disposeRenderer(); onStatus('unavailable');
+    try { disposeRenderer(); onStatus('unavailable'); } catch (error) { fail(error); }
   };
   overlay.onDraw = ({ gl, transformer }) => {
-    if (disposed || suspended || doc.hidden || !renderer) return;
+    if (disposed || suspended || !visible || doc.hidden || !renderer) return;
     clearTimeout(timer); timer = null;
     const started = now(), profile = NAVIGATOR_QUALITY[autoLevel];
     if (requestedAt !== null) { redrawDelay = redrawDelay * .65 + (started - requestedAt) * .35; requestedAt = null; }
     const fresh = current?.fresh && wallNow() < current.expires;
     const moving = !motion.matches && (activity || started < interactionUntil || fresh && started - transitionAt < 1100);
     const fps = moving ? profile.activeFps : motion.matches || !fresh ? 0 : profile.idleFps;
+    let failure;
     try {
       const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight;
       const pixelRatio = Math.max(1, Math.min(3, width / (gl.canvas.clientWidth || width)));
-      renderer.setViewport(0, 0, width, height);
       const anchor = current?.points[0] || nodes[0];
       const matrix = anchor ? transformer.fromLatLngAltitude({ lat: anchor.latitude, lng: anchor.longitude, altitude: 2 }) : [];
       let changed = projectionDirty || width !== cameraWidth || height !== cameraHeight;
@@ -304,15 +407,32 @@ export async function createNavigatorVisuals(map, maps, {
       oldLine.material.uniforms.uOpacity.value = motion.matches || !fresh || wallNow() >= previous?.expires
         ? 0 : Math.max(0, 1 - (started - transitionAt) / 700);
       if (started - transitionAt >= 700 && previous) { previous = null; oldLine.geometry.setDrawRange(0, 0); }
-      particles.material.uniforms.uReveal.value = reveal;
-      particles.material.uniforms.uCount.value = current?.points.length || 0;
       particles.material.uniforms.uSize.value = (autoLevel === 2 ? 12 : 9) * pixelRatio;
       const particleCount = fresh && !motion.matches ? profile.particles : 0;
       particleGeometry.setDrawRange(0, particleCount);
+      const particlePositions = particleGeometry.getAttribute('aParticle');
+      for (let index = 0; index < particleCount; index++) {
+        const seed = (index * .61803398875) % 1;
+        const grouped = Math.floor(seed * 12) / 12 + (seed * 12 % 1) * .018;
+        const progress = ((current.mode === 'transit' ? grouped : seed) + time * .065) % 1;
+        let low = 0, high = current.points.length - 1;
+        while (low < high) {
+          const middle = Math.floor((low + high) / 2);
+          if (current.lengths[middle] < progress) low = middle + 1;
+          else high = middle;
+        }
+        const a = Math.max(0, high - 1) * 4, b = high * 4;
+        const portion = Math.max(0, Math.min(1, (progress - textureData[a + 3]) /
+          Math.max(.000001, textureData[b + 3] - textureData[a + 3])));
+        const edge = Math.max(0, Math.min(1, (progress - reveal + .02) / .04));
+        const alpha = Math.min(textureData[CAPACITY * 4 + a], textureData[CAPACITY * 4 + b]) >= .000001
+          ? 1 - edge * edge * (3 - 2 * edge) : 0;
+        particlePositions.setXYZW(index, ...[0, 1, 2].map(axis =>
+          textureData[a + axis] + (textureData[b + axis] - textureData[a + axis]) * portion), alpha);
+      }
       nodeMesh.material.uniforms.uActivity.value = motion.matches ? 0 : activity ? 1 : 0;
       nodeMesh.material.uniforms.uSize.value = (highlight ? 42 : 36) * pixelRatio;
-      renderer.render(scene, camera);
-      if (suspended) return;
+      renderer.render();
       if (!suspended && !ready) { ready = true; onStatus('ready'); }
       const elapsed = now() - started;
       const delayedFrame = fps && lastFrame && started - lastFrame > 1800 / fps;
@@ -333,11 +453,14 @@ export async function createNavigatorVisuals(map, maps, {
         nextFrameAt = nextFrameAt ? Math.max(started, nextFrameAt + interval) : started + interval;
         timer = setTimeout(() => {
           timer = null;
-          if (!disposed && !suspended && !doc.hidden) { requestedAt = now(); overlay.requestRedraw(); }
+          if (!disposed && !suspended && visible && !doc.hidden) {
+            requestedAt = now();
+            try { overlay.requestRedraw(); } catch (error) { fail(error); }
+          }
         }, Math.max(0, nextFrameAt - now() - redrawDelay));
       }
-    } catch (error) { fail(error); }
-    finally { renderer?.resetState(); }
+    } catch (error) { failure = error; }
+    if (failure) fail(failure);
   };
   const visibility = () => { clearTimeout(timer); timer = null; if (!doc.hidden) wake(); };
   doc.addEventListener('visibilitychange', visibility);
@@ -347,16 +470,20 @@ export async function createNavigatorVisuals(map, maps, {
     disposed = true; ready = false; suspended = true; clearTimeout(timer); timer = null;
     doc.removeEventListener('visibilitychange', visibility); motion.removeEventListener('change', wake);
     disposeRenderer(); projectionCanvas = null; nodes = []; current = previous = null;
+    for (const resource of resources) resource.dispose();
+    resources.clear();
     telemetry.fps = telemetry.particles = telemetry.drawCalls = telemetry.triangles = telemetry.geometries = telemetry.textures = 0;
   }
   overlay.onRemove = () => {
-    const unexpected = !disposed;
+    const unexpected = !disposed && !failed;
     dispose();
     if (unexpected) onStatus('unavailable');
   };
-  overlay.setMap(map);
+  try { overlay.setMap(map); }
+  catch (error) { fail(error); }
   return {
     update(route, places = []) {
+      if (disposed) return;
       const model = navigatorRouteVisual(route, wallNow());
       if ((model?.signature || '') !== signature) {
         previous = model?.fresh && current?.fresh ? current : null;
@@ -367,10 +494,10 @@ export async function createNavigatorVisuals(map, maps, {
       nodeGeometry.setDrawRange(0, nodes.length);
       line.material.uniforms.uColor.value.set(modeColor(model?.mode));
       particles.material.uniforms.uColor.value.set(modeColor(model?.mode));
-      particles.material.uniforms.uTransit.value = model?.mode === 'transit' ? 1 : 0;
       projectionDirty = true; wake();
     },
     activity(value) { activity = ['checking', 'working', 'thinking', 'listening', 'speaking'].includes(value); wake(); },
+    visible(value) { visible = value; clearTimeout(timer); timer = null; if (visible) wake(); },
     interaction() { interactionAt = now(); interactionUntil = interactionAt + 1000; wake(); },
     highlight(id) { highlight = id || ''; wake(); },
     quality(value) {

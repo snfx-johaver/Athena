@@ -1,12 +1,45 @@
 import { assistantText } from './identity.js?v=4';
-import { createNavigatorVisuals } from './navigatorVisuals.js?v=6';
+import { createNavigatorVisuals } from './navigatorVisuals.js?v=7';
 
 let loader = null;
 let loadedKey = '';
-const debugFlags = new URLSearchParams(globalThis.location?.search || '').getAll('mapdebug');
-const mapDebug = debugFlags.length === 1
-  && ['baseline', 'novisuals', 'nomarkers', 'nocss', 'nocarmap', 'noloader'].includes(debugFlags[0])
-  ? debugFlags[0] : '';
+const documents = new WeakMap();
+function mapDocument(doc) {
+  if (documents.has(doc)) return documents.get(doc);
+  const state = { slots: new Map(), quota: false, listeners: new Set() };
+  documents.set(doc, state);
+  const original = console.error;
+  const observe = (...args) => {
+    original.apply(console, args);
+    if (!state.quota && args.some(value => typeof value === 'string'
+        && /^Google Maps JavaScript API error: OverQuotaMapError(?:\s|$)/.test(value))) {
+      state.quota = true;
+      for (const listener of state.listeners) listener();
+    }
+  };
+  console.error = observe;
+  doc.defaultView.addEventListener('pagehide', event => {
+    if (event.persisted) return;
+    if (console.error === observe) console.error = original;
+  });
+  return state;
+}
+export async function createNavigatorMap(host, configuration, options = {}) {
+  if (options.shouldMount && !options.shouldMount()) return null;
+  if (loadedKey && loadedKey !== configuration?.browserKey) throw new Error(assistantText('Mapping configuration changed. Reload Frost.'));
+  const state = mapDocument(host.ownerDocument);
+  if (state.quota) throw new Error('Map quota reached');
+  const name = options.enhanced === false ? 'Car' : 'Navigator';
+  if (!state.slots.has(name)) {
+    state.slots.set(name, constructNavigatorMap(host, configuration, options, state, name));
+  }
+  const pending = state.slots.get(name);
+  const api = await pending;
+  // A cancelled, not-yet-constructed map does not consume a map load.
+  if (!api && state.slots.get(name) === pending) state.slots.delete(name);
+  if (state.quota) throw new Error('Map quota reached');
+  return api?.attach(host, options) || null;
+}
 function waitForMapViewport(viewport, shouldMount, signal) {
   return new Promise((resolve, reject) => {
     let resize, intersection, poll, deadline, finished = false;
@@ -31,14 +64,14 @@ function waitForMapViewport(viewport, shouldMount, signal) {
     intersection = new win.IntersectionObserver(check);
     resize.observe(viewport); intersection.observe(viewport);
     signal.addEventListener('abort', check, { once: true });
-    deadline = setTimeout(() => { cleanup(); reject(new Error('Map viewport did not become visible with a usable size. Reload map to retry.')); }, 10000);
+    deadline = setTimeout(() => { cleanup(); reject(new Error('Map viewport did not become visible with a usable size. Reload the page when the widget is visible.')); }, 10000);
     poll = setTimeout(tick, 100);
     check();
   });
 }
-export async function createNavigatorMap(host, configuration, {
+async function constructNavigatorMap(host, configuration, {
   onSelect, onView, onVisualStatus = () => {}, quality = 2, enhanced = true, shouldMount = () => true,
-} = {}) {
+} = {}, documentState, mapName) {
   if (!configuration?.configured || !configuration.browserKey) throw new Error('Restricted browser mapping key is not configured.');
   if (loadedKey && loadedKey !== configuration.browserKey) throw new Error(assistantText('Mapping configuration changed. Reload Frost.'));
   if (!loader) {
@@ -50,7 +83,7 @@ export async function createNavigatorMap(host, configuration, {
       const deadline = setTimeout(() => { cleanup(); script.remove(); reject(new Error('Map loading timed out.')); }, 15000);
       globalThis[callback] = () => { cleanup(); resolve(); };
       script.src = 'https://maps.googleapis.com/maps/api/js?' + new URLSearchParams({
-        key: configuration.browserKey, ...(mapDebug === 'noloader' ? {} : { v: 'quarterly' }), loading: 'async', callback,
+        key: configuration.browserKey, v: 'quarterly', loading: 'async', callback,
       });
       script.referrerPolicy = 'strict-origin-when-cross-origin';
       script.onerror = () => { cleanup(); script.remove(); reject(new Error('Map loading failed. Check browser-key restrictions and CSP.')); };
@@ -62,7 +95,7 @@ export async function createNavigatorMap(host, configuration, {
   if (!maps?.importLibrary) throw new Error('Mapping library did not become ready.');
   const { ColorScheme } = await maps.importLibrary('core');
   const { RenderingType } = await maps.importLibrary('maps');
-  const { AdvancedMarkerElement } = configuration.vectorMapId && mapDebug !== 'nomarkers' ? await maps.importLibrary('marker') : {};
+  const { AdvancedMarkerElement } = configuration.vectorMapId ? await maps.importLibrary('marker') : {};
   if (!shouldMount()) return null;
   const vectorRequested = enhanced && !!configuration.vectorMapId;
   const lifetime = new AbortController();
@@ -73,27 +106,28 @@ export async function createNavigatorMap(host, configuration, {
     return element;
   };
   let viewport = createViewport(), map = null;
-  if (mapDebug === 'nocss') {
-    for (let element = viewport; element; element = element.parentElement) {
-      for (const property of ['filter', 'transform', 'backdrop-filter', 'contain']) element.style.setProperty(property, 'none', 'important');
-      element.style.setProperty('will-change', 'auto', 'important');
-      element.style.setProperty('opacity', '1', 'important');
-    }
-  }
   const mapOptions = {
     center: { lat: 0, lng: 0 }, zoom: 2, mapTypeControl: false, streetViewControl: false,
     fullscreenControl: false, gestureHandling: 'cooperative', keyboardShortcuts: true,
     colorScheme: ColorScheme.DARK,
     renderingType: vectorRequested ? RenderingType.VECTOR : RenderingType.RASTER,
+    ...(vectorRequested ? { tiltInteractionEnabled: true, headingInteractionEnabled: true } : {}),
     ...(configuration.vectorMapId ? { mapId: configuration.vectorMapId } : {}),
   };
   try {
     if (!await waitForMapViewport(viewport, shouldMount, lifetime.signal) || !shouldMount()) {
       viewport.remove(); return null;
     }
+    if (documentState.quota) throw new Error('Map quota reached');
     map = new maps.Map(viewport, mapOptions);
   } catch (error) {
-    lifetime.abort(); viewport.remove(); throw error;
+    lifetime.abort(); viewport.remove();
+    if (error?.code === 'OverQuotaMapError' || /\bOverQuotaMapError\b/.test(error?.message || '')) {
+      documentState.quota = true;
+      for (const listener of documentState.listeners) listener();
+      throw new Error('Map quota reached');
+    }
+    throw error;
   }
   let overlays = [];
   let disposed = false;
@@ -101,26 +135,34 @@ export async function createNavigatorMap(host, configuration, {
   let fittedJourney = '';
   let manualUntil = 0, cameraTimer = null, pendingBounds = null, visuals = null;
   let gpuReady = false, drivingSafe = false;
-  let visualGeneration = 0, visualAttempted = false, selectedQuality = quality, activity = 'idle';
+  let visualGeneration = 0, visualAttempted = false, firstIdle = false, selectedQuality = quality, activity = 'idle';
+  let lease = 0, attached = true, lastStatus = 'initializing', lastRendering;
   let latestUpdate = null, replay = () => {};
   let viewListener, capabilityListener, renderingListener;
-  const debugTimers = mapDebug ? [1000, 3000, 8000].map(delay => setTimeout(() => {
-    if (disposed || !map) return;
-    const scripts = [...host.ownerDocument.querySelectorAll('script')]
-      .filter(script => /^https:\/\/maps\.googleapis\.com\/maps\/api\/js(?:\?|$)/.test(script.src)).length;
-    console.log(`[Frost] mapdebug ${mapDebug} ${enhanced ? 'Navigator' : 'Car'} ${map.getRenderingType() ?? 'UNINITIALIZED'} ${JSON.stringify(map.getMapCapabilities() ?? null)} scripts=${scripts}`);
-  }, delay)) : [];
   function visualStatus(status) {
+    lastStatus = status;
     if (status.startsWith('quality:')) { onVisualStatus(status); return; }
     gpuReady = status === 'ready';
     for (const overlay of overlays) if (overlay.cinematicNode) overlay.element.style.opacity = gpuReady ? '.15' : '1';
     onVisualStatus(status);
   }
+  function dropVisuals() {
+    const layer = visuals; visuals = null;
+    try { layer?.destroy(); }
+    catch (error) { console.warn('[Frost] Navigator visual layer cleanup failed.', error.name); }
+  }
+  function visualCall(method, ...args) {
+    try { return visuals?.[method]?.(...args); }
+    catch (error) {
+      console.warn('[Frost] Navigator visual layer unavailable.', error.name);
+      dropVisuals(); visualStatus('unavailable');
+    }
+  }
   const manual = (event = {}) => {
     if (event.type === 'pointermove' && !event.buttons) return;
     manualUntil = performance.now() + 6000;
     clearTimeout(cameraTimer); cameraTimer = null;
-    visuals?.interaction();
+    visualCall('interaction');
     if (pendingBounds) cameraTimer = setTimeout(fit, 6100);
   };
   for (const name of ['pointerdown', 'pointermove', 'wheel', 'keydown']) {
@@ -173,59 +215,75 @@ export async function createNavigatorMap(host, configuration, {
     }
     overlays.push({ remove, cinematicNode, element });
   }
-  const canUseAdvancedMarkers = () => !!map && !!AdvancedMarkerElement && map.getMapCapabilities().isAdvancedMarkersAvailable === true;
+  const canUseAdvancedMarkers = () => !!map && !!AdvancedMarkerElement && map.getMapCapabilities()?.isAdvancedMarkersAvailable === true;
   const canUseVisuals = () => !!map && map.getRenderingType() === RenderingType.VECTOR
-    && map.getMapCapabilities().isWebGLOverlayViewAvailable === true;
+    && map.getMapCapabilities()?.isWebGLOverlayViewAvailable === true;
   let availableMarkers = canUseAdvancedMarkers();
   async function initializeVisuals() {
-    if (mapDebug === 'novisuals') { visualStatus('unavailable'); return; }
-    if (disposed || visualAttempted || !canUseVisuals()) return;
+    if (disposed || documentState.quota || !attached || !firstIdle || visualAttempted || !canUseVisuals()) return;
     const version = ++visualGeneration;
     visualAttempted = true;
     visualStatus('initializing');
     try {
       const created = await createNavigatorVisuals(map, maps, { document: host.ownerDocument,
         quality: drivingSafe ? 0 : selectedQuality,
+        shouldMount: () => attached && !disposed && !documentState.quota && version === visualGeneration && canUseVisuals(),
         onStatus: status => {
           if (!disposed && version === visualGeneration && canUseVisuals()) visualStatus(status);
         } });
+      if (!created) { if (version === visualGeneration) visualAttempted = false; return; }
       if (disposed || version !== visualGeneration || !canUseVisuals()) {
         created.destroy(); return;
       }
       visuals = created;
+      visuals.visible?.(attached);
       visuals.quality(drivingSafe ? 0 : selectedQuality);
       visuals.activity(activity);
       replay();
     } catch (error) {
       if (disposed || version !== visualGeneration) return;
       console.warn('[Frost] Navigator vector-map layer could not initialize.', error.name);
-      if (map.getRenderingType() === RenderingType.RASTER) renderingChanged();
-      else visualStatus('unavailable');
+      dropVisuals();
+      visualStatus('unavailable');
     }
   }
   function renderingChanged() {
     if (disposed) return;
-    if (canUseVisuals()) { void initializeVisuals(); return; }
-    visualGeneration++; visualAttempted = false;
-    visuals?.destroy(); visuals = null;
     const rendering = map.getRenderingType();
+    if (rendering && rendering !== lastRendering) {
+      lastRendering = rendering;
+      console.log(`[Frost] map ${mapName} ${rendering}`);
+    }
+    if (documentState.quota) { visualStatus('quota'); return; }
+    if (canUseVisuals()) { void initializeVisuals(); return; }
+    firstIdle = false; visualGeneration++;
+    dropVisuals();
     visualStatus(rendering === RenderingType.RASTER ? 'raster'
       : rendering === RenderingType.VECTOR ? 'unavailable' : 'initializing');
   }
-  function releaseMap() {
-    for (const timer of debugTimers) clearTimeout(timer);
-    visualGeneration++; visualAttempted = false;
+  function quotaReached() {
+    visualGeneration++;
     clearTimeout(viewTimer); clearTimeout(cameraTimer);
-    visuals?.destroy(); visuals = null;
-    clear(); viewListener?.remove(); renderingListener?.remove(); capabilityListener?.remove();
-    viewListener = null; renderingListener = null; capabilityListener = null;
-    if (map) { maps.event.clearInstanceListeners(map); map.unbindAll(); }
-    map = null; viewport.remove(); pendingBounds = null; fittedJourney = '';
+    dropVisuals();
+    pendingBounds = null;
+    visualStatus('quota');
   }
+  documentState.listeners.add(quotaReached);
+  host.ownerDocument.defaultView.addEventListener('pagehide', event => {
+    if (event.persisted) return;
+    disposed = true; visualGeneration++; lifetime.abort();
+    clearTimeout(viewTimer); clearTimeout(cameraTimer);
+    dropVisuals(); clear();
+    maps.event.clearInstanceListeners(map); map.unbindAll();
+    documentState.listeners.delete(quotaReached);
+    for (const name of ['pointerdown', 'pointermove', 'wheel', 'keydown']) host.removeEventListener(name, manual);
+  });
   function listen() {
     const current = map;
     viewListener = map.addListener('idle', () => {
-      if (disposed || current !== map) return;
+      if (disposed || documentState.quota || current !== map) return;
+      firstIdle = map.getRenderingType() === RenderingType.VECTOR;
+      if (vectorRequested) void initializeVisuals();
       clearTimeout(viewTimer);
       viewTimer = setTimeout(() => {
         if (disposed || current !== map) return;
@@ -239,13 +297,13 @@ export async function createNavigatorMap(host, configuration, {
       if (next !== availableMarkers) { availableMarkers = next; replay(); }
       if (vectorRequested) renderingChanged();
     }) : null;
-    renderingListener = vectorRequested ? map.addListener('renderingtype_changed', () => {
+    renderingListener = map.addListener('renderingtype_changed', () => {
       if (current === map) renderingChanged();
-    }) : null;
+    });
   }
   const api = {
     update(journey, places = [], { dayPath = [], selectedDayEventId = null, weather, history = [] } = {}) {
-      if (disposed) return;
+      if (disposed || documentState.quota) return;
       if (!Array.isArray(history) || history.length > 300 || history.some(point =>
         !Number.isFinite(point.latitude) || Math.abs(point.latitude) > 90
         || !Number.isFinite(point.longitude) || Math.abs(point.longitude) > 180)) throw new Error('Invalid vehicle location history.');
@@ -300,7 +358,7 @@ export async function createNavigatorMap(host, configuration, {
         markerPoints.push(place.coordinates);
       }
       const selected = selectedDay ? selectedDay.route : journey?.routeOptions.find(route => route.id === journey.selectedRouteId);
-      visuals?.update(selected, markerPoints);
+      visualCall('update', selected, markerPoints);
       const signature = JSON.stringify([journey?.id, selected?.id, selectedDayEventId,
         places.map(place => [place.id, place.coordinates]), dayPath.map(row => [row.id, row.route?.id, row.place?.coordinates])]);
       if (!bounds.isEmpty() && signature !== fittedJourney) {
@@ -310,30 +368,53 @@ export async function createNavigatorMap(host, configuration, {
       }
     },
     zoom(delta) { if (!disposed && map) map.setZoom(Math.max(2, Math.min(20, map.getZoom() + delta))); },
-    quality(value) { selectedQuality = value; visuals?.quality(drivingSafe ? 0 : value); },
+    recenter() { fittedJourney = ''; replay(); },
+    quality(value) { selectedQuality = value; visualCall('quality', drivingSafe ? 0 : value); },
     drivingSafe(value, quality = 2) {
       selectedQuality = quality;
       if (value === drivingSafe) return;
       drivingSafe = value;
       map?.setOptions({ gestureHandling: value ? 'none' : 'cooperative', keyboardShortcuts: !value,
-        draggable: !value, scrollwheel: !value });
-      if (value) { clearTimeout(cameraTimer); cameraTimer = null; visuals?.quality(0); }
-      else { visuals?.quality(quality); fit(); }
+        draggable: !value, scrollwheel: !value,
+        ...(vectorRequested ? { tiltInteractionEnabled: !value, headingInteractionEnabled: !value } : {}) });
+      if (value) { clearTimeout(cameraTimer); cameraTimer = null; visualCall('quality', 0); }
+      else { visualCall('quality', quality); fit(); }
     },
-    activity(value) { activity = value; visuals?.activity(value); },
-    screenRoute() { return visuals?.screenRoute() || null; },
-    metrics() { return visuals?.metrics() || { ready: false, sharedContext: false }; },
-    destroy() {
-      if (disposed) return;
-      disposed = true; visualGeneration++; latestUpdate = null;
-      lifetime.abort();
-      for (const name of ['pointerdown', 'pointermove', 'wheel', 'keydown']) host.removeEventListener(name, manual);
-      releaseMap();
+    activity(value) { activity = value; visualCall('activity', value); },
+    screenRoute() { return visualCall('screenRoute') || null; },
+    metrics() { return visualCall('metrics') || { ready: false, sharedContext: false }; },
+    attach(nextHost, options) {
+      const currentLease = ++lease;
+      for (const name of ['pointerdown', 'pointermove', 'wheel', 'keydown']) {
+        host.removeEventListener(name, manual);
+        nextHost.addEventListener(name, manual, { passive: true });
+      }
+      host = nextHost;
+      host.appendChild(viewport);
+      onSelect = options.onSelect; onView = options.onView; onVisualStatus = options.onVisualStatus || (() => {});
+      attached = true; selectedQuality = options.quality ?? quality;
+      visualCall('visible', true);
+      visualStatus(lastStatus);
+      if (vectorRequested) void initializeVisuals();
+      const current = () => currentLease === lease && attached;
+      return Object.fromEntries([...Object.entries(api).filter(([name]) => name !== 'attach')
+        .map(([name, method]) => [name, (...args) => current() && !documentState.quota ? method(...args) : undefined]),
+      ['destroy', () => {
+        if (!current()) return;
+        attached = false; latestUpdate = null; clear();
+        pendingBounds = null; fittedJourney = '';
+        clearTimeout(viewTimer); clearTimeout(cameraTimer);
+        visualCall('update', null, []);
+        visualCall('visible', false);
+        onSelect = onView = undefined; onVisualStatus = () => {};
+        for (const name of ['pointerdown', 'pointermove', 'wheel', 'keydown']) host.removeEventListener(name, manual);
+        viewport.remove();
+      }]]);
     },
   };
   replay = () => { if (latestUpdate) api.update(...latestUpdate); };
   listen();
-  if (vectorRequested) renderingChanged();
-  else visualStatus(enhanced ? 'unconfigured' : 'standard');
+  renderingChanged();
+  if (!vectorRequested) visualStatus(enhanced ? 'unconfigured' : 'standard');
   return api;
 }
