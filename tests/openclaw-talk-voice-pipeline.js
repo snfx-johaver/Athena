@@ -106,6 +106,32 @@ async function main() {
   {
     const f = nativeFixture();
     const revealed = [];
+    const playing = [];
+    f.controller._playSynthesized = (_handle, text, _timing, onReveal) =>
+      new Promise(resolve => playing.push({ text, onReveal, resolve }));
+    const speech = f.controller.createNativeSpeech({ voiceInput: false, onReveal: text => revealed.push(text) });
+    speech.update('The first sentence is ready. ');
+    await tick();
+    assert.equal(playing.length, 1, 'typed output reaches the first playback');
+    assert.deepStrictEqual(revealed, [], 'typed text waits for playback');
+    speech.update('The first sentence is ready. The second sentence follows.');
+    playing[0].onReveal(playing[0].text);
+    assert.deepStrictEqual(revealed, ['The first sentence is ready.']);
+    const completion = speech.finish('The first sentence is ready. The second sentence follows.');
+    playing[0].resolve();
+    await tick();
+    assert.equal(playing.length, 2, 'the second typed chunk waits for the first playback');
+    assert.deepStrictEqual(revealed, ['The first sentence is ready.']);
+    playing[1].onReveal(playing[1].text);
+    playing[1].resolve();
+    await completion;
+    assert.deepStrictEqual(revealed, ['The first sentence is ready.', 'The second sentence follows.']);
+    assert.equal(f.armed, 0, 'typed synchronization does not acquire the microphone');
+    assert.equal(f.resumed, 0, 'typed synchronization does not resume a voice conversation');
+  }
+  {
+    const f = nativeFixture();
+    const revealed = [];
     f.controller._cleanForSpeech = text => text.replace(/\*\*/g, '');
     f.controller._playSynthesized = async (_handle, text, _timing, onReveal) => onReveal(text);
     const speech = f.controller.createNativeSpeech({ voiceInput: true, onReveal: text => revealed.push(text) });
