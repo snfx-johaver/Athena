@@ -1,6 +1,6 @@
-import { VOICE_CONFIG } from './config.js?v=20';
+import { VOICE_CONFIG } from './config.js?v=21';
 import { WakeWordDetector } from './WakeWordDetector.js?v=18';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=23';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=24';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=3';
 import { normalizeVoiceTranscript, isMeasuredRoomFloor } from './voiceTranscript.js?v=5';
 
@@ -1217,13 +1217,13 @@ export class VoiceController {
   // being ported to the realtime path first. The order matters -- move the
   // instruments, then the pipeline. Never the pipeline alone.
 
-  async startRealtimeSession() {
+  async startRealtimeSession({ followUp = false } = {}) {
     if (this.muted) return;
     if (typeof window !== 'undefined' && window.SNFXNativeAgentModeEnabled === true
         && window.SNFXFrostChatRouteSelection?.mode === 'agent'
         && window.SNFXFrostChatRouteSelection?.provider === 'openclaw') {
       if (this.realtimeWs) this._cleanupRealtime();
-      return this.startRecording();
+      return this.startRecording({ followUp });
     }
     if (this.realtimeWs) return;
 
@@ -1255,7 +1255,7 @@ export class VoiceController {
         }));
 
         // Start streaming mic audio
-        this._startRealtimeMic();
+        this._startRealtimeMic({ followUp });
       };
 
       ws.onmessage = (event) => {
@@ -1280,12 +1280,19 @@ export class VoiceController {
     }
   }
 
-  async _startRealtimeMic() {
+  async _startRealtimeMic({ followUp = false } = {}) {
     try {
       // Same microphone as everything else; only the context's sample rate
       // differs, because the realtime protocol wants 24kHz PCM.
       const hub = getAudioHub();
+      const ws = this.realtimeWs;
+      const generation = this._responseStopGeneration || 0;
       const claim = await hub.acquire(REALTIME_CONSUMER_ID, { sampleRate: 24000 });
+      if (this.muted || this.realtimeWs !== ws || generation !== (this._responseStopGeneration || 0)
+          || (followUp && !this.conversationActive)) {
+        hub.release(REALTIME_CONSUMER_ID);
+        return;
+      }
       this._realtimeHub = hub;
       this.realtimeStream = claim.stream;
       this.realtimeAudioCtx = claim.context;
@@ -1347,6 +1354,8 @@ export class VoiceController {
         }));
 
         if (peak > SPEECH_LEVEL_THRESHOLD) {
+          clearTimeout(this._realtimeFollowUpTimer);
+          this._realtimeFollowUpTimer = null;
           this._realtimeLastSoundAt = Date.now();
           if (!this._realtimeHeardSound) {
             this._realtimeHeardSound = true;
@@ -1365,6 +1374,7 @@ export class VoiceController {
       processor.connect(this.realtimeAudioCtx.destination);
 
       this._setState('isRecording', true);
+      if (followUp) this._armRealtimeFollowUp();
       console.log('[Frost] Realtime mic streaming started');
     } catch (err) {
       console.error('[Frost] Realtime mic error:', err.message);
@@ -1480,6 +1490,26 @@ export class VoiceController {
     if (shouldContinue) this.startRecording();
   }
 
+  _armRealtimeFollowUp() {
+    clearTimeout(this._realtimeFollowUpTimer);
+    this._realtimeFollowUpTimer = null;
+    if (!this.conversationActive || this.muted) return;
+    const ws = this.realtimeWs;
+    if (VOICE_CONFIG.FOLLOW_UP_ENABLED === false) {
+      if (ws) ws.onclose = ws.onerror = null;
+      this.endRealtimeSession();
+      return;
+    }
+    this._setState('isRecording', true);
+    if (window._frostSetListening) window._frostSetListening(true);
+    this._realtimeFollowUpTimer = setTimeout(() => {
+      this._realtimeFollowUpTimer = null;
+      if (this.realtimeWs !== ws || this._realtimeHeardSound || !this.conversationActive) return;
+      if (ws) ws.onclose = ws.onerror = null;
+      this.endRealtimeSession();
+    }, VOICE_CONFIG.FOLLOW_UP_SECONDS * 1000);
+  }
+
   async _playAudioQueue() {
     this.isPlayingAudio = true;
 
@@ -1524,21 +1554,27 @@ export class VoiceController {
     // that lateness becoming an audible gap.
     let scheduledTime = ctx.currentTime + AUDIO_SCHEDULE_LEAD_SEC;
 
+    let draining = false;
+    const finishPlayback = () => {
+      if (!draining || !this.isPlayingAudio || this._scheduledSources.length) return;
+      draining = false;
+      this.isPlayingAudio = false;
+      this._processAudioQueue = null;
+      this._realtimeTurnCommitted = false;
+      this._realtimeHeardSound = false;
+      this._realtimeLastSoundAt = Date.now();
+      this._setState('isSpeaking', false);
+      if (window._frostSetSpeaking) window._frostSetSpeaking(false);
+      if (window._frostSetAudioLevel) window._frostSetAudioLevel(0);
+      this._armRealtimeFollowUp();
+    };
+
     const processQueue = () => {
       while (this.audioQueue.length > 0) {
         const chunk = this.audioQueue.shift();
         if (chunk === null) {
-          const delay = Math.max(0, scheduledTime - ctx.currentTime);
-          setTimeout(() => {
-            this.isPlayingAudio = false;
-            this._processAudioQueue = null;
-            this._realtimeTurnCommitted = false;
-            this._realtimeHeardSound = false;
-            this._realtimeLastSoundAt = Date.now();
-            this._setState('isSpeaking', false);
-            if (window._frostSetSpeaking) window._frostSetSpeaking(false);
-            if (window._frostSetAudioLevel) window._frostSetAudioLevel(0);
-          }, delay * 1000 + 200);
+          draining = true;
+          finishPlayback();
           return;
         }
 
@@ -1580,6 +1616,7 @@ export class VoiceController {
         source.onended = () => {
           const idx = this._scheduledSources.indexOf(entry);
           if (idx !== -1) this._scheduledSources.splice(idx, 1);
+          finishPlayback();
         };
 
         scheduledTime += buffer.duration;
@@ -1633,6 +1670,8 @@ export class VoiceController {
   }
 
   _cleanupRealtime() {
+    clearTimeout(this._realtimeFollowUpTimer);
+    this._realtimeFollowUpTimer = null;
     if (this.realtimeProcessor) {
       this.realtimeProcessor.disconnect();
       this.realtimeProcessor = null;
@@ -1713,15 +1752,25 @@ export class VoiceController {
     }
 
     const responseStopGeneration = this._responseStopGeneration || 0;
+    const followUp = this._followUpPending === true;
+    this._followUpPending = false;
     if (this.config && this.config.OPENCLAW_BROWSER_TALK) {
       if (!this.realtimeWs) setTimeout(() => {
         if (responseStopGeneration === (this._responseStopGeneration || 0) &&
-            this.conversationActive && !this.muted) this.startRealtimeSession();
+            this.conversationActive && !this.muted) this.startRealtimeSession({ followUp });
       }, delayMs);
     } else {
       setTimeout(() => {
-        if (responseStopGeneration === (this._responseStopGeneration || 0) &&
-            this.conversationActive && !this.muted) this.startRecording();
+        if (responseStopGeneration !== (this._responseStopGeneration || 0)
+            || !this.conversationActive || this.muted) return;
+        const start = () => {
+          if (responseStopGeneration === (this._responseStopGeneration || 0)
+              && this.conversationActive && !this.muted) this.startRecording({ followUp });
+        };
+        if (followUp && (this._httpBargeInMonitor || this._httpBargeInStarting)
+            && !this._httpBargeInDetected) {
+          this._followUpAfterMonitor = start;
+        } else start();
       }, delayMs);
     }
     return true;
@@ -1749,9 +1798,9 @@ export class VoiceController {
       if (generation !== (this._speechGeneration || 0) || !this.conversationActive) return;
       this._setState('isProcessing', false);
       if (text) await this.speak(text, { allowBargeIn: false });
-      else this._afterSpeaking();
+      else this._endConversation();
     } catch (error) {
-      if (generation === (this._speechGeneration || 0) && this.conversationActive) this._afterSpeaking();
+      if (generation === (this._speechGeneration || 0) && this.conversationActive) this._endConversation();
       throw error;
     } finally {
       if (generation === (this._speechGeneration || 0)) this._setState('isProcessing', false);
@@ -1766,6 +1815,10 @@ export class VoiceController {
    * wake word failing again.
    */
   _endConversation() {
+    this._followUpPending = false;
+    this._followUpAfterMonitor = null;
+    clearTimeout(this._realtimeFollowUpTimer);
+    this._realtimeFollowUpTimer = null;
     this.conversationActive = false;
     this._unusableTurns = 0;
     this._conversationStartedAt = 0;
@@ -1932,6 +1985,7 @@ export class VoiceController {
     if (this.muted || this.isRecording) return;
     const responseStopGeneration = this._responseStopGeneration || 0;
     const bargeInMode = options.bargeIn === true;
+    const followUp = options.followUp === true;
     let acquiringMicrophone = false;
 
     try {
@@ -2004,8 +2058,12 @@ export class VoiceController {
         if (bargeInMode) this._httpBargeInMonitor = false;
 
         if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
-        if (bargeInMode && !bargeInDetected) return;
-
+        if (bargeInMode && !bargeInDetected) {
+          const startFollowUp = this._followUpAfterMonitor;
+          this._followUpAfterMonitor = null;
+          if (startFollowUp) startFollowUp();
+          return;
+        }
         const timing = {
           id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10),
           start: recordingEnded,
@@ -2015,14 +2073,16 @@ export class VoiceController {
         this._markVoiceTiming(timing, 'recording_ended');
 
         if (chunks.length === 0) {
-          this.resumeListening();
+          if (followUp) this._endConversation();
+          else this.resumeListening();
           return;
         }
 
         // Skip recordings shorter than 500ms — too short for real speech
         if (Date.now() - recordingStartTime - speechStartOffsetMs < 500) {
           console.log('[Frost] Recording too short, skipping');
-          this.resumeListening();
+          if (followUp) this._endConversation();
+          else this.resumeListening();
           return;
         }
 
@@ -2034,7 +2094,8 @@ export class VoiceController {
         } catch (err) {
           console.error('[Frost] Recording decode failed:', err.message);
           this.onError('Voice recording could not be decoded. Please try again.');
-          this.resumeListening();
+          if (followUp) this._endConversation();
+          else this.resumeListening();
           return;
         }
         if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
@@ -2106,6 +2167,7 @@ export class VoiceController {
           ...(this._turnEnd || { endReason: 'unrecorded', trailingSilenceMs: null, silenceWindowMs: null }),
         } : null;
 
+        this._followUpTranscription = followUp;
         await this._transcribeAudio(wavBlob);
       };
 
@@ -2285,7 +2347,8 @@ export class VoiceController {
         // VOICE_CONFIG is populated asynchronously, so hoisting this would pin
         // the default and make the setting inert.
         const afterSpeechMs = VOICE_CONFIG.SILENCE_AFTER_SPEECH_MS;
-        const window = heardSound ? afterSpeechMs : SILENCE_BEFORE_SPEECH_MS;
+        const window = heardSound ? afterSpeechMs
+          : followUp ? VOICE_CONFIG.FOLLOW_UP_SECONDS * 1000 : SILENCE_BEFORE_SPEECH_MS;
         const silentFor = Date.now() - lastSoundTime;
         if (silentFor > window) {
           // Two reasons, not one. Both are "the silence window expired", but
@@ -2303,7 +2366,7 @@ export class VoiceController {
 
       this.maxTimer = setTimeout(
         () => this._stopRecorder(bargeInMode ? 'bargeMonitorTimeout' : 'maxTimer'),
-        bargeInMode ? 120000 : 10000
+        bargeInMode ? 120000 : followUp ? VOICE_CONFIG.FOLLOW_UP_SECONDS * 1000 + 10000 : 10000
       );
       await this._startHttpBargeInDetector(claim, mediaRecorder, () =>
         !this.muted && ((bargeInMode && !bargeInDetected
@@ -2415,8 +2478,19 @@ export class VoiceController {
       && window.SNFXFrostChatRouteSelection?.provider === 'openclaw';
     if (this.muted || (!this.conversationActive && !this._pendingModelTurn)
         || (this.config.OPENCLAW_BROWSER_TALK && !nativeAgentTurn) || this.isRecording) return;
-    this.startRecording({ bargeIn: true }).catch((err) => {
+    this._httpBargeInDetected = false;
+    const starting = this.startRecording({ bargeIn: true });
+    this._httpBargeInStarting = starting;
+    starting.catch((err) => {
       console.warn('[Frost] HTTP barge-in monitor unavailable:', err && err.message);
+    }).finally(() => {
+      if (this._httpBargeInStarting !== starting) return;
+      this._httpBargeInStarting = null;
+      if (this._followUpAfterMonitor && !this._httpBargeInMonitor && !this._httpBargeInDetected) {
+        const startFollowUp = this._followUpAfterMonitor;
+        this._followUpAfterMonitor = null;
+        startFollowUp();
+      }
     });
   }
 
@@ -2670,13 +2744,16 @@ export class VoiceController {
 
   async _transcribeAudio(audioBlob) {
     const timing = this._voiceTiming;
+    const followUp = this._followUpTranscription === true;
+    this._followUpTranscription = false;
     if (isMeasuredRoomFloor(this._turnAcoustics)) {
       console.log('[Frost] No speech detected: measured-room-floor',
         JSON.stringify({ client: this._turnAcoustics }));
       recordVoiceActivity('transcribe', 'Transcribe', 'no speech detected', null, false);
       this._turnAcoustics = null;
       this.onTranscript('');
-      if (!this._continueConversation(300, false)) this.resumeListening();
+      if (followUp) this._endConversation();
+      else if (!this._continueConversation(300, false)) this.resumeListening();
       return;
     }
 
@@ -2684,7 +2761,8 @@ export class VoiceController {
       console.log('[Frost] Audio blob too small (' + audioBlob.size + ' bytes), skipping transcription');
       // Counts as an unusable turn. This is the branch a silent room takes, so
       // if it re-armed unconditionally the loop could never end.
-      if (!this._continueConversation(300, false)) this.resumeListening();
+      if (followUp) this._endConversation();
+      else if (!this._continueConversation(300, false)) this.resumeListening();
       return;
     }
 
@@ -2786,7 +2864,8 @@ export class VoiceController {
         recordVoiceActivity('transcribe', 'Transcribe', 'no speech detected', transcribeMs, false);
         this._turnAcoustics = null;
         this.onTranscript('');
-        if (!this._continueConversation(300, false)) this.resumeListening();
+        if (followUp) this._endConversation();
+        else if (!this._continueConversation(300, false)) this.resumeListening();
         return;
       }
 
@@ -2908,7 +2987,7 @@ export class VoiceController {
           (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
           true,
         );
-        if (!this._continueConversation(400, true)) this.resumeListening();
+        if (!this._continueConversation(0, true)) this.resumeListening();
         return;
       }
       const browserTask = nativeAgentTurn || sourcePolicy.publicOnly ? null : this.tryBrowserTask(userText);
@@ -3207,7 +3286,7 @@ export class VoiceController {
 
   // ---- HTTP TTS (for greeting and fallback) ----
 
-  createNativeSpeech({ voiceInput = false, timing = null } = {}) {
+  createNativeSpeech({ voiceInput = false, timing = null, onReveal = null } = {}) {
     this.stopNativeSpeech();
     const generation = this._speechGeneration || 0;
     let text = '';
@@ -3217,6 +3296,7 @@ export class VoiceController {
     let revised = false;
     const current = () => !stopped && this._nativeSpeech === handle
       && generation === (this._speechGeneration || 0);
+    const reveal = onReveal ? chunk => { if (current()) onReveal(chunk); } : null;
     const stop = () => {
       stopped = true;
       if (speech) speech.stop();
@@ -3238,7 +3318,7 @@ export class VoiceController {
         return;
       }
       if (next.length === text.length) return;
-      if (!speech) speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing });
+      if (!speech) speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing, onReveal: reveal });
       speech.feed(next.slice(text.length));
       text = next;
     };
@@ -3255,13 +3335,13 @@ export class VoiceController {
         if (!stopped && revised) {
           const providerPin = this._ttsProviderPin;
           const reportedDegradation = this._ttsReportedDegradation;
-          speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing });
+          speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing, onReveal: reveal });
           this._ttsProviderPin = providerPin;
           this._ttsReportedDegradation = reportedDegradation;
           speech.feed(finalText);
         }
         if (!stopped && speech) await speech.finish();
-        else if (voiceInput) this._afterSpeaking();
+        else if (voiceInput) this._endConversation();
       },
     };
     this._nativeSpeech = handle;
@@ -3283,7 +3363,7 @@ export class VoiceController {
   // globals are unavailable -- they are loaded as classic scripts, and if that
   // ever fails, Frost must still talk rather than going silent. Slower is
   // acceptable; mute is not.
-  _createStreamingSpeech({ syncText, voiceInput = true, timing = null } = {}) {
+  _createStreamingSpeech({ syncText, voiceInput = true, timing = null, onReveal = null } = {}) {
     const chunkerApi = typeof window !== 'undefined' ? window.FrostSpeechChunker : null;
     const pipelineApi = typeof window !== 'undefined' ? window.FrostSpeechPipeline : null;
 
@@ -3301,11 +3381,14 @@ export class VoiceController {
           if (clean) {
             playing = true;
             try {
-              await this.speak(clean, { voiceInput, timing, ...(syncText ? { syncText: clean } : {}) });
+              await this.speak(clean, { voiceInput, timing, onReveal, ...((syncText || onReveal) ? { syncText: buffered } : {}) });
             } finally {
               playing = false;
             }
-          } else if (voiceInput) this._afterSpeaking();
+          } else {
+            if ((syncText || onReveal) && buffered) (onReveal || this.onResponse)(buffered);
+            if (voiceInput) this._endConversation();
+          }
         },
         stop: () => {
           if (stopped) return;
@@ -3322,14 +3405,14 @@ export class VoiceController {
       };
     }
 
-    // Tiny independent clips reset XTTS prosody at every short sentence.
-    // Give each synthesis phrase context, retaining a bounded first response
-    // and the provider-safe ceiling rather than buffering the whole answer.
+    // Voice turns speak complete sentences as they arrive. Keep provider-sized
+    // splits for unusually long sentences.
     const speechText = this._speechText();
     const chunker = chunkerApi.createSpeechChunker({
-      firstMinChars: 16,
-      minChars: 120,
+      firstMinChars: voiceInput ? 1 : 16,
+      minChars: voiceInput ? 1 : 120,
       maxChars: 220,
+      sentenceOnly: voiceInput,
       measureText: (text) => speechText.sanitizeForSpeech(text).length,
     });
     // One answer must have one voice. The first successful synthesis pins the
@@ -3374,8 +3457,11 @@ export class VoiceController {
       // and raising it reinstates the corruption. tests/tts-single-flight.js
       // fails in both directions.
       lookahead: 1,
-      synthesize: (text) => this._synthesizeSpeech(text),
-      play: (handle, text) => this._playSynthesized(handle, syncText ? text : null, timing),
+      synthesize: (text) => this._synthesizeSpeech(this._cleanForSpeech(text)),
+      play: (handle, text) => this._playSynthesized(handle, (syncText || onReveal) ? text : null, timing, onReveal),
+      onSkip: (text) => {
+        if (syncText || onReveal) this._revealSpeechChunk(text, onReveal);
+      },
       onError: (err) => console.error('[Frost] speech chunk failed:', err && err.message),
     });
 
@@ -3388,10 +3474,7 @@ export class VoiceController {
     this._activeSpeech = pipeline;
     if (voiceInput) this._armHttpBargeIn();
 
-    const enqueue = (raw) => {
-      const clean = this._cleanForSpeech(raw);
-      if (clean) pipeline.enqueue(clean);
-    };
+    const enqueue = (raw) => { if (raw) pipeline.enqueue(raw); };
 
     return {
       streaming: true,
@@ -3405,7 +3488,10 @@ export class VoiceController {
         if (voiceInput) this._cancelHttpBargeInMonitor();
         this._setState('isSpeaking', false);
         if (result.failed > 0) this.onError('Voice response could not be fully played. Please try again.');
-        if (voiceInput) this._afterSpeaking();
+        if (voiceInput) {
+          if (result.spoken > 0 && !result.stopped) this._afterSpeaking();
+          else this._endConversation();
+        }
       },
       stop: () => {
         chunker.reset();
@@ -3449,14 +3535,8 @@ export class VoiceController {
   //
   // EMOJI ARE NOT REMOVED HERE, AND THAT IS THE POINT.
   //
-  // The output of this function reaches the TRANSCRIPT -- it is passed as
-  // `syncText` and revealed word by word on screen. The owner asked not to
-  // HEAR emoji; he did not ask to lose them from the conversation he can see.
-  // Stripping them at this level would have been the smaller diff and would
-  // have silently deleted them from the visible chat, so the emoji rule lives
-  // one level lower, at the TTS request boundary in `speak()` and
-  // `_synthesizeSpeech()`, where it affects only what is sent to the
-  // synthesiser. See public/js/frost/speechText.js.
+  // The original chunk is retained for display; speech cleanup and emoji
+  // sanitization affect only what is sent to the synthesizer.
   _cleanForSpeech(text) {
     if (!text) return '';
     return text
@@ -3473,11 +3553,12 @@ export class VoiceController {
   // streaming and buffered paths cannot drift apart -- if only one of them
   // resumed listening, that path would end the conversation dead.
   _afterSpeaking() {
-    // Frost has just spoken, so the conversation is genuinely live and the
-    // idle clock restarts here -- this is the moment the owner's opportunity to
-    // reply begins. Routed through the gate rather than re-arming directly so
-    // there is exactly one place that can decide to stop.
-    if (!this._continueConversation(400, true)) this.resumeListening();
+    if (VOICE_CONFIG.FOLLOW_UP_ENABLED === false) {
+      this._endConversation();
+      return;
+    }
+    this._followUpPending = true;
+    if (!this._continueConversation(0, true)) this.resumeListening();
   }
 
   // Report which engine actually spoke, and why it was not the one asked for.
@@ -3608,92 +3689,32 @@ export class VoiceController {
     this._setState('isConfirming', false);
   }
 
+  _revealSpeechChunk(text, onReveal) {
+    const chunk = (this._revealedChunk ? ' ' : '') + text;
+    this._revealedChunk = true;
+    if (onReveal) onReveal(chunk);
+    else this.onResponse(chunk);
+  }
+
   // Playback only. Resolves when the clip finishes.
-  async _playSynthesized(handle, syncText, timing) {
+  async _playSynthesized(handle, syncText, timing, onReveal) {
     const generation = this._speechGeneration || 0;
     const audio = new Audio(handle.url);
     audio.volume = 1.0;
     audio.muted = this.outputMuted;
     this.currentAudio = audio;
+    let revealed = false;
     audio.addEventListener('playing', () => {
-      if (timing && this.currentAudio === audio && !audio.paused
-          && generation === (this._speechGeneration || 0)) {
-        this._markVoiceTiming(timing, 'first_audio_played');
+      if (this.currentAudio !== audio || audio.paused
+          || generation !== (this._speechGeneration || 0)) return;
+      if (timing) this._markVoiceTiming(timing, 'first_audio_played');
+      if (syncText && !revealed) {
+        revealed = true;
+        this._revealSpeechChunk(syncText, onReveal);
       }
     }, { once: true });
 
-    let revealTimer = null;
-    // Hoisted out of the `if (syncText)` below so the `finally` can flush
-    // whatever the timer did not reach. See the two defects documented there.
-    let words = [];
-    let wordIndex = 0;
-    if (syncText) {
-      // `split` with a CAPTURING group keeps the separators, so this array is
-      // interleaved: [word, sep, word, sep, ..., word] -- 2N-1 entries for N
-      // words. That is deliberate and correct; the text is reassembled exactly
-      // by joining, with no whitespace guessed at.
-      words = syncText.split(/(\s+)/);
-
-      // DEFECT 3: the separator BETWEEN chunks belonged to neither chunk.
-      //
-      // `speechChunker.take()` does `buffer.slice(0, upTo).trim()`, which trims
-      // BOTH ends. That is correct for synthesis -- leading/trailing space in a
-      // TTS payload is noise -- and it is deliberately left alone. But the
-      // reveal path reassembles those already-trimmed chunks by concatenation,
-      // so the space that used to separate them is simply gone.
-      //
-      // Observed eleven times across two real answers, always at a sentence
-      // boundary: "sky, sea, and sadness.It's also the most popular",
-      // "has deep survival roots.In physics, blue light".
-      //
-      // Fixed HERE rather than in the chunker, because the chunker's output is
-      // a synthesis payload and the defect is in presentation. Prepending to
-      // words[0] rather than unshifting keeps the array's [word, sep, word, ...]
-      // interleave intact, so `totalWords` is unchanged, the DEFECT 1 pacing is
-      // unchanged, and the DEFECT 2 flush still joins to byte-identical text.
-      if (this._revealedChunk && words.length > 0) {
-        words[0] = ' ' + words[0];
-      }
-      this._revealedChunk = true;
-
-      const totalWords = words.filter((w) => w.trim()).length;
-      const estimatedDuration = handle.blob.size / 88000;
-      const msPerWord = (estimatedDuration * 1000) / Math.max(totalWords, 1);
-      audio.addEventListener('play', () => {
-        revealTimer = setInterval(() => {
-          if (wordIndex >= words.length) {
-            clearInterval(revealTimer);
-            revealTimer = null;
-            return;
-          }
-          // DEFECT 1: budget and consumption used different units.
-          //
-          // `msPerWord` is a per-WORD budget -- it divides the clip duration by
-          // the count of non-whitespace entries. The tick then advanced by one
-          // ARRAY ENTRY, and there are 2N-1 of those. Measured on a real
-          // sentence: 13 entries against 7 words, so the reveal needed 1.86x
-          // the audio duration. `onended` fires at 1.0x, the `finally` below
-          // clears the timer, and roughly the back half of every chunk was
-          // silently dropped. That is the owner's "leaves out parts" report.
-          //
-          // Emitting the word AND the separator that follows it puts the two
-          // back in the same unit: one tick advances by one word, which is what
-          // `msPerWord` was always budgeting for. Advancing 2 entries per tick
-          // is preferred over recomputing the budget over `words.length`,
-          // because it keeps the per-word cadence smooth -- the alternative
-          // spends every other tick revealing whitespace, which reads as a
-          // stutter.
-          let chunk = words[wordIndex];
-          wordIndex += 1;
-          if (wordIndex < words.length && !words[wordIndex].trim()) {
-            chunk += words[wordIndex];
-            wordIndex += 1;
-          }
-          this.onResponse(chunk);
-        }, msPerWord);
-      }, { once: true });
-    }
-
+    let playbackFailed = false;
     try {
       await new Promise((resolve, reject) => {
         this._resolveCurrentAudio = resolve;
@@ -3701,28 +3722,12 @@ export class VoiceController {
         audio.onerror = () => reject(new Error('Audio playback error'));
         audio.play().catch(reject);
       });
+    } catch (error) {
+      playbackFailed = true;
+      throw error;
     } finally {
-      if (revealTimer) {
-        clearInterval(revealTimer);
-        revealTimer = null;
-      }
-      // DEFECT 2: the estimate was allowed to be wrong AND allowed to lose text.
-      //
-      // Fixing the units above makes the reveal finish on time when
-      // `estimatedDuration` is accurate. It is a guess -- blob bytes over a
-      // hardcoded 88000 -- so it will sometimes overestimate, and every
-      // overestimate silently truncated the transcript again by exactly the
-      // same mechanism. Two independent faults produced one symptom, and
-      // repairing only the arithmetic would leave the system one bad estimate
-      // away from the identical bug.
-      //
-      // So the estimate stays a best-effort pacing hint and the text becomes
-      // non-negotiable: on any exit -- ended, error, or interruption -- reveal
-      // whatever is left. Joined from the same array, so the flushed remainder
-      // is byte-identical to the original text with no whitespace invented.
-      if (wordIndex < words.length) {
-        this.onResponse(words.slice(wordIndex).join(''));
-        wordIndex = words.length;
+      if (syncText && !revealed && playbackFailed && generation === (this._speechGeneration || 0)) {
+        this._revealSpeechChunk(syncText, onReveal);
       }
       URL.revokeObjectURL(handle.url);
       if (this.currentAudio === audio) {
@@ -3732,9 +3737,10 @@ export class VoiceController {
     }
   }
 
-  async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null } = {}) {
+  async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null } = {}) {
     if (!text) return;
     const generation = this._speechGeneration || 0;
+    let revealed = false;
 
     // Emoji are removed for SPEECH ONLY. `syncText` -- the transcript copy --
     // is deliberately left alone below, so the owner still SEES the 🎉 he
@@ -3747,16 +3753,11 @@ export class VoiceController {
       // string to Coqui buys a round-trip for a silent clip at best, and an
       // upstream error reported as a TTS failure at worst.
       //
-      // The two things that MUST still happen do happen. The transcript is
-      // revealed -- skipping it would delete the message from the visible
-      // conversation, which is the very outcome this work exists to prevent --
-      // and the conversation loop is handed back to the microphone. An early
-      // `return` here without `_afterSpeaking()` would strand the voice loop:
-      // Frost would never resume listening, and a single 🎉 would end the
-      // conversation.
+      // Keep the text, but return to wake mode: no audio ended, so there is no
+      // playback boundary at which to open a follow-up.
       console.log('[Frost] TTS skipped: nothing speakable after emoji removal');
-      if (syncText) this.onResponse(syncText);
-      if (voiceInput) this._afterSpeaking();
+      if (syncText) (onReveal || this.onResponse)(syncText);
+      if (voiceInput) this._endConversation();
       return;
     }
 
@@ -3823,52 +3824,32 @@ export class VoiceController {
       this._httpBargeInDetected = false;
       if (voiceInput && allowBargeIn) this._armHttpBargeIn();
 
-      // Start word-by-word text reveal synced to audio duration
-      let revealTimer = null;
       if (syncText) {
-        const words = syncText.split(/(\s+)/); // preserve whitespace
-        const totalWords = words.filter(w => w.trim()).length;
-        // Estimate audio duration from file size (WAV ~88kB/s at 22050Hz 16bit mono)
-        const estimatedDuration = audioBlob.size / 88000;
-        const msPerWord = (estimatedDuration * 1000) / Math.max(totalWords, 1);
-        let wordIndex = 0;
-        let revealed = '';
-
-        audio.addEventListener('play', () => {
-          revealTimer = setInterval(() => {
-            if (wordIndex < words.length) {
-              revealed += words[wordIndex];
-              wordIndex++;
-              this.onResponse(words[wordIndex - 1]);
-            } else {
-              clearInterval(revealTimer);
-              revealTimer = null;
-            }
-          }, msPerWord);
+        audio.addEventListener('playing', () => {
+          if (this.currentAudio !== audio || audio.paused || generation !== (this._speechGeneration || 0)) return;
+          revealed = true;
+          (onReveal || this.onResponse)(syncText);
         }, { once: true });
       }
 
       await new Promise((resolve, reject) => {
         this._resolveCurrentAudio = resolve;
         audio.onended = () => {
-          if (revealTimer) clearInterval(revealTimer);
           resolve();
         };
         audio.onerror = (e) => {
-          if (revealTimer) clearInterval(revealTimer);
           console.error('[Frost] Audio error event:', e);
           reject(new Error('Audio playback error'));
         };
         audio.play().then(() => {
           console.log('[Frost] Audio playing successfully');
         }).catch((playErr) => {
-          if (revealTimer) clearInterval(revealTimer);
           console.error('[Frost] audio.play() failed:', playErr.message);
           reject(playErr);
         });
       });
 
-      if (revealTimer) clearInterval(revealTimer);
+      if (syncText && !revealed && generation === (this._speechGeneration || 0)) (onReveal || this.onResponse)(syncText);
       URL.revokeObjectURL(audioUrl);
       if (generation !== (this._speechGeneration || 0)) return;
       this.currentAudio = null;
@@ -3878,23 +3859,18 @@ export class VoiceController {
       this._setState('isSpeaking', false);
 
       // After speaking, resume listening for next turn
-      if (voiceInput && !this._continueConversation(400, true)) {
-        this.resumeListening();
-      }
+      if (voiceInput) this._afterSpeaking();
     } catch (err) {
       if (generation !== (this._speechGeneration || 0)) return;
+      if (syncText && !revealed) (onReveal || this.onResponse)(syncText);
       console.error('[Frost] TTS error:', err.message);
       this.currentAudio = null;
       this._resolveCurrentAudio = null;
       if (voiceInput) this._cancelHttpBargeInMonitor();
       this._setState('isSpeaking', false);
       this.onError('Voice response failed. Please try again.');
-      // A failed TTS turn is not a usable turn. If synthesis keeps failing, the
-      // loop must not spin on the microphone forever waiting for a reply the
-      // owner never heard a prompt for.
-      if (voiceInput && !this._continueConversation(400, false)) {
-        this.resumeListening();
-      }
+      // No successful playback means no follow-up window.
+      if (voiceInput) this._endConversation();
     }
   }
 

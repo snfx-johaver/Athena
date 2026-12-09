@@ -175,15 +175,16 @@ check('clearing the flag mid-turn lets the UI reach `thinking`', () => {
 // DEFECT B -- the boundary between chunks
 // ---------------------------------------------------------------------------
 
-const reveal = extractMethodBody('async _playSynthesized(handle, syncText, timing) {');
+const reveal = extractMethodBody('async _playSynthesized(handle, syncText, timing, onReveal) {');
 const revealBody = reveal.ok ? reveal.body : null;
+const revealChunk = extractMethodBody('_revealSpeechChunk(text, onReveal) {');
 
 check('CONTROL: the reveal method is found and looks like itself', () => {
   assert.ok(revealBody, 'extraction failed -- ' + (reveal.reason || 'unknown')
     + '. Every DEFECT B check below is measuring nothing.');
   assert.ok(revealBody.length > 400,
     'extracted body is implausibly short: ' + revealBody.length + ' chars');
-  assert.ok(/onResponse/.test(revealBody), 'the extracted body never reveals anything');
+  assert.ok(/_revealSpeechChunk/.test(revealBody) && revealChunk.ok, 'the extracted body never reveals anything');
 });
 
 function makeAudioClass(durationMs) {
@@ -197,7 +198,7 @@ function makeAudioClass(durationMs) {
     }
 
     addEventListener(name, cb) {
-      if (name === 'play') this._playListeners.push(cb);
+      if (name === 'playing') this._playListeners.push(cb);
     }
 
     play() {
@@ -221,9 +222,10 @@ async function runRevealSequence(chunks, { audioMs = 120, estimateMs = 120 } = {
     _revealedChunk: false,
     onResponse: (piece) => revealed.push(piece),
   };
+  ctx._revealSpeechChunk = new Function('text', 'onReveal', revealChunk.body);
 
   const fn = new Function(
-    'handle', 'syncText', 'Audio', 'URL', 'setInterval', 'clearInterval',
+    'handle', 'syncText', 'Audio', 'URL', 'setInterval', 'clearInterval', 'onReveal', 'timing',
     'return (async () => {' + revealBody + '})();',
   );
   const fakeURL = { revokeObjectURL: () => {} };

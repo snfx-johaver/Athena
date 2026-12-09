@@ -271,7 +271,7 @@ async function voiceControl(source, native = true, bridgeAvailable = true, statu
 }
 
 async function voiceTransportControl(source, native) {
-  const realtime = source.match(/  async startRealtimeSession\(\) \{[\s\S]*?\n  \}/);
+  const realtime = source.match(/  async startRealtimeSession\([^)]*\) \{[\s\S]*?\n  \}/);
   const barge = source.match(/  _armHttpBargeIn\(\) \{[\s\S]*?\n  \}/);
   assert(realtime && barge, 'actual voice transport gates must be extractable');
   let connections = 0;

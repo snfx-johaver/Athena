@@ -115,6 +115,8 @@ const { sanitiseWakeWordReport } = require('./lib/wakeWordReport');
 const {
   readSilenceAfterSpeechMs,
   resolveSilenceAfterSpeechMs,
+  readFollowUpSeconds,
+  resolveFollowUpSeconds,
 } = require('./lib/voiceTuning');
 const {
   TRIGGER_MODES,
@@ -7367,6 +7369,17 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
     }
     updated.voicePreListenerSilenceMs = verdict.state === 'valid' ? String(verdict.value) : '';
   }
+  if ('voiceFollowUpEnabled' in body) {
+    if (typeof body.voiceFollowUpEnabled !== 'boolean') {
+      return res.status(400).json({ error: 'Follow-up listening must be on or off.' });
+    }
+    updated.voiceFollowUpEnabled = body.voiceFollowUpEnabled;
+  }
+  if ('voiceFollowUpSeconds' in body) {
+    const verdict = readFollowUpSeconds(body.voiceFollowUpSeconds);
+    if (verdict.state === 'invalid') return res.status(400).json({ error: `Follow-up window: ${verdict.reason}` });
+    updated.voiceFollowUpSeconds = verdict.state === 'valid' ? String(verdict.value) : '';
+  }
   if ('localaiPipelineModel' in body) updated.localaiPipelineModel = String(body.localaiPipelineModel || '').slice(0, 200).trim();
   if ('localaiVadModel' in body) updated.localaiVadModel = String(body.localaiVadModel || '').slice(0, 200).trim();
 
@@ -8311,6 +8324,8 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // silenceAfterSpeechMs above: that one waits for the end of a sentence,
     // this one waits for a name.
     preListenerSilenceMs: resolvePreListenerSilenceMs(int),
+    followUpEnabled: int.voiceFollowUpEnabled !== false,
+    followUpSeconds: resolveFollowUpSeconds(int),
     // `sttUrl` deliberately removed. It served an internal LAN address to the
     // browser, and no client code has ever read it. Transcription is proxied
     // through /api/ai/transcribe, so the address stays server-side in

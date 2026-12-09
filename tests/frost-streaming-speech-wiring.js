@@ -144,13 +144,14 @@ test('streamed deltas are fed to the speech pipeline', () => {
     'each streamed delta must reach the chunker as it arrives');
 });
 
-test('voice phrases avoid short sentence resets while retaining bounded streaming', () => {
+test('voice synthesis starts at each complete sentence while retaining the provider ceiling', () => {
   const { createSpeechChunker } = require('../public/js/frost/speechChunker');
   const options = src.match(/const chunker = chunkerApi\.createSpeechChunker\(\{([^}]+)\}\)/);
   assert(options, 'voice must configure phrase grouping at the real call site');
   const vm = require('vm');
   const speechText = require('../public/js/frost/speechText');
   const settings = vm.runInNewContext('({' + options[1] + '})', {
+    voiceInput: true,
     speechText: { sanitizeForSpeech: text => speechText.sanitizeForSpeech(text, { pronunciation: true }) },
   });
   const text = 'Of course. I can help with that. Let me check the details first. '
@@ -164,20 +165,17 @@ test('voice phrases avoid short sentence resets while retaining bounded streamin
     assert.equal(chunks.join(' ').replace(/\s+/g, ' '), text);
     return chunks;
   }
-  const baseline = collect({}, 1);
   for (const deltaSize of [1, 7, text.length]) {
     const chunks = collect(settings, deltaSize);
-    assert(chunks.length < baseline.length, 'phrase grouping must reduce independent prosody resets');
-    assert(chunks[0].length >= 16 && chunks[0].length <= 64,
-      'the first phrase must not wait for 64 characters of answer text');
+    assert.equal(chunks[0], 'Of course.', 'the first complete sentence must not wait for another');
     assert(chunks.every(chunk => chunk.length <= 220), 'provider ceiling must remain enforced');
   }
   const chunker = createSpeechChunker(settings);
-  assert.deepEqual(chunker.push('Of course. '), [], 'short opening must retain following phrase context');
+  assert.deepEqual(chunker.push('Of course. '), ['Of course.'], 'short complete sentences are sent immediately');
   const first = chunker.push('I can help with that. Let me check the details first. The weather is clear tonight. ');
-  assert.equal(first.length, 1, 'a bounded phrase must speak before the complete answer');
+  assert.equal(first.length, 3, 'each complete sentence must be queued before the complete answer');
   assert.equal([...first, ...chunker.flush()].join(' '),
-    'Of course. I can help with that. Let me check the details first. The weather is clear tonight.',
+    'I can help with that. Let me check the details first. The weather is clear tonight.',
     'emitted and buffered phrases must preserve every word exactly once');
   const short = createSpeechChunker(settings);
   assert.deepEqual(short.push('The answer is forty-two. '), ['The answer is forty-two.'],
@@ -207,7 +205,7 @@ test('synthesis and playback are separable', () => {
   // The pipeline can only overlap them if they are distinct operations.
   assert.match(src, /_synthesizeSpeech\(text\)/, 'synthesis must be callable on its own');
   assert.match(src, /_playSynthesized\(handle/, 'playback must be callable on its own');
-  assert.match(src, /synthesize: \(text\) => this\._synthesizeSpeech\(text\)/);
+  assert.match(src, /synthesize: \(text\) => this\._synthesizeSpeech\(this\._cleanForSpeech\(text\)\)/);
   assert.match(src, /play: \(handle, text\) => this\._playSynthesized/);
 });
 
@@ -277,7 +275,7 @@ test('THERE IS A FALLBACK IF THE MODULES FAIL TO LOAD', () => {
   assert.match(src, /window\.FrostSpeechPipeline/);
   // Anchored on the definition, not the call site in _doChat, which appears
   // earlier in the file.
-  const start = src.indexOf('_createStreamingSpeech({ syncText, voiceInput = true, timing = null } = {}) {');
+  const start = src.indexOf('_createStreamingSpeech({ syncText, voiceInput = true, timing = null, onReveal = null } = {}) {');
   assert.ok(start !== -1, 'could not find the _createStreamingSpeech definition');
   const body = src.slice(start, start + 2000);
   assert.match(body, /if \(!chunkerApi \|\| !pipelineApi\)/,
@@ -307,7 +305,7 @@ test('both speech paths return to listening', () => {
   // Without this, the check above would pass against a gate that does nothing.
   const gate = src.indexOf('_continueConversation(');
   const gateBody = src.slice(gate, src.indexOf('\n  }', gate));
-  assert.match(gateBody, /this\.startRecording\(\)/,
+  assert.match(gateBody, /this\.startRecording\(\{ followUp \}\)/,
     'the gate must be where the re-arm actually happens');
 });
 

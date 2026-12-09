@@ -261,6 +261,21 @@ function makeFakeThis(ctx) {
   };
 }
 
+check('realtime follow-up waits for the last actual audio end, not the scheduled time', async () => {
+  const { ctx, created } = makeFakeCtx();
+  const voice = makeFakeThis(ctx);
+  let followUps = 0;
+  voice._armRealtimeFollowUp = () => { followUps++; };
+  voice.audioQueue = [silentChunk(2400), silentChunk(2400), null];
+  await realPlayFn().call(voice);
+  assert.equal(created.length, 2);
+  assert.equal(followUps, 0, 'scheduling does not prove playback ended');
+  created[0].onended();
+  assert.equal(followUps, 0, 'the first audio buffer is not the final buffer');
+  created[1].onended();
+  assert.equal(followUps, 1, 'the actual final end opens the follow-up');
+});
+
 const muteBody = bodyAfter(src, 'setOutputMuted(muted) {');
 extractionCheck('CONTROL: setOutputMuted body was located', () => {
   assert.ok(muteBody !== null && muteBody.length > 40, 'mute method missing or suspiciously short');

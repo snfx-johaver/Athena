@@ -12595,8 +12595,19 @@
         var cancellationMessage = null;
         var taskRecovery;
         var nativeActivity = null;
+        var nativeVoiceSpokenText = '';
+        var nativeTerminalBody = null;
+        var nativeVoiceRender = null;
         var nativeSpeech = nativeTurn && !backgroundMode && window.Frost?.voiceController?.createNativeSpeech
-          ? window.Frost.voiceController.createNativeSpeech({ voiceInput: surface === 'voice', timing: voiceTiming }) : null;
+          ? window.Frost.voiceController.createNativeSpeech({
+            voiceInput: surface === 'voice', timing: voiceTiming,
+            onReveal: surface === 'voice' ? function(chunk) {
+              if (!ownsConversation() || turn.interrupted || turn.generation !== clientTurnGeneration) return;
+              nativeVoiceSpokenText += chunk;
+              if (nativeTerminalBody) nativeTerminalBody.textContent = nativeVoiceSpokenText;
+              else if (nativeVoiceRender) nativeVoiceRender();
+            } : null,
+          }) : null;
         var settleVoiceTask;
         var voiceTaskCompletion = surface === 'voice' ? new Promise(function(resolve) {
           settleVoiceTask = resolve;
@@ -12611,6 +12622,12 @@
           playback = playback.catch(function(error) {
             console.error('[Frost] Native speech failed:', error);
             window.Frost.voiceController.onError('Voice response could not be played. Read the answer in chat.');
+          });
+          playback = playback.then(function() {
+            if (nativeTerminalBody && result?.status === 'completed' && ownsConversation()
+                && !turn.interrupted && turn.generation === clientTurnGeneration) {
+              nativeTerminalBody.innerHTML = formatMarkdown(result.result_summary || 'No reply was returned.', 'assistant');
+            }
           });
           if (!settleVoiceTask) return;
           var settle = settleVoiceTask;
@@ -12848,10 +12865,11 @@
             if (waitingForNativeContinuation) {
               text = nativeContinuationNotice;
             } else if (metadata && metadata.rootTerminal === true && typeof metadata.rootAnswer === 'string') {
-              text = metadata.rootAnswer + '\n\nFinishing delegated work...';
+              text = surface === 'voice' && nativeSpeech ? 'Finishing delegated work...'
+                : metadata.rootAnswer + '\n\nFinishing delegated work...';
             } else if (latest && ['native_delegation_unreconciled', 'native_root_failed_unreconciled']
               .includes(latest.error_code)) {
-              text = (latest.result_summary ? latest.result_summary + '\n\n' : '')
+              text = (latest.result_summary && !(surface === 'voice' && nativeSpeech) ? latest.result_summary + '\n\n' : '')
                 + 'Checking unfinished work; no action has been resent.';
             } else if (metadata && ['tool_failed', 'tool_unavailable'].includes(metadata.code)) {
               text = assistantText('A tool could not complete its request. Frost is checking the next step.');
@@ -12868,16 +12886,18 @@
           var nativeAnswerSpeechReady = false;
           var nativeModelDeltaObserved = false;
           function renderNativeAnswerPreview() {
-            if (!nativeAnswerText && !nativeAnswerTruncated) return;
+            var visibleText = surface === 'voice' && nativeSpeech ? nativeVoiceSpokenText : nativeAnswerText;
+            if (!visibleText && !nativeAnswerTruncated) return;
             if (!nativeAnswerPreview) {
               nativeAnswerPreview = document.createElement('div');
               nativeAnswerPreview.className = 'native-answer-preview';
             }
-            nativeAnswerPreview.textContent = nativeAnswerText + (nativeAnswerTruncated ? '…' : '');
+            nativeAnswerPreview.textContent = visibleText + (nativeAnswerTruncated ? '…' : '');
             taskMessage.replaceChildren(nativeAnswerPreview);
             if (nativeActivity) taskMessage.appendChild(nativeActivity);
             taskMessage.appendChild(cancelControl);
           }
+          nativeVoiceRender = renderNativeAnswerPreview;
           function clearNativeAnswerPreview(disableStream) {
             nativeAnswerText = '';
             nativeAnswerPreview = null;
@@ -13247,7 +13267,13 @@
                   : '**' + agentLabel + ' ' + latest.status + '**'
                     + (latest.result_summary ? '\n\n' + latest.result_summary : '');
                 if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
-                taskMessage.innerHTML = formatMarkdown(body, 'assistant');
+                if (nativeTurn && nativeSpeech && surface === 'voice' && latest.status === 'completed') {
+                  nativeTerminalBody = document.createElement('div');
+                  nativeTerminalBody.textContent = nativeVoiceSpokenText;
+                  taskMessage.replaceChildren(nativeTerminalBody);
+                } else {
+                  taskMessage.innerHTML = formatMarkdown(body, 'assistant');
+                }
                 if (nativeTurn) {
                   const replyMedia = latest.repository_context?.nativeReplyMedia;
                   if (replyMedia?.length && !latest.result_summary) taskMessage.innerHTML = '';

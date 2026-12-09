@@ -38,6 +38,8 @@ const {
   RECORDER_MAX_TIMER_MS,
   readSilenceAfterSpeechMs,
   resolveSilenceAfterSpeechMs,
+  readFollowUpSeconds,
+  resolveFollowUpSeconds,
 } = require('../lib/voiceTuning');
 
 let passed = 0;
@@ -176,6 +178,10 @@ check('an out-of-range STORED value falls back to the default, not to the bound'
     === SILENCE_AFTER_SPEECH_DEFAULT_MS);
 check('a valid stored value is what the client is told to use',
   resolveSilenceAfterSpeechMs({ voiceSilenceAfterSpeechMs: '2400' }) === 2400);
+check('follow-up defaults to eight seconds and accepts a configured value',
+  resolveFollowUpSeconds({}) === 8 && resolveFollowUpSeconds({ voiceFollowUpSeconds: '12' }) === 12);
+check('follow-up rejects malformed and out-of-range values',
+  ['0', '31', '1.5', '8x', true].every(value => readFollowUpSeconds(value).state === 'invalid'));
 
 // ---------------------------------------------------------------------------
 console.log('\nthe setting is HONOURED: the real decision logic, executed');
@@ -224,21 +230,22 @@ check('CONTROL: the decision region was actually found in VoiceController.js',
  * decided to stop. `Date` is shadowed by a parameter, so the region's own
  * `Date.now()` reads our fake clock without the region being modified.
  */
-function ranStop(source, { configuredWindow, heardSound, silentForMs }) {
+function ranStop(source, { configuredWindow, heardSound, silentForMs, followUp = false }) {
   const calls = [];
   const fakeThis = { _stopRecorder: (reason, detail) => calls.push({ reason, detail }) };
   const fn = new Function(
-    'VOICE_CONFIG', 'SILENCE_BEFORE_SPEECH_MS', 'heardSound', 'lastSoundTime', 'Date',
+    'VOICE_CONFIG', 'SILENCE_BEFORE_SPEECH_MS', 'heardSound', 'lastSoundTime', 'Date', 'followUp',
     'return (function () {\n' + source + '\n}).call(this);'
   );
   const NOW = 1000000;
   fn.call(
     fakeThis,
-    { SILENCE_AFTER_SPEECH_MS: configuredWindow },
+    { SILENCE_AFTER_SPEECH_MS: configuredWindow, FOLLOW_UP_SECONDS: 8 },
     2500,
     heardSound,
     NOW - silentForMs,
-    { now: () => NOW }
+    { now: () => NOW },
+    followUp
   );
   return calls;
 }
@@ -284,6 +291,9 @@ if (decision) {
   check('an empty turn is reported as noSpeech, never as a finished sentence',
     preSpeechExpired.length === 1 && preSpeechExpired[0].reason === 'noSpeech',
     JSON.stringify(preSpeechExpired));
+  check('a follow-up waits eight seconds without extending ordinary capture',
+    ranStop(decision, { configuredWindow: 1500, heardSound: false, silentForMs: 7900, followUp: true }).length === 0
+    && ranStop(decision, { configuredWindow: 1500, heardSound: false, silentForMs: 8100, followUp: true })[0]?.reason === 'noSpeech');
 
   check('a finished turn reports the silence it actually observed',
     wayPast.length === 1 && wayPast[0].detail

@@ -4679,6 +4679,8 @@
       // opened this page.
       document.getElementById('int-voice-trigger-mode').value = data.voiceTriggerMode || '';
       document.getElementById('int-prelistener-silence').value = data.voicePreListenerSilenceMs || '';
+      document.getElementById('int-voice-follow-up-enabled').checked = data.voiceFollowUpEnabled !== false;
+      document.getElementById('int-voice-follow-up-seconds').value = data.voiceFollowUpSeconds || '';
       // `=== true` so an absent key loads as unchecked, matching the server's
       // migration default (see sttStreaming in /api/ai/config).
       document.getElementById('int-stt-streaming').checked = data.sttStreaming === true;
@@ -5393,6 +5395,8 @@
       voiceSilenceAfterSpeechMs: document.getElementById('int-voice-silence-after-speech').value.trim(),
       voiceTriggerMode: document.getElementById('int-voice-trigger-mode').value,
       voicePreListenerSilenceMs: document.getElementById('int-prelistener-silence').value.trim(),
+      voiceFollowUpEnabled: document.getElementById('int-voice-follow-up-enabled').checked,
+      voiceFollowUpSeconds: document.getElementById('int-voice-follow-up-seconds').value.trim(),
       sttStreaming: document.getElementById('int-stt-streaming').checked,
       localaiUrl: document.getElementById('int-localai-url').value.trim(),
       localaiKey: document.getElementById('int-localai-key').value.trim(),

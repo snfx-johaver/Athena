@@ -43,6 +43,8 @@ export const VOICE_CONFIG = {
   // fallback of 0.5 silently replaced the client's 0.85 and the wake word
   // fired at random for weeks. A test asserts the pair.
   VOICE_TRIGGER_MODE: 'speech-then-confirm',
+  FOLLOW_UP_ENABLED: true,
+  FOLLOW_UP_SECONDS: 8,
 
   // The pre-listener's end-of-utterance window, in ms.
   //
@@ -128,6 +130,10 @@ export async function loadVoiceConfig() {
     const res = await fetch('/api/ai/config');
     if (res.ok) {
       const cfg = await res.json();
+      VOICE_CONFIG.FOLLOW_UP_ENABLED = cfg.followUpEnabled !== false;
+      if (Number.isInteger(cfg.followUpSeconds) && cfg.followUpSeconds >= 1 && cfg.followUpSeconds <= 30) {
+        VOICE_CONFIG.FOLLOW_UP_SECONDS = cfg.followUpSeconds;
+      }
       if (cfg.pipelineModel) VOICE_CONFIG.REALTIME_MODEL = cfg.pipelineModel;
       if (cfg.chatModel) VOICE_CONFIG.CHAT_MODEL = cfg.chatModel;
       if (cfg.whisperModel) VOICE_CONFIG.WHISPER_MODEL = cfg.whisperModel;

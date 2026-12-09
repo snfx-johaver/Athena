@@ -112,21 +112,21 @@ mutant('deleting the finally safety net is caught', (src) => {
 // --- DEFECT B ---------------------------------------------------------------
 
 mutant('removing the chunk separator restoration is caught', (src) => {
-  const anchor = "      if (this._revealedChunk && words.length > 0) {\n        words[0] = ' ' + words[0];\n      }";
+  const anchor = "(this._revealedChunk ? ' ' : '') + text";
   if (!src.includes(anchor)) throw new Error('anchor not found for the separator restore');
-  return src.replace(anchor, '');
+  return src.replace(anchor, 'text');
 });
 
 mutant('prepending unconditionally (leading space) is caught', (src) => {
   // The naive fix. Produces a space before the FIRST chunk of every answer --
   // a new cosmetic defect swapped for the old one.
-  const anchor = 'if (this._revealedChunk && words.length > 0) {';
+  const anchor = "(this._revealedChunk ? ' ' : '')";
   if (!src.includes(anchor)) throw new Error('anchor not found for the guard');
-  return src.replace(anchor, 'if (words.length > 0) {');
+  return src.replace(anchor, "' '");
 });
 
 mutant('never setting _revealedChunk is caught', (src) => {
-  const anchor = '      this._revealedChunk = true;';
+  const anchor = '    this._revealedChunk = true;';
   if (!src.includes(anchor)) throw new Error('anchor not found for the flag set');
   return src.replace(anchor, '');
 });
@@ -134,9 +134,9 @@ mutant('never setting _revealedChunk is caught', (src) => {
 mutant('using the wrong separator is caught', (src) => {
   // A tab or newline would reconstitute to different bytes. The assertion is on
   // the exact text, so this must not survive.
-  const anchor = "        words[0] = ' ' + words[0];";
+  const anchor = "(this._revealedChunk ? ' ' : '')";
   if (!src.includes(anchor)) throw new Error('anchor not found for the separator itself');
-  return src.replace(anchor, "        words[0] = '\\n' + words[0];");
+  return src.replace(anchor, "(this._revealedChunk ? '\\n' : '')");
 });
 
 console.log('  ' + passed + ' killed, ' + failed + ' survived');

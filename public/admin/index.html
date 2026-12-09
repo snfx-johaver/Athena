@@ -2254,6 +2254,15 @@
               <input type="number" id="int-prelistener-silence" class="input" placeholder="600" min="200" max="1500" step="50" />
               <small class="form-hint">How long the pre-listener waits after speech stops before it sends what it heard for transcription. <strong>Leave empty for the default of 600 ms.</strong> This is separate from Turn-Taking: a pre-listener waits for a wake phrase, while a conversation turn waits for a sentence. Allowed range is <strong>200–1500 ms</strong> and a value outside it is refused rather than quietly adjusted. Only applies when the trigger is set to speech-then-confirm.</small>
             </div>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-voice-follow-up-enabled" /> Follow-up listening</label>
+              <small class="form-hint">After speech playback ends, listen for a reply without another wake phrase.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-voice-follow-up-seconds">Follow-up window (seconds)</label>
+              <input type="number" id="int-voice-follow-up-seconds" class="input" placeholder="8" min="1" max="30" step="1" />
+              <small class="form-hint">Leave empty for 8 seconds. Allowed range: 1–30 seconds.</small>
+            </div>
             <div id="wake-configurator" class="wake-configurator"></div>
             <div id="wake-config-status" class="status-msg" role="status" aria-live="polite"></div>
           </div>
@@ -2629,7 +2638,7 @@
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=5"></script>
   <script src="/js/frost/forgeBoard.js?v=2"></script>
-  <script src="/js/admin.js?v=185"></script>
+  <script src="/js/admin.js?v=186"></script>
   <script src="/js/keeper-discovery-admin.js?v=7"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=4"></script>
   <script src="/js/platform-updates.js?v=7"></script>
