@@ -11862,7 +11862,10 @@
             if (generation !== browserConversationGeneration || signal?.aborted) {
               throw new Error('Conversation changed before the voice question was submitted.');
             }
-            var navigation = !attachments.length && tryNativeBrowserNavigation(text, signal);
+            var navigation = !attachments.length && backgroundTasksOn
+              && !window.SNFXNativeBrowser?.isCloseCommand(text)
+              ? queueNativeBrowserNavigation(text, 'voice')
+              : !attachments.length && tryNativeBrowserNavigation(text, signal);
             if (navigation) return navigation;
             var nativeLast = chatHistory[chatHistory.length - 1];
             if (!nativeLast || nativeLast.role !== 'user' || nativeLast.content !== text) {
@@ -12040,6 +12043,41 @@
         });
       }
 
+      function queueNativeBrowserNavigation(text, surface) {
+        if (!window.SNFXNativeBrowser
+            || !window.SNFXNativeBrowser.navigationUrl(text) && !window.SNFXNativeBrowser.isOpenCommand(text)) return null;
+        var generation = browserConversationGeneration;
+        var operation = tryNativeBrowserNavigation(text);
+        var acknowledgement = "I'm on it.";
+        if (surface === 'text') {
+          appendMessage('user', text);
+          chatHistory.push({ role: 'user', content: text, channel: 'agent' });
+          persistDurableMessage('user', text, { mode: interactionMode, provider: 'openclaw' });
+          inputEl.value = '';
+          inputEl.style.height = 'auto';
+        }
+        appendMessage('assistant', acknowledgement);
+        reportBrowserTaskState({ label: 'OpenClaw Browser', status: 'starting' });
+        Promise.resolve(operation).then(function(result) {
+          if (generation !== browserConversationGeneration) return;
+          var message = result ? 'Browser view opened.' : 'Browser opening was interrupted; its outcome is unconfirmed.';
+          if (!result) reportBrowserTaskState({ label: 'OpenClaw Browser', status: 'failed', error: message });
+          appendMessage('assistant', message);
+          document.dispatchEvent(new CustomEvent('frost-response', {
+            detail: { text: message, backgroundTask: true },
+          }));
+        }).catch(function(error) {
+          if (generation !== browserConversationGeneration) return;
+          var message = 'Browser could not open: ' + (error.message || 'unknown error');
+          reportBrowserTaskState({ label: 'OpenClaw Browser', status: 'failed', error: message });
+          appendMessage('assistant', message);
+          document.dispatchEvent(new CustomEvent('frost-response', {
+            detail: { text: message, backgroundTask: true },
+          }));
+        });
+        return Promise.resolve({ status: 'background_pending', backgroundPending: true });
+      }
+
       window.addEventListener('frost:browser-task-launch', function(event) {
         if (window.SNFXNativeAgentModeEnabled === true) {
           var operation = openNativeBrowser().catch(function(error) {
@@ -12160,8 +12198,12 @@
             });
             return;
           }
-          var navigation = !attachments.length && tryNativeBrowserNavigation(text);
+          var navigation = !attachments.length && useBackgroundTasks
+            && !window.SNFXNativeBrowser?.isCloseCommand(text)
+            ? queueNativeBrowserNavigation(text, 'text')
+            : !attachments.length && tryNativeBrowserNavigation(text);
           if (navigation) {
+            if (useBackgroundTasks && !window.SNFXNativeBrowser?.isCloseCommand(text)) return navigation;
             var draft = inputEl.value;
             var navigationGeneration = browserConversationGeneration;
             isStreaming = true;

@@ -196,6 +196,7 @@ function serverContext() {
       Object.assign(run.context, {
         backgroundTasksEnabled: true, experience: 'chat', browserConversationGeneration: 1,
         nativeComposer: { prepare: () => [] }, tryNativeBrowserNavigation: () => null,
+        queueNativeBrowserNavigation: () => null,
         resolveMcpTurnRoute: async () => route,
         doAgentTask: (...args) => { run.calls.push(['native-task', ...args]); return Promise.resolve({ status: 'completed' }); },
         doChat: (...args) => { run.calls.push(['direct-chat', ...args]); return Promise.resolve(); },

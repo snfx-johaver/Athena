@@ -25,7 +25,7 @@
 
   function navigationUrl(text) {
     if (typeof text !== 'string') return null;
-    var match = text.trim().match(/^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:open(?:\s+(?:a|the))?(?:\s+browser)?(?:\s+(?:to|at))?|navigate\s+to|go\s+to|browse\s+to)\s+((?:https?:\/\/|www\.)[^\s<>"'`]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s<>"'`]*)?)(?:\s+please)?[.!]?$/i);
+    var match = text.trim().match(/^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:open(?:\s+(?:a|the))?(?:\s+browser)?(?:\s+(?:to|at))?|navigate\s+to|go\s+to|browse\s+to)\s+((?:https?:\/\/|www\.)[^\s<>"'`]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s<>"'`]*)?)(?:\s+in\s+(?:my|the)\s+browser)?(?:\s+please)?[.!]?$/i);
     if (!match) return null;
     var value = match[1];
     if (value.endsWith('.') && !value.includes('?') && !value.includes('#')) value = value.slice(0, -1);
@@ -79,6 +79,8 @@
       var active = binding;
       busy = true;
       abort = new AbortController();
+      var requestAbort = abort;
+      var timeout;
       options.status('Waiting for OpenClaw Browser…');
       options.render(view, true);
       try {
@@ -87,15 +89,26 @@
           payload.name = view.dashboard.name;
           payload.instanceId = view.dashboard.instanceId;
         }
-        var response = await options.fetch('/api/frost/native-browser/conversations/'
-          + encodeURIComponent(active.conversationId) + '/' + operation, {
-          method: 'POST', credentials: 'same-origin', cache: 'no-store',
-          headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
-          body: JSON.stringify(payload),
-        });
-        var result = await response.json();
+        var result = await Promise.race([
+          (async function() {
+            var response = await options.fetch('/api/frost/native-browser/conversations/'
+              + encodeURIComponent(active.conversationId) + '/' + operation, {
+              method: 'POST', credentials: 'same-origin', cache: 'no-store',
+              headers: { 'Content-Type': 'application/json' }, signal: requestAbort.signal,
+              body: JSON.stringify(payload),
+            });
+            var data = await response.json();
+            if (!response.ok) throw new Error(data.message || 'Native browser request failed.');
+            return data;
+          })(),
+          new Promise(function(_resolve, reject) {
+            timeout = setTimeout(function() {
+              reject(new Error('Browser request timed out. Its outcome is unconfirmed; check the browser before retrying.'));
+              requestAbort.abort();
+            }, options.timeoutMs || 30000);
+          }),
+        ]);
         if (!current(token)) return null;
-        if (!response.ok) throw new Error(result.message || 'Native browser request failed.');
         if (result.available !== true || !Array.isArray(result.dashboards)
             || result.dashboard && (typeof result.dashboard.name !== 'string'
               || typeof result.dashboard.instanceId !== 'string'
@@ -121,6 +134,7 @@
         options.status(error.message || 'Native browser unavailable.');
         throw error;
       } finally {
+        clearTimeout(timeout);
         if (token === generation) {
           busy = false;
           abort = null;
