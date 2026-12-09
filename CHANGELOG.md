@@ -3,6 +3,46 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.110.0](https://github.com/snfx-johaver/Athena/compare/v5.109.6...v5.110.0) (2026-12-09)
+
+
+### Added
+
+* **frost:** rotate local background acknowledgements ([9848ad8](https://github.com/snfx-johaver/Athena/commit/9848ad8080f0252c46043ecbd1a10d75c78dcb93))
+
+
+### Fixed
+
+* acknowledge slow native tools in background ([df17429](https://github.com/snfx-johaver/Athena/commit/df17429910d7920ee000fa5e5083207bcfdb8963))
+* add security icon fallbacks ([a35e551](https://github.com/snfx-johaver/Athena/commit/a35e5513fcfa866f2b815c42f1e27af8b0b5d745))
+* **admin:** remove duplicate speech service check ([73e968f](https://github.com/snfx-johaver/Athena/commit/73e968f6a700215a3eb420484cf550a16d813c06))
+* **car:** derive charging from measured vehicle evidence ([403bdcb](https://github.com/snfx-johaver/Athena/commit/403bdcbf2afa41baafa90ae9c3c053b28d4b3748))
+* **forge:** restore mobile and release guards ([71eb1f3](https://github.com/snfx-johaver/Athena/commit/71eb1f33efb659aa79455d00c5e02410e30d76c6))
+* **forge:** restore recovery test fixture scope ([b5e4d26](https://github.com/snfx-johaver/Athena/commit/b5e4d26d25e8a6200803428a34ef7221841d0260))
+* **forge:** use static safe confirmation icon ([026f09f](https://github.com/snfx-johaver/Athena/commit/026f09f89b993bcb92b42f63f5befd089ed6782c))
+* **frost:** expose native latency stage milestones ([ef82cd3](https://github.com/snfx-johaver/Athena/commit/ef82cd3085f6feeca67fa1b1d320974fb174bded))
+* **frost:** localize unconfirmed browser outcomes ([5714756](https://github.com/snfx-johaver/Athena/commit/5714756c422861558866f8145a12945a4bb93f7e))
+* **frost:** preserve foreground typed chat audio ([b594fae](https://github.com/snfx-johaver/Athena/commit/b594fae5e20314e0f8d54c14b6e33ff95bd92d7b))
+* **frost:** report bounded wake briefing CI checks ([3c3c35c](https://github.com/snfx-johaver/Athena/commit/3c3c35c31fe999a6b7ee860d25cdaef5d001bc4f))
+* **home:** preserve entity icons and clarify security readings ([bb93cae](https://github.com/snfx-johaver/Athena/commit/bb93caee4132339af835b615401d5de2ce783a19))
+* improve compact widget layouts ([f972ec6](https://github.com/snfx-johaver/Athena/commit/f972ec6f12b8b73f717aba3d0f4b7a67d0e537c7))
+* include GitHub in the wake briefing ([7a505f6](https://github.com/snfx-johaver/Athena/commit/7a505f6ac063b912aad602f866f563dcbfe29d21))
+* **media:** report actual Sonos playback source ([708165a](https://github.com/snfx-johaver/Athena/commit/708165a22b0d7e9b230fb55d77402f4b086141da))
+* **navigator:** bound quality adaptation and prefer shared camera location ([44b615e](https://github.com/snfx-johaver/Athena/commit/44b615e5601104fb46b3ca8a80f13ed39162f996))
+* **navigator:** initialize meshes before overlay replay ([ccfa93f](https://github.com/snfx-johaver/Athena/commit/ccfa93fa5ea53e32908f46ff5fbb9193eb25e398))
+* persist Keeper deadlines and refresh integrated asset keys ([8b9ffb2](https://github.com/snfx-johaver/Athena/commit/8b9ffb28372f73e0797f13b23c0e8aafddef7771))
+* report browser and calls failures clearly ([b8b5cbd](https://github.com/snfx-johaver/Athena/commit/b8b5cbd921c140f91f3e092c4e818ec50463c2b1))
+* surface unconfirmed native timeouts ([61dbe5e](https://github.com/snfx-johaver/Athena/commit/61dbe5e5ce83d85bb7d0ac7dad2054fe97198ad4))
+* synchronize typed text with speech playback ([7a1ae60](https://github.com/snfx-johaver/Athena/commit/7a1ae60ba1598d3c06ec425a70b2f8f6240d8b5f))
+* **widgets:** align NAS metrics and ignore calendar teardown aborts ([66d57e4](https://github.com/snfx-johaver/Athena/commit/66d57e4f59f0bb9711a4230969918254662e26ea))
+* wire local acknowledgements and refresh asset keys ([470b5e9](https://github.com/snfx-johaver/Athena/commit/470b5e93920b52f3a4d56b563261935ba1c9bdc4))
+
+
+### Maintenance
+
+* align worktree with released main ([0213608](https://github.com/snfx-johaver/Athena/commit/02136081aef8f4ec377a6f38042fcc61dc0a1bd0))
+* sync signed release baseline ([e4edc55](https://github.com/snfx-johaver/Athena/commit/e4edc55d43192085caeeb409ee3c0ef9bb390393))
+
 ## [5.109.6](https://github.com/snfx-johaver/Athena/compare/v5.109.5...v5.109.6) (2026-12-09)
 
 
