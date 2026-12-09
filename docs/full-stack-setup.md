@@ -365,9 +365,11 @@ It counts issues created within the selected 1–168-hour window that are still
 open and excludes pull requests. The default wake also reads the private NEXUS
 Daily Brief headline, marking stale or unknown freshness, and reports open pull
 requests, pull requests with failing commit status, requested reviews and assigned
-items in the configured repositories. Commit status is not a complete audit of
-all CI checks. Review and assignment counts require an authenticated GitHub
-user; otherwise they are explicitly unavailable. Source failures are reported
+items in the configured repositories. A separate bounded read checks the latest
+CI rollup for up to 50 open pull requests per repository; missing rollups,
+truncation or permission failures are reported as partial rather than healthy.
+Commit status is not a complete audit of all CI checks. Review and assignment
+counts require an authenticated GitHub user; otherwise they are explicitly unavailable. Source failures are reported
 as unavailable rather than zero.
 This is not an unread/since-last-visit count. Apart from the explicit Admin check,
 checks occur only when a matching wake card needs them, with a short cache; they

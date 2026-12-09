@@ -12,6 +12,12 @@ const { inspectWakeModel, MAX_WAKE_MODEL_BYTES } = require('../lib/wakeModel');
 const { createWakeProfilesRouter } = require('../lib/wakeProfilesRouter');
 const { sanitiseWakeWordReport } = require('../lib/wakeWordReport');
 
+function ciResponse(states, hasNextPage = false) {
+  return { data: { repository: { pullRequests: { pageInfo: { hasNextPage }, nodes: states.map(state => ({
+    commits: { nodes: [{ commit: { statusCheckRollup: state ? { state } : null } }] },
+  })) } } } };
+}
+
 function integer(value) {
   const bytes = [];
   do {
@@ -277,10 +283,18 @@ test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count p
     calls++;
     const parsed = new URL(url);
     assert.equal(parsed.origin, 'https://api.github.com');
-    assert.equal(options.method, undefined);
-    assert.equal(options.body, undefined);
     assert.equal(options.headers.Authorization, 'Bearer fixture');
     assert.ok(options.signal instanceof AbortSignal);
+    if (parsed.pathname === '/graphql') {
+      assert.equal(options.method, 'POST');
+      const body = JSON.parse(options.body);
+      assert.match(body.query, /pullRequests\(first: 50, states: OPEN\)/);
+      assert(['first', 'second'].includes(body.variables.name));
+      return { ok: true, json: async () => ciResponse(body.variables.name === 'first'
+        ? ['FAILURE', 'SUCCESS', 'SUCCESS', 'PENDING'] : ['FAILURE', 'SUCCESS', 'SUCCESS']) };
+    }
+    assert.equal(options.method, undefined);
+    assert.equal(options.body, undefined);
     if (parsed.pathname.startsWith('/repos/')) {
       assert.match(parsed.pathname, /^\/repos\/owner\/(?:first|second)\/issues$/);
       assert.equal(parsed.searchParams.get('per_page'), '1');
@@ -304,20 +318,20 @@ test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count p
   assert.match(result.data.text, /last 12 hours: 7/);
   assert.deepEqual(result.data.github.repositories, ['owner/first', 'owner/second']);
   await f.request('/greeting?profile=briefing&hour=10');
-  assert.match(result.data.text, /7 open pull requests; 7 with failing status; 7 review requests and 7 assigned items/);
+  assert.match(result.data.text, /7 open pull requests; 7 with failing commit status; CI checks: 2 failing among 7 checked; 7 review requests and 7 assigned items/);
   assert.equal(searches.length, 5);
   assert(searches.some(query => /is:issue is:open created:>=/.test(query)));
   assert(searches.some(query => /is:pr is:open$/.test(query)));
   assert(searches.some(query => /is:pr is:open status:failure$/.test(query)));
   assert(searches.some(query => /is:pr is:open review-requested:reader$/.test(query)));
   assert(searches.some(query => /is:open assignee:reader$/.test(query)));
-  assert.equal(calls, 8, 'Concurrent/repeated wakes reuse the bounded GitHub evidence');
+  assert.equal(calls, 10, 'Concurrent/repeated wakes reuse the bounded GitHub evidence');
   const welcome = await f.request('/greeting?profile=welcome&hour=9');
   assert.match(welcome.data.text, /last 12 hours: 7/, 'Enabling briefings must also work with the default wake card');
   const before = credentialReads;
   await f.request('/greeting?profile=ready&hour=9');
   assert.equal(credentialReads, before, 'Unconditional cards must not enter the briefing path, even with cached data');
-  assert.equal(calls, 8, 'Unconditional cards do not make contextual requests');
+  assert.equal(calls, 10, 'Unconditional cards do not make contextual requests');
   assert.equal((await f.request('/greeting?profile=welcome&hour=24')).status, 400);
 });
 
@@ -328,8 +342,9 @@ test('public repositories work without credentials and Admin checks validate uns
     fetchImpl: async (url, options) => {
       calls++;
       assert.equal(options.headers.Authorization, undefined, 'Never send an empty bearer token');
-      assert.equal(options.body, undefined);
       const parsed = new URL(url);
+      if (parsed.pathname === '/graphql') return { ok: false, status: 403 };
+      assert.equal(options.body, undefined);
       if (parsed.pathname === '/repos/owner/public/issues') return { ok: true, json: async () => [] };
       assert.equal(parsed.pathname, '/search/issues');
       assert.match(parsed.searchParams.get('q'), /^repo:owner\/public /);
@@ -345,13 +360,14 @@ test('public repositories work without credentials and Admin checks validate uns
   assert.deepEqual(result.data.github.repositories, ['owner/public']);
   assert.equal(f.values.has('wakeProfiles'), false, 'A diagnostic must not save the form');
   await check();
-  assert.equal(calls, 8, 'An explicit check must bypass a previously cached success');
+  assert.equal(calls, 10, 'An explicit check must bypass a previously cached success');
   await f.save({ ...profiles.defaults(), github });
   const greeting = await f.request('/greeting?profile=briefing&hour=9');
   assert.match(greeting.data.text, /last 24 hours: 2/);
   assert.equal(greeting.data.warning, null);
   assert.match(greeting.data.text, /review requests and assigned items unavailable/);
-  assert.equal(calls, 8);
+  assert.match(greeting.data.text, /CI checks partially unavailable/);
+  assert.equal(calls, 10);
 });
 
 test('GitHub access diagnostics retain authentication guards and give actionable failures without partial success', async t => {
@@ -386,6 +402,32 @@ test('GitHub access diagnostics retain authentication guards and give actionable
     const greeting = await f.request('/greeting?profile=briefing&hour=9');
     assert.equal(greeting.data.github, null);
     assert.equal(greeting.data.warning, 'GitHub unavailable.');
+  }
+});
+
+test('CI read is bounded and partial failures do not suppress PRs, reviews or the brief', async t => {
+  for (const response of [
+    { ok: false, status: 403 },
+    { ok: true, json: async () => ciResponse(['FAILURE', null], true) },
+  ]) {
+    const f = await fixture(t, { fetchImpl: async url => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/graphql') return response;
+      if (parsed.pathname.startsWith('/repos/')) return { ok: true, json: async () => [] };
+      if (parsed.pathname === '/user') return { ok: true, json: async () => ({ login: 'reader' }) };
+      const query = parsed.searchParams.get('q');
+      if (query.includes('status:failure')) return { ok: false, status: 403 };
+      return { ok: true, json: async () => ({ total_count: 2, incomplete_results: false }) };
+    } });
+    const config = profiles.defaults();
+    config.github.enabled = true;
+    await f.save(config);
+    const greeting = await f.request('/greeting?profile=briefing&hour=9');
+    assert.equal(greeting.status, 200);
+    assert.match(greeting.data.text, /2 open pull requests; commit status unavailable; CI checks partially unavailable/);
+    assert.match(greeting.data.text, /2 review requests and 2 assigned items/);
+    assert.equal(greeting.data.github.ciChecks.incomplete, true);
+    assert.equal(greeting.data.github.ciChecks.failing, response.ok ? 1 : 0);
   }
 });
 
@@ -441,6 +483,7 @@ test('one wake speaks the NEXUS brief and GitHub attention, or keeps the brief w
       fetchImpl: async url => {
         if (fail) throw new Error('GitHub unavailable fixture');
         const parsed = new URL(url);
+        if (parsed.pathname === '/graphql') return { ok: true, json: async () => ciResponse(['FAILURE', 'SUCCESS', 'SUCCESS', 'PENDING']) };
         if (parsed.pathname.startsWith('/repos/')) return { ok: true, json: async () => [] };
         if (parsed.pathname === '/user') return { ok: true, json: async () => ({ login: 'reader' }) };
         const query = parsed.searchParams.get('q');
@@ -476,7 +519,7 @@ test('one wake speaks the NEXUS brief and GitHub attention, or keeps the brief w
     assert.equal(spoken.length, 1, 'One wake must produce one greeting');
     assert.match(spoken[0], /NEXUS daily brief: Calendar and priorities are ready/);
     if (fail) assert.match(spoken[0], /GitHub unavailable\./);
-    else assert.match(spoken[0], /4 open pull requests; 1 with failing status; 2 review requests and 3 assigned items/);
+    else assert.match(spoken[0], /4 open pull requests; 1 with failing commit status; CI checks: 1 failing among 4 checked; 2 review requests and 3 assigned items/);
   }
   assert.match(profiles.nexusBriefText({ ...board, metadata: { executive: {
     ...board.metadata.executive, stale_after: new Date(now - 1).toISOString(),
