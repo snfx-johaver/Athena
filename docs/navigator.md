@@ -46,14 +46,19 @@ in the existing OpenClaw runtime separately from the Athena app update.
   Current conditions are **not** presented as an arrival forecast.
 - Explicit location consent, automatic map loading while expanded, bounded overview geometry,
   keyboard controls, reduced-motion styling and reviewed navigation handoff.
-  Cinematic initialization follows Google's renderer lifecycle, not a deadline
-  that can expire while a map is off-screen. A confirmed raster fallback
-  releases the cinematic overlay and preserves standard map controls; it is
-  not reported as a successful WebGL initialization.
+  Map construction waits up to ten seconds for an attached, visible viewport
+  with non-zero dimensions, using resize/intersection notifications and a
+  bounded cancellation poll. Cinematic initialization then follows Google's
+  renderer lifecycle, not an off-screen graphics deadline. A confirmed raster
+  fallback on a vector-configured Navigator releases the old map and overlays
+  and retries construction once, after checking the new viewport's layout.
+  The current route, quality and driving-safe state survive the retry. A second
+  raster fallback removes the failed map and reports an explicit failure;
+  raster is never the final map when vector was requested.
   Enhanced overlays require both actual vector rendering and the SDK's WebGL
   overlay capability. Obsolete asynchronous mounts cannot create a new map.
-  Visual-mode changes and clearing a journey do not recreate a fallback map;
-  **Reload map** is the explicit renderer retry. The shared car map requests
+  Visual-mode changes and clearing a journey do not grant additional retries;
+  **Reload map** starts a fresh attempt. The shared car map explicitly requests
   standard raster rendering, even when a vector map ID is configured.
   Markers use `AdvancedMarkerElement` when available, including raster maps
   with a configured map ID, or projectable accessible buttons otherwise.

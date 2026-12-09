@@ -69,10 +69,10 @@ export function createNavigatorWidget(options = {}) {
   let visualQuality = visualModeLevels[getVisualMode()] ?? 2;
   let visualStatus = 'loading', adaptedQuality = null;
   function updateQuality() {
-    const unavailable = ['unconfigured', 'raster', 'unavailable'].includes(visualStatus);
+    const unavailable = ['unconfigured', 'raster', 'failed', 'unavailable'].includes(visualStatus);
     const labels = ['Eco', 'Balanced', 'Cinematic'];
     const selected = unavailable ? 0 : adaptedQuality ?? visualQuality;
-    qualityLabel.textContent = unavailable ? 'Standard map only'
+    qualityLabel.textContent = visualStatus === 'failed' ? 'Map unavailable' : unavailable ? 'Standard map only'
       : `Map visuals: ${labels[selected]}${adaptedQuality !== null ? ' (adapted)' : ''}`;
   }
   updateQuality();
@@ -471,7 +471,7 @@ export function createNavigatorWidget(options = {}) {
     const version = ++mapGeneration;
     mapStatus.textContent = 'Loading map...';
     try {
-      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=17'));
+      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=18'));
       const shouldMount = () => version === mapGeneration && active && !body.hidden;
       if (!shouldMount()) return;
       const created = await module.createNavigatorMap(mapHost, receipt?.mapConfiguration, {
@@ -485,10 +485,12 @@ export function createNavigatorWidget(options = {}) {
             return;
           }
           visualStatus = status; adaptedQuality = null; updateQuality();
-          mapStatus.textContent = status === 'initializing' ? 'Loading Google map. Enhanced visuals wait for its vector renderer.'
+          mapStatus.textContent = status === 'retrying' ? 'Retrying Google vector map after raster fallback...'
+            : status === 'failed' ? 'Google vector map failed after one retry. Use Reload map to try again.'
+            : status === 'initializing' ? 'Loading Google map. Enhanced visuals wait for its vector renderer.'
             : status === 'ready' ? 'Google vector map. Route energy shows a plan, not live vehicle tracking.'
             : status === 'unconfigured' ? 'Google map. Enhanced visuals require a configured vector map ID.'
-              : status === 'raster' ? "Google fell back to raster rendering; enhanced visuals are off. Use Reload map to retry. If it persists, check the configured map ID and this browser's WebGL support."
+              : status === 'raster' ? 'Google raster map. Enhanced visuals are off.'
               : 'Google map. Enhanced WebGL layer unavailable; standard route controls remain available.';
           if (status === 'ready') openMorph();
           else cancelMorph();
