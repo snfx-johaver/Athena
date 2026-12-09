@@ -12070,7 +12070,7 @@
         Promise.resolve(operation).then(function(result) {
           if (generation !== browserConversationGeneration) return;
           var message = result ? backgroundPhrase(text, 'browser', 'complete')
-            : 'Browser opening was interrupted; its outcome is unconfirmed.';
+            : backgroundPhrase(text, 'browserInterrupted', 'uncertain');
           if (!result) reportBrowserTaskState({ label: 'OpenClaw Browser', status: 'failed', error: message });
           appendMessage('assistant', message);
           document.dispatchEvent(new CustomEvent('frost-response', {

@@ -246,15 +246,15 @@ test('native browser background acknowledgement precedes the actual result and f
   const start = source.indexOf('      function queueNativeBrowserNavigation(');
   const end = source.indexOf("\n      window.addEventListener('frost:browser-task-launch'", start);
   assert(start >= 0 && end > start);
-  for (const failure of [null, 'timed out; outcome unconfirmed', 'native service unavailable']) {
+  for (const failure of [null, 'interrupted', 'timed out; outcome unconfirmed', 'native service unavailable']) {
     let settle;
-    const operation = new Promise((resolve, reject) => { settle = failure ? reject : resolve; });
+    const operation = new Promise((resolve, reject) => { settle = failure && failure !== 'interrupted' ? reject : resolve; });
     const messages = [], reports = [], events = [];
     const sandbox = {
       window: { SNFXNativeBrowser: ui }, browserConversationGeneration: 1,
       backgroundPhrase: (_text, _kind, phase) => phase === 'complete' ? 'Browser opened.'
         : phase === 'failed' ? 'Browser request returned an error.'
-          : phase === 'uncertain' ? 'Browser timed out. Outcome unconfirmed.' : 'Opening the browser.',
+          : phase === 'uncertain' ? 'Browser outcome unconfirmed.' : 'Opening the browser.',
       tryNativeBrowserNavigation: () => operation,
       appendMessage: (role, text) => messages.push({ role, text }),
       chatHistory: [], persistDurableMessage() {}, interactionMode: 'agent',
@@ -269,15 +269,15 @@ test('native browser background acknowledgement precedes the actual result and f
     assert.deepEqual(messages.map(row => row.text), ['open google.com in my browser', 'Opening the browser.']);
     assert.equal(acknowledgement.acknowledgement, messages[1].text);
     assert.equal(events.length, 0);
-    settle(failure ? new Error(failure) : { status: 'completed' });
+    settle(failure === 'interrupted' ? null : failure ? new Error(failure) : { status: 'completed' });
     await new Promise(resolve => setImmediate(resolve));
-    assert.match(messages.at(-1).text, !failure ? /Browser opened/
+    assert.match(messages.at(-1).text, !failure ? /Browser opened/ : failure === 'interrupted' ? /unconfirmed/
       : failure.includes('unconfirmed') ? /unconfirmed.*timed out/ : /error.*unavailable/);
     assert.equal(events.length, 1);
     assert.equal(events[0].backgroundTask, true);
     if (failure) {
       assert.equal(reports.at(-1).status, 'failed');
-      assert.match(events[0].text, failure.includes('unconfirmed') ? /timed out.*unconfirmed/i : /error/i);
+      assert.match(events[0].text, failure === 'interrupted' || failure.includes('unconfirmed') ? /unconfirmed/i : /error/i);
     }
   }
 });
