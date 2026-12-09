@@ -196,7 +196,7 @@ check('authenticated widget config exposes source flags without presentation cou
 check('existing source shapes feed the normalizer without replacing legacy events', () => {
   assert.match(app, /window\.dispatchEvent\(new CustomEvent\('frost:browser-task'/);
   assert.match(app, /lifecycleProjector\.projectBrowserSnapshot\(task/);
-  assert.match(app, /onEvent:\s*function\(eventType, eventData\)/);
+  assert.match(app, /onEvent:\s*function\(eventType, eventData, replaying\)/);
   assert.match(app, /lifecycleProjector\.projectAgentFabric\(eventData/);
   assert.match(app, /applyRequestPathSignal\(metadata\)/);
   assert.match(app, /lifecycleProjector\.projectHomeAssistant\(metadata/);
