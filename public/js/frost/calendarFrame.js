@@ -39,7 +39,10 @@ const dialogs = new Set();
 const bridge = new MessageChannel();
 const send = (type, values = {}) => bridge.port1.postMessage({ type, ...values });
 function cancelPending() {
-  for (const { reject, timer } of pending.values()) { clearTimeout(timer); reject(new Error('Calendar view closed.')); }
+  for (const { reject, timer } of pending.values()) {
+    clearTimeout(timer);
+    reject(new DOMException('Calendar view closed.', 'AbortError'));
+  }
   pending.clear(); cache.clear();
 }
 function closeDialogs() { for (const dialog of dialogs) dialog.closeDialog?.(); dialogs.clear(); }

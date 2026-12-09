@@ -61,6 +61,13 @@ devices to show none; no particular NAS count or personal topology is assumed.
 Existing explicitly configured NAS telemetry remains available until an
 explicit device list is saved.
 
+Routing and Ollama resource gauges use the first configured Unraid device
+in the Infrastructure list, including its source timestamp; they do not
+substitute app-container load or mix another source into missing GPU readings.
+Readings older than two minutes are unavailable in both views. Synology
+resource inspectors likewise reuse the configured Infrastructure device,
+not the separate legacy NAS summary.
+
 Connection choices:
 
 | Connection | Setup and evidence |
