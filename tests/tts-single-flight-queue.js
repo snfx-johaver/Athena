@@ -23,7 +23,7 @@
 // needlessly serial queue.
 
 const assert = require('assert');
-const { createSingleFlightQueue } = require('../lib/ttsProvider');
+const { createSingleFlightQueue, speechLatencyMetadata } = require('../lib/ttsProvider');
 
 let passed = 0;
 let failed = 0;
@@ -66,6 +66,47 @@ function makeUpstream() {
 console.log('tts-single-flight-queue');
 
 (async () => {
+  await test('latency metadata keeps only bounded generated IDs and chunk numbers', async () => {
+    const value = { turn: 'mivrmg00-abcdefgh', chunk: 1, nativeRun: '12345678-1234-1234-1234-123456789abc' };
+    assert.deepStrictEqual(speechLatencyMetadata({ ...value, text: 'private-tripwire', key: 'secret-tripwire' }), value);
+    for (const invalid of [null, [], {}, { ...value, turn: 'private text' }, { ...value, chunk: 0 },
+      { ...value, chunk: 1.5 }, { ...value, chunk: 10001 }, { ...value, nativeRun: 'private-tripwire' }]) {
+      assert.strictEqual(speechLatencyMetadata(invalid), null);
+    }
+  });
+  await test('actual TTS relay logs completion only after a complete upstream body', async () => {
+    const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '../server.js'), 'utf8');
+    const start = source.indexOf("logLatency('tts_queue_admitted'");
+    const end = source.indexOf('const resp = relayed.resp;', start);
+    assert(start >= 0 && end > start, 'the real queue/relay block must be found');
+    const relay = new Function('xttsSynthesisQueue', 'logLatency', 'fetch', 'endpoint', 'input', 'voiceName', 'res', 'req',
+      'return (async () => {' + source.slice(start, end) + '; return relayed; })();');
+    for (const failedBody of [false, true]) {
+      const events = [], queue = createSingleFlightQueue();
+      let reads = 0, ended = false;
+      const response = { ok: true, headers: { get: () => 'audio/wav' }, body: { getReader: () => ({
+        async read() {
+          if (reads++ === 0) return { done: false, value: Buffer.from('audio-fixture') };
+          if (failedBody) throw Error('inert transfer failure');
+          return { done: true };
+        },
+        cancel: async () => {},
+      }) } };
+      await relay(queue, event => events.push(event), async () => response, 'https://inert.invalid',
+        'private-input-tripwire', 'fixture-voice', {
+          setHeader() {}, write() {},
+          end() { ended = true; events.push('response_ended'); },
+        }, { on() {} });
+      assert.equal(ended, true);
+      assert.equal(events[0], 'tts_queue_admitted');
+      assert.equal(events[1], 'tts_synthesis_started');
+      assert.equal(events.includes('tts_synthesis_complete'), !failedBody);
+      assert.equal(events.includes('tts_synthesis_transfer_failed'), failedBody);
+      assert.equal(events.at(-1), 'tts_queue_finished');
+      assert.equal(queue.depth(), 0);
+      assert(!events.join(' ').includes('private-input-tripwire'));
+    }
+  });
   await test('two overlapping syntheses never run at the same time', async () => {
     const q = createSingleFlightQueue();
     const up = makeUpstream();

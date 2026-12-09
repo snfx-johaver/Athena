@@ -52,20 +52,40 @@ async function main() {
     const errors = [];
     let armed = 0;
     let resumed = 0;
+    let ended = 0;
     const controller = new Controller();
     Object.assign(controller, {
       config: { VOICE_ID: 'frost' },
       _setState() {}, _cleanForSpeech: text => text,
       _pauseTriggerSources() { armed++; }, _armHttpBargeIn() {},
       _cancelHttpBargeInMonitor() {}, _stopAudioPlayback() {},
-      _afterSpeaking() { resumed++; }, onError: error => errors.push(error),
+      _afterSpeaking() { resumed++; }, _endConversation() { ended++; }, onError: error => errors.push(error),
       _synthesizeSpeech: async text => { synthesized.push(text); return { text }; },
       _playSynthesized: async handle => { played.push(handle.text); },
     });
     return { controller, synthesized, played, errors, get armed() { return armed; },
-      get resumed() { return resumed; } };
+      get resumed() { return resumed; }, get ended() { return ended; } };
   }
   const tick = () => new Promise(resolve => setImmediate(resolve));
+  {
+    const f = nativeFixture();
+    const revealed = [];
+    let lateReveal;
+    let finishPlayback;
+    f.controller._playSynthesized = (_handle, text, _timing, onReveal) => {
+      lateReveal = () => onReveal(text);
+      return new Promise(resolve => { finishPlayback = resolve; });
+    };
+    const speech = f.controller.createNativeSpeech({ voiceInput: true, onReveal: text => revealed.push(text) });
+    speech.update('A stale sentence. ');
+    await tick();
+    assert.equal(typeof lateReveal, 'function');
+    speech.stop();
+    lateReveal();
+    finishPlayback();
+    await tick();
+    assert.deepStrictEqual(revealed, [], 'stopped native speech cannot reveal a late callback');
+  }
   for (const voiceInput of [false, true]) {
     const f = nativeFixture();
     const speech = f.controller.createNativeSpeech({ voiceInput });
@@ -82,6 +102,18 @@ async function main() {
       'cumulative updates and final reconciliation must speak each word exactly once');
     assert.strictEqual(f.resumed, voiceInput ? 1 : 0, 'only a voice-input turn resumes recording');
     assert.deepStrictEqual(f.errors, []);
+  }
+  {
+    const f = nativeFixture();
+    const revealed = [];
+    f.controller._cleanForSpeech = text => text.replace(/\*\*/g, '');
+    f.controller._playSynthesized = async (_handle, text, _timing, onReveal) => onReveal(text);
+    const speech = f.controller.createNativeSpeech({ voiceInput: true, onReveal: text => revealed.push(text) });
+    speech.update('A **formatted** sentence. ');
+    await speech.finish('A **formatted** sentence.');
+    assert.deepStrictEqual(f.synthesized, ['A formatted sentence.']);
+    assert.deepStrictEqual(revealed, ['A **formatted** sentence.'],
+      'speech cleanup must not remove formatting from the displayed answer');
   }
   {
     const f = nativeFixture();
@@ -153,7 +185,7 @@ async function main() {
     await speech.finish('A revised answer replaces the draft. More text.');
     assert.strictEqual(f.errors.length, 1, 'a revised spoken prefix must be surfaced, not silently replayed');
     assert.deepStrictEqual(f.synthesized, ['The answer is forty-two.']);
-    assert.strictEqual(f.resumed, 1, 'a revised answer must not leave the voice loop stuck');
+    assert.strictEqual(f.ended, 1, 'a revised answer returns to wake mode without opening a follow-up');
   }
   {
     const f = nativeFixture();

@@ -88,7 +88,7 @@ const state = (appJs.match(/let frostState = \{(?:[^\n]*\};|[\s\S]*?^\s*\};)/m) 
 const poll = (appJs.match(/let frostActionPollTimer = null;\n/) || [''])[0];
 const exportedFunctions = [
   'frostTabOf', 'frostBoardsFor', 'frostRoleTabs', 'frostBoardsForRole',
-  'frostResolveTab', 'frostRenderIndex', 'frostRenderOverview',
+  'frostResolveTab', 'frostRenderIndex', 'frostRenderDetail', 'frostRenderOverview',
   'frostBadge', 'frostSynopsis', 'frostWorstStatus',
 ];
 // eslint-disable-next-line no-new-func
@@ -103,8 +103,8 @@ const F = new Function('document', 'window',
 
 const agents = [
   ['nexus', ['scout', 'openclaw']],
-  ['hub', ['scout']],
-  ['atlas', ['scout']],
+  ['echo', ['openclaw']],
+  ['atlas', ['openclaw']],
   ['sentinel', ['scout', 'openclaw']],
   ['forge', ['scout', 'openclaw']],
   ['keeper', ['scout', 'openclaw']],
@@ -133,11 +133,12 @@ const tabs = [
 function board(agentKey, runtime, suffix, status = 'blue') {
   const role = agentKey.replace(/-life$/, '');
   const domain = runtime === 'scout' ? 'work' : 'private';
-  const product = boardProducts.definitions[role].find(entry =>
-    entry.domains.includes(domain) && !entry.destination);
+  const product = runtime === 'scout' ? { id: 'retired-work' }
+    : boardProducts.definitions[role].find(entry =>
+      entry.domains.includes(domain) && !entry.destination);
   assert.ok(product, `No ${domain} product for ${role}`);
   return {
-    slug: boardProducts.slug(role, product.id, domain),
+    slug: runtime === 'scout' ? `scout-${role}-${product.id}` : boardProducts.slug(role, product.id, domain),
     agent_key: agentKey,
     title: `${agentKey} ${runtime} report`,
     summary: `${agentKey} ${runtime} report`,
@@ -154,7 +155,6 @@ const data = {
   boardSettings: { role_label: 'Council' },
   tabs,
   boards: [
-    board('keeper', 'scout', 'work'),
     board('keeper', 'openclaw', 'private', 'red'),
     board('envoy', 'scout', 'work'),
     board('envoy', 'openclaw', 'private'),
@@ -169,13 +169,11 @@ const tileKeys = html =>
 
 console.log('\nfrost canonical agent grouping\n');
 
-check('general Boards navigation moves Nexus into Communication without changing agent identities', () => {
+check('general Boards navigation includes the core Nexus brief and Echo lens', () => {
   const html = F.frostRenderOverview(data);
   const keys = tileKeys(html);
-  assert.strictEqual(keys.length, 11);
-  assert(!keys.includes('nexus'));
-  assert.deepStrictEqual(keys, ['sentinel', 'curator', 'grid', 'hearth', 'atlas',
-    'hub', 'forge', 'keeper', 'aureus', 'pulse', 'envoy']);
+  assert.deepStrictEqual(keys, ['sentinel', 'atlas', 'nexus',
+    'echo', 'keeper', 'aureus', 'pulse']);
   assert.ok(!keys.some(key => key.endsWith('-life')));
 });
 
@@ -186,10 +184,10 @@ check('boards are listed once without producer sections; native fallback persona
     ...data, boards: data.boards.map(item => ({ ...item, category: 'Runtime presentation' })),
   });
   assert.ok(!index.includes('Runtime presentation'));
-  assert.equal((index.match(/class="fcc-card(?:\s|")/g) || []).length, 2);
+  assert.equal((index.match(/class="fcc-card(?:\s|")/g) || []).length, 1);
   const native = { ...data, tabs: [{ key: 'grid', name: 'GRID', persona: true, static: true }],
     boards: [board('grid', 'openclaw', 'source')] };
-  assert.deepStrictEqual(tileKeys(F.frostRenderOverview(native)), ['grid']);
+  assert.deepStrictEqual(tileKeys(F.frostRenderOverview(native)), []);
   const media = F.frostRenderIndex('curator', data);
   assert.match(media, /mediaView=overview/);
   assert.match(media, /mediaView=operations/);
@@ -203,15 +201,15 @@ check('desktop Council cards form two rows of six', () => {
   );
 });
 
-check('the general Boards count excludes the relocated Communication role', () => {
+check('the general Boards count includes the core Nexus role', () => {
   const html = F.frostRenderOverview(data);
-  assert.match(html, /<span class="fcc-stat-num">11<\/span><span class="fcc-stat-label">Council/);
+  assert.match(html, /<span class="fcc-stat-num">7<\/span><span class="fcc-stat-label">Council/);
 });
 
-check('one canonical tile aggregates work and private boards and status', () => {
+check('one canonical tile reports private board status', () => {
   const html = F.frostRenderOverview(data);
   const tile = html.match(/<button class="fcc-agent-tile[\s\S]*?data-fcc-tab="keeper"[\s\S]*?<\/button>/)[0];
-  assert.match(tile, /2 boards/);
+  assert.match(tile, /1 board/);
   assert.match(tile, /fcc-agent-dot is-red/);
 });
 
@@ -223,15 +221,17 @@ check('wrong-product and wrong-domain fixtures cannot enter canonical role navig
   assert.deepStrictEqual(F.frostBoardsFor('keeper', { ...data, boards: [wrongSlug, wrongDomain] }), []);
 });
 
-check('dual-runtime agents render Work and Private sections from board metadata', () => {
+check('private-only roles omit Work even with retained dual-runtime configuration', () => {
   const html = F.frostRenderIndex('keeper', data);
-  assert.match(html, /WORK \(Scout\)/);
+  assert.doesNotMatch(html, /WORK \(Scout\)/);
   assert.match(html, /PRIVATE \(OpenClaw\)/);
-  assert.match(html, /keeper scout report/);
+  assert.doesNotMatch(html, /keeper scout report/);
   assert.match(html, /keeper openclaw report/);
-  assert.ok(html.indexOf('WORK (Scout)') < html.indexOf('PRIVATE (OpenClaw)'));
+  for (const key of boardProducts.privateOnlyRoles) {
+    assert.doesNotMatch(F.frostRenderIndex(key, { ...data, boards: [] }), /WORK \(Scout\)/);
+  }
   for (const [key] of agents) {
-    if (['curator', 'grid'].includes(key)) continue;
+    if (['curator', 'grid', 'envoy'].includes(key)) continue;
     const empty = F.frostRenderIndex(key, { ...data, boards: [], ingestConfigured: true });
     assert.match(empty, /Under construction/, key);
     assert.match(empty, /publisher/, key);
@@ -239,7 +239,7 @@ check('dual-runtime agents render Work and Private sections from board metadata'
   }
   const grid = F.frostRenderIndex('grid', data);
   assert.match(grid, /architectureTab=actions/);
-  assert.match(grid, /Open Architecture Actions/);
+  assert.match(grid, /Open Actions/);
   assert.doesNotMatch(grid, /Under construction|grid openclaw report|grid scout report/);
 });
 
@@ -257,7 +257,7 @@ check('fresh and upgraded schemas provide a deterministic role_key', () => {
 
 check('instance roles keep stable identities without platform seeding', () => {
   const roles = require('./fixtures/board-roles.json');
-  for (const key of agents.map(([agentKey]) => agentKey)) {
+  for (const key of agents.map(([agentKey]) => agentKey).filter(key => key !== 'echo')) {
     assert.ok(roles.some(role => role.key === key), `${key} missing from legacy instance fixture`);
   }
   assert.doesNotMatch(schemaSql, /INSERT INTO frost_agents/);
@@ -289,37 +289,38 @@ check('MUST-FAIL CONTROL: removing the upgrade ALTER is detected', () => {
   assert.throws(() => assertRoleKeySchema(mutated), /do not add role_key idempotently/);
 });
 
-check('Envoy is one identity with two trust-domain sections', () => {
-  const html = F.frostRenderIndex('envoy', data);
-  assert.match(html, /One role, two trust domains/);
-  assert.match(html, /envoy scout report/);
-  assert.match(html, /envoy openclaw report/);
+check('old ENVOY index and detail routes link to the private queue without rendering a second board', () => {
+  const slug = board('envoy', 'openclaw', 'private').slug;
+  for (const html of [F.frostRenderIndex('envoy', data), F.frostRenderDetail('envoy', data, slug, 'markdown')]) {
+    assert.match(html, /href="\/\?socialView=draft-queue#social"/);
+    assert.doesNotMatch(html, /envoy (scout|openclaw) report|fcc-board-view-panel/);
+  }
 });
 
-check('publication access is distinct from the runtime domain for every agent', () => {
-  const assertAccess = (html, label) => {
-    assert.match(html, new RegExp(`>Access: ${label}</span>`));
-    assert.match(html, /title="[^"]*independent of the Work or Private domain/);
+check('effective publication access stays private even for historical public records', () => {
+  const assertAccess = html => {
+    assert.match(html, />Access: Restricted<\/span>/);
+    assert.match(html, /title="All Frost boards are private/);
     assert.doesNotMatch(html, /fcc-badge[^>]*>(Private|Public)<\/span>/);
   };
   for (const visibility of ['private', 'public', undefined]) {
-    const work = { ...board('envoy', 'scout', 'access'), visibility };
-    const personal = { ...board('envoy', 'openclaw', 'access'), visibility };
-    const html = F.frostRenderIndex('envoy', { ...data, boards: [work, personal] });
+    const work = { ...board('keeper', 'scout', 'access'), visibility };
+    const personal = { ...board('keeper', 'openclaw', 'access'), visibility };
+    const html = F.frostRenderIndex('keeper', { ...data, boards: [work, personal] });
     const sections = [...html.matchAll(/<section class="fcc-role-section"[\s\S]*?<\/section>/g)]
       .map(match => match[0]);
-    assert.strictEqual(sections.length, 2);
-    assert.match(sections[0], /WORK \(Scout\)[\s\S]*envoy scout report/);
-    assert.match(sections[1], /PRIVATE \(OpenClaw\)[\s\S]*envoy openclaw report/);
-    sections.forEach(section => assertAccess(section, visibility === 'public' ? 'Public' : 'Restricted'));
-    assertAccess(F.frostBadge(work), visibility === 'public' ? 'Public' : 'Restricted');
+    assert.strictEqual(sections.length, 1);
+    assert.doesNotMatch(html, /WORK \(Scout\)|keeper scout report|Access: Public/);
+    assert.match(sections[0], /PRIVATE \(OpenClaw\)[\s\S]*keeper openclaw report/);
+    sections.forEach(assertAccess);
+    assertAccess(F.frostBadge(work));
   }
   assert.throws(() => assertAccess(
     '<span class="fcc-badge fcc-badge--private">Private</span>', 'Restricted',
   ), assert.AssertionError);
   const overview = F.frostRenderOverview({
-    ...data, boards: [board('envoy', 'scout', 'restricted'), {
-      ...board('envoy', 'openclaw', 'public'), visibility: 'public',
+    ...data, boards: [board('keeper', 'scout', 'restricted'), {
+      ...board('keeper', 'openclaw', 'public'), visibility: 'public',
     }],
   });
   assert.match(overview, />1<\/span><span class="fcc-stat-label">Restricted access<\/span>/);
@@ -369,9 +370,9 @@ check('Boards and Media menus stay on one horizontally scrollable row at every w
 check('single-runtime agents do not grow an invented empty section', () => {
   const html = F.frostRenderIndex('curator', data);
   assert.doesNotMatch(html, /fcc-role-columns/);
-  assert.match(html, /Media Pulse/);
+  assert.match(html, /Overview/);
   const aureus = F.frostRenderIndex('aureus', data);
-  assert.match(aureus, /WORK \(Scout\)/);
+  assert.doesNotMatch(aureus, /WORK \(Scout\)/);
   assert.match(aureus, /PRIVATE \(OpenClaw\)/);
   assert.match(aureus, /aureus openclaw report/);
 });

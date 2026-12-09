@@ -1,5 +1,10 @@
 # Scout board alignment prompt
 
+**Historical reference; do not install this prompt or recreate its jobs.**
+Scout/work board publication is retired, including Social Engagement. The
+current operator procedure is in `docs/athena-boards.md`; existing Scout and
+private draft records remain separate and must not be copied or replayed.
+
 Copy the following prompt to Scout in the work environment. Supply the existing
 Athena connection through its approved secret/configuration mechanism, never in
 a board, chat prompt, repository, or private OpenClaw workspace.
@@ -10,30 +15,37 @@ Align my work boards with this structure. Frost owns outcomes; personas are
 reasoning contexts, not mandatory separate workers. Keep Scout/work and
 OpenClaw/private sources, credentials, memory and draft queues separate.
 Read the current authenticated publishing contract and existing boards first.
-Preserve stable board IDs, useful history and dispositions; do not delete data.
+Preserve stable board IDs, useful history and dispositions for maintained products.
+Remove all Scout/Work board publications and historical board content for
+SENTINEL, FORGE, KEEPER and AUREUS. Disable/remove their board publishing jobs,
+templates and retry queues so they cannot republish. Inventory disabled jobs too,
+wait for affected runs to drain, and read back the changes. Do not delete source
+documents, knowledge/memory, agent capabilities or unrelated work.
 
 ## Products and ownership
 
-Use the existing twelve roles in this order: SENTINEL, CURATOR, GRID, HEARTH,
-ATLAS, NEXUS, HUB, FORGE, KEEPER, AUREUS, PULSE, ENVOY.
+General Boards navigation contains SENTINEL, ATLAS, HUB, KEEPER, AUREUS,
+PULSE and ENVOY; NEXUS is in Communication. CURATOR, GRID and HEARTH are not
+Boards navigation entries. Preserve their separate Media, Architecture and Home sections.
+FORGE is a separate private main-menu section directly after Media. Its single
+Build & Delivery page has Executive, Markdown and History subviews and includes
+the former private Repository Status evidence. Do not create a Scout Forge
+section, Work product, duplicate Repository Status report or replacement job.
 Publish only the Scout/work products below, under their canonical role.
 
 | Role | Scout/work products |
 |---|---|
-| SENTINEL | Risk & Assurance (`sentinel-status`); Boundary Watch (`sentinel-boundary-watch`) |
 | ATLAS | CTO Pulse (`atlas-cto-radar`); Learning & readiness (`atlas-learning-readiness`) |
-| NEXUS | Daily Brief + Open Loops (`nexus-daily-brief`), one combined product |
 | HUB | Team Pulse (`hub-one-on-one-prep`, preserve the existing team/source binding); Hub Progress (`hub-progress`); Personal goals & insights (`scout-hub-personal-goals`) |
-| FORGE | Repository status (`scout-forge-repository-status`); work delivery context belongs here, not a second private Build & Delivery board |
-| KEEPER | Data, Models & Governance (`scout-keeper-source-coverage`); Knowledge Source Browser (`keeper-reflection-digest`) |
-| AUREUS | AI Spend (`aureus-ai-spend-work`), work usage only |
 | ENVOY | Draft queue (`scout-envoy-draft-queue`); Social Engagement (`envoy-social-engagement`) |
 
 Use these exact titles, including capitalization. Dates and changing findings
 belong in executive headlines, not product titles. Do not invent extra boards.
-Fold relevant 1:1 preparation into Team Pulse, source/connector watchlists into
-Data, Models & Governance, and commitments/action ledgers into Daily Brief +
-Open Loops. Do not republish their retired standalone board IDs.
+Fold relevant 1:1 preparation into Team Pulse; keep source/connector watchlists
+within maintained work products only. Do not republish retired standalone board IDs,
+including `sentinel-status`, `sentinel-boundary-watch`,
+`scout-forge-repository-status`, `scout-keeper-source-coverage`,
+`keeper-reflection-digest`, `aureus-ai-spend-work`, or invented replacements.
 
 CURATOR links to Athena's existing Media section; do not publish another media
 dashboard. GRID, HEARTH, private Build & Delivery, private Wealth & Risk and
@@ -80,10 +92,8 @@ full context behind expansion. Use tight spacing and side-by-side charts when
 width permits; don't inflate margins, KPI tiles or headings. Don't invent
 executable buttons or tools.
 
-NEXUS combines the dated brief and unresolved commitments; do not maintain a
-second Open Loops board. KEEPER combines models, source/connection readiness,
-failed syncs and governance with the full maintained work-boundary/policy
-register; the Knowledge Source Browser stays separate. ENVOY Social Engagement
+NEXUS is private Communication, not a Scout publication target. KEEPER has no
+Work publication target. ENVOY Social Engagement
 includes relationship follow-ups, events/appearances and measured performance,
 without separate events boards.
 

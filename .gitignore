@@ -5,6 +5,7 @@ node_modules/
 .env
 .env.*
 !.env.example
+/id_*
 
 # Sensitive user data
 data/users.json
@@ -33,6 +34,8 @@ build/
 *.bak
 *.bak-*
 *.orig
+*.old
+*.backup
 *.rej
 *~
 

@@ -467,7 +467,7 @@ check('all bounded inspection actions use operation authority rather than button
   const { ACTIONS } = require('../lib/frostBoardActionCatalog');
   const owners = {
     'openclaw-grid-runtime': 'grid', 'openclaw-curator-library': 'curator',
-    'openclaw-nexus-channels': 'nexus', 'openclaw-keeper-memory': 'keeper',
+    'openclaw-keeper-memory': 'keeper',
     'aureus-mandate': 'aureus', 'pulse-mandate': 'pulse', 'envoy-private-mandate': 'envoy',
   };
   for (const [slug, entries] of Object.entries(ACTIONS)) {
@@ -490,16 +490,16 @@ check('all bounded inspection actions use operation authority rather than button
 check('an action cannot substitute another operation that shares its broad capability', () => {
   const actionItem = {
     ...catalogActionItems({
-      slug: 'openclaw-nexus-channels',
-      agent_key: 'nexus',
+      slug: 'openclaw-grid-runtime',
+      agent_key: 'grid',
       metadata: { action_runtime: 'openclaw' },
     })[0],
     target: { type: 'agent-operation', operation: 'home.control' },
   };
   const prepared = actions.prepareActionRequest({
     board: board({
-      slug: 'openclaw-nexus-channels',
-      agent_key: 'nexus',
+      slug: 'openclaw-grid-runtime',
+      agent_key: 'grid',
       metadata: { action_runtime: 'openclaw' },
     }),
     item: actionItem,
@@ -512,7 +512,7 @@ check('an action cannot substitute another operation that shares its broad capab
 
 check('retained HEARTH communication reports cannot regain action authority', () => {
   const active = {
-    slug: 'openclaw-nexus-presentation-communication', agent_key: 'nexus', visibility: 'private',
+    slug: 'openclaw-grid-presentation-actions', agent_key: 'grid', visibility: 'private',
     metadata: { action_runtime: 'openclaw' },
   };
   const [inspection] = catalogActionItems(active);
@@ -527,27 +527,6 @@ check('retained HEARTH communication reports cannot regain action authority', ()
   }
   assert.deepEqual(catalogActionItems({ ...active, agent_key: 'hearth' }), []);
   assert.deepEqual(catalogActionItems({ ...active, visibility: 'public' }), []);
-});
-
-check('channel status remains an automatic observe-only action', () => {
-  const prepared = actions.prepareActionRequest({
-    board: board({
-      slug: 'openclaw-nexus-channels',
-      agent_key: 'nexus',
-      metadata: { action_runtime: 'openclaw' },
-    }),
-    item: catalogActionItems({
-      slug: 'openclaw-nexus-channels',
-      agent_key: 'nexus',
-      metadata: { action_runtime: 'openclaw' },
-    })[0],
-    actionType: 'do_now',
-    owner: 'joris@example.com',
-    idempotencyKey: '12345678-1234-4234-9234-123456789abe',
-  });
-  assert.ifError(prepared.error);
-  assert.strictEqual(prepared.action.authorizationMode, 'observe');
-  assert.strictEqual(prepared.action.actionPayload.target.operation, 'channels.inspect');
 });
 
 check('rejects duplicate stable item IDs', () => {
@@ -758,7 +737,8 @@ check('immediate execution is refused when producer or capability did not allow 
 
 check('agent contracts reject capabilities owned by another specialist', () => {
   const prepared = actions.prepareActionRequest({
-    board: board({ agent_key: 'atlas' }),
+    board: board({ agent_key: 'atlas',
+      metadata: { producer: 'openclaw', action_runtime: 'openclaw', trust_domain: 'private' } }),
     item: item({ capability: 'message.send' }),
     actionType: 'send',
     owner: 'joris@example.com',

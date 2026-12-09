@@ -194,19 +194,41 @@ function communicationCronPatch(job) {
       + 'Communication is published only by the existing NEXUS refresh. '
       + 'Do not read sources, publish boards, send messages, change grants or create schedules. Report this job as retired.';
   } else {
-    const brief = 'persona=nexus; boardId=daily-brief; title=Daily Brief + Open Loops';
+    const brief = 'persona=nexus; boardId=daily-brief; title=Daily Brief + Tasks';
+    const previousBrief = 'persona=nexus; boardId=daily-brief; title=Daily Brief + Open Loops';
     const communication = 'persona=nexus; boardId=communication; title=Communication';
     message = job.payload.message;
     const targets = message.split(/\r?\n/).filter(line => /^persona=/.test(line));
-    if (targets.filter(line => line === brief).length !== 1
-        || message.split(brief).length !== 2 || message.split(communication).length > 2
-        || targets.some(line => line !== brief && line !== communication)
+    const installedBriefs = targets.filter(line => line === brief || line === previousBrief);
+    if (installedBriefs.length !== 1
+        || message.split(installedBriefs[0]).length !== 2 || message.split(communication).length > 2
+        || targets.some(line => line !== brief && line !== previousBrief && line !== communication)
         || /persona=hearth;|boardId=household-pulse;/.test(message)) {
       throw new Error('Missing or ambiguous installed NEXUS board targets; inspect the actual job before migration');
     }
-    if (!message.includes(communication)) message = replaceExact(message, brief, `${brief}\n${communication}`);
-    if (!message.includes(DOMAIN_SOURCE_GUIDANCE.nexus)) {
-      message = replaceExact(message, brief, `${DOMAIN_SOURCE_GUIDANCE.nexus}\n${brief}`);
+    if (installedBriefs[0] === previousBrief) message = message.replace(previousBrief, brief);
+    const guidance = DOMAIN_SOURCE_GUIDANCE.nexus;
+    const lines = message.split(/\r?\n/);
+    const previousGuidance = guidance.replace('Daily Brief + Tasks', 'Daily Brief + Open Loops');
+    const installedGuidance = [guidance, previousGuidance].filter(value => lines.includes(value));
+    if (installedGuidance.length > 1
+        || installedGuidance.some(value => lines.filter(line => line === value).length > 1)
+        || message.split('Communication is a separate private NEXUS board').length > 2
+        || (message.includes('Communication is a separate private NEXUS board')
+          && installedGuidance.length !== 1)) {
+      throw new Error('Missing or ambiguous installed Communication guidance; inspect the actual job before migration');
+    }
+    for (const line of [communication, ...installedGuidance]) {
+      if (!lines.includes(line)) continue;
+      let start = message.indexOf(line);
+      let end = start + line.length;
+      if (message.slice(end, end + 2) === '\r\n') end += 2;
+      else if (message[end] === '\n') end++;
+      else if (end === message.length && start > 0) {
+        start--;
+        if (start > 0 && message[start - 1] === '\r') start--;
+      }
+      message = message.slice(0, start) + message.slice(end);
     }
   }
   const enabled = role === 'hearth' ? false : job.enabled;
@@ -246,6 +268,21 @@ function verifyCommunicationCronReadback(before, after, now = Date.now()) {
     throw new Error('Communication automation readback or preserved scheduling/authority failed');
   }
   return true;
+}
+
+function forgeCronPatch(job) {
+  const declaration = job?.declarationKey || job?.name;
+  if (declaration !== 'frost-private-forge-boards' || job.agentId !== 'main'
+      || job.sessionTarget !== 'isolated' || job.delivery?.mode !== 'none'
+      || job.payload?.kind !== 'agentTurn' || typeof job.enabled !== 'boolean'
+      || job.schedule?.kind !== 'cron' || !job.schedule.expr || !job.schedule.tz
+      || job.state?.runningAtMs) {
+    throw new Error('Expected the idle private FORGE board job with its existing explicit schedule and authority');
+  }
+  const { buildNativeAutomation } = require('./frost-core/automations.cjs');
+  const message = buildNativeAutomation('forge', { cron: job.schedule.expr, timeZone: job.schedule.tz }).nativeArguments.at(-1);
+  if (message === job.payload.message) return { status: 'current', id: job.id };
+  return { status: 'update', request: cronMessagePatch(job, message) };
 }
 
 function assertOwnerIdle(pages, status, expectedPid) {
@@ -311,6 +348,7 @@ async function applyFiles({ files, read, write, idle, backup, verifySources }) {
 module.exports = {
   digest, readSources, project, verifyProjection, replaceExact, appendNativeDeferredToolContract, patchRoutingGuidance,
   refreshSnapshot, cronMessagePatch, verifyCronReadback, communicationCronPatch, verifyCommunicationCronReadback,
+  forgeCronPatch,
   assertOwnerIdle, applyFiles,
   compactWorkingGuidance, workingGuidanceSelections, WORKING_GUIDANCE_INSTRUCTIONS,
 };

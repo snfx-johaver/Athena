@@ -37,7 +37,7 @@ assert.doesNotMatch(dockerfile, /(?:COPY|ADD).*(?:gh|github).*(?:config|token|cr
 assert.doesNotMatch(dockerfile, /GH_TOKEN|GITHUB_TOKEN|GH_CONFIG_DIR|githubTokenEncrypted/i,
   'native image build does not configure or copy GitHub credentials');
 assert.match(readme, /Native GitHub skill CLI prerequisite/);
-assert.match(readme, /Frost's encrypted dashboard\s+widget token is a different integration credential/,
+assert.match(readme, /Athena's shared encrypted GitHub\s+token .* is a different integration credential/,
   'native and dashboard credential ownership is documented separately');
 
 const bash = process.platform === 'win32'

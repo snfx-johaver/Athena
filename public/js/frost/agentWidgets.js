@@ -25,7 +25,7 @@ const AGENT_ALIASES = Object.freeze({
 });
 const canonicalAgentKey = value => AGENT_ALIASES[value] || value;
 const OPENCLAW_AGENTS = new Set([
-  'nexus', 'sentinel', 'forge', 'keeper', 'curator', 'grid', 'hearth',
+  'nexus', 'echo', 'atlas', 'sentinel', 'forge', 'keeper', 'curator', 'grid', 'hearth',
   'aureus', 'pulse', 'envoy',
 ]);
 
@@ -35,9 +35,11 @@ export function agentBoardSummary(key, data, now = Date.now()) {
   if (!catalogue || !executive) throw new Error('Canonical board presentation is unavailable');
   const available = boardRecords(data.boards?.boards);
   const definitions = catalogue.definitions[key] || [];
-  const merged = available && key === 'grid' ? executive.mergeGridBoards(data.boards.boards) : null;
+  const merged = available && key === 'grid' ? executive.mergeGridBoards(data.boards.boards)
+    : available && key === 'forge' ? executive.mergeForgeBoards(data.boards.boards) : null;
+  const sourcesFor = key === 'forge' ? executive.forgeSources : executive.gridSources;
   const canonical = available ? executive.visibleBoards(merged
-    ? [...data.boards.boards.filter(board => !executive.gridSources([board]).length), merged] : data.boards.boards)
+    ? [...data.boards.boards.filter(board => !sourcesFor([board]).length), merged] : data.boards.boards)
     .filter(board => canonicalAgentKey(board.agent_key) === key
       && board.metadata?.profile_board !== true && catalogue.find(board)) : [];
   const products = definitions.filter(product => !product.destination).map(product => ({
@@ -52,7 +54,7 @@ export function agentBoardSummary(key, data, now = Date.now()) {
       const gaps = sources.filter(source => source.state !== 'available').length;
       const verified = !!sources.length;
       return {
-        board, domain: board.metadata.trust_domain === 'work' ? 'Work' : 'Private',
+        board, domain: 'Private',
         headline: typeof metadata?.headline === 'string' && metadata.headline.trim()
           ? metadata.headline : typeof board.synopsis?.headline === 'string' && !board.synopsis.derived
             ? board.synopsis.headline : 'Published report; executive assessment unavailable.',
@@ -125,6 +127,38 @@ function badge(home, id) {
 
 export function agentRows(key, data) {
   const rows = [];
+  const nativeTasks = records(data.tasks?.tasks, 'agent_id')
+    ? data.tasks.tasks.filter(task => task.runtime_id === 'openclaw'
+      && !globalThis.SNFXBoardProducts.retiredRoles.includes(task.agent_id.replace(/-life$/, ''))) : null;
+  if (key === 'echo') {
+    const finished = nativeTasks?.filter(task => {
+      const start = Date.parse(task.started_at), end = Date.parse(task.completed_at);
+      return ['completed', 'failed', 'cancelled'].includes(task.status)
+        && Number.isFinite(start) && Number.isFinite(end) && end >= start && end <= Date.now();
+    });
+    const gateway = data.gateway?.openclaw;
+    rows.push(
+      ['Gateway observation', gateway?.reachable === true ? 'Protocol reachable (not voice quality)'
+        : gateway?.reachable === false ? gateway.reason || 'Unreachable' : 'Unavailable'],
+      ['Native task sample', nativeTasks ? `${nativeTasks.length} in latest 100 visible records` : 'Unavailable'],
+      ['Running tasks', nativeTasks ? nativeTasks.filter(task => task.status === 'running').length : 'Unavailable'],
+      ['Failed tasks', nativeTasks ? nativeTasks.filter(task => task.status === 'failed').length : 'Unavailable'],
+      ['Recorded task duration', finished?.length
+        ? `${Math.max(...finished.map(task => Date.parse(task.completed_at) - Date.parse(task.started_at)))} ms maximum / ${finished.length} timed tasks`
+        : 'Unavailable'],
+      ['First audio / ack / barge-in', 'Unavailable: no measured latency source'],
+      ['Nightly evaluations', 'Unavailable: no evaluator result source'],
+      ['Task currency cost', 'Unavailable: no billing source'],
+    );
+  }
+  if (key === 'nexus') {
+    const canonical = boardRecords(data.boards?.boards)
+      ? globalThis.SNFXExecutiveBoards.visibleBoards(data.boards.boards)
+        .filter(board => globalThis.SNFXBoardProducts.find(board)) : null;
+    rows.push(['Council reports', canonical ? canonical.length : 'Unavailable'],
+      ['Running tasks', nativeTasks ? nativeTasks.filter(task =>
+        ['queued', 'running', 'waiting_for_approval', 'cancellation_requested'].includes(task.status)).length : 'Unavailable']);
+  }
   if (key === 'curator') {
     const media = data.media || {};
     rows.push(
@@ -180,12 +214,13 @@ export function agentRows(key, data) {
     );
   }
   const boards = boardRecords(data.boards?.boards)
-    ? data.boards.boards.filter(board => canonicalAgentKey(board.agent_key) === key
+    ? data.boards.boards.filter(board => !globalThis.SNFXBoardProducts.retiredWork(board)
+      && canonicalAgentKey(board.agent_key) === key
       && globalThis.SNFXBoardProducts.resolveLink(key, board.slug).role === key) : null;
   const publishedReports = boards?.filter(board => board.metadata?.profile_board !== true);
   const latest = publishedReports?.slice().sort((a, b) =>
     (Date.parse(b.published_at || b.updated_at) || 0) - (Date.parse(a.published_at || a.updated_at) || 0))[0];
-  const tasks = records(data.tasks?.tasks, 'agent_id')
+  const tasks = key === 'nexus' ? nativeTasks : records(data.tasks?.tasks, 'agent_id')
     ? data.tasks.tasks.filter(task => canonicalAgentKey(task.agent_id) === key) : null;
   const profile = Array.isArray(data.agents?.agents)
     ? data.agents.agents.find(agent => canonicalAgentKey(agent?.id || agent?.key) === key) : null;
@@ -204,7 +239,7 @@ export function agentRows(key, data) {
     if (!boards) return 'Unavailable: board read failed or has not completed';
     const reports = publishedReports.filter(board => {
       const producer = board.metadata?.action_runtime || board.metadata?.producer;
-      return runtime === 'openclaw' ? producer === 'openclaw' : producer === 'scout';
+      return producer === runtime;
     });
     if (!reports.length) return 'Under construction: no accepted report';
     const now = Date.now();
@@ -271,7 +306,7 @@ export function agentRows(key, data) {
       return counts;
     }, { observe: 0, prepare: 0, execute: 0 });
     rows.push(
-      ['Runtime', execution.runtimes.map(runtime => runtime === 'scout' ? 'Work' : 'Private').join(' + ') || 'Unavailable'],
+      ['Runtime', execution.runtimes.includes('openclaw') ? 'Frost / OpenClaw' : 'Unavailable'],
       ['Operations', count(execution.operations.length, 'bounded')],
       ['Approval gate', `${approvals.observe} read / ${approvals.prepare} prepare / ${approvals.execute} execute`],
       ['Handoffs', count(execution.handoffs.length, 'defined')],
@@ -296,9 +331,9 @@ export function agentRows(key, data) {
       ? gateway.agents.find(item => canonicalAgentKey(item?.id) === key) : null;
     rows.push(['Sessions', number(agent?.sessionCount) ?? 'Unavailable']);
   }
-  for (const runtime of runtimes.filter(runtime => ['scout', 'openclaw'].includes(runtime))) {
-    rows.push([runtime === 'scout' ? 'Work boards' : 'Private boards', publication(runtime)]);
-    rows.push([runtime === 'scout' ? 'Work sources' : 'Private sources', coverage(runtime)]);
+  for (const runtime of runtimes.filter(runtime => runtime === 'openclaw')) {
+    rows.push(['Private boards', publication(runtime)]);
+    rows.push(['Private sources', coverage(runtime)]);
   }
   if (!runtimes.length) rows.push(['Board publication', boards
     ? publishedReports.length ? `${publishedReports.length} published; runtime coverage unverified`
@@ -439,8 +474,22 @@ export async function openAgentDestination(template, component, {
     const resolved = globalThis.SNFXBoardProducts.resolveLink(component, boardSlug);
     component = resolved.role; boardSlug = resolved.slug;
   }
+  if (template === 'command' && component === 'envoy'
+      && (!boardSlug || boardSlug === 'openclaw-envoy-presentation-draft-queue')) {
+    const view = ['executive', 'markdown', 'history'].includes(boardView) ? boardView : 'executive';
+    if (doc.body?.dataset.frostStandalone === 'true') {
+      win.location.assign(`/?socialView=draft-queue&socialDraftView=${view}#social`);
+      return { ok: true, navigating: true };
+    }
+    if (typeof win.openFrostAgentBoard !== 'function') return { ok: false, error: 'Social navigation is unavailable.' };
+    const result = await win.openFrostAgentBoard(component, boardSlug, view);
+    if (result.ok) leave();
+    return result;
+  }
   const gridActions = template === 'command' && component === 'grid';
   if (gridActions) { template = 'architecture'; component = null; }
+  const forgeSection = template === 'command' && component === 'forge';
+  if (forgeSection) { template = 'forge'; component = null; }
   if (template === 'command' && component === 'hearth'
       && boardSlug === 'openclaw-hearth-presentation-household-pulse') {
     template = 'heart'; component = null;
@@ -448,7 +497,7 @@ export async function openAgentDestination(template, component, {
   const destination = sectionDestination(template, doc);
   if (!destination) {
     if (doc.body?.dataset.frostStandalone !== 'true'
-      || !['command', 'architecture', 'kometa', 'heart'].includes(template)) {
+      || !['command', 'architecture', 'kometa', 'heart', 'forge'].includes(template)) {
       return { ok: false, error: 'Section is not available.' };
     }
     try {
@@ -462,6 +511,7 @@ export async function openAgentDestination(template, component, {
         return { ok: false, error: 'Section is unavailable or ambiguous.' };
       }
       const params = new URLSearchParams();
+      if (forgeSection) params.set('forgeView', ['executive', 'markdown', 'history'].includes(boardView) ? boardView : 'executive');
       if (gridActions) {
         params.set('architectureTab', 'actions');
         params.set('architectureView', ['executive', 'markdown', 'history'].includes(boardView) ? boardView : 'executive');
@@ -483,6 +533,12 @@ export async function openAgentDestination(template, component, {
   }
   if (template === 'heart' && typeof win.openHeartSection === 'function') {
     const result = win.openHeartSection();
+    if (result.ok) leave();
+    return result;
+  }
+  if (forgeSection) {
+    if (typeof win.openForgeSection !== 'function') return { ok: false, error: 'Forge navigation is unavailable.' };
+    const result = await win.openForgeSection(boardView);
     if (result.ok) leave();
     return result;
   }
@@ -733,13 +789,12 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
           if (bound) { shownActions.add(bound.key); actionNavigation(context, bound.item, bound.board); }
           const privateRuntime = sourceBoard.visibility === 'private'
             && sourceBoard.metadata?.action_runtime === 'openclaw' && sourceBoard.metadata?.trust_domain === 'private';
-          const workRuntime = sourceBoard.metadata?.action_runtime === 'scout' && sourceBoard.metadata?.trust_domain === 'work';
           const prompt = document.createElement('textarea');
           prompt.readOnly = true;
           prompt.rows = 4;
           prompt.value = globalThis.SNFXExecutiveBoards.followupPrompt(sourceBoard, item);
           prompt.setAttribute('aria-label', `Reviewed follow-up prompt for ${item.title}`);
-          const copy = text('button', 'frost-cc-widget-link', workRuntime ? 'Copy for Scout' : 'Copy follow-up prompt');
+          const copy = text('button', 'frost-cc-widget-link', 'Copy follow-up prompt');
           copy.type = 'button';
           const copyStatus = text('span', 'frost-cc-agent-note', '');
           copyStatus.setAttribute('role', 'status');
@@ -759,9 +814,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
             review.title = 'Re-read the current private item and prepare a draft. You review and send it; existing approvals still apply.';
             context.append(review);
           }
-          context.append(text('p', 'frost-cc-agent-note', workRuntime
-            ? 'Send the reviewed prompt to Scout in Work; never to private OpenClaw.'
-            : privateRuntime ? 'Review before sending. Consequential actions still require approval.'
+          context.append(text('p', 'frost-cc-agent-note', privateRuntime ? 'Review before sending. Native action approvals still apply.'
               : 'Verify runtime ownership before sending this prompt.'), copyStatus);
           details.append(summary, context);
           card.followups.set(id, { details, summary, prompt, copy });
@@ -838,6 +891,8 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
 
   function sourcesFor(key) {
     if (key === 'curator') return ['media'];
+    if (key === 'echo') return ['boards', 'tasks', 'gateway'];
+    if (key === 'nexus') return ['boards', 'tasks'];
     if (key === 'grid') return ['architecture', 'topology', 'stack', 'gateway', 'boards'];
     if (key === 'aureus') return ['market', 'boards'];
     return ['boards', ...(['sentinel', 'hearth'].includes(key) ? ['home'] : [])];

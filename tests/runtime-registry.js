@@ -58,6 +58,9 @@ check('public registry separates direct, agent, work, voice, STT, TTS and tools'
   assert.strictEqual(openclaw.supportsDelegation, false);
   assert.strictEqual(openclaw.supportsToolEvents, false);
   assert.strictEqual(registry.find((r) => r.id === 'copilot').canStartTasks, false);
+  assert.strictEqual(registry.find((r) => r.id === 'copilot').enabled, false);
+  assert.strictEqual(registry.find((r) => r.id === 'copilot').availability, 'disabled');
+  assert.strictEqual(registry.find((r) => r.id === 'copilot').supportsRepositoryContext, false);
   assert.strictEqual(registry.find((r) => r.id === 'openclaw-talk').canStartTasks, false);
   assert.strictEqual(registry.find((r) => r.id === 'openclaw-talk').supportsStreaming, false);
   assert.strictEqual(registry.find((r) => r.id === 'local').dataBoundary, 'local');

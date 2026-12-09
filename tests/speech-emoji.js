@@ -315,7 +315,7 @@ test('control: methodBody returns real method bodies', () => {
   // Vacuity probe. A body that is short, or that lacks the thing every one of
   // these methods provably does, means the extractor is misaligned and the
   // assertions below are inspecting the wrong text.
-  for (const sig of ['async _synthesizeSpeech(text)', 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true } = {})']) {
+  for (const sig of ['async _synthesizeSpeech(text, latency = null)', 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null } = {})']) {
     const body = methodBody(vcCode, sig);
     assert.ok(body.length > 200, `${sig} body is only ${body.length} chars; ` +
       'the extractor is misaligned');
@@ -325,7 +325,7 @@ test('control: methodBody returns real method bodies', () => {
 });
 
 test('markup cleaning preserves numeric comparisons, numbered issues and C sharp', () => {
-  const clean = new Function('text', methodBody(vcCode, '_cleanForSpeech(text)'));
+  const clean = new Function('text', methodBody(vcCode, '\n  _cleanForSpeech(text)'));
   assert.strictEqual(clean('<strong>Report</strong>\n# Summary\nC# and issue #42: 3 < 5 and 8 > 4.'),
     'Report\nSummary\nC# and issue #42: 3 < 5 and 8 > 4.');
 });
@@ -341,18 +341,15 @@ test('only English Frost voices opt in at the real request-boundary helper', () 
   }
 });
 
-test('_cleanForSpeech does NOT strip emoji (it feeds the transcript)', () => {
-  const body = methodBody(vcCode, '_cleanForSpeech(text)');
+test('_cleanForSpeech does NOT strip emoji', () => {
+  const body = methodBody(vcCode, '\n  _cleanForSpeech(text)');
   assert.ok(
     !/sanitizeForSpeech|stripEmoji|Emoji_Presentation|Extended_Pictographic/.test(body),
-    'Emoji removal has been moved into _cleanForSpeech. Its return value is ' +
-    'passed as `syncText` and revealed on screen, so this deletes emoji from ' +
-    'the VISIBLE conversation. The owner asked not to HEAR them, not to lose ' +
-    'them. Sanitise at the TTS request boundary instead.',
+    'Emoji removal belongs at the TTS request boundary.',
   );
 });
 
-for (const sig of ['async _synthesizeSpeech(text)', 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true } = {})']) {
+for (const sig of ['async _synthesizeSpeech(text, latency = null)', 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null } = {})']) {
   test(`${sig.replace(/async |\(.*/g, '')} sanitises before the TTS request`, () => {
     const body = methodBody(vcCode, sig);
     assert.ok(/sanitizeForSpeech\(/.test(body),
@@ -368,8 +365,8 @@ for (const sig of ['async _synthesizeSpeech(text)', 'async speak(text, { syncTex
 }
 
 test('speak() reveals the untouched syncText, not the sanitised copy', () => {
-  const body = methodBody(vcCode, 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true } = {})');
-  assert.ok(/onResponse\(syncText\)/.test(body),
+  const body = methodBody(vcCode, 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null } = {})');
+  assert.ok(/\(onReveal \|\| this\.onResponse\)\(syncText\)/.test(body),
     'the emoji-only skip path must still reveal syncText, or an emoji-only ' +
     'message disappears from the transcript entirely');
   assert.ok(!/onResponse\(spoken\)/.test(body),
@@ -378,12 +375,10 @@ test('speak() reveals the untouched syncText, not the sanitised copy', () => {
 });
 
 test('the emoji-only skip path hands the voice loop back', () => {
-  const body = methodBody(vcCode, 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true } = {})');
+  const body = methodBody(vcCode, 'async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null } = {})');
   const skip = body.slice(0, body.indexOf('try {'));
-  assert.ok(/_afterSpeaking\(\)/.test(skip),
-    'speak() returns early for an emoji-only message without calling ' +
-    '_afterSpeaking(), so Frost never resumes listening and a single emoji ' +
-    'silently ends the conversation');
+  assert.ok(/_endConversation\(\)/.test(skip),
+    'a silent response must return to wake mode without opening a follow-up');
 });
 
 test('speechText.js is loaded by index.html as a classic script', () => {

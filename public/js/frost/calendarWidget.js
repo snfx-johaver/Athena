@@ -52,16 +52,24 @@ export function createCalendarWidget(options = {}) {
     content: settingsContent, close: () => settingsDialog.close(), closeLabel: 'Close calendar settings', document: doc });
   const fields = new Map();
   let config = validate({}), calendars = [], frame = null, active = false, generation = 0, selected = null;
-  let ready = false, discoveryPending = false, readsPending = 0, readFailures = [], discoveryFailures = [];
+  let bridge = null, frameNonce = '';
+  let ready = false, discoveryPending = false, calendarsLoaded = false, readsPending = 0, readFailures = [], discoveryFailures = [];
   let configurationId = 0, displayReady = false, queuedCommands = [];
   const controllers = new Set();
   const eventDialogs = new Set();
+  function discoveryIssues() {
+    const missing = calendarsLoaded && config.entities.some(entry => !calendars.some(
+      calendar => calendar.entityId === (typeof entry === 'string' ? entry : entry.entity)));
+    return [...discoveryFailures, ...(missing ? ['Some selected calendars are unavailable. Refresh to retry discovery.'] : [])];
+  }
   const notice = (text, error = false) => {
+    const issues = error ? [] : discoveryIssues();
+    if (issues.length) { text = [text, ...issues].join(' '); error = true; }
     for (const target of [status, settingsStatus]) {
       target.textContent = text; target.dataset.state = error ? 'error' : 'ready';
     }
   };
-  function post(type, payload = {}) { frame?.contentWindow?.postMessage({ channel: 'frost-calendar', type, ...payload }, win.location.origin); }
+  function post(type, payload = {}) { bridge?.postMessage({ type, ...payload }); }
   function theme() {
     if (!frame) return;
     const style = win.getComputedStyle(panel);
@@ -71,7 +79,7 @@ export function createCalendarWidget(options = {}) {
       : win.matchMedia('(prefers-color-scheme: dark)').matches });
   }
   function sendConfig() {
-    if (!ready) return;
+    if (!ready || !calendarsLoaded) return;
     displayReady = false;
     post('configure', { configurationId: ++configurationId, config, calendars, language: doc.documentElement.lang || win.navigator.language || 'en',
       timeZone: win.SNFXTime?.preferences.siteTimeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -156,7 +164,7 @@ export function createCalendarWidget(options = {}) {
   }
   const calendarChoices = node('div', 'frost-calendar-choices');
   const advanced = node('textarea'); advanced.rows = 10; advanced.maxLength = 60000;
-  advanced.setAttribute('aria-label', 'Advanced Calendar Card Pro options');
+  advanced.setAttribute('aria-label', 'Advanced calendar options');
   function field(label, input, parent = settings) {
     const wrapper = node('label', 'frost-native-field', label); wrapper.append(input); parent.append(wrapper); return input;
   }
@@ -169,7 +177,7 @@ export function createCalendarWidget(options = {}) {
     catch (error) { notice(error.message, true); return; }
     for (const controller of controllers) controller.abort();
     generation++; readsPending = 0; readFailures = []; discoveryFailures = [];
-    discoveryPending = false; selected = null; calendars = [];
+    discoveryPending = false; calendarsLoaded = false; selected = null; calendars = [];
     options.onConfig?.(config); post('reset'); void discoverCalendars();
   });
   settings.append(discover, calendarChoices);
@@ -223,11 +231,8 @@ export function createCalendarWidget(options = {}) {
   }
   const extras = node('details'); extras.append(node('summary', '', 'All options'));
   extras.append(node('p', 'frost-native-message', 'Layout overrides, filters, labels and typography.'));
-  field('Calendar Card Pro options (JSON)', advanced, extras);
-  const reference = node('a', '', 'Option reference');
-  reference.href = 'https://calendar-card-pro.alexpfau.com/reference/configuration';
-  reference.target = '_blank'; reference.rel = 'noopener noreferrer';
-  extras.append(reference); settings.append(extras);
+  field('Calendar options (JSON)', advanced, extras);
+  settings.append(extras);
   const save = node('button', '', 'Apply settings'); save.type = 'submit'; settings.append(save);
   function renderSettings(value = config, updateJson = true) {
     agent.value = value.agentId;
@@ -344,8 +349,10 @@ export function createCalendarWidget(options = {}) {
         }));
       });
       discoveryFailures = failures;
+      calendarsLoaded = true;
       renderSettings(); sendConfig();
-      if (failures.length) notice(failures.join(' '), true);
+      const issues = discoveryIssues();
+      if (issues.length) notice(issues.join(' '), true);
       else if (!config.entities.length) notice('Choose calendars using the settings cogwheel.');
       else notice('Calendars loaded.');
     } catch (error) { if (active && token === generation) notice(error.message, true); }
@@ -424,20 +431,30 @@ export function createCalendarWidget(options = {}) {
     } catch (failure) { if (active && token === generation) notice(failure.message, true); }
   }
   function createFrame() {
+    frameNonce = [...win.crypto.getRandomValues(new Uint8Array(16))]
+      .map(value => value.toString(16).padStart(2, '0')).join('');
     frame = node('iframe', 'frost-calendar-frame');
-    frame.title = 'Calendar'; frame.src = '/ui/calendar.html?v=10';
-    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    frame.title = 'Calendar'; frame.src = `/ui/calendar.html?v=13#${frameNonce}`;
+    frame.setAttribute('sandbox', 'allow-scripts');
     frame.setAttribute('allow', 'fullscreen'); frame.referrerPolicy = 'no-referrer';
     host.append(frame);
   }
-  async function message(event) {
-    if (!active || event.source !== frame?.contentWindow || event.origin !== win.location.origin
-        || event.data?.channel !== 'frost-calendar') return;
-    const data = event.data, token = generation;
-    if (data.type === 'ready') { ready = true; sendConfig(); return; }
+  function connectFrame(event) {
+    if (!active || !frame || event.source !== frame.contentWindow || event.origin !== 'null'
+        || event.data?.channel !== 'frost-calendar' || event.data.nonce !== frameNonce
+        || event.ports?.length !== 1) return;
+    bridge?.close();
+    const port = event.ports[0];
+    bridge = port;
+    port.onmessage = ({ data }) => { if (active && bridge === port) return message(data, port); };
+    ready = true; sendConfig();
+  }
+  async function message(data, port) {
+    if (!data || typeof data !== 'object') return;
+    const token = generation;
     if (data.type === 'configured' && data.configurationId === configurationId) {
       displayReady = true;
-      for (const action of queuedCommands) post(action === 'refresh' ? 'refresh' : 'command', { action });
+      for (const action of queuedCommands) post('command', { action });
       queuedCommands = [];
       return;
     }
@@ -465,46 +482,56 @@ export function createCalendarWidget(options = {}) {
         ...(calendar.accountId ? { accountId: calendar.accountId } : {}),
         ...(calendar.provider === 'google' ? { account: calendar.account } : {}), calendarId: calendar.id,
         start: data.start, end: data.end });
-      if (token !== generation) return;
+      if (token !== generation || port !== bridge) return;
       post('result', { requestId: data.requestId, events: result.events });
       checkedAt = result.checkedAt;
     } catch (error) {
-      if (active && token === generation) {
+      if (active && token === generation && port === bridge) {
         selected = null; readFailures.push(error.message);
         post('result', { requestId: data.requestId, error: error.message }); notice(error.message, true);
       }
     } finally {
-      if (token === generation) {
-        readsPending--;
-        const failures = [...discoveryFailures, ...readFailures];
+      if (token === generation) readsPending--;
+      if (token === generation && port === bridge) {
+        const failures = [...discoveryIssues(), ...readFailures];
         if (failures.length) notice([...new Set(failures)].join(' '), true);
         else if (!readsPending && checkedAt) notice(`Updated ${new Date(checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
       }
     }
   }
-  win.addEventListener('message', message);
+  win.addEventListener('message', connectFrame);
   win.addEventListener('snfx:time-settings', sendConfig);
   const themeObserver = new win.MutationObserver(theme);
   themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode'] });
-  function stop() {
-    active = false; generation++; ready = false; discoveryPending = false;
-    if (settingsDialog.open) settingsDialog.close();
-    for (const dialog of eventDialogs) dialog.close();
+  function clearReads() {
+    generation++; discoveryPending = false; calendarsLoaded = false; discover.disabled = false;
     displayReady = false; queuedCommands = [];
     readsPending = 0; readFailures = []; discoveryFailures = [];
     for (const controller of controllers) controller.abort();
-    controllers.clear(); frame?.remove(); frame = null; calendars = []; selected = null;
+    controllers.clear(); calendars = []; selected = null;
   }
-  function refresh() { if (active) { selected = null; post('refresh'); if (!calendars.length) void discoverCalendars(); } }
+  function stop() {
+    active = false; ready = false; clearReads();
+    if (settingsDialog.open) settingsDialog.close();
+    for (const dialog of eventDialogs) dialog.close();
+    bridge?.close(); bridge = null; frameNonce = '';
+    frame?.remove(); frame = null;
+  }
+  function refresh() {
+    if (!active || discoveryPending) return;
+    selected = null;
+    if (!calendars.length || discoveryIssues().length) void discoverCalendars();
+    else post('refresh');
+  }
   function command(value) {
     if (!active || !value) return null;
     if (value.action === 'view') changeView(value.view);
-    else if (['refresh', 'next', 'previous'].includes(value.action)) {
+    else if (value.action === 'refresh') refresh();
+    else if (['next', 'previous'].includes(value.action)) {
       if (!displayReady) {
         if (queuedCommands.length >= 10) throw new Error('Calendar is still loading. Try again shortly.');
         queuedCommands.push(value.action);
-      } else if (value.action === 'refresh') refresh();
-      else { selected = null; post('command', { action: value.action }); }
+      } else { selected = null; post('command', { action: value.action }); }
     }
     else return null;
     return { handled: true, message: value.action === 'view' ? 'Calendar layout updated.'
@@ -515,16 +542,21 @@ export function createCalendarWidget(options = {}) {
     if (options.surface === 'page' && !config.accountIds.length) notice('Choose a connected personal account in Settings.');
     else void discoverCalendars();
   }, stop, clear() { stop(); config = validate({}); renderSettings(); notice('Sign in to load your calendar.'); },
-  destroy() { stop(); themeObserver.disconnect(); win.removeEventListener('message', message); win.removeEventListener('snfx:time-settings', sendConfig); },
+  destroy() { stop(); themeObserver.disconnect(); win.removeEventListener('message', connectFrame); win.removeEventListener('snfx:time-settings', sendConfig); },
   configure(value) {
     if (settingsDialog.open || [...eventDialogs].some(dialog => dialog.open)) return false;
-    config = validate(value || {}); views.value = config.view; selected = null;
+    const next = validate(value || {});
+    if (JSON.stringify(next) === JSON.stringify(config)) return true;
+    const sourceKeys = ['sources', 'accountIds', 'agentId', 'googleAgentId', 'googleAccount'];
+    const sourceChanged = sourceKeys.some(key => JSON.stringify(next[key]) !== JSON.stringify(config[key]));
+    config = next; views.value = config.view; selected = null;
     if (active) {
-      stop(); active = true; createFrame(); void loadAccounts();
-      if (options.surface !== 'page' || config.accountIds.length) void discoverCalendars();
-      else notice('Choose a connected personal account in Settings.');
+      if (sourceChanged) {
+        clearReads(); post('reset'); void loadAccounts();
+        if (options.surface !== 'page' || config.accountIds.length) void discoverCalendars();
+        else notice('Choose a connected personal account in Settings.');
+      } else sendConfig();
     }
-    else sendConfig();
     return true;
   },
   config: () => config, command,

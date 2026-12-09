@@ -10,6 +10,7 @@ const { searchSearxng } = require('../lib/searxngSearch');
 const { transcriptionLanguage, allowedTranscriptionLanguages } = require('../lib/transcriptionLanguage');
 const { initialSiteContent } = require('../lib/initialSiteContent');
 const { sanitizeContent } = require('../lib/contentSections');
+const { speechLatencyMetadata } = require('../lib/ttsProvider');
 
 const root = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
@@ -136,7 +137,7 @@ async function main() {
       getSttRoute: () => speechMode || 'local', getTtsRoute: () => speechMode || 'coqui',
       getOpenAIKey: () => '', getFrostEnabled: () => true,
       transcriptionLanguage, allowedTranscriptionLanguages, previewText: () => 'fixture',
-      AbortController, AbortSignal, bindClientAbandonment,
+      AbortController, AbortSignal, bindClientAbandonment, performance, speechLatencyMetadata,
       elevenlabsSpeech: require('../lib/elevenlabsSpeech'),
       azureSpeech: require('../lib/azureSpeech'),
       STT_TIMEOUT_MS: Number(server.match(/^const STT_TIMEOUT_MS = (\d+);/m)?.[1]),

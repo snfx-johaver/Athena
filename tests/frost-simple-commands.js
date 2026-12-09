@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const persona = require('../public/js/frost/persona');
 persona.configure({ assistantName: 'Frost', userDisplayName: 'Joris Haverkort' });
+const { responsePolicyDetailsMessage, withResponsePolicyDetails } = require('../lib/aiResponsePolicy');
 const { buildClockContext, currentTimeAnswer } = require('../lib/frostClock');
 const root = path.join(__dirname, '..');
 const app = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
@@ -84,6 +85,8 @@ function serverContext() {
     resolveMcpTrustBoundary: () => ({ trust: 'private', privateMcpAllowed: true }),
     unifiRouteDecision: () => null, runUnifiTurn: async () => { throw new Error('unexpected UniFi turn'); },
     responsePolicyMessage: () => ({ role: 'system', content: 'Response policy' }),
+    responsePolicyDetailsMessage,
+    withResponsePolicyDetails,
     responsibilitySummary: () => null,
     setSiteRagHeaders: (res, value) => res.setHeader('X-SNFX-RAG', value),
     setExecutionVisibilityHeaders: (res, value) => { res.execution = value; },
@@ -144,8 +147,10 @@ function serverContext() {
     assert.doesNotMatch(persona.core, /cognitive architecture|chief of staff|Second Brain/);
     for (const prompt of [persona.written(), persona.voice()]) {
       assert.match(prompt, /existing delegated authority/);
-      assert.match(prompt, /Never create permissions or waive runtime/);
-      assert.match(prompt, /Keep work and private contexts separate/);
+      assert.match(prompt, /Never invent permissions or bypass native execution controls/);
+      assert.match(prompt, /ask only before external send, pay or delete/);
+      assert.match(prompt, /one private system; reason across permitted contexts/);
+      assert.doesNotMatch(prompt, /Keep work and private contexts separate/);
       assert.match(prompt, /machine-only receipts and closed JSON keep their exact schema/);
       assert.match(prompt, /Care through usefulness, earned autonomy, truth before confidence/);
     }
@@ -182,6 +187,33 @@ function serverContext() {
       FrostSourcePolicy: require('../public/js/frost/sourcePolicy') }, Promise };
     vm.runInNewContext(clientFunction('resolveMcpTurnRoute') + '\nthis.resolve = resolveMcpTurnRoute;', context);
     assert.equal(await context.resolve('Hey,Frost'), null);
+  });
+
+  await check('native Chat voice keeps conversation foreground and explicit work in background', async () => {
+    async function runVoice(query, route) {
+      const run = client('', 'agent', 'openclaw');
+      run.window.SNFXNativeAgentModeEnabled = true;
+      Object.assign(run.context, {
+        backgroundTasksEnabled: true, experience: 'chat', browserConversationGeneration: 1,
+        nativeComposer: { prepare: () => [] }, tryNativeBrowserNavigation: () => null,
+        resolveMcpTurnRoute: async () => route,
+        doAgentTask: (...args) => { run.calls.push(['native-task', ...args]); return Promise.resolve({ status: 'completed' }); },
+        doChat: (...args) => { run.calls.push(['direct-chat', ...args]); return Promise.resolve(); },
+        acknowledgeBackgroundTask: promise => { run.calls.push(['background']); return promise; },
+      });
+      await run.window._frostTryAgentTask(query, { voiceTiming: { id: 'timing' } });
+      return run.calls;
+    }
+    const conversation = await runVoice('Say hello in two short sentences.', { route: 'agent' });
+    assert.equal(conversation.find(call => call[0] === 'native-task')[5].backgroundTask, false);
+    assert(!conversation.some(call => call[0] === 'background'));
+    const simple = await runVoice('Hey,Frost', null);
+    assert.equal(simple.find(call => call[0] === 'native-task')[5].backgroundTask, undefined);
+    const delegated = await runVoice('Ask GRID to tell me the time', { route: 'agent' });
+    assert.equal(delegated.find(call => call[0] === 'native-task')[5].backgroundTask, true);
+    assert(delegated.some(call => call[0] === 'background'));
+    const direct = await runVoice('A normal question', { route: 'conversation' });
+    assert.equal(direct.find(call => call[0] === 'direct-chat')[2].voiceInput, true);
   });
 
   await check('MUST-FAIL controls detect removal of typed and spoken simple-route guards', async () => {

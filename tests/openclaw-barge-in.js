@@ -568,6 +568,101 @@ try {
       await stoppedRecording;
       assert.equal(shortAnswers, 1, 'A genuine short answer while listening still reaches STT');
 
+      const followStates = [];
+      const follow = new VoiceController({}, { onStateChange: state => followStates.push(state) });
+      follow.beginConversation();
+      follow.resumeListening = () => {};
+      follow._startSttStream = () => {};
+      follow._convertToWav = async () => new Blob([new Uint8Array(6000)]);
+      follow._fetchWithRetry = async () => { throw new Error('measured silence must not reach STT'); };
+      now = 100000;
+      amplitude = 0;
+      await follow.startRecording({ followUp: true });
+      follow.mediaRecorder.ondataavailable({ data: new Blob(['silence']) });
+      for (let index = 0; index < 79; index++) { now += 100; poll(); }
+      assert.equal(follow.isRecording, true, 'the follow-up remains open through 7.9 seconds');
+      assert(followStates.some(state => state.isRecording), 'follow-up exposes the listening state');
+      now += 200; poll();
+      await stoppedRecording;
+      assert.equal(follow.conversationActive, false, 'silence returns to wake-word mode');
+      assert.equal(follow.isRecording, false);
+
+      const quietFollow = new VoiceController({}, { onStateChange() {} });
+      quietFollow.beginConversation();
+      quietFollow.resumeListening = () => {};
+      quietFollow._startSttStream = () => {};
+      quietFollow._convertToWav = async () => new Blob([new Uint8Array(6000)]);
+      quietFollow._blobToBase64 = async () => 'audio';
+      quietFollow._fetchWithRetry = async () => ({ ok: true, json: async () => ({ text: 'Quiet answer.' }) });
+      let quietFollowTurns = 0;
+      quietFollow._doChat = async () => { quietFollowTurns++; };
+      now = 200000;
+      amplitude = 8;
+      await quietFollow.startRecording({ followUp: true });
+      quietFollow.mediaRecorder.ondataavailable({ data: new Blob(['quiet speech']) });
+      for (let index = 0; index < 81; index++) { now += 100; poll(); }
+      await stoppedRecording;
+      assert.equal(quietFollowTurns, 1, 'quiet speech below the endpointing threshold still reaches STT');
+
+      let queuedFollow;
+      const realFakeTimeout = globalThis.setTimeout;
+      globalThis.setTimeout = callback => { queuedFollow = callback; return 2; };
+      const gatedFollow = new VoiceController({}, { onStateChange() {} });
+      gatedFollow.beginConversation();
+      gatedFollow.resumeListening = () => {};
+      gatedFollow._httpBargeInMonitor = true;
+      let followStarts = 0;
+      gatedFollow.startRecording = options => { assert.equal(options.followUp, true); followStarts++; };
+      gatedFollow._afterSpeaking();
+      assert.equal(followStarts, 0, 'follow-up cannot begin synchronously with playback completion');
+      queuedFollow();
+      assert.equal(followStarts, 0, 'follow-up waits for a stopping barge-in recorder');
+      assert.equal(typeof gatedFollow._followUpAfterMonitor, 'function');
+      gatedFollow.muted = true;
+      gatedFollow._followUpAfterMonitor();
+      assert.equal(followStarts, 0, 'a stale recorder callback cannot restart capture while muted');
+      gatedFollow.muted = false;
+      gatedFollow._followUpAfterMonitor();
+      assert.equal(followStarts, 1, 'the deferred callback starts the follow-up once it is safe');
+
+      const acquiringFollow = new VoiceController({}, { onStateChange() {} });
+      acquiringFollow.beginConversation();
+      acquiringFollow.isSpeaking = true;
+      acquiringFollow.resumeListening = () => {};
+      let finishBargeAcquire;
+      let acquiredFollowStarts = 0;
+      acquiringFollow.startRecording = options => {
+        if (options.bargeIn) {
+          acquiringFollow.isRecording = true;
+          return new Promise(resolve => { finishBargeAcquire = resolve; });
+        }
+        assert.equal(options.followUp, true);
+        acquiredFollowStarts++;
+        return Promise.resolve();
+      };
+      acquiringFollow._armHttpBargeIn();
+      acquiringFollow.isSpeaking = false;
+      acquiringFollow._afterSpeaking();
+      queuedFollow();
+      assert.equal(acquiredFollowStarts, 0, 'capture acquisition must finish before the follow-up');
+      acquiringFollow.isRecording = false;
+      finishBargeAcquire();
+      for (let index = 0; index < 5; index++) await Promise.resolve();
+      assert.equal(acquiredFollowStarts, 1, 'a late cancelled barge-in acquisition resumes the follow-up');
+
+      let realtimeDelay;
+      globalThis.setTimeout = (callback, delay) => { queuedFollow = callback; realtimeDelay = delay; return 2; };
+      const realtimeFollow = new VoiceController({}, { onStateChange() {} });
+      realtimeFollow.beginConversation();
+      realtimeFollow.resumeListening = () => {};
+      realtimeFollow.realtimeWs = { close() {}, onclose() { throw new Error('intentional close must not fall back'); } };
+      realtimeFollow._armRealtimeFollowUp();
+      assert.equal(realtimeDelay, 8000, 'realtime follow-up uses the configured default window');
+      assert.equal(realtimeFollow.isRecording, true);
+      queuedFollow();
+      assert.equal(realtimeFollow.conversationActive, false, 'realtime silence returns to wake mode');
+      globalThis.setTimeout = realFakeTimeout;
+
       amplitude = 0;
       await recording.startRecording({ bargeIn: true });
       for (let index = 0; index < 20; index += 1) {
@@ -684,6 +779,7 @@ try {
       blob: async () => new Blob(['audio']),
     });
     standalone._noteTtsEngine = () => {};
+    standalone.resumeListening = () => {};
     standalone._armHttpBargeIn = () => { standaloneArmed += 1; };
     standalone._continueConversation = () => { continued += 1; return true; };
     const speaking = standalone.speak('A standalone greeting.');
@@ -776,6 +872,7 @@ try {
       onStateChange() {},
       onError: (error) => streamingErrors.push(error),
     });
+    streaming.resumeListening = () => {};
     streaming._armHttpBargeIn = () => {};
     streaming._cleanForSpeech = (text) => text;
     streaming._synthesizeSpeech = async () => ({
@@ -896,6 +993,12 @@ try {
       'late delegated receipt must not reset the replacement voice state');
     assert.strictEqual(modelVoice.isProcessing, true);
     newerPending.finish();
+
+    let extraRearms = 0;
+    modelVoice.tryAgentTask = async () => ({ status: 'direct_chat', speechHandled: true });
+    modelVoice._continueConversation = () => { extraRearms++; return true; };
+    await modelVoice._doChat('A routed direct voice question.');
+    assert.equal(extraRearms, 0, 'a direct speech owner controls its own follow-up');
 
     await import('./chatStream.js');
     const revealOrder = [];
@@ -1208,15 +1311,15 @@ try {
       "if (false) {\n        const error = new Error('Transcription returned HTTP ' + res.status);",
       'non-OK STT must surface a specific visible failure'],
     ['room-floor admission', 'if (isMeasuredRoomFloor(this._turnAcoustics))',
-      'if (false)', 'room floor must not reach the recognizer'],
+      'if (false)', 'silence returns to wake-word mode'],
     ['typed microphone boundary', 'const armed = voiceInput && !this.muted',
       'const armed = !this.muted', 'typed turn must not acquire voice ownership'],
-    ['typed speech rearm', 'if (voiceInput && !this._continueConversation(400, true))',
-      'if (!this._continueConversation(400, true))', 'typed speech continued the voice conversation'],
-    ['typed speech failure rearm', 'if (voiceInput && !this._continueConversation(400, false))',
-      'if (!this._continueConversation(400, false))', 'typed speech continued the voice conversation'],
-    ['typed emoji rearm', 'if (voiceInput) this._afterSpeaking();',
+    ['typed speech rearm', 'if (voiceInput) this._afterSpeaking();',
       'this._afterSpeaking();', 'typed speech continued the voice conversation'],
+    ['typed speech failure rearm', 'if (voiceInput) this._endConversation();\n    }\n  }\n\n  getVisualAudioSources',
+      'this._endConversation();\n    }\n  }\n\n  getVisualAudioSources', 'typed terminal paths must never resume microphone listening'],
+    ['typed emoji rearm', 'if (syncText) (onReveal || this.onResponse)(syncText);\n      if (voiceInput) this._endConversation();',
+      'if (syncText) (onReveal || this.onResponse)(syncText);\n      this._endConversation();', 'typed terminal paths must never resume microphone listening'],
     ['container header', 'preRoll.push(e.data);',
       'preRoll.push(e.data); if (preRoll.length > 4) preRoll.shift();',
       'barge-in must retain the original WebM container header'],
@@ -1345,13 +1448,20 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   const speechUpdates = [];
   const speechFinishes = [];
   let speechStops = 0;
+  let voiceEnds = 0;
   let releasePlayback;
   let recovery;
   let recoveryStops = 0;
   function element() {
-    return { textContent: '', innerHTML: '', appendChild() {}, append() {}, replaceChildren() {} };
+    return {
+      textContent: '', innerHTML: '', children: [],
+      appendChild(child) { this.children.push(child); },
+      append(child) { this.children.push(child); },
+      replaceChildren(...children) { this.children = children; },
+    };
   }
   const voice = {
+    _endConversation() { voiceEnds++; },
     beginPendingModelTurn(cancel, inputOptions) {
       const turn = { cancel, inputOptions, finished: false, finish(options) {
         this.finished = true; this.options = options;
@@ -1362,6 +1472,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   };
   if (nativePlayback) voice.createNativeSpeech = options => ({
     update(text) { speechUpdates.push({ text, options }); },
+    modelDelta() {},
     stop() { speechStops++; },
     finish(text) {
       speechFinishes.push(text);
@@ -1420,11 +1531,11 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
     appendExecutionVisibility(node, metadata) { node.metadata = metadata; },
     persistDurableMessage() {}, recordActivity() {}, chatFailureMessage: () => 'Model failed',
     readExecutionVisibility: () => null, readRagSources: () => [],
-    applyRequestPathSignal() {}, appendRagCitations() {},
+    applyRequestPathSignal() {}, appendRagCitations(node) { node.citationsAdded = true; },
   };
   sandbox.document.dispatchEvent = event => events.push(event);
   sandbox.CustomEvent = class { constructor(type, options) { this.type = type; this.detail = options.detail; } };
-  sandbox.fetch = (url, options) => new Promise(resolve => requests.push({ url, options, resolve }));
+  sandbox.fetch = (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject }));
   sandbox.window.snfxCsrfFetch = (url, options) => {
     if (url.endsWith('/cancel')) {
       requests.push({ url, options });
@@ -1446,6 +1557,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   return { sandbox, requests, messages, voiceTurns, events, speechUpdates, speechFinishes,
     releasePlayback() { assert(releasePlayback, 'speech playback must have begun'); releasePlayback(); },
     get speechStops() { return speechStops; },
+    get voiceEnds() { return voiceEnds; },
     get recovery() { return recovery; }, get recoveryStops() { return recoveryStops; } };
 }
 
@@ -1473,6 +1585,82 @@ async function appPendingControls(source) {
     'typed response must not own a microphone monitor');
   assert.equal(ordinary.events.filter(e => e.type === 'frost-response').length, 1,
     'direct typed completion must emit exactly one spoken answer');
+
+  for (const failure of ['http401', 'http500', 'fetch']) {
+    for (const voiceInput of [true, false]) {
+      const direct = appHarness(source, false, true);
+      const started = direct.sandbox.doChat(undefined, voiceInput ? { voiceInput: true } : undefined);
+      if (failure === 'fetch') direct.requests[0].reject(new Error('Network unavailable'));
+      else direct.requests[0].resolve({
+        ok: false, status: failure === 'http401' ? 401 : 500,
+        headers: new Headers(), json: async () => ({ reason: 'synthetic_failure' }),
+      });
+      await started;
+      assert.equal(direct.voiceEnds, voiceInput ? 1 : 0,
+        `${failure} must end only a voice conversation before speech is created`);
+      assert.equal(direct.speechUpdates.length, 0);
+      assert.equal(direct.sandbox.chatInFlight, false);
+      assert.equal(direct.messages.at(-1).textContent, 'Model failed');
+    }
+  }
+
+  {
+    const direct = appHarness(source, false, true);
+    const pendingReads = [];
+    let completed = false;
+    const started = direct.sandbox.doChat(undefined, { voiceInput: true })
+      .then(() => { completed = true; });
+    direct.requests[0].resolve({ ok: true, headers: new Headers(), body: { getReader() {
+      return { read: () => new Promise(resolve => pendingReads.push(resolve)) };
+    } } });
+    await settle();
+    const sendFrame = async (text) => {
+      assert(pendingReads.length, 'the actual chat reader is waiting for a frame');
+      pendingReads.shift()({ done: false, value: Buffer.from(text) });
+      await settle();
+    };
+    await sendFrame('data: {"choices":[{"delta":{"content":"First sentence. "}}]}\n\n');
+    assert.equal(direct.speechUpdates.length, 1, 'speech receives the first sentence before EOF');
+    assert.equal(direct.messages[0].innerHTML, '', 'the voice answer is hidden before playback');
+    direct.speechUpdates[0].options.onReveal('First sentence.');
+    assert.equal(direct.messages[0].innerHTML, 'First sentence.', 'playback start reveals the first sentence');
+    await sendFrame('data: {"choices":[{"delta":{"content":"Second sentence."}}]}\n\n');
+    assert.equal(direct.messages[0].innerHTML, 'First sentence.', 'later text remains hidden before playback');
+    direct.speechUpdates[1].options.onReveal(' Second sentence.');
+    assert.equal(direct.messages[0].innerHTML, 'First sentence. Second sentence.');
+    await sendFrame('data: [DONE]\n\n');
+    pendingReads.shift()({ done: true });
+    await settle();
+    assert.equal(direct.speechFinishes.length, 1);
+    assert.equal(completed, false, 'voice turn remains active until playback ends');
+    assert.equal(direct.messages[0].citationsAdded, undefined, 'citations wait for the voice answer');
+    assert.equal(direct.events.filter(event => event.type === 'frost-response').length, 0,
+      'voice output must not replay the complete answer at EOF');
+    direct.releasePlayback();
+    await started;
+    assert.equal(completed, true);
+    assert.equal(direct.messages[0].citationsAdded, true, 'voice completion preserves citations');
+  }
+
+  {
+    const direct = appHarness(source, false, true);
+    let resolveRead;
+    const started = direct.sandbox.doChat(undefined, { voiceInput: true });
+    direct.requests[0].resolve({ ok: true, headers: new Headers(), body: { getReader() {
+      return { read: () => new Promise(resolve => { resolveRead = resolve; }) };
+    } } });
+    await settle();
+    resolveRead({ done: false, value: Buffer.from('data: {"choices":[{"delta":{"content":"An interrupted sentence. "}}]}\n\n') });
+    await settle();
+    const reveal = direct.speechUpdates[0].options.onReveal;
+    direct.sandbox.activeClientTurn.interrupt();
+    assert(direct.speechStops > 0, 'interruption stops the direct voice queue');
+    reveal('A stale sentence.');
+    assert.equal(direct.messages[0].innerHTML, '', 'late playback cannot reveal interrupted text');
+    resolveRead({ done: true });
+    await started;
+    assert.equal(direct.events.filter(event => event.type === 'frost-response').length, 0);
+  }
 
   for (const surface of ['text', 'voice']) {
     const native = appHarness(source);
@@ -1510,6 +1698,13 @@ async function appPendingControls(source) {
       preview('A native answer. ');
       assert.equal(native.speechUpdates.length, 1, 'owned native deltas must reach speech before terminal');
       assert.equal(native.speechUpdates[0].options.voiceInput, surface === 'voice');
+      if (surface === 'voice' && outcome === 'completed') {
+        assert(!native.messages[0].children.some(child => child.textContent.includes('A native answer')),
+          'voice preview must not reveal the answer before playback starts');
+        native.speechUpdates[0].options.onReveal('A native answer.');
+        assert(native.messages[0].children.some(child => child.textContent === 'A native answer.'),
+          'voice preview reveals the sentence when playback starts');
+      }
       assert.equal(native.speechFinishes.length, 0, 'preview playback must not wait for final completion');
       if (outcome === 'reconnect') {
         native.recovery.onReconnecting();
@@ -1525,6 +1720,10 @@ async function appPendingControls(source) {
       if (['completed', 'reconnect'].includes(outcome)) {
         assert.equal(native.speechFinishes.length, 1, 'terminal completes the existing speech owner once');
         if (surface === 'voice') assert.equal(settled, false, 'voice transport must await playback completion');
+        if (surface === 'voice' && outcome === 'completed') {
+          assert.equal(native.messages[0].children[0].innerHTML, '',
+            'terminal answer must not render in full before playback completes');
+        }
         native.releasePlayback();
       } else {
         assert.equal(native.speechFinishes.length, 0, 'failed or unowned results must stop, not finish speech');

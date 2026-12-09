@@ -228,11 +228,19 @@ async function withFetch(fake, fn) {
           title: 'Public',
           slug: 'public',
           visibility: 'public',
+        }, {
+          source_type: 'frost_board',
+          owner_username: 'reader@example.com',
+          metadata: { board_slug: 'openclaw-envoy-presentation-social-engagement', agent_key: 'envoy' },
+        }, {
+          source_type: 'frost_board',
+          owner_username: 'reader@example.com',
+          metadata: { board_slug: 'openclaw-envoy-presentation-draft-queue', agent_key: 'envoy' },
         }],
       };
     },
   };
-  await withFetch(
+  const matches = await withFetch(
     async () => response({ body: { data: [{ embedding: [0.1, 0.2, 0.3] }] } }),
     async () => rag.search('query', {
       db: searchDb,
@@ -245,6 +253,8 @@ async function withFetch(fake, fn) {
       limit: 99,
     })
   );
+  assert.deepStrictEqual(matches.map(row => row.metadata?.board_slug || row.slug),
+    ['public', 'openclaw-envoy-presentation-draft-queue']);
   assert.match(captured.sql, /source_type = ANY\(\$2::text\[\]\)/);
   assert.match(captured.sql, /visibility = 'public'/);
   assert.match(captured.sql, /owner_username IS NOT NULL AND owner_username = \$6/);
@@ -303,6 +313,10 @@ async function withFetch(fake, fn) {
             body_md: 'Board body',
             visibility: 'private',
             updated_at: new Date(),
+          }, {
+            id: '00000000-0000-0000-0000-000000000013',
+            slug: 'envoy-social-engagement',
+            body_md: 'Retired content must not be reindexed',
           }] };
         }
         if (/FROM knowledge_documents/.test(sql)) {
@@ -331,6 +345,7 @@ async function withFetch(fake, fn) {
       rootDir: fixtureRoot,
       dataDir: path.join(fixtureRoot, 'data'),
     });
+    assert.ok(!sources.some(source => source.metadata?.board_slug === 'envoy-social-engagement'));
     assert.deepStrictEqual(
       new Set(sources.map(source => source.sourceType)),
       new Set(rag.SUPPORTED_SOURCE_TYPES)
@@ -473,8 +488,9 @@ async function withFetch(fake, fn) {
   assert.strictEqual(dedupedContext.sources.length, 1,
     'duplicate and materially irrelevant sources must not reach citation headers');
   assert.match(serverSource, /const boardMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*clean\s*:\s*await withAgentBoardContext\(clean, req, res\);\s*if \(stopIfChatRequestEnded\(\)\) return undefined;\s*const modelMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*boardMessages\s*:\s*await withSiteRag\(boardMessages, req, res\)/);
+  assert.match(serverSource, /const responseModelMessages = withResponsePolicyDetails\(modelMessages, responsePolicyDetails\);/);
   assert.match(serverSource, /withMcpToolInstructions\(modelMessages/);
-  assert.match(serverSource, /runOpenclawAgentTurn\(\{[\s\S]*messages: modelMessages/);
+  assert.match(serverSource, /runOpenclawAgentTurn\(\{[\s\S]*messages: responseModelMessages/);
   assert.match(serverSource, /surface \|\| ''\)\.trim\(\)\.toLowerCase\(\) === 'voice'/);
 
   assert.match(appSource, /function appendRagCitations/);

@@ -32,7 +32,7 @@ const WIDGET_CONTEXT_PATTERNS = [
   ['section-metrics', /\b(social(?: widget|metrics|stats|scheduler)?|website sections?|website actions?|section metrics|blog metrics|site sections?)\b/i],
   ['github', /\b(github|repository activity|repo activity)\b/i],
   ['agent-nexus', /\b(nexus (?:agent|widget|board)|(?:agent|widget|board) nexus|communication (?:widget|boards?)|(?:widget|boards?) communication)\b/i],
-  ['agent-hub', /\b(hub (?:agent|widget|board)|(?:agent|widget|board) hub)\b/i],
+  ['agent-echo', /\b(echo (?:agent|widget|board)|(?:agent|widget|board) echo|ai health|frost health)\b/i],
   ['agent-atlas', /\b(atlas (?:agent|widget|board)|(?:agent|widget|board) atlas)\b/i],
   ['agent-sentinel', /\b(sentinel (?:agent|widget|board)|(?:agent|widget|board) sentinel)\b/i],
   ['agent-forge', /\b(forge (?:agent|widget|board)|(?:agent|widget|board) forge)\b/i],
@@ -78,8 +78,8 @@ const WIDGET_COMMAND_TARGETS = [
   ['browser-tasks', 'Browser Tasks', ['browser']],
   ['agent-tasks', 'Agent tasks', ['delegated tasks']],
   ['system-security', 'Home Security', ['security', 'System security']],
-  ['agent-nexus', 'Communication', ['nexus', 'nexus agent', 'agent nexus']],
-  ['agent-hub', 'Hub', ['hub agent', 'agent hub']],
+  ['agent-nexus', 'Nexus', ['communication', 'nexus agent', 'agent nexus']],
+  ['agent-echo', 'Echo', ['echo agent', 'agent echo', 'ai health', 'frost health']],
   ['agent-atlas', 'Atlas', ['atlas agent', 'agent atlas']],
   ['agent-sentinel', 'Sentinel', ['sentinel agent', 'agent sentinel']],
   ['agent-forge', 'Forge', ['forge agent', 'agent forge']],
@@ -430,7 +430,7 @@ export function agentCardPresentationIntent(text, agentKey) {
   if (typeof text !== 'string' || typeof agentKey !== 'string') return false;
   const normalizedKey = agentKey.trim().toLowerCase();
   const names = new Set([
-    'nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper',
+    'nexus', 'echo', 'atlas', 'sentinel', 'forge', 'keeper',
     'curator', 'grid', 'hearth', 'aureus', 'pulse', 'envoy',
   ]);
   if (!names.has(normalizedKey)) return false;

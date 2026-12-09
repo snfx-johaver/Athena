@@ -179,12 +179,45 @@ function createAgentFabricRepository(pool) {
       return rows[0] || null;
     },
 
+    async getNativeSourceTask(sessionKey, runId) {
+      const { rows } = await pool.query(
+        `SELECT ${taskProjection('t')} FROM frost_agent_tasks t
+         WHERE t.runtime_id = 'openclaw' AND t.status = 'running'
+           AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND t.repository_context->'nativeAgent'->>'sessionKey' = $1
+           AND t.repository_context->'nativeAgent'->>'runId' = $2`, [sessionKey, runId]);
+      return rows.length === 1 ? rows[0] : null;
+    },
+
+    async claimTaskMessage(taskId, owner, messageId, fingerprint) {
+      const { rows } = await pool.query(
+        `INSERT INTO frost_agent_task_inputs (task_id, message_id, fingerprint)
+         SELECT id, $3, $4 FROM frost_agent_tasks
+         WHERE id = $1 AND owner = $2 AND status = 'running'
+           AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+         ON CONFLICT DO NOTHING RETURNING *, TRUE AS created`, [taskId, owner, messageId, fingerprint]);
+      if (rows[0]) return rows[0];
+      const existing = await pool.query(
+        `SELECT i.* FROM frost_agent_task_inputs i JOIN frost_agent_tasks t ON t.id = i.task_id
+         WHERE i.task_id = $1 AND t.owner = $2 AND i.message_id = $3`, [taskId, owner, messageId]);
+      return existing.rows[0] || null;
+    },
+
+    async finishTaskMessage(taskId, messageId, fingerprint, result) {
+      const { rowCount } = await pool.query(
+        `UPDATE frost_agent_task_inputs SET result = $4::jsonb
+         WHERE task_id = $1 AND message_id = $2 AND fingerprint = $3 AND result IS NULL`,
+        [taskId, messageId, fingerprint, JSON.stringify(result)]);
+      if (rowCount !== 1) throw new Error('Native steering receipt changed before persistence');
+    },
+
     async getActiveNativeConversationTask(owner, conversationId) {
       const { rows } = await pool.query(
         `SELECT ${taskProjection('t')} FROM frost_agent_tasks t
          WHERE t.owner = $1 AND t.runtime_id = 'openclaw'
            AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
            AND t.repository_context->'nativeAgent'->>'conversationId' = $2
+           AND t.repository_context->'nativeAgent'->>'executionMode' IS DISTINCT FROM 'background'
            AND t.status IN ('queued', 'running', 'delegated', 'waiting_for_approval', 'cancellation_requested')
          ORDER BY t.created_at DESC LIMIT 1`, [owner, conversationId]);
       return rows[0] || null;
@@ -210,9 +243,19 @@ function createAgentFabricRepository(pool) {
         params.push(String(filters.status));
         where += ` AND t.status = $${params.length}`;
       }
+      if (filters.forgeConversationId) {
+        params.push(String(filters.forgeConversationId));
+        where += ` AND t.agent_id = 'forge'
+          AND t.repository_context->'forge'->>'conversationId' = $${params.length}
+          AND t.repository_context->'execution'->>'operation' IN ('implementation.plan', 'github.write')`;
+      }
       params.push(Math.min(Math.max(parseInt(filters.limit, 10) || 100, 1), 200));
       const { rows } = await pool.query(
-        `SELECT ${taskProjection('t')},
+        `SELECT ${filters.forgeConversationId ? `(
+                  SELECT a.status FROM frost_agent_approvals a
+                  WHERE a.task_id = t.id AND a.source_kind = 'forge-draft'
+                  ORDER BY a.requested_at DESC LIMIT 1
+                ) AS forge_draft_approval_status, ` : ''}${taskProjection('t')},
                 COALESCE((
                   SELECT COUNT(*)::int
                   FROM frost_agent_approvals a
@@ -663,6 +706,17 @@ function createAgentFabricRepository(pool) {
         [taskId, runtimeId, FORGE_DRAFT_APPROVAL]
       );
       return rows[0] || null;
+    },
+
+    async listUnclaimedNativeTasks(afterId = null) {
+      const { rows } = await pool.query(
+        `SELECT t.id FROM frost_agent_tasks t
+         WHERE t.runtime_id = 'openclaw' AND t.status = 'queued'
+           AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND ($1::uuid IS NULL OR t.id > $1::uuid)
+           AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
+         ORDER BY t.id LIMIT 100`, [afterId]);
+      return rows;
     },
 
     async recoverNativeTasks(activeTaskIds = []) {

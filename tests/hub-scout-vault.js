@@ -41,10 +41,16 @@ async function main() {
         userComment: 'Prepare a short private confirmation question; do not send.',
         idempotencyKey: '12345678-1234-4234-9234-123456789abc',
         env: { FROST_SCOUT_HUB_ACTIONS_ENABLED: 'true' } });
-      assert(!prepared.error, prepared.error);
+      if (type === 'send') assert.match(prepared.error, /runtime is not allowed/);
+      else assert(!prepared.error, prepared.error);
       return { id, board_slug: board.slug, board_checksum: board.checksum, agent_key: 'hub',
         item_id: item.id, item_label: item.label, capability: item.capability, action_type: type,
-        authorization_mode: prepared.action.authorizationMode, action_payload: prepared.action.actionPayload,
+        authorization_mode: type === 'send' ? 'prepare' : prepared.action.authorizationMode,
+        action_payload: type === 'send' ? {
+          fingerprint: actions.actionFingerprint(board, item), preview: item.suggested_action || item.label,
+          target: item.target, payload: item.payload, feedback: {},
+          user_comment: 'Prepare a short private confirmation question; do not send.',
+        } : prepared.action.actionPayload,
         requested_at: new Date().toISOString(), expires_at: new Date(Date.now() + 3600000).toISOString(),
         lease_expires_at: new Date(Date.now() + 900000).toISOString() };
     };
@@ -88,7 +94,7 @@ async function main() {
       assert.equal(projectHub(root, [{ name: 'Fixture Person', role: 'employee' }]).action_items[0].id, item.id);
       fs.writeFileSync(file, original);
     });
-    await check('actual private source route denies anonymous/cross-person reads and serves only safe projection', async () => {
+    await check('retired HUB source route denies anonymous reads and never reopens retained work context', async () => {
       const express = require('express');
       const app = express();
       const serverText = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
@@ -97,7 +103,7 @@ async function main() {
       const end = serverText.indexOf("app.get('/api/frost/boards'", start);
       new Function('app', 'requireAuth', 'dal', 'frostHubTeam', 'logger', serverText.slice(start, end))(
         app, (req, res, next) => req.headers['x-fixture-auth'] === 'yes' ? next() : res.sendStatus(401),
-        { frost: { listBoards: async () => [board] } }, require('../lib/frostHubTeam'),
+        { frost: { listBoards: async () => assert.fail('Retired route must not query work records') } }, require('../lib/frostHubTeam'),
         { error: () => assert.fail('Unexpected source route failure') });
       const server = app.listen(0, '127.0.0.1');
       await new Promise(resolve => server.once('listening', resolve));
@@ -105,14 +111,13 @@ async function main() {
         const url = `http://127.0.0.1:${server.address().port}/api/frost/hub/sources/${member.id}/pulse`;
         assert.equal((await fetch(url)).status, 401);
         const response = await fetch(url, { headers: { 'x-fixture-auth': 'yes' } });
-        assert.equal(response.status, 200);
+        assert.equal(response.status, 410);
         assert.match(response.headers.get('cache-control'), /no-store/);
-        assert.match(response.headers.get('content-type'), /^text\/plain/);
         const content = await response.text();
-        assert(content.includes('Completion is unknown'));
+        assert(content.includes('retired'));
         assert(!content.includes('PRIVATE'));
         assert.equal((await fetch(url.replace(member.id, 'different-person'),
-          { headers: { 'x-fixture-auth': 'yes' } })).status, 404);
+          { headers: { 'x-fixture-auth': 'yes' } })).status, 410);
       } finally { await new Promise(resolve => server.close(resolve)); }
     });
     await check('unsafe roots, missing alias and changed source controls fail', () => {

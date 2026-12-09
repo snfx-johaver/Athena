@@ -198,6 +198,40 @@ async function main() {
     assert.match(stalled.heard[0].message, /Timed out after 15ms/);
     assert.equal(stalled.listener._pendingTranscriptions, 0);
   } finally { stalled.listener.stop(); }
+
+  let requests = 0;
+  const limited = fixture(async () => {
+    requests++;
+    return { ok: false, status: 429, headers: { get: () => '1' } };
+  });
+  try {
+    const listener = limited.listener;
+    await listener.start();
+    const recorder = listener._recorder;
+    await listener._send([new Blob(['limited'])]);
+    assert.equal(recorder.state, 'inactive', 'The rolling recorder stops while the budget is refused');
+    assert.equal(listener._recorder, null);
+    assert.equal(listener._maySend(Date.now()), false);
+    assert.match(limited.heard[0].message, /rate limited; retrying in 1 seconds/);
+    await listener._send([new Blob(['must not send'])]);
+    assert.equal(requests, 1);
+    listener.pause();
+    listener.resume();
+    assert.equal(listener._recorder, null, 'Pause and resume cannot bypass the cooldown');
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    assert.equal(listener._recorder.state, 'recording', 'Recording resumes after the server deadline');
+    assert.equal(limited.heard.at(-1), null, 'The expired rate-limit notice is cleared');
+    listener._throttle(null);
+    assert(listener._retryAt - Date.now() > 59000, 'Missing Retry-After uses a bounded fallback');
+    listener._retryAt = 0;
+    const deadline = Date.now() + 15000;
+    listener._throttle(new Date(deadline).toUTCString());
+    assert(listener._retryAt <= deadline && listener._retryAt > Date.now() + 13000,
+      'HTTP-date Retry-After is honored');
+    listener.stop();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(listener._recorder, null, 'A stopped listener cannot be rearmed by the timer');
+  } finally { limited.listener.stop(); }
   console.log('Wake capture lifecycle: pending permission cancellation/recovery, recorder failures, overlapping state, stale callbacks and body-deadline controls passed.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

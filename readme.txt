@@ -1514,7 +1514,7 @@ snfx-online/
       snfx-unifi/
         index.mjs             Native GRID Network and Protect API tools
         client.mjs            Pinned HTTPS, scoped credentials, bounded reads and typed effects
-        controls.mjs          Native approval requests and final GRID effect guards
+        controls.mjs          Current native authority and exact reversible GRID effect guards
         openclaw.plugin.json  Direct UniFi plugin manifest
       package-board-publisher.js Standalone extension dependency closure and SHA-256 manifest
       package-keeper-native.js Standalone Keeper package with canonical presentation dependency closure
@@ -1539,6 +1539,7 @@ snfx-online/
       snfx-board-publisher/
         BOARD-CONTRACT.md     Structured executive metadata, action bindings and legacy Markdown compatibility
         index.mjs             OpenClaw agent_end hook and authenticated board publisher
+        task-tools.mjs        Native task session start, progress, exact steering and cancellation
         action-consumer.mjs   Leased action claims, exact agent dispatch and durable receipt replay
         payload.mjs           Stable bounded *-life Command Centre payload builder
         knowledge-sync.mjs    Allowlisted knowledge projection and read-only retrieval tools
@@ -1598,6 +1599,7 @@ snfx-online/
     envoyQueueEvidence.js     Owner-bound native saved-draft evidence and Admin reader binding
     execPolicyRebuild.js      Native execution policy rebuild
     frostPresentation.js      Native presentation projection
+    frostBackgroundTasks.js   Background task feature flag resolution
     instanceMedia.js          Instance media
     instanceMusic.js          Durable instance music catalogue and built-in removal settings
     instancePresentation.js   Instance presentation
@@ -1617,6 +1619,7 @@ snfx-online/
     keeperInventorySources.js Keeper inventory sources
     keeperKnowledge.js        Keeper knowledge
     keeperKnowledgeProjection.js Stock Knowledge vocabulary, source identity and explicit relationship reconciliation
+    keeperLockDiagnostics.js Bounded privacy-safe Keeper transaction diagnostics
     keeperNativeRouter.js     Native Keeper routes
     keeperOntology.js         Keeper ontology
     keeperRouter.js           Keeper routes
@@ -1726,6 +1729,7 @@ snfx-online/
                               that the gateway client reads
     copilotIntegrationSettings.js Copilot settings, secret masking and Scout aliases
     openclawAgent.js          Paired OpenClaw agent turns and device-token storage
+    openclawPreflightDiagnostic.js Allowlisted native admission failure diagnostics
     openclawCapabilityScope.js Exact native applied-scope receipt correlation (dormant)
     homeAssistantOpenclaw.js  Fail-closed HEARTH routing, structured HA receipts and follow-up entity context
     unifiOpenclaw.js          GRID-only direct UniFi routing and audited execution receipts
@@ -1745,6 +1749,7 @@ snfx-online/
     forgeDelivery.js         Forge issue draft validation and approval constants
     forgeReadiness.js        Evidence-based Forge Gateway readiness
     forgeSettings.js         Forge repository, model and timeout settings
+    githubIntegration.js     Shared GitHub credential selection and repository settings
     markdownWorkspace.js      Native bounded Markdown browsing and revision-checked saves
     mediaWidgets.js           Authenticated native Sonos and Spotify widget bridge
     nativeBrowser.js          Owner-bound native Browser dashboard UI transport
@@ -1899,6 +1904,7 @@ snfx-online/
       native-execution-details.js Collapsed, silent, lazy OpenClaw activity disclosure
       embedding-status.js     Truthful indexed/total RAG status presentation
       admin.js                Admin panel logic
+      githubAdmin.js          Unified GitHub integration settings and read-only access checks
       account-security.js     Local MFA/passkey/recovery enrollment and system access-token management
       scene.js                Three.js 3D scene
       frost/
@@ -2037,6 +2043,9 @@ snfx-online/
     envoy-scheduler-draft.js ENVOY scheduler drafts
     exec-policy-rebuild.js   Native execution policy rebuild
     frost-admin-runtime.js   Admin runtime load/save controls
+    frost-background-tasks-flag.js Background task setting defaults and resolution
+    frost-background-task-speech.js Idle-aware background task speech delivery
+    frost-background-tasks-wiring.js Background task UI and server wiring
     frost-install.js         Opt-in native installer packaging and private lifecycle isolation
     frost-onboarding.js      Selected-job receipts, no-replay, shared locks and browser rejecting controls
     frost-hologram.js        Shared hologram rendering
@@ -2053,6 +2062,7 @@ snfx-online/
     instance-settings-persistence.js Instance settings migration and persistence
     keeper-composed-acceptance.js Disposable composed Keeper integration
     keeper-content-discovery.js Content admission, native batch bounds, provenance, authority and Off controls
+    keeper-discovery-postgres.js Disposable PostgreSQL completion, abort and reconciliation controls
     keeper-extensions.js    Keeper graph/vector contracts
     keeper-graph-sync.js    Keeper graph synchronization lifecycle controls
     keeper-image-compatibility.js Disposable database image compatibility
@@ -2076,6 +2086,7 @@ snfx-online/
     frost-experiences-browser.cjs Disposable real-browser project editor and preview acceptance
     forge-board.js           Forge board mapping and health evidence
     forge-settings.js        Forge settings defaults and readiness evidence
+    github-integration.js    Shared credential selection, conflicts, removal and Admin controls
     code-workspace.js        Native Quick project diff controls
     native-reply-media.js     Native media delivery, persistence, downloads and rejecting controls
     openclaw-runtime-patches.js Generic native patch and transactional preflight controls

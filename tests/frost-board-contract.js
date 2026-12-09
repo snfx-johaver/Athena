@@ -105,6 +105,14 @@ function buildNormalise(mutate) {
 
 const normaliseFrostBoard = buildNormalise();
 
+check('retired Social Engagement rejects ingest without affecting the private draft queue', () => {
+  for (const slug of ['openclaw-envoy-presentation-social-engagement', 'envoy-social-engagement']) {
+    const result = normaliseFrostBoard(fixtureBoard(slug), knownTabKeys);
+    assert.match(result.error, /Social Engagement is retired/);
+  }
+  assert.ok(normaliseFrostBoard(fixtureBoard('openclaw-envoy-presentation-draft-queue'), knownTabKeys).board);
+});
+
 // Runs the extracted ingest loop against fakes, and hands back everything the
 // route would have emitted: the JSON body, the audit log call, and the security
 // log call. The last of those is the one that matters for the secrets check.
@@ -169,7 +177,7 @@ check('MUST-FAIL CONTROL: the extraction really executes server.js', () => {
   // Guards the failure that makes every check below meaningless. If the
   // extracted slices stopped containing the logic, the fakes would happily
   // agree with us about nothing.
-  assert.ok(/visibility: raw\.public === true/.test(normaliseSrc),
+  assert.ok(/visibility: 'private'/.test(normaliseSrc) && /publicationError/.test(normaliseSrc),
     'the extracted normaliser no longer contains the visibility decision');
   assert.ok(/errors\.push\(\{ slug: raw && raw\.slug, error \}\)/.test(ingestSrc),
     'the extracted ingest loop no longer contains the per-board error push');
@@ -195,13 +203,14 @@ const INSTANCE_AGENT_KEYS = require('./fixtures/board-roles.json').map(role => r
 // server.js builds this from dal.frost.agents() + FROST_STATIC_TABS. The seed is
 // the only thing that puts rows in frost_agents on a fresh deploy, so this is
 // the same set by construction.
-const knownTabKeys = new Set([...INSTANCE_AGENT_KEYS, ...STATIC_TAB_KEYS]);
+const knownTabKeys = new Set([...INSTANCE_AGENT_KEYS, ...STATIC_TAB_KEYS,
+  ...require('../integrations/openclaw/frost-core/personas.cjs').PERSONAS.map(persona => persona.id)]);
 
 // The contract as Scout publishes it. Typed out deliberately: this is the OTHER
 // side of the agreement, so it must NOT be derived from our own source, or the
 // two would drift together and agree all the way into production.
 const CONTRACT_AGENT_KEYS = [
-  'nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper', 'curator', 'grid',
+  'nexus', 'echo', 'atlas', 'sentinel', 'forge', 'keeper', 'curator', 'grid',
   'hearth', 'aureus', 'pulse', 'envoy',
   'mcp', 'governance', 'council-map', 'overview',
 ];
@@ -226,24 +235,14 @@ check('MUST-FAIL CONTROL: an orphan key is actually detected', () => {
 // ---------------------------------------------------------------------------
 
 const CURRENT_SLUGS = [
-  'hub-one-on-one-prep',
-  'hub-progress',
-  'scout-hub-personal-goals',
-  'atlas-cto-radar',
-  'atlas-learning-readiness',
-  'sentinel-status',
-  'sentinel-boundary-watch',
-  'scout-forge-repository-status',
-  'scout-keeper-source-coverage',
-  'keeper-reflection-digest',
-  'aureus-ai-spend-work',
-  'scout-envoy-draft-queue',
-  'envoy-social-engagement',
+  'openclaw-echo-presentation-frost-health',
+  'openclaw-atlas-presentation-research-learning',
+  'openclaw-envoy-presentation-draft-queue',
 ];
 
 // Fixture at the CURRENT payload shape: every field the publisher sends.
 function fixtureBoard(slug) {
-  const agentKey = slug.replace(/^scout-/, '').split('-')[0];
+  const agentKey = slug.replace(/^(?:scout|openclaw)-/, '').split('-')[0];
   return {
     slug,
     agent_key: agentKey,
@@ -253,14 +252,29 @@ function fixtureBoard(slug) {
     body_md: `## ${slug}\n\n- first point\n- second point\n`,
     source_path: `_meta/frost/dashboards/${slug}.md`,
     checksum: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
-    metadata: { generator: 'publish-frost-boards', schema: 2 },
+    metadata: { producer: 'openclaw', schema: 2 },
     synopsis: { status: 'green', headline: 'All clear', items: ['one', 'two'] },
   };
 }
 
 const FIXTURE = CURRENT_SLUGS.map(fixtureBoard);
 
-check('all architecture work products are accepted, and none is orphaned', async () => {
+check('retired Work roles reject canonical, historical and newly invented publications', async () => {
+  const retired = ['sentinel-status', 'sentinel-boundary-watch', 'scout-forge-repository-status',
+    'scout-keeper-source-coverage', 'keeper-reflection-digest', 'aureus-ai-spend-work'];
+  const payload = retired.map(fixtureBoard);
+  for (const role of ['sentinel', 'forge', 'keeper', 'aureus']) {
+    payload.push({ ...fixtureBoard(`${role}-new-report`), metadata: { trust_domain: 'work' } });
+  }
+  const { body } = await runIngest(payload, knownTabKeys);
+  assert.strictEqual(body.accepted, 0);
+  assert.strictEqual(body.rejected, payload.length);
+  for (const slug of retired) {
+    assert.match(normaliseFrostBoard({ ...fixtureBoard(slug), metadata: {} }, knownTabKeys).error, /retired/);
+  }
+});
+
+check('all canonical private research, ECHO and social products are accepted without orphaning', async () => {
   const { body } = await runIngest(FIXTURE, knownTabKeys);
   assert.strictEqual(body.accepted, FIXTURE.length, `accepted ${body.accepted} of ${FIXTURE.length}`);
   assert.strictEqual(body.rejected, 0, `rejected: ${JSON.stringify(body.errors)}`);
@@ -282,15 +296,15 @@ function norm(raw) {
 }
 
 check('every contract field is STORED, not just tolerated', () => {
-  const b = norm(fixtureBoard('atlas-cto-radar'));
-  assert.strictEqual(b.slug, 'atlas-cto-radar');
+  const b = norm(fixtureBoard('openclaw-atlas-presentation-research-learning'));
+  assert.strictEqual(b.slug, 'openclaw-atlas-presentation-research-learning');
   assert.strictEqual(b.agentKey, 'atlas');
   assert.strictEqual(b.category, 'Operations');
-  assert.strictEqual(b.title, 'CTO Pulse');
-  assert.strictEqual(b.metadata.product_id, 'cto-pulse');
-  assert.strictEqual(b.summary, 'Summary for atlas-cto-radar');
+  assert.strictEqual(b.title, 'Research & Learning');
+  assert.strictEqual(b.metadata.product_id, 'research-learning');
+  assert.strictEqual(b.summary, 'Summary for openclaw-atlas-presentation-research-learning');
   assert.ok(b.bodyMd.includes('first point'), 'body_md was not stored');
-  assert.strictEqual(b.sourcePath, '_meta/frost/dashboards/atlas-cto-radar.md');
+  assert.strictEqual(b.sourcePath, '_meta/frost/dashboards/openclaw-atlas-presentation-research-learning.md');
   assert.strictEqual(b.checksum, 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678');
   assert.strictEqual(b.synopsis.headline, 'All clear');
 });
@@ -316,7 +330,7 @@ check('unknown metadata does NOT fail the board', () => {
 
 check('known legacy private identities are canonicalized at ingestion', () => {
   const b = norm({
-    slug: 'openclaw-keeper-presentation-knowledge-browser',
+    slug: 'openclaw-keeper-presentation-source-coverage',
     agent_key: 'keeper-life',
     metadata: {
       producer: 'openclaw',
@@ -324,7 +338,7 @@ check('known legacy private identities are canonicalized at ingestion', () => {
       sessionKey: 'agent:keeper-life:session-1',
     },
   });
-  assert.strictEqual(b.slug, 'openclaw-keeper-presentation-knowledge-browser');
+  assert.strictEqual(b.slug, 'openclaw-keeper-presentation-source-coverage');
   assert.strictEqual(b.agentKey, 'keeper');
   assert.strictEqual(b.metadata.agentId, 'keeper');
   assert.strictEqual(b.metadata.sessionKey, 'agent:keeper:session-1');
@@ -343,36 +357,35 @@ check('retired or invented Council products cannot be recreated by Scout or Open
     ['curator', 'openclaw-curator-presentation-media-pulse'],
     ['atlas', 'openclaw-atlas-presentation-cto-pulse'],
     ['grid', 'openclaw-grid-presentation-invented-product'],
+    ['keeper', 'openclaw-keeper-presentation-knowledge-browser'],
+    ['pulse', 'openclaw-pulse-presentation-quiet-weekly-review'],
   ]) {
     assert.ok(normaliseFrostBoard({ slug, agent_key, metadata: { producer: 'openclaw' } }, knownTabKeys).error,
       `${slug} must not create another product`);
   }
 });
 
-check('Scout publisher metadata is completed with the work trust domain', () => {
-  const b = norm({
-    slug: 'keeper-reflection-digest',
-    agent_key: 'keeper',
+check('Scout publisher metadata is rejected rather than activating work authority', () => {
+  const result = normaliseFrostBoard({
+    slug: 'atlas-cto-radar',
+    agent_key: 'atlas',
     metadata: { publisher: 'frost-snfx-board-publisher' },
-  });
-  assert.strictEqual(b.metadata.producer, 'scout');
-  assert.strictEqual(b.metadata.action_runtime, 'scout');
-  assert.strictEqual(b.metadata.trust_domain, 'work');
+  }, knownTabKeys);
+  assert.match(result.error, /retired/);
+  assert(!result.board);
 });
 
-check('declared runtime wins over contradictory producer trust metadata', () => {
-  const b = norm({
-    slug: 'openclaw-keeper-presentation-knowledge-browser',
-    agent_key: 'keeper',
-    metadata: {
-      producer: 'scout',
-      action_runtime: 'openclaw',
-      trust_domain: 'work',
-    },
-  });
-  assert.strictEqual(b.metadata.producer, 'openclaw');
-  assert.strictEqual(b.metadata.action_runtime, 'openclaw');
-  assert.strictEqual(b.metadata.trust_domain, 'private');
+check('declared private runtime cannot launder contradictory work metadata', () => {
+  for (const work of [{ producer: 'scout' }, { producer: ' Scout ' },
+    { trust_domain: ' WORK ' }, { trustDomain: 'work' }, { runtime: ' SCOUT ' },
+    { publisher: ' FROST-SNFX-BOARD-PUBLISHER ' }]) {
+    const result = normaliseFrostBoard({
+      slug: 'openclaw-keeper-presentation-source-coverage', agent_key: 'keeper',
+      metadata: { producer: 'openclaw', action_runtime: 'openclaw', trust_domain: 'private', ...work },
+    }, knownTabKeys);
+    assert.match(result.error, /retired/);
+    assert(!result.board);
+  }
 });
 
 check('metadata large enough for action indexes is stored within the bounded cap', () => {
@@ -491,7 +504,7 @@ check('MUST-FAIL CONTROL: acceptance is really being measured', () => {
 // ---------------------------------------------------------------------------
 
 check('a board with no visibility field is PRIVATE', () => {
-  assert.strictEqual(norm(fixtureBoard('atlas-cto-radar')).visibility, 'private');
+  assert.strictEqual(norm(fixtureBoard('openclaw-atlas-presentation-research-learning')).visibility, 'private');
 });
 
 check('ingest passes effective publication visibility into canonical operational catalogue', () => {
@@ -499,11 +512,11 @@ check('ingest passes effective publication visibility into canonical operational
     metadata: { producer: 'openclaw', action_runtime: 'openclaw' } };
   assert.strictEqual(norm(raw).metadata.action_items.length, 1);
   for (const fields of [{ public: true }, { visibility: 'public' }, { visibility: 'authenticated' }]) {
-    assert.strictEqual(norm({ ...raw, ...fields }).metadata.action_items, undefined);
+    assert.match(normaliseFrostBoard({ ...raw, ...fields }, knownTabKeys).error, /private/);
   }
 });
 
-check('only a literal boolean true makes a board public', () => {
+check('public opt-in is rejected and near-miss public flags never expose content', () => {
   // Default deny has to survive the near misses, which is where it usually
   // fails: JSON from a shell pipeline arrives as strings remarkably often.
   [['true', 'string'], [1, 'number'], ['yes', 'word'], [{}, 'object'], [[], 'array']]
@@ -512,8 +525,7 @@ check('only a literal boolean true makes a board public', () => {
       assert.strictEqual(b.visibility, 'private',
         `public: ${what} leaked a board to the public surface`);
     });
-  assert.strictEqual(norm({ slug: 'p', public: true }).visibility, 'public',
-    'an explicit opt-in no longer works, so the flag is dead rather than strict');
+  assert.match(normaliseFrostBoard({ slug: 'p', public: true }, knownTabKeys).error, /private/);
 });
 
 check('all work products land private by default', async () => {
@@ -524,7 +536,7 @@ check('all work products land private by default', async () => {
 
 check('MUST-FAIL CONTROL: the default-deny check detects default-allow', () => {
   const inverted = buildNormalise(s =>
-    s.replace('visibility: raw.public === true', 'visibility: raw.public !== false'));
+    s.replace("visibility: 'private'", "visibility: raw.public !== false ? 'public' : 'private'"));
   const b = inverted({ slug: 'p' }, knownTabKeys).board;
   assert.strictEqual(b.visibility, 'public',
     'flipping the visibility default did not produce a public board, so the ' +
@@ -581,7 +593,7 @@ check('MUST-FAIL CONTROL: a swallowed error would be caught', async () => {
 
 const { normaliseSynopsis, MAX_ITEMS } = require('../lib/frostSynopsis');
 
-check('Communication preserves canonical personal contents, rejects corporate Nexus and blocks disabled-module publication', async () => {
+check('NEXUS brief stays universal while retired channel publication and corporate context are rejected', async () => {
   const personal = { slug: 'openclaw-nexus-presentation-daily-brief', agent_key: 'nexus',
     body_md: '# Exact personal Markdown\n\nRetained content.', metadata: { producer: 'openclaw' } };
   const normalized = normaliseFrostBoard(personal, knownTabKeys);
@@ -590,10 +602,17 @@ check('Communication preserves canonical personal contents, rejects corporate Ne
   assert.ok(normaliseFrostBoard({ ...personal, metadata: { producer: 'scout' } }, knownTabKeys).error);
   assert.ok(normaliseFrostBoard({ ...personal, slug: 'nexus-work' }, knownTabKeys).error);
   const disabled = await runIngest([personal], knownTabKeys, { communicationEnabled: false });
-  assert.strictEqual(disabled.body.accepted, 0);
-  assert.strictEqual(disabled.body.rejected, 1);
+  assert.strictEqual(disabled.body.accepted, 1);
+  assert.strictEqual(disabled.body.rejected, 0);
+  const channel = await runIngest([{ ...personal, slug: 'openclaw-nexus-presentation-communication' }],
+    knownTabKeys, { communicationEnabled: false });
+  assert.strictEqual(channel.body.accepted, 0);
+  assert.strictEqual(channel.body.rejected, 1);
   const enabled = await runIngest([personal], knownTabKeys);
   assert.strictEqual(enabled.body.accepted, 1);
+  const retired = await runIngest([{ ...personal, slug: 'openclaw-nexus-presentation-communication' }], knownTabKeys);
+  assert.strictEqual(retired.body.accepted, 0);
+  assert.strictEqual(retired.body.rejected, 1);
 });
 
 check('synopsis absent: the board is still accepted', () => {

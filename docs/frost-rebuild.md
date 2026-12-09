@@ -1,5 +1,40 @@
 # Frost architecture rebuild
 
+## Voice turns
+
+HTTP voice replies and native Agent voice replies queue complete sentences for
+the existing single-flight TTS provider. Each sentence appears when its audio
+starts; text-only replies retain their streaming presentation. Unusually long
+sentences still split at the provider's size limit. Failed speech remains
+readable and is reported as an error.
+
+Ordinary Chat voice turns stay foreground so native answer deltas can reach
+speech as they arrive. Explicitly delegated tasks still use the configured
+background-task behavior.
+
+After playback ends, follow-up listening defaults to on for eight seconds.
+Admin can turn it off or select a window of 1–30 seconds. Silence returns to
+wake-word mode; accepted speech starts the next turn. The browser requests echo
+cancellation, but this is not a measurement of acoustic cancellation. Realtime
+audio also waits for the final buffer's end before its follow-up timer; its
+transcript deltas do not have a verified sentence-to-audio mapping.
+
+Voice latency diagnostics extend the existing `[Frost] voice timing` records:
+the first actual answer text, first eligible sentence/TTS enqueue, per-chunk
+synthesis request and first owned audio `playing` event are distinct.
+The admitted native run ID binds even terminal-only answers without claiming
+a first model token. Server `[Frost] latency` records distinguish native request,
+acceptance (not an answer), first actual answer delta, observed terminal and
+application return with its outcome/submission state. Correlated TTS records
+include queue admission/start, completed upstream audio-body transfer, transfer
+failure and HTTP response finish. Generated turn/run IDs and bounded chunk
+numbers are logged, never answer content or credentials. `elapsedMs` is local
+to the labeled browser/server clock and that operation's start: compare stages
+within that clock domain, never subtract browser and server timestamps.
+Missing first-delta/playing records are not a synthetic zero-duration success.
+Sentence buffering, single-flight synthesis, retries and follow-up timing are
+unchanged.
+
 ## Session presentation
 
 Closing Frost returns to the site without signing out. Navigation and the Frost
@@ -1149,6 +1184,12 @@ callbacks cannot trigger a resumed listener, recorder failures report unavailabl
 instead of listening, and the transcription deadline also covers reading the
 response body. These are capture/presentation corrections, not another agent
 loop. Consistent physical wake recognition still needs user acceptance.
+
+When speculative transcription returns 429, the wake listener reports rate
+limiting and stops its rolling recorder until the server's `Retry-After` deadline
+(or one minute if no valid deadline is supplied). It resumes only if still armed.
+This does not change committed-turn limits or establish the source of a reported
+429.
 
 Post-deployment acceptance also exposed a real startup failure: the browser
 reported granted permission but enumerated no devices, and acquisition failed

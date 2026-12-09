@@ -1,6 +1,6 @@
-import { createCalendarWidget } from '../frost/calendarWidget.js?v=15';
+import { createCalendarWidget } from '../frost/calendarWidget.js?v=18';
 import { createWidgetLayoutStore } from '../frost/widgetLayoutStore.js?v=23';
-import { draftNavigatorRequest } from '../frost/navigatorWidget.js?v=25';
+import { draftNavigatorRequest } from '../frost/navigatorWidget.js?v=33';
 
 const mounted = new Map();
 const navigation = new Map();
@@ -101,7 +101,7 @@ function mountNavigation(host, sections) {
   strip.setAttribute('role', 'tablist');
   strip.setAttribute('aria-label', 'Communication sections');
   console.append(strip);
-  const entries = [{ template: 'communication-reports', label: 'Reports' }, ...sections];
+  const entries = [{ template: 'communication-reports', label: 'Daily Brief & Tasks' }, ...sections];
   const panels = new Map(), buttons = new Map(), abort = new AbortController();
   for (const entry of entries) {
     const key = entry.template.replace('communication-', '');

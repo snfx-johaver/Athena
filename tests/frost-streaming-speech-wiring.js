@@ -76,6 +76,112 @@ asyncTest('a long readout starts a phrase early and finishes in order without mi
   assert.strictEqual(controller._activeSpeech, null, 'completed pipeline must release its handle');
 });
 
+asyncTest('voice timing records actual playback and native deltas once without retaining content', async () => {
+  const vm = require('vm');
+  const queued = [];
+  const logs = [];
+  let audio;
+  class FakeAudio {
+    constructor() { audio = this; this.listeners = {}; }
+    addEventListener(name, callback) { this.listeners[name] = callback; }
+    play() { return Promise.resolve(); }
+  }
+  const context = {
+    Audio: FakeAudio,
+    URL: { revokeObjectURL() {} },
+    console: { log: (...args) => logs.push(args), warn() {}, error() {} },
+    performance: { now: () => 110 },
+    setTimeout: fn => queued.push(fn),
+  };
+  vm.createContext(context);
+  const Controller = vm.runInContext(raw.slice(raw.indexOf('export class VoiceController'))
+    .replace('export class', 'class') + '\nVoiceController;', context);
+  const controller = Object.create(Controller.prototype);
+  const timing = { id: 'turn-1', start: 100, events: new Set() };
+  controller._markVoiceTiming(timing, 'recording_ended');
+  controller._markVoiceTiming(timing, 'transcript_ready');
+  const playback = controller._playSynthesized({ url: 'blob:fixture', blob: { size: 1 } }, null, timing);
+  assert.equal(timing.events.has('first_audio_played'), false, 'play() alone is not playback');
+  audio.listeners.playing();
+  audio.listeners.playing();
+  audio.onended();
+  await playback;
+  const interruptedTiming = { id: 'interrupted', start: 100, events: new Set() };
+  const interruptedPlayback = controller._playSynthesized({ url: 'blob:fixture', blob: { size: 1 } }, null, interruptedTiming);
+  audio.paused = true;
+  audio.listeners.playing();
+  audio.onended();
+  await interruptedPlayback;
+  assert.equal(interruptedTiming.events.has('first_audio_played'), false);
+  controller._createStreamingSpeech = () => ({ feed() {}, stop() {}, finish: async () => {} });
+  const native = controller.createNativeSpeech({ voiceInput: true, timing });
+  native.modelDelta('12345678-1234-1234-1234-123456789abc');
+  native.modelDelta();
+  native.stop();
+  native.modelDelta();
+  queued.forEach(fn => fn());
+  const records = logs.map(row => row[1]);
+  assert.deepStrictEqual(records.map(row => row.event),
+    ['recording_ended', 'transcript_ready', 'first_audio_played', 'ollama_durations', 'first_model_token']);
+  assert(records.every(row => row.turn === 'turn-1'));
+  assert.equal(records.find(row => row.event === 'ollama_durations').load_duration, 'unavailable');
+  assert.equal(records.find(row => row.event === 'first_model_token').nativeRun, '12345678-1234-1234-1234-123456789abc');
+  assert(records.every(row => row.clock === 'browser'));
+  assert(!JSON.stringify(records).includes('blob:fixture'));
+  context.console.log = () => { throw new Error('logger failed'); };
+  controller._markVoiceTiming({ id: 'turn-2', start: 100, events: new Set() }, 'recording_ended');
+  assert.doesNotThrow(() => queued.at(-1)());
+});
+
+asyncTest('native speech correlates eligible chunks and TTS requests without changing sentence order', async () => {
+  const vm = require('vm'), queued = [], logs = [], requests = [], played = [];
+  const context = {
+    console: { log: (...args) => logs.push(args), warn() {}, error() {} },
+    performance: { now: () => 120 }, setTimeout: fn => queued.push(fn),
+    window: {
+      FrostSpeechText: require('../public/js/frost/speechText'),
+      FrostSpeechChunker: require('../public/js/frost/speechChunker'),
+      FrostSpeechPipeline: require('../public/js/frost/speechPipeline'),
+    },
+  };
+  vm.createContext(context);
+  const Controller = vm.runInContext(raw.slice(raw.indexOf('export class VoiceController'))
+    .replace('export class', 'class') + '\nVoiceController;', context);
+  const controller = Object.create(Controller.prototype);
+  controller.config = { VOICE_ID: 'frost' };
+  for (const name of ['_setState', '_pauseTriggerSources', '_armHttpBargeIn', '_cancelHttpBargeInMonitor', '_afterSpeaking']) {
+    controller[name] = () => {};
+  }
+  controller._synthesizeSpeech = async (text, latency) => { requests.push({ text, latency }); return { text }; };
+  controller._playSynthesized = async handle => { played.push(handle.latency.chunk); };
+  const timing = { id: 'mivrmg00-abcdefgh', start: 100, events: new Set() };
+  const speech = controller.createNativeSpeech({ voiceInput: true, timing });
+  speech.modelDelta('12345678-1234-1234-1234-123456789abc');
+  const text = 'First private phrase. Second private phrase.';
+  speech.update(text);
+  await speech.finish(text);
+  queued.forEach(fn => fn());
+  assert.deepStrictEqual(requests.map(row => row.text), ['First private phrase.', 'Second private phrase.']);
+  assert.deepStrictEqual(played, [1, 2]);
+  assert(requests.every(row => row.latency.turn === timing.id && row.latency.nativeRun === timing.nativeRun));
+  const records = logs.map(row => row[1]);
+  for (const event of ['first_model_token', 'first_answer_text', 'first_speech_chunk_eligible', 'first_tts_enqueue', 'tts_requested_1', 'tts_requested_2']) {
+    assert.equal(records.filter(row => row.event === event).length, 1, event);
+  }
+  assert.doesNotMatch(JSON.stringify(records), /private phrase/);
+  requests.length = 0; logs.length = 0; queued.length = 0;
+  const finalTiming = { id: 'mivrmg01-abcdefgh', start: 100, events: new Set() };
+  const finalOnly = controller.createNativeSpeech({ voiceInput: true, timing: finalTiming });
+  finalOnly.bindRun('12345678-1234-1234-1234-123456789abc');
+  finalOnly.update('Final-only private phrase.');
+  await finalOnly.finish('Final-only private phrase.');
+  queued.forEach(fn => fn());
+  assert.equal(finalTiming.events.has('first_model_token'), false, 'binding a run must not manufacture a model delta');
+  assert.equal(requests[0].latency.nativeRun, '12345678-1234-1234-1234-123456789abc');
+  assert.equal(requests[0].latency.turn, finalTiming.id);
+  assert(!logs.some(row => row[1].event === 'first_model_token'));
+});
+
 test('THE ANSWER IS NO LONGER BUFFERED BEFORE SPEAKING', () => {
   // The defect. The old code accumulated the entire response, cleaned it, then
   // called speak() once -- so the user waited for the whole answer to generate
@@ -89,13 +195,14 @@ test('streamed deltas are fed to the speech pipeline', () => {
     'each streamed delta must reach the chunker as it arrives');
 });
 
-test('voice phrases avoid short sentence resets while retaining bounded streaming', () => {
+test('voice synthesis starts at each complete sentence while retaining the provider ceiling', () => {
   const { createSpeechChunker } = require('../public/js/frost/speechChunker');
   const options = src.match(/const chunker = chunkerApi\.createSpeechChunker\(\{([^}]+)\}\)/);
   assert(options, 'voice must configure phrase grouping at the real call site');
   const vm = require('vm');
   const speechText = require('../public/js/frost/speechText');
   const settings = vm.runInNewContext('({' + options[1] + '})', {
+    voiceInput: true,
     speechText: { sanitizeForSpeech: text => speechText.sanitizeForSpeech(text, { pronunciation: true }) },
   });
   const text = 'Of course. I can help with that. Let me check the details first. '
@@ -109,20 +216,17 @@ test('voice phrases avoid short sentence resets while retaining bounded streamin
     assert.equal(chunks.join(' ').replace(/\s+/g, ' '), text);
     return chunks;
   }
-  const baseline = collect({}, 1);
   for (const deltaSize of [1, 7, text.length]) {
     const chunks = collect(settings, deltaSize);
-    assert(chunks.length < baseline.length, 'phrase grouping must reduce independent prosody resets');
-    assert(chunks[0].length >= 16 && chunks[0].length <= 64,
-      'the first phrase must not wait for 64 characters of answer text');
+    assert.equal(chunks[0], 'Of course.', 'the first complete sentence must not wait for another');
     assert(chunks.every(chunk => chunk.length <= 220), 'provider ceiling must remain enforced');
   }
   const chunker = createSpeechChunker(settings);
-  assert.deepEqual(chunker.push('Of course. '), [], 'short opening must retain following phrase context');
+  assert.deepEqual(chunker.push('Of course. '), ['Of course.'], 'short complete sentences are sent immediately');
   const first = chunker.push('I can help with that. Let me check the details first. The weather is clear tonight. ');
-  assert.equal(first.length, 1, 'a bounded phrase must speak before the complete answer');
+  assert.equal(first.length, 3, 'each complete sentence must be queued before the complete answer');
   assert.equal([...first, ...chunker.flush()].join(' '),
-    'Of course. I can help with that. Let me check the details first. The weather is clear tonight.',
+    'I can help with that. Let me check the details first. The weather is clear tonight.',
     'emitted and buffered phrases must preserve every word exactly once');
   const short = createSpeechChunker(settings);
   assert.deepEqual(short.push('The answer is forty-two. '), ['The answer is forty-two.'],
@@ -150,9 +254,9 @@ test('the stream is closed and awaited', () => {
 
 test('synthesis and playback are separable', () => {
   // The pipeline can only overlap them if they are distinct operations.
-  assert.match(src, /_synthesizeSpeech\(text\)/, 'synthesis must be callable on its own');
+  assert.match(src, /_synthesizeSpeech\(text, latency = null\)/, 'synthesis must be callable on its own');
   assert.match(src, /_playSynthesized\(handle/, 'playback must be callable on its own');
-  assert.match(src, /synthesize: \(text\) => this\._synthesizeSpeech\(text\)/);
+  assert.match(src, /await this\._synthesizeSpeech\(this\._cleanForSpeech\(text\), latency\)/);
   assert.match(src, /play: \(handle, text\) => this\._playSynthesized/);
 });
 
@@ -222,7 +326,7 @@ test('THERE IS A FALLBACK IF THE MODULES FAIL TO LOAD', () => {
   assert.match(src, /window\.FrostSpeechPipeline/);
   // Anchored on the definition, not the call site in _doChat, which appears
   // earlier in the file.
-  const start = src.indexOf('_createStreamingSpeech({ syncText, voiceInput = true } = {}) {');
+  const start = src.indexOf('_createStreamingSpeech({ syncText, voiceInput = true, timing = null, onReveal = null } = {}) {');
   assert.ok(start !== -1, 'could not find the _createStreamingSpeech definition');
   const body = src.slice(start, start + 2000);
   assert.match(body, /if \(!chunkerApi \|\| !pipelineApi\)/,
@@ -252,7 +356,7 @@ test('both speech paths return to listening', () => {
   // Without this, the check above would pass against a gate that does nothing.
   const gate = src.indexOf('_continueConversation(');
   const gateBody = src.slice(gate, src.indexOf('\n  }', gate));
-  assert.match(gateBody, /this\.startRecording\(\)/,
+  assert.match(gateBody, /this\.startRecording\(\{ followUp \}\)/,
     'the gate must be where the re-arm actually happens');
 });
 

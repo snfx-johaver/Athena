@@ -22,6 +22,7 @@ const profiles = require('../lib/capabilityProfiles');
 const contract = require('../lib/mcpTelemetryContract');
 const client = require('../lib/mcpClient');
 const { bindClientAbandonment } = require('../lib/clientAbandonment');
+const { responsePolicyDetailsMessage, withResponsePolicyDetails } = require('../lib/aiResponsePolicy');
 const silent = { log() {}, warn() {}, error() {} };
 const prompt = 'Read the current media library. Give only measured data and source, without changing the library.';
 const names = ['postgres__list_schemas', 'media__get_library'];
@@ -95,10 +96,13 @@ async function routeCase(trigger) {
   const requirement = contract.routedReadToolRequirement({
     mcp: true, requireCapabilityEvidence: true, capabilityProfiles: ['media-read'],
   });
+  const modelMessages = [{ role: 'user', content: prompt }];
+  const responsePolicyDetails = responsePolicyDetailsMessage(prompt);
   const context = {
     ...profiles, ...contract, ...loop,
     req, res, provider: 'local', model: 'test-model', latestUserText: prompt,
-    modelMessages: [{ role: 'user', content: prompt }],
+    modelMessages, responsePolicyDetails, withResponsePolicyDetails,
+    responseModelMessages: withResponsePolicyDetails(modelMessages, responsePolicyDetails),
     directToolRequirement: requirement, mcpBoundary: { privateMcpAllowed: true },
     instancePresentationSettings: { identity: { userDisplayName: '' } },
     requiredTelemetryPreflight: null, chatRequestSignal: deadline.signal,

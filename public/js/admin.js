@@ -818,6 +818,7 @@
 
   // ---- INTEGRATION GROUPS ----
   const integrationGroupCopy = {
+    github: 'One connection. Clear scope. Native execution stays native.',
     communication: 'Accounts, calls and private messaging.',
     assistant: 'Native AI Gateway, provider accounts, writing assistance and site knowledge. Service settings and database-backed knowledge use their existing separate save controls.',
     voice: 'Speech providers, local synthesis/transcription endpoints, turn-taking and wake detection.',
@@ -847,9 +848,23 @@
     });
     const summary = document.getElementById('integration-group-summary');
     if (summary) summary.textContent = assistantText(integrationGroupCopy[group]);
-    document.getElementById('integration-save-actions').hidden = ['database', 'social', 'home-automation', 'communication'].includes(group);
+    document.getElementById('integration-save-actions').hidden = ['database', 'social', 'home-automation', 'communication', 'github'].includes(group);
+    document.getElementById('github-save-actions').hidden = group !== 'github';
     document.getElementById('database-save-actions').hidden = !['assistant', 'database', 'social'].includes(group);
     if (group === 'home-automation' && productModuleStates['home-automation']?.enabled) void loadHomeAutomation();
+    if (group === 'github') {
+      const host = document.getElementById('github-integration');
+      if (!host.dataset.mounting) {
+        host.dataset.mounting = 'true';
+        import('/js/githubAdmin.js?v=2').then(module => module.mountGithubAdmin(
+          document.getElementById('panel-integrations'), {
+            headers: async () => { if (!csrfToken) await fetchCsrf(); return headers(); }, initHelp: initAdminHelp,
+          })).catch(() => {
+          delete host.dataset.mounting;
+          document.getElementById('github-status').textContent = 'GitHub setup could not load. Reopen this page to retry.';
+        });
+      }
+    }
     if (updateLocation && document.getElementById('panel-integrations')?.classList.contains('active')) {
       window.history.replaceState(null, '', `#integrations/${group}`);
     }
@@ -1787,9 +1802,9 @@
   // the template is the only stable thing about such a section. Architecture is
   // one of those, and a map of one is still the honest place to put it rather
   // than an id that will never match.
-  const pageTemplateIcons = { architecture: '🏗️', heart: '\u2665',
+  const pageTemplateIcons = { architecture: '🏗️', heart: '\u2665', forge: '\u2692',
     ...Object.fromEntries(window.SNFXCommunication.sections.map(section => [section.template, '\u25a6'])) };
-  const pageTemplateNames = { architecture: 'Architecture', kometa: 'Media', heart: 'Home',
+  const pageTemplateNames = { architecture: 'Architecture', kometa: 'Media', heart: 'Home', forge: 'Forge',
     ...Object.fromEntries(window.SNFXCommunication.sections.map(section => [section.template, section.label])) };
 
   function pageTemplateName(template) {
@@ -1833,7 +1848,7 @@
   // their template cards carry no data-builtin-id, so they are created with a
   // generated `page-<timestamp>` id and template is the only way to spot them.
   // architecture is the same shape: its body is served from /api/architecture.
-  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart', ...window.SNFXCommunication.templates]);
+  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart', 'forge', ...window.SNFXCommunication.templates]);
 
   // Templates that may never be made public from this editor.
   //
@@ -1847,7 +1862,7 @@
   // authOnly to true for this template on the way in. What happens here is only
   // that the editor stops offering a switch it would refuse to honour anyway;
   // a disabled button on its own protects nothing.
-  const AUTH_LOCKED_TEMPLATES = new Set(['architecture', 'heart', ...window.SNFXCommunication.templates]);
+  const AUTH_LOCKED_TEMPLATES = new Set(['architecture', 'heart', 'forge', ...window.SNFXCommunication.templates]);
 
   function sectionFields(id, template) {
     if (SELF_RENDERING_TEMPLATES.has(template)) return { title: false, body: false };
@@ -2337,7 +2352,7 @@
       // log, so a section created here without authOnly would be served to
       // anonymous visitors by publicContentView() until someone noticed.
       // Architecture goes further than a default: see AUTH_LOCKED_TEMPLATES.
-      const authOnlyTemplates = new Set([...builtinTemplates, 'command', 'kometa', 'architecture', 'heart']);
+      const authOnlyTemplates = new Set([...builtinTemplates, 'command', 'kometa', 'architecture', 'heart', 'forge']);
 
       let id, name;
       if (builtinId) {
@@ -2346,7 +2361,7 @@
         name = card.querySelector('.template-name').textContent;
         // Check if already exists
         const pages = getPageData();
-        if (pages.find(p => p.id === id)) {
+        if (pages.find(p => p.id === id || template === 'forge' && p.template === 'forge')) {
           alert(`"${name}" section already exists. Remove it first if you want to re-add it.`);
           return;
         }
@@ -2368,8 +2383,11 @@
       const newPage = { id, label: name, visible: true, template };
       // Builtin sections default to authOnly
       if (authOnlyTemplates.has(template)) newPage.authOnly = true;
-      pages.push(newPage);
-      renderPageManager(pages);
+      if (template === 'forge') renderPageManager(window.SNFXForgeBoard.insertAfterMedia(pages, newPage));
+      else {
+        pages.push(newPage);
+        renderPageManager(pages);
+      }
 
       // Store custom page content (only for non-builtin templates)
       if (!builtinId) {
@@ -4076,21 +4094,11 @@
       setValue('widget-vehicle-mapping', JSON.stringify(vehicleMapping, null, 2));
       setValue('widget-home-assistant-mcp-url', '');
       setValue('widget-home-assistant-mcp-token', '');
-      setValue('widget-github-repository',
-        typeof settings.githubRepository === 'string' ? settings.githubRepository : '');
-      setValue('widget-github-token',
-        typeof settings.githubToken === 'string' ? settings.githubToken : '');
       setValue('widget-weather-location', settings.weatherLocation || '');
       setValue('widget-weather-latitude', settings.weatherLatitude ?? '');
       setValue('widget-weather-longitude', settings.weatherLongitude ?? '');
       setValue('widget-weather-timezone', settings.weatherTimezone || 'Etc/UTC');
       setValue('widget-weather-refresh', settings.weatherRefreshMinutes || '30');
-      const githubToken = document.getElementById('widget-github-token');
-      if (githubToken) {
-        githubToken.placeholder = settings.githubTokenConfigured ? 'Configured' : 'Not configured';
-      }
-      const clearGithubToken = document.getElementById('widget-github-token-clear');
-      if (clearGithubToken) clearGithubToken.checked = false;
       const homeAssistantMcpUrl = document.getElementById('widget-home-assistant-mcp-url');
       if (homeAssistantMcpUrl) {
         homeAssistantMcpUrl.placeholder = settings.homeAssistantMcpUrlConfigured ? 'Dedicated override configured' : 'No dedicated override';
@@ -4143,9 +4151,6 @@
       } else {
         Object.assign(body, {
           controlWidgets: JSON.parse(document.getElementById('widget-control-settings').value || '{}'),
-          githubRepository: document.getElementById('widget-github-repository').value.trim(),
-          githubToken: document.getElementById('widget-github-token').value.trim(),
-          clearGithubToken: document.getElementById('widget-github-token-clear').checked,
           weatherLocation: document.getElementById('widget-weather-location').value.trim(),
           weatherLatitude: document.getElementById('widget-weather-latitude').value.trim(),
           weatherLongitude: document.getElementById('widget-weather-longitude').value.trim(),
@@ -4182,9 +4187,16 @@
   });
 
   async function loadSettings() {
-    const response = await fetch('/api/admin/settings', { headers: headers() });
+    const [response, configResponse] = await Promise.all([
+      fetch('/api/admin/settings', { headers: headers() }),
+      fetch('/api/ai/config', { headers: headers(), cache: 'no-store' }),
+    ]);
     if (!response.ok) throw new Error(`Could not load settings (${response.status})`);
-    const settings = await response.json();
+    if (!configResponse.ok) throw new Error(`Could not load the effective AI configuration (${configResponse.status})`);
+    const [settings, config] = await Promise.all([response.json(), configResponse.json()]);
+    if (typeof config.backgroundTasksEnabled !== 'boolean') {
+      throw new Error('The server did not report the effective Background Tasks setting');
+    }
     const timeSettings = window.SNFXTime.configure(settings);
     const timezone = document.getElementById('set-timezone');
     const zones = [...new Set(['UTC', timeSettings.siteTimeZone, ...Intl.supportedValuesOf('timeZone')])].sort();
@@ -4208,7 +4220,36 @@
 
     document.getElementById('set-default-frost-mic').value =
       defaults.frostMicEnabled === true ? 'on' : 'off';
+    document.getElementById('set-background-tasks').checked = config.backgroundTasksEnabled;
   }
+
+  document.getElementById('save-background-tasks-btn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('background-tasks-status');
+    const enabled = document.getElementById('set-background-tasks').checked;
+    statusEl.textContent = 'Saving...';
+    try {
+      const response = await fetch('/api/admin/settings', {
+        method: 'PUT',
+        headers: headers(),
+        body: JSON.stringify({ frost: { backgroundTasks: enabled } }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.success !== true || result.ignored?.length) {
+        throw new Error(result.error || 'Background Tasks setting was not saved');
+      }
+      const readback = await fetch('/api/ai/config', { headers: headers(), cache: 'no-store' });
+      if (!readback.ok) throw new Error('Setting saved, but its effective value could not be confirmed');
+      const config = await readback.json();
+      if (config.backgroundTasksEnabled !== enabled) {
+        throw new Error('Saved Background Tasks value did not match the effective setting');
+      }
+      statusEl.textContent = 'Background Tasks ' + (enabled ? 'enabled.' : 'disabled.');
+      statusEl.className = 'status-msg success';
+    } catch (error) {
+      statusEl.textContent = error.message || 'Background Tasks setting could not be confirmed';
+      statusEl.className = 'status-msg error';
+    }
+  });
 
   // ---- INFRASTRUCTURE / SYSTEMS LINK EDITOR ----
   //
@@ -4546,33 +4587,51 @@
   let forgeHealthRevision = 0;
   async function refreshForgeHealth() {
     const revision = ++forgeHealthRevision;
-    const names = ['account', 'copilot', 'skill', 'worker', 'timeout'];
+    const names = ['token', 'tools', 'turn', 'timeout'];
     const show = health => {
       if (revision !== forgeHealthRevision) return;
       names.forEach(name => {
         const element = document.getElementById('forge-health-' + name);
         element.dataset.state = health[name].state;
-        element.querySelector('small').textContent = health[name].label;
+        element.querySelector('small').textContent = health[name].label
+          + (health[name].state === 'unverified' ? ': ' + health[name].detail : '');
         element.title = health[name].detail;
       });
     };
+    show(Object.fromEntries(names.map(name => [name, {
+      state: 'running', label: 'Checking', detail: 'Health check pending',
+    }])));
     try {
       const response = await fetch('/api/admin/forge/health', { headers: headers(), cache: 'no-store' });
       if (!response.ok) throw new Error('Forge health unavailable');
-      const health = (await response.json()).health;
+      const { health, tokenSource } = await response.json();
       if (!health || names.some(name => !health[name]
           || !['ready', 'failed', 'unverified'].includes(health[name].state)
           || typeof health[name].label !== 'string' || typeof health[name].detail !== 'string')) {
         throw new Error('Invalid Forge health');
       }
       show(health);
+      if (revision === forgeHealthRevision) showForgeTokenSource(tokenSource);
     } catch {
       console.warn('Forge health unavailable');
       show(Object.fromEntries(names.map(name => [name, {
-        state: 'unverified', label: 'Check connection', detail: 'Health unavailable; refresh after checking the connection.',
+        state: 'unverified', label: 'Unverified', detail: 'Health check unavailable',
       }])));
+      if (revision === forgeHealthRevision) showForgeTokenSource();
     }
   }
+  function showForgeTokenSource(source) {
+    const labels = {
+      saved: 'Configured in Admin',
+      environment: 'Configured by server environment',
+      cleared: 'Cleared; environment fallback disabled',
+      unset: 'Not configured',
+      unavailable: 'Saved credential unavailable',
+    };
+    document.getElementById('int-forge-token-status').textContent =
+      Object.hasOwn(labels, source) ? labels[source] : 'Token configuration unavailable';
+  }
+
   document.getElementById('forge-health-refresh').addEventListener('click', () => void refreshForgeHealth());
 
   async function loadIntegrations() {
@@ -4620,6 +4679,8 @@
       // opened this page.
       document.getElementById('int-voice-trigger-mode').value = data.voiceTriggerMode || '';
       document.getElementById('int-prelistener-silence').value = data.voicePreListenerSilenceMs || '';
+      document.getElementById('int-voice-follow-up-enabled').checked = data.voiceFollowUpEnabled !== false;
+      document.getElementById('int-voice-follow-up-seconds').value = data.voiceFollowUpSeconds || '';
       // `=== true` so an absent key loads as unchecked, matching the server's
       // migration default (see sttStreaming in /api/ai/config).
       document.getElementById('int-stt-streaming').checked = data.sttStreaming === true;
@@ -4677,15 +4738,6 @@
       if (data.forgeQuickModel && Array.from(forgeQuickModel.options).some(option => option.value === data.forgeQuickModel)) {
         forgeQuickModel.value = data.forgeQuickModel;
       }
-      document.getElementById('int-forge-repositories').value = (Array.isArray(data.forgeRepositories)
-        ? data.forgeRepositories : []).map(entry => `${entry.domain} ${entry.repository}`).join('\n');
-      const forgeDefaultRepository = document.getElementById('int-forge-default-repository');
-      forgeDefaultRepository.replaceChildren(new Option('No default', ''));
-      (Array.isArray(data.forgeRepositories) ? data.forgeRepositories : []).forEach(entry => {
-        forgeDefaultRepository.add(new Option(`${entry.domain}: ${entry.repository}`, entry.repository));
-      });
-      forgeDefaultRepository.value = data.forgeDefaultRepository || '';
-      document.getElementById('int-forge-issue-label').value = data.forgeIssueLabel || 'forge';
       document.getElementById('int-seerr-url').value = data.seerrUrl || '';
       document.getElementById('int-seerr-key').value = '';
       document.getElementById('int-seerr-key').placeholder = data.seerrApiKey || '(not set)';
@@ -5327,19 +5379,6 @@
       statusEl.className = 'status-msg error';
       return;
     }
-    let forgeRepositories;
-    try {
-      forgeRepositories = document.getElementById('int-forge-repositories').value.split(/\r?\n/)
-        .map(line => line.trim()).filter(Boolean).map(line => {
-          const match = /^(Private|Work)\s+([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/.exec(line);
-          if (!match) throw new Error('Use one line per repo: Private or Work, then owner/repo.');
-          return { domain: match[1], repository: match[2] };
-        });
-    } catch (error) {
-      statusEl.textContent = error.message;
-      statusEl.className = 'status-msg error';
-      return;
-    }
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving...';
     const data = {
@@ -5356,6 +5395,8 @@
       voiceSilenceAfterSpeechMs: document.getElementById('int-voice-silence-after-speech').value.trim(),
       voiceTriggerMode: document.getElementById('int-voice-trigger-mode').value,
       voicePreListenerSilenceMs: document.getElementById('int-prelistener-silence').value.trim(),
+      voiceFollowUpEnabled: document.getElementById('int-voice-follow-up-enabled').checked,
+      voiceFollowUpSeconds: document.getElementById('int-voice-follow-up-seconds').value.trim(),
       sttStreaming: document.getElementById('int-stt-streaming').checked,
       localaiUrl: document.getElementById('int-localai-url').value.trim(),
       localaiKey: document.getElementById('int-localai-key').value.trim(),
@@ -5380,9 +5421,6 @@
       openclawTimeoutMs: document.getElementById('int-openclaw-timeout').value,
       forgeQuickTimeoutMinutes: Number(document.getElementById('int-forge-quick-timeout').value),
       forgeQuickModel: document.getElementById('int-forge-quick-model').value,
-      forgeRepositories,
-      forgeDefaultRepository: document.getElementById('int-forge-default-repository').value,
-      forgeIssueLabel: document.getElementById('int-forge-issue-label').value.trim(),
       seerrUrl: document.getElementById('int-seerr-url').value.trim(),
       seerrApiKey: document.getElementById('int-seerr-key').value.trim(),
       radarrUrl: document.getElementById('int-radarr-url').value.trim(),
@@ -6842,8 +6880,7 @@
       if (stats) {
         summary.innerHTML =
           `<strong>${stats.total}</strong> boards · ` +
-          `<strong>${stats.private}</strong> private · ` +
-          `<strong>${stats.public}</strong> public · ` +
+          `private access only · ` +
           `ingest ${stats.ingestConfigured
             ? '<span style="color:#4ade80">configured</span>'
             : '<span style="color:#f59e0b">not configured (set FROST_INGEST_TOKEN)</span>'}`;
@@ -6874,17 +6911,13 @@
       const when = b.updated_at ? window.SNFXTime.dateTime(b.updated_at, {
         month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
       }) : '—';
-      const isPublic = b.visibility === 'public';
       return `<tr>
         <td><strong>${escapeHtml(b.title || b.slug)}</strong><br><small style="color:var(--text-muted)">${escapeHtml(b.slug)}</small></td>
         <td>${escapeHtml(commandTabName(b.agent_key))}</td>
-        <td><span class="log-level log-level--${isPublic ? 'warn' : 'info'}">${escapeHtml(b.visibility)}</span></td>
+        <td><span class="log-level log-level--info">private</span></td>
         <td>${when}</td>
         <td><small style="color:var(--text-muted)">${escapeHtml((b.source_path || '—').slice(0, 48))}</small></td>
         <td>
-          <button class="btn btn-sm" data-command-toggle="${escapeHtml(b.slug)}" data-next="${isPublic ? 'private' : 'public'}">
-            ${isPublic ? 'Make private' : 'Make public'}
-          </button>
           <button class="btn btn-danger btn-sm" data-command-delete="${escapeHtml(b.slug)}">✕</button>
         </td>
       </tr>`;
@@ -6921,24 +6954,7 @@
   }
 
   document.getElementById('command-tbody').addEventListener('click', async (ev) => {
-    const toggle = ev.target.closest('[data-command-toggle]');
     const del = ev.target.closest('[data-command-delete]');
-
-    if (toggle) {
-      const slug = toggle.dataset.commandToggle;
-      const next = toggle.dataset.next;
-      if (next === 'public' && !confirm(`Make "${slug}" publicly visible? Anyone will be able to read it.`)) return;
-      toggle.disabled = true;
-      try {
-        const res = await fetch('/api/admin/frost/boards/' + encodeURIComponent(slug), {
-          method: 'PATCH',
-          headers: headers(),
-          body: JSON.stringify({ visibility: next }),
-        });
-        if (res.ok) loadCommand(); else toggle.disabled = false;
-      } catch { toggle.disabled = false; }
-      return;
-    }
 
     if (del) {
       const slug = del.dataset.commandDelete;

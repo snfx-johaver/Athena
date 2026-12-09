@@ -238,22 +238,22 @@ test('Boards, Architecture, Media and Social menus match primary navigation typo
   }
 });
 
-test('integrations use nine complete categories without a redundant Connections layer', () => {
-  for (const group of ['assistant', 'voice', 'communication', 'media', 'home-automation', 'tools', 'social', 'analytics', 'database']) {
+test('integrations include the unified GitHub category without a redundant Connections layer', () => {
+  for (const group of ['assistant', 'github', 'voice', 'communication', 'media', 'home-automation', 'tools', 'social', 'analytics', 'database']) {
     assert(html.includes(`data-integration-group="${group}"`), `missing ${group} integration tab`);
     assert(html.includes(`data-integration-section="${group}"`), `missing ${group} integration content`);
   }
   const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Frost Widgets Panel -->/);
   assert(integrationPanel, 'integration panel is missing');
   const blocks = Array.from(integrationPanel[1].matchAll(/<(?:div|section) class="content-block"([^>]*)>/g));
-  assert.strictEqual(blocks.length, 26, 'service and provider cards remain after moving wake settings to Sound & Music');
+  assert.strictEqual(blocks.length, 27, 'GitHub adds one shared settings card without duplicating existing cards');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
   assert.doesNotMatch(html, /id="panel-database"/);
   const tabs = html.match(/<nav class="admin-section-tabs"[\s\S]*?<\/nav>/)?.[0];
   const integrations = tabs?.match(/<div class="admin-section-tablist integration-section-nav"[^>]*data-admin-tabs="connections"[^>]*>([\s\S]*?)<\/div>/)?.[1];
   assert(integrations, 'Integration categories use the shared top submenu bar');
   assert.deepStrictEqual([...integrations.matchAll(/data-integration-group="([^"]+)"/g)].map(match => match[1]),
-    ['assistant', 'voice', 'communication', 'media', 'home-automation', 'tools', 'social', 'analytics', 'database']);
+    ['assistant', 'github', 'voice', 'communication', 'media', 'home-automation', 'tools', 'social', 'analytics', 'database']);
   assert.doesNotMatch(integrationPanel[1], /class="integration-section-nav"/);
   for (const [id, group] of [['int-tts-provider', 'voice'], ['int-elevenlabs-key', 'voice'],
     ['int-elevenlabs-check', 'voice'], ['int-stt-fallback', 'voice'], ['int-azure-speech-key', 'voice'],
@@ -513,6 +513,7 @@ test('menu images use safe defaults and preserve an explicit removal', () => {
   for (const [template, name] of [
     ['kometa', 'curator-tag.png'], ['architecture', 'grid-tag.png'],
     ['heart', 'heart-tag.png'], ['social', 'envoy.png'],
+    ['forge', 'forge.png'],
   ]) {
     assert.equal(images.imageFor({ id: 'custom-id', template }), '/images/agents/' + name);
     assert.equal(images.imageFor({ id: template, template: 'builtin' }), '/images/agents/' + name);
@@ -522,7 +523,7 @@ test('menu images use safe defaults and preserve an explicit removal', () => {
   assert.equal(images.imageFor({ template: 'constructor', id: '__proto__' }), '');
   assert.equal(images.imageFor({ template: 'social', navImage: 'https://other.invalid/image.png' }), '');
   for (const source of [html, publicHtml]) {
-    assert(source.includes('/utils/navigationImages.js?v=1'));
+    assert.match(source, /\/utils\/navigationImages\.js\?v=\d+/);
     assert(source.indexOf('/utils/navigationImages.js') < source.indexOf(source === html ? '/js/admin.js?' : '/js/app.js?'));
   }
 });
@@ -789,6 +790,9 @@ async function checkSplitDefaults() {
       if (url === '/api/admin/settings' && !options.method) return {
         ok: true, json: async () => ({ ...settings, defaults: current }),
       };
+      if (url === '/api/ai/config' && !options.method) return {
+        ok: true, json: async () => ({ backgroundTasksEnabled: true }),
+      };
       assert.strictEqual(url, options.method === 'PUT' ? '/api/admin/settings' : '/api/settings/public');
       if (options.method !== 'PUT') return {
         ok: !failRead, status: failRead ? 403 : 200, json: async () => ({ ...settings, defaults: current }),
@@ -837,6 +841,7 @@ async function checkSplitDefaults() {
   assert.strictEqual(nodes['set-accent'].value, '#123456');
   assert.strictEqual(nodes['set-default-snowflakes'].value, 'on');
   assert.strictEqual(nodes['set-default-frost-mic'].value, 'off');
+  assert.strictEqual(nodes['set-background-tasks'].checked, true);
   nodes['set-default-frost-mic'].value = 'on';
   failRead = true;
   const beforeMicrophone = writes;

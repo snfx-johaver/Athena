@@ -71,8 +71,8 @@ const MUTANTS = [
     name: 'leave the helper in place but never arm the timer',
     why: 'the most comfortable way for this fix to become decorative: the '
        + 'helper is called, the signal is passed, and nothing ever aborts',
-    from: '        var timer = setTimeout(function() {',
-    to: '        var timer = null; var unused = (function() {',
+    from: '        var timedOut = false;\n        var timer = setTimeout(function() {',
+    to: '        var timedOut = false;\n        var timer = null; var unused = (function() {',
   },
   {
     name: 'tighten the deadline to 1ms',

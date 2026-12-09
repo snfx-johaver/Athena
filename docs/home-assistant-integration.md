@@ -310,6 +310,11 @@ disabling the module stops viewing streams. Display privacy does not stop
 Protect recording. Neither HA nor the language model transports the video,
 and no camera credentials are put in the browser.
 
+If viewing authority changes or expires during a media read, Athena stops the
+stream and reports that the viewer state needs review. The HLS player stops on
+terminal authorization or session responses; ordinary upstream failures remain
+distinct. Refreshing does not itself unlock privacy or grant viewing authority.
+
 Sources: [native setup](../integrations/openclaw/configure-homeassistant-mcp.cjs),
 [native policy/receipts](../lib/homeAssistantOpenclaw.js),
 [catalogue policy](../config/openclaw-mcp-catalogue.policy.json),

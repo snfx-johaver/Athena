@@ -53,15 +53,30 @@
     const receipt = run.receipt || {};
     const sources = Object.entries(run.source_counts || {}).map(([source, count]) => `${source}: ${count}`).join(', ');
     const candidates = Array.isArray(run.candidate_records) ? run.candidate_records : [];
+    const failures = Array.isArray(run.native_tool_failures) ? run.native_tool_failures : [];
+    const rejected = run.rejected_before_ai || receipt.rejected_before_ai;
     output.innerHTML = `<strong>Manual run: ${escape(run.status || 'unknown')}</strong>`
       + ` · Model: ${escape(run.model || 'not reported')}`
       + ` · Records: ${Number.isInteger(receipt.evaluated) ? receipt.evaluated : 'Unknown'}`
       + ` · Candidates: ${Number.isInteger(receipt.candidates) ? receipt.candidates : 'Unknown'}`
+      + ` · Persisted: ${Number.isInteger(receipt.candidates_persisted) ? receipt.candidates_persisted : 'Unknown'}`
       + ` · Promoted: ${Number.isInteger(receipt.promoted) ? receipt.promoted : 'Unknown'}`
-      + ` · Failures: ${Number.isInteger(run.failures) ? run.failures : 0}`
+      + ` · Observed tool failures: ${Number.isInteger(run.failures) ? run.failures : 'Unknown'}`
+      + ` · Validation failures: ${Number.isInteger(run.validation_failures) ? run.validation_failures : 'Unknown'}`
+      + ` · Execution failures: ${Number.isInteger(run.execution_failures) ? run.execution_failures : 'Unknown'}`
+      + `${run.completion_outcome ? ` · Completion: ${escape(run.completion_outcome)}` : ''}`
+      + `${run.transaction_outcome ? ` · Transaction: ${escape(run.transaction_outcome)}` : ''}`
+      + `${run.finalization_state ? ` · Finalization: ${escape(run.finalization_state)}` : ''}`
+      + `${run.timed_out === true ? ' · Timed out' : ''}${run.abort_state ? ` · Abort: ${escape(run.abort_state)}` : ''}`
       + `${Number.isFinite(run.elapsed_ms) ? ` · ${run.elapsed_ms} ms` : ''}`
       + `${sources ? `<br><small>Sources: ${escape(sources)}</small>` : ''}`
-      + (run.native_code ? `<br><small>Native result: ${escape(run.native_code)}</small>` : '')
+      + (Number.isInteger(run.records_offered) ? `<br><small>Records offered: ${run.records_offered}</small>` : '')
+      + (Number.isInteger(run.records_leased) ? `<br><small>Records leased: ${run.records_leased}</small>` : '')
+      + `<br><small>Model delivery and response counts: unknown; tool failure counts may be incomplete.</small>`
+      + (rejected ? `<br><small>Pre-AI exclusions: ${escape(Object.entries(rejected).map(([reason, count]) => `${reason}: ${count}`).join(', '))}</small>` : '')
+      + (failures.length ? `<br><small>Native tool failures: ${escape(failures.map(item =>
+        [item.tool, item.code, item.phase, item.reason].filter(Boolean).join(' / ')).join('; '))}</small>` : '')
+      + (run.native_code ? `<br><small>Native ${run.native_code_source === 'tool' ? 'tool code' : 'result'}: ${escape(run.native_code)}</small>` : '')
       + (candidates.length ? `<ol>${candidates.map(candidate => {
         const evidence = (candidate.evidence || []).map(ref => {
           const excerpt = [...String(ref.excerpt || '')].slice(0, 220).join('');
@@ -72,7 +87,9 @@
         return `<li><strong>${escape(candidate.type)}:</strong> ${escape(candidate.label)}`
           + ` · ${candidate.promoted ? 'promoted' : 'not promoted'}`
           + `${evidence ? `<br><small>${evidence}</small>` : ''}</li>`;
-      }).join('')}</ol>` : '<br><small>No candidate records were returned.</small>');
+      }).join('')}</ol>` : Number.isInteger(receipt.candidates) && receipt.candidates === 0
+        ? '<br><small>No candidates were retained.</small>'
+        : '<br><small>Candidate details or outcome are unavailable.</small>');
   }
   function showStatus(data) {
     const measure = value => Number.isInteger(value) && value >= 0 ? value : 'Unknown';
@@ -193,7 +210,7 @@
           throw new Error('Save enabled discovery with Background AI Off before running a manual batch.');
         }
         message('Running one OpenClaw main batch (maximum 4 records)…');
-        const result = await request('/api/admin/architecture/discovery/run', {}, 180000);
+        const result = await request('/api/admin/architecture/discovery/run', {}, 420000);
         showManualRun(result);
         message(result.status === 'completed' ? 'One bounded manual discovery run completed.'
           : `Manual discovery run ${result.status || 'returned'}. Review its receipt below.`);

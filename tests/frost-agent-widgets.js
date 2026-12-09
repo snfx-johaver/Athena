@@ -537,9 +537,9 @@ const snapshot = {
   });
 
   await check('all 12 canonical agents have catalogue and persistent-layout identities', () => {
-    const keys = require('./fixtures/board-roles.json').map(role => role.key);
+    const keys = require('../integrations/openclaw/frost-core/personas.cjs').PERSONAS.map(role => role.id);
     assert.equal(keys.length, 12);
-    assert.deepEqual(keys.slice(-3), ['aureus', 'pulse', 'envoy']);
+    assert.deepEqual(keys.slice(-4), ['aureus', 'pulse', 'envoy', 'keeper']);
     assert.ok(!keys.some(key => key.endsWith('-life')));
     for (const key of keys) {
       const item = CATALOG.find(entry => entry.agentKey === key);
@@ -570,6 +570,50 @@ const snapshot = {
       }).widgets['agent-keeper'],
       canonical,
     );
+  });
+  await check('ECHO reads actual native task observations without relabeling people records or inventing evals', async () => {
+    const tasks = [
+      { agent_id: 'grid', runtime_id: 'openclaw', status: 'completed',
+        started_at: '2026-01-01T10:00:00Z', completed_at: '2026-01-01T10:00:02Z' },
+      { agent_id: 'forge', runtime_id: 'openclaw', status: 'running' },
+      { agent_id: 'hub', runtime_id: 'scout', status: 'failed' },
+      { agent_id: 'hub', runtime_id: 'openclaw', status: 'failed' },
+      { agent_id: 'scout', runtime_id: 'openclaw', status: 'failed' },
+    ];
+    const value = rows('echo', { tasks: { tasks } });
+    assert.equal(value['Running tasks'], 1);
+    assert.equal(value['Failed tasks'], 0);
+    assert.equal(value['Recorded task duration'], '2000 ms maximum / 1 timed tasks');
+    assert.match(value['Nightly evaluations'], /^Unavailable/);
+    assert.match(value['First audio / ack / barge-in'], /^Unavailable/);
+    assert.match(value['Task currency cost'], /^Unavailable/);
+    assert.equal(rows('echo', {})['Failed tasks'], 'Unavailable');
+    for (const [started_at, completed_at] of [
+      ['invalid', '2026-01-01T10:00:02Z'],
+      ['2026-01-01T10:00:02Z', '2026-01-01T10:00:00Z'],
+      ['2099-01-01T10:00:00Z', '2099-01-01T10:00:02Z'],
+    ]) {
+      assert.equal(rows('echo', { tasks: { tasks: [{ agent_id: 'grid', runtime_id: 'openclaw',
+        status: 'completed', started_at, completed_at }] } })['Recorded task duration'], 'Unavailable');
+    }
+    const requests = [], panels = new Map();
+    const widgets = createAgentWidgets({
+      register(panel, id) { panels.set(id, panel); }, visible: () => true, leave() {},
+      async fetchImpl(url) {
+        requests.push(url);
+        return { ok: true, json: async () => url.includes('/tasks') ? { tasks }
+          : url.includes('/gateway/') ? { openclaw: { reachable: true } } : { boards: [] } };
+      },
+    });
+    try {
+      widgets.add(CATALOG.find(item => item.agentKey === 'echo'));
+      widgets.start();
+      await new Promise(resolve => setImmediate(resolve));
+      assert(requests.includes('/api/frost/tasks?limit=100'));
+      assert(requests.includes('/api/frost/gateway/status'));
+      assert.match(panels.get('agent-echo').text, /Protocol reachable/);
+      assert.equal(CATALOG.some(item => item.agentKey === 'hub'), false);
+    } finally { widgets.stop(); }
   });
   await check('Grid measures actual component count and separates evidence from healthy', () => {
     const result = systemMapSummary(snapshot, now);
@@ -671,11 +715,11 @@ const snapshot = {
     const guide = canonicalReport('keeper', 'knowledge-browser');
     guide.metadata.profile_board = true;
     const result = agentBoardSummary('keeper', { boards: { boards: [legacy, guide, privateReport, workReport] } }, now);
-    assert.equal(result.reports.length, 2);
+    assert.equal(result.reports.length, 1);
     assert.equal(result.open, 1);
-    assert.equal(result.missing, 1);
+    assert.equal(result.missing, 0);
     assert.equal(result.products[0].title, 'Data, Models & Governance');
-    assert.deepEqual(Array.from(result.products[0].reports, report => report.domain), ['Private', 'Work']);
+    assert.deepEqual(Array.from(result.products[0].reports, report => report.domain), ['Private']);
     assert(result.reports.every(report => report.board.slug !== legacy.slug));
   });
   await check('GRID previews project both retained reports into one Actions product without duplicating findings', () => {
@@ -754,8 +798,8 @@ const snapshot = {
     assert.equal(result.reports[0].kpis[0].value, 0);
   });
   await check('attention items expose reviewed follow-ups, safe sources and bound actions without sending or crossing Work/Private', async () => {
-    const privateBoard = canonicalReport('keeper', 'source-coverage');
-    const workBoard = canonicalReport('keeper', 'source-coverage', 'work');
+    const privateBoard = canonicalReport('envoy', 'draft-queue');
+    const workBoard = canonicalReport('envoy', 'draft-queue', 'work');
     privateBoard.metadata.executive.items = [
       { id: 'done', title: 'Already resolved', status: 'done' },
       { id: 'inspect', title: 'Inspect missing provider', status: 'blocked', priority: 'high',
@@ -782,23 +826,24 @@ const snapshot = {
       },
     });
     try {
-      widgets.add(CATALOG.find(item => item.agentKey === 'keeper'));
+      widgets.add(CATALOG.find(item => item.agentKey === 'envoy'));
       widgets.start();
       await new Promise(resolve => setImmediate(resolve));
-      const panel = registered.get('agent-keeper');
+      const panel = registered.get('agent-envoy');
       let all = descendants(panel);
       let followups = all.filter(element => element.className === 'frost-cc-agent-followup');
-      assert.equal(followups.length, 3, 'two prioritized Private items and one separate Work item');
+      assert.equal(followups.length, 2, 'only private findings remain active');
+      assert.doesNotMatch(panel.text, /Check Work source in Scout/);
       assert.doesNotMatch(followups.map(element => element.text).join(' '), /Already resolved|Less urgent item/);
       assert.equal(all.filter(element => element.href === 'https://example.test/evidence').length, 1);
       assert.equal(all.filter(element => element.href?.startsWith('javascript:')).length, 0);
       const privateLinks = all.filter(element => element.href?.startsWith('/frost?boardFollowup='));
       assert.equal(privateLinks.length, 2);
       assert(privateLinks.every(element => element.href.includes(encodeURIComponent(privateBoard.slug))));
-      const work = followups.find(element => element.text.includes('Check Work source in Scout'));
+      const work = followups.find(element => element.text.includes('Inspect missing provider'));
       const workNodes = descendants(work);
-      assert.equal(workNodes.filter(element => element.href?.startsWith('/frost')).length, 0);
-      const copy = workNodes.find(element => element.textContent === 'Copy for Scout');
+      assert.equal(workNodes.filter(element => element.href?.startsWith('/frost')).length, 1);
+      const copy = workNodes.find(element => element.textContent === 'Copy follow-up prompt');
       const prompt = workNodes.find(element => element.tagName === 'textarea');
       assert.equal(prompt.readOnly, true);
       assert.match(prompt.value, /fixture-checksum/);
@@ -814,14 +859,14 @@ const snapshot = {
       assert.match(work.text, /Copy failed/);
       assert.doesNotMatch(work.text, /Prompt copied; not sent/);
       await all.find(element => element.textContent === 'Inspect provider').events.click();
-      assert.deepEqual(selected[0], ['keeper', privateBoard.slug, 'actions']);
+      assert.deepEqual(selected[0], ['envoy', privateBoard.slug, 'executive']);
       assert(requests.every(request => request.url === '/api/frost/boards' && request.method === 'GET'));
       work.open = true;
       document.activeElement = prompt;
-      await widgets.refreshWidget('agent-keeper');
+      await widgets.refreshWidget('agent-envoy');
       all = descendants(panel);
       followups = all.filter(element => element.className === 'frost-cc-agent-followup');
-      const refreshed = followups.find(element => element.text.includes('Check Work source in Scout'));
+      const refreshed = followups.find(element => element.text.includes('Inspect missing provider'));
       assert.equal(refreshed.open, true);
       assert.equal(descendants(refreshed).find(element => element.tagName === 'textarea').focused, true);
       widgets.stop();
@@ -836,16 +881,15 @@ const snapshot = {
       Element.prototype.focus = oldFocus;
     }
   });
-  await check('Communication reports and permissions align with NEXUS while HEARTH keeps Home', async () => {
-    const communication = canonicalReport('nexus', 'communication');
+  await check('retired Communication boards are not NEXUS catalogue products while HEARTH keeps Home', async () => {
+    const communication = { ...canonicalReport('nexus', 'daily-brief'), slug: 'openclaw-nexus-presentation-communication' };
     const retired = { ...communication, agent_key: 'hearth', slug: 'openclaw-hearth-presentation-communication' };
     const data = { boards: { boards: [communication, retired] } };
     assert.equal(rows('nexus', data).Briefings, 1);
-    assert.equal(rows('hearth', data).Briefings, 0);
-    assert(agentBoardSummary('nexus', data).products.some(product => product.id === 'communication'
-      && product.reports[0]?.board === communication));
+    assert.equal(rows('hearth', data).Briefings, 1);
+    assert.equal(agentBoardSummary('nexus', data).products.some(product => product.id === 'communication'), false);
     assert.equal(agentBoardSummary('hearth', data).products.length, 0);
-    assert.match(CATALOG.find(item => item.agentKey === 'nexus').description, /Signal\/WhatsApp Communication/);
+    assert.match(CATALOG.find(item => item.agentKey === 'nexus').description, /family Mail, Calendar, OneDrive and To Do/);
     assert.doesNotMatch(CATALOG.find(item => item.agentKey === 'hearth').description, /channel readiness/);
     let opened;
     const result = await openAgentDestination('command', 'hearth', {
@@ -855,7 +899,7 @@ const snapshot = {
       leave() {},
     });
     assert.equal(result.ok, true);
-    assert.deepEqual(opened, ['nexus', communication.slug]);
+    assert.deepEqual(opened, ['hearth', retired.slug]);
   });
   await check('persisted ungrouped boards do not poison grouped briefings, actions or source refresh', async () => {
     const grouped = canonicalReport('nexus', 'daily-brief');
@@ -916,7 +960,7 @@ const snapshot = {
   await check('all council widgets distinguish per-domain publication from source coverage and permissions', () => {
     for (const key of CATALOG.filter(item => item.agentKey).map(item => item.agentKey)) {
       const empty = rows(key, { boards: { boards: [], tabs: [{ key, runtimes: ['scout', 'openclaw'] }] } });
-      assert.match(empty['Work boards'], /Under construction/);
+      assert.equal(empty['Work boards'], undefined);
       assert.match(empty['Private boards'], /Under construction/);
       const result = rows(key, { boards: { tabs: [{ key, runtimes: ['scout', 'openclaw'] }],
         boards: [
@@ -927,22 +971,22 @@ const snapshot = {
             as_of: new Date(now - 2000).toISOString(), stale_after: new Date(now - 1000).toISOString(),
           } } },
         ] } });
-      assert.equal(result['Work boards'], '1 published / 1 current');
+      assert.equal(result['Work boards'], undefined);
       assert.equal(result['Private boards'], '1 published / 0 current');
       const profileBoard = { agent_key: key, title: 'Role description, not a report',
         updated_at: new Date(now).toISOString(),
-        metadata: { profile_board: true, producer: 'scout' } };
+        metadata: { profile_board: true, producer: 'openclaw' } };
       const profileOnly = rows(key, { boards: {
-        tabs: [{ key, runtimes: ['scout'] }], boards: [profileBoard],
+        tabs: [{ key, runtimes: ['openclaw'] }], boards: [profileBoard],
       } });
-      assert.match(profileOnly['Work boards'], /Under construction/);
-      assert.match(profileOnly['Work sources'], /Under construction/);
+      assert.match(profileOnly['Private boards'], /Under construction/);
+      assert.match(profileOnly['Private sources'], /Under construction/);
       assert.match(profileOnly['Latest report'], /Under construction/);
       assert.equal(profileOnly.Briefings, 0);
       assert.equal(profileOnly['Role guides'], '1 reference only');
       const mixed = rows(key, { boards: { boards: [profileBoard,
         { agent_key: key, title: 'Measured older report',
-          updated_at: new Date(now - 1000).toISOString(), metadata: { producer: 'scout' } },
+          updated_at: new Date(now - 1000).toISOString(), metadata: { producer: 'openclaw' } },
       ] } });
       assert.equal(mixed.Briefings, 1);
       assert.equal(mixed['Latest report'], 'Measured older report');
@@ -965,8 +1009,8 @@ const snapshot = {
       agents: { agents: [{ id: 'aureus', execution: { runtimes: ['openclaw'], operations: [], handoffs: [] } }] },
       boards: { tabs: [{ key: 'aureus', runtimes: ['scout', 'openclaw'] }], boards: [] },
     });
-    assert.match(statusOnlyWork['Work boards'], /Under construction/);
-    assert.equal(statusOnlyWork.Runtime, 'Private');
+    assert.equal(statusOnlyWork['Work boards'], undefined);
+    assert.equal(statusOnlyWork.Runtime, 'Frost / OpenClaw');
   });
   await check('widgets expose bounded operations, approval gates, handoffs and board actions', () => {
     const result = rows('keeper', {
@@ -987,7 +1031,7 @@ const snapshot = {
         metadata: { action_items: [{ id: 'audit' }] },
       }] },
     });
-    assert.equal(result.Runtime, 'Work + Private');
+    assert.equal(result.Runtime, 'Frost / OpenClaw');
     assert.equal(result.Operations, '3 bounded');
     assert.equal(result['Approval gate'], '1 read / 1 prepare / 1 execute');
     assert.equal(result.Handoffs, '1 defined');
@@ -1046,6 +1090,29 @@ const snapshot = {
     delete options.win.openArchitectureActions;
     assert.match((await openAgentDestination('command', 'grid', options)).error, /navigation is unavailable/);
     assert.equal(left, 1);
+  });
+  await check('Forge opens its real section and requested subview without falling back to Boards', async () => {
+    let left = 0, selected, assigned;
+    const options = { doc: { querySelector: () => ({ closest: () => ({ id: 'real-forge' }) }) },
+      win: { async openForgeSection(view) { selected = view; return { ok: true }; } },
+      leave() { left++; }, boardView: 'history' };
+    assert.equal((await openAgentDestination('command', 'forge', options)).ok, true);
+    assert.equal(selected, 'history');
+    assert.equal(left, 1);
+    options.win.openForgeSection = async () => ({ ok: false, error: 'Forge is hidden' });
+    assert.equal((await openAgentDestination('command', 'forge', options)).error, 'Forge is hidden');
+    assert.equal(left, 1);
+    delete options.win.openForgeSection;
+    assert.match((await openAgentDestination('command', 'forge', options)).error, /navigation is unavailable/);
+    const standalone = { doc: { body: { dataset: { frostStandalone: 'true' } }, querySelector: () => null },
+      win: { location: { assign(value) { assigned = value; } } },
+      async fetchImpl() { return { ok: true, json: async () => ({
+        sections: [{ id: 'stored-forge-page', template: 'forge', visible: true, authOnly: true }],
+      }) }; }, boardView: 'markdown' };
+    assert.equal((await openAgentDestination('command', 'forge', standalone)).ok, true);
+    assert.equal(assigned, '/?forgeView=markdown#stored-forge-page');
+    standalone.fetchImpl = async () => ({ ok: true, json: async () => ({ sections: [] }) });
+    assert.equal((await openAgentDestination('command', 'forge', standalone)).ok, false);
   });
   await check('Grid visualization and Architecture section labels retain stable IDs and APIs', async () => {
     const agentSource = read('public/js/frost/agentWidgets.js');
@@ -1194,7 +1261,9 @@ const snapshot = {
     const section = { id: 'page-board-123', scrollIntoView() { events.push('scroll'); } };
     const host = { closest: () => section };
     const state = { loaded: false, employeeViews: {} };
-    const sandbox = { window: { SNFXBoardProducts: products, location: { search: '?frostTab=keeper', hash: '#page-board-123' } },
+    const sandbox = { window: { SNFXBoardProducts: products,
+      SNFXCommunication: require('../public/js/communication/config'),
+      location: { search: '?frostTab=keeper', hash: '#page-board-123' } },
       document: { querySelectorAll: selector => selector === '.custom-body--command' ? [host] : [] }, URLSearchParams, encodeURIComponent, console,
       frostState: state, frostRenderCockpit() { events.push('render'); },
       frostScheduleActionRefresh() {}, frostScheduleBoardRefresh() {}, frostPaintArchitectureActions() {},
@@ -1212,8 +1281,49 @@ const snapshot = {
     state.loaded = false;
     sandbox.window.location.search = '?frostBoard=openclaw-hearth-presentation-communication';
     await sandbox.window.loadFrostCommand(false);
-    assert.equal(state.activeTab, 'nexus');
-    assert.equal(state.activeBoard, 'openclaw-nexus-presentation-communication');
+    assert.notEqual(state.activeBoard, 'openclaw-nexus-presentation-communication');
+  });
+  await check('ENVOY navigation reaches the same Social queue from embedded and standalone Frost', async () => {
+    let url = '', selected;
+    const slug = 'openclaw-envoy-presentation-draft-queue';
+    const standalone = await openAgentDestination('command', 'envoy', {
+      doc: { body: { dataset: { frostStandalone: 'true' } } },
+      win: { location: { assign(value) { url = value; } } }, boardSlug: slug, boardView: 'history',
+    });
+    assert.equal(standalone.ok, true);
+    assert.equal(url, '/?socialView=draft-queue&socialDraftView=history#social');
+    const embedded = await openAgentDestination('command', 'envoy', {
+      doc: { body: { dataset: {} } }, boardSlug: slug, boardView: 'markdown',
+      win: { async openFrostAgentBoard(...args) { selected = args; return { ok: true }; } },
+    });
+    assert.equal(embedded.ok, true);
+    assert.deepEqual(selected, ['envoy', slug, 'markdown']);
+  });
+  await check('Social renders only the canonical private queue and loads its history through the shared board view', () => {
+    const source = read('public/js/app.js');
+    const panelFn = source.slice(source.indexOf('  function frostRenderPanel('), source.indexOf('  // Client-side filtering'));
+    const selectFn = source.slice(source.indexOf('  function frostSetTab('), source.indexOf('  function frostActivateReportTab('));
+    const board = canonicalReport('envoy', 'draft-queue');
+    const work = canonicalReport('envoy', 'draft-queue', 'work');
+    const panel = { innerHTML: '', style: { setProperty() {} }, querySelector() { return null; } };
+    const root = { querySelectorAll: () => [], querySelector: () => panel };
+    const state = { data: { boards: [board], tabs: [] }, employeeViews: {} };
+    const historyReads = [];
+    const sandbox = { frostState: state, document: { querySelector: () => root }, URL,
+      window: { SNFXExecutiveBoards: require('../public/js/executive-boards'),
+        SNFXCommunication: require('../public/js/communication/config') },
+      frostPaintArchitectureActions() {}, frostResolveTab: key => key, frostBoardCard: (value, view) => value.slug + ':' + view,
+      frostWireFilter() {}, frostRestorePanelState() {}, frostLoadPublicationHistory(value) { historyReads.push(value); } };
+    vm.runInNewContext(panelFn + selectFn, sandbox);
+    for (const view of ['executive', 'markdown', 'history']) {
+      sandbox.frostSetTab('envoy', board.slug, view, { surface: 'social', updateUrl: false });
+      assert.equal(panel.innerHTML, board.slug + ':' + view);
+    }
+    assert.equal(historyReads[0], board);
+    state.data.boards = [work];
+    sandbox.frostSetTab('envoy', board.slug, 'history', { surface: 'social', updateUrl: false });
+    assert.match(panel.innerHTML, /No private draft queue/);
+    assert.equal(historyReads[1], undefined, 'work content cannot be used as private queue history');
   });
   await check('embedded action refresh preserves pending receipts on errors and resumes until real completion', async () => {
     const source = read('public/js/app.js');
@@ -1252,7 +1362,7 @@ const snapshot = {
   });
   await check('each icon opens the canonical agent board', async () => {
     const source = read('public/js/app.js');
-    const boardIdentity = source.slice(source.indexOf('  const frostAgentAliases ='), source.indexOf('  function frostBoardsFor('));
+    const boardIdentity = source.slice(source.indexOf('  const frostAgentAliases ='), source.indexOf('  function frostResolveTab('));
     const bridge = source.slice(source.indexOf('  window.openFrostAgentBoard ='), source.indexOf('  // On logout the section may survive'));
     assert.match(bridge, /window.openFrostAgentBoard/);
     let loaded = 0, selected = null, focused = false, communicationTab = null;
@@ -1262,7 +1372,9 @@ const snapshot = {
       querySelectorAll: () => [member],
     };
     const state = { data: null };
-    const win = { SNFXBoardProducts: products };
+    const win = { SNFXBoardProducts: products,
+      SNFXExecutiveBoards: require('../public/js/executive-boards'),
+      SNFXCommunication: require('../public/js/communication/config') };
     vm.runInNewContext(boardIdentity + bridge, {
       window: win, frostState: state, Array,
       communicationView: { showCommunicationView(actualHost, key) {
@@ -1272,26 +1384,25 @@ const snapshot = {
       document: { querySelector: () => host },
       async loadFrostCommand() { loaded++; state.data = {
         tabs: [{ key: 'keeper', static: false }, { key: 'nexus', static: false }],
-        boards: [{ slug: 'openclaw-keeper-memory', agent_key: 'keeper' }, canonicalReport('nexus', 'communication')],
+        boards: [canonicalReport('keeper', 'source-coverage'), canonicalReport('nexus', 'communication')],
       }; },
       frostSetTab(key, slug) { selected = [key, slug]; },
     });
     assert.equal((await win.openFrostAgentBoard('keeper')).ok, true);
     assert.deepEqual(selected, ['keeper', null]);
     assert.equal(focused, true);
-    assert.equal((await win.openFrostAgentBoard('keeper', 'openclaw-keeper-memory')).ok, true);
-    assert.deepEqual(selected, ['keeper', 'openclaw-keeper-memory']);
+    const keeperSlug = products.slug('keeper', 'source-coverage', 'private');
+    assert.equal((await win.openFrostAgentBoard('keeper', keeperSlug)).ok, true);
+    assert.deepEqual(selected, ['keeper', keeperSlug]);
     state.data.boards[0].agent_key = 'keeper-life';
-    assert.equal((await win.openFrostAgentBoard('keeper', 'openclaw-keeper-memory')).ok, true);
+    assert.equal((await win.openFrostAgentBoard('keeper', keeperSlug)).ok, true);
     assert.equal((await win.openFrostAgentBoard('keeper', 'foreign-board')).ok, false);
     selected = null;
     assert.equal((await win.openFrostAgentBoard('invented')).ok, false);
     assert.equal(selected, null);
     assert.ok(loaded > 0);
     for (const oldSlug of ['openclaw-hearth-presentation-communication', 'openclaw-hearth-channels']) {
-      assert.equal((await win.openFrostAgentBoard('hearth', oldSlug)).ok, true);
-      assert.deepEqual(selected, ['nexus', 'openclaw-nexus-presentation-communication']);
-      assert.equal(communicationTab, 'reports');
+      assert.equal((await win.openFrostAgentBoard('hearth', oldSlug)).ok, false);
     }
     const beforeHeart = loaded;
     assert.equal((await win.openFrostAgentBoard('hearth', 'openclaw-hearth-presentation-household-pulse')).ok, false);
@@ -1546,7 +1657,7 @@ const snapshot = {
     for (const item of CATALOG.filter(item => item.agentKey)) {
       assert.equal(agentImage(item.imageUrl), item.imageUrl);
       assert.ok(fs.existsSync(path.join(root, 'public', item.imageUrl)));
-      assert.equal(item.imageUrl, `/images/agents/${item.agentKey}.png`,
+      assert.equal(item.imageUrl, item.agentKey === 'echo' ? '/images/frost/frost-logo.png' : `/images/agents/${item.agentKey}.png`,
         'board card must use the same role portrait path as the Frost menu');
     }
     for (const url of ['javascript:alert(1)', '//example.test/x.png', '/images/frost/../x.png', 'https://external.test/x.png']) {
@@ -1598,15 +1709,14 @@ const snapshot = {
       visible: () => true, leave() {}, async fetchImpl(url) {
         return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
           : url.includes('boards')
-          ? { boards: [canonicalReport('keeper', 'source-coverage'),
-            canonicalReport('keeper', 'source-coverage', 'work'),
-            canonicalReport('keeper', 'knowledge-browser')].slice(0, current), tabs: [] }
+          ? { boards: [canonicalReport('sentinel', 'risk-assurance'),
+            canonicalReport('sentinel', 'boundary-watch')].slice(0, current), tabs: [] }
           : { tasks: [] } };
       } });
-    widgets.add(CATALOG.find(item => item.agentKey === 'keeper'));
+    widgets.add(CATALOG.find(item => item.agentKey === 'sentinel'));
     widgets.start();
     await new Promise(resolve => setImmediate(resolve));
-    const panel = registered.get('agent-keeper'), body = panel.children[1];
+    const panel = registered.get('agent-sentinel'), body = panel.children[1];
     const metric = body.children[0], reading = metric.children[2];
     reading.animate = () => { animations++; };
     await widgets.refresh();
@@ -1617,13 +1727,13 @@ const snapshot = {
     assert.equal(reading.textContent, '2');
     assert.equal(animations, 1);
     context.window.matchMedia = () => ({ matches: true });
-    current = 3;
+    current = 1;
     await widgets.refresh();
-    assert.equal(reading.textContent, '3');
+    assert.equal(reading.textContent, '1');
     assert.equal(animations, 1);
     context.window.matchMedia = () => ({ matches: false });
     const portrait = panel.children[0].children[0];
-    assert.equal(portrait.src, '/images/agents/keeper.png');
+    assert.equal(portrait.src, '/images/agents/sentinel.png');
     portrait.events.error();
     assert.equal(portrait.hidden, true);
     widgets.stop();

@@ -21,6 +21,9 @@ let conversation = null, content = '<h1>Fixture project</h1>', hash = 'fixture-o
 let sourceRejects = 1;
 const requests = [];
 const imageTurns = [];
+let releaseFrostModule;
+const frostModuleReady = process.argv.includes('--deliver-only')
+  ? new Promise(resolve => { releaseFrostModule = resolve; }) : null;
 
 async function checkComposerModes(client) {
   const choose = id => client.evaluate(`document.querySelector('.frost-model-select').value=${JSON.stringify(id)};
@@ -234,6 +237,19 @@ async function fixture(req, res) {
     return json({ catalog: publicCatalog(enabled), enabled, settings: {}, presentation: {}, lifecycleProjection: {} });
   }
   if (url.pathname === '/api/ai/models') return json({ data: [model, visionModel, localModel] });
+  if (url.pathname === '/api/frost/forge/config') return json({
+    repositories: [{ repository: 'owner/repo', domain: 'Private' }],
+    defaultRepository: 'owner/repo', quickModel: '',
+  });
+  if (url.pathname === '/api/frost/forge/draft' && req.method === 'POST') {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const input = JSON.parse(body);
+    assert.equal(input.repository, 'owner/repo');
+    assert.equal(input.request, 'First-load Deliver acceptance');
+    assert.equal(input.conversationId, projectId, 'Draft is bound to the owned conversation');
+    return json({ error: 'Fixture native draft admission reached' }, 422);
+  }
   if (url.pathname === '/api/ai/transcribe') {
     let body = '';
     for await (const chunk of req) body += chunk;
@@ -259,6 +275,12 @@ async function fixture(req, res) {
         conversation = { id: projectId, native: true, mode: 'agent', provider: 'openclaw',
           experience: input.experience, agentId: input.agentId, title: 'Fixture image conversation',
           model: input.model, messages: [] };
+        return json({ conversation });
+      }
+      if (process.argv.includes('--deliver-only')) {
+        assert(!Object.hasOwn(input, 'projectId'), 'First-load Deliver has no Quick project dependency');
+        conversation = { id: projectId, native: true, mode: 'agent', provider: 'openclaw',
+          experience: 'code', agentId: 'main', title: 'Fixture Deliver', model: '', messages: [] };
         return json({ conversation });
       }
       assert.equal(input.projectId, 'workspace:fixture-main', 'Code must create from its selected native source');
@@ -320,6 +342,7 @@ async function fixture(req, res) {
     const bytes = await fs.readFile(path.join(root, 'node_modules', 'ace-builds', 'src-min-noconflict', path.basename(url.pathname)));
     res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(bytes); return;
   }
+  if (url.pathname === '/js/frost/Frost.js' && frostModuleReady) await frostModuleReady;
   return serve(req, res);
 }
 
@@ -399,6 +422,11 @@ async function main() {
       };
     }` });
     await client.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/frost` });
+    if (frostModuleReady) {
+      await client.wait('document.activeElement===document.querySelector(".frost-input")',
+        'composer autofocus precedes delayed command-centre construction');
+      releaseFrostModule();
+    }
     await client.wait('!!document.querySelector(".frost-experience-selector") && !!window.Frost', 'real Frost experience controls');
     const pill = await client.evaluate(`(()=>{
       const group=document.querySelector('.frost-experience-selector'),r=group.getBoundingClientRect(),s=getComputedStyle(group);
@@ -412,6 +440,26 @@ async function main() {
     assert.deepEqual(await client.evaluate('fixtureCaptureCalls[0]'), { video: true, audio: true });
     await client.wait('document.activeElement===document.querySelector(".frost-input")',
       'the initial chat opening finishes its delayed input autofocus');
+    if (process.argv.includes('--deliver-only')) {
+      await client.evaluate('document.querySelector(".frost-experience-selector button:nth-child(3)").click()');
+      await client.wait('document.querySelector(".frost-panel").dataset.experience==="code"'
+        + '&&!document.querySelector(".frost-experience-selector button:nth-child(3)").disabled',
+      'first-load Deliver opens');
+      assert.equal(await client.evaluate('document.querySelector(".frost-panel").dataset.codePath'), 'deliver');
+      assert(!requests.some(request => ['/api/frost/code/models', '/api/frost/native-projects'].includes(request.path)),
+        'Deliver never fetches Quick-only prerequisites');
+      await client.evaluate('document.querySelector(".frost-input").value="First-load Deliver acceptance";'
+        + 'document.querySelector(".frost-send-btn").click()');
+      await client.wait('document.querySelector(".frost-messages").textContent.includes("Fixture native draft admission reached")',
+        'first-load Deliver reaches the draft endpoint without a Quick detour');
+      assert(requests.some(request => request.path === '/api/frost/forge/draft' && request.method === 'POST'));
+      assert(!requests.some(request => ['/api/frost/code/models', '/api/frost/native-projects'].includes(request.path)
+        || request.path === '/api/frost/tasks' && request.method === 'POST'),
+        'Preparing the draft does not visit Quick or dispatch a native turn');
+      assert.equal(client.exceptions.length, 0, JSON.stringify(client.exceptions));
+      console.log('First-load Deliver browser acceptance passed: native draft boundary reached without Quick dependencies.');
+      return;
+    }
     await client.evaluate('document.querySelector(".frost-composer-status").textContent=""');
     const compact = await client.evaluate(`(()=>{
       const minimum=document.createElement('span');minimum.style.fontSize='var(--site-min-font-size)';
@@ -803,6 +851,7 @@ async function main() {
     assert.equal(failures.length, 0, JSON.stringify(failures));
     console.log('Real Frost browser smoke passed: shared pill, lazy Code, Ace edits/conflicts, opaque preview, docked/floating resize, pointer drag, close/reopen, retained draft and narrow viewport.');
   } finally {
+    releaseFrostModule?.();
     if (client) {
       try { await client.send('Browser.close'); } catch { browser.kill(); }
       client.close();

@@ -528,7 +528,7 @@ check('agent card presentation recognizes Nexus status without intercepting life
     'Assign a task to Agent Nexus',
     'Configure the Nexus agent',
   ]) assert.equal(module.exports.agentCardPresentationIntent(text, 'nexus'), false, text);
-  for (const agent of ['nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper',
+  for (const agent of ['nexus', 'echo', 'atlas', 'sentinel', 'forge', 'keeper',
     'curator', 'grid', 'hearth', 'aureus', 'pulse', 'envoy']) {
     for (const surface of ['widget', 'board']) {
       const text = `Open the ${agent} ${surface} and summarize its current briefing.`;

@@ -5,12 +5,11 @@ New deployers and AI setup assistants should start with the
 critical native configuration, pairing and the `FROST.md` workspace structure.
 
 For canonical architecture-aligned boards, configured read-only GRID/FORGE
-tools, Media consolidation and separate Scout/private ENVOY queues, follow
+tools, Media consolidation and the private ENVOY queue, follow
 [the board deployment and verification runbook](../../docs/athena-boards.md#deployment-and-verification).
 Refresh existing native job messages with revision guards; preserve their live
 schedules and do not apply a full Frost rehearsal/target as a board migration.
-The [Scout prompt](../../docs/scout-board-alignment-prompt.md) covers work
-publishing, WorkIQ insights/learnings and source-bound article preparation.
+Scout/work publication is retired; retained records are not private source input.
 
 For a fresh portable native installation, the existing ATHENA source installer
 can explicitly include the pinned Gateway recipe, safe plugin packages and
@@ -1192,7 +1191,7 @@ projection did not change any record.
 Keeper board refreshes use `keeper_board_snapshot {}` followed by
 `keeper_board_publish {snapshot_id, interpretation?}`. Code, not the model,
 constructs the factual content and executive metadata for the exact
-`source-coverage` and `knowledge-browser` products. The optional interpretation
+`source-coverage` product. The optional interpretation
 is fenced separately as unverified interpretation/proposed next steps; it
 cannot replace source values, timestamps, coverage or metadata.
 
@@ -1200,7 +1199,7 @@ The snapshot reads allowlisted native configuration declarations (never raw
 credentials/accounts), the complete current workspace `FROST.md`, Keeper
 capabilities, the latest 12 authorized observations by recorded time, and the
 existing configured infrastructure adapter. It preserves ordinary guidance,
-exact record values and returned validity/provenance, distinguishes declarations
+source coverage and the bounded observation count, distinguishes declarations
 from effective enforcement/health, and leaves uninspected estate areas unknown.
 It does not infer a Gateway-wide schedule count, semantic similarity score,
 live connector health or changes from an old board. Failed reads are explicit;
@@ -1209,8 +1208,8 @@ an unavailable record source is not an empty result.
 Snapshots are agent/session-bound, hash-checked and shared across factory
 contexts within the plugin generation. Concurrent collection is coalesced.
 Confirmed receipts are reused, while an uncertain write blocks automatic retry
-and identifies the unconfirmed canonical targets. Both exact persisted receipts
-are required for publication completion. Cancellation and admitted current native
+and identifies the unconfirmed canonical target. Its exact persisted receipt
+is required for publication completion. Cancellation and admitted current native
 tool authority apply to each outgoing request. This adds no alternate
 ingest path, approval bypass, action binding or estate mutation.
 
@@ -1222,6 +1221,14 @@ exact canonical rows/receipts first. Oversized factual registers fail rather
 than silently dropping rules or records. Publication proves storage, not source
 truth or rendered delivery. Historical summaries, shell discovery and legacy
 publication scripts are not fallbacks.
+
+The retired `knowledge-browser` and PULSE `quiet-weekly-review` rows are not
+deleted or migrated. An app update alone does not replace the independently
+installed `snfx-keeper-native` and `snfx-board-publisher` plugin packages or
+existing persisted native cron messages. Coordinate replacement of both packages
+and review/update those job contracts before enabling a refresh; old packages
+or messages still expect the retired targets and paired receipts. Do not replay
+old inputs or infer successful replacement from an app update.
 
 The two tools are optional native v2 tools. Deployment must review their actual
 selection/grants and linked publisher packaging; source availability is not
@@ -2559,18 +2566,16 @@ pairing, login or send operations.
 
 ## SNFX Command Centre publishing
 
-`snfx-board-publisher/` is a tracked OpenClaw plugin that listens to the typed
-`agent_end` lifecycle hook. It publishes a bounded private activity board for
-the canonical OpenClaw agent keys through the existing
-`POST /api/frost/boards` contract. Boards carry
-`metadata.action_runtime = "openclaw"` and
-`metadata.trust_domain = "private"` so the site can keep Work and Private
-segments without creating runtime-specific agent names.
+`snfx-board-publisher/` supplies private presentation/boards and optional
+native `frost_tasks` control. Native-primary retires automatic `agent_end`
+boards; Work/Scout/HUB publication is rejected, never relabelled as ECHO.
+NEXUS answers directly or starts long work through the existing task API.
+Background tasks use main in distinct sessions; the same ledger owns
+admission/state/execution. Redis dispatch is subordinate, not another
+authority. Retained legacy jobs keep their original receipts.
 
-Scout remains the independent producer for work-side content under the same
-canonical keys. Install the plugin under OpenClaw's persistent extensions
-directory, enable it, explicitly grant its typed hook conversation access, and
-provide these deployment-only values:
+Install in persistent native extensions, enable the optional tool, preserve
+hook permissions and supply private deployment values:
 
 Build the standalone extension from the exact released checkout first:
 
@@ -2578,17 +2583,19 @@ Build the standalone extension from the exact released checkout first:
 node integrations/openclaw/package-board-publisher.js /tmp/snfx-board-publisher-release
 ```
 
-The output directory must not exist. The command prints a JSON manifest of
-relative file paths, byte lengths, and SHA-256 hashes. Install only that staged
-directory, not the source plugin directory: packaging includes the exact safe
-MCP policy and shared messaging contract as plugin-local CommonJS dependencies and
-rebases their import paths without changing their behavior or authority.
-The host supplies the OpenClaw plugin SDK; the application checkout is not a
-runtime dependency. Preserve deployment-owned configuration, tokens, the
-private 0600 receipt spool, and `node:node` ownership during installation.
-`tests/openclaw-board-publisher.js` imports the complete standalone entry and
-consumer with only a host-SDK fixture, proves each missing local dependency
-fails, and checks byte-identical policy and messaging-contract copies.
+Use a new output directory; its manifest records paths, bytes and SHA-256.
+Install that closure, including `task-tools.mjs` and policies, with the stock
+SDK. Preserve private configuration, tokens, 0600 spool and ownership.
+`frost_tasks` uses the board origin and OpenClaw action token; trusted
+prepare/finalize run identity binds the task facade.
+
+Athena app updates do not install native bundles or change OpenClaw.
+Qualify optional `sessions.steerTarget`/`sessions.steerActive`, stock
+`gateway.sessionControl.steeringEnabled` and eligible personal-source session
+write authority; operator scopes alone are insufficient. Missing support
+returns unavailable, never a replacement turn. Acceptance is not completion;
+sessions do not reserve shared native `maxConcurrent` capacity.
+FORGE uses the stock `github` skill; see [deployment](../../docs/frost-command-center.md#forge-deployment).
 
 ```bash
 openclaw config set \
@@ -2946,7 +2953,7 @@ selected archive against that release's checksum manifest, and fails the image
 build for unsupported architectures or a mismatched binary version.
 
 The image includes no GitHub credential. Native `gh` authentication must be
-configured separately in the OpenClaw runtime; Frost's encrypted dashboard
-widget token is a different integration credential and must not be copied or
+configured separately in the OpenClaw runtime; Athena's shared encrypted GitHub
+token (Admin > Integrations > GitHub) is a different integration credential and must not be copied or
 used as native skill authentication. Confirm the built image with
 `gh --version` before attempting read-only GitHub retrieval.

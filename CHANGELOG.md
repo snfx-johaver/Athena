@@ -3,6 +3,292 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.109.5](https://github.com/snfx-johaver/Athena/compare/v5.109.4...v5.109.5) (2026-12-09)
+
+
+### Fixed
+
+* **frost:** preserve vector map lifecycle and map-load budget ([be6b579](https://github.com/snfx-johaver/Athena/commit/be6b57922168f15f3fcc555b69674cdeeea9117e))
+
+## [5.109.4](https://github.com/snfx-johaver/Athena/compare/v5.109.3...v5.109.4) (2026-12-09)
+
+
+### Fixed
+
+* **frost:** add map isolation and voice latency diagnostics ([#640](https://github.com/snfx-johaver/Athena/issues/640)) ([3eb75b7](https://github.com/snfx-johaver/Athena/commit/3eb75b78192986f3c88f837801e1fb033f905ec4))
+* **test:** bind TTS diagnostics in installation route fixture ([#641](https://github.com/snfx-johaver/Athena/issues/641)) ([d775ef2](https://github.com/snfx-johaver/Athena/commit/d775ef2ff3b3db90ed2346ca22ca2b1a1eddebe6))
+
+## [5.109.3](https://github.com/snfx-johaver/Athena/compare/v5.109.2...v5.109.3) (2026-12-09)
+
+
+### Fixed
+
+* **navigator:** retain usable map after vector fallback ([#639](https://github.com/snfx-johaver/Athena/issues/639)) ([243eed3](https://github.com/snfx-johaver/Athena/commit/243eed38bec802d3b56c9f21c6c34fe1c7b10f51))
+
+## [5.109.2](https://github.com/snfx-johaver/Athena/compare/v5.109.1...v5.109.2) (2026-12-09)
+
+
+### Fixed
+
+* **admin:** share main login layout ([304fee7](https://github.com/snfx-johaver/Athena/commit/304fee78e0a56a2d0cfa55dadc312d114026b469))
+* **mobile:** follow shared login stylesheet extraction ([9f1a642](https://github.com/snfx-johaver/Athena/commit/9f1a64231bf88bbf6eaa1ff70a1f7f8ba315154c))
+* **navigator:** gate map layout and retry vector fallback [skip release] ([67e373e](https://github.com/snfx-johaver/Athena/commit/67e373e80128f2a2cc46bed37d3b6c6f9666365f))
+
+
+### Changed
+
+* **boards:** align target UI labels [skip release] ([0e923b5](https://github.com/snfx-johaver/Athena/commit/0e923b5930148cf2b60cd0cdc197342124203397)), closes [#631](https://github.com/snfx-johaver/Athena/issues/631)
+* **boards:** retire redundant Keeper and Pulse targets [skip release] ([e447bfb](https://github.com/snfx-johaver/Athena/commit/e447bfbd2cc024dee247acde5848da57f9488a99))
+
+
+### Maintenance
+
+* remove unused files [skip release] ([16a7df0](https://github.com/snfx-johaver/Athena/commit/16a7df07b13c4d43449c1c6e9ed3bb768438ad5a))
+
+## [5.109.1](https://github.com/snfx-johaver/Athena/compare/v5.109.0...v5.109.1) (2026-12-09)
+
+
+### Fixed
+
+* stream native Chat voice answers as sentences ([7c18044](https://github.com/snfx-johaver/Athena/commit/7c180440d796e593e436eb309766502bba567b2e))
+
+
+### Maintenance
+
+* update search chat source anchors ([1852f3d](https://github.com/snfx-johaver/Athena/commit/1852f3df61fb4f2a376816ebf698a61432430fd8))
+
+## [5.109.0](https://github.com/snfx-johaver/Athena/compare/v5.108.2...v5.109.0) (2026-12-09)
+
+
+### Added
+
+* **frost:** stream voice sentences and follow-up listening ([aa23a2c](https://github.com/snfx-johaver/Athena/commit/aa23a2c6f8206a134ea187b4f373a01589368a95))
+
+
+### Fixed
+
+* **calendar:** isolate renderer and avoid console focus warnings [skip release] ([1458ac1](https://github.com/snfx-johaver/Athena/commit/1458ac19096b7d37b7de898b0253116ef5b92419))
+
+
+### Documentation
+
+* **architecture:** add Frost target architecture [skip release] ([b5cea05](https://github.com/snfx-johaver/Athena/commit/b5cea051cc2a1cbbfb3009c197bd0f1817e51c08))
+
+## [5.108.2](https://github.com/snfx-johaver/Athena/compare/v5.108.1...v5.108.2) (2026-12-08)
+
+
+### Fixed
+
+* **navigator:** enable planning before first chat and recover widget errors ([#622](https://github.com/snfx-johaver/Athena/issues/622)) ([82d41e4](https://github.com/snfx-johaver/Athena/commit/82d41e4842fdab22f86233b2c214db85e41af50f))
+
+## [5.108.1](https://github.com/snfx-johaver/Athena/compare/v5.108.0...v5.108.1) (2026-12-08)
+
+
+### Fixed
+
+* **home:** align section and contain forge overflow ([747d98a](https://github.com/snfx-johaver/Athena/commit/747d98a604bb6289db7629547867e2b23e0cb799))
+
+## [5.108.0](https://github.com/snfx-johaver/Athena/compare/v5.107.0...v5.108.0) (2026-12-08)
+
+
+### Added
+
+* **communication:** retire obsolete board ([#619](https://github.com/snfx-johaver/Athena/issues/619)) ([bb36c57](https://github.com/snfx-johaver/Athena/commit/bb36c57eb560619593500055184b56d700c999ab))
+
+
+### Fixed
+
+* **communication:** retire obsolete board actions ([#620](https://github.com/snfx-johaver/Athena/issues/620)) ([914f027](https://github.com/snfx-johaver/Athena/commit/914f02793e9b8a6d4ed52cab6e95ea1c393ee1b2))
+
+## [5.107.0](https://github.com/snfx-johaver/Athena/compare/v5.106.1...v5.107.0) (2026-12-08)
+
+
+### Added
+
+* **social:** move private draft queue and retire engagement ([#618](https://github.com/snfx-johaver/Athena/issues/618)) ([4753284](https://github.com/snfx-johaver/Athena/commit/4753284aee25c86b58330921cecb3d8b7e484bbd))
+
+## [5.106.1](https://github.com/snfx-johaver/Athena/compare/v5.106.0...v5.106.1) (2026-12-08)
+
+
+### Fixed
+
+* **github:** discover repositories and preserve partial Board evidence ([b9a2c20](https://github.com/snfx-johaver/Athena/commit/b9a2c20bb4be34de4e5f60aa81f8a42fa61c012d))
+
+## [5.106.0](https://github.com/snfx-johaver/Athena/compare/v5.105.3...v5.106.0) (2026-12-08)
+
+
+### Added
+
+* **admin:** unify GitHub integration settings ([aad9f11](https://github.com/snfx-johaver/Athena/commit/aad9f11dbab6322733935037d2090c85aae0c470))
+
+## [5.105.3](https://github.com/snfx-johaver/Athena/compare/v5.105.2...v5.105.3) (2026-12-08)
+
+
+### Fixed
+
+* **frost:** address calendar and Navigator console errors ([#607](https://github.com/snfx-johaver/Athena/issues/607)) ([2aed487](https://github.com/snfx-johaver/Athena/commit/2aed487d4395eb2c41d125b552fc2021f75225df))
+
+## [5.105.2](https://github.com/snfx-johaver/Athena/compare/v5.105.1...v5.105.2) (2026-12-08)
+
+
+### Fixed
+
+* **galaxy:** release WebGL contexts on disposal ([#606](https://github.com/snfx-johaver/Athena/issues/606)) ([2a89d5f](https://github.com/snfx-johaver/Athena/commit/2a89d5f29e79072ebb21cdd79074e2c542d4ec44))
+
+## [5.105.1](https://github.com/snfx-johaver/Athena/compare/v5.105.0...v5.105.1) (2026-12-08)
+
+
+### Fixed
+
+* **frost:** migrate retired HUB widget placements ([#605](https://github.com/snfx-johaver/Athena/issues/605)) ([1601826](https://github.com/snfx-johaver/Athena/commit/160182680394a7f8f856db16e587e3a563e3720c))
+
+## [5.105.0](https://github.com/snfx-johaver/Athena/compare/v5.104.2...v5.105.0) (2026-12-08)
+
+
+### Added
+
+* **forge:** manage the delivery token in Admin ([#594](https://github.com/snfx-johaver/Athena/issues/594)) ([8371492](https://github.com/snfx-johaver/Athena/commit/8371492b38a52f52de3c10e33916669827f24951))
+* **frost:** isolate durable native tasks and align reversible controls ([#596](https://github.com/snfx-johaver/Athena/issues/596)) ([f5b718b](https://github.com/snfx-johaver/Athena/commit/f5b718ba1a985901a5d7cd44f53e730049e52eb7))
+
+
+### Fixed
+
+* **forge:** isolate delivery credential from runtime ([#601](https://github.com/snfx-johaver/Athena/issues/601)) ([77c757e](https://github.com/snfx-johaver/Athena/commit/77c757eefed85c9bbbc0be9b2320e0c2db0de1eb))
+* **frost:** align home control skill approval metadata ([#597](https://github.com/snfx-johaver/Athena/issues/597)) ([b21115b](https://github.com/snfx-johaver/Athena/commit/b21115b9291db006ecd2edaefa771700dbffd920))
+* **frost:** align KEEPER proposal contract validation ([#600](https://github.com/snfx-johaver/Athena/issues/600)) ([7368260](https://github.com/snfx-johaver/Athena/commit/7368260c7d791bd9d067eb307f6df4f8b8a25f88))
+* **frost:** align private lens boards and observed health ([#595](https://github.com/snfx-johaver/Athena/issues/595)) ([5c5e374](https://github.com/snfx-johaver/Athena/commit/5c5e3744535e6c6159458259a25e2227aa09f287))
+* **navigator:** allow Google vector map resources ([#602](https://github.com/snfx-johaver/Athena/issues/602)) ([4a523bb](https://github.com/snfx-johaver/Athena/commit/4a523bbe08b4071c07870d65245ee7520bd3defe))
+
+## [5.104.2](https://github.com/snfx-johaver/Athena/compare/v5.104.1...v5.104.2) (2026-12-07)
+
+
+### Fixed
+
+* **frost:** align private guidance and inventory runtime gaps ([#593](https://github.com/snfx-johaver/Athena/issues/593)) ([0e470d9](https://github.com/snfx-johaver/Athena/commit/0e470d90f4ab110e9801966159d78f81103e164f))
+
+## [5.104.1](https://github.com/snfx-johaver/Athena/compare/v5.104.0...v5.104.1) (2026-12-07)
+
+
+### Fixed
+
+* **keeper:** classify existing entity validation failures ([701f17a](https://github.com/snfx-johaver/Athena/commit/701f17a7d47b85ffc159a2ea031cab02da1675f4))
+* **keeper:** diagnose lock failures and reconcile expired leases ([d231417](https://github.com/snfx-johaver/Athena/commit/d231417c586604620e274f5b8d4a09050f28f0b1))
+
+
+### Documentation
+
+* list Keeper diagnostics in project tree ([81b6fad](https://github.com/snfx-johaver/Athena/commit/81b6fad080255eb1e0cb6232351e8031d3dd3aad))
+
+## [5.104.0](https://github.com/snfx-johaver/Athena/compare/v5.103.0...v5.104.0) (2026-12-07)
+
+
+### Added
+
+* **forge:** deliver confirmed drafts from Athena ([4cd133f](https://github.com/snfx-johaver/Athena/commit/4cd133f29c82c0334bf0c5e9c91172a91e54de54))
+
+## [5.103.0](https://github.com/snfx-johaver/Athena/compare/v5.102.4...v5.103.0) (2026-12-07)
+
+
+### Added
+
+* **frost:** add durable background tasks ([6972ef6](https://github.com/snfx-johaver/Athena/commit/6972ef61247891731443cfaf592c7c6c1a61c7dd))
+
+
+### Fixed
+
+* **prompt:** preserve dynamic MCP context ordering ([e2fecbf](https://github.com/snfx-johaver/Athena/commit/e2fecbfd622723ad1c6695d9cf7c6604ac0f9343))
+* **voice:** bump speech chunker cache key ([dfadb37](https://github.com/snfx-johaver/Athena/commit/dfadb3747480b48702b418f779afe3b4a2ce0a8c))
+
+
+### Performance
+
+* **voice:** stabilize prompts and first speech chunk ([9ff01a3](https://github.com/snfx-johaver/Athena/commit/9ff01a36ee402f7cbcb13fa3bc27b85df89780d2))
+
+
+### Maintenance
+
+* integrate merged FORGE changes ([b1030ef](https://github.com/snfx-johaver/Athena/commit/b1030ef689fa54df9e32b1a4be827fefb5111b43))
+
+## [5.102.4](https://github.com/snfx-johaver/Athena/compare/v5.102.3...v5.102.4) (2026-12-07)
+
+
+### Fixed
+
+* **forge:** deliver approved drafts through native turns ([5a4759a](https://github.com/snfx-johaver/Athena/commit/5a4759a11e68ad625736684027ad87d455faa487))
+
+## [5.102.3](https://github.com/snfx-johaver/Athena/compare/v5.102.2...v5.102.3) (2026-12-07)
+
+
+### Fixed
+
+* **keeper:** classify distinct evidence validation failures ([582f21b](https://github.com/snfx-johaver/Athena/commit/582f21b1b8914f7699c074ee3a10bf355e668acd))
+
+## [5.102.2](https://github.com/snfx-johaver/Athena/compare/v5.102.1...v5.102.2) (2026-12-07)
+
+
+### Fixed
+
+* **keeper:** classify native completion validation failures ([4ce41c1](https://github.com/snfx-johaver/Athena/commit/4ce41c197d83b73fd1135ffe1ee0ff04e8572c06))
+
+## [5.102.1](https://github.com/snfx-johaver/Athena/compare/v5.102.0...v5.102.1) (2026-12-07)
+
+
+### Fixed
+
+* **frost:** preserve OpenClaw warmup load settings ([b33f659](https://github.com/snfx-johaver/Athena/commit/b33f6599da6d96dfe8f1a0f35aaf4a6f2b800551))
+
+## [5.102.0](https://github.com/snfx-johaver/Athena/compare/v5.101.3...v5.102.0) (2026-12-07)
+
+
+### Added
+
+* **forge:** consolidate delivery and retire unused Boards content ([#576](https://github.com/snfx-johaver/Athena/issues/576)) ([957d336](https://github.com/snfx-johaver/Athena/commit/957d33682d52bdb3490b83f0902f65e390b1f0ae))
+* **frost:** retain and instrument voice model ([45b4ad4](https://github.com/snfx-johaver/Athena/commit/45b4ad4a24ef27d98c17f79e2a91cb6f69457e35))
+
+
+### Fixed
+
+* **forge:** preserve evidence without inferring publication structure ([#577](https://github.com/snfx-johaver/Athena/issues/577)) ([96b974e](https://github.com/snfx-johaver/Athena/commit/96b974e21b604da7453a5f65ae0b6e260728cdd4))
+* **forge:** restore first-load Deliver and native readiness checks ([fce19b8](https://github.com/snfx-johaver/Athena/commit/fce19b80f630332781097f923614db0304a7ac12))
+
+## [5.101.3](https://github.com/snfx-johaver/Athena/compare/v5.101.2...v5.101.3) (2026-12-07)
+
+
+### Fixed
+
+* **keeper:** reconcile manual discovery completion outcomes ([#574](https://github.com/snfx-johaver/Athena/issues/574)) ([80a20a1](https://github.com/snfx-johaver/Athena/commit/80a20a1d6cdbe89f3a753d5d96f934652b82440e))
+
+## [5.101.2](https://github.com/snfx-johaver/Athena/compare/v5.101.1...v5.101.2) (2026-12-06)
+
+
+### Fixed
+
+* **keeper:** preserve native discovery completion arguments ([#571](https://github.com/snfx-johaver/Athena/issues/571)) ([f342697](https://github.com/snfx-johaver/Athena/commit/f342697d2a5ad5829a0167bf437666f859d796ea))
+
+## [5.101.1](https://github.com/snfx-johaver/Athena/compare/v5.101.0...v5.101.1) (2026-12-06)
+
+
+### Fixed
+
+* **keeper:** repair manual discovery tool handoff ([#570](https://github.com/snfx-johaver/Athena/issues/570)) ([2cd5cd4](https://github.com/snfx-johaver/Athena/commit/2cd5cd4dfeee56cc5cca52bfd5e2de6c565556e2))
+
+## [5.101.0](https://github.com/snfx-johaver/Athena/compare/v5.100.0...v5.101.0) (2026-12-06)
+
+
+### Added
+
+* **forge:** deliver via GitHub Copilot coding agent ([0d2dbb9](https://github.com/snfx-johaver/Athena/commit/0d2dbb9f7ed7af6a47578c2cf4f2ebd2edf42a07))
+* **home-automation:** add opt-in vehicle card parity ([#562](https://github.com/snfx-johaver/Athena/issues/562)) ([e05ef8d](https://github.com/snfx-johaver/Athena/commit/e05ef8d2f8681c4780dd501285d8b7b8070d951f))
+* **keeper:** add manual one-shot discovery ([#566](https://github.com/snfx-johaver/Athena/issues/566)) ([ff089bd](https://github.com/snfx-johaver/Athena/commit/ff089bdbd0d528cc3e1c1402f0de5db6845e8a03))
+
+
+### Fixed
+
+* **contacts:** show deletion progress and separate sync status ([1cad4a4](https://github.com/snfx-johaver/Athena/commit/1cad4a4e302ef3382669589ab7b901ada3640e71))
+* **forge:** restore release regression ([#565](https://github.com/snfx-johaver/Athena/issues/565)) ([fa981c7](https://github.com/snfx-johaver/Athena/commit/fa981c7c56daf864a768e8acbce22205a9f53567))
+* **home-automation:** maintain readable charge target status ([#563](https://github.com/snfx-johaver/Athena/issues/563)) ([28d8427](https://github.com/snfx-johaver/Athena/commit/28d8427bacad549ef2f5e6c7baadc6e3dcd5bcc0))
+* **tests:** bind forge task in recovery fixture ([#567](https://github.com/snfx-johaver/Athena/issues/567)) ([63d254d](https://github.com/snfx-johaver/Athena/commit/63d254d5ef1179ddc9f5f3f50aea899e959a8024))
+
 ## [5.100.0](https://github.com/snfx-johaver/Athena/compare/v5.99.11...v5.100.0) (2026-12-06)
 
 

@@ -12,6 +12,7 @@ const { bindClientAbandonment } = require('../lib/clientAbandonment');
 const { createChatStreamParser } = require('../public/js/frost/chatStream');
 const { chatFailureMessage } = require('../public/js/chat-failure');
 const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
+const { responsePolicyDetailsMessage, withResponsePolicyDetails } = require('../lib/aiResponsePolicy');
 const { executionPrompt, normaliseExecutionRequest, parseExecutionResult } =
   require('../lib/agentExecutionContracts');
 const { nativeContinuation } = require('../lib/nativeAgentProjection');
@@ -383,6 +384,9 @@ async function httpTurnFixture(options = {}) {
   const end = source.indexOf('} else {\n      // Local: Ollama', start);
   assert(start !== -1 && end > start, 'must execute the actual OpenClaw HTTP branch');
   const body = source.slice(start + marker.length, end);
+  const modelMessages = [{ role: 'user', content: 'what ios the time' }];
+  const responsePolicyDetails = responsePolicyDetailsMessage(modelMessages[0].content);
+  const responseModelMessages = withResponsePolicyDetails(modelMessages, responsePolicyDetails);
   const timers = new Set();
   const calls = [];
   let cancelled = false;
@@ -403,7 +407,9 @@ async function httpTurnFixture(options = {}) {
     },
     getGatewayEnv: () => ({}),
     model: options.model || '',
-    modelMessages: [{ role: 'user', content: 'what ios the time' }],
+    modelMessages,
+    responsePolicyDetails,
+    responseModelMessages,
     pkg: { version: 'fixture' },
     setInterval(fn, ms) {
       assert.strictEqual(ms, 4000);
@@ -1223,6 +1229,30 @@ async function httpTurnFixture(options = {}) {
       'must-fail control reproduces receipt omission when the serialization policy is only user content');
   });
 
+  await check('mid-conversation response contracts remain system-authoritative in the OpenClaw transport', async () => {
+    const scenario = {};
+    const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+      agentId: 'main',
+      messages: [
+        { role: 'system', content: 'stable policy marker' },
+        { role: 'user', content: 'prior user turn' },
+        { role: 'assistant', content: 'prior assistant turn' },
+        { role: 'system', content: 'dynamic context marker' },
+        { role: 'system', content: 'Required literal output: "Meet at noon."' },
+        { role: 'system', content: 'Required sentence count: 2.' },
+        { role: 'user', content: 'current user request' },
+      ],
+    }));
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(scenario.agentParams.extraSystemPrompt, [
+      'stable policy marker',
+      'dynamic context marker',
+      'Required literal output: "Meet at noon."',
+      'Required sentence count: 2.',
+    ].join('\n\n'));
+    assert.strictEqual(scenario.agentParams.message, 'current user request');
+  });
+
   await check('real runUnifiTurn dispatches BOTH system policies in the outbound extraSystemPrompt', async () => {
     const { runUnifiTurn } = require('../lib/unifiOpenclaw');
     const owner = { deviceId: 'a'.repeat(64), sessionId: 'prepared-session', lifecycleRevision: 'revision-1' };
@@ -1341,6 +1371,10 @@ async function httpTurnFixture(options = {}) {
       assert.strictEqual(result.code, 'capability_policy_unavailable');
       assert(['policy_snapshot', 'policy_normalization', 'policy_patch', 'policy_receipt', 'policy_effective']
         .includes(result.preflightStep), 'policy failures identify the actual closed diagnostic step');
+      if (change.patchError) assert.strictEqual(result.preflightCause, undefined,
+        'Unknown Gateway messages must not escape admission');
+      if (change.patchReceipt) assert.strictEqual(result.preflightCause, 'Session tool policy receipt mismatch');
+      if (change.priorOverrides) assert.match(result.preflightCause, /^Invalid (?:exact session tool cap|session tool policy)$/);
       assert.strictEqual(scenario.clients[0].calls.some(call => call.method === 'agent'), false);
       assert(scenario.clients[0].calls.filter(call => call.method === 'sessions.patch').length <= 1);
     }
@@ -1399,6 +1433,8 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(scopeResult.reason, 'missing_scope');
     assert.strictEqual(scopeResult.preflightStep, 'policy_patch');
     assert.strictEqual(scopeResult.missingScope, 'operator.admin');
+    assert.strictEqual(scopeResult.gatewayCode, 'FORBIDDEN');
+    assert.strictEqual(scopeResult.diagnosticCode, 'MISSING_SCOPE');
     assert.match(scopeResult.summary, /required scope during policy_patch/);
     assert.doesNotMatch(JSON.stringify(scopeResult), /PRIVATE_GATEWAY_DETAIL/);
     assert.deepStrictEqual(missingScope.clients[0].options.scopes, ['operator.read', 'operator.write'],

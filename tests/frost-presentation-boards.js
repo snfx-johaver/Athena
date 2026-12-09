@@ -67,12 +67,12 @@ function mountActualRoutes(app, store, keys, token, requireAuth) {
   const getEnd = serverSource.indexOf('\nfunction frostActionOwner', getBegin);
   assert(getBegin > 0 && getEnd > getBegin);
   new Function('app', 'requireAuth', 'dal', 'withCatalogActionItems', 'FROST_STATIC_TABS',
-    'presentationBoardTabs', 'frostIngestToken', 'logger', 'require', 'communicationModule', 'productModules', serverSource.slice(getBegin, getEnd))(
+    'presentationBoardTabs', 'frostIngestToken', 'logger', 'require', 'communicationModule', 'productModules', 'frostBoardProducts', serverSource.slice(getBegin, getEnd))(
     app, requireAuth, dal, board => board, staticTabs, presentationBoardTabs, () => token, logger,
     name => {
       assert.equal(name, './lib/curatorPulse');
       return require('../lib/curatorPulse');
-    }, require('../lib/communicationModule'), { isEnabled: () => true });
+    }, require('../lib/communicationModule'), { isEnabled: () => true }, require('../public/js/frost/boardProducts'));
   app.use('/api/boards', createBoardFrameworkRouter({ store, requirePublisher, requireAuth,
     verifyCsrf: writeLimiter, writeLimiter, normaliseBoard: normaliseFrostBoard,
     indexBoard: async () => {}, audit() {}, logger }));
@@ -126,7 +126,7 @@ async function main() {
       return response;
     } });
     const canonical = ['nexus', 'daily-brief'];
-    const invalidReceipt = ['keeper', 'knowledge-browser'];
+    const invalidReceipt = ['keeper', 'source-coverage'];
     const corruptReceipt = ['forge', 'build-delivery'];
     const args = ([persona, boardId]) => ({ persona, boardId, title: 'Static contract note',
       summary: 'No external actions.', body_md: 'Disposable database only.',
@@ -135,6 +135,17 @@ async function main() {
     const publish = id => tools.presentation_publish_board.execute('offline-tool-call', args(id));
     const slug = ([persona, id]) => `openclaw-${persona}-presentation-${id}`;
 
+    for (const retired of [['keeper', 'knowledge-browser'], ['pulse', 'quiet-weekly-review']]) {
+      await db.query(`INSERT INTO frost_boards (slug, agent_key, title, body_md, checksum, metadata)
+        VALUES ($1, $2, 'Historical fixture', 'Retained source evidence', $3, $4)`,
+      [slug(retired), retired[0], 'a'.repeat(64), { trust_domain: 'private', fixture: 'retained' }]);
+      const beforeRow = (await db.query('SELECT * FROM frost_boards WHERE slug=$1', [slug(retired)])).rows[0];
+      const before = posts;
+      await assert.rejects(publish(retired), /boardId|pulse_boards_refresh/);
+      assert.equal(posts, before, 'Retired targets must not reach board ingest');
+      assert.deepEqual((await db.query('SELECT * FROM frost_boards WHERE slug=$1', [slug(retired)])).rows[0], beforeRow);
+      assert.equal((await readBoard(slug(retired))).body_md, 'Retained source evidence');
+    }
     assert.equal((await publish(canonical)).details.status, 'persisted');
     assert.deepEqual(receipts.at(-1).results, [{ slug: slug(canonical),
       agent_key: 'nexus', visibility: 'private', action: 'created' }]);

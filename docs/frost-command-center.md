@@ -65,19 +65,42 @@ Quick uses Frost's main native identity and isolated managed worktree, with a
 Code-specific timeout from 2–15 minutes (10 by default). Its Changes view reads
 only the uncommitted native diff; Athena does not run Git or a shell.
 
-Deliver sends the request to FORGE's existing OpenClaw worker contract in
-[`agent-execution-contracts.json`](../integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json).
-FORGE drafts an issue with Goal, testable Acceptance checks, Out of scope,
-Repo and the configured issue label. Confirm approves that saved draft once,
-creating one `github.write` task; Reject and expiry prevent dispatch. Approval
-expires after 30 minutes. FORGE creates the issue and assigns Copilot using the
-Gateway's GitHub skill, subject to any additional OpenClaw approvals. Athena
-does not write to GitHub.
+Deliver prepares a local issue draft from the request without invoking a model or
+tool. Explicit acceptance-check bullets are retained. Otherwise the requested
+outcome is preserved, with a warning that specific verification steps were not
+supplied; no provider or implementation details are invented.
+Confirm atomically approves that exact draft once and creates one durable
+task; Reject and expiry prevent dispatch. Approval expires after 30 minutes.
+Athena performs one GitHub write: confirmed Forge issue create/label/assign.
+It uses the documented issue creation REST API with the `forge` label and
+`copilot-swe-agent[bot]` assignee in the same request, using the separate
+server-only Forge GitHub credential. Success requires the returned label and Bot
+Copilot app identity, not merely HTTP success. Incomplete evidence is reported
+as unverified. A lost or ambiguous response is unknown, never automatically
+retried; check GitHub before taking further action. A process restart also
+prevents dispatch of an old queued delivery. Once confirmed, delivery cannot be
+cancelled while its write may start or be in flight. FORGE does not execute it.
+Reload restores pending drafts, their approval state and confirmed task results
+as separate **FORGE task artifacts** in the originating owned conversation.
+These are Athena records, not manufactured native transcript messages. Reading
+them never submits a turn. The newest 200 are shown with an explicit limit notice.
+
+Deliver initializes without visiting Quick, its model catalogue or native project
+directory and never inherits a hidden Quick source project. The first native
+Code session prepares an empty worktree and must report that no run started.
+Delayed command-centre
+construction preserves the composer's existing focus after mounting the surface.
+Quick still requires both before creating its isolated project.
 
 The FORGE widget keeps the standard Frost widget shell and persisted layout.
 Board reads forge-labelled issues, linked pull requests and current CI checks
-through the existing read-only GitHub widget credential. It pages through the
+through Athena's shared GitHub credential, using read-only requests. It pages through the
 repository and reports incomplete data rather than treating it as complete.
+Unavailable reads distinguish timeout, network, HTTP status, recognized GraphQL
+error categories and missing repository projections, with a short cause and
+appropriate action, without exposing raw errors
+or credentials. Results are cached for 45 seconds per repository, credential and
+health selection; refresh after that interval when checking a changed condition.
 PR shows the selected issue's linked PRs, CI state and diff counters. Changes
 is Quick-only. Health reads on demand: first-pass CI uses the first attempt of
 checks on each linked PR's first commit, idea-to-merged is the median
@@ -85,7 +108,7 @@ for linked issues, and rollback rate uses the explicit `rollback` label.
 First-pass results without complete GitHub Actions attempt evidence are
 unknown, not passes. Security alerts count open code-scanning, secret-scanning
 and Dependabot alerts; missing permissions or disabled sources are shown as
-unavailable or partial. The widget credential needs read access to those
+unavailable or partial. The shared credential needs read access to those
 sources and GitHub Actions for the corresponding health evidence. No GitHub
 status is presented as verified when the connection cannot read a repository.
 
@@ -101,27 +124,84 @@ empty project.
 
 ### FORGE deployment
 
-1. Enable the Copilot coding agent on scoped repositories; require PR and CI
-   checks on default branches.
+1. Enable the Copilot coding agent on scoped repositories. Protect default
+   branches with at least one approving review and the required CI check.
+   FORGE is instructed never to merge or deploy. GitHub review enforces the
+   protected-branch merge gate, not deployments outside GitHub.
 2. Create `forge`, `blocked`, `rollback` and `escaped-defect` labels in each
    scoped repository.
-3. Authenticate the OpenClaw `gh` skill on the Gateway host with the intended
-   GitHub account. Enable the existing `OPENCLAW_AGENT_APPROVAL_EVENTS` setting
-   in Athena and pair its `operator.approvals` scope. Verify the Gateway
-   can execute the confirmed draft under its native tool and approval policy.
-   Drafting is tool-free and card approval does not bypass Gateway policy.
-4. Configure scoped repositories and the default repo in Admin → FORGE, then
+3. Configure the stock OpenClaw per-agent tool policy so FORGE has drafting
+   and chat only, with no shell, execution, file-write or GitHub-write tools.
+   Verify the effective tools independently; skill visibility alone is not
+   proof of the effective boundary. Pair Athena's native device as required
+   for its other native conversations.
+4. Configure scoped repositories and the default repo in Admin → Integrations → GitHub, then
    deploy Athena; startup applies Forge defaults and the browser clears any
    saved per-user Code model choice.
-5. In Admin → FORGE, check the read-only Gateway skill inventory and worker
-   registration. These do not prove `gh` authentication, Copilot access, worker
-   execution or effect approvals; verify those at deploy. Run the Deliver, Quick,
-   and refusal smoke checks.
+5. Save the shared token in Admin → Integrations → GitHub. Athena stores it encrypted in
+   PostgreSQL using the existing instance credentials store. Saves take effect
+   without restarting or changing the Compose deployment review. An empty input
+   preserves the current selection. Existing deployments keep their separate
+   widget and FORGE credentials (including `GITHUB_WIDGET_TOKEN` and
+   `FORGE_GITHUB_TOKEN` fallbacks) until an administrator explicitly replaces
+   or reuses one on this page. Mere presence never grants shared authority.
+   The page lists credential sources without revealing values and flags
+   conflicting values; no credential is chosen automatically, even if only
+   one exists. Reuse decrypts only server-side and saves a shared encrypted
+   credential. Inactive legacy ciphertext is retained until explicit removal.
+   Remove erases saved Athena GitHub tokens and disables both environment
+   fallbacks until a replacement or explicit reuse is saved.
+   An unreadable selected credential never falls back to another source.
+   Revision-guarded saves reject concurrent edits; unrelated settings saves
+   cannot resurrect stale tokens or repository scope. If restoring a database
+   backup, recheck the token status: a
+   checkpoint can restore an older credential or clear state.
+   Before the widget repository is explicitly saved here, a legacy empty or
+   absent value still uses `GITHUB_WIDGET_REPOSITORY` when set. Saving an
+   empty widget repository explicitly disables that fallback, including after
+   restarts and unrelated settings saves.
+   Use a fine-grained user token restricted to the configured repositories.
+   GitHub documents metadata read and actions, contents, issues and pull
+   requests read/write for Copilot assignment; see [GitHub's API guide](https://docs.github.com/en/enterprise-cloud@latest/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-via-the-api).
+   Admin reports token presence and metadata visibility for configured repositories,
+   not the token's complete repository scope, write permissions or assignability.
+   The shared credential serves widget metrics, Board/repository evidence,
+   app-side release checks and confirmed Deliver issue-create-and-assign
+   requests. Sharing changes neither native tool permissions nor action
+   approval. It is not sent to FORGE prompts or OpenClaw's execution environment.
+   Test saved connection performs only bounded identity/repository metadata GETs;
+   Board, Contents, Issues, Pull requests, Actions, write permissions and
+   Copilot assignability remain unverified.
+   Widget setup and FORGE settings link here instead of exposing duplicate
+   token inputs. Old credential-edit APIs return a settings-moved conflict.
+   Native `gh` login, native Copilot model/provider sign-in and the lifecycle
+   host's optional release-token file remain separately operator-managed.
+   This page neither reads native credentials nor updates host files. A PAT
+   cannot substitute for Copilot's native model-provider device login.
+   The FORGE tools tile shows a bounded preview for up to 25 visible,
+   non-archived sessions, including recognized incomplete MCP notices. The preview
+   can be cached or omit undiscovered tools; it is not the active run's
+   inventory and cannot establish the boundary, including for future sessions
+   or MCP connections. The tile therefore remains unverified even when a
+   preview shows only `session_status`. Check the native policy and effective
+   access independently; incomplete or unavailable previews are not passes.
+   After setting the token, run Deliver and Quick after normal Admin sign-in.
+   Ask FORGE to merge a PR and to deploy, and verify it refuses both without
+   taking either action. These live refusal checks remain required; readiness
+   and offline tests do not establish that the deployed agent refuses.
+
+**Assumptions:** contents write is required for assignment; every in-scope
+repository's default branch remains protected by required PR review and CI.
+This protects that branch, not external deployments.
 
 Rollback: revert the PR and redeploy.
 
 Run `npm run test:frost-experiences` for focused offline checks and
 `npm run test:frost-experiences:browser` for the real-browser fixture.
+`node tests/frost-experiences-browser.cjs --deliver-only` checks first-load
+Deliver through its draft-request boundary using synthetic APIs, not a live
+model, issue write or assignment. It delays command-centre construction until
+the composer is focused, then verifies that startup preserves focus.
 See the [native experience configuration](../integrations/openclaw/README.md#experience-context-and-code-workspaces)
 before changing native context budgets.
 
@@ -258,6 +338,14 @@ the shared layout; those former records remain in the database for recovery.
 Credential identity still fences stale session responses, not layout ownership.
 Startup attaches the command-centre surface before restoring its layout.
 Widget controls become available after restoration completes.
+
+Legacy `agent-hub` entries are omitted before placement validation when restoring
+the shared layout or its named saved layouts, even if the retired entry is
+malformed; HUB is not restored to the catalogue.
+Reads leave the stored record and revision unchanged. The next normal,
+revision-checked save persists the normalized layout. Other placements and
+preferences are retained; malformed non-retired placements and unknown widget
+IDs still fail validation rather than resetting the workspace.
 
 A layout save conflict does not lock widget controls: minimizing,
 closing and moving widgets remain available. Further changes stay in the local

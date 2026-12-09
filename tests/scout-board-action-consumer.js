@@ -16,6 +16,29 @@ const {
 
 async function nativeSourceControls() {
   const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const runtimeAuth = ['frostActionRuntimeToken', 'requireFrostActionRuntime'].map(name => {
+    const match = serverSource.match(new RegExp(`function ${name}\\([^]*?\\n\\}`));
+    assert(match, `Actual ${name} must be extractable`);
+    return match[0];
+  }).join('\n');
+  const runtimeContext = { Buffer, crypto: require('crypto'), process: { env: {
+    FROST_SCOUT_ACTION_TOKEN: 's'.repeat(32), FROST_OPENCLAW_ACTION_TOKEN: 'o'.repeat(32),
+  } }, logger: { security() {} } };
+  vm.runInNewContext(runtimeAuth + '\nthis.guard = requireFrostActionRuntime;', runtimeContext);
+  for (const [runtime, suffix, expected] of [
+    ['scout', 'claim', 410], ['scout', 'task-id/prepare', 410],
+    ['scout', 'task-id/source', 200], ['scout', 'task-id/ack', 200],
+    ['openclaw', 'claim', 200], ['openclaw', 'task-id/prepare', 200],
+    ['unknown', 'claim', 401],
+  ]) {
+    const req = { path: `/api/frost/actions/${suffix}`,
+      headers: { authorization: `Bearer ${runtime[0].repeat(32)}` } };
+    const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json() {} };
+    let admitted = false;
+    runtimeContext.guard(req, res, () => { admitted = true; });
+    assert.equal(res.statusCode, expected);
+    assert.equal(admitted, expected === 200);
+  }
   const auth = serverSource.match(/function frostInteractiveAuth\(req, res, next\) \{[^]*?\n\}/);
   assert.ok(auth, 'Actual machine auth guard must be extractable');
   const calls = [];

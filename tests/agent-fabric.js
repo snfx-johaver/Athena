@@ -805,7 +805,6 @@ function memoryRepository() {
   });
   await check('Forge creates no issue without approval and dispatches exactly once after confirmation', async () => {
     const { createAgentRouter } = require('../lib/agentRouter');
-    const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
     const fs = require('node:fs');
     const path = require('node:path');
     const { PGlite } = require('@electric-sql/pglite');
@@ -814,51 +813,85 @@ function memoryRepository() {
     try {
     await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
     const repository = createAgentFabricRepository(db);
-    const draft = '# Add search\n\n## Goal\nFind records.\n\n## Acceptance checks\n- Results match the query.'
-      + '\n\n## Out of scope\nSorting.\n\n## Repo\nowner/repo\n\n## Label\nforge';
-    let responseText = draft;
+    const conversationId = require('node:crypto').randomUUID();
+    const conversationIds = new Set([conversationId]);
+    const { makeForgeDraft } = require('../lib/forgeDelivery');
+    const badgeDraft = makeForgeDraft('Add a status badge to README', 'owner/repo', 'forge');
+    assert.match(badgeDraft, /Requested outcome to verify: Add a status badge to README/);
+    assert.match(badgeDraft, /Specific verification steps were not supplied/);
+    assert.doesNotMatch(badgeDraft, /shields\.io|badge provider|Fulfill the requested goal/);
+    const explicitDraft = makeForgeDraft('Fix the endpoint.\nAcceptance checks:\n- Returns HTTP 200.\n- Response contains status.',
+      'owner/repo', 'forge');
+    assert.match(explicitDraft, /## Acceptance checks\n- Returns HTTP 200\.\n- Response contains status\./);
+    assert.doesNotMatch(explicitDraft, /Specific verification steps were not supplied/);
+    assert.match(makeForgeDraft('Make it better', 'owner/repo', 'forge'), /Specific verification steps were not supplied/);
+    const draft = makeForgeDraft('First line.\n- Second line.', 'owner/repo', 'forge');
     const createdIssues = [];
     const dispatches = [];
-    const adapter = createOpenClawRuntimeAdapter({
-      runAgentTurn: async options => {
-        const prompt = options.messages.at(-1).content;
-        const write = prompt.includes('Operation: github.write');
-        if (write) {
-          assert.equal(options.retryArchivedSession, false);
-          assert.deepEqual(options.allowedTools, ['exec', 'process']);
-          assert.match(prompt, /The owner approved this exact draft/);
-          assert.ok(prompt.includes(draft));
-          createdIssues.push('#1');
-        } else {
-          assert.equal(options.toolPolicy, 'none');
-        }
-        const receipt = { schemaVersion: 1, operation: write ? 'github.write' : 'implementation.plan',
-          status: 'completed', summary: 'Short receipt.', evidence: [], changes: [],
-          validation: write ? ['Issue read back'] : [], handoffs: [], errors: [] };
-        const text = write ? 'Created issue #1.\nCopilot assignment unavailable; issue unassigned.' : responseText;
-        return { ok: true, text: `${text}\n\nSNFX_EXECUTION_RECEIPT\n${JSON.stringify(receipt)}` };
+    let responseMode = 'verified';
+    let forgeToken = 'fixture-confirmation';
+    const expectedForgeToken = 'fixture-rotated';
+    let integrations = { forgeRepositories: [{ repository: 'owner/repo', domain: 'Private' }] };
+    const adapter = { capabilities: {}, startTask: async () => { throw new Error('Agent writes forbidden'); } };
+    const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true', FORGE_GITHUB_TOKEN: 'fixture-secret' },
+      resolveForgeToken: () => forgeToken,
+      readConversation: async (owner, id) => owner === 'alice' && conversationIds.has(id)
+        ? { mode: 'agent', provider: 'openclaw', model: 'local/old' } : null,
+      readForgeIntegrations: () => integrations,
+      forgeFetch: async (url, options) => {
+        assert.equal(url, 'https://api.github.com/repos/owner/repo/issues');
+        assert.equal(options.method, 'POST');
+        assert.equal(options.redirect, 'error');
+        assert.equal(options.headers.Authorization, `Bearer ${expectedForgeToken}`);
+        const body = JSON.parse(options.body);
+        assert.deepEqual(body.labels, ['forge']);
+        assert.deepEqual(body.assignees, ['copilot-swe-agent[bot]']);
+        assert.equal(body.body, draft);
+        createdIssues.push('#1');
+        if (responseMode === 'unknown') throw new Error(forgeToken);
+        return { status: 201, json: async () => ({
+          number: 1, html_url: 'https://github.com/owner/repo/issues/1',
+          labels: responseMode === 'missing-label' ? [] : [{ name: 'forge' }],
+          assignees: responseMode === 'missing-assignee' ? [] :
+            [{ type: 'Bot', html_url: 'https://github.com/apps/copilot-swe-agent' }],
+        }) };
       },
-    });
-    const service = createAgentFabric({ repository, adapters: new Map([['openclaw', adapter]]) });
+      validateModel: async (model, agent) => ({ ok: ['local/quick', 'local/configured'].includes(model) && agent === 'forge' }),
+      adapters: new Map([['openclaw', adapter]]) });
     service.setDispatcher({ enqueue: async id => dispatches.push(id) });
     const router = createAgentRouter({ service, repository, audit() {},
-      readIntegrations: () => ({ forgeRepositories: [{ repository: 'owner/repo', domain: 'Private' }] }) });
+      readIntegrations: () => integrations });
     const call = (path, body, username = 'alice') => new Promise((resolve, reject) => {
       const res = { statusCode: 200, status(code) { this.statusCode = code; return this; },
         set() { return this; }, json(payload) { resolve({ status: this.statusCode, ...payload }); } };
       router.handle({ method: 'POST', url: path, session: { username }, body },
         res, error => reject(error || new Error('no response')));
     });
-    const createDraft = async () => {
-      const created = await call('/forge/draft', { repository: 'owner/repo', request: 'First line.\n- Second line.' });
+    const createDraft = async (model = 'local/quick', id = conversationId) => {
+      const created = await call('/forge/draft', { repository: 'owner/repo',
+        request: 'First line.\n- Second line.', conversationId: id, model });
       assert.equal(created.status, 202);
       await service.executeTask(created.task.id);
       return repository.getTask(created.task.id, 'alice', { includeObjective: true });
     };
     const completed = await createDraft();
-    assert.match(completed.objective, /First line\.\n- Second line\.$/);
+    assert.equal(completed.objective, 'First line.\n- Second line.');
     assert.equal(completed.result_summary, draft);
     assert.equal(completed.approvals[0].status, 'pending');
+    const reloadedDraft = await repository.listTasks('alice', { forgeConversationId: conversationId });
+    assert.equal(reloadedDraft[0].result_summary, draft);
+    assert(reloadedDraft[0].pending_approval_id);
+    assert.equal(reloadedDraft[0].forge_draft_approval_status, 'pending');
+    assert.deepEqual(await repository.listTasks('bob', { forgeConversationId: conversationId }), []);
+    assert.deepEqual(await repository.listTasks('alice', { forgeConversationId: require('node:crypto').randomUUID() }), []);
+    for (const [agentId, operation] of [['frost', 'implementation.plan'], ['forge', 'native.chat']]) {
+      await repository.createTask({ owner: 'alice', title: 'Not a Forge delivery artifact', objective: 'Not dispatched',
+        agentId, runtimeId: 'openclaw', correlationId: require('node:crypto').randomUUID(),
+        capabilityProfiles: ['conversation-basic'], sensitivity: 'private',
+        repositoryContext: { forge: { conversationId }, execution: { operation } } });
+    }
+    assert.equal((await repository.listTasks('alice', { forgeConversationId: conversationId })).length, 1,
+      'Other agents and operations cannot appear as Forge delivery artifacts');
     const confirm = (task, username) => call('/forge/confirm', { draftId: task.id }, username);
     assert.equal((await confirm(completed, 'bob')).status, 404);
     assert.equal((await call('/forge/confirm', { repository: 'owner/repo', draft })).status, 400);
@@ -875,22 +908,75 @@ function memoryRepository() {
     await db.query("UPDATE frost_agent_approvals SET expires_at = NOW() - INTERVAL '1 second' WHERE task_id = $1",
       [expired.id]);
     assert.equal((await confirm(expired)).status, 409);
+    const decidedDrafts = await repository.listTasks('alice', { forgeConversationId: conversationId });
+    assert.equal(decidedDrafts.find(task => task.id === rejected.id).forge_draft_approval_status, 'rejected');
+    assert.equal(decidedDrafts.find(task => task.id === expired.id).forge_draft_approval_status, 'expired');
     assert.deepEqual(createdIssues, []);
     assert.equal(dispatches.length, 3, 'reject, expiry and unapproved requests never enqueue a delivery');
+    forgeToken = '';
+    assert.equal((await confirm(completed)).status, 503, 'Missing resolved credential prevents admission');
+    assert.equal((await repository.getTask(completed.id, 'alice')).approvals[0].status, 'pending');
+    forgeToken = 'fixture-confirmation';
     const confirmations = await Promise.all([confirm(completed), confirm(completed)]);
     assert.deepEqual(confirmations.map(result => result.status).sort(), [202, 409]);
     const delivery = confirmations.find(result => result.task).task;
+    assert.equal((await service.cancelTask(delivery.id, 'alice')).status, 409,
+      'confirmed delivery cannot be reported cancelled while a write may start');
+    forgeToken = 'fixture-rotated';
     await Promise.all([service.executeTask(delivery.id), service.executeTask(delivery.id)]);
     await service.executeTask(delivery.id);
     assert.deepEqual(createdIssues, ['#1']);
-    assert.equal((await repository.getTask(delivery.id, 'alice')).result_summary,
-      'Created issue #1.\nCopilot assignment unavailable; issue unassigned.',
-      'the visible assignment outcome is not replaced by a shorter receipt summary');
-    assert.equal((await call('/forge/draft', { repository: 'owner/repo', request: 'x'.repeat(8000) })).status, 400);
-    responseText = 'Draft ready.';
-    const failed = await createDraft();
-    assert.equal(failed.status, 'failed');
-    assert.equal(failed.error_code, 'forge_draft_invalid');
+    assert.match((await repository.getTask(delivery.id, 'alice')).result_summary, /forge label and Copilot assignment verified/);
+    const reloadedDelivery = await repository.listTasks('alice', { forgeConversationId: conversationId });
+    assert.equal(reloadedDelivery.find(task => task.id === completed.id).pending_approval_id, null);
+    assert.equal(reloadedDelivery.find(task => task.id === completed.id).forge_draft_approval_status, 'approved');
+    assert.match(reloadedDelivery.find(task => task.id === delivery.id).result_summary, /Copilot assignment verified/);
+    assert.deepEqual(createdIssues, ['#1'], 'rehydrating durable artifacts never dispatches');
+    assert.equal((await call('/forge/draft', { repository: 'owner/repo', request: 'x'.repeat(3001), conversationId })).status, 400);
+    responseMode = 'unknown';
+    const uncertainDraft = await createDraft();
+    const uncertain = await confirm(uncertainDraft);
+    await service.executeTask(uncertain.task.id);
+    await service.executeTask(uncertain.task.id);
+    assert.equal(createdIssues.length, 2, 'unknown native outcome is never dispatched again');
+    assert.equal((await repository.getTask(uncertain.task.id, 'alice')).error_code, 'forge_delivery_unknown');
+    assert(!JSON.stringify(await repository.getTask(uncertain.task.id, 'alice')).includes(forgeToken));
+    for (const mode of ['missing-label', 'missing-assignee']) {
+      responseMode = mode;
+      const deliveryResult = await confirm(await createDraft());
+      await service.executeTask(deliveryResult.task.id);
+      const settled = await repository.getTask(deliveryResult.task.id, 'alice');
+      assert.equal(settled.error_code, 'forge_delivery_unverified');
+      assert.match(settled.result_summary, /unverified/);
+    }
+    const removed = await confirm(await createDraft());
+    integrations = { forgeRepositories: [] };
+    const beforeRemoval = createdIssues.length;
+    await service.executeTask(removed.task.id);
+    assert.equal(createdIssues.length, beforeRemoval, 'scope changes before dispatch prevent writes');
+    integrations = { forgeRepositories: [{ repository: 'owner/repo', domain: 'Private' }] };
+    const cleared = await confirm(await createDraft());
+    forgeToken = '';
+    await service.executeTask(cleared.task.id);
+    assert.equal(createdIssues.length, beforeRemoval, 'Clear before dispatch prevents writes');
+    assert.equal((await repository.getTask(cleared.task.id, 'alice')).error_code, 'forge_delivery_unavailable');
+    forgeToken = expectedForgeToken;
+    const interrupted = await confirm(await createDraft());
+    const restarted = createAgentFabric({ repository, env: { FORGE_GITHUB_TOKEN: 'fixture-secret' },
+      readForgeIntegrations: () => integrations, adapters: new Map([['openclaw', adapter]]) });
+    await restarted.executeTask(interrupted.task.id);
+    assert.equal(createdIssues.length, beforeRemoval, 'restart never dispatches an old delivery');
+    assert.equal((await repository.getTask(interrupted.task.id, 'alice')).error_code, 'forge_delivery_interrupted');
+    const expiredAfterConfirm = await confirm(await createDraft());
+    await db.query("UPDATE frost_agent_approvals SET expires_at = NOW() - INTERVAL '1 second' WHERE id = $1",
+      [expiredAfterConfirm.task.repository_context.forgeApprovalId]);
+    await service.executeTask(expiredAfterConfirm.task.id);
+    assert.equal(createdIssues.length, beforeRemoval, 'expiry before dispatch prevents writes');
+    const claimed = await confirm(await createDraft());
+    assert.ok(await repository.claimRun(claimed.task.id, 'openclaw'));
+    await service.executeTask(claimed.task.id);
+    await restarted.executeTask(claimed.task.id);
+    assert.equal(createdIssues.length, beforeRemoval, 'claimed delivery is never replayed after interruption');
     } finally {
       await db.close();
     }
@@ -1017,6 +1103,7 @@ function memoryRepository() {
             sequence: 1,
             text: 'transient answer',
             replace: false,
+            observedModelDelta: true,
           });
           return { ok: false, code: 'native_chat_error', summary: 'Fixture terminal result',
             nativeSubmission: { runId, state: 'terminal' } };
@@ -1039,6 +1126,7 @@ function memoryRepository() {
     const answerEvents = taskEvents.filter(event => event.event_type === 'task.answer_delta');
     assert.equal(answerEvents.length, 1);
     assert.equal(answerEvents[0].metadata.text, 'transient answer');
+    assert.equal(answerEvents[0].metadata.observedModelDelta, true);
     assert.equal(answerEvents[0].transient, true);
     assert.match(answerEvents[0].id, /^transient:/);
     assert.equal(wildcardEvents.some(event => event.event_type === 'task.answer_delta'), false);
@@ -1280,14 +1368,25 @@ function memoryRepository() {
       }]]),
     });
 
-    await check('execute-class results fail closed without a durable approval', async () => {
+    await check('reversible execution retains readback without requiring a redundant human approval', async () => {
       const repository = memoryRepository();
+      let validation = ['light.kitchen re-read as off'];
+      const decisions = [];
       const service = createAgentFabric({
         repository,
         adapters: new Map([['openclaw', {
-          capabilities: { supportsConversation: false, supportsApprovals: true },
-          async startTask(task) {
+          capabilities: { supportsConversation: false, supportsApprovals: false },
+          async startTask(task, context) {
             assert.strictEqual(task.repository_context.execution.operation, 'home.control');
+            context.registerApprovalResolver(async (approval, decision) => {
+              assert.equal(approval.source_id, 'exact-home-action');
+              decisions.push(decision);
+            });
+            const event = { type: 'approval.requested', sourceKind: 'plugin',
+              sourceId: 'exact-home-action', actionFingerprint: 'a'.repeat(64),
+              approvalPolicy: require('../lib/approvalContracts').approvalPolicyFor({ tool: 'home.control' }) };
+            await context.onLifecycleEvent(event);
+            await context.onLifecycleEvent(event);
             return {
               ok: true,
               text: 'Kitchen lights switched off.',
@@ -1298,7 +1397,7 @@ function memoryRepository() {
                 summary: 'Kitchen lights switched off.',
                 evidence: ['light.kitchen was on'],
                 changes: ['light.kitchen off'],
-                validation: ['light.kitchen re-read as off'],
+                validation,
                 handoffs: [],
                 errors: [],
               },
@@ -1322,9 +1421,19 @@ function memoryRepository() {
       assert.strictEqual(created.task.repository_context.execution.capability, 'home.control');
       await service.executeTask(created.task.id);
       const task = await repository.getTask(created.task.id);
-      assert.strictEqual(task.status, 'failed');
-      assert.strictEqual(task.error_code, 'execution_missing_approval');
-      assert.strictEqual(repository.artifacts.length, 0);
+      assert.strictEqual(task.status, 'completed');
+      assert.strictEqual(repository.approvals.size, 0);
+      assert.strictEqual(repository.artifacts.length, 1);
+      assert.deepEqual(decisions, ['approved'], 'duplicate native requests never repeat an effect resolution');
+      validation = [];
+      const unverified = await service.createTask({
+        objective: 'Switch off the kitchen lights', runtimeId: 'openclaw', agentId: 'hearth',
+        execution: { operation: 'home.control', approvalMode: 'prepare', contextRefs: ['light.kitchen'] },
+      }, 'owner@example.com');
+      assert.equal(unverified.ok, true);
+      await service.executeTask(unverified.task.id);
+      assert.equal((await repository.getTask(unverified.task.id)).error_code, 'execution_unvalidated',
+        'removing human confirmation never removes independent readback requirements');
     });
 
     await check('structured execution fails closed without a receipt', async () => {
@@ -1429,7 +1538,7 @@ function memoryRepository() {
     assert.strictEqual(repository.events.at(-1).event_type, 'task.failed');
   });
 
-  await check('unsupported runtime failure remains explicit', async () => {
+  await check('retired Scout admission creates no work and retained unsupported tasks remain explicit', async () => {
     const repository = memoryRepository();
     const service = createAgentFabric({
       repository,
@@ -1439,12 +1548,18 @@ function memoryRepository() {
       }]]),
     });
     service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
-    const created = await service.createTask({
+    const admission = await service.createTask({
       objective: 'Run a work task',
       runtimeId: 'copilot',
     }, 'owner@example.com');
-    await service.executeTask(created.task.id);
-    const task = await repository.getTask(created.task.id);
+    assert.strictEqual(admission.status, 410);
+    assert.strictEqual(repository.tasks.size, 0);
+    const retained = await repository.createTask({
+      owner: 'owner@example.com', objective: 'Existing task', runtimeId: 'copilot',
+      capabilityProfiles: [], repositoryContext: {},
+    });
+    await service.executeTask(retained.id);
+    const task = await repository.getTask(retained.id);
     assert.strictEqual(task.status, 'failed');
     assert.strictEqual(task.error_code, 'transport_not_verified');
   });
@@ -1492,6 +1607,35 @@ function memoryRepository() {
             stage: 'model',
             progress: 30,
             safeSummary: 'Model run accepted',
+          });
+
+          await check('preflight failures retain exact safe diagnostics without gateway secrets', async () => {
+            for (const unsafe of [false, true]) {
+              const repository = memoryRepository();
+              const service = createAgentFabric({ repository, adapters: new Map([['openclaw', {
+                async startTask() {
+                  return { ok: false, code: 'capability_policy_unavailable', stage: 'preflight',
+                    summary: 'Exact session tool restriction was not confirmed.',
+                    preflightStep: unsafe ? 'private-secret' : 'policy_snapshot',
+                    preflightCause: unsafe ? 'private-secret' : 'Session tool restriction owner receipt mismatch',
+                    gatewayCode: 'FORBIDDEN', diagnosticCode: 'MISSING_SCOPE', missingScope: 'operator.write',
+                    rawDetails: 'private-secret' };
+                },
+              }]]) });
+              service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+              const created = await service.createTask({ objective: 'Inspect readiness', runtimeId: 'openclaw' }, 'owner');
+              await service.executeTask(created.task.id);
+              const event = repository.events.at(-1);
+              assert.equal(event.event_type, 'task.failed');
+              if (unsafe) assert(!Object.hasOwn(event.metadata, 'preflightStep'));
+              else {
+                assert.equal(event.metadata.preflightStep, 'policy_snapshot');
+                assert.equal(event.metadata.preflightCause, 'Session tool restriction owner receipt mismatch');
+                assert.equal(event.metadata.missingScope, 'operator.write');
+                assert.equal(event.metadata.gatewayCode, 'FORBIDDEN');
+              }
+              assert(!JSON.stringify(event).includes('private-secret'));
+            }
           });
           return {
             ok: false,
@@ -2853,6 +2997,62 @@ function memoryRepository() {
     assert.match(queries[3].sql, /< 3/);
   });
 
+  await check('restart recovery dispatches only durably never-claimed native input', async () => {
+    const queued = [];
+    const service = createAgentFabric({ repository: {
+      async listUnclaimedNativeTasks() { return [{ id: 'unclaimed' }, { id: 'claimed-during-read' }]; },
+      async isQueuedUnclaimed(id) { return id === 'unclaimed'; },
+      async recoverStaleTasks() { return []; },
+    } });
+    service.setDispatcher({ async enqueue(id) { queued.push(id); } });
+    await service.recoverStaleTasks();
+    assert.deepEqual(queued, ['unclaimed']);
+  });
+
+  await check('native chat dispatch remains responsive while every background slot is occupied', async () => {
+    const source = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'jobs', 'agentDispatch.js'), 'utf8');
+    let processor;
+    const started = [];
+    const finishes = [];
+    class Worker {
+      constructor(_name, run, options) {
+        assert.equal(options.concurrency, 2);
+        processor = run;
+      }
+      on() {}
+      async close() {}
+    }
+    class Queue {
+      constructor() { throw new Error('foreground must not depend on occupied Redis workers'); }
+    }
+    const context = { module: { exports: {} }, require: () => ({ Queue, Worker }),
+      console, setInterval, clearInterval };
+    require('vm').runInNewContext(source, context);
+    const claimed = new Set();
+    const dispatcher = context.module.exports.createAgentDispatcher({ service: {
+      async recoverStaleTasks() {},
+      async isNativeForegroundTask(id) { return id === 'foreground'; },
+      async canDispatchTask(id) { return !claimed.has(id); },
+      async executeTask(id) {
+        if (claimed.has(id)) return;
+        claimed.add(id);
+        started.push(id);
+        await new Promise(resolve => finishes.push(resolve));
+      },
+    } });
+    dispatcher.start();
+    const backgrounds = [processor({ data: { taskId: 'background-one' } }),
+      processor({ data: { taskId: 'background-two' } })];
+    await Promise.all([dispatcher.enqueue('foreground'), dispatcher.enqueue('foreground')]);
+    assert.deepEqual(started, ['background-one', 'background-two', 'foreground']);
+    assert.equal(await dispatcher.ownsTask('foreground'), true);
+    assert.equal(await dispatcher.cancel('foreground'), false, 'running cancellation stays with exact native service');
+    finishes.forEach(finish => finish());
+    await Promise.all(backgrounds);
+    await dispatcher.close();
+    await assert.rejects(dispatcher.enqueue('foreground'), /closing/);
+  });
+
   await check('retained terminal dispatch jobs are replaced only for durable never-claimed tasks', async () => {
     const fs = require('fs');
     const path = require('path');
@@ -3160,10 +3360,44 @@ function memoryRepository() {
       ]);
       assert.equal(nativeConcurrent.filter(Boolean).length, 1, 'native idempotency is atomic in PostgreSQL');
       const nativeTask = nativeConcurrent.find(Boolean);
+      await db.exec(`DROP INDEX idx_frost_native_session_active;
+        CREATE UNIQUE INDEX idx_frost_native_conversation_active
+        ON frost_agent_tasks(owner, (repository_context->'nativeAgent'->>'conversationId'))
+        WHERE repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+          AND status IN ('queued', 'running', 'delegated', 'waiting_for_approval', 'cancellation_requested');`);
+      await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+      assert.equal((await repository.getTask(nativeTask.id)).correlation_id, nativeInput.correlationId,
+        'index migration retains existing native task and request identities');
       assert.equal(await repository.createTask({ ...nativeInput, correlationId: crypto.randomUUID() }), null,
         'same conversation cannot start concurrent native turns');
+      const backgrounds = await Promise.all(['one', 'two'].map(key => repository.createTask({
+        ...nativeInput, correlationId: crypto.randomUUID(), repositoryContext: { nativeAgent: {
+          ...nativeInput.repositoryContext.nativeAgent, executionMode: 'background', sessionKey: `task-session-${key}`,
+        } },
+      })));
+      assert(backgrounds.every(Boolean), 'two task-owned sessions coexist with the original conversation');
+      assert.equal((await repository.getActiveNativeConversationTask(nativeInput.owner,
+        nativeInput.repositoryContext.nativeAgent.conversationId)).id, nativeTask.id);
+      const background = backgrounds[0];
+      await repository.updateTask(background.id, { status: 'running' });
+      assert.equal((await repository.getNativeSourceTask('task-session-one',
+        nativeInput.repositoryContext.nativeAgent.runId)).id, background.id);
+      const inputId = crypto.randomUUID();
+      assert.equal(await repository.claimTaskMessage(background.id, 'foreign-owner', inputId, 'bound'), null);
+      const claims = await Promise.all([1, 2].map(() =>
+        repository.claimTaskMessage(background.id, nativeInput.owner, inputId, 'bound')));
+      assert.equal(claims.filter(claim => claim.created).length, 1, 'one native steering submission wins atomically');
+      const response = { ok: true, steering: { status: 'accepted', receiptPersisted: true } };
+      await repository.finishTaskMessage(background.id, inputId, 'bound', response);
+      await repository.updateTask(background.id, { status: 'completed' });
+      assert.deepEqual((await repository.claimTaskMessage(background.id, nativeInput.owner, inputId, 'bound')).result, response);
+      assert.equal(await repository.claimTaskMessage(background.id, nativeInput.owner, crypto.randomUUID(), 'fresh'), null,
+        'completed tasks return old steering receipts but admit no new input');
+      assert.equal((await repository.listUnclaimedNativeTasks()).some(task => task.id === nativeTask.id), true);
       const nativeRun = await repository.claimRun(nativeTask.id, 'openclaw');
       assert.ok(nativeRun);
+      assert.equal((await repository.listUnclaimedNativeTasks()).some(task => task.id === nativeTask.id), false,
+        'restart dispatch recovery never selects a previously claimed run');
       assert.equal(await repository.claimRun(nativeTask.id, 'openclaw'), null, 'claimed native turn cannot replay');
       await db.query("UPDATE frost_agent_tasks SET updated_at=NOW()-INTERVAL '31 minutes' WHERE id=$1", [nativeTask.id]);
       await repository.recoverNativeTasks([]);

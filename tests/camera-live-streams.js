@@ -94,16 +94,17 @@ test('live HTTP routes isolate owners and revoke media when native privacy chang
   const express = require('express');
   const app = express(); app.use(express.json());
   const f = managerFixture();
-  let allowed = true, revokeDuringRead = false, moduleEnabled = true, disableDuringNative = false;
+  let allowed = true, revokeDuringRead = false, readFailure = false, moduleEnabled = true, disableDuringNative = false;
   app.use((req, _res, next) => { req.sessionID = req.headers['x-owner']; next(); });
   const media = { ...f.manager, async read(stream, filename, signal) {
+    if (readFailure) throw new Error('private upstream details');
     const bytes = await f.manager.read(stream, filename, signal);
     if (revokeDuringRead) allowed = false;
     return bytes;
   } };
   app.use('/api/frost/cameras', createUnifiCameraRouter({ streams: media, enabled: () => moduleEnabled, onError() {},
     connect: async () => ({ methods: ['snfx.cameras.execute'], stop() {}, async request(_method, input) {
-      if (!allowed) throw new Error('privacy');
+      if (!allowed) throw new Error('camera-preview-private');
       if (disableDuringNative) moduleEnabled = false;
       return { source: 'unifi-protect-widget', operation: input.operation, cameraId,
         state: { privacy: false, revision, expiresAt: Date.now() + 600000 },
@@ -128,9 +129,21 @@ test('live HTTP routes isolate owners and revoke media when native privacy chang
     assert.match(playlist.headers.get('cache-control'), /private/);
     assert(!JSON.stringify(result).includes('private-alias'));
     revokeDuringRead = true;
-    assert.equal((await fetch(base + result.url, { headers: { 'X-Owner': 'owner-a' } })).status, 502);
+    const denied = await fetch(base + result.url, { headers: { 'X-Owner': 'owner-a' } });
+    assert.equal(denied.status, 403);
+    assert.deepEqual(await denied.json(), { code: 'camera_view_authority_changed',
+      message: 'Camera viewing permission changed or expired. Refresh the viewer to review its state.' });
     assert.equal(f.manager.get(result.id, 'owner-a'), null);
+    assert.equal((await fetch(base + result.url, { headers: { 'X-Owner': 'owner-a' } })).status, 404);
     allowed = true;
+    revokeDuringRead = false;
+    const newStream = await (await post('/api/frost/cameras/live', { cameraId, expectedRevision: revision })).json();
+    readFailure = true;
+    const upstream = await fetch(base + newStream.url, { headers: { 'X-Owner': 'owner-a' } });
+    assert.equal(upstream.status, 502);
+    assert.doesNotMatch(JSON.stringify(await upstream.json()), /private upstream details/);
+    assert.equal(f.manager.get(newStream.id, 'owner-a'), null);
+    readFailure = false;
     disableDuringNative = true;
     const processCount = f.calls.length;
     assert.equal((await post('/api/frost/cameras/live', { cameraId, expectedRevision: revision })).status, 502);
@@ -143,6 +156,49 @@ test('live HTTP routes isolate owners and revoke media when native privacy chang
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   }
+});
+test('terminal nonfatal HLS network responses stop retries without reacting to retired callbacks', async () => {
+  const dom = fixtureDom(), video = dom.document.createElement('video'), instances = [], errors = [], calls = [];
+  video.pause = video.load = () => {};
+  video.play = async () => {};
+  video.canPlayType = () => '';
+  class Hls {
+    static Events = { ERROR: 'error', MANIFEST_PARSED: 'manifest' };
+    static ErrorTypes = { NETWORK_ERROR: 'networkError' };
+    static isSupported() { return true; }
+    constructor() { this.handlers = new Map(); this.destroyed = 0; instances.push(this); }
+    on(name, callback) { this.handlers.set(name, callback); }
+    loadSource() {}
+    attachMedia() {}
+    destroy() { this.destroyed++; }
+  }
+  const id = 'e'.repeat(48);
+  const player = dom.load('cameraLivePlayer.js', ['createCameraLivePlayer']).createCameraLivePlayer({
+    video, document: dom.document, load: async () => Hls, onPlaying() {}, onError: error => errors.push(error.message),
+    fetcher: async url => {
+      calls.push(url);
+      return new Response(JSON.stringify(url.endsWith('/live') ? { id, url: `/api/frost/cameras/live/${id}/live.m3u8` } : { stopped: true }));
+    },
+  });
+  await player.start(cameraId, revision);
+  const first = instances[0];
+  const report = first.handlers.get('error');
+  report('error', { type: 'networkError', fatal: false, response: { code: 502 } });
+  assert.equal(first.destroyed, 0, 'Transient upstream errors retain HLS retry behavior');
+  report('error', { type: 'networkError', fatal: false, response: { code: 403 } });
+  await settle();
+  assert.equal(first.destroyed, 1);
+  assert.equal(calls.filter(url => url.endsWith('/stop')).length, 1);
+  assert.match(errors[0], /permission changed/);
+  await player.start(cameraId, 'new-revision');
+  report('error', { type: 'networkError', fatal: false, response: { code: 404 } });
+  assert.equal(instances[1].destroyed, 0, 'An old callback cannot stop a newer player');
+  assert.equal(errors.length, 1);
+  instances[1].handlers.get('error')('error', { type: 'networkError', fatal: false, response: { code: 404 } });
+  assert.equal(instances[1].destroyed, 1, 'An expired session is terminal even when HLS marks it nonfatal');
+  assert.equal(errors.length, 2);
+  player.stop();
+  await settle();
 });
 test('actual live player autoplays muted, destroys buffers on stop and stops late stream creation', async () => {
   const dom = fixtureDom();

@@ -390,6 +390,8 @@ async function main() {
         requestPath: { id: 'request-1' },
         agentLabel: 'GRID',
         nativeTurn,
+        nativeSpeech: null,
+        backgroundMode: false,
         taskExperience: 'agent',
         window: { SNFXNativeReplyMedia: require('../public/js/frost/nativeReplyMedia') },
         surface: 'voice',
@@ -442,7 +444,7 @@ async function main() {
 
   {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
-    const source = app.match(/function doAgentTask\(objective, surface, runtimeId, signal, nativeInput\) \{[\s\S]*?\n      \}/);
+    const source = app.match(/function doAgentTask\(objective, surface, runtimeId, signal, nativeInput, voiceTiming\) \{[\s\S]*?\n      \}/);
     assert.ok(source);
     for (const switchAt of ['create', 'terminal', 'error', 'reopen', 'history', 'blank-history', 'invalid', 'cleared', 'never']) {
       let resolveCreation;
@@ -459,6 +461,7 @@ async function main() {
         currentConversationId: switchAt === 'blank-history' ? '' : 'original-thread',
         currentProvider: 'openclaw',
         selectedOpenclawModel: '', experience: 'agent',
+        backgroundTasksEnabled: false,
         openclawModelError: '', openclawModelEntries: [],
         codeModelError: '', codeModelEntries: [],
         openclawConfigured: true,
@@ -671,7 +674,7 @@ async function main() {
         _setState(key, value) { this[key] = value; },
         _setStates(values) { Object.assign(this, values); },
         _continueConversation(delay, usable) {
-          assert.equal(delay, 400);
+          assert.equal(delay, kind === 'widget' ? 0 : 400);
           assert.equal(usable, status === 'completed');
           followed++;
           return status !== 'inactive';

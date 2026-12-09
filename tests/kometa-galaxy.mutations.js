@@ -251,6 +251,30 @@ const MUTATIONS = [
   // Each of these was first run as a planted positive control and confirmed to
   // turn tests/kometa-galaxy.js red before being fixed here as a permanent arm.
   {
+    name: 'disposed galaxies retain their independent WebGL contexts',
+    file: 'public/js/galaxy3d.js',
+    from: '    this.renderer.forceContextLoss();',
+    to: '',
+  },
+  {
+    name: 'repeated disposal releases the same context more than once',
+    file: 'public/js/galaxy3d.js',
+    from: '    if (this.disposed) return;',
+    to: '',
+  },
+  {
+    name: 'the page remounts a force-lost canvas',
+    file: 'public/js/app.js',
+    from: '      canvas.replaceWith(canvas.cloneNode(false));',
+    to: '',
+  },
+  {
+    name: 'a failed page mount leaks its allocated galaxy',
+    file: 'public/js/app.js',
+    from: '      // A WebGL failure is reported, not swallowed into an empty black box.\n      kometaGalaxyUnmount3D();',
+    to: '      // A WebGL failure is reported, not swallowed into an empty black box.',
+  },
+  {
     name: 'poster requests consume the global navigation rate-limit pool',
     file: 'server.js',
     from: '  skip: skipGlobalRateLimit,',

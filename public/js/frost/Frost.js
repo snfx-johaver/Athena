@@ -2,13 +2,13 @@ import { assistantText } from './identity.js?v=4';
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=6';
 import { attachHomeAutomationEditor } from './homeAutomationEditor.js?v=4';
 import { isFrostDialogBackdropClick } from './dialogWindow.js?v=3';
-import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=10';
+import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=18';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=3';
 import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=23';
 import { createMediaWidget } from './mediaWidgets.js?v=7';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=9';
-import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=15';
-import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=25';
+import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=18';
+import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=33';
 import { createCallsWidget } from './callsWidget.js?v=8';
 import { widgetIcon } from './widgetIcons.js?v=6';
 import { solarPhase } from './solarPhase.js?v=1';
@@ -17,18 +17,18 @@ import { createDockedResize } from './dockedResize.js?v=1';
 import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=7';
 import { initializeVisualMode } from './visualMode.js?v=1';
 import { createInfrastructureRenderer } from './infrastructureWidget.js?v=7';
-import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=10';
+import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=11';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=8';
 import { createVisualWidgets } from './visualWidgets.js?v=28';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=51';
-import './widgetCoordinator.js?v=35';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=53';
+import './widgetCoordinator.js?v=36';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
-import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=27';
+import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=30';
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=11';
-import { VoiceController } from './VoiceController.js?v=118';
-import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=20';
+import { VoiceController } from './VoiceController.js?v=124';
+import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=21';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
 import { mountFrostHologram } from './hologram.js?v=28';
@@ -1830,6 +1830,7 @@ async function setupVoice() {
     const themeSelectorWidget = createThemeSelectorWidget();
     const navigatorWidget = createNavigatorWidget({
       conversation: () => window._frostNavigatorConversation?.() || { id: '' },
+      ensureConversation: isCurrent => window._frostEnsureNavigatorConversation?.(isCurrent),
       calendarAvailable: () => catalog.some(item => item.id === 'calendar'),
       openWidget: id => {
         const result = applyTargetedWidgetCommand({ action: 'open', ids: [id] }, `Open ${id} widget`);
@@ -4953,6 +4954,7 @@ async function setupVoice() {
     };
   }
 
+  const focusedBeforeSurface = panel.contains(document.activeElement) ? document.activeElement : null;
   const surfaceEls = buildCommandCenterSurface();
 
   // -------------------------------------------------------------------------
@@ -6105,6 +6107,11 @@ async function setupVoice() {
       attributeFilter: ['class'],
     });
     syncPanel();
+    // Reparenting lost focus; restore only after the surface is mounted and visible.
+    if (modes.mode === 'command-center' && focusedBeforeSurface?.isConnected
+      && document.activeElement === document.body) {
+      focusedBeforeSurface.focus({ preventScroll: true });
+    }
   }
 
   // Closing Frost must end the turn AND release the microphone.
@@ -6161,7 +6168,11 @@ async function setupVoice() {
       voiceTriggered = false;
       const clean = voiceController._cleanForSpeech(e.detail.text);
       if (clean) {
-        voiceController.speak(clean, { voiceInput: false });
+        if (e.detail.backgroundTask === true && voiceController.queueBackgroundSpeech) {
+          voiceController.queueBackgroundSpeech(clean);
+        } else {
+          voiceController.speak(clean, { voiceInput: false });
+        }
       }
     } else {
       voiceTriggered = false;

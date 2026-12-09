@@ -2,7 +2,11 @@
 
 ## Calendar Card Pro
 
-The Frost calendar widget embeds the unmodified Calendar Card Pro 6.1.1 renderer.
+The Frost calendar widget embeds a locally adapted Calendar Card Pro 6.1.1 renderer.
+Athena adaptations apply the site's minimum font size, remove the promotional
+startup banner and use a neutral calendar diagnostic prefix. Event-read logging
+preserves the original error message and stack; the renderer and its
+dependencies are served locally.
 
 - Source: https://github.com/alexpfau/calendar-card-pro
 - License: MIT

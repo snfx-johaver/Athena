@@ -46,13 +46,24 @@ async function main() {
     let indexingUnavailable = false;
     let graphUnavailable = false;
     const discoveryCalls = [];
+    let waitForDisconnect = false;
+    let completionStarted;
+    let completionAborted;
     const app = express();
     app.use(express.json({ limit: '16kb' }));
     app.use('/native', createKeeperNativeRouter({
       pool, repository,
       contentDiscovery: {
         next: async (owner, binding) => { discoveryCalls.push({ owner, binding }); return { status: 'idle' }; },
-        complete: async (owner, binding, payload) => { discoveryCalls.push({ owner, binding, payload }); return { status: 'complete' }; },
+        complete: async (owner, binding, payload, { signal }) => {
+          discoveryCalls.push({ owner, binding, payload });
+          if (waitForDisconnect) {
+            completionStarted();
+            await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+            completionAborted();
+          }
+          return { status: 'complete' };
+        },
       },
       extensions: {
         capabilities: async () => ({ ready: true }),
@@ -125,6 +136,24 @@ async function main() {
       assert.equal((await request('complete', payload, writer)).status, 200);
       assert.deepEqual(discoveryCalls, [{ owner: PRIVATE_KEEPER_OWNER, binding: identity },
         { owner: PRIVATE_KEEPER_OWNER, binding: identity, payload }]);
+      waitForDisconnect = true;
+      const started = new Promise(resolve => { completionStarted = resolve; });
+      const aborted = new Promise(resolve => { completionAborted = resolve; });
+      const controller = new AbortController();
+      const pending = fetch(base + '/native/discovery/complete', {
+        method: 'POST', headers: { ...writer, 'content-type': 'application/json' },
+        body: JSON.stringify(payload), signal: controller.signal,
+      }).catch(error => error);
+      await started;
+      controller.abort();
+      let timeout;
+      try {
+        await Promise.race([aborted, new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(new Error('Completion did not receive disconnect')), 2000);
+        })]);
+      } finally { clearTimeout(timeout); }
+      assert.equal((await pending).name, 'AbortError', 'client disconnect reaches the completion handler');
+      waitForDisconnect = false;
     }
     {
       let result = await fetch(base + '/native/entities', { headers: operatorHeaders });

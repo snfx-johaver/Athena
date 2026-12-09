@@ -15,10 +15,11 @@ const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
   abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts,
-  terminalOutcome } = {}) {
+  terminalOutcome, steerTarget, steerReceipt, agentId = 'main' } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
-    sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture') };
+    sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture', agentId),
+    ...(agentId === 'forge' ? { binding: 'forge-delivery-v1', agentId } : {}) };
   const task = { objective: 'Original public-only user intent', repository_context: { nativeAgent: native } };
   class GatewayClient {
     constructor(options) { this.options = options; }
@@ -33,6 +34,10 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
       calls.push({ method, params });
       if (failure === method) throw failureError || new Error('inert transport failure');
       if (method === 'sessions.describe') return describe || { session: { key: native.sessionKey, sessionId: 'physical-session' } };
+      if (method === 'sessions.steerTarget') return { target: steerTarget === undefined
+        ? { sessionId: 'physical-session', runId: native.runId } : steerTarget };
+      if (method === 'sessions.steerActive') return steerReceipt || {
+        runId: native.runId, inputId: params.idempotencyKey, status: 'accepted', receiptPersisted: true };
       if (method === 'sessions.patch') return preference || { ok: true, key: native.sessionKey, entry: { sessionId: 'physical-session' } };
       if (method === 'artifacts.list') {
         assert.equal(params.sessionKey, native.sessionKey);
@@ -40,7 +45,7 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
         assert.equal(params.messageRole, 'assistant');
         return { artifacts };
       }
-      if (method === 'sessions.messages.subscribe') return { subscribed: true, key: native.sessionKey, agentId: 'main',
+      if (method === 'sessions.messages.subscribe') return { subscribed: true, key: native.sessionKey, agentId,
         approvalReplay: { sessionKey: native.sessionKey, approvals: pending, truncated: false, ...replay } };
       if (method === 'approval.resolve') return resolve || { applied: true, approval: {
         id: params.id, status: params.decision === 'deny' ? 'denied' : 'allowed',
@@ -62,7 +67,7 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
             this.options.onEvent({ event: 'chat', payload: { runId: native.runId,
               sessionKey: native.sessionKey, seq: 1, state: 'status' } });
             this.options.onEvent({ event: 'agent', payload: { runId: native.runId,
-              sessionKey: native.sessionKey, agentId: 'main', stream: 'tool', seq: 1,
+              sessionKey: native.sessionKey, agentId, stream: 'tool', seq: 1,
               data: { phase: 'start', name: 'fixture_tool', toolCallId: 'fixture-call' } } });
           }
           for (const delta of deltaEvents) {
@@ -95,6 +100,60 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
+  await check('background turns keep native task-session identity and native runtime duration defaults', async () => {
+    const f = fixture();
+    f.task.repository_context.nativeAgent.executionMode = 'background';
+    const result = await f.run();
+    assert.equal(result.ok, true);
+    const dispatched = f.calls.find(call => call.method === 'chat.send').params;
+    assert.equal(Object.hasOwn(dispatched, 'timeoutMs'), false,
+      'the foreground RPC observation deadline must not become a two-minute task execution limit');
+    assert.equal(dispatched.idempotencyKey, f.task.repository_context.nativeAgent.runId);
+    assert.equal(dispatched.sessionKey, f.task.repository_context.nativeAgent.sessionKey);
+  });
+  await check('exact task steering preserves the active run and reports native acceptance, never completion', async () => {
+    const f = fixture({ mutateHello: value => ({ ...value,
+      features: { methods: [...METHODS, 'sessions.steerTarget', 'sessions.steerActive'] } }) });
+    const result = await f.adapter.sendMessage(f.task, 'Use the smaller scope.', 'stable-input');
+    assert.equal(result.ok, true);
+    assert.equal(result.steering.status, 'accepted');
+    assert.equal(result.steering.receiptPersisted, true);
+    assert.deepEqual(f.calls.find(call => call.method === 'sessions.steerActive').params, {
+      sessionKey: f.task.repository_context.nativeAgent.sessionKey, agentId: 'main',
+      sessionId: 'physical-session', runId: 'reserved-run',
+      message: 'Use the smaller scope.', idempotencyKey: 'stable-input',
+    });
+    assert(!f.calls.some(call => ['chat.send', 'sessions.create', 'sessions.patch', 'agent'].includes(call.method)));
+    for (const settings of [
+      {},
+      { steerTarget: null },
+      { steerTarget: { sessionId: 'physical-session', runId: 'another-run' } },
+      { steerReceipt: { runId: 'another-run', inputId: 'input', status: 'accepted', receiptPersisted: true } },
+      { steerReceipt: { runId: 'reserved-run', inputId: 'input', status: 'accepted', receiptPersisted: false } },
+      ...['rejected', 'indeterminate', 'in_flight'].map(status => ({
+        steerReceipt: { runId: 'reserved-run', inputId: 'input', status, receiptPersisted: true },
+      })),
+      { failure: 'sessions.steerActive' },
+    ]) {
+      const g = fixture({ ...settings, ...(Object.keys(settings).length ? {
+        mutateHello: value => ({ ...value,
+          features: { methods: [...METHODS, 'sessions.steerTarget', 'sessions.steerActive'] } }),
+      } : {}) });
+      assert.equal((await g.adapter.sendMessage(g.task, 'Bounded update', 'input')).ok, false);
+      assert(!g.calls.some(call => ['chat.send', 'sessions.create', 'sessions.patch', 'agent'].includes(call.method)));
+      assert(g.calls.filter(call => call.method === 'sessions.steerActive').length <= 1);
+    }
+  });
+  await check('legacy FORGE delivery cannot dispatch a native turn even with an approval', async () => {
+    const f = fixture({ agentId: 'forge' });
+    f.task.repository_context.forgeApprovalId = 'approval';
+    const denied = await f.adapter.startNativeTurn(f.task, {});
+    assert.equal(denied.code, 'forge_legacy_dispatch_unavailable');
+    assert(!f.calls.some(call => call.method === 'chat.send'));
+    const result = await f.adapter.startNativeTurn(f.task, { forgeApprovalId: 'approval' });
+    assert.equal(result.code, 'forge_legacy_dispatch_unavailable');
+    assert(!f.calls.some(call => call.method === 'chat.send'));
+  });
   await check('Code turns use the configured Quick budget without changing chat', async () => {
     const f = fixture({ describe: { session: { key: sessionKeyFor('official-fixture'),
       sessionId: 'physical-session', workspaceDir: '/fixture', worktree: true } } });
@@ -266,6 +325,8 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(result.nativeOutcome.evidenceSource, 'native-terminal-receipt');
     assert.equal(result.effectVerification, 'unavailable');
     assert.equal(events.find(event => event.type === 'runtime.answer_delta').text, result.text);
+    assert.equal(events.find(event => event.type === 'runtime.answer_delta').observedModelDelta, false,
+      'a recovered terminal reply is not a streamed model delta');
     assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
     assert.equal(f.calls.filter(call => call.method === 'agent.wait').length, 1);
     assert.equal(f.calls.some(call => ['chat.history', 'sessions.list', 'agent'].includes(call.method)), false);
@@ -296,6 +357,35 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(result.nativeTimings.inputTokens, 14607);
     assert.equal(result.nativeTimings.cachedTokens, 13432);
     assert.equal(result.nativeTimings.outputTokens, 14);
+  });
+  await check('native latency logs distinguish acceptance from real answer deltas without content', async () => {
+    const previous = console.log, logs = [];
+    console.log = (...args) => { if (args[0] === '[Frost] latency') logs.push(JSON.parse(args[1])); };
+    try {
+      const empty = fixture({ progress: true, deltaEvents: [{ state: 'delta', deltaText: '' }] });
+      await empty.run();
+      assert(logs.some(row => row.event === 'native_accepted'));
+      assert(!logs.some(row => row.event === 'native_first_text_delta'));
+      logs.length = 0;
+      const streamed = fixture({ deltaEvents: [{ state: 'delta', deltaText: 'private-answer-tripwire' }] });
+      await streamed.run();
+      assert.equal(logs.filter(row => row.event === 'native_first_text_delta').length, 1);
+      assert.equal(logs[0].event, 'native_request_dispatched');
+      assert.equal(logs.at(-1).event, 'native_returned');
+      assert.equal(logs.at(-1).outcome, 'ok');
+      assert.equal(logs.at(-1).submission, 'terminal');
+      assert(logs.every(row => row.clock === 'server' && row.turn === 'reserved-run'
+        && Number.isFinite(row.elapsedMs) && row.elapsedMs >= 0));
+      assert.doesNotMatch(JSON.stringify(logs), /private-answer-tripwire|Original public-only user intent|sessionKey|password/);
+      for (const [failure, submission] of [['sessions.describe', 'not_submitted'], ['chat.send', 'submission_unknown']]) {
+        logs.length = 0;
+        await fixture({ failure }).run();
+        const returned = logs.find(row => row.event === 'native_returned');
+        assert.equal(returned.outcome, 'failed');
+        assert.equal(returned.submission, submission);
+        assert(!logs.some(row => row.event === 'native_terminal' || row.event === 'native_completed'));
+      }
+    } finally { console.log = previous; }
   });
   await check('native media-only and mixed replies survive final projection without reasoning or tool observations', async () => {
     const png = 'data:image/png;base64,aW1hZ2U=';
@@ -461,6 +551,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(result.text, 'Runtime-owned reply');
     const deltas = events.filter(event => event.type === 'runtime.answer_delta');
     assert.equal(deltas.map(event => event.text).join(''), 'draft ' + longText);
+    assert(deltas.every(event => event.observedModelDelta === true));
     assert(deltas.every(event => event.purpose === 'interactive_chat'
       && event.callerComponent === 'openclawConversation'
       && event.correlationId === 'reserved-run'
@@ -482,6 +573,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     const context = vm.createContext({
       nativeTurn: true,
       nativeSpeech: { update: text => spoken.push(text), stop: () => { speechStops++; } },
+      surface: 'text', nativeVoiceSpokenText: '', nativeVoiceRender: null,
       ownsConversation: () => true,
       turn: { generation: 7 },
       clientTurnGeneration: 7,
@@ -550,6 +642,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     const activity = { open: true };
     const message = { innerHTML: '', appendChild(node) { children.push(node); } };
     const context = vm.createContext({ taskMessage: message, cancelControl: {}, nativeActivity: activity,
+      surface: 'text', nativeSpeech: null, nativeVoiceSpokenText: '', nativeVoiceRender: null,
       assistantText: require('../public/js/frost/persona').displayText,
       formatMarkdown: value => value });
     vm.runInContext(source.slice(start, end), context);

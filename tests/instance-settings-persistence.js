@@ -324,6 +324,43 @@ async function main() {
   });
   assert.strictEqual(clearedLegacy.read().integrations.hermesApiKey, undefined);
 
+  const forgeRepository = createInstanceSettingsRepository(new MemoryPool());
+  const forge = createInstanceSettingsPersistence({ repository: forgeRepository, crypto });
+  const env = { FORGE_GITHUB_TOKEN: 'fixture-environment', GITHUB_WIDGET_TOKEN: 'fixture-widget-environment' };
+  await forge.initialize({ legacyPresent: true, legacySettings: {
+    integrations: {}, frostWidgets: { githubToken: 'fixture-widget' },
+  } });
+  assert.deepStrictEqual(forge.readForgeGithubToken(env), { token: 'fixture-environment', source: 'environment' });
+  await forge.writeForgeGithubToken('fixture-forge-first', 'admin');
+  const stale = forge.read();
+  assert.strictEqual(stale.integrations.forgeGithubToken, undefined);
+  const first = await forgeRepository.get('secrets', 'integrations');
+  assert.strictEqual(crypto.decrypt(first.forgeGithubToken), 'fixture-forge-first');
+  assert.strictEqual(crypto.decrypt(first.frostWidgets_githubToken), 'fixture-widget');
+  assert(!JSON.stringify(first).includes('fixture-forge-first'));
+  assert(!JSON.stringify(await forgeRepository.get('system', 'settings')).includes('fixture-forge-first'));
+  await Promise.all([forge.writeForgeGithubToken('fixture-forge-next', 'admin'), forge.write(stale)]);
+  assert.deepStrictEqual(forge.readForgeGithubToken(env), { token: 'fixture-forge-next', source: 'saved' });
+  await Promise.all([forge.writeForgeGithubToken('', 'admin'), forge.write(stale)]);
+  const reloadedForge = createInstanceSettingsPersistence({ repository: forgeRepository, crypto });
+  await reloadedForge.initialize();
+  assert.deepStrictEqual(reloadedForge.readForgeGithubToken(env), { token: '', source: 'cleared' });
+  await reloadedForge.writeForgeGithubToken('fixture-forge-reenabled', 'admin');
+  assert.deepStrictEqual(reloadedForge.readForgeGithubToken(env), { token: 'fixture-forge-reenabled', source: 'saved' });
+  const finalSecrets = await forgeRepository.get('secrets', 'integrations');
+  assert.strictEqual(finalSecrets.frostWidgets_githubToken, first.frostWidgets_githubToken);
+  const unreadableForge = createInstanceSettingsPersistence({
+    repository: forgeRepository, crypto: { ...crypto, decrypt: () => '' },
+  });
+  await unreadableForge.initialize();
+  assert.deepStrictEqual(unreadableForge.readForgeGithubToken(env), { token: '', source: 'unavailable' });
+  await forgeRepository.setMany([
+    { scope: 'secrets', key: 'integrations', value: { ...finalSecrets, forgeGithubToken: null } },
+  ]);
+  const malformedForge = createInstanceSettingsPersistence({ repository: forgeRepository, crypto });
+  await malformedForge.initialize();
+  assert.deepStrictEqual(malformedForge.readForgeGithubToken(env), { token: '', source: 'unavailable' });
+
   const mcpRepository = createInstanceSettingsRepository(new MemoryPool());
   const mcpPersistence = createInstanceSettingsPersistence({ repository: mcpRepository, crypto });
   const server = { id: 'private', name: 'Private', url: 'https://mcp.invalid/mcp', enabled: true };

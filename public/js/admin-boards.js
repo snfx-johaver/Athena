@@ -76,7 +76,7 @@
     field(boardForm, 'category', 'Category', board.category);
     field(boardForm, 'sort_order', 'Display order', board.sort_order, 'number');
     field(boardForm, 'pinned', 'Pinned', board.pinned, 'checkbox');
-    field(boardForm, 'visibility', 'Visibility', board.visibility, '', ['private', 'authenticated', 'public']);
+    field(boardForm, 'visibility', 'Visibility', 'private', '', ['private']).disabled = true;
     field(boardForm, 'status', 'Presentation status (not freshness or execution)', board.status || '', '', ['', 'active', 'attention', 'archived']);
     field(boardForm, 'history_limit', 'Retained publication snapshots (1-100)', board.history_limit, 'number');
     button(boardForm, 'Save Board presentation');
@@ -147,7 +147,6 @@
     request('/admin/settings', 'PUT', { role_label: settingsForm.elements.role_label.value })));
   boardForm.addEventListener('submit', event => save(event, async () => {
     const fields = boardForm.elements;
-    if (fields.visibility.value === 'public' && !confirm('Make this report public? Historical snapshots remain session-protected.')) return false;
     return request('/admin/boards/' + encodeURIComponent(boardSelect.value), 'PUT', {
       history_limit: Number(fields.history_limit.value),
       presentation: {

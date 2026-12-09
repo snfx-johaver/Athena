@@ -181,7 +181,7 @@
   // Templates whose body is produced by a loader from an API rather than stored
   // in content.json. renderSections must not paint their stored (empty) body
   // over the rendered UI. See the "Fill custom page content" pass below.
-  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart', ...window.SNFXCommunication.templates]);
+  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart', 'forge', ...window.SNFXCommunication.templates]);
 
   function prependNavigationImage(link, section) {
     const url = window.SNFXNavigationImages.imageFor(section);
@@ -276,7 +276,7 @@
   window.loadCommunication = async function () {
     const token = communicationGeneration;
     try {
-      communicationView = await import('/js/communication/index.js?v=25');
+      communicationView = await import('/js/communication/index.js?v=37');
       if (token !== communicationGeneration) return;
       communicationView.mountCommunicationSections({
         authenticated: window.SNFXAuthenticated === true,
@@ -319,6 +319,9 @@
     // Store globally so auth handler can show/hide authOnly sections
     window._snfxSections = sections;
     const scrollContainer = document.getElementById('scroll-container');
+    if (!scrollContainer) {
+      throw new Error('Missing #scroll-container; cannot render sections: ' + sections.map(section => section.id).join(', '));
+    }
     const builtinSections = new Set(['about', 'blog', 'shop', 'tubeqr', 'contact', 'infra', 'social']);
     const activeSectionIds = new Set(sections.map(s => s.id));
 
@@ -544,7 +547,7 @@
     if (content.authenticated && typeof window.loadHeart === 'function') window.loadHeart();
     if (content.authenticated) {
       void window.loadCommunication?.();
-      if (document.querySelector('.custom-body--communication')) void loadFrostCommand(true);
+      if (document.querySelector('.custom-body--communication, .custom-body--forge')) void loadFrostCommand(true);
     }
   }
 
@@ -642,7 +645,7 @@
     window.SNFXProductModules = event.detail;
     if (previous === next) return;
     if (!next && typeof window.resetHeart === 'function') window.resetHeart();
-    void reloadSections();
+    if (!frostStandalonePage) void reloadSections();
   });
 
   // ---- FROST COMMAND CENTER ----
@@ -693,7 +696,8 @@
     const out = [];
     frostAgentTabs(data).forEach(t => {
       const role = frostRoleOf(t);
-      if (role === 'nexus') return;
+      if (!window.SNFXBoardProducts.definitions[role]
+          || window.SNFXBoardProducts.externalRoles.includes(role)) return;
       if (seen.has(role)) return;
       seen.add(role);
       out.push(t);
@@ -779,10 +783,8 @@
       escapeHtml(when) + '</span>';
   }
 
-  function frostBadge(board) {
-    return board.visibility === 'public'
-      ? '<span class="fcc-badge fcc-badge--public" title="Public publication access; independent of the Work or Private domain.">Access: Public</span>'
-      : '<span class="fcc-badge fcc-badge--private" title="Restricted publication access; independent of the Work or Private domain.">Access: Restricted</span>';
+  function frostBadge() {
+    return '<span class="fcc-badge fcc-badge--private" title="All Frost boards are private.">Access: Restricted</span>';
   }
 
   // The synopsis is the point of the index: a card should answer "what do I need
@@ -1149,10 +1151,20 @@
 
   function frostBoardViewUrl(board, view) {
     const url = new URL(window.location.href);
+    if (board.slug === 'openclaw-envoy-presentation-draft-queue') {
+      for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
+      url.searchParams.set('socialView', 'draft-queue');
+      url.searchParams.set('socialDraftView', view);
+      url.hash = 'social';
+      return url.href;
+    }
     if (board.sourceBoards) {
       for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
-      url.searchParams.set('architectureTab', 'actions');
-      url.searchParams.set('architectureView', view);
+      if (board.section === 'forge') url.searchParams.set('forgeView', view);
+      else {
+        url.searchParams.set('architectureTab', 'actions');
+        url.searchParams.set('architectureView', view);
+      }
       return url.href;
     }
     url.searchParams.set('frostTab', frostState.activeTab);
@@ -1178,7 +1190,7 @@
 
   function frostBoardViewTabs(activeView, board) {
     if (activeView === 'actions') activeView = 'executive';
-    const prefix = board?.sourceBoards ? 'architecture' : 'fcc-' + escapeHtml(board.slug);
+    const prefix = board?.section === 'forge' ? 'forge' : board?.sourceBoards ? 'architecture' : 'fcc-' + escapeHtml(board.slug);
     const tabs = [
       ['executive', 'Executive'],
       ['markdown', 'Markdown'],
@@ -1300,7 +1312,7 @@
         && action.receipt.scheduler_draft.readback_verified === true
         ? '<div class="fcc-action-preview"><span>Saved ' + (action.runtime === 'scout' ? 'work' : 'private') + ' unscheduled draft</span>' +
           escapeHtml(action.receipt.final_preview || '') + '</div>' +
-          '<a class="fcc-action-source" href="/#social">Open social scheduler</a>' : '') +
+          '<a class="fcc-action-source" href="/#social">Open Social</a>' : '') +
     '</div>';
   }
 
@@ -1637,7 +1649,7 @@
 
   function frostExecutiveView(board, report) {
     if (board.agent_key === 'curator' && board.slug === window.SNFXCuratorPulse?.SLUG) {
-      return '<div class="fcc-exec-empty"><strong>Media Pulse lives in Media</strong>' +
+      return '<div class="fcc-exec-empty"><strong>Overview lives in Media</strong>' +
         '<p>Library, requests, service readiness and pipeline actions are maintained once in Media.</p>' +
         '<a class="eb-button" href="/?mediaView=overview">Open Media overview</a> ' +
         '<a class="eb-button" href="/?mediaView=operations">Open Media operations</a></div>';
@@ -1719,16 +1731,19 @@
       frostSetTab(state.activeTab, state.activeBoard, 'history', { preservePanelState: true });
     }
     if (state === frostState && state.architectureView === 'history') frostPaintArchitectureActions();
+    if (state === frostState && state.forgeView === 'history') frostPaintForge();
   }
 
   function frostBoardCard(board, activeView) {
     const when = frostTimeAgo(board.published_at || board.updated_at);
     const parts = board.sourceBoards?.map(source => frostReportParts(source.body_html || ''));
     const report = parts ? {
-      current: [...new Set(parts.map(part => part.current).filter(Boolean))].join('\n'),
+      current: board.section === 'forge'
+        ? parts.reduce((html, part) => window.SNFXForgeBoard.mergeReportHtml(html, part.current), '')
+        : [...new Set(parts.map(part => part.current).filter(Boolean))].join('\n'),
       history: [...new Set(parts.map(part => part.history).filter(Boolean))].join('\n'),
     } : frostReportParts(board.body_html || '');
-    const prefix = board.sourceBoards ? 'architecture' : 'fcc-' + escapeHtml(board.slug);
+    const prefix = board.section === 'forge' ? 'forge' : board.sourceBoards ? 'architecture' : 'fcc-' + escapeHtml(board.slug);
     const view = ['executive', 'markdown', 'history'].includes(activeView)
       ? activeView : 'executive';
     const content = view === 'executive' ? frostExecutiveView(board, report)
@@ -1813,13 +1828,18 @@
   }
 
   function frostRenderIndex(key, data) {
+    if (key === 'envoy') {
+      return '<div class="fcc-empty"><h3>Draft queue</h3>' +
+        '<p>The private ENVOY report is maintained once in Social.</p>' +
+        '<a class="eb-button" href="/?socialView=draft-queue#social">Open Social Draft queue</a></div>';
+    }
     if (key === 'grid') {
-      return '<div class="fcc-empty"><h3>Infrastructure Actions</h3>' +
-        '<p>Infrastructure findings, topology insights and follow-ups are maintained once in Architecture.</p>' +
-        '<a class="eb-button" href="/?architectureTab=actions">Open Architecture Actions</a></div>';
+      return '<div class="fcc-empty"><h3>Actions</h3>' +
+        '<p>Infrastructure findings, topology insights and follow-ups are maintained once in Grid.</p>' +
+        '<a class="eb-button" href="/?architectureTab=actions">Open Actions</a></div>';
     }
     if (key === 'curator') {
-      return '<div class="fcc-empty"><h3>Media Pulse</h3>' +
+      return '<div class="fcc-empty"><h3>Overview</h3>' +
         '<p>Media is maintained once, with service readiness, library charts and pipeline actions.</p>' +
         '<a class="eb-button" href="/?mediaView=overview">Open Media overview</a> ' +
         '<a class="eb-button" href="/?mediaView=operations">Open Media operations</a></div>';
@@ -1833,6 +1853,9 @@
     const boards = frostBoardsFor(key, data);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
     const runtimes = [...new Set([...frostAgentRuntimes(tab), ...boards.map(frostBoardRuntime)])];
+    if (window.SNFXBoardProducts.privateOnlyRoles.includes(key)) {
+      return frostRenderRoleIndex(key, tab, data);
+    }
     if (runtimes.includes('scout') && runtimes.includes('openclaw')) {
       return heartLink + frostRenderRoleIndex(key, tab, data);
     }
@@ -1874,7 +1897,8 @@
     const label = tab.name || roleKey.toUpperCase();
 
     const sections = [
-      frostRoleSection(tab, 'scout', 'WORK (Scout)', data),
+      ...(window.SNFXBoardProducts.privateOnlyRoles.includes(roleKey)
+        ? [] : [frostRoleSection(tab, 'scout', 'WORK (Scout)', data)]),
       frostRoleSection(tab, 'openclaw', 'PRIVATE (OpenClaw)', data),
       ...(boards.some(board => !frostBoardRuntime(board))
         ? [frostRoleSection(tab, '', 'Other authorized publishers', data)] : [])
@@ -1889,7 +1913,8 @@
       '<header class="fcc-index-head">' +
         '<div>' +
           '<h3 class="fcc-index-title">' + escapeHtml(label) + '</h3>' +
-          '<p class="fcc-index-tagline">One role, two trust domains.</p>' +
+          '<p class="fcc-index-tagline">' + (window.SNFXBoardProducts.privateOnlyRoles.includes(roleKey)
+            ? 'Private reports.' : 'One role, two trust domains.') + '</p>' +
         '</div>' +
         '<span class="fcc-index-count">' + frostCountLabel(boards.length) + '</span>' +
       '</header>' +
@@ -1900,9 +1925,9 @@
   }
 
   function frostRenderDetail(key, data, slug, activeView) {
+    if (key === 'envoy') return frostRenderIndex(key, data);
     const boards = frostBoardsForRole(key, data);
-    const board = boards.find(b => b.slug === slug)
-      || (data.boards || []).find(b => b.slug === slug && frostTabOf(b) === key);
+    const board = boards.find(b => b.slug === slug);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
     if (!board) return frostRenderIndex(key, data);
 
@@ -1924,7 +1949,8 @@
   }
 
   function frostRenderOverview(data) {
-    const boards = window.SNFXExecutiveBoards.visibleBoards(data.boards || []).filter(board => !window.SNFXCommunication.isNexus(board));
+    const boards = window.SNFXExecutiveBoards.visibleBoards(data.boards || []).filter(board =>
+      !window.SNFXCommunication.requiresModule(board) && !window.SNFXBoardProducts.externalRoles.includes(frostTabOf(board)));
     // ONE TILE PER ROLE. Split roles are two agent rows sharing one banner, so
     // rendering per row produced two pixel-identical tiles; the four pairs
     // collapse here and the five unsplit agents are unaffected.
@@ -1997,7 +2023,7 @@
           ? '<div class="fcc-stat is-alert"><span class="fcc-stat-num">' + needsAttention +
             '</span><span class="fcc-stat-label">Attention</span></div>'
           : '<div class="fcc-stat"><span class="fcc-stat-num">' +
-            boards.filter(b => b.visibility === 'private').length +
+            boards.length +
             '</span><span class="fcc-stat-label">Restricted access</span></div>') +
         '<div class="fcc-stat"><span class="fcc-stat-num">' +
           escapeHtml(latest.length ? frostTimeAgo(latest[0].published_at || latest[0].updated_at) : '—') +
@@ -2015,11 +2041,17 @@
   }
 
   function frostRenderPanel(key, data) {
-    if (key === 'nexus') {
-      const boards = (data.boards || []).filter(window.SNFXCommunication.isPersonalBoard);
-      const board = boards.find(entry => entry.slug === frostState.activeBoard) || boards[0];
+    if (frostState.activeSurface === 'social') {
+      const board = window.SNFXExecutiveBoards.visibleBoards(data.boards || []).find(entry =>
+        entry.slug === 'openclaw-envoy-presentation-draft-queue');
       return board ? frostBoardCard(board, frostState.activeView)
-        : '<p role="status">No personal reports have been published. Existing board content has not been replaced.</p>';
+        : '<p role="status">No private draft queue has been published.</p>';
+    }
+    if (key === 'nexus' && frostState.activeSurface === 'communication') {
+      const board = (data.boards || []).find(entry => window.SNFXCommunication.isPersonalBoard(entry)
+        && entry.slug === 'openclaw-nexus-presentation-daily-brief');
+      return board ? frostBoardCard(board, frostState.activeView)
+        : '<p role="status">The Daily Brief has not been published. Existing board content has not been replaced.</p>';
     }
     if (key === 'grid') return frostRenderIndex(key, data);
     if (key === 'overview' && !frostState.activeBoard) return frostRenderOverview(data);
@@ -2130,8 +2162,13 @@
 
   function frostSetTab(key, boardSlug, boardView, options) {
     frostPaintArchitectureActions();
-    const communication = ['nexus', 'nexus-life'].includes(key);
-    const root = document.querySelector(communication
+    const board = (frostState.data?.boards || []).find(entry => entry.slug === boardSlug);
+    const surface = options?.surface || (frostState.activeSurface === 'social' && key === 'envoy' ? 'social' : ['nexus', 'nexus-life'].includes(key)
+      && (window.SNFXCommunication.requiresModule(board)
+        || frostState.activeSurface === 'communication' && frostState.activeTab === key)
+      ? 'communication' : 'command');
+    const communication = surface === 'communication';
+    const root = document.querySelector(surface === 'social' ? '#socialDraftQueue .fcc-cockpit' : communication
       ? '.custom-body--communication .fcc-cockpit' : '.custom-body--command .fcc-cockpit');
     if (!root || !frostState.data) return;
     const tabs = frostState.data.tabs || [];
@@ -2140,21 +2177,24 @@
     // activity row pointing at a private member would miss the `tabs` lookup
     // below and silently land on Overview -- the blank-pane failure.
     key = frostResolveTab(key, frostState.data) || key;
-    if (!tabs.some(t => t.key === key)) key = 'overview';
+    if (surface !== 'social' && !tabs.some(t => t.key === key)) key = 'overview';
     const boardChanged = !!boardSlug && boardSlug !== frostState.activeBoard;
     if (boardChanged || !boardSlug) frostState.employeeViews = {};
     frostState.activeTab = key;
+    frostState.activeSurface = surface;
     frostState.activeBoard = boardSlug || null;
     const defaultView = 'executive';
     if (boardView === 'actions' || frostState.activeView === 'actions') boardView = 'executive';
     frostState.activeView = frostState.activeBoard
       ? (boardView || (boardChanged ? defaultView : frostState.activeView) || defaultView)
       : 'executive';
-    const selection = { activeTab: key, activeBoard: frostState.activeBoard,
+    const selection = { activeTab: key, activeSurface: surface, activeBoard: frostState.activeBoard,
       activeView: frostState.activeView, employeeViews: { ...frostState.employeeViews } };
     if (!frostState.surfaceSelections) frostState.surfaceSelections = {};
-    frostState.surfaceSelections[communication ? 'communication' : 'command'] = selection;
-    const selectedBoard = (frostState.data.boards || []).find(board => board.slug === frostState.activeBoard);
+    frostState.surfaceSelections[surface] = selection;
+    const selectable = surface === 'social'
+      ? window.SNFXExecutiveBoards.visibleBoards(frostState.data.boards || []) : frostState.data.boards || [];
+    const selectedBoard = selectable.find(board => board.slug === frostState.activeBoard);
 
     root.querySelectorAll('.fcc-tab').forEach(btn => {
       const active = communication ? btn.dataset.fccBoard === frostState.activeBoard : btn.dataset.fccTab === key;
@@ -2182,17 +2222,24 @@
     }
     if (!options || options.updateUrl !== false) {
       const url = new URL(window.location.href);
-      url.searchParams.set('frostTab', frostState.activeTab);
-      if (frostState.activeBoard) {
-        url.searchParams.set('frostBoard', frostState.activeBoard);
-        url.searchParams.set('frostView', frostState.activeView);
-        const person = frostState.employeeViews[frostState.activeView];
-        if (person && person.startsWith('employee:')) url.searchParams.set('frostPerson', person.slice(9));
-        else url.searchParams.delete('frostPerson');
+      if (surface === 'social') {
+        for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
+        url.searchParams.set('socialView', 'draft-queue');
+        url.searchParams.set('socialDraftView', frostState.activeView);
+        url.hash = 'social';
       } else {
-        url.searchParams.delete('frostBoard');
-        url.searchParams.delete('frostView');
-        url.searchParams.delete('frostPerson');
+        url.searchParams.set('frostTab', frostState.activeTab);
+        if (frostState.activeBoard) {
+          url.searchParams.set('frostBoard', frostState.activeBoard);
+          url.searchParams.set('frostView', frostState.activeView);
+          const person = frostState.employeeViews[frostState.activeView];
+          if (person && person.startsWith('employee:')) url.searchParams.set('frostPerson', person.slice(9));
+          else url.searchParams.delete('frostPerson');
+        } else {
+          url.searchParams.delete('frostBoard');
+          url.searchParams.delete('frostView');
+          url.searchParams.delete('frostPerson');
+        }
       }
       window.history.replaceState(window.history.state, '', url);
     }
@@ -2209,7 +2256,8 @@
     // Rendering replaces the pressed button. Restore focus without putting
     // untrusted names into a selector (quotes and brackets are valid labels).
     const selector = person !== undefined ? '[data-fcc-person]' : '[data-fcc-view]';
-    const surface = frostState.activeTab === 'nexus' ? '.custom-body--communication' : '.custom-body--command';
+    const surface = frostState.activeSurface === 'social' ? '#socialDraftQueue'
+      : frostState.activeSurface === 'communication' ? '.custom-body--communication' : '.custom-body--command';
     const target = Array.from(document.querySelectorAll(surface + ' .fcc-panel ' + selector))
       .find(tab => person !== undefined ? tab.dataset.fccPerson === person : tab.dataset.fccView === view);
     if (target) target.focus({ preventScroll: true });
@@ -2234,7 +2282,8 @@
     // which is the order the server emits and the order the strip has always
     // had. Static tabs are never agents and are always kept.
     const representative = new Set(frostRoleTabs(data).map(t => t.key));
-    const stripTabs = tabs.filter(t => frostRoleOf(t) !== 'nexus'
+    const stripTabs = tabs.filter(t => !window.SNFXBoardProducts.externalRoles.includes(frostRoleOf(t))
+      && (t.static || frostRoleOf(t) === 'overview' || window.SNFXBoardProducts.definitions[frostRoleOf(t)])
       && (t.static || t.key === 'overview' || representative.has(t.key)));
     const strip = stripTabs.map(t => {
       const isImage = !!t.image_url;
@@ -2258,44 +2307,63 @@
 
     container.querySelector('.fcc-tabstrip').addEventListener('click', e => {
       const btn = e.target.closest('.fcc-tab');
-      if (btn) frostSetTab(btn.dataset.fccTab);
+      if (btn) frostSetTab(btn.dataset.fccTab, null, null, { surface: 'command' });
     });
 
     frostWireBoardEvents(container);
     const selected = frostState.surfaceSelections?.command || { activeTab: 'overview', activeBoard: null, activeView: 'executive' };
-    frostSetTab(selected.activeTab, selected.activeBoard, selected.activeView, { updateUrl: false });
+    frostSetTab(selected.activeTab, selected.activeBoard, selected.activeView, { updateUrl: false, surface: 'command' });
   }
 
   function frostRenderCommunication(container, data) {
-    const boards = (data.boards || []).filter(window.SNFXCommunication.isPersonalBoard);
+    const board = (data.boards || []).find(entry => window.SNFXCommunication.isPersonalBoard(entry)
+      && entry.slug === 'openclaw-nexus-presentation-daily-brief');
     let reports = container.querySelector('[data-communication-reports]');
     if (!reports) {
       reports = document.createElement('div');
       reports.setAttribute('data-communication-reports', '');
       container.appendChild(reports);
     }
-    reports.innerHTML = '<div class="fcc-cockpit"><div class="fcc-tabstrip communication-board-tabs" role="tablist" aria-label="Communication reports">'
-      + boards.map(board => '<button class="fcc-tab" type="button" role="tab" aria-selected="false" data-fcc-board="'
-        + escapeHtml(board.slug) + '"><span class="fcc-tab-label">'
-        + escapeHtml(window.SNFXBoardProducts.title(board)) + '</span></button>').join('')
-      + '</div><div class="fcc-panel" role="tabpanel"></div></div>';
+    reports.innerHTML = '<div class="fcc-cockpit"><div class="fcc-panel" role="tabpanel"></div></div>';
     frostWireBoardEvents(reports);
     const saved = frostState.surfaceSelections?.communication;
-    const selected = boards.some(board => board.slug === saved?.activeBoard) ? saved.activeBoard : boards[0]?.slug;
-    frostSetTab('nexus', selected, saved?.activeView, { updateUrl: false });
+    frostSetTab('nexus', board?.slug, saved?.activeBoard === board?.slug ? saved?.activeView : 'executive',
+      { updateUrl: false, surface: 'communication' });
   }
 
   function frostWireBoardEvents(container) {
     if (container.dataset.fccBoardWired) return;
     container.dataset.fccBoardWired = '1';
     container.addEventListener('click', () => {
-      if (container.matches('[data-architecture-actions]')) return;
-      const surface = container.closest('.custom-body--communication') ? 'communication' : 'command';
+      if (container.matches('[data-architecture-actions], .custom-body--forge')) return;
+      const surface = container.id === 'socialDraftQueue' ? 'social'
+        : container.closest('.custom-body--communication') ? 'communication' : 'command';
       const saved = frostState.surfaceSelections?.[surface];
-      if (saved) Object.assign(frostState, saved, { employeeViews: { ...saved.employeeViews } });
+      if (saved) Object.assign(frostState, saved, { activeSurface: surface, employeeViews: { ...saved.employeeViews } });
     }, true);
     container.addEventListener('click', e => {
       const architecture = container.matches('[data-architecture-actions]');
+      const forge = container.matches('.custom-body--forge');
+      if (forge && e.target.closest('[data-forge-retry]')) {
+        void loadFrostCommand(true);
+        return;
+      }
+      if (forge && e.target.closest('[data-fcc-view]')) {
+        frostState.forgeView = e.target.closest('[data-fcc-view]').dataset.fccView;
+        const url = new URL(window.location.href);
+        for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
+        url.searchParams.set('forgeView', frostState.forgeView);
+        window.history.replaceState(window.history.state, '', url);
+        frostPaintForge();
+        return;
+      }
+      if (forge && e.target.closest('[data-fcc-history-retry]')) {
+        for (const board of window.SNFXExecutiveBoards.forgeSources(frostState.data?.boards || [])) {
+          if (frostState.publicationHistory) delete frostState.publicationHistory[board.slug];
+        }
+        frostPaintForge();
+        return;
+      }
       if (architecture && e.target.closest('[data-architecture-retry]')) {
         window.mountArchitectureActions(container, true);
         return;
@@ -2357,7 +2425,7 @@
         return;
       }
       const actionButton = e.target.closest('[data-fcc-action]');
-      if (actionButton && (frostState.activeBoard || architecture)) {
+      if (actionButton && (frostState.activeBoard || architecture || forge)) {
         frostQueueBoardAction(actionButton);
         return;
       }
@@ -2388,7 +2456,7 @@
       }
     });
     container.addEventListener('keydown', event => {
-      if (!container.matches('[data-architecture-actions]')) return frostReportTabKeydown(event);
+      if (!container.matches('[data-architecture-actions], .custom-body--forge')) return frostReportTabKeydown(event);
       const tab = event.target.closest('[data-fcc-view]');
       if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       const tabs = Array.from(tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]'));
@@ -2409,6 +2477,7 @@
   }
 
   function frostPaintArchitectureActions() {
+    frostPaintForge();
     const hosts = document.querySelectorAll('[data-architecture-actions]');
     if (!hosts.length || !frostState.loaded) return;
     const board = window.SNFXExecutiveBoards.mergeGridBoards(frostState.data?.boards || [], {
@@ -2439,11 +2508,53 @@
     await loadFrostCommand(force);
     if (host.isConnected === false) return;
     if (!frostState.loaded) {
-      host.innerHTML = '<p class="fcc-empty" role="alert">Infrastructure actions could not be loaded.</p>' +
+      host.innerHTML = '<p class="fcc-empty" role="alert">Actions could not be loaded.</p>' +
         '<button type="button" class="eb-button" data-architecture-retry>Retry</button>';
       return;
     }
     frostPaintArchitectureActions();
+  };
+
+  function frostPaintForge() {
+    const hosts = document.querySelectorAll('.custom-body--forge');
+    if (!hosts.length) return;
+    const board = frostState.loaded ? window.SNFXExecutiveBoards.mergeForgeBoards(frostState.data?.boards || [], {
+      executiveFor: source => frostExecutiveData(source, frostReportParts(source.body_html || '')),
+      actions: frostState.actions,
+    }) : null;
+    const requestedView = new URLSearchParams(window.location.search).get('forgeView');
+    const view = ['executive', 'markdown', 'history'].includes(requestedView)
+      ? requestedView : frostState.forgeView || 'executive';
+    frostState.forgeView = view;
+    hosts.forEach(host => {
+      frostWireBoardEvents(host);
+      const snapshot = frostCapturePanelState(host);
+      host.innerHTML = [frostState.boardRefreshError, frostState.actionRefreshError].filter(Boolean)
+        .map(error => '<p class="fcc-empty" role="alert">' + escapeHtml(error) + '</p>').join('') +
+        (board ? '<div class="fcc-cockpit">' + frostBoardCard(board, view) + '</div>'
+          : '<div class="fcc-empty"><h3>Build &amp; Delivery</h3><p>No private Forge assessment is available. Source coverage is unknown.</p>' +
+            '<button type="button" class="eb-button" data-forge-retry>Retry</button></div>');
+      frostRestorePanelState(host, snapshot);
+      const evidence = host.querySelector('[data-eb-live]');
+      if (evidence && board) window.SNFXExecutiveBoards.mount(evidence, { board: board.sourceBoards[0], scope: frostState });
+    });
+    if (board && view === 'history') void frostLoadPublicationHistory(board);
+  }
+
+  window.openForgeSection = async function (view = 'executive') {
+    const hosts = [...document.querySelectorAll('.custom-body--forge')].filter(host =>
+      host.closest('section[id]') && !host.closest('section[id]').classList.contains('hidden'));
+    if (hosts.length !== 1) return { ok: false, error: 'Forge section is unavailable or ambiguous.' };
+    const current = frostState;
+    await loadFrostCommand(false);
+    if (current !== frostState || !frostState.loaded) return { ok: false, error: 'Forge reports could not be loaded.' };
+    const url = new URL(window.location.href);
+    for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
+    url.searchParams.set('forgeView', ['executive', 'markdown', 'history'].includes(view) ? view : 'executive');
+    window.history.replaceState(window.history.state, '', url);
+    frostPaintForge();
+    hosts[0].closest('section[id]').scrollIntoView({ block: 'start' });
+    return { ok: true, key: 'forge', boardSlug: window.SNFXExecutiveBoards.forgeBuildSlug };
   };
 
   async function frostCsrfToken() {
@@ -2691,7 +2802,7 @@
   async function loadFrostCommand(force) {
     const hosts = document.querySelectorAll('.custom-body--command');
     const communicationHosts = document.querySelectorAll('.custom-body--communication');
-    if (!hosts.length && !communicationHosts.length && !document.querySelector('[data-architecture-actions]')) return;
+    if (!hosts.length && !communicationHosts.length && !document.querySelector('[data-architecture-actions], .custom-body--forge, #socialDraftQueue:not([hidden])')) return;
     if (frostState.loaded && !force) return;
     const requestState = frostState;
     try {
@@ -2737,9 +2848,10 @@
       }
       frostState.loaded = true;
       frostState.data = data;
-      if (requestedTab) {
+      if (requestedTab && requestedTab !== 'forge') {
         frostState.surfaceSelections ||= {};
-        frostState.surfaceSelections[requestedTab === 'nexus' ? 'communication' : 'command'] = {
+        const selected = (data.boards || []).find(board => board.slug === requestedBoard);
+        frostState.surfaceSelections[window.SNFXCommunication.requiresModule(selected) ? 'communication' : 'command'] = {
           activeTab: frostState.activeTab, activeBoard: frostState.activeBoard,
           activeView: frostState.activeView, employeeViews: { ...frostState.employeeViews },
         };
@@ -2749,6 +2861,10 @@
       hosts.forEach(host => frostRenderCockpit(host, data));
       communicationHosts.forEach(host => frostRenderCommunication(host, data));
       frostPaintArchitectureActions();
+      if (requestedTab === 'forge') void window.openForgeSection(requestedView || 'executive');
+      if (requestedTab === 'envoy' && requestedBoard === 'openclaw-envoy-presentation-draft-queue') {
+        void window.openFrostAgentBoard('envoy', requestedBoard, requestedView || 'executive');
+      }
       hosts.forEach(host => {
         const section = host.closest('section[id]');
         if (section && window.location.hash === `#${encodeURIComponent(section.id)}`) {
@@ -2766,29 +2882,66 @@
   }
   window.loadFrostCommand = loadFrostCommand;
 
+  window.mountSocialDraftQueue = async function () {
+    const host = document.querySelector('#socialDraftQueue');
+    if (!host || host.hidden || !window.SNFXProductModules?.social?.enabled) return;
+    const state = frostState;
+    if (!state.loaded) {
+      host.innerHTML = '<p role="status">Loading private draft queue...</p>';
+      await loadFrostCommand(false);
+    }
+    if (state !== frostState || host.hidden) return;
+    if (!state.loaded) {
+      host.innerHTML = '<p role="alert">Private draft queue could not be loaded.</p><button type="button" data-social-draft-retry>Retry</button>';
+      host.querySelector('[data-social-draft-retry]').addEventListener('click', () => window.mountSocialDraftQueue());
+      return;
+    }
+    host.innerHTML = '<div class="fcc-cockpit"><div class="fcc-panel"></div></div>';
+    frostWireBoardEvents(host);
+    const requestedView = new URL(window.location.href).searchParams.get('socialDraftView');
+    const view = ['executive', 'markdown', 'history'].includes(requestedView) ? requestedView : 'executive';
+    frostSetTab('envoy', 'openclaw-envoy-presentation-draft-queue', view, { surface: 'social', updateUrl: false });
+  };
+
   window.openFrostAgentBoard = async function (key, boardSlug, view = 'executive') {
     if (typeof key !== 'string' || !key) return { ok: false, error: 'An agent ID is required.' };
     const resolved = window.SNFXBoardProducts.resolveLink(key, boardSlug);
     key = resolved.role; boardSlug = resolved.slug;
+    if (key === 'envoy' && (!boardSlug || boardSlug === 'openclaw-envoy-presentation-draft-queue')) {
+      if (!window.SNFXProductModules?.social?.enabled || !document.querySelector('#socialDraftQueue')) {
+        return { ok: false, error: 'Social is unavailable.' };
+      }
+      const url = new URL(window.location.href);
+      for (const name of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(name);
+      url.searchParams.set('socialView', 'draft-queue');
+      url.searchParams.set('socialDraftView', ['executive', 'markdown', 'history'].includes(view) ? view : 'executive');
+      url.hash = 'social';
+      window.history.pushState(null, '', url);
+      window.SNFXSocialInsights?.mount();
+      document.querySelector('#social').scrollIntoView({ block: 'start' });
+      return { ok: true, key, boardSlug: 'openclaw-envoy-presentation-draft-queue' };
+    }
     if (key === 'hearth' && boardSlug === 'openclaw-hearth-presentation-household-pulse') {
       return typeof window.openHeartSection === 'function' ? window.openHeartSection()
         : { ok: false, error: 'Home section is unavailable.' };
     }
     if (key === 'grid' && window.openArchitectureActions) return window.openArchitectureActions(view);
+    if (key === 'forge') return window.openForgeSection(view);
     const current = frostState;
     await loadFrostCommand(false);
     if (current !== frostState || !frostState.data?.tabs?.some(tab => tab.key === key
         && (!tab.static || tab.persona) && tab.visible !== false)) {
       return { ok: false, error: 'This agent board is unavailable.' };
     }
-    const host = document.querySelector(key === 'nexus' ? '.custom-body--communication' : '.custom-body--command');
-    if (!host?.querySelector('.fcc-cockpit')) return { ok: false, error: 'Agent boards are unavailable.' };
-    if (key === 'nexus') communicationView?.showCommunicationView(host, 'reports');
     const selectedBoard = boardSlug
-      ? frostState.data?.boards?.find(board => board.slug === boardSlug && frostTabOf(board) === key)
+      ? frostBoardsForRole(key, frostState.data).find(board => board.slug === boardSlug)
       : null;
     if (boardSlug && !selectedBoard) return { ok: false, error: 'This agent action board is unavailable.' };
-    frostSetTab(key, selectedBoard ? selectedBoard.slug : null, view);
+    const communication = window.SNFXCommunication.requiresModule(selectedBoard);
+    const host = document.querySelector(communication ? '.custom-body--communication' : '.custom-body--command');
+    if (!host?.querySelector('.fcc-cockpit')) return { ok: false, error: 'Agent boards are unavailable.' };
+    if (communication) communicationView?.showCommunicationView(host, 'reports');
+    frostSetTab(key, selectedBoard ? selectedBoard.slug : null, view, { surface: communication ? 'communication' : 'command' });
     const member = Array.from(host.querySelectorAll('[data-fcc-role-member]'))
       .find(element => element.dataset.fccRoleMember === key);
     const target = member || host.querySelector('.fcc-panel');
@@ -2818,6 +2971,8 @@
     document.querySelectorAll('.custom-body--command').forEach(h => { h.innerHTML = ''; });
     document.querySelectorAll('[data-communication-reports]').forEach(h => { h.innerHTML = ''; });
     document.querySelectorAll('[data-architecture-actions]').forEach(h => { h.innerHTML = ''; });
+    document.querySelectorAll('.custom-body--forge').forEach(h => { h.innerHTML = ''; });
+    document.querySelectorAll('#socialDraftQueue').forEach(h => { h.innerHTML = ''; });
   }
   window.resetFrostCommand = resetFrostCommand;
 
@@ -4156,7 +4311,7 @@
     if (!Array.isArray(data.libraries)) throw new Error('Plex library response is incomplete.');
     const collections = kometaGalaxyMergeLibraries(data.libraries);
     if (!collections.length) throw new Error('Plex returned no movie titles for this galaxy.');
-    const { Galaxy3D } = await import('/js/galaxy3d.js?v=7');
+    const { Galaxy3D } = await import('/js/galaxy3d.js?v=8');
     signal.throwIfAborted();
     const incomplete = data.truncated === true || data.truncatedLibraries > 0 || data.unreadableSections?.length > 0;
     const returnedMovies = collections.reduce((total, collection) => total + collection.items.length, 0);
@@ -4374,7 +4529,7 @@
     kometaGalaxyMountPromise = (async () => {
       const status = kometaState.galaxyPlex;
       if (kometaGalaxy3D) kometaGalaxyUnmount3D();
-      const mod = await import('/js/galaxy3d.js?v=7');
+      const mod = await import('/js/galaxy3d.js?v=8');
       if (generation !== kometaGalaxyGeneration || !canvas.isConnected ||
           !kometaGalaxyIsOpen()) return;
       const list = kometaState.galaxyCollections;
@@ -4409,6 +4564,7 @@
       await kometaGalaxyMountPromise;
     } catch (err) {
       // A WebGL failure is reported, not swallowed into an empty black box.
+      kometaGalaxyUnmount3D();
       kometaState.galaxy3D = false;
       kometaSetNotice('error',
         'The 3D view could not start in this browser, so the flat map is still shown.',
@@ -4421,7 +4577,10 @@
 
   function kometaGalaxyUnmount3D() {
     if (kometaGalaxy3D) {
+      const canvas = kometaGalaxy3D.canvas;
       kometaGalaxy3D.dispose();
+      // A force-lost context cannot be reused when the page mounts again.
+      canvas.replaceWith(canvas.cloneNode(false));
       kometaGalaxy3D = null;
     }
   }
@@ -7870,6 +8029,7 @@
       authChecked = true;
       var buildGeneration = ++frostBuildGeneration;
       var startupConfig;
+      var backgroundTasksEnabled = false;
       try {
         var configResponse = await fetch('/api/ai/config', { cache: 'no-store' });
         if (!configResponse.ok) throw new Error(assistantText('Frost configuration could not be loaded.'));
@@ -7890,6 +8050,8 @@
       }
       if (buildGeneration !== frostBuildGeneration || !authChecked) return;
       window.SNFXNativeAgentModeEnabled = startupConfig.nativeAgentModeEnabled;
+      backgroundTasksEnabled = startupConfig.backgroundTasksEnabled === true;
+      window.SNFXBackgroundTasksEnabled = backgroundTasksEnabled;
       var wakeExperience = null;
       try {
         if (window.FrostWakeProfiles) wakeExperience = await window.FrostWakeProfiles.load();
@@ -8215,6 +8377,8 @@
         if (openclawConfigured) loadOpenclawModelOptions();
         browserWorkerCutoverEnabled = cfg && cfg.browserWorkerCutoverEnabled === true;
         window.SNFXNativeAgentModeEnabled = cfg && cfg.nativeAgentModeEnabled === true;
+        backgroundTasksEnabled = cfg && cfg.backgroundTasksEnabled === true;
+        window.SNFXBackgroundTasksEnabled = backgroundTasksEnabled;
         configuredDirectProviders = configured.filter(function(id) { return id !== 'openclaw'; });
         var adminDefault = (cfg && cfg.cloudProvider) || 'local';
         var stored = frostReadStoredProvider();
@@ -8723,6 +8887,16 @@
       var currentConversationId = '';
       window._frostNavigatorConversation = function() {
         return { id: currentConversationId, generation: browserConversationGeneration };
+      };
+      window._frostEnsureNavigatorConversation = async function(isCurrent) {
+        var generation = browserConversationGeneration;
+        var accountScope = mcpAccountScope;
+        await historyReady;
+        if (historyClearing || generation !== browserConversationGeneration || accountScope !== mcpAccountScope
+            || typeof isCurrent === 'function' && !isCurrent()) return null;
+        var id = await ensureConversation('Navigator');
+        return !historyClearing && generation === browserConversationGeneration && accountScope === mcpAccountScope
+          && id === currentConversationId ? id : null;
       };
       var nativeBrowserView = null;
       var nativeBrowserOpening = false;
@@ -9455,6 +9629,78 @@
         });
       }
 
+      function appendForgeDraftActions(message, task) {
+        var forge = task.repository_context && task.repository_context.forge;
+        var pending = task.pending_approval_id || (task.approvals || []).some(function(approval) {
+          return approval.source_kind === 'forge-draft' && approval.status === 'pending';
+        });
+        if (!forge || !pending || task.status !== 'completed'
+            || task.repository_context.execution.operation !== 'implementation.plan') return;
+        message.classList.add('frost-forge-draft');
+        var confirmButton = document.createElement('button');
+        confirmButton.type = 'button';
+        confirmButton.className = 'btn btn-primary frost-forge-confirm';
+        confirmButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg> Confirm issue';
+        var rejectButton = document.createElement('button');
+        rejectButton.type = 'button';
+        rejectButton.className = 'btn frost-forge-confirm';
+        rejectButton.textContent = 'Reject';
+        rejectButton.addEventListener('click', async function() {
+          if (rejectButton.disabled || currentConversationId !== forge.conversationId) return;
+          confirmButton.disabled = rejectButton.disabled = true;
+          try {
+            var response = await window.snfxCsrfFetch('/api/frost/forge/reject', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ draftId: task.id }),
+            });
+            if (!response.ok) {
+              var body = await response.json();
+              rejectButton.textContent = body.error || 'Reject failed. Try again.';
+              if (response.status === 409 || response.status === 404) return;
+              throw new Error(rejectButton.textContent);
+            }
+            rejectButton.textContent = 'Rejected';
+          } catch (_) {
+            rejectButton.textContent = 'Reject failed. Try again.';
+            rejectButton.disabled = false;
+          }
+        });
+        confirmButton.addEventListener('click', function() {
+          if (confirmButton.disabled || currentConversationId !== forge.conversationId || chatInFlight) return;
+          confirmButton.disabled = rejectButton.disabled = true;
+          confirmButton.textContent = 'Submitting...';
+          doAgentTask('Create the confirmed Forge issue in ' + forge.repository + '.',
+            'text', 'openclaw', null, { forgeTask: {
+              action: 'confirm', repository: forge.repository, draftId: task.id,
+            } });
+        });
+        message.appendChild(confirmButton);
+        message.appendChild(rejectButton);
+      }
+
+      function renderForgeArtifacts(artifacts, conversationId, generation) {
+        if (conversationId !== currentConversationId || generation !== browserConversationGeneration) return;
+        if (!artifacts || !Array.isArray(artifacts.tasks) || artifacts.tasks.length > 200
+            || typeof artifacts.limited !== 'boolean') {
+          console.error('[FORGE] Task artifact projection invalid.');
+          appendMessage('assistant', 'FORGE task artifacts unavailable. Reopen the conversation to retry.');
+          return;
+        }
+        artifacts.tasks.slice().reverse().forEach(function(task) {
+          var context = task.repository_context;
+          if (task.agent_id !== 'forge' || !context || !context.forge
+              || context.forge.conversationId !== conversationId
+              || !['implementation.plan', 'github.write'].includes(context.execution && context.execution.operation)) return;
+          var approvalState = task.forge_draft_approval_status
+            ? '; draft approval ' + task.forge_draft_approval_status : '';
+          var message = appendMessage('assistant', 'FORGE task artifact — ' + task.status + approvalState + '\n\n'
+            + (task.result_summary || 'No result recorded yet. Check task history for live state.'));
+          message.dataset.forgeTaskId = task.id;
+          appendForgeDraftActions(message, task);
+        });
+        if (artifacts.limited) appendMessage('assistant', 'Newest 200 FORGE task artifacts shown. Older artifacts may exist.');
+      }
+
       function openConversation(id) {
         if (!id) return Promise.resolve();
         if (historyClearing) return Promise.resolve();
@@ -9526,6 +9772,9 @@
             renderEmptyConversation(nativeConversationMode
               ? 'No messages yet. Send a message to begin.' : assistantText('No messages yet. Past Agent tasks remain available in Frost.'));
           }
+          if (nativeConversationMode && payload.forgeArtifacts) {
+            renderForgeArtifacts(payload.forgeArtifacts, conversation.id, conversationGeneration);
+          }
           Array.prototype.forEach.call(historyList.querySelectorAll('.frost-history-item'), function(item) {
             item.setAttribute(nativeConversationMode ? 'aria-current' : 'aria-selected',
               item.dataset.conversationId === conversation.id ? 'true' : 'false');
@@ -9584,10 +9833,10 @@
 
       function ensureConversation(firstContent) {
         if (historyClearing) return Promise.resolve(null);
-        if (experience === 'code' && !codeModelsReady) {
+        if (experience === 'code' && forgeCodePath === 'quick' && !codeModelsReady) {
           return Promise.reject(new Error('Code models are unavailable. Retry the Code selector before sending.'));
         }
-        if (experience === 'code' && !nativeProjectsReady) {
+        if (experience === 'code' && forgeCodePath === 'quick' && !nativeProjectsReady) {
           return Promise.reject(new Error('Native projects are unavailable. Retry the Code selector before sending.'));
         }
         if (nativeConversationMode && nativeHistoryLoadError) {
@@ -9612,7 +9861,8 @@
             model: interactionMode === 'agent' && currentProvider === 'openclaw' ? selectedOpenclawModel : '',
             ...(nativeConversationMode ? { agentId: currentNativeAgentId, creationId: createNativeTurnId(),
               title: String(firstContent || '').trim().slice(0, 120),
-              ...(experience === 'code' && nativeProjectSelect?.value ? { projectId: nativeProjectSelect.value } : {}) } : {}),
+              ...(experience === 'code' && forgeCodePath === 'quick' && nativeProjectSelect?.value
+                ? { projectId: nativeProjectSelect.value } : {}) } : {}),
           }),
         }).then(function(response) {
           return response.json().then(function(payload) {
@@ -9792,6 +10042,10 @@
         )) return Promise.resolve(false);
         historyClearing = true;
         historyClearGeneration += 1;
+        if (activeClientTurn && activeClientTurn.speech) {
+          activeClientTurn.speech.stop();
+          window.Frost.voiceController._endConversation();
+        }
         browserConversationGeneration += 1;
         if (nativeBrowserView) nativeBrowserView.close();
         clearConversationsBtn.disabled = true;
@@ -11407,6 +11661,164 @@
       };
 
       window._frostResolveTurnRoute = resolveFutureTurnRoute;
+      var activeBackgroundTaskStatuses = new Set([
+        'queued', 'running', 'delegated', 'waiting_for_approval', 'cancellation_requested',
+      ]);
+      function parseBackgroundTaskCommand(text) {
+        var command = String(text || '').trim().toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ');
+        if (/^(?:how(?:'s| is) it going|what(?:'s| is) the status|status(?: of (?:my )?tasks?)?)$/.test(command)) {
+          return { type: 'status' };
+        }
+        if (/^(?:cancel|cancel that|cancel it|stop that|stop it)$/.test(command)) {
+          return { type: 'cancel' };
+        }
+        var targeted = command.match(/^(?:cancel|stop) task (.+)$/);
+        return targeted ? { type: 'cancel', target: targeted[1].trim() } : null;
+      }
+
+      function backgroundTaskConversationId(task) {
+        var context = task && task.repository_context || {};
+        return context.nativeAgent && context.nativeAgent.conversationId
+          || context.forge && context.forge.conversationId
+          || (task && task.correlation_id === currentConversationId ? currentConversationId : '');
+      }
+
+      function backgroundTaskSummary(task) {
+        var status = String(task.status || 'unknown').replace(/_/g, ' ');
+        var activity = String(task.current_activity || '').trim();
+        return '[' + String(task.id || '').slice(0, 8) + '] ' + String(task.title || 'Background task')
+          + ': ' + status + (activity ? ' - ' + activity : '');
+      }
+
+      function recordBackgroundControlMessage(role, content, surface) {
+        if (role === 'user' && surface === 'voice') {
+          var latest = chatHistory[chatHistory.length - 1];
+          if (!latest || latest.role !== 'user' || latest.content !== content) {
+            chatHistory.push({ role: 'user', content: content, channel: 'agent' });
+          }
+          return;
+        }
+        appendMessage(role, content);
+        chatHistory.push({ role: role, content: content, channel: 'agent' });
+        persistDurableMessage(role, content, {
+          mode: interactionMode,
+          provider: 'agent-fabric',
+        });
+      }
+
+      function handleBackgroundTaskCommand(text, surface, signal) {
+        var command = backgroundTasksEnabled ? parseBackgroundTaskCommand(text) : null;
+        if (!command) return null;
+        var generation = historyClearGeneration;
+        var controller = signal ? null : new AbortController();
+        var requestSignal = signal || controller.signal;
+        var turn = null;
+        if (surface !== 'voice') {
+          turn = beginClientTurn(function() { controller.abort(); }, requestSignal);
+          chatInFlight = true;
+          isStreaming = true;
+          sendBtn.disabled = true;
+          inputEl.value = '';
+          inputEl.style.height = 'auto';
+        }
+        recordBackgroundControlMessage('user', text, surface);
+        var request = fetch('/api/frost/tasks?limit=200&activity=true', {
+          cache: 'no-store',
+          signal: requestSignal,
+        }).then(function(response) {
+          return response.json().catch(function() { return {}; }).then(function(payload) {
+            if (!response.ok) throw new Error(payload.error || 'Task status request failed');
+            if (!Array.isArray(payload.tasks)) throw new Error('Task status response did not contain a task list');
+            return payload.tasks.filter(function(task) {
+              return task && activeBackgroundTaskStatuses.has(task.status);
+            });
+          });
+        }).then(function(tasks) {
+          if (generation !== historyClearGeneration || (requestSignal && requestSignal.aborted)) return '';
+          if (command.type === 'status') {
+            return tasks.length
+              ? 'Active background tasks:\n' + tasks.slice(0, 10).map(backgroundTaskSummary).join('\n')
+              : 'There are no active background tasks.';
+          }
+          var candidates = tasks;
+          if (command.target) {
+            var target = command.target.toLowerCase();
+            candidates = tasks.filter(function(task) {
+              return String(task.id || '').toLowerCase().startsWith(target)
+                || String(task.title || '').toLowerCase().includes(target);
+            });
+          } else {
+            var currentConversationTasks = tasks.filter(function(task) {
+              return currentConversationId
+                && backgroundTaskConversationId(task) === currentConversationId;
+            });
+            if (currentConversationTasks.length === 1) candidates = currentConversationTasks;
+            else if (currentConversationTasks.length > 1) candidates = currentConversationTasks;
+          }
+          if (!candidates.length) return 'There are no active background tasks to cancel.';
+          if (candidates.length !== 1) {
+            return 'I found several active tasks and have not cancelled any. Say "cancel task <id>" for one:\n'
+              + candidates.slice(0, 10).map(backgroundTaskSummary).join('\n');
+          }
+          var task = candidates[0];
+          return window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(task.id) + '/cancel', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+            },
+            body: JSON.stringify({}),
+            signal: requestSignal,
+          }).then(function(response) {
+            return response.json().catch(function() { return {}; }).then(function(payload) {
+              if (!response.ok) throw new Error(payload.error || 'Task cancellation failed');
+              if (!payload.task || !payload.task.status) {
+                throw new Error('Cancellation response did not confirm the task status');
+              }
+              return payload.task.status === 'cancelled'
+                ? 'Task "' + (task.title || 'Background task') + '" was cancelled.'
+                : 'Cancellation requested for "' + (task.title || 'Background task')
+                  + '". Current status: ' + payload.task.status.replace(/_/g, ' ')
+                  + '. Athena will report when cancellation is confirmed.';
+            });
+          });
+        }).catch(function(error) {
+          if (requestSignal && requestSignal.aborted) return '';
+          return (command.type === 'status' ? 'Background task status is unavailable: '
+            : 'Background task cancellation could not be confirmed: ')
+            + (error.message || 'unknown error') + '.';
+        }).then(function(reply) {
+          if (!reply || generation !== historyClearGeneration) return null;
+          recordBackgroundControlMessage('assistant', reply, surface);
+          return { status: 'background_control', backgroundControl: true, result_summary: reply };
+        }).finally(function() {
+          if (turn && generation === historyClearGeneration) endChatTurn(turn);
+        });
+        return request;
+      }
+
+      function acknowledgeBackgroundTask(taskPromise) {
+        return new Promise(function(resolve, reject) {
+          var settled = false;
+          var timer = setTimeout(function() {
+            if (settled) return;
+            settled = true;
+            resolve({ status: 'background_pending', backgroundPending: true });
+          }, 700);
+          Promise.resolve(taskPromise).then(function(result) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(result);
+          }, function(error) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(error);
+          });
+        });
+      }
+
       window._frostStartVoiceConversation = async function() {
         if (window.SNFXNativeAgentModeEnabled !== true) return;
         if (chatInFlight || historyClearing || pendingConversationCreation || experienceSwitching) {
@@ -11435,6 +11847,11 @@
       window._frostTryAgentTask = function(text, options) {
         var signal = options && options.signal;
         if (signal && signal.aborted) return Promise.resolve(null);
+        var backgroundTasksOn = typeof backgroundTasksEnabled !== 'undefined'
+          && backgroundTasksEnabled === true;
+        var control = typeof handleBackgroundTaskCommand === 'function'
+          ? handleBackgroundTaskCommand(text, 'voice', signal) : null;
+        if (control) return control;
         var clearGeneration = historyClearGeneration;
         if (historyClearing) return Promise.resolve(null);
         if (window.SNFXNativeAgentModeEnabled === true) {
@@ -11453,7 +11870,40 @@
             } else {
               nativeLast.channel = 'agent';
             }
-            return doAgentTask(text, 'voice', 'openclaw', signal, { attachments: attachments });
+            if (backgroundTasksOn && experience === 'chat' && !attachments.length
+                && !window.FrostPersona.simpleCommandKind(text)) {
+              return resolveMcpTurnRoute(text).then(function(route) {
+                if (signal?.aborted || generation !== browserConversationGeneration) return null;
+                if (route && route.requiredTelemetryUnavailable === true) {
+                  return { status: 'background_control', backgroundControl: true,
+                    result_summary: renderRequiredTelemetryUnavailable(route) };
+                }
+                if (isMcpRoutingFailure(route)) throw new Error(mcpRoutingFailureMessage(route));
+                if (!route || route.route === 'agent') {
+                  var delegated = isExplicitAgentDelegation(text);
+                  var chatTask = doAgentTask(text, 'voice', 'openclaw', signal, {
+                    attachments: attachments, backgroundTask: delegated,
+                  }, options?.voiceTiming);
+                  return delegated ? acknowledgeBackgroundTask(chatTask) : chatTask;
+                }
+                var routedLast = chatHistory[chatHistory.length - 1];
+                if (!routedLast || routedLast.role !== 'user' || routedLast.content !== text) {
+                  chatHistory.push({ role: 'user', content: text, channel: 'direct' });
+                } else routedLast.channel = 'direct';
+                pendingMcpTurnRoute = route;
+                return Promise.resolve(doChat(signal, { voiceInput: true, timing: options?.voiceTiming })).then(function() {
+                  return { status: 'direct_chat', speechHandled: true };
+                });
+              });
+            }
+            var nativeInput = { attachments: attachments };
+            if (backgroundTasksOn && (experience !== 'chat' || isExplicitAgentDelegation(text))) {
+              nativeInput.backgroundTask = true;
+            }
+            var nativeTask = doAgentTask(text, 'voice', 'openclaw', signal,
+              nativeInput, options?.voiceTiming);
+            return nativeInput.backgroundTask
+              ? acknowledgeBackgroundTask(nativeTask) : nativeTask;
           })();
         }
         if (isExplicitAgentDelegation(text)) {
@@ -11463,7 +11913,10 @@
           } else {
             lastDelegated.channel = 'agent';
           }
-          return doAgentTask(text, 'voice', 'openclaw', signal);
+          if (!backgroundTasksOn) return doAgentTask(text, 'voice', 'openclaw', signal);
+          return acknowledgeBackgroundTask(doAgentTask(text, 'voice', 'openclaw', signal, {
+            backgroundTask: true,
+          }));
         }
         if (interactionMode !== 'agent'
             || window.FrostPersona.simpleCommandKind(text)
@@ -11488,7 +11941,10 @@
             } else {
               lastTask.channel = 'agent';
             }
-            return doAgentTask(text, 'voice', null, signal);
+            if (!backgroundTasksOn) return doAgentTask(text, 'voice', null, signal);
+            return acknowledgeBackgroundTask(doAgentTask(text, 'voice', null, signal, {
+              backgroundTask: true,
+            }));
           }
           var routedLast = chatHistory[chatHistory.length - 1];
           if (!routedLast || routedLast.role !== 'user' || routedLast.content !== text) {
@@ -11501,7 +11957,9 @@
             mcp: route.route !== 'conversation',
             runtimeId: route.route === 'conversation' ? currentProvider : route.provider,
           });
-          return doChat(signal);
+          return Promise.resolve(doChat(signal, { voiceInput: true, timing: options?.voiceTiming })).then(function() {
+            return { status: 'direct_chat', speechHandled: true };
+          });
         });
       };
 
@@ -11622,6 +12080,11 @@
         var clearGeneration = historyClearGeneration;
         var text = inputEl.value.trim();
         if (isStreaming || historyClearing || sendMessage.mediaPreparing) return;
+        var useBackgroundTasks = typeof backgroundTasksEnabled !== 'undefined'
+          && backgroundTasksEnabled === true;
+        var backgroundControl = typeof handleBackgroundTaskCommand === 'function'
+          ? handleBackgroundTaskCommand(text, 'text') : null;
+        if (backgroundControl) return backgroundControl;
         if (window.SNFXNativeAgentModeEnabled === true) {
           return (async function() {
           var attachments;
@@ -11651,27 +12114,49 @@
               nativeComposer.report('Deliver accepts text only. Remove attachments.');
               return;
             }
+            var forgeObjective = text.trim();
+            if (!forgeObjective) return;
+            var forgeAcknowledgement = null;
+            if (useBackgroundTasks) {
+              appendMessage('user', forgeObjective);
+              chatHistory.push({ role: 'user', content: forgeObjective, channel: 'agent' });
+              persistDurableMessage('user', forgeObjective, { mode: 'agent', provider: 'openclaw' });
+              inputEl.value = '';
+              inputEl.style.height = 'auto';
+              forgeAcknowledgement = appendMessage('assistant',
+                "On it, I'll let you know. Updates will appear in Activity.");
+            }
             loadForgeCodeConfig().then(function(config) {
               if (!config.repositories.length || !config.repositories.some(function(entry) {
                 return entry.repository === forgeRepositorySelect.value;
               })) {
-                appendMessage('assistant', 'No scoped repository is configured. Add one in Admin Forge settings.');
+                var repositoryMessage = 'No scoped repository is configured. Add one in Admin Forge settings.';
+                if (forgeAcknowledgement) forgeAcknowledgement.textContent = repositoryMessage;
+                else appendMessage('assistant', repositoryMessage);
                 return;
               }
-              var objective = text.trim();
-              if (!objective) return;
-              appendMessage('user', objective);
-              chatHistory.push({ role: 'user', content: objective, channel: 'agent' });
-              persistDurableMessage('user', objective, { mode: 'agent', provider: 'openclaw' });
-              inputEl.value = '';
-              inputEl.style.height = 'auto';
-              doAgentTask(objective, 'text', 'openclaw', null, { forgeTask: {
+              var objective = forgeObjective;
+              if (!useBackgroundTasks) {
+                appendMessage('user', objective);
+                chatHistory.push({ role: 'user', content: objective, channel: 'agent' });
+                persistDurableMessage('user', objective, { mode: 'agent', provider: 'openclaw' });
+                inputEl.value = '';
+                inputEl.style.height = 'auto';
+              }
+              var forgeInput = { forgeTask: {
                 action: 'draft',
                 repository: forgeRepositorySelect.value,
                 request: objective,
-              } });
+              } };
+              if (useBackgroundTasks) {
+                forgeInput.backgroundTask = true;
+                forgeInput.acknowledgementElement = forgeAcknowledgement;
+              }
+              doAgentTask(objective, 'text', 'openclaw', null, forgeInput);
             }).catch(function(error) {
-              appendMessage('assistant', 'Forge settings unavailable. Check Admin Forge settings and retry.');
+              var configMessage = 'Forge settings unavailable. Check Admin Forge settings and retry.';
+              if (forgeAcknowledgement) forgeAcknowledgement.textContent = configMessage;
+              else appendMessage('assistant', configMessage);
             });
             return;
           }
@@ -11702,9 +12187,51 @@
           var displayed = objective + (attachments.length
             ? '\n\nAttached: ' + attachments.map(function(file) { return file.fileName; }).join(', ') : '');
           appendMessage('user', displayed);
-          chatHistory.push({ role: 'user', content: displayed, channel: 'agent' });
+          var nativeUserEntry = { role: 'user', content: displayed, channel: 'agent' };
+          chatHistory.push(nativeUserEntry);
           persistDurableMessage('user', displayed, { mode: 'agent', provider: 'openclaw' });
-          doAgentTask(objective, 'text', 'openclaw', null, { attachments: attachments, draftText: inputEl.value });
+          var nativeInput = { attachments: attachments, draftText: inputEl.value };
+          if (useBackgroundTasks) nativeInput.backgroundTask = true;
+          if (useBackgroundTasks && experience === 'chat' && !attachments.length
+              && !window.FrostPersona.simpleCommandKind(objective)) {
+            isStreaming = true;
+            sendBtn.disabled = true;
+            resolveMcpTurnRoute(objective).then(function(route) {
+              if (clearGeneration !== historyClearGeneration) return;
+              isStreaming = false;
+              sendBtn.disabled = false;
+              if (route && route.requiredTelemetryUnavailable === true) {
+                nativeUserEntry.channel = 'direct';
+                renderRequiredTelemetryUnavailable(route);
+                return;
+              }
+              if (isMcpRoutingFailure(route)) {
+                surfaceMcpRoutingFailure(route);
+                return;
+              }
+              if (!route || route.route === 'agent') {
+                doAgentTask(objective, 'text', 'openclaw', null, nativeInput);
+                return;
+              }
+              nativeUserEntry.channel = 'direct';
+              inputEl.value = '';
+              inputEl.style.height = 'auto';
+              pendingMcpTurnRoute = route;
+              publishRequestPath('direct-chat', objective, 'text', {
+                mcp: route.route !== 'conversation',
+                runtimeId: route.route === 'conversation' ? currentProvider : route.provider,
+              });
+              doChat();
+            }).catch(function(error) {
+              if (clearGeneration !== historyClearGeneration) return;
+              surfaceMcpRoutingFailure({
+                route: 'routing-error',
+                error: error && error.message || 'Chat routing failed. Nothing was executed.',
+              });
+            });
+            return;
+          }
+          doAgentTask(objective, 'text', 'openclaw', null, nativeInput);
           return;
           })();
         }
@@ -11790,7 +12317,12 @@
           else unavailableBrowserTask(text, 'text');
         } else if (isExplicitAgentDelegation(text)) {
           userHistoryEntry.channel = 'agent';
-          doAgentTask(text, 'text', 'openclaw');
+          var delegatedTextTask = useBackgroundTasks
+            ? doAgentTask(text, 'text', 'openclaw', null, { backgroundTask: true })
+            : doAgentTask(text, 'text', 'openclaw');
+          if (useBackgroundTasks && typeof acknowledgeBackgroundTask === 'function') {
+            acknowledgeBackgroundTask(delegatedTextTask);
+          }
         } else if (isExplicitHomeAssistantControlRequest(text)
             && !(interactionMode === 'agent' && isExplicitAgentDelegation(text))) {
           userHistoryEntry.channel = 'direct';
@@ -11833,7 +12365,12 @@
             if (!route || route.route === 'agent') {
               sendBtn.disabled = false;
               userHistoryEntry.channel = 'agent';
-              doAgentTask(text, 'text');
+              var agentTextTask = useBackgroundTasks
+                ? doAgentTask(text, 'text', null, null, { backgroundTask: true })
+                : doAgentTask(text, 'text');
+              if (useBackgroundTasks && typeof acknowledgeBackgroundTask === 'function') {
+                acknowledgeBackgroundTask(agentTextTask);
+              }
               return;
             }
             sendBtn.disabled = false;
@@ -12021,7 +12558,7 @@
           + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
       }
 
-      function doAgentTask(objective, surface, runtimeId, signal, nativeInput) {
+      function doAgentTask(objective, surface, runtimeId, signal, nativeInput, voiceTiming) {
         if (signal && signal.aborted) return Promise.resolve(null);
         var clearGeneration = historyClearGeneration;
         var conversationGeneration = browserConversationGeneration;
@@ -12031,7 +12568,11 @@
         };
         var taskRuntime = runtimeId || currentProvider;
         var forgeTask = nativeInput && nativeInput.forgeTask;
-        var nativeTurn = !forgeTask && window.SNFXNativeAgentModeEnabled === true
+        var backgroundMode = typeof backgroundTasksEnabled !== 'undefined'
+          && backgroundTasksEnabled === true && nativeInput?.backgroundTask === true;
+        var taskAttachments = nativeInput && Array.isArray(nativeInput.attachments)
+          ? nativeInput.attachments : [];
+        var nativeTurn = (!forgeTask || forgeTask.action === 'confirm') && window.SNFXNativeAgentModeEnabled === true
           && interactionMode === 'agent' && taskRuntime === 'openclaw';
         var taskExperience = experience;
         if (nativeTurn && nativeConversationReadOnly) {
@@ -12041,7 +12582,7 @@
         var taskModel = taskRuntime === 'openclaw' ? selectedOpenclawModel : '';
         var taskModelError = taskExperience === 'code' ? codeModelError : openclawModelError;
         var taskModelEntries = taskExperience === 'code' ? codeModelEntries : openclawModelEntries;
-        if (nativeTurn && taskModel && (taskModelError || !taskModelEntries.some(function(entry) {
+        if (nativeTurn && !forgeTask && taskModel && (taskModelError || !taskModelEntries.some(function(entry) {
           return entry.id === taskModel;
         }))) {
           appendMessage('assistant', 'The selected model is unavailable. No task was started. Select Auto or another available model.');
@@ -12058,14 +12599,25 @@
         chatInFlight = true;
         isStreaming = true;
         sendBtn.disabled = true;
-        showTyping();
+        if (!backgroundMode) showTyping();
         var createdTask = null;
         var cancellationRequested = false;
         var cancellationMessage = null;
         var taskRecovery;
         var nativeActivity = null;
-        var nativeSpeech = nativeTurn && window.Frost?.voiceController?.createNativeSpeech
-          ? window.Frost.voiceController.createNativeSpeech({ voiceInput: surface === 'voice' }) : null;
+        var nativeVoiceSpokenText = '';
+        var nativeTerminalBody = null;
+        var nativeVoiceRender = null;
+        var nativeSpeech = nativeTurn && !backgroundMode && window.Frost?.voiceController?.createNativeSpeech
+          ? window.Frost.voiceController.createNativeSpeech({
+            voiceInput: surface === 'voice', timing: voiceTiming,
+            onReveal: surface === 'voice' ? function(chunk) {
+              if (!ownsConversation() || turn.interrupted || turn.generation !== clientTurnGeneration) return;
+              nativeVoiceSpokenText += chunk;
+              if (nativeTerminalBody) nativeTerminalBody.textContent = nativeVoiceSpokenText;
+              else if (nativeVoiceRender) nativeVoiceRender();
+            } : null,
+          }) : null;
         var settleVoiceTask;
         var voiceTaskCompletion = surface === 'voice' ? new Promise(function(resolve) {
           settleVoiceTask = resolve;
@@ -12081,12 +12633,19 @@
             console.error('[Frost] Native speech failed:', error);
             window.Frost.voiceController.onError('Voice response could not be played. Read the answer in chat.');
           });
+          playback = playback.then(function() {
+            if (nativeTerminalBody && result?.status === 'completed' && ownsConversation()
+                && !turn.interrupted && turn.generation === clientTurnGeneration) {
+              nativeTerminalBody.innerHTML = formatMarkdown(result.result_summary || 'No reply was returned.', 'assistant');
+            }
+          });
           if (!settleVoiceTask) return;
           var settle = settleVoiceTask;
           settleVoiceTask = null;
           playback.then(function() {
             settle(result && nativeSpeech
-              ? { ...result, speechHandled: result.status === 'completed' } : result || null);
+              ? { ...result, speechHandled: result.status === 'completed' }
+              : result && backgroundMode ? { ...result, backgroundTask: true } : result || null);
           });
         }
         var turn = beginClientTurn(function() {
@@ -12098,6 +12657,13 @@
           if (createdTask) requestInterruptedTaskCancellation(createdTask);
           finishVoiceTask();
         }, signal, surface === 'voice');
+        function detachBackgroundTurn() {
+          if (turn.signal) {
+            turn.signal.removeEventListener('abort', turn.interrupt);
+            turn.signal = null;
+          }
+          if (activeClientTurn === turn) endChatTurn(turn, true);
+        }
         function updateInterruptedTaskMessage(text) {
           cancellationMessage.textContent = text;
           if (nativeActivity) {
@@ -12153,7 +12719,9 @@
           agent_id: requestedAgent.id, runtime_id: taskRuntime,
           repository_context: { chatModel: taskModel },
         }, true);
-        var taskMessage = appendMessage('assistant', nativeTurn ? 'Thinking...' : 'Requesting agent task...',
+        var taskMessage = nativeInput && nativeInput.acknowledgementElement || appendMessage('assistant', backgroundMode
+          ? "On it, I'll let you know. Updates will appear in Activity."
+          : nativeTurn ? 'Thinking...' : 'Requesting agent task...',
           nativeTurn ? undefined : taskExecution);
         var requestPath = publishRequestPath('agent-task', objective, surface || 'text', {
           agentName: requestedAgent.name,
@@ -12193,7 +12761,7 @@
               'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
             },
             body: JSON.stringify(forgeEndpoint ? (forgeTask.action === 'draft'
-              ? { repository: forgeTask.repository, request: forgeTask.request }
+              ? { repository: forgeTask.repository, request: forgeTask.request, conversationId: conversationId, model: taskModel }
               : { draftId: forgeTask.draftId }) : {
               title: (requestedAgent.id === 'main' || requestedAgent.id === 'copilot'
                 ? objective
@@ -12209,7 +12777,8 @@
                 codeContext: { projectId: conversationId,
                   ...(codeWorkspace && codeWorkspace.selectedFile() ? { selectedFile: codeWorkspace.selectedFile() } : {}) },
               } : {}),
-              ...(nativeTurn && nativeInput && nativeInput.attachments.length
+              ...(nativeTurn && nativeInput && Array.isArray(nativeInput.attachments)
+                && nativeInput.attachments.length
                 ? { attachments: nativeInput.attachments } : {}),
               ...(!nativeTurn && !forgeTask && explicitAgentTaskExecution(objective)
                 ? { execution: explicitAgentTaskExecution(objective) } : {}),
@@ -12234,9 +12803,10 @@
           });
         }).then(function(task) {
           createdTask = task;
+          if (task && nativeTurn && ownsConversation()) nativeSpeech?.bindRun?.(task.repository_context?.nativeAgent?.runId);
           if (task && nativeTurn) updateRequestPath(task.status, { taskId: task.id }, requestPath.id);
-          if (task && nativeTurn && nativeInput && ownsConversation()) {
-            nativeComposer.commit(nativeInput.attachments);
+          if (task && nativeTurn && nativeInput && !forgeTask && ownsConversation()) {
+            nativeComposer.commit(taskAttachments);
             if (inputEl.value === nativeInput.draftText) {
               inputEl.value = '';
               inputEl.style.height = 'auto';
@@ -12258,8 +12828,10 @@
           if (ownsConversation()) hideTyping();
           var agentLabel = delegatedAgentLabel(taskExecution) || 'Agent';
           if (!ownsConversation()) taskMessage = document.createElement('div');
-          taskMessage.innerHTML = formatMarkdown(nativeTurn ? 'Thinking...'
-            : '**' + (task.title || 'Agent task') + '**\n\nStatus: ' + (task.status || 'queued'), 'assistant');
+          taskMessage.innerHTML = formatMarkdown(backgroundMode
+            ? "On it, I'll let you know.\n\nTask queued. Updates will appear in Activity."
+            : nativeTurn ? 'Thinking...'
+              : '**' + (task.title || 'Agent task') + '**\n\nStatus: ' + (task.status || 'queued'), 'assistant');
           if (!nativeTurn) appendExecutionVisibility(taskMessage, taskExecution);
           var cancelControl = createAgentTaskCancelControl(task, function() {
             if (taskRecovery) taskRecovery.reconcile();
@@ -12304,10 +12876,11 @@
             if (waitingForNativeContinuation) {
               text = nativeContinuationNotice;
             } else if (metadata && metadata.rootTerminal === true && typeof metadata.rootAnswer === 'string') {
-              text = metadata.rootAnswer + '\n\nFinishing delegated work...';
+              text = surface === 'voice' && nativeSpeech ? 'Finishing delegated work...'
+                : metadata.rootAnswer + '\n\nFinishing delegated work...';
             } else if (latest && ['native_delegation_unreconciled', 'native_root_failed_unreconciled']
               .includes(latest.error_code)) {
-              text = (latest.result_summary ? latest.result_summary + '\n\n' : '')
+              text = (latest.result_summary && !(surface === 'voice' && nativeSpeech) ? latest.result_summary + '\n\n' : '')
                 + 'Checking unfinished work; no action has been resent.';
             } else if (metadata && ['tool_failed', 'tool_unavailable'].includes(metadata.code)) {
               text = assistantText('A tool could not complete its request. Frost is checking the next step.');
@@ -12322,17 +12895,20 @@
           var nativeAnswerStreamGap = false;
           var nativeAnswerTruncated = false;
           var nativeAnswerSpeechReady = false;
+          var nativeModelDeltaObserved = false;
           function renderNativeAnswerPreview() {
-            if (!nativeAnswerText && !nativeAnswerTruncated) return;
+            var visibleText = surface === 'voice' && nativeSpeech ? nativeVoiceSpokenText : nativeAnswerText;
+            if (!visibleText && !nativeAnswerTruncated) return;
             if (!nativeAnswerPreview) {
               nativeAnswerPreview = document.createElement('div');
               nativeAnswerPreview.className = 'native-answer-preview';
             }
-            nativeAnswerPreview.textContent = nativeAnswerText + (nativeAnswerTruncated ? '…' : '');
+            nativeAnswerPreview.textContent = visibleText + (nativeAnswerTruncated ? '…' : '');
             taskMessage.replaceChildren(nativeAnswerPreview);
             if (nativeActivity) taskMessage.appendChild(nativeActivity);
             taskMessage.appendChild(cancelControl);
           }
+          nativeVoiceRender = renderNativeAnswerPreview;
           function clearNativeAnswerPreview(disableStream) {
             nativeAnswerText = '';
             nativeAnswerPreview = null;
@@ -12353,6 +12929,10 @@
                 || typeof metadata.text !== 'string' || metadata.text.length > 4096
                 || typeof metadata.replace !== 'boolean') return;
             nativeAnswerLastSequence = metadata.sequence;
+            if (!nativeModelDeltaObserved && metadata.text && metadata.observedModelDelta === true) {
+              nativeModelDeltaObserved = true;
+              nativeSpeech?.modelDelta?.(metadata.correlationId);
+            }
             if (metadata.replace) {
               nativeAnswerSpeechReady = true;
               nativeAnswerText = metadata.text.slice(0, 32000);
@@ -12698,7 +13278,13 @@
                   : '**' + agentLabel + ' ' + latest.status + '**'
                     + (latest.result_summary ? '\n\n' + latest.result_summary : '');
                 if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
-                taskMessage.innerHTML = formatMarkdown(body, 'assistant');
+                if (nativeTurn && nativeSpeech && surface === 'voice' && latest.status === 'completed') {
+                  nativeTerminalBody = document.createElement('div');
+                  nativeTerminalBody.textContent = nativeVoiceSpokenText;
+                  taskMessage.replaceChildren(nativeTerminalBody);
+                } else {
+                  taskMessage.innerHTML = formatMarkdown(body, 'assistant');
+                }
                 if (nativeTurn) {
                   const replyMedia = latest.repository_context?.nativeReplyMedia;
                   if (replyMedia?.length && !latest.result_summary) taskMessage.innerHTML = '';
@@ -12722,57 +13308,20 @@
                 if (!nativeTurn) appendExecutionVisibility(taskMessage, taskExecution);
                 if (forgeTask && forgeTask.action === 'draft' && latest.status === 'completed'
                     && latest.result_summary) {
-                  taskMessage.classList.add('frost-forge-draft');
-                  var confirmIssueButton = document.createElement('button');
-                  confirmIssueButton.type = 'button';
-                  confirmIssueButton.className = 'btn btn-primary frost-forge-confirm';
-                  confirmIssueButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg> Confirm issue';
-                  var rejectIssueButton = document.createElement('button');
-                  rejectIssueButton.type = 'button';
-                  rejectIssueButton.className = 'btn frost-forge-confirm';
-                  rejectIssueButton.textContent = 'Reject';
-                  var draftId = latest.id || task.id;
-                  rejectIssueButton.addEventListener('click', async function() {
-                    confirmIssueButton.disabled = rejectIssueButton.disabled = true;
-                    try {
-                      var rejected = await window.snfxCsrfFetch('/api/frost/forge/reject', {
-                        method: 'POST', headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ draftId: draftId }),
-                      });
-                      if (!rejected.ok) {
-                        var result = await rejected.json();
-                        rejectIssueButton.textContent = result.error || 'Reject failed. Try again.';
-                        if (rejected.status === 409 || rejected.status === 404) return;
-                        throw new Error(rejectIssueButton.textContent);
-                      }
-                      rejectIssueButton.textContent = 'Rejected';
-                    } catch (_) {
-                      rejectIssueButton.textContent = 'Reject failed. Try again.';
-                      rejectIssueButton.disabled = false;
-                    }
-                  });
-                  confirmIssueButton.addEventListener('click', function() {
-                    if (confirmIssueButton.disabled) return;
-                    confirmIssueButton.disabled = rejectIssueButton.disabled = true;
-                    confirmIssueButton.textContent = 'Submitting...';
-                    doAgentTask(
-                      'Create the confirmed Forge issue in ' + forgeTask.repository + '.',
-                      'text',
-                      'openclaw',
-                      null,
-                      { forgeTask: {
-                        action: 'confirm',
-                        repository: forgeTask.repository,
-                        draftId: draftId,
-                      } }
-                    );
-                  });
-                  taskMessage.appendChild(confirmIssueButton);
-                  taskMessage.appendChild(rejectIssueButton);
+                  appendForgeDraftActions(taskMessage, latest);
                 }
                 var durableResult = latest.result_summary
                   || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
-                if (ownsConversation()) {
+                if (backgroundMode) {
+                  var completionText = latest.status === 'completed'
+                    ? latest.result_summary || 'Background task completed, but no result summary was returned.'
+                    : 'Background task ' + String(latest.status || 'ended').replace(/_/g, ' ')
+                      + ': ' + (latest.result_summary || latest.error_code || 'terminal outcome confirmed') + '.';
+                  document.dispatchEvent(new CustomEvent('frost-response', {
+                    detail: { text: completionText, backgroundTask: true },
+                  }));
+                }
+                if (ownsConversation() && !forgeTask) {
                   chatHistory.push({ role: 'assistant', content: durableResult, channel: 'agent' });
                   if (!(latest.repository_context && latest.repository_context.nativeAgent
                       && latest.repository_context.nativeAgent.origin === 'openclaw-native-v1')) persistDurableMessage('assistant', durableResult, {
@@ -12787,7 +13336,8 @@
                     privacyLabel: taskExecution.privacyLabel,
                     routingReason: taskExecution.routingReason,
                   }, conversationGeneration);
-                  if (surface !== 'voice' && !nativeSpeech && latest.status === 'completed' && latest.result_summary) {
+                  if (!backgroundMode && surface !== 'voice' && !nativeSpeech
+                      && latest.status === 'completed' && latest.result_summary) {
                     document.dispatchEvent(new CustomEvent('frost-response', {
                       detail: { text: latest.result_summary },
                     }));
@@ -12798,7 +13348,9 @@
                 finishVoiceTask(latest);
               }
             },
-          }).start();
+          });
+          taskRecovery.start();
+          if (backgroundMode) detachBackgroundTurn();
         }).catch(function(error) {
           finishVoiceTask();
           if (error.task && error.task.id) {
@@ -12831,6 +13383,12 @@
               nativeActivity.finishLive('failed');
             }
             appendExecutionVisibility(taskMessage, taskExecution);
+          }
+          if (backgroundMode) {
+            document.dispatchEvent(new CustomEvent('frost-response', {
+              detail: { text: 'Background task could not start: '
+                + (error.message || 'unknown error') + '.', backgroundTask: true },
+            }));
           }
           if (clearGeneration === historyClearGeneration) endChatTurn(turn);
         }).then(function() {
@@ -13559,8 +14117,11 @@
         syncStopResponseControl();
       }
 
-      function doChat(signal) {
+      function doChat(signal, voiceOptions) {
         if (signal && signal.aborted) return Promise.resolve(null);
+        if (voiceOptions?.voiceInput && typeof window.Frost?.voiceController?.createNativeSpeech !== 'function') {
+          return Promise.reject(new Error('Voice playback is unavailable.'));
+        }
         // The guard lives HERE, with the state it protects, rather than at each
         // call site. sendMessage() checked isStreaming before calling; nothing
         // else did, so doSearchThenChat()'s handlers -- and any call site added
@@ -13568,19 +14129,23 @@
         // for -- could start a second turn on top of a live one. A call site
         // added later inherits this; a call site added later does not inherit a
         // convention.
-        if (chatInFlight) return;
+        if (chatInFlight) {
+          if (voiceOptions?.voiceInput) return Promise.reject(new Error('A chat turn is already in progress.'));
+          return;
+        }
         chatInFlight = true;
         isStreaming = true;
         sendBtn.disabled = true;
         var controller = new AbortController();
         var turn = beginClientTurn(function() {
           controller.abort();
+          if (turn.speech) turn.speech.stop();
           hideTyping();
           endChatTurn(turn);
         }, signal);
 
         try {
-          return doChatInner(turn, controller);
+          return doChatInner(turn, controller, voiceOptions);
         } catch (err) {
           // A synchronous throw in the prologue below is the ONLY thing that
           // ever produced the double dispatch, so it is also the one path that
@@ -13592,7 +14157,7 @@
         }
       }
 
-      function doChatInner(turn, controller) {
+      function doChatInner(turn, controller, voiceOptions) {
         var clearGeneration = historyClearGeneration;
         showTyping();
 
@@ -13760,8 +14325,28 @@
 
           var reader = response.body.getReader();
           var assistantText = '';
+          var visibleVoiceText = '';
           var tokenCount = 0;
           var msgDiv = appendMessage('assistant', '', executionVisibility);
+          var voiceInput = voiceOptions && voiceOptions.voiceInput === true;
+          if (voiceInput) {
+            var voice = window.Frost?.voiceController;
+            if (!voice || typeof voice.createNativeSpeech !== 'function') {
+              throw new Error('Voice playback is unavailable.');
+            }
+            turn.speech = voice.createNativeSpeech({
+              voiceInput: true,
+              timing: voiceOptions.timing,
+              onReveal: function(chunk) {
+                if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
+                visibleVoiceText += chunk;
+                msgDiv.innerHTML = formatMarkdown(visibleVoiceText, 'assistant');
+                appendExecutionVisibility(msgDiv, executionVisibility);
+                msgDiv.hidden = false;
+                messagesEl.scrollTop = messagesEl.scrollHeight;
+              },
+            });
+          }
           var streamParser = window.FrostChatStream.createChatStreamParser({
             provider: currentProvider,
             onMetadata: function(metadata) {
@@ -13779,10 +14364,15 @@
                   ? homeAssistantProgressIndex++ : homeAssistantProgressIndex,
               });
             },
-            onDelta: function(content) {
+            onDelta: function(content, info) {
               assistantText += content;
               tokensSinceTick++;
               tokenCount++;
+              if (turn.speech) {
+                if (!info?.buffered && (!requestMcpEnabled || info?.modelDelta)) turn.speech.modelDelta();
+                turn.speech.update(assistantText);
+                return;
+              }
               msgDiv.innerHTML = formatMarkdown(assistantText, 'assistant');
               appendExecutionVisibility(msgDiv, executionVisibility);
               msgDiv.hidden = !!assistantText.trim()
@@ -13800,14 +14390,17 @@
               }
               if (clearGeneration !== historyClearGeneration) {
                 clearInterval(streamPulse);
+                if (turn.speech) turn.speech.stop();
                 if (!result.done) read();
                 return;
               }
               if (result.done) {
                 streamParser.finish();
                 chatHistory.push({ role: 'assistant', content: assistantText, channel: 'direct' });
-                appendExecutionVisibility(msgDiv, executionVisibility);
-                appendRagCitations(msgDiv, ragSources, assistantText);
+                if (!turn.speech) {
+                  appendExecutionVisibility(msgDiv, executionVisibility);
+                  appendRagCitations(msgDiv, ragSources, assistantText);
+                }
                 persistDurableMessage('assistant', assistantText, {
                   mode: 'direct',
                   provider: executionVisibility && executionVisibility.runtimeId || currentProvider,
@@ -13816,7 +14409,6 @@
                   privacyLabel: executionVisibility && executionVisibility.privacyLabel,
                   routingReason: executionVisibility && executionVisibility.routingReason,
                 });
-                endChatTurn(turn, true);
                 recordActivity(
                   'model',
                   activityLabel,
@@ -13824,23 +14416,35 @@
                   performance.now() - chatStarted,
                   true
                 );
-                // Keep red/speaking for a moment after response finishes so user sees it
-                setTimeout(function() {
-                  if (turn.interrupted || activeClientTurn || clearGeneration !== historyClearGeneration) return;
-                  window._frostSetSpeaking(false);
-                  window._frostSetAudioLevel(0);
-                }, 1500);
-                document.dispatchEvent(new CustomEvent('frost-response', { detail: { text: assistantText } }));
-                updateRequestPath('completed', {
-                  runtimeId: executionVisibility && executionVisibility.runtimeId,
+                return Promise.resolve(turn.speech ? turn.speech.finish(assistantText) : null).then(function() {
+                  if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
+                  if (turn.speech) {
+                    msgDiv.innerHTML = formatMarkdown(assistantText, 'assistant');
+                    appendExecutionVisibility(msgDiv, executionVisibility);
+                    appendRagCitations(msgDiv, ragSources, assistantText);
+                  }
+                  endChatTurn(turn, true);
+                  // Keep red/speaking for a moment after response finishes so user sees it
+                  setTimeout(function() {
+                    if (turn.interrupted || activeClientTurn || clearGeneration !== historyClearGeneration) return;
+                    window._frostSetSpeaking(false);
+                    window._frostSetAudioLevel(0);
+                  }, 1500);
+                  if (!turn.speech) document.dispatchEvent(new CustomEvent('frost-response', { detail: { text: assistantText } }));
+                  updateRequestPath('completed', {
+                    runtimeId: executionVisibility && executionVisibility.runtimeId,
+                  });
                 });
-                return;
               }
               streamParser.push(result.value);
               return read();
             }).catch(function(error) {
               clearInterval(streamPulse);
               if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
+              if (turn.speech) {
+                turn.speech.stop();
+                window.Frost.voiceController._endConversation();
+              }
               var reason = error && error.reason;
               var failureText = chatFailureMessage(undefined, reason,
                 executionVisibility && executionVisibility.runtimeId || currentProvider,
@@ -13870,6 +14474,10 @@
         })
         .catch(function(err) {
           if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
+          if (turn.speech) turn.speech.stop();
+          if (voiceOptions?.voiceInput) {
+            window.Frost.voiceController._endConversation();
+          }
           hideTyping();
           if (executionVisibility) executionVisibility.failed = true;
           updateRequestPath('failed', {

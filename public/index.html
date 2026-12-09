@@ -21,9 +21,9 @@
   <link rel="stylesheet" href="/ui/styles/components.css?v=8" />
   <!-- Site-specific styles -->
   <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/style.css?v=110" />
+  <link rel="stylesheet" href="/css/style.css?v=113" />
   <link rel="stylesheet" href="/css/media-executive.css?v=8" />
-  <link rel="stylesheet" href="/css/heart.css?v=2" />
+  <link rel="stylesheet" href="/css/heart.css?v=3" />
   <link rel="stylesheet" href="/ui/styles/frost-home-automation.css?v=3" />
   <link rel="stylesheet" href="/css/frost-home-automation-widgets.css?v=9" />
   <link rel="stylesheet" href="/css/executive-boards.css?v=6" />
@@ -44,7 +44,7 @@
   <link rel="stylesheet" href="/ui/styles/frost-markdown-editor.css?v=6" />
   <link rel="stylesheet" href="/ui/styles/frost-media.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/frost-native-widgets.css?v=13" />
-  <link rel="stylesheet" href="/ui/styles/communication.css?v=4" />
+  <link rel="stylesheet" href="/ui/styles/communication.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/communication-todo.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/communication-contacts.css?v=9" />
   <link rel="stylesheet" href="/ui/styles/communication-mail.css?v=7" />
@@ -104,6 +104,7 @@
       }
     }).catch(()=>{});
   </script>
+  <link rel="stylesheet" href="/css/auth-login.css?v=1" />
 </head>
 <body>
   <!-- Skip to content (accessibility) -->
@@ -268,6 +269,7 @@
         <nav class="social-view-nav" aria-label="Social pages">
           <a class="social-view-link" href="?socialView=scheduling#social" data-social-view="scheduling" aria-current="page">Scheduling</a>
           <a class="social-view-link" href="?socialView=insights#social" data-social-view="insights">Social Insights</a>
+          <a class="social-view-link" href="?socialView=draft-queue#social" data-social-view="draft-queue">Draft queue</a>
         </nav>
 
         <div class="social-layout" id="socialScheduling">
@@ -422,6 +424,7 @@
           </div>
         </div>
         <div id="socialInsights" class="social-insights" hidden></div>
+        <div id="socialDraftQueue" hidden></div>
         </div>
       </div>
     </section>
@@ -756,7 +759,7 @@
   <!-- Site application -->
   <script src="/utils/linkedinFormatter.js?v=4"></script>
   <script src="/utils/linkUrl.js?v=1"></script>
-  <script src="/utils/navigationImages.js?v=1"></script>
+  <script src="/utils/navigationImages.js?v=2"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
   <script src="/utils/writingAssistant.js?v=4"></script>
@@ -767,7 +770,7 @@
   <script src="/js/chat-history-state.js?v=7"></script>
   <script src="/js/agent-task-recovery.js?v=10"></script>
   <script src="/js/mcp-preference.js?v=1"></script>
-  <script src="/js/frost/persona.js?v=13"></script>
+  <script src="/js/frost/persona.js?v=14"></script>
   <script src="/js/frost/wakeProfiles.js?v=6"></script>
   <script src="/js/instance-presentation.js?v=9"></script>
   <script src="/js/frost/sourcePolicy.js?v=1"></script>
@@ -782,32 +785,32 @@
   <script src="/js/frost/nativeBrowser.js?v=8"></script>
   <script src="/js/native-execution-details.js?v=5"></script>
   <script src="/js/frost/experienceEnvelope.js?v=1"></script>
-  <script src="/js/frost/forgeBoard.js?v=1"></script>
-  <script src="/js/frost/codeWorkspace.js?v=11"></script>
+  <script src="/js/frost/forgeBoard.js?v=2"></script>
+  <script src="/js/frost/codeWorkspace.js?v=12"></script>
   <script src="/js/authSession.js?v=3"></script>
   <script src="/js/site-analytics.js?v=1"></script>
-  <script src="/js/social-insights.js?v=12"></script>
+  <script src="/js/social-insights.js?v=13"></script>
   <script src="/js/curator-pulse.js?v=8"></script>
   <script src="/js/media-executive.js?v=6"></script>
   <script src="/js/media-processing.js?v=11"></script>
   <script src="/js/media-batches.js?v=9"></script>
   <script src="/js/media-workbench.js?v=8"></script>
-  <script src="/js/communication/config.js?v=3"></script>
-  <script src="/js/frost/boardProducts.js?v=6"></script>
-  <script src="/js/executive-boards.js?v=8"></script>
-  <script src="/js/app.js?v=335"></script>
+  <script src="/js/communication/config.js?v=5"></script>
+  <script src="/js/frost/boardProducts.js?v=13"></script>
+  <script src="/js/executive-boards.js?v=12"></script>
+  <script src="/js/app.js?v=359"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script type="module" src="/js/frost/chatModeBar.js?v=6"></script>
   <script src="/apps/tubeqr/tubeqr.js?v=6"></script>
   <script src="/apps/architecture/universe.js?v=12"></script>
   <script src="/apps/architecture/graph-explorer.js?v=6"></script>
   <script src="/apps/architecture/architecture.js?v=51"></script>
-  <script type="module" src="/js/heart.js?v=15"></script>
+  <script type="module" src="/js/heart.js?v=25"></script>
   <!-- Loaded as classic scripts so they are available to the module below and
        to Node's test suite from the same file. See speechChunker.js. -->
-  <script src="/js/frost/chatStream.js?v=3"></script>
-  <script src="/js/frost/speechChunker.js?v=5"></script>
-  <script src="/js/frost/speechPipeline.js?v=2"></script>
+  <script src="/js/frost/chatStream.js?v=4"></script>
+  <script src="/js/frost/speechChunker.js?v=7"></script>
+  <script src="/js/frost/speechPipeline.js?v=3"></script>
   <script src="/js/frost/sttStream.js?v=1"></script>
   <script src="/js/frost/speechText.js?v=2"></script>
   <script src="/js/frost/ttsEngineReport.js?v=1"></script>
@@ -815,7 +818,7 @@
   <script src="/js/frost/AudioHub.js?v=3"></script>
   <script src="/js/frost/FrostState.js?v=8"></script>
   <script src="/js/frost/FrostModes.js?v=2"></script>
-  <script type="module" src="/js/frost/Frost.js?v=352"></script>
+  <script type="module" src="/js/frost/Frost.js?v=373"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=4"></script>
 </body>
 </html>

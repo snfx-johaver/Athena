@@ -154,6 +154,30 @@ async function main() {
     body_md: 'Current work.',
     metadata: { trust_domain: 'work', producer: 'scout' },
   }).metadata.trust_domain, 'work');
+  assert.strictEqual(siteKnowledge.frostBoardSource({ id: 'legacy-public', visibility: 'public' }).visibility, 'private');
+  const originalFetch = global.fetch;
+  try {
+    global.fetch = async () => ({ ok: true, json: async () => ({ data: [{ embedding: [1, 2, 3] }] }) });
+    const stored = [
+      { source_type: 'blog_post', source_id: 'public-blog', visibility: 'public' },
+      { source_type: 'frost_board', source_id: 'private-board', visibility: 'public',
+        metadata: { agent_key: 'grid', board_slug: 'openclaw-grid-presentation-actions', trust_domain: 'private' } },
+      { source_type: 'frost_board', source_id: 'old-people', visibility: 'private',
+        metadata: { agent_key: 'hub', board_slug: 'hub-one-on-one-prep' } },
+      { source_type: 'frost_board', source_id: 'old-work', visibility: 'private',
+        metadata: { agent_key: 'atlas', producer: ' SCOUT ' } },
+    ];
+    const config = { localaiUrl: 'https://embedding.invalid', embeddingModel: 'fixture', embeddingDimensions: 3,
+      db: { async query(sql) {
+        assert.match(sql, /source_type <> 'frost_board'/);
+        return { rows: stored };
+      } } };
+    const rag = require('../social/embeddings');
+    assert.deepStrictEqual((await rag.search('query', config)).map(row => row.source_id), ['public-blog']);
+    assert.deepStrictEqual((await rag.search('query', config, { isAdmin: true })).map(row => row.source_id),
+      ['public-blog', 'private-board']);
+    assert.strictEqual(stored[1].visibility, 'public', 'Reads must not rewrite preserved historical metadata');
+  } finally { global.fetch = originalFetch; }
   assert.match(
     sharedKnowledge.normaliseKnowledgeDocument({
       source_key: 'forbidden',

@@ -39,7 +39,7 @@ check('explicit agent status requests select the canonical agent', () => {
   );
   assert.strictEqual(detectAgentBoardRequest('Open Google.com in a browser.'), null);
   assert.strictEqual(detectAgentBoardRequest('What does nexus mean?'), null);
-  for (const agent of ['nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper',
+  for (const agent of ['nexus', 'echo', 'atlas', 'sentinel', 'forge', 'keeper',
     'curator', 'grid', 'hearth', 'aureus', 'pulse', 'envoy']) {
     for (const surface of ['widget', 'board', 'briefing']) {
       const intent = detectAgentBoardRequest(`Open the ${agent} ${surface} and summarize its current briefing.`);
@@ -87,16 +87,19 @@ const boards = [
   },
 ];
 
-check('specific requests include current work and private boards without unrelated agents', () => {
+check('specific requests include private boards without retained work or unrelated agents', () => {
   const intent = detectAgentBoardRequest('What is the latest Nexus agent status?');
   const selected = selectBoards(boards, intent);
-  assert.deepStrictEqual(selected.map((board) => board.id), [2, 1]);
+  assert.deepStrictEqual(selected.map((board) => board.id), [2]);
   const context = buildAgentBoardContext(boards, intent);
-  assert.strictEqual(context.sources.length, 2);
+  assert.strictEqual(context.sources.length, 1);
   assert.match(context.message.content, /NEXUS Commitments/);
   assert.match(context.message.content, /trust_domain=private/);
-  assert.match(context.message.content, /trust_domain=work/);
+  assert.doesNotMatch(context.message.content, /trust_domain=work|quarterly review/);
   assert.doesNotMatch(context.message.content, /KEEPER Memory/);
+  assert.strictEqual(buildAgentBoardContext([{
+    ...boards[1], agent_key: 'hub', body_md: 'Retained people context',
+  }], { allAgents: true, agentKeys: [] }).message, null);
 });
 
 check('all-agent overviews stay bounded to the newest board per agent', () => {
@@ -144,8 +147,8 @@ check('structured executive context replaces operational Markdown narration', ()
     updated_at: '2026-10-09T12:00:00.000Z',
     metadata: {
       executive: JSON.parse(text),
-      action_runtime: 'scout',
-      trust_domain: 'work',
+      action_runtime: 'openclaw',
+      trust_domain: 'private',
     },
   }], detectAgentBoardRequest('What is the Nexus board status?'));
   assert.match(context.message.content, /executive:/);
@@ -261,8 +264,9 @@ check('server injects board and live task context before RAG for both OpenClaw m
   assert.doesNotMatch(server, /X-SNFX-Board-Sources/);
   assert.doesNotMatch(server, /X-SNFX-Agent-Task-Sources/);
   assert.match(server, /const boardMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*clean\s*:\s*await withAgentBoardContext\(clean, req, res\);\s*if \(stopIfChatRequestEnded\(\)\) return undefined;\s*const modelMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*boardMessages\s*:\s*await withSiteRag\(boardMessages, req, res\);/);
-  assert.match(server, /\(model \|\| conversationOnly \? runOpenclawAgentTurn : runOpenclawTalkTurn\)\(\{[\s\S]*?messages: modelMessages,/);
-  assert.match(server, /runOpenclawAgentTurn\(\{[\s\S]*?messages: modelMessages,/);
+  assert.match(server, /const responseModelMessages = withResponsePolicyDetails\(modelMessages, responsePolicyDetails\);/);
+  assert.match(server, /\(model \|\| conversationOnly \? runOpenclawAgentTurn : runOpenclawTalkTurn\)\(\{[\s\S]*?messages: responseModelMessages,/);
+  assert.match(server, /runOpenclawAgentTurn\(\{[\s\S]*?messages: responseModelMessages,/);
 });
 
 check('OpenClaw receives task grounding inside its dispatched user turn', () => {

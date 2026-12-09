@@ -40,7 +40,8 @@ const { createKeeperRepository } = require('./migrate/keeperRepository');
 const { createKeeperExtensions } = require('./lib/keeperExtensions');
 const { createKeeperGraphSyncService } = require('./lib/keeperGraphSyncService');
 const { createKeeperAthenaEnrichment } = require('./lib/keeperAthenaEnrichment');
-const { createKeeperContentDiscovery } = require('./lib/keeperContentDiscovery');
+const { createKeeperContentDiscovery, MANUAL_NATIVE_TIMEOUT_MS } = require('./lib/keeperContentDiscovery');
+const { keeperDiagnosticCode } = require('./lib/keeperLockDiagnostics');
 const { PRIVATE_KEEPER_OWNER } = require('./lib/keeperScope');
 const { createFrostPresentationRouter, COUNCIL_PERSONA_KEYS, presentationBoardTabs } = require('./lib/frostPresentation');
 const dal = require('./migrate/dal');
@@ -82,6 +83,7 @@ const {
   selectTtsProvider,
   createXttsHealthChecker,
   createSingleFlightQueue,
+  speechLatencyMetadata,
   resolveEffectiveTtsRoute,
   resolveEffectiveSttRoute,
   resolveEffectiveVoiceChatRoute,
@@ -114,6 +116,8 @@ const { sanitiseWakeWordReport } = require('./lib/wakeWordReport');
 const {
   readSilenceAfterSpeechMs,
   resolveSilenceAfterSpeechMs,
+  readFollowUpSeconds,
+  resolveFollowUpSeconds,
 } = require('./lib/voiceTuning');
 const {
   TRIGGER_MODES,
@@ -133,7 +137,9 @@ const {
   isChatProviderAllowed,
   resolveVoiceChatProvider,
 } = require('./lib/chatProviderPolicy');
-const { responsePolicyMessage } = require('./lib/aiResponsePolicy');
+const {
+  responsePolicyMessage, responsePolicyDetailsMessage, withResponsePolicyDetails,
+} = require('./lib/aiResponsePolicy');
 const shortLinks = require('./lib/shortLinks');
 const {
   FLAG_SETTING: FROST_CC_SETTING,
@@ -141,6 +147,7 @@ const {
   publicFlagPayload,
   normaliseFlagForStorage,
 } = require('./lib/frostCommandCenter');
+const { isBackgroundTasksEnabled } = require('./lib/frostBackgroundTasks');
 const {
   applyWeatherUpdate,
   buildForecastUrl,
@@ -158,6 +165,7 @@ const { nativeContentDiscoveryMessage } = require('./integrations/openclaw/frost
 const { loadOpenclawModels, modelRoute: openclawModelRoute, validateModelCatalogue } = require('./lib/openclawModels');
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
 const { forgeReadiness } = require('./lib/forgeReadiness');
+const { githubConfiguration, testGithubAccess, cachedGithubRepositories: discoverGithubRepositories, visibleGithubRepositories } = require('./lib/githubIntegration');
 const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/nativeBrowser');
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
 const { createCodeWorkspace, createCodeWorkspaceRouter } = require('./lib/codeWorkspace');
@@ -334,7 +342,7 @@ const { createAgentFabricRepository } = require('./migrate/agentFabricRepository
 const { createRuntimeAdapters, createNativeAgentAdmission } = require('./lib/agentRuntimeAdapters');
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
-const { createAgentRouter } = require('./lib/agentRouter');
+const { createAgentRouter, createNativeTaskRouter } = require('./lib/agentRouter');
 const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkflow');
 const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
 const { createNativeConversations } = require('./lib/nativeConversations');
@@ -388,9 +396,23 @@ const agentFabricRepository = createAgentFabricRepository({
     return dal.getPool().query(...args);
   },
 });
+const nativeConversations = createNativeConversations({
+  repository: createChatHistoryRepository({ query: (...args) => dal.getPool().query(...args),
+    connect: (...args) => dal.getPool().connect(...args) }),
+  enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+  validateModel: validateOpenclawModel,
+  connect: () => connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+    scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native conversations',
+  }),
+});
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
+  backgroundTasksEnabled: () => isBackgroundTasksEnabled(readJSON('settings.json'), process.env),
+  readForgeIntegrations: () => normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {},
+  resolveForgeToken: () => instanceSettingsPersistence.readForgeGithubToken().token,
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
+  resolveQuickModel: (owner, id) => nativeConversations.quickEffectiveModel(owner, id),
   persistNativeAnswers: (owner, id) => createChatHistoryRepository(dal.getPool()).recoverNativeAnswers(owner, id),
   validateModel: validateOpenclawModel,
   downloadMedia: (raw, options) => downloadReplyMedia(raw, getGatewayEnv().OPENCLAW_GATEWAY_URL, options),
@@ -1099,7 +1121,7 @@ app.use(helmet({
       imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com", "https://i.imgflip.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com", "https://mapsresources-pa.googleapis.com",
         req => aboutImageSource(readJSON('content.json'), req.session?.authenticated === true)],
       mediaSrc: ["'self'", "blob:"],
-      connectSrc: ["'self'", "blob:", "https://i.imgflip.com", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://cdn.quilljs.com", "https://www.linkedin.com", "https://www.facebook.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://analytics.google.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com", "https://mapsresources-pa.googleapis.com"],
+      connectSrc: ["'self'", "blob:", "data:", "https://i.imgflip.com", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://cdn.quilljs.com", "https://www.linkedin.com", "https://www.facebook.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://analytics.google.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com", "https://www.gstatic.com/maps/", "https://mapsresources-pa.googleapis.com"],
       // --- SECURITY: Allow LinkedIn embed iframes ---
       frameSrc: ["'self'", "https://www.linkedin.com", "https://login.microsoftonline.com", "https://login.live.com", "https://www.facebook.com"],
       // Only the calendar renderer may be framed, and only by this origin.
@@ -1320,6 +1342,10 @@ app.use(createMusicAdmission(() => instancePresentationSettings?.music));
 app.use('/uploads/wake', sessionGuard.requireAuth);
 const { createBuiltInAssetAliases, includeAssetAliases } = require('./lib/builtInAssetAliases');
 app.use(createBuiltInAssetAliases(path.join(__dirname, 'public')));
+const calendarFrameAssets = new Set([
+  '/js/frost/calendarFrame.js', '/js/frost/widgetIcons.js',
+  '/vendor/calendar-card-pro/calendar-card-pro.js', '/ui/styles/frost-calendar-frame.css',
+]);
 app.use(express.static(path.join(__dirname, 'public'), {
   dotfiles: 'deny',
   maxAge: process.env.NODE_ENV === 'production' ? '7d' : '0',
@@ -1328,6 +1354,9 @@ app.use(express.static(path.join(__dirname, 'public'), {
   redirect: false,
   // --- SECURITY: Serve uploaded SVGs as plain data, not executable ---
   setHeaders: (res, filePath) => {
+    const assetPath = '/' + path.relative(path.join(__dirname, 'public'), filePath).split(path.sep).join('/');
+    // The sandboxed renderer has an opaque origin; allow only its public, static dependencies.
+    if (calendarFrameAssets.has(assetPath)) res.setHeader('Access-Control-Allow-Origin', 'null');
     if (path.extname(filePath).toLowerCase() === '.html') {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       res.setHeader('Pragma', 'no-cache');
@@ -1473,11 +1502,7 @@ app.use('/api/auth/passkey', createPasskeyLoginRouter({
 }));
 
 const platformUpdateService = createUpdateService({
-  getGithubToken: () => {
-    const settings = readJSON('settings.json')?.frostWidgets || {};
-    return settings.githubTokenDisabled === true ? ''
-      : String(decrypt(String(settings.githubTokenEncrypted || '')) || process.env.GITHUB_WIDGET_TOKEN || '').trim();
-  },
+  getGithubToken: () => instanceSettingsPersistence.readGithubCredential().token,
 });
 app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, users: dal.users,
   service: platformUpdateService, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')) }));
@@ -1485,11 +1510,70 @@ app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, use
 const moduleAdministrator = createAdministratorGuard({
   users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
 });
+app.get('/api/admin/github', requireAuth, moduleAdministrator, async (req, res) => {
+  try {
+    const status = await instanceSettingsPersistence.refreshGithubIntegration();
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(status);
+  } catch {
+    logger.error('app', 'GitHub settings read failed', { code: 'github_settings_read_failed' }, req.ip);
+    res.status(503).json({ error: 'GitHub settings unavailable. No changes were made.' });
+  }
+});
+app.put('/api/admin/github', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
+  try {
+    const status = await instanceSettingsPersistence.writeGithubIntegration(req.body, req.session.username);
+    dal.audit.log(req.session.username, 'github_settings_updated', { configured: status.configured,
+      source: status.source }, req.ip);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(status);
+  } catch (error) {
+    if ([400, 409].includes(error.status)) return res.status(error.status).json({ error: error.message });
+    logger.error('app', 'GitHub settings save failed', { code: 'github_settings_save_failed' }, req.ip);
+    res.status(503).json({ error: 'Save not confirmed. Reload GitHub settings before retrying.' });
+  }
+});
+app.post('/api/admin/github/repositories', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
+  try {
+    const status = instanceSettingsPersistence.githubStatus();
+    const repositories = await discoverGithubRepositories({ token: instanceSettingsPersistence.readGithubCredential().token,
+      revision: status.revision, refresh: req.body?.refresh === true });
+    if (status.revision !== instanceSettingsPersistence.githubStatus().revision) {
+      return res.status(409).json({ error: 'GitHub settings changed during discovery. Reload and refresh again.' });
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ repositories: visibleGithubRepositories(status.repositories || [], repositories) });
+  } catch {
+    logger.error('app', 'GitHub repository discovery failed', { code: 'github_discovery_failed' }, req.ip);
+    res.status(503).json({ error: 'Repository discovery failed or timed out. Check token access and retry. Saved settings are unchanged.' });
+  }
+});
+app.post('/api/admin/github/test', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
+  try {
+    const status = instanceSettingsPersistence.githubStatus();
+    if (!status.selected) return res.status(409).json({ error: 'Select and save a shared credential first.' });
+    const result = await testGithubAccess({
+      token: instanceSettingsPersistence.readGithubCredential().token,
+      configuration: status,
+    });
+    if (status.revision !== instanceSettingsPersistence.githubStatus().revision) {
+      return res.status(409).json({ error: 'GitHub settings changed during the check. Reload and test again.' });
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(result);
+  } catch {
+    logger.error('app', 'GitHub access check failed', { code: 'github_test_failed' }, req.ip);
+    res.status(503).json({ error: 'GitHub check unavailable.' });
+  }
+});
 app.get('/api/admin/forge/health', requireAuth, moduleAdministrator, async (req, res) => {
   try {
     const integrations = normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {};
+    const credential = instanceSettingsPersistence.readForgeGithubToken();
     const health = await forgeReadiness({
       timeoutMinutes: integrations.forgeQuickTimeoutMinutes ?? 10,
+      repositories: integrations.forgeRepositories || [],
+      token: credential.token,
       connect: () => connectGateway({
         env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
         scopes: ['operator.read'], clientDisplayName: 'Athena Forge readiness',
@@ -1497,11 +1581,14 @@ app.get('/api/admin/forge/health', requireAuth, moduleAdministrator, async (req,
       onError: details => logger.warn('app', 'Forge readiness probe failed', details, req.ip),
     });
     res.setHeader('Cache-Control', 'private, no-store');
-    res.json({ health });
+    res.json({ health, tokenSource: credential.source });
   } catch {
     logger.error('app', 'Forge health unavailable', { code: 'forge_health_unavailable' }, req.ip);
     res.status(503).json({ error: 'Health unavailable. Check settings.' });
   }
+});
+app.put('/api/admin/forge/token', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
+  res.status(409).json({ error: 'GitHub credentials moved to Integrations > GitHub.', settingsUrl: '/admin#integrations/github' });
 });
 app.get('/api/admin/modules', requireAuth, moduleAdministrator, async (req, res) => {
   try { await productModules.reconcile('media'); }
@@ -1578,6 +1665,7 @@ function frostInteractiveAuth(req, res, next) {
 
 let keeperGraphSync = null;
 let keeperContentDiscovery = null;
+const keeperDiagnostic = event => logger.info('keeper', 'Keeper transaction diagnostic', event);
 let activeFrostRequests = 0;
 app.use('/api/ai/chat', (_req, res, next) => {
   activeFrostRequests++;
@@ -1589,7 +1677,9 @@ app.use('/api/ai/chat', (_req, res, next) => {
 });
 if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   const keeperPool = dal.getPool();
-  const keeperExtensions = createKeeperExtensions(keeperPool, { embeddingConfig: getKeeperEmbeddingConfig });
+  const keeperExtensions = createKeeperExtensions(keeperPool, {
+    embeddingConfig: getKeeperEmbeddingConfig, onDiagnostic: keeperDiagnostic,
+  });
   const keeperInteractiveBusy = async () => activeFrostRequests > 0 || (await keeperPool.query(
     `SELECT EXISTS(SELECT 1 FROM frost_agent_tasks WHERE runtime_id='openclaw'
       AND status IN ('queued','running','delegated','cancellation_requested')) AS busy`)).rows[0].busy;
@@ -1598,10 +1688,14 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     readSettings: async () => (await architectureConfig.read()).knowledgeDiscovery,
     communicationOwner: require('./lib/communicationCorpus').OWNER,
     isInteractiveBusy: keeperInteractiveBusy,
-    onError: (error, context) => logger.error('keeper', 'Content discovery deferred', { ...context, code: error.code || 'CONTENT_FAILED' }),
+    onDiagnostic: keeperDiagnostic,
+    onError: (error, context) => logger.error('keeper', 'Content discovery deferred', {
+      ...context, code: keeperDiagnosticCode(error),
+    }),
   });
   const enrichKeeper = createKeeperAthenaEnrichment({
     pool: keeperPool,
+    onDiagnostic: keeperDiagnostic,
     isInteractiveBusy: keeperInteractiveBusy,
     readDiscoverySettings: async () => knowledgeDiscoverySettings((await architectureConfig.read()).knowledgeDiscovery),
     readConfiguration: async () => ({
@@ -1630,10 +1724,16 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
       ...context, message: error.message,
     }),
   });
+  app.use('/api/frost/native-tasks', createNativeTaskRouter({
+    service: agentFabricService, repository: agentFabricRepository,
+    requireToken: requireFrostActionRuntime, writeLimiter: frostIngestLimiter,
+    audit: (...args) => dal.audit.log(...args),
+  }));
   app.use('/api/frost/presentation', createFrostPresentationRouter({
     requireToken: requireFrostToken,
     writeLimiter: frostIngestLimiter,
     readEnabledWidgets: () => frostEnabledWidgetIds(),
+    readBoards: () => dal.frost.listBoards({ limit: 500 }),
     widgetAvailable: id => productModules.widgetEnabled(id),
     readInfrastructure: async () => {
       const checkedAt = Date.now();
@@ -1649,6 +1749,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   }));
   app.use('/api/frost/keeper', createKeeperRouter({
     pool: keeperPool,
+    onDiagnostic: keeperDiagnostic,
     requireAuth,
     verifyCsrfUnsafe,
     embeddingConfig: getKeeperEmbeddingConfig,
@@ -1656,7 +1757,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   }));
   app.use('/api/frost/keeper-native', frostIngestLimiter, createKeeperNativeRouter({
     pool: keeperPool,
-    repository: createKeeperRepository(keeperPool),
+    repository: createKeeperRepository(keeperPool, { onDiagnostic: keeperDiagnostic }),
     extensions: keeperExtensions,
     contentDiscovery: keeperContentDiscovery,
     requireReadAuth: requireFrostKnowledgeAccess('read'),
@@ -1678,15 +1779,11 @@ app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
 }));
 app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
   repository: createChatHistoryRepository(dal.getPool()),
-  nativeConversations: createNativeConversations({
-    repository: createChatHistoryRepository(dal.getPool()),
-    enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
-    validateModel: validateOpenclawModel,
-    connect: () => connectGateway({
-      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
-      scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native conversations',
-    }),
-  }),
+  nativeConversations,
+  readForgeArtifacts: async (owner, id) => {
+    const tasks = await agentFabricRepository.listTasks(owner, { forgeConversationId: id, limit: 200 });
+    return { tasks, limited: tasks.length === 200 };
+  },
   onError: ({ code, status }) => logger.warn('app', 'Native conversation request failed', { code, status }),
 }));
 app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter({
@@ -1977,6 +2074,9 @@ function requireFrostActionRuntime(req, res, next) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
+  if (runtime === 'scout' && /^\/api\/frost\/actions\/(?:claim|[^/]+\/prepare)\/?$/.test(req.path || '')) {
+    return res.status(410).json({ error: 'Scout execution is retired. Use the private native task path; retained receipts remain available.' });
+  }
   req.frostActionRuntime = runtime;
   next();
 }
@@ -2039,6 +2139,8 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     'keeper-life': 'keeper',
   };
   const agentKeyRaw = agentAliases[legacyAgentKey] || legacyAgentKey;
+  const publicationError = frostBoardProducts.publicationError({ ...raw, slug, agent_key: agentKeyRaw });
+  if (publicationError) return { error: publicationError };
   if (agentKeyRaw === 'curator' && [
     'openclaw-curator-presentation-curator-media-pulse',
     'openclaw-curator-presentation-curator-plex',
@@ -2127,6 +2229,9 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     }
   }
   let product;
+  if (frostBoardProducts.retiredWork({ agent_key: agentKeyRaw, slug, metadata })) {
+    return { error: 'Work boards for SENTINEL, FORGE, KEEPER and AUREUS are retired. Do not republish their content or history.' };
+  }
   if (agentKey === 'nexus' && (!frostBoardProducts.find({ agent_key: agentKey, slug,
     metadata: { ...metadata, trust_domain: metadata.trust_domain || 'private' } })
       || raw.public === true || raw.visibility === 'public')) {
@@ -2173,8 +2278,7 @@ function normaliseFrostBoard(raw, knownTabKeys) {
       summary: String(raw.summary || frostMarkdown.excerpt(bodyMd)).slice(0, 1000),
       bodyMd,
       bodyHtml: frostMarkdown.render(bodyMd),
-      // --- DEFAULT DENY: a board is private unless the payload explicitly opts in. ---
-      visibility: raw.public === true ? 'public' : 'private',
+      visibility: 'private',
       sourcePath: String(raw.source_path || raw.sourcePath || '').slice(0, 500),
       checksum: String(raw.checksum || '').replace(/[^a-f0-9]/gi, '').slice(0, 64),
       publishedAt,
@@ -2234,8 +2338,9 @@ app.use('/api/boards', require('./lib/boardFrameworkRouter').createBoardFramewor
   writeLimiter: frostIngestLimiter,
   normaliseBoard: normaliseFrostBoard,
   indexBoard: syncFrostBoardEmbedding,
-  boardEnabled: board => !communicationModule.isNexus(board)
-    || productModules.isEnabled('communication') && communicationModule.isPersonalBoard(board),
+  boardEnabled: board => !frostBoardProducts.retiredEngagement(board)
+    && (!communicationModule.requiresModule(board)
+    || productModules.isEnabled('communication') && communicationModule.isPersonalBoard(board)),
   audit: (...args) => dal.audit.log(...args),
   logger,
 }));
@@ -2263,7 +2368,7 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
     for (const raw of incoming) {
       const { board, error } = normaliseFrostBoard(raw, knownTabKeys);
       if (error) { errors.push({ slug: raw && raw.slug, error }); continue; }
-      if (communicationModule.isNexus(board) && !productModules.isEnabled('communication')) {
+      if (communicationModule.requiresModule(board) && !productModules.isEnabled('communication')) {
         errors.push({ slug: raw.slug, error: 'Enable Communication before publishing its personal reports.' });
         continue;
       }
@@ -2465,22 +2570,9 @@ app.post(
 );
 
 // Read — private cockpit, so session-authenticated only.
-app.get('/api/frost/hub/sources/:employeeId/:sourceId', requireAuth, async (req, res) => {
-  try {
-    const boards = await dal.frost.listBoards({ agentKey: 'hub' });
-    const board = boards.find(row => row.slug === 'hub-one-on-one-prep' && row.visibility === 'private');
-    const team = frostHubTeam.normaliseHubTeam(board?.metadata?.hub_team);
-    const member = team.team?.members.find(row => row.id === req.params.employeeId);
-    const source = member?.sources.find(row => row.id === req.params.sourceId);
-    res.set('Cache-Control', 'no-store, private');
-    res.set('Vary', 'Cookie');
-    res.set('X-Content-Type-Options', 'nosniff');
-    if (!source?.content) return res.status(404).json({ error: 'Safe employee source projection unavailable' });
-    return res.type('text/plain').send(`${source.label}\nObserved: ${source.observed_at}\nSource: ${source.source_path}#${source.section_key}\nSHA-256: ${source.source_hash}\n\n${source.content}`);
-  } catch (error) {
-    logger.error('app', 'HUB safe source read failed', { message: error.message }, req.ip);
-    return res.status(500).json({ error: 'HUB safe source read failed' });
-  }
+app.get('/api/frost/hub/sources/:employeeId/:sourceId', requireAuth, (_req, res) => {
+  res.set('Cache-Control', 'no-store, private');
+  return res.status(410).json({ error: 'HUB work sources are retired; retained reports and receipts are unchanged' });
 });
 
 app.get('/api/frost/boards', requireAuth, async (req, res) => {
@@ -2491,10 +2583,12 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
       dal.frost.boardSettings(),
       dal.frost.boardAgentKeys(),
     ]);
-    const agents = registeredAgents.filter(agent => agent.visible === true);
+    const agents = registeredAgents.filter(agent => agent.visible === true
+      && !frostBoardProducts.retiredRoles.includes(agent.key));
     const personaTabs = presentationBoardTabs(registeredAgents, occupiedKeys);
-    const cataloguedBoards = boards.filter(board => !communicationModule.isNexus(board)
-      || productModules.isEnabled('communication') && communicationModule.isPersonalBoard(board)).map(withCatalogActionItems);
+    const cataloguedBoards = boards.filter(board => !frostBoardProducts.retiredWork(board) && !frostBoardProducts.retiredEngagement(board)
+      && (!communicationModule.requiresModule(board)
+        || productModules.isEnabled('communication') && communicationModule.isPersonalBoard(board))).map(withCatalogActionItems);
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
     // EMPTY STATIC TABS ARE NOT OFFERED.
@@ -2525,15 +2619,14 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
     res.json({
       tabs: [
         { key: 'overview', name: 'Overview', accent_color: '#6c63ff', image_url: '', static: true },
-        ...agents.filter(a => !['nexus', 'nexus-life'].includes(a.key) || productModules.isEnabled('communication'))
-          .map(a => ({ ...a, static: false })),
+        ...agents.map(a => ({ ...a, static: false })),
         ...personaTabs,
         ...staticTabs,
       ],
       boards: require('./lib/curatorPulse').visibleBoards(cataloguedBoards),
       boardSettings,
       ingestConfigured: !!frostIngestToken(),
-      hubActionsConfigured: process.env.FROST_SCOUT_HUB_ACTIONS_ENABLED === 'true',
+      hubActionsConfigured: false,
     });
   } catch (err) {
     logger.error('app', 'Frost boards read failed', { message: err.message }, req.ip);
@@ -2585,8 +2678,9 @@ app.get('/api/frost/actions', requireAuth, async (req, res) => {
     });
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
-    res.json({ actions: rows.filter(row => !['nexus', 'nexus-life'].includes(row.agent_key)
-      || productModules.isEnabled('communication') && communicationModule.personalBoards.includes(row.board_slug))
+    res.json({ actions: rows.filter(row => !frostBoardProducts.retiredEngagement({ slug: row.board_slug })
+      && (!['nexus', 'nexus-life'].includes(row.agent_key)
+      || productModules.isEnabled('communication') && communicationModule.personalBoards.includes(row.board_slug)))
       .map(frostActions.publicAction) });
   } catch (err) {
     logger.error('app', 'Frost actions read failed', { message: err.message }, req.ip);
@@ -2599,7 +2693,7 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
     const boardSlug = frostSlug(req.body && req.body.board_slug);
     const itemId = String(req.body && req.body.item_id || '').trim();
     const board = withCatalogActionItems(await dal.frost.getBoard(boardSlug));
-    if (!board || board.visibility !== 'private' || communicationModule.isNexus(board)
+    if (!board || frostBoardProducts.retiredEngagement(board) || board.visibility !== 'private' || communicationModule.isNexus(board)
         && (!productModules.isEnabled('communication') || !communicationModule.isPersonalBoard(board))) {
       return res.status(404).json({ error: 'Private board not found' });
     }
@@ -2914,10 +3008,7 @@ app.get(['/api/frost/widgets', '/api/admin/frost/widgets'], requireAuth, (req, r
     : enabled;
   const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
   const weather = resolveWeatherConfig(integrations);
-  const storedGithubToken = decrypt(String(widgetSettings.githubTokenEncrypted || ''));
-  const githubToken = widgetSettings.githubTokenDisabled === true
-    ? ''
-    : String(storedGithubToken || process.env.GITHUB_WIDGET_TOKEN || '').trim();
+  const githubToken = instanceSettingsPersistence.readGithubCredential().token;
   const storedHomeAssistantMcpUrl = decrypt(String(widgetSettings.homeAssistantMcpUrlEncrypted || ''));
   const homeAssistantMcpUrl = widgetSettings.homeAssistantMcpDisabled === true
     ? ''
@@ -3056,14 +3147,8 @@ app.get(['/api/frost/widgets', '/api/admin/frost/widgets'], requireAuth, (req, r
       homeAssistantMcpUrlConfigured: Boolean(homeAssistantMcpUrl),
       homeAssistantMcpToken: '',
       homeAssistantMcpTokenConfigured: Boolean(homeAssistantMcpToken),
-      githubRepository: String(
-        widgetSettings.githubRepository
-          || process.env.GITHUB_WIDGET_REPOSITORY
-          || ''
-      ).trim(),
-      githubToken: githubToken
-        ? `••••••••${githubToken.slice(-4)}`
-        : '',
+      githubRepository: githubConfiguration(settings).widgetRepository,
+      githubToken: '',
       githubTokenConfigured: Boolean(githubToken),
       weatherLocation: weather.location,
       weatherLatitude: weather.latitude,
@@ -3075,6 +3160,12 @@ app.get(['/api/frost/widgets', '/api/admin/frost/widgets'], requireAuth, (req, r
 });
 
 app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) => {
+  if (req.body?.clearGithubToken === true || Object.hasOwn(req.body || {}, 'githubToken')
+      && (typeof req.body.githubToken !== 'string'
+        || req.body.githubToken.trim() && !req.body.githubToken.startsWith('••'))
+      || Object.hasOwn(req.body || {}, 'githubRepository')) {
+    return res.status(409).json({ error: 'GitHub settings moved to Integrations > GitHub.', settingsUrl: '/admin#integrations/github' });
+  }
   if (!req.body || !Array.isArray(req.body.enabled)) {
     return res.status(400).json({ error: 'enabled must be an array of widget ids' });
   }
@@ -3155,31 +3246,6 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
       homeAssistantMcpTokenDisabled = false;
     }
   }
-  const rawGithubRepository = Object.prototype.hasOwnProperty.call(req.body, 'githubRepository')
-    ? String(req.body.githubRepository || '').trim()
-    : String(currentWidgetSettings.githubRepository || process.env.GITHUB_WIDGET_REPOSITORY || '').trim();
-  const githubRepository = rawGithubRepository;
-  if (githubRepository && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(githubRepository)) {
-    return res.status(400).json({ error: 'GitHub repository must use the owner/repository format' });
-  }
-  const storedGithubToken = decrypt(String(currentWidgetSettings.githubTokenEncrypted || ''));
-  let githubToken = currentWidgetSettings.githubTokenDisabled === true
-    ? ''
-    : String(storedGithubToken || process.env.GITHUB_WIDGET_TOKEN || '').trim();
-  let githubTokenDisabled = currentWidgetSettings.githubTokenDisabled === true;
-  if (req.body.clearGithubToken === true) {
-    githubToken = '';
-    githubTokenDisabled = true;
-  } else if (Object.prototype.hasOwnProperty.call(req.body, 'githubToken')) {
-    const submittedToken = String(req.body.githubToken || '').trim().slice(0, 500);
-    if (submittedToken && !submittedToken.startsWith('••')) {
-      if (!/^(github_pat_|ghp_)[A-Za-z0-9_]+$/.test(submittedToken)) {
-        return res.status(400).json({ error: 'GitHub token format is not recognized' });
-      }
-      githubToken = submittedToken;
-      githubTokenDisabled = false;
-    }
-  }
   let integrations;
   try {
     const weatherUpdate = { weatherEnabled: enabled.includes('weather') };
@@ -3209,9 +3275,6 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
     homeAssistantMcpDisabled,
     homeAssistantMcpTokenEncrypted: homeAssistantMcpToken ? encrypt(homeAssistantMcpToken) : '',
     homeAssistantMcpTokenDisabled,
-    githubRepository,
-    githubTokenEncrypted: githubToken ? encrypt(githubToken) : '',
-    githubTokenDisabled,
   };
   delete normalized.settings.frostWidgets.githubToken;
   delete normalized.settings.frostWidgets.homeAssistantMcpUrl;
@@ -3222,15 +3285,12 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
   clearMcpCatalogueCache();
   dal.audit.log(req.session.username, 'frost.widgets.updated', {
     enabled,
-    githubRepository,
-    githubTokenConfigured: Boolean(githubToken),
     homeAssistantMcpUrlConfigured: Boolean(homeAssistantMcpUrl),
     homeAssistantMcpTokenConfigured: Boolean(homeAssistantMcpToken),
   }, req.ip);
   res.json({
     success: true,
     enabled,
-    githubTokenConfigured: Boolean(githubToken),
     homeAssistantMcpUrlConfigured: Boolean(homeAssistantMcpUrl),
     homeAssistantMcpTokenConfigured: Boolean(homeAssistantMcpToken),
   });
@@ -3381,12 +3441,8 @@ app.get('/api/frost/widgets/data', requireAuth, async (req, res) => {
       dataDir: DATA_DIR,
       env: process.env,
       github: {
-        repository: settings.frostWidgets && settings.frostWidgets.githubRepository,
-        token: settings.frostWidgets && settings.frostWidgets.githubTokenDisabled === true
-          ? ''
-          : decrypt(String(
-            settings.frostWidgets && settings.frostWidgets.githubTokenEncrypted || ''
-          )) || process.env.GITHUB_WIDGET_TOKEN,
+        repository: githubConfiguration(settings).widgetRepository,
+        token: instanceSettingsPersistence.readGithubCredential().token,
       },
       username: req.session.username,
       dal,
@@ -3414,18 +3470,29 @@ app.get('/api/frost/forge/board', requireAuth, async (req, res) => {
   try {
     const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
     const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
-    const widgetSettings = settings.frostWidgets || {};
-    const token = widgetSettings.githubTokenDisabled === true ? ''
-      : String(decrypt(String(widgetSettings.githubTokenEncrypted || '')) || process.env.GITHUB_WIDGET_TOKEN || '').trim();
+    const revision = instanceSettingsPersistence.githubStatus().revision;
+    const token = instanceSettingsPersistence.readGithubCredential().token;
+    let discovered = [];
+    let discoveryError = '';
+    try { discovered = await discoverGithubRepositories({ token, revision, refresh: req.query.refresh === '1' }); }
+    catch {
+      discoveryError = 'Repository discovery failed or timed out. Check GitHub access and refresh.';
+      logger.warn('app', 'Forge repository discovery failed', { code: 'github_discovery_failed' }, req.ip);
+    }
     const board = await forgeBoardData({
-      repositories: integrations.forgeRepositories || [],
+      repositories: visibleGithubRepositories(integrations.forgeRepositories || [], discovered,
+        integrations.githubExcludedRepositories || []),
       token,
-      label: integrations.forgeIssueLabel || 'forge',
+      label: 'forge',
       includeHealth: req.query.health === '1',
+      refresh: req.query.refresh === '1',
     });
+    if (revision !== instanceSettingsPersistence.githubStatus().revision) {
+      return res.status(409).json({ error: 'GitHub settings changed during the Board read. Refresh again.' });
+    }
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
-    return res.json(board);
+    return res.json(discoveryError ? { ...board, status: 'partial', discoveryError } : board);
   } catch (error) {
     logger.error('app', 'Forge board read failed', { reason: error.message });
     return res.status(500).json({ error: 'Forge board data could not be read.' });
@@ -3869,16 +3936,15 @@ const architecture = architectureService.createArchitectureService({
 });
 
 function readBoardRepositoryEvidence() {
-  const settings = normalizeSettingsStore(readJSON('settings.json')).settings.frostWidgets || {};
-  const token = settings.githubTokenDisabled === true ? ''
-    : String(decrypt(String(settings.githubTokenEncrypted || '')) || process.env.GITHUB_WIDGET_TOKEN || '').trim();
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const token = instanceSettingsPersistence.readGithubCredential().token;
   return require('./lib/repositoryBoardEvidence').repositoryBoardEvidence({
-    repository: String(settings.githubRepository || process.env.GITHUB_WIDGET_REPOSITORY || '').trim(), token,
+    repository: githubConfiguration(settings).widgetRepository, token,
   });
 }
 
 app.use('/api/boards', require('./lib/councilBoardEvidence').createCouncilBoardEvidenceRouter({
-  store: dal.frost, architecture, keeper: createKeeperRepository(dal.getPool()),
+  store: dal.frost, architecture, keeper: createKeeperRepository(dal.getPool(), { onDiagnostic: keeperDiagnostic }),
   actionStore: dal.frostActions, readHome: homeAssistantWidgetSnapshot,
   readRepository: () => readBoardRepositoryEvidence(),
   keeperEnabled: process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true', requireAuth, logger,
@@ -4158,6 +4224,12 @@ app.get('/api/admin/architecture/discovery/run/:runId', requireAuth, moduleAdmin
     res.json(result);
   } catch (error) { next(error); }
 });
+app.put('/api/admin/architecture/discovery/run/:runId/reconcile', requireAuth, moduleAdministrator, verifyCsrf, async (req, res, next) => {
+  architectureHeaders(res);
+  if (!keeperContentDiscovery) return res.status(503).json({ error: 'Native Knowledge Discovery is unavailable' });
+  if (!req.body || Object.keys(req.body).length) return res.status(400).json({ error: 'No reconciliation inputs are accepted' });
+  try { res.json(await keeperContentDiscovery.reconcileManualRun(PRIVATE_KEEPER_OWNER, req.params.runId)); } catch (error) { next(error); }
+});
 app.put('/api/admin/architecture/discovery/run', requireAuth, moduleAdministrator, verifyCsrf, async (req, res, next) => {
   architectureHeaders(res);
   if (!keeperContentDiscovery) return res.status(503).json({ error: 'Native Knowledge Discovery is unavailable' });
@@ -4166,7 +4238,7 @@ app.put('/api/admin/architecture/discovery/run', requireAuth, moduleAdministrato
     const result = await keeperContentDiscovery.runManual(PRIVATE_KEEPER_OWNER, ({ runId, onLifecycleEvent }) =>
       runOpenclawConversation({
         env: getGatewayEnv(), reservedRunId: runId, sessionId: `keeper-manual-discovery-${runId}`,
-        clientVersion: pkg.version, timeoutMs: 120000,
+        clientVersion: pkg.version, timeoutMs: MANUAL_NATIVE_TIMEOUT_MS,
         messages: [{ role: 'user', content: nativeContentDiscoveryMessage({ manual: true }) }],
         onLifecycleEvent,
       }));
@@ -4188,8 +4260,8 @@ app.post('/api/admin/architecture/bindings/:provider/test', requireAuth, archite
 // Admin — flip visibility / remove a board.
 app.patch('/api/admin/frost/boards/:slug', requireAuth, verifyCsrf, async (req, res) => {
   const visibility = req.body && req.body.visibility;
-  if (visibility !== 'public' && visibility !== 'private') {
-    return res.status(400).json({ error: 'visibility must be "public" or "private"' });
+  if (visibility !== 'private') {
+    return res.status(400).json({ error: 'All boards must remain private' });
   }
   try {
     const updated = await dal.frost.setVisibility(frostSlug(req.params.slug), visibility);
@@ -6267,8 +6339,14 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, async (req, res) => {
   const current = readJSON('settings.json');
   // --- SECURITY: Whitelist allowed settings fields (prevent mass assignment) ---
   const ALLOWED_SETTINGS_KEYS = ['siteName', 'siteTagline', 'siteTimeZone', 'siteTimeFormat', 'accentColor', 'theme', 'infraLinks',
-    'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'modelTexture', FROST_CC_SETTING,
+    'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'modelTexture', 'frost', FROST_CC_SETTING,
     'voiceTextRetentionDays'];
+  if (Object.hasOwn(req.body, 'frost')
+      && (!req.body.frost || typeof req.body.frost !== 'object' || Array.isArray(req.body.frost)
+        || Object.keys(req.body.frost).some(key => key !== 'backgroundTasks')
+        || typeof req.body.frost.backgroundTasks !== 'boolean')) {
+    return res.status(400).json({ error: 'frost.backgroundTasks must be a boolean setting' });
+  }
   if (Object.hasOwn(req.body, 'voiceTextRetentionDays')) {
     try {
       logger.validateVoiceTextRetentionDays(req.body.voiceTextRetentionDays);
@@ -6300,6 +6378,9 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, async (req, res) => {
   );
   for (const key of ALLOWED_SETTINGS_KEYS) {
     if (key in req.body && !['siteTimeZone', 'siteTimeFormat'].includes(key)) updated[key] = req.body[key];
+  }
+  if (Object.hasOwn(req.body, 'frost')) {
+    updated.frost = { ...(current.frost || {}), backgroundTasks: req.body.frost.backgroundTasks };
   }
   // Sanitize string fields
   if ('siteName' in req.body) updated.siteName = String(req.body.siteName || '').slice(0, 100);
@@ -7172,6 +7253,10 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
   const current = settings.integrations || {};
   const body = req.body;
 
+  if (['forgeRepositories', 'forgeDefaultRepository', 'forgeIssueLabel', 'forgeGithubToken', 'githubToken']
+    .some(key => Object.hasOwn(body, key))) {
+    return res.status(409).json({ error: 'GitHub settings moved to Integrations > GitHub.', settingsUrl: '/admin#integrations/github' });
+  }
   const updated = { ...current };
   try { Object.assign(updated, elevenlabsSpeech.settingsPatch(body), azureSpeech.settingsPatch(body)); }
   catch (error) { return res.status(error.status || 400).json({ error: error.message }); }
@@ -7284,6 +7369,17 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
       });
     }
     updated.voicePreListenerSilenceMs = verdict.state === 'valid' ? String(verdict.value) : '';
+  }
+  if ('voiceFollowUpEnabled' in body) {
+    if (typeof body.voiceFollowUpEnabled !== 'boolean') {
+      return res.status(400).json({ error: 'Follow-up listening must be on or off.' });
+    }
+    updated.voiceFollowUpEnabled = body.voiceFollowUpEnabled;
+  }
+  if ('voiceFollowUpSeconds' in body) {
+    const verdict = readFollowUpSeconds(body.voiceFollowUpSeconds);
+    if (verdict.state === 'invalid') return res.status(400).json({ error: `Follow-up window: ${verdict.reason}` });
+    updated.voiceFollowUpSeconds = verdict.state === 'valid' ? String(verdict.value) : '';
   }
   if ('localaiPipelineModel' in body) updated.localaiPipelineModel = String(body.localaiPipelineModel || '').slice(0, 200).trim();
   if ('localaiVadModel' in body) updated.localaiVadModel = String(body.localaiVadModel || '').slice(0, 200).trim();
@@ -7697,7 +7793,7 @@ async function syncFrostBoardEmbedding(slug) {
   const config = getSiteRagConfig(settings);
   const board = await dal.frost.getBoard(slug);
   if (!board) return;
-  if (!settings.embeddings?.enabled) {
+  if (!settings.embeddings?.enabled || frostBoardProducts.retiredEngagement(board)) {
     await siteEmbeddings.deleteEmbeddings(siteEmbeddings.SOURCE_FROST_BOARD, board.id, config);
     return;
   }
@@ -8229,6 +8325,8 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // silenceAfterSpeechMs above: that one waits for the end of a sentence,
     // this one waits for a name.
     preListenerSilenceMs: resolvePreListenerSilenceMs(int),
+    followUpEnabled: int.voiceFollowUpEnabled !== false,
+    followUpSeconds: resolveFollowUpSeconds(int),
     // `sttUrl` deliberately removed. It served an internal LAN address to the
     // browser, and no client code has ever read it. Transcription is proxied
     // through /api/ai/transcribe, so the address stays server-side in
@@ -8274,6 +8372,7 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     mcpDefaultEnabled: int.mcpDefaultEnabled !== false,
     browserWorkerCutoverEnabled: isBrowserWorkerCutoverEnabled(),
     nativeAgentModeEnabled: process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+    backgroundTasksEnabled: isBackgroundTasksEnabled(settings),
   });
 });
 
@@ -9072,10 +9171,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     role: ['system', 'user', 'assistant'].includes(m.role) ? m.role : 'user',
     content: String(m.content || '').slice(0, 10000),
   }));
-  clean.unshift(responsePolicyMessage([...clean].reverse()
-    .find(message => message.role === 'user')?.content || ''));
   const responsibilityQuery = [...clean].reverse()
     .find(message => message.role === 'user')?.content || '';
+  const responsePolicyDetails = responsePolicyDetailsMessage(responsibilityQuery);
+  clean.unshift(responsePolicyMessage());
   const conversationOnly = req.body.conversationOnly === true;
   if (conversationOnly && (req.body.mcp === true || req.body.webSearch === true
       || req.body.requireCapabilityEvidence === true
@@ -9483,16 +9582,16 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       result = await runOpenclawAgentTurn({
         env: getGatewayEnv(),
         ...homeAssistantRuntimePolicy(),
-        messages: [
+        messages: withResponsePolicyDetails([
           {
             role: 'system',
-            content: responsePolicyMessage(latestUserText).content + '\n\n' + homeAssistantSystemPrompt({
+            content: responsePolicyMessage().content + '\n\n' + homeAssistantSystemPrompt({
               allowControl,
               context: homeAssistantContext(req.session),
             }),
           },
           { role: 'user', content: latestUserText },
-        ],
+        ], responsePolicyDetails),
         sessionId: homeAssistantSessionId(req.sessionID, allowControl),
         clientVersion: pkg.version,
         signal: openclawSignal,
@@ -9595,6 +9694,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     ? boardMessages
     : await withSiteRag(boardMessages, req, res);
   if (stopIfChatRequestEnded()) return undefined;
+  const responseModelMessages = withResponsePolicyDetails(modelMessages, responsePolicyDetails);
 
   // ---- MCP TOOL PATH ----
   //
@@ -9710,11 +9810,11 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       let result;
       try {
         result = await runOpenAiToolLoop({
-          messages: withMcpToolInstructions(modelMessages, {
+          messages: withResponsePolicyDetails(withMcpToolInstructions(modelMessages, {
             userName: instancePresentationSettings?.identity?.userDisplayName || '',
             toolRequirement,
             deferredTools: !!(directPayload && directPayload.deferred.size),
-          }),
+          }), responsePolicyDetails),
           tools,
           deferredSchemas: directPayload ? directPayload.deferred : null,
           routes: catalogue.routes,
@@ -9790,7 +9890,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         }
         try {
           const fallback = await mcpUpstreamRequest(provider, {
-            messages: modelMessages,
+            messages: responseModelMessages,
             tools: null,
             model,
             int,
@@ -9842,7 +9942,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${apiKey}`,
         },
-        body: JSON.stringify({ model: openaiModel, messages: modelMessages, stream: true }),
+        body: JSON.stringify({ model: openaiModel, messages: responseModelMessages, stream: true }),
         signal: chatRequestSignal,
       });
       if (!resp.ok) {
@@ -9876,8 +9976,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const anthropicModel = model || int.anthropicModel || 'claude-sonnet-4-20250514';
       res.setHeader('X-SNFX-AI-Label', `Anthropic / ${anthropicModel}`);
       // Convert OpenAI-style messages to Anthropic format
-      const systemText = modelMessages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
-      const nonSystemMsgs = modelMessages.filter(m => m.role !== 'system');
+      const systemText = responseModelMessages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
+      const nonSystemMsgs = responseModelMessages.filter(m => m.role !== 'system');
       const anthropicBody = {
         model: anthropicModel,
         max_tokens: 4096,
@@ -9926,7 +10026,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       }
       const hermesModel = model || 'hermes-agent';
       res.setHeader('X-SNFX-AI-Label', `Hermes / ${hermesModel}`);
-      const hermesBody = { model: hermesModel, messages: modelMessages, stream: true };
+      const hermesBody = { model: hermesModel, messages: responseModelMessages, stream: true };
       const hermesSignal = AbortSignal.any([
         chatRequestSignal,
         AbortSignal.timeout(cfg.timeoutMs),
@@ -10002,7 +10102,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         result = await (model || conversationOnly ? runOpenclawAgentTurn : runOpenclawTalkTurn)({
           env: getGatewayEnv(),
           model,
-          messages: modelMessages,
+          messages: responseModelMessages,
           sessionId: conversationOnly ? `${req.sessionID}:conversation:v1` : req.sessionID,
           ...(conversationOnly ? { toolPolicy: 'none', preflightTools: true } : {}),
           instanceIdentity: instancePresentationSettings?.identity,
@@ -10097,7 +10197,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         result = await runOpenclawAgentTurn({
           env: getGatewayEnv(),
           model,
-          messages: modelMessages,
+          messages: responseModelMessages,
           sessionId: conversationOnly
             ? `${req.sessionID}:conversation:v1` : req.sessionID,
           ...(conversationOnly ? { toolPolicy: 'none', preflightTools: true } : {}),
@@ -10167,7 +10267,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // and produces text that no client in this codebase ever reads.
       const chatBody = buildLocalChatBody({
         model: localModel,
-        messages: modelMessages,
+        messages: responseModelMessages,
         stream: true,
         reasoningEffort: getReasoningEffort(),
       });
@@ -10563,6 +10663,16 @@ app.post('/api/ai/wake-word-report', aiLimiter, requireAuth, (req, res) => {
 // Text-to-speech — self-hosted voices, OpenAI or ElevenLabs
 app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   const { model, input, voice, speed } = req.body;
+  const latency = speechLatencyMetadata(req.body.latency);
+  const latencyStartedAt = performance.now();
+  const logLatency = (event, details = {}) => {
+    if (latency) console.log('[Frost] latency', JSON.stringify({
+      clock: 'server', ...latency, event, elapsedMs: Math.max(0, Math.round(performance.now() - latencyStartedAt)), ...details,
+    }));
+  };
+  if (req.body.latency !== undefined && !latency) console.warn('[Frost] latency metadata rejected');
+  logLatency('tts_admitted');
+  if (latency) res.once('finish', () => logLatency('tts_response_finished', { status: res.statusCode }));
   const providerPin = String(req.body.providerPin || '').trim().toLowerCase();
   if (providerPin && !['xtts', 'kokoro', 'openai', 'localai', 'elevenlabs'].includes(providerPin)) {
     return res.status(400).json({ error: 'Invalid TTS provider pin' });
@@ -10731,7 +10841,9 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
       // the previous one is still being drained, which is the overlap we are
       // here to prevent. Streaming to the client is preserved; only the
       // START of the next synthesis waits.
+      logLatency('tts_queue_admitted', { queueDepth: xttsSynthesisQueue.depth() });
       const relayed = await xttsSynthesisQueue(async () => {
+        logLatency('tts_synthesis_started');
         const resp = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -10755,16 +10867,17 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
         await new Promise(function(resolve) {
           function pump() {
             reader.read().then(function({ done, value }) {
-              if (done) { res.end(); resolve(); return; }
+              if (done) { logLatency('tts_synthesis_complete'); res.end(); resolve(); return; }
               res.write(value);
               pump();
-            }).catch(function() { res.end(); resolve(); });
+            }).catch(function() { logLatency('tts_synthesis_transfer_failed'); res.end(); resolve(); });
           }
           pump();
         });
         return { resp, ok: true };
       });
 
+      logLatency(relayed.ok ? 'tts_queue_finished' : 'tts_synthesis_failed');
       const resp = relayed.resp;
       if (!relayed.ok) {
         const err = await resp.text().catch(() => 'unknown');
@@ -11004,7 +11117,15 @@ app.use((req, res) => {
 });
 
 // --- LOGGING: Express error handler — logs to PG before responding ---
-app.use(logger.expressErrorHandler());
+const logExpressError = logger.expressErrorHandler();
+app.use((err, req, res, next) => {
+  if (req.method === 'PUT' && /^\/api\/admin\/(?:forge\/token|github|frost\/widgets|integrations)\/?$/i.test(req.path)) {
+    // JSON parse errors can include excerpts of the submitted credential.
+    logger.error('app', 'GitHub token request failed', { code: 'github_token_request_failed' }, req.ip);
+    return next({ status: Number(err.status || err.statusCode) });
+  }
+  logExpressError(err, req, res, next);
+});
 
 // --- SECURITY: Global error handler — never leak stack traces.
 // Client errors carry their own status (413 for an oversized body, 400 for
@@ -11028,6 +11149,16 @@ initData().then(async () => {
   // Initialize Data Access Layer (PostgreSQL — single source of truth)
   const { pgAvailable } = await dal.init();
   console.log('[DAL] PostgreSQL connected');
+  const forgeSectionMigration = 'forge-site-section-v1';
+  const forgeSectionApplied = await dal.getPool().query('SELECT key FROM athena_board_migrations WHERE key=$1', [forgeSectionMigration]);
+  if (!forgeSectionApplied.rows.length) {
+    if (await dal.frost.getBoard('openclaw-forge-presentation-build-delivery')) {
+      const current = readJSON('content.json');
+      const next = require('./lib/forgeBoard').addSection(current);
+      if (next !== current) writeJSON('content.json', next);
+    }
+    await dal.getPool().query('INSERT INTO athena_board_migrations(key) VALUES ($1) ON CONFLICT DO NOTHING', [forgeSectionMigration]);
+  }
   const settingsRepository = instanceSettingsRepository;
   await settingsRepository.ensureSchema();
   const legacySettings = readLegacySettingsForImport();
@@ -11086,11 +11217,10 @@ initData().then(async () => {
         [{ scope: 'system', key: 'wakeProfiles', value: config }]);
     },
     readGithubCredentials() {
-      const settings = normalizeSettingsStore(readJSON('settings.json')).settings.frostWidgets || {};
+      const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
       return {
-        repository: String(settings.githubRepository || process.env.GITHUB_WIDGET_REPOSITORY || '').trim(),
-        token: settings.githubTokenDisabled === true ? ''
-          : String(decrypt(String(settings.githubTokenEncrypted || '')) || process.env.GITHUB_WIDGET_TOKEN || '').trim(),
+        repository: githubConfiguration(settings).widgetRepository,
+        token: instanceSettingsPersistence.readGithubCredential().token,
       };
     },
     onUpdate(key, value) {

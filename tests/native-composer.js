@@ -463,7 +463,7 @@ async function main() {
     assert(html.indexOf('/js/frost/nativeComposer.js') < html.indexOf('/js/app.js'));
     assert.match(html, /native-composer\.css\?v=/);
   }
-  assert.match(app, /nativeComposer\.commit\(nativeInput\.attachments\)/);
+  assert.match(app, /nativeComposer\.commit\(taskAttachments\)/);
   assert.match(app, /inputEl\.value === nativeInput\.draftText/);
   assert.match(app, /attachments: nativeInput\.attachments/);
   const fresh = app.slice(app.indexOf("      newConversationBtn.addEventListener('click'"),

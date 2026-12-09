@@ -15,6 +15,7 @@ const PLUGIN_FILES = [
   'presentation.mjs',
   'pulse-refresh.mjs',
   'browser-dashboard.mjs',
+  'task-tools.mjs',
   'knowledge-sync.mjs',
   'knowledge-manifest.json',
   'agent-execution-contracts.json',

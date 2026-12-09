@@ -2,10 +2,14 @@
 
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { PGlite } = require('@electric-sql/pglite');
 const { applyKeeperMigration } = require('../migrate/keeperMigration');
 const { createCommunicationCorpusRepository } = require('../lib/communicationCorpusRepository');
-const { createKeeperContentDiscovery, candidateInput, claimKey, episodeGroups, consolidateRecentContent } = require('../lib/keeperContentDiscovery');
+const { createKeeperContentDiscovery, candidateInput, claimKey, episodeGroups, consolidateRecentContent,
+  MANUAL_NATIVE_TIMEOUT_MS } = require('../lib/keeperContentDiscovery');
 const { contribution, potentialKnowledge, liveContent, contentVisibility } = require('../lib/keeperContentSources');
 const { communicationGraph, reconcileSource, reconcileCommunicationIdentities, retireLegacyParticipation } = require('../lib/keeperAthenaEnrichment');
 const { projectionRelevance } = require('../lib/keeperExtensions');
@@ -13,9 +17,36 @@ const { graphReadMockControls } = require('./helpers/keeper-graph-read-controls'
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { createArchitectureConfig } = require('../lib/architecture/config');
 const { visibleStatement } = require('../lib/keeperGraphVisibility');
+const { keeperLockTrace, keeperDiagnosticCode } = require('../lib/keeperLockDiagnostics');
 const { buildNativeContentDiscovery, nativeContentDiscoveryMessage } = require('../integrations/openclaw/frost-core/automations.cjs');
 
 async function main() {
+  const diagnosticEvents = [];
+  const trace = keeperLockTrace(event => diagnosticEvents.push(event), 'lease_acquire', { processID: 1 }, randomUUID());
+  trace.emit('transaction_start', { lock_timeout_ms: 250 });
+  trace.start();
+  trace.acquired();
+  trace.commitStart();
+  trace.committed();
+  trace.finalize();
+  assert.equal(diagnosticEvents.length, 0, 'successful transactions do not emit diagnostics');
+  assert.equal(keeperDiagnosticCode({ code: 'private-value' }), 'unknown');
+  assert.equal(keeperDiagnosticCode({ code: '55P03' }), '55P03');
+  let reportingFailures = 0;
+  const originalConsoleError = console.error;
+  try {
+    console.error = message => { if (message === 'Keeper diagnostic reporting failed') reportingFailures++; };
+    const failingTrace = keeperLockTrace(() => Promise.reject(new Error('planted')), 'lease_cleanup', { processID: 2 });
+    failingTrace.emit('transaction_start');
+    failingTrace.start();
+    failingTrace.failed({ code: '55P03' });
+    failingTrace.emit('transaction_rollback');
+    failingTrace.finalize();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reportingFailures, 1, 'a rejected asynchronous reporter is observed without changing transaction flow');
+  } finally { console.error = originalConsoleError; }
+  assert(MANUAL_NATIVE_TIMEOUT_MS > 120000 && MANUAL_NATIVE_TIMEOUT_MS < 15 * 60 * 1000,
+    'manual native budget exceeds the exhausted run budget but remains within the lease');
   const db = new PGlite();
   await db.waitReady;
   const query = (sql, params) => params === undefined ? db.exec(sql).then(rows => rows.at(-1)) : db.query(sql, params);
@@ -560,6 +591,8 @@ async function main() {
     assert(!/qwen|llama|ollama\//.test(job.nativeArguments.at(-1)));
     assert.equal(nativeContentDiscoveryMessage(), job.nativeArguments.at(-1), 'the existing scheduled prompt remains unchanged');
     assert.match(nativeContentDiscoveryMessage({ manual: true }), /explicitly requested/);
+    assert.match(nativeContentDiscoveryMessage({ manual: true }), /invoke the matching function directly as tool\(arguments\)/);
+    assert.match(nativeContentDiscoveryMessage({ manual: true }), /complete\(\{ lease_id, candidates \}\)/);
     assert.doesNotMatch(nativeContentDiscoveryMessage({ manual: true }), /prefer the policy default\/local model/i);
     const offRecord = randomUUID();
     await query(`INSERT INTO knowledge_documents(id,source_system,source_key,content,title,trust_domain)
@@ -593,6 +626,11 @@ async function main() {
     assert.equal(unexpectedNativeCalls, 0, 'manual execution cannot be used to alter Auto behavior');
     discoverySettings = { backgroundAI: 'off' };
     assert.equal((await service.prepare(owner)).model_processing, 'disabled', 'manual source preparation stays deterministic while Off');
+    const pluginFile = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-keeper-native', 'index.mjs');
+    const pluginSource = fs.readFileSync(pluginFile, 'utf8')
+      .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';", 'const definePluginEntry = entry => entry;')
+      .replace("'./board-tools.mjs'", JSON.stringify(pathToFileURL(path.join(path.dirname(pluginFile), 'board-tools.mjs')).href));
+    const { createKeeperTools } = await import(`data:text/javascript;base64,${Buffer.from(pluginSource).toString('base64')}`);
     let manualRecords = [], manualQuote = '', manualExecutions = 0;
     const manualRun = await service.runManual(owner, async ({ runId, onLifecycleEvent }) => {
       manualExecutions++;
@@ -608,12 +646,49 @@ async function main() {
         [owner, batch.lease_id])).rows[0].count, batch.records.length, 'source refresh cannot revoke a live batch lease');
       const record = batch.records[0];
       manualQuote = record.content.slice(0, 100);
-      const result = await service.complete(owner, manualBinding, { lease_id: batch.lease_id, candidates: [
+      const payload = { lease_id: batch.lease_id, candidates: [
         candidate(record, { evidence: [{ record_id: record.record_id, quote: manualQuote }],
           subject: { kind: 'project', label: 'Project Beacon', existing_entity_id: existing[0].id },
           object: { kind: 'service', label: 'Relay', existing_entity_id: existing[1].id } }),
-      ] });
-      assert.equal(result.status, 'complete');
+      ] };
+      const endpoint = 'https://snfx.invalid/api/frost/keeper-native';
+      const sessionId = 'manual-binding-fixture';
+      const context = { agentId: 'main', sessionKey: 'fixture', sessionId,
+        assertInvocationCurrent() {}, getRuntimeConfig: () => ({ plugins: { entries: {
+          'snfx-keeper-native': { enabled: true, config: { endpoint } },
+        } } }) };
+      let validatedPayload;
+      const complete = createKeeperTools({ config: { endpoint }, context,
+        fetchImpl: async (url, init) => {
+          assert.equal(String(url), `${endpoint}/discovery/complete`);
+          validatedPayload = JSON.parse(init.body);
+          const result = await service.complete(owner, manualBinding, validatedPayload);
+          return { ok: true, status: 200, text: async () => JSON.stringify(result) };
+        } }).find(tool => tool.name === 'keeper_discovery_complete');
+      const savedToken = globalThis.process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+      globalThis.process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = 'w'.repeat(40);
+      try {
+        const handle = async input => {
+          const bridged = JSON.parse(JSON.stringify(['complete', input]))[1] ?? {};
+          const original = await complete.prepareBeforeToolCallParams(bridged, {
+            toolCallId: 'complete-fixture', hookContext: { ...manualBinding, sessionId },
+          });
+          const final = complete.finalizeBeforeToolCallParams(original, original);
+          return complete.execute('complete-fixture', final);
+        };
+        await assert.rejects(handle.call(payload), /Invalid Keeper write input/);
+        assert.equal(validatedPayload, undefined, 'malformed invocation never reaches Keeper');
+        const result = await handle(payload);
+        assert.deepEqual(validatedPayload, payload, 'lease and candidates reach real Keeper validation');
+        assert.equal(result.structuredContent.status, 'complete');
+        const inFlight = await service.manualRun(owner, runId);
+        assert.equal(inFlight.status, 'leased', 'a committed lease does not end the still-running native turn');
+        assert.equal(inFlight.completion_outcome, 'committed');
+        await assert.rejects(service.runManual(owner, async () => {}), /previous manual discovery run/);
+      } finally {
+        if (savedToken === undefined) delete globalThis.process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+        else globalThis.process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = savedToken;
+      }
       onLifecycleEvent({ code: 'native_model_selected', model: 'ollama/fixture-policy-model' });
       return { ok: true, nativeSubmission: { runId, state: 'terminal' }, nativeTimings: { totalMs: 17 } };
     });
@@ -622,6 +697,9 @@ async function main() {
     assert.equal(manualRun.agent_id, 'main');
     assert.equal(manualRun.background_ai, 'off');
     assert.equal(manualRun.model, 'ollama/fixture-policy-model');
+    assert.equal(manualRun.records_sent_to_model, null, 'offered records are not proof of model delivery');
+    assert.equal(manualRun.model_responses, null, 'tool lifecycle events do not count model responses');
+    assert.equal(manualRun.failure_counts_complete, false, 'native callbacks are not a complete audit');
     assert.equal(manualRun.elapsed_ms, 17);
     assert.equal(manualRun.failures, 0);
     assert(manualRun.receipt.evaluated > 0 && manualRun.receipt.evaluated <= 4);
@@ -638,6 +716,178 @@ async function main() {
       'disabled', 'a completed manual run cannot claim a second batch');
     assert((await service.status(owner)).pending_source_work > 0, 'the bounded run leaves remaining backlog untouched');
     assert.equal((await service.prepare(owner)).evaluated, 0, 'source-only preparation remains idempotent');
+    const staleOwner = 'manual-stale-source-fixture';
+    await query('INSERT INTO keeper.owners(owner) VALUES($1)', [staleOwner]);
+    const staleIds = Array.from({ length: 5 }, () => randomUUID());
+    for (let index = 0; index < staleIds.length; index++) {
+      await query(`INSERT INTO knowledge_documents(id,source_system,source_key,content,title,trust_domain,metadata)
+        VALUES($1,'openclaw',$2,$3,'Fixture','private',$4::jsonb)`,
+      [staleIds[index], `stale-manual-${index}`, index === 2 ? 'Thanks!' : sentence,
+        JSON.stringify(index === 3 ? { discovery: 'excluded' } : {})]);
+      await query(`INSERT INTO keeper.content_work(owner,source,record_id,source_version,source_at,state,updated_at)
+        VALUES($1,'document',$2,'obsolete',now(),'pending',now()+($3::int * interval '1 second'))`,
+      [staleOwner, staleIds[index], index]);
+    }
+    const staleRun = await service.runManual(staleOwner, async ({ runId, onLifecycleEvent }) => {
+      const staleBinding = { agentId: 'main', sessionKey: 'stale-fixture', runId };
+      const batch = await service.next(staleOwner, staleBinding);
+      assert.equal(batch.status, 'ready');
+      assert.deepEqual(batch.records.map(record => record.record_id), staleIds.slice(0, 2));
+      assert.equal((await query(`SELECT state FROM keeper.content_work WHERE owner=$1 AND record_id=$2`,
+        [staleOwner, staleIds[4]])).rows[0].state, 'pending', 'the fifth source is not consumed');
+      await service.complete(staleOwner, staleBinding, { lease_id: batch.lease_id, candidates: [] });
+      for (let i = 0; i < 2; i++) onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec',
+        toolFailure: { code: 'internal_error', phase: 'guest', bridge_call_count: 0,
+          reason: 'descriptor_method_not_available' } });
+      return { ok: true, nativeSubmission: { state: 'terminal' }, nativeTimings: { totalMs: 17 } };
+    });
+    assert.equal(staleRun.records_offered, 2);
+    assert.deepEqual(staleRun.rejected_before_ai, { source_unavailable: 1, low_value: 1, source_disabled: 0 });
+    assert.equal(staleRun.receipt.evaluated, 2);
+    assert.equal(staleRun.receipt.failures, undefined, 'completed lease receipt is separate from native tool failures');
+    assert.equal(staleRun.failures, 2);
+    assert.equal(staleRun.native_tool_failures.length, 2);
+    assert.equal(staleRun.native_tool_failures[0].reason, 'descriptor_method_not_available');
+    assert.equal(staleRun.native_code, 'internal_error');
+    assert.equal(staleRun.native_code_source, 'tool');
+    const unavailableWork = (await query(`SELECT state,result FROM keeper.content_work WHERE owner=$1 AND record_id=$2`,
+      [staleOwner, staleIds[3]])).rows[0];
+    assert.equal(unavailableWork.state, 'pending', 'an unadmitted source is not classified as low-value');
+    assert.equal(unavailableWork.result.reason, 'source_unavailable');
+    const revised = (await liveContent(pool, staleOwner, corpusOwner,
+      'source=$3 AND record_id=$4', ['document', staleIds[0]]))[0];
+    assert.equal((await query('SELECT source_version FROM keeper.content_work WHERE owner=$1 AND record_id=$2',
+      [staleOwner, staleIds[0]])).rows[0].source_version, revised.source_version,
+    'refreshed source retains its current canonical fingerprint');
+    const emptyOwner = 'manual-unavailable-source-fixture';
+    await query('INSERT INTO keeper.owners(owner) VALUES($1)', [emptyOwner]);
+    await query(`INSERT INTO keeper.content_work(owner,source,record_id,source_version,source_at,state)
+      VALUES($1,'document',$2,'obsolete',now(),'pending')`, [emptyOwner, staleIds[3]]);
+    const emptyRun = await service.runManual(emptyOwner, async ({ runId }) => {
+      const batch = await service.next(emptyOwner, { agentId: 'main', sessionKey: 'empty-fixture', runId });
+      assert.deepEqual(batch, { status: 'idle', reason: 'no_eligible_work_in_batch' });
+      return { ok: true, nativeSubmission: { state: 'terminal' } };
+    });
+    assert.equal(emptyRun.records_offered, 0);
+    assert.equal(emptyRun.rejected_before_ai.source_unavailable, 1);
+    assert.equal(emptyRun.receipt.no_useful_durable_knowledge, null);
+    const abortOwner = 'manual-abort-before-commit-fixture';
+    await query('INSERT INTO keeper.owners(owner) VALUES($1)', [abortOwner]);
+    await query(`INSERT INTO keeper.content_work(owner,source,record_id,source_version,source_at,state)
+      VALUES($1,'document',$2,'obsolete',now(),'pending')`, [abortOwner, staleIds[0]]);
+    const controller = new AbortController();
+    let remainingSettings = 0;
+    const abortService = createKeeperContentDiscovery({ pool, extensions, communicationOwner: corpusOwner,
+      readSettings: () => {
+        if (remainingSettings && --remainingSettings === 0) controller.abort();
+        return discoverySettings;
+      }, isInteractiveBusy: async () => false, onError: (error, context) => errors.push(context) });
+    const aborted = await abortService.runManual(abortOwner, async ({ runId, onLifecycleEvent }) => {
+      const currentBinding = { agentId: 'main', sessionKey: 'abort-fixture', runId };
+      const batch = await abortService.next(abortOwner, currentBinding);
+      remainingSettings = 3;
+      await assert.rejects(abortService.complete(abortOwner, currentBinding,
+        { lease_id: batch.lease_id, candidates: [candidate(batch.records[0])] },
+        { signal: controller.signal }), /disconnected before commit/);
+      onLifecycleEvent({ code: 'native_model_selected', model: 'ollama/fixture-policy-model' });
+      onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'keeper_discovery_complete',
+        toolFailure: { phase: 'execution', reason: 'aborted' } });
+      return { ok: false, code: 'native_timeout', nativeSubmission: { state: 'submission_unknown' } };
+    });
+    assert.equal(aborted.status, 'uncertain');
+    assert.equal(aborted.native_code, 'native_timeout');
+    assert.equal(aborted.model, 'ollama/fixture-policy-model');
+    assert.equal(aborted.failures, 1);
+    assert.equal(aborted.completion_outcome, 'failure_observed');
+    assert.equal((await query('SELECT count(*)::int AS count FROM keeper.content_candidates WHERE owner=$1',
+      [abortOwner])).rows[0].count, 0, 'abort before commit rolls back candidate persistence');
+    assert.equal((await query('SELECT state FROM keeper.content_work WHERE owner=$1', [abortOwner])).rows[0].state,
+      'leased', 'abort rolls back completion and preserves the lease');
+    await assert.rejects(abortService.runManual(abortOwner, async () => {}), /previous manual discovery run/);
+
+    const lateOwner = 'manual-committed-timeout-fixture';
+    await query('INSERT INTO keeper.owners(owner) VALUES($1)', [lateOwner]);
+    await query(`INSERT INTO keeper.content_work(owner,source,record_id,source_version,source_at,state)
+      VALUES($1,'document',$2,'obsolete',now(),'pending')`, [lateOwner, staleIds[0]]);
+    const lateController = new AbortController();
+    let abortOnCommit = false;
+    const racingPool = { ...pool, connect: async () => ({ release() {}, query: (sql, params) => {
+      if (sql === 'COMMIT' && abortOnCommit) {
+        abortOnCommit = false;
+        lateController.abort();
+      }
+      return query(sql, params);
+    } }) };
+    const racingService = createKeeperContentDiscovery({ pool: racingPool, extensions, communicationOwner: corpusOwner,
+      readSettings: () => discoverySettings, isInteractiveBusy: async () => false,
+      onError: (error, context) => errors.push(context) });
+    const late = await racingService.runManual(lateOwner, async ({ runId, onLifecycleEvent }) => {
+      const currentBinding = { agentId: 'main', sessionKey: 'late-fixture', runId };
+      const batch = await racingService.next(lateOwner, currentBinding);
+      abortOnCommit = true;
+      await racingService.complete(lateOwner, currentBinding,
+        { lease_id: batch.lease_id, candidates: [candidate(batch.records[0])] }, { signal: lateController.signal });
+      assert.equal(lateController.signal.aborted, true, 'disconnect races after the pre-commit check');
+      onLifecycleEvent({ code: 'native_model_selected', model: 'ollama/fixture-policy-model' });
+      return { ok: false, code: 'native_timeout', nativeSubmission: { state: 'submission_unknown' } };
+    });
+    assert.equal(late.status, 'uncertain', 'a committed candidate does not turn a native timeout into success');
+    assert.equal(late.completion_outcome, 'committed');
+    assert.equal(late.receipt.candidates, 1);
+    assert.equal(late.native_code, 'native_timeout');
+    assert.equal(late.model, 'ollama/fixture-policy-model');
+    await assert.rejects(service.runManual(lateOwner, async () => {}), /previous manual discovery run/);
+    const failureOwner = 'manual-native-failure-fixture';
+    await query('INSERT INTO keeper.owners(owner) VALUES($1)', [failureOwner]);
+    await query(`INSERT INTO keeper.content_work(owner,source,record_id,source_version,source_at,state)
+      VALUES($1,'document',$2,'obsolete',now(),'pending')`, [failureOwner, staleIds[0]]);
+    const failedRun = await service.runManual(failureOwner, async ({ runId, onLifecycleEvent }) => {
+      const failedBinding = { agentId: 'main', sessionKey: 'failure-fixture', runId };
+      assert.equal((await service.next(failureOwner, failedBinding)).status, 'ready');
+      assert.equal((await service.next(failureOwner, { ...failedBinding, toolCallId: 'another-call' })).status, 'disabled');
+      for (let i = 0; i < 2; i++) {
+        onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'keeper_discovery_complete',
+          toolCallId: `child-${i}`, parentToolCallId: `exec-${i}`,
+          toolFailure: { phase: 'input_validation', reason: 'invalid_keeper_write_input' } });
+        onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: `exec-${i}`,
+          toolFailure: { code: 'internal_error', phase: 'bridge', reason: 'invalid_keeper_write_input' } });
+      }
+      for (const reason of ['candidate_quote_not_evidenced', 'invalid_candidate_valid_from', 'candidate_requires_distinct_evidence', 'existing_entity_not_evidenced']) {
+        onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'keeper_discovery_complete',
+          toolCallId: `child-${reason}`, parentToolCallId: `exec-${reason}`,
+          toolFailure: { phase: 'validation', reason } });
+        onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: `exec-${reason}`,
+          toolFailure: { code: 'internal_error', phase: 'bridge', reason } });
+      }
+      onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'keeper_discovery_complete',
+        toolCallId: 'other-child', parentToolCallId: 'other-exec',
+        toolFailure: { phase: 'input_validation', reason: 'invalid_keeper_write_input' } });
+      onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: 'other-exec',
+        toolFailure: { code: 'internal_error', phase: 'bridge' } });
+      onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'keeper_discovery_complete',
+        toolCallId: 'mismatched-child', parentToolCallId: 'mismatched-exec',
+        toolFailure: { phase: 'validation', reason: 'candidate_quote_not_evidenced' } });
+      onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: 'mismatched-exec',
+        toolFailure: { code: 'internal_error', phase: 'bridge', reason: 'invalid_candidate_valid_from' } });
+      onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: 'unrelated',
+        toolFailure: { code: 'internal_error', phase: 'guest' } });
+      return { nativeSubmission: { state: 'terminal' } };
+    });
+    assert.equal(failedRun.status, 'uncertain', 'a failed terminal turn does not prove descendant quiescence');
+    assert.equal(failedRun.completion_outcome, 'failure_observed');
+    assert.equal(failedRun.failures, 11, 'only matching nested failures are deduplicated');
+    assert.equal(failedRun.validation_failures, 9);
+    assert.equal(failedRun.native_tool_failures.length, 11);
+    assert.equal(failedRun.native_tool_failures[0].reason, 'invalid_keeper_write_input');
+    assert.deepEqual(failedRun.native_tool_failures[0].wrapper,
+      { code: 'internal_error', phase: 'bridge', reason: 'invalid_keeper_write_input' });
+    for (const reason of ['candidate_quote_not_evidenced', 'invalid_candidate_valid_from', 'candidate_requires_distinct_evidence', 'existing_entity_not_evidenced']) {
+      assert.equal(failedRun.native_tool_failures.filter(item => item.reason === reason
+        && item.wrapper?.reason === reason).length, 1);
+    }
+    assert.equal(failedRun.native_code, 'internal_error');
+    assert.equal(failedRun.native_code_source, 'tool');
+    assert(!JSON.stringify(failedRun.native_tool_failures).includes('child-0'), 'correlation ids are not persisted');
     binding = { ...binding, runId: randomUUID() };
     discoverySettings = { backgroundAI: 'auto' };
     afterSemanticSearch = () => { discoverySettings = { backgroundAI: 'off' }; };

@@ -11,6 +11,7 @@ const { filterMcpCatalogue, DIRECT_TOOL_SELECTABLE } = require('../lib/capabilit
 const { toOpenAiTool, toRoutingOpenAiTool } = require('../lib/mcpClient');
 const { createSseLineReader, createToolCallAccumulator } = require('../lib/mcpToolLoop');
 const { isConcreteReadTool } = require('../lib/mcpTelemetryContract');
+const { responsePolicyDetailsMessage, withResponsePolicyDetails } = require('../lib/aiResponsePolicy');
 
 let passed = 0;
 let failed = 0;
@@ -238,9 +239,13 @@ function build(upstreamImpl, overrides = {}) {
     const native = server.slice(nativeStart);
     const call = native.match(/result = await runOpenclawAgentTurn\((\{[\s\S]*?\n        \})\);/);
     assert.ok(call, 'native chat call options found');
+    const modelMessages = [{ role: 'user', content: 'Leg kort uit wat zwaartekracht is.' }];
+    const responseModelMessages = withResponsePolicyDetails(
+      modelMessages, responsePolicyDetailsMessage(modelMessages[0].content),
+    );
     const options = vm.runInNewContext(`(${call[1]})`, {
       conversationOnly: true, req: { sessionID: 'owner-session' }, getGatewayEnv: () => ({}),
-      model: '', modelMessages: [{ role: 'user', content: 'Leg kort uit wat zwaartekracht is.' }],
+      model: '', responseModelMessages,
       pkg: { version: 'offline' }, openclawAbort: new AbortController(),
     });
     ok(options.toolPolicy === 'none' && options.preflightTools === true

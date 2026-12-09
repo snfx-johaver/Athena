@@ -10,11 +10,13 @@ const express = require('express');
 
 const source = fs.readFileSync(process.env.STATIC_HTML_CACHE_SERVER
   || path.join(__dirname, '..', 'server.js'), 'utf8').replace(/\r\n/g, '\n');
-const staticStart = source.indexOf("app.use(express.static(path.join(__dirname, 'public'), {");
+const staticStart = source.indexOf('const calendarFrameAssets = ');
+const staticMount = source.indexOf("app.use(express.static(path.join(__dirname, 'public'), {", staticStart);
 const staticEnd = source.indexOf('\n}));', staticStart);
 const helpersStart = source.indexOf('function sendNoStoreHtml(');
 const helpersEnd = source.indexOf('// --- The static mount above', helpersStart);
-assert.ok(staticStart >= 0 && staticEnd > staticStart && helpersStart > staticEnd && helpersEnd > helpersStart);
+assert.ok(staticStart >= 0 && staticMount > staticStart && staticEnd > staticMount
+  && helpersStart > staticEnd && helpersEnd > helpersStart);
 const staticCode = source.slice(staticStart, staticEnd + '\n}));'.length);
 const helpers = source.slice(helpersStart, helpersEnd);
 const route = pattern => {
@@ -85,12 +87,15 @@ async function probe(code, directory, environment) {
       assert.match(rendered.body, /href="https:\/\/site.example.test\/"/);
       assert.doesNotMatch(rendered.body, /spoofed\.example\.test|snfx\.nl/);
     }
-    for (const url of ['/js/app.js?v=190', '/style.css?v=7']) {
+    for (const url of ['/js/app.js?v=190', '/style.css?v=7', '/js/frost/calendarFrame.js?v=1']) {
       const response = await get(port, url);
       assert.equal(response.status, 200, url);
       assert.equal(response.headers['cache-control'], environment === 'production'
         ? 'public, max-age=604800, immutable' : 'public, max-age=0', url);
       assert.equal(response.headers.pragma, undefined);
+      assert.equal(response.headers['access-control-allow-origin'],
+        url.startsWith('/js/frost/calendarFrame.js') ? 'null' : undefined,
+        'Only the sandboxed Calendar dependency receives opaque-origin access');
       const conditional = await get(port, url, { 'if-none-match': response.headers.etag });
       assert.equal(conditional.status, 304);
       assert.equal(conditional.headers['cache-control'], response.headers['cache-control']);
@@ -104,12 +109,13 @@ async function main() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-html-cache-'));
   try {
     fs.mkdirSync(path.join(directory, 'public', 'frost'), { recursive: true });
-    fs.mkdirSync(path.join(directory, 'public', 'js'));
+    fs.mkdirSync(path.join(directory, 'public', 'js', 'frost'), { recursive: true });
     for (const file of ['index.html', path.join('frost', 'index.html')]) {
       fs.writeFileSync(path.join(directory, 'public', file),
         '<!doctype html><!-- INSTANCE_METADATA_START --><title>entry-fixture</title><!-- INSTANCE_METADATA_END -->');
     }
     fs.writeFileSync(path.join(directory, 'public', 'js', 'app.js'), 'window.entryFixture = true;');
+    fs.writeFileSync(path.join(directory, 'public', 'js', 'frost', 'calendarFrame.js'), 'export {};');
     fs.writeFileSync(path.join(directory, 'public', 'style.css'), 'body { color: black; }');
     await probe(staticCode, directory, 'production');
     await probe(staticCode, directory, 'development');

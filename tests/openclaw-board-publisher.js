@@ -196,7 +196,7 @@ async function main() {
             logger: { error() {}, info() {} },
             registerTool(definition, options) { tools.push(...(options?.names || [definition.name])); },
             registerService(service) { services.push(service.id); },
-            registerGatewayMethod(name) { methods.push(name); },
+            registerGatewayMethod(name, _handler, options) { methods.push({ name, scope: options.scope }); },
             on(name) { hooks.push(name); },
           });
           assert.ok(tools.includes('presentation_publish_board'));
@@ -206,7 +206,8 @@ async function main() {
           assert.equal(hooks.includes('agent_end'), false, 'Retired activity boards must not be recreated');
           assert.equal(hooks.includes('before_tool_call'), true);
           assert.equal(services.length, nativePrimary ? 2 : 3);
-          assert.equal(methods.length, 1, 'explicit site drafting adapter is retained');
+          assert.equal(methods.length, 1, 'site drafting adapter is retained');
+          assert.equal(methods.some(method => method.name === 'snfx.forge.readiness'), false);
         }
         const expected = ${JSON.stringify(CATALOG.map(({ id, title }) => ({ id, title })))};
         const catalog = {
@@ -455,13 +456,10 @@ async function main() {
   assert.equal(jsonExecutive.metadata.executive.items[0].id, 'service-down');
   assert.equal(jsonExecutive.summary, 'Two services need attention');
 
-  const { buildRuntimeBoards, messagingStatus, publishBoards, settleSources, collectRuntimeSources } = require('../integrations/openclaw/publish-runtime-boards');
+  const { buildRuntimeBoards, publishBoards, settleSources, collectRuntimeSources } = require('../integrations/openclaw/publish-runtime-boards');
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8'),
     /^COPY integrations\/openclaw\/publish-runtime-boards\.js \.\/integrations\/openclaw\/publish-runtime-boards\.js$/m,
     'The actual production image must contain the scheduled board producer');
-  assert.deepEqual(messagingStatus('- Connected: Yes\n- Pending Approvals: 0'), { connected: true, approvals: 0 });
-  assert.deepEqual(messagingStatus('Connected: No\nPending Approvals: 3'), { connected: false, approvals: 3 });
-  assert.deepEqual(messagingStatus('Status unavailable'), { connected: null, approvals: null });
   const at = '2026-10-11T19:30:00.000Z';
   const observed = {
     library: { sections: [{ items: 785 }, { items: 36 }] },
@@ -477,7 +475,7 @@ async function main() {
     memoryStorePresent: false,
   };
   const snapshots = buildRuntimeBoards(observed, at);
-  assert.equal(snapshots.length, 4);
+  assert.equal(snapshots.length, 3);
   assert.ok(snapshots.every(snapshot => snapshot.visibility === 'private'));
   const curator = snapshots.find(snapshot => snapshot.agent_key === 'curator');
   assert.match(curator.summary, /1 blocked import/);
@@ -505,16 +503,12 @@ async function main() {
   }, at);
   assert.ok(quiet[0].metadata.executive.source_sections.every(section => section.state === 'available'));
   assert.ok(quiet[0].metadata.executive.kpis.every(kpi => kpi.value === '0'));
-  assert.ok(quiet[2].metadata.executive.source_sections.every(section => section.state === 'available'));
-  assert.doesNotMatch(quiet[2].summary, /Under construction/);
-  assert.equal(snapshots[2].agent_key, 'nexus');
-  assert.equal(snapshots[2].slug, 'openclaw-nexus-presentation-communication');
-  assert.deepEqual(snapshots[2].metadata.executive.source_sections.map(section => section.id), ['messaging']);
+  assert(!snapshots.some(board => board.slug === 'openclaw-nexus-presentation-communication'));
   assert(!snapshots.some(board => board.agent_key === 'hearth'), 'Household readings live in Home, not a legacy board');
   const activeAlert = buildRuntimeBoards({ ...observed, home: { connected: true, alertSignals: [
     { id: 'binary_sensor.all_smoke_sensors', label: 'Smoke', state: 'on', href: '/household' },
   ] } }, at)[2];
-  assert.deepEqual(activeAlert, snapshots[2], 'Household alerts must not leak into NEXUS Communication');
+  assert.deepEqual(activeAlert, snapshots[2], 'Household alerts must not change unrelated board content');
   const downloadsOf = downloads => {
     const board = buildRuntimeBoards({ ...observed, downloads }, at)[0].metadata.executive;
     return { board, section: board.source_sections.find(entry => entry.id === 'downloads') };
@@ -638,7 +632,8 @@ async function main() {
     dal.getPool = () => ({ query: async sql => ({ rows: sql.includes('to_regclass') ? [{ present: false }] : [] }) });
     console.error = () => {};
     const collected = await collectRuntimeSources({ integrations: {} }, {});
-    assert.equal(calls.length, 6);
+    assert.equal(calls.length, 5);
+    assert.equal(calls.some(call => call.name === 'whatsapp__get_connection_status'), false);
     assert.equal(collected.sessions.activeSessions, 0);
     assert.equal(collected.memoryStorePresent, false);
     assert.deepEqual(collected.sourceStates, {});
@@ -686,7 +681,7 @@ async function main() {
   }
   const fetchReceipt = value => async () => ({ ok: true, json: async () => value });
   const receipt = {
-    accepted: 4, rejected: 0,
+    accepted: 3, rejected: 0,
     results: snapshots.map(snapshot => ({ slug: snapshot.slug, agent_key: snapshot.agent_key, visibility: 'private' })),
   };
   await publishBoards(snapshots, 'https://example.test/boards', 'test-only', fetchReceipt(receipt));
@@ -782,6 +777,9 @@ async function main() {
     'repository_inspect',
     'pulse_boards_refresh',
     'envoy_queue_inspect',
+    'frost_health_inspect',
+    'nexus_brief_inspect',
+    'frost_tasks',
   ]);
   const source = fs.readFileSync(pluginPath, 'utf8');
   const dependency = 'import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";';
@@ -806,6 +804,9 @@ async function main() {
     .replace('"./browser-dashboard.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'browser-dashboard.mjs'
     )).href))
+    .replace('"./task-tools.mjs"', JSON.stringify(pathToFileURL(path.join(
+      path.dirname(pluginPath), 'task-tools.mjs'
+    )).href))
     .replace('"./presentation.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'presentation.mjs'
     )).href))));
@@ -826,7 +827,7 @@ async function main() {
     },
     registerService: (value) => { services.push(value); },
     registerGatewayMethod: (name, callback, options) => {
-      assert.strictEqual(name, 'snfx.envoyDraft.prepare');
+      assert.equal(name, 'snfx.envoyDraft.prepare');
       assert.strictEqual(typeof callback, 'function');
       assert.strictEqual(options.scope, 'operator.write');
     },
@@ -838,9 +839,12 @@ async function main() {
   assert(services.some(service => service.id === 'snfx-knowledge-sync'));
   assert.deepStrictEqual(tools.map(tool => tool.name).sort(), [
     'envoy_queue_inspect',
+    'frost_health_inspect',
+    'frost_tasks',
     'infrastructure_inspect',
     'knowledge_get_document',
     'knowledge_search',
+    'nexus_brief_inspect',
     'presentation_catalog',
     'presentation_clear_widget',
     'presentation_present_widget',
@@ -949,7 +953,7 @@ async function main() {
     errors: [],
   }), 'channels.inspect', { statusChannels: ['signal', 'whatsapp'] }).status, 'failed');
   const statusAction = {
-    board_slug: 'openclaw-nexus-presentation-communication',
+    board_slug: 'fixture-nexus-channel-status',
     item_label: 'Inspect private channel readiness',
     agent_key: 'nexus',
     action_type: 'do_now',
@@ -1011,9 +1015,9 @@ async function main() {
     if (String(url).endsWith('/claim')) {
       return { status: 200, ok: true, text: async () => JSON.stringify({ action: {
         id: '22345678-1234-4234-9234-123456789abc',
-        board_slug: 'openclaw-nexus-presentation-communication',
+        board_slug: 'fixture-nexus-channel-status',
         board_checksum: 'a'.repeat(64),
-        item_id: 'nexus-channels-inspect',
+        item_id: 'fixture-channel-status',
         item_label: 'Check private messaging readiness',
         agent_key: 'nexus',
         action_type: 'do_now',
@@ -1079,13 +1083,12 @@ async function main() {
   const { prepareActionRequest } = require('../lib/frostActions');
   const owners = {
     'openclaw-grid-runtime': 'grid', 'openclaw-curator-library': 'curator',
-    'openclaw-nexus-channels': 'nexus', 'openclaw-keeper-memory': 'keeper',
+    'openclaw-keeper-memory': 'keeper',
     'aureus-mandate': 'aureus', 'pulse-mandate': 'pulse', 'envoy-private-mandate': 'envoy',
   };
   let inspectionCase = 0;
   for (const [slug, entries] of Object.entries(ACTIONS)) {
     for (const item of entries) {
-      if (item.target.operation === 'channels.inspect') continue; // Dedicated minimized adapter covered above.
       for (const actionType of item.immediate ? ['do_now', 'send'] : ['send']) {
         for (const legacy of [false, true]) {
           const prepared = prepareActionRequest({

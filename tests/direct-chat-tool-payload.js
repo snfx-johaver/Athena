@@ -63,6 +63,8 @@ ok(JSON.stringify(names(built.tools)) === JSON.stringify(names(tools.map(toOpenA
 const again = buildDirectToolPayload(tools);
 ok(JSON.stringify(again.tools) === JSON.stringify(built.tools),
   'the payload takes no turn text or history: identical for any prompt, language or follow-up depth');
+ok(JSON.stringify(buildDirectToolPayload([...tools].reverse()).tools) === JSON.stringify(built.tools),
+  'tool payload order is stable regardless of catalogue order');
 ok(built.tools.every((t) => t.function.parameters && t.function.parameters.type === 'object'),
   'every tool keeps an object parameters schema (Ollama rejects tools without one)');
 
@@ -215,7 +217,9 @@ async function drive(script, { payload, routes, history = [] }) {
   const { withMcpToolInstructions, MCP_DEFERRED_TOOL_INSTRUCTIONS } = require('../lib/mcpToolLoop');
   const plain = withMcpToolInstructions([{ role: 'user', content: 'hi' }], {});
   const deferredTurn = withMcpToolInstructions([{ role: 'user', content: 'hi' }], { deferredTools: true });
-  ok(!plain[0].content.includes(MCP_DEFERRED_TOOL_INSTRUCTIONS) && deferredTurn[0].content.includes(MCP_DEFERRED_TOOL_INSTRUCTIONS)
+  const includesDeferred = messages => messages.some(message =>
+    message.content.includes(MCP_DEFERRED_TOOL_INSTRUCTIONS));
+  ok(!includesDeferred(plain) && includesDeferred(deferredTurn)
     && /\{\}/.test(MCP_DEFERRED_TOOL_INSTRUCTIONS) && /not run/.test(MCP_DEFERRED_TOOL_INSTRUCTIONS),
   'the call-with-{} disclosure instruction is added only on deferred turns');
   ok(/deferredTools: !!\(directPayload && directPayload\.deferred\.size\)/.test(fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8')),

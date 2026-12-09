@@ -110,11 +110,12 @@ npm ci
 npm run ci:fast
 ```
 
-Use Node.js **24.20 or newer**. Fast CI runs offline; do not point tests at a
-live installation.
-Main release promotion requires the complete reusable Regression workflow on
-the same exact source revision. Failed, cancelled or skipped validation cannot
-promote a release; manual Regression runs remain available.
+Use Node.js **24.20 or newer**. PR CI runs `npm run ci:fast`, which includes
+the build; push CI does the same on `main` and `dev`, skipping documentation-only
+pushes. PR checks still run for documentation-only changes so required guards
+are not bypassed. Draft PRs skip checks until marked ready for review. The
+signed Release workflow still requires the complete Regression workflow on the
+same exact source revision. Manual Regression runs remain available.
 
 For the longer version:
 [full-stack setup and optional services](docs/full-stack-setup.md),

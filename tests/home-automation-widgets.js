@@ -320,6 +320,18 @@ check('vehicle location is checked and images stay same-origin with explicit sta
   assert.match(pictures, /draggable="false"/);
   assert.doesNotMatch(widgets.renderCar(data), /Map privacy|Map is not loaded|>Load map</);
 });
+check('retired nocarmap flag does not disable Car maps', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/js/frost/homeAutomationWidgets.js'), 'utf8');
+  for (const search of ['?mapdebug=nocarmap', '?mapdebug=baseline', '?mapdebug=nocarmap&mapdebug=novisuals']) {
+    const module = { exports: {} };
+    new Function('module', 'URLSearchParams', 'globalThis', source)(module, URLSearchParams, { location: { search } });
+    const debugWidgets = module.exports;
+    const html = debugWidgets.renderCar(snapshot([capability('position', 'vehicle.location', 'Parked',
+      { attributes: { latitude: 52, longitude: 5 } })]));
+    assert.ok(html.includes('data-ha-map="position"'));
+    assert.match(html, /class="frost-ha-map"/);
+  }
+});
 check('unchanged parked vehicle readings remain current, but stale sources and snapshots still fail closed', () => {
   const old = new Date(now - 48 * 3600000).toISOString();
   const attrs = { vehicleId: 'parked', vehicleLabel: 'Family car', stale: false };
@@ -521,6 +533,7 @@ async function checkProfileControls() {
 }
 async function checkMap() {
   const listeners = new Map(), feedback = { textContent: '' }, calls = [];
+  let visible = false, laidOut = false, intersection;
   const host = { replaceChildren() { calls.push('clear'); } };
   let targets = [];
   const root = {
@@ -532,7 +545,14 @@ async function checkMap() {
     zoom: delta => calls.push({ zoom: delta }), destroy: () => calls.push('destroy'),
   };
   let stagedTargets = [];
-  const document = { createElement: () => {
+  const document = { defaultView: {
+    innerWidth: 1000, innerHeight: 800, addEventListener() {}, removeEventListener() {},
+    IntersectionObserver: class {
+      constructor(callback) { intersection = callback; }
+      observe() {}
+      disconnect() {}
+    },
+  }, createElement: () => {
     const staging = { childNodes: [], querySelectorAll: selector => selector === '[data-ha-map]' ? stagedTargets : [] };
     Object.defineProperty(staging, 'innerHTML', { set: html => {
       stagedTargets = html.includes('data-ha-map="position"') ? [{
@@ -546,16 +566,34 @@ async function checkMap() {
   const target = {
     dataset: { haMap: 'position', latitude: '52', longitude: '5', mapZoom: '14', mapInteraction: 'true', mapLabel: 'Vehicle' },
     matches: () => false, disabled: false, isConnected: true,
-    parentElement: { querySelector: () => host },
+    parentElement: { querySelector: () => host, checkVisibility: () => laidOut,
+      getBoundingClientRect: () => ({ width: 600, height: 400, left: 0, right: 600,
+        top: visible ? 10 : 1200, bottom: visible ? 410 : 1600 }) },
   };
   root.ownerDocument = document;
   root.replaceChildren = (...nodes) => { targets = []; calls.push({ replaceChildren: nodes.length }); };
   target.closest = () => target;
   targets = [target];
   const cleanup = widgets.bind(root, {
-    getMapConfiguration: async () => { calls.push('configuration'); return { provider: 'google', configured: true, browserKey: 'test-only-key' }; },
-    loadMapModule: async () => ({ createNavigatorMap: async () => map }),
+    getMapConfiguration: async () => {
+      calls.push('configuration');
+      return { provider: 'google', configured: true, browserKey: 'test-only-key', vectorMapId: 'fixture-vector' };
+    },
+    loadMapModule: async () => ({ createNavigatorMap: async (_host, config, options) => {
+      assert.equal(config.vectorMapId, 'fixture-vector');
+      assert.equal(options.enhanced, false, 'the Audi map must not request vector even with a configured map ID');
+      assert.equal(options.shouldMount(), true);
+      return map;
+    } }),
   });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 0, 'a hidden/off-screen Car must not read configuration or construct a map');
+  visible = true;
+  intersection([{ isIntersecting: true }]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 0, 'intersection alone cannot authorize a CSS-hidden Car');
+  laidOut = true;
+  intersection([{ isIntersecting: true }]);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls[0], 'configuration');
   assert.deepEqual(calls[2], { journey: null, places: [{ id: 'position', name: 'Vehicle', coordinates: { latitude: 52, longitude: 5 } }] });
@@ -589,7 +627,7 @@ async function checkMap() {
   assert.equal(calls.filter(item => item === 'configuration').length, 2, 'Explicit retry requests current authorization again');
   failed();
   checks++;
-  console.log('  passed: automatic authorized map load, visible failure/retry, live-location update and teardown; no journey data is shared');
+  console.log('  passed: visibility-gated authorized map load, real viewport preservation, failure/retry and live-location update');
 }
 async function checkProfileHistory() {
   const listeners = new Map(), updates = [], errors = [], feedback = { textContent: '' };

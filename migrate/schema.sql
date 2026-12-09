@@ -413,6 +413,38 @@ DROP TRIGGER IF EXISTS athena_board_publication ON frost_boards;
 CREATE TRIGGER athena_board_publication AFTER INSERT OR UPDATE OF
   body_md, metadata, published_at, checksum ON frost_boards
   FOR EACH ROW EXECUTE FUNCTION athena_capture_board_publication();
+
+-- Retire the four Work products, including embedded history and cascading
+-- publication/action rows. Private products and external section reports stay.
+DO $$
+DECLARE retired_board_ids UUID[];
+BEGIN
+IF NOT EXISTS (SELECT 1 FROM athena_board_migrations WHERE key = 'private-only-council-v1') THEN
+SELECT array_agg(id) INTO retired_board_ids FROM frost_boards
+WHERE regexp_replace(agent_key, '-life$', '') IN ('sentinel', 'forge', 'keeper', 'aureus')
+  AND (metadata->>'trust_domain' = 'work' OR metadata->>'producer' = 'scout'
+    OR metadata->>'action_runtime' = 'scout' OR metadata->>'runtime' = 'scout'
+    OR metadata->>'publisher' = 'frost-snfx-board-publisher'
+    OR metadata->>'generator' = 'publish-frost-boards'
+    OR slug ~ '^scout-(sentinel|forge|keeper|aureus)-'
+    OR slug IN ('sentinel-status', 'sentinel-boundary-watch', 'keeper-reflection-digest', 'aureus-ai-spend-work'));
+IF to_regclass('embeddings') IS NOT NULL THEN
+  DELETE FROM embeddings WHERE source_type = 'frost_board' AND source_id = ANY(retired_board_ids);
+END IF;
+DELETE FROM frost_boards WHERE id = ANY(retired_board_ids);
+DELETE FROM athena_board_publications
+WHERE regexp_replace(snapshot->>'agent_key', '-life$', '') IN ('sentinel', 'forge', 'keeper', 'aureus')
+  AND (snapshot->'metadata'->>'trust_domain' = 'work'
+    OR snapshot->'metadata'->>'producer' = 'scout'
+    OR snapshot->'metadata'->>'action_runtime' = 'scout'
+    OR snapshot->'metadata'->>'runtime' = 'scout'
+    OR snapshot->'metadata'->>'publisher' = 'frost-snfx-board-publisher'
+    OR snapshot->'metadata'->>'generator' = 'publish-frost-boards'
+    OR snapshot->>'slug' ~ '^scout-(sentinel|forge|keeper|aureus)-'
+    OR snapshot->>'slug' IN ('sentinel-status', 'sentinel-boundary-watch', 'keeper-reflection-digest', 'aureus-ai-spend-work'));
+INSERT INTO athena_board_migrations(key) VALUES ('private-only-council-v1');
+END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS frost_widget_layouts (
   owner_id    VARCHAR(255) PRIMARY KEY,
   revision    INTEGER NOT NULL CHECK (revision > 0),
@@ -480,10 +512,12 @@ CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_parent
 CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_native_turn_identity
   ON frost_agent_tasks(owner, correlation_id)
   WHERE repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1';
-CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_native_conversation_active
-  ON frost_agent_tasks(owner, (repository_context->'nativeAgent'->>'conversationId'))
+CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_native_session_active
+  ON frost_agent_tasks(owner, (COALESCE(repository_context->'nativeAgent'->>'sessionKey',
+    'conversation:' || (repository_context->'nativeAgent'->>'conversationId'))))
   WHERE repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
     AND status IN ('queued', 'running', 'delegated', 'waiting_for_approval', 'cancellation_requested');
+DROP INDEX IF EXISTS idx_frost_native_conversation_active;
 
 UPDATE frost_agent_tasks
 SET agent_id = regexp_replace(agent_id, '-life$', '')
@@ -515,6 +549,15 @@ CREATE TABLE IF NOT EXISTS frost_agent_events (
 
 CREATE INDEX IF NOT EXISTS idx_frost_agent_events_task
   ON frost_agent_events(task_id, id ASC);
+
+CREATE TABLE IF NOT EXISTS frost_agent_task_inputs (
+  task_id       UUID NOT NULL REFERENCES frost_agent_tasks(id) ON DELETE CASCADE,
+  message_id    UUID NOT NULL,
+  fingerprint   VARCHAR(64) NOT NULL,
+  result        JSONB,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (task_id, message_id)
+);
 
 CREATE TABLE IF NOT EXISTS frost_agent_artifacts (
   id            UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
