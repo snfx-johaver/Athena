@@ -1,6 +1,6 @@
 import './homeAutomationConfig.js?v=2';
 import './homeSecurityModel.js?v=3';
-import './homeAutomationWidgets.js?v=18';
+import './homeAutomationWidgets.js?v=19';
 import { mountControlWidget } from './controlWidgets.js?v=18';
 import { widgetIcon } from './widgetIcons.js?v=6';
 import { enhanceFrostDialog } from './dialogWindow.js?v=3';

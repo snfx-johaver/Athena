@@ -1093,13 +1093,60 @@ test('renderer changes retain the map and reject obsolete pending overlays witho
   assert.ok(current.listeners.size > 0); assert.equal(host.children.length, 0);
   assert.equal(dom.observers.size, 0); assert.equal(dom.timers.size, 0);
 });
+test('location-only maps start at zoom13, retain manual viewport on refresh and recenter without a new map', async () => {
+  const dom = mapDom(), instances = [], centers = [], zooms = [];
+  dom.globals.globalThis = { google: { maps: {
+    importLibrary: async () => ({ ColorScheme: { DARK: 'DARK' }, RenderingType: { VECTOR: 'VECTOR', RASTER: 'RASTER' } }),
+    Map: class {
+      constructor(_host, options) { this.options = options; instances.push(this); }
+      getRenderingType() { return 'RASTER'; }
+      getMapCapabilities() { return {}; }
+      addListener() { return { remove() {} }; }
+      setCenter(value) { centers.push(value); }
+      setZoom(value) { zooms.push(value); }
+      setOptions() {}
+    },
+    LatLngBounds: class { extend() { this.point = true; } isEmpty() { return !this.point; } },
+    LatLng: class {},
+    OverlayView: fallbackMarkerFixture({ append() {} }),
+    event: { clearInstanceListeners() {} },
+  } } };
+  const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
+  const pending = createNavigatorMap(dom.host(), { configured: true, browserKey: 'fixture-key' },
+    { enhanced: false, initialCenter: origin.coordinates });
+  const script = dom.document.head.querySelector('script');
+  dom.globals.globalThis[new URL(script.src).searchParams.get('callback')]();
+  const map = await pending;
+  assert.deepEqual(instances[0].options.center, { lat: 52, lng: 4 });
+  assert.equal(instances[0].options.zoom, 13);
+  map.update(null);
+  assert.deepEqual(centers, [{ lat: 52, lng: 4 }]);
+  assert.deepEqual(zooms, [13]);
+  map.update(null);
+  assert.equal(centers.length, 1, 'polling must preserve a user-adjusted viewport');
+  map.recenter();
+  assert.equal(centers.length, 2);
+  map.update(null, [{ ...origin, id: 'home', symbolicName: 'HOME' }]);
+  assert.equal(centers.length, 3);
+  assert.equal(zooms.at(-1), 13, 'a single resolved Home must not zoom to street-level bounds');
+  map.drivingSafe(true);
+  map.update(null, [], { center: destination.coordinates });
+  assert.equal(centers.length, 3, 'driving-safe presentation must defer the camera change');
+  map.drivingSafe(false);
+  assert.deepEqual(centers.at(-1), { lat: 53, lng: 5 });
+  assert.equal(zooms.at(-1), 13);
+  assert.throws(() => map.update(null, [], { center: { latitude: 91, longitude: 4 } }), /Invalid map center/);
+  assert.equal(instances.length, 1);
+  map.destroy();
+  assert.equal(dom.timers.size, 0);
+});
 for (const webgl2 of [false, true]) test(`shared WebGL${webgl2 ? 2 : 1} visuals draw, restore basemap state and release only owned resources`, async () => {
   const source = await fs.readFile(path.join(__dirname, '..', 'public', 'js', 'frost', 'navigatorVisuals.js'), 'utf8');
   const { createNavigatorVisuals } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   const resources = new Set(), statuses = [], projections = [];
   let overlay, shaderFailure = false, rendererCount = 0, rendererDisposals = 0;
   let bufferReleases = 0, constructorFailure = false, drawFailure = false, linkFailure = false, reducedMotion = true;
-  let detached = 0;
+  let detached = 0, deferAdd = true;
   class Resource {
     constructor() { resources.add(this); this.listeners = new Set(); }
     dispose() {
@@ -1148,7 +1195,7 @@ for (const webgl2 of [false, true]) test(`shared WebGL${webgl2 ? 2 : 1} visuals 
   }) }, addEventListener() {}, removeEventListener() {} };
   const create = () => createNavigatorVisuals({}, { WebGLOverlayView: class {
     constructor() { overlay = this; }
-    setMap(value) { if (value === null) { detached++; this.onRemove(); } else this.onAdd(); }
+    setMap(value) { if (value === null) { detached++; this.onRemove(); } else if (!deferAdd) this.onAdd(); }
     requestRedraw() {}
   } }, { document: doc, loadThree: async () => THREE, onStatus: value => statuses.push(value), wallNow: () => at, now: () => 100 });
   const visual = await create();
@@ -1242,6 +1289,16 @@ for (const webgl2 of [false, true]) test(`shared WebGL${webgl2 ? 2 : 1} visuals 
   const f = fixture();
   const receipt = await f.change({ operation: 'calculate-route', origin, destination });
   assert.equal(rendererCount, 0, 'onAdd must not access the GL renderer');
+  assert.doesNotThrow(() => {
+    visual.quality(0); visual.activity('checking');
+    visual.update(receipt.state.journey.routeOptions[0], [destination.coordinates]);
+    visual.quality(2); visual.activity('idle');
+  }, 'initial quality/activity/route replay must work before deferred onAdd');
+  const cpuResources = resources.size;
+  assert.ok(cpuResources > 0, 'CPU meshes must exist before the lifecycle callback');
+  overlay.onAdd();
+  assert.equal(resources.size, cpuResources, 'onAdd must not recreate CPU resources');
+  deferAdd = false;
   overlay.onContextRestored({ gl });
   visual.update(receipt.state.journey.routeOptions[0], [destination.coordinates]);
   assert.equal(visual.screenRoute(), null, 'pending geometry must never borrow a previous projection');
@@ -1283,7 +1340,14 @@ for (const webgl2 of [false, true]) test(`shared WebGL${webgl2 ? 2 : 1} visuals 
   overlay.onDraw({ gl, transformer });
   assert.equal(visual.metrics().ready, true, 'a repeated restoration without loss must remain usable');
   drawFailure = true;
-  overlay.onDraw({ gl, transformer });
+  const warnings = [], originalWarn = console.warn;
+  try {
+    console.warn = (...args) => warnings.push(args);
+    overlay.onDraw({ gl, transformer });
+  } finally { console.warn = originalWarn; }
+  assert.ok(warnings.some(args => args.includes('draw tripwire')
+    && args.some(value => typeof value === 'string' && value.includes('Error: draw tripwire'))),
+  'visual failures must include their actual message and stack');
   assert.equal(visual.metrics().ready, false, 'a failed shader must not retain an earlier ready signal');
   assert.equal(visual.screenRoute(), null, 'an unavailable map context cannot supply morph geometry');
   assert.equal(statuses.at(-1), 'unavailable');
@@ -2225,10 +2289,38 @@ test('place clarification shows provider addresses and survives polling, voice a
   widget.destroy();
   assert.equal(dom.timers.size, 0);
 });
+test('empty Navigator waits for a location without loading a world map, then starts at the shared position', async () => {
+  const dom = fixtureDom();
+  const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+  const f = fixture(), centers = [];
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id: 'center-fixture' }),
+    loadMapModule: async () => ({ createNavigatorMap: async (_host, _configuration, options) => {
+      centers.push(options.initialCenter);
+      return { update() {}, destroy() {}, drivingSafe() {}, activity() {} };
+    } }),
+    fetch: async (_url, init) => new Response(JSON.stringify({
+      ...await f.execute(JSON.parse(init.body)), conversationId: 'center-fixture',
+      mapConfiguration: { provider: 'google', configured: true, browserKey: 'fixture-key' },
+    })) });
+  dom.document.body.append(widget.element);
+  widget.start(); await settle();
+  assert.equal(centers.length, 0, 'missing consented coordinates must not initialize a world map');
+  assert.match(widget.element.textContent, /Use my location or select a place to center/);
+  await f.change({ operation: 'update-journey', currentLocation: {
+    coordinates: origin.coordinates, observedAt: new Date(at).toISOString(),
+  } });
+  await widget.refresh();
+  assert.deepEqual(centers, [origin.coordinates]);
+  assert.equal(f.state().journey, null, 'centering must not create a journey');
+  widget.destroy();
+});
 test('enabled Navigator opens and loads the configured map automatically, preserving explicit collapse and conversation isolation', async () => {
   const dom = fixtureDom();
   const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
   const f = fixture(), other = fixture();
+  for (const context of [f, other]) await context.change({ operation: 'update-journey', currentLocation: {
+    coordinates: origin.coordinates, observedAt: new Date(at).toISOString(),
+  } });
   let id = 'one', loads = 0, destroyed = 0;
   const shown = [];
   const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id }),
@@ -2271,6 +2363,9 @@ test('desktop and mobile use the shared visual mode and preserve driving-safe ov
     dom.globals.window.matchMedia = query => ({ matches: query === '(max-width: 700px)' && mobile });
     const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
     const f = fixture(), qualities = [], safeModes = [];
+    await f.change({ operation: 'update-journey', currentLocation: {
+      coordinates: origin.coordinates, observedAt: new Date(at).toISOString(),
+    } });
     const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id: 'quality-fixture' }),
       loadMapModule: async () => ({ createNavigatorMap: async (_host, _configuration, options) => {
         qualities.push(options.quality);
@@ -2335,6 +2430,9 @@ test('raster fallback stays usable and recentering never recreates its map', asy
   const dom = fixtureDom();
   const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
   const f = fixture();
+  await f.change({ operation: 'update-journey', currentLocation: {
+    coordinates: origin.coordinates, observedAt: new Date(at).toISOString(),
+  } });
   let loads = 0, destroyed = 0, recentered = 0, report;
   const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id: 'fallback-fixture' }),
     loadMapModule: async () => ({ createNavigatorMap: async (_host, _configuration, options) => {

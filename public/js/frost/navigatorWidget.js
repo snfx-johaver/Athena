@@ -460,10 +460,27 @@ export function createNavigatorWidget(options = {}) {
     } else if (target.kind === 'route') { scrubAt = null; void mutate({ operation: 'select-route', routeId: target.id }); }
     else if (state?.places.some(place => place.id === target.id)) void mutate({ operation: 'select-place', placeId: target.id });
   }
+  function mapCenter() {
+    const candidates = [
+      state?.journey?.origin?.coordinates,
+      state?.places?.find(place => place.symbolicName === 'HOME')?.coordinates,
+      state?.places?.length === 1 ? state.places[0].coordinates : null,
+      receipt?.currentLocation?.available ? state?.currentLocation?.coordinates : null,
+      ...(state?.places || []).map(place => place.coordinates),
+      ...(state?.dayPath || []).map(row => row.place?.coordinates),
+    ];
+    return candidates.find(value => value && Number.isFinite(value.latitude) && Math.abs(value.latitude) <= 90
+      && Number.isFinite(value.longitude) && Math.abs(value.longitude) <= 180) || null;
+  }
   async function loadMap() {
     if (map || mapLoading || visualStatus === 'quota' || !active || body.hidden || !receipt) return;
     if (!receipt.mapConfiguration?.configured || !receipt.mapConfiguration.browserKey) {
       mapStatus.textContent = 'Configure the restricted browser mapping key in Admin > Widgets > Navigator.';
+      return;
+    }
+    const center = mapCenter();
+    if (!center) {
+      mapStatus.textContent = 'Use my location or select a place to center the map.';
       return;
     }
     mapLoading = true;
@@ -471,11 +488,11 @@ export function createNavigatorWidget(options = {}) {
     const version = ++mapGeneration;
     mapStatus.textContent = 'Loading map...';
     try {
-      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=22'));
+      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=23'));
       const shouldMount = () => version === mapGeneration && active && !body.hidden;
       if (!shouldMount()) return;
       const created = await module.createNavigatorMap(mapHost, receipt?.mapConfiguration, {
-        onSelect: select, onView: value => { mapView = value; openMorph(); }, quality: visualQuality, shouldMount,
+        onSelect: select, onView: value => { mapView = value; openMorph(); }, quality: visualQuality, shouldMount, initialCenter: center,
         onVisualStatus: status => {
           if (version !== mapGeneration) return;
           if (status.startsWith('quality:')) {
@@ -515,7 +532,7 @@ export function createNavigatorWidget(options = {}) {
   function updateMap() {
     updateOrb();
     map?.update(state?.journey, state?.places, { dayPath: state?.dayPath || [],
-      selectedDayEventId: dayPreview()?.eventId || null, weather: receipt?.journeyWeather });
+      selectedDayEventId: dayPreview()?.eventId || null, weather: receipt?.journeyWeather, center: mapCenter() });
   }
   function updateOrb() {
     const preview = dayPreview(), journey = state?.journey;

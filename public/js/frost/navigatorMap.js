@@ -1,9 +1,15 @@
 import { assistantText } from './identity.js?v=4';
-import { createNavigatorVisuals } from './navigatorVisuals.js?v=7';
+import { createNavigatorVisuals } from './navigatorVisuals.js?v=8';
 
 let loader = null;
 let loadedKey = '';
 const documents = new WeakMap();
+function mapPosition(value) {
+  if (value == null) return null;
+  if (!Number.isFinite(value.latitude) || Math.abs(value.latitude) > 90
+      || !Number.isFinite(value.longitude) || Math.abs(value.longitude) > 180) throw new Error('Invalid map center.');
+  return { lat: value.latitude, lng: value.longitude };
+}
 function mapDocument(doc) {
   if (documents.has(doc)) return documents.get(doc);
   const state = { slots: new Map(), quota: false, listeners: new Set() };
@@ -73,7 +79,7 @@ function waitForMapViewport(viewport, shouldMount, signal) {
   });
 }
 async function constructNavigatorMap(host, configuration, {
-  onSelect, onView, onVisualStatus = () => {}, quality = 2, enhanced = true, shouldMount = () => true,
+  onSelect, onView, onVisualStatus = () => {}, quality = 2, enhanced = true, shouldMount = () => true, initialCenter = null,
 } = {}, documentState, mapName) {
   if (!configuration?.configured || !configuration.browserKey) throw new Error('Restricted browser mapping key is not configured.');
   if (loadedKey && loadedKey !== configuration.browserKey) throw new Error(assistantText('Mapping configuration changed. Reload Frost.'));
@@ -109,8 +115,9 @@ async function constructNavigatorMap(host, configuration, {
     return element;
   };
   let viewport = createViewport(), map = null;
+  const startingPosition = mapPosition(initialCenter);
   const mapOptions = {
-    center: { lat: 0, lng: 0 }, zoom: 2, mapTypeControl: false, streetViewControl: false,
+    center: startingPosition || { lat: 0, lng: 0 }, zoom: startingPosition ? 13 : 2, mapTypeControl: false, streetViewControl: false,
     fullscreenControl: false, gestureHandling: 'cooperative', keyboardShortcuts: true,
     colorScheme: ColorScheme.DARK,
     renderingType: vectorRequested ? RenderingType.VECTOR : RenderingType.RASTER,
@@ -136,7 +143,7 @@ async function constructNavigatorMap(host, configuration, {
   let disposed = false;
   let viewTimer = null;
   let fittedJourney = '';
-  let manualUntil = 0, cameraTimer = null, pendingBounds = null, visuals = null;
+  let manualUntil = 0, cameraTimer = null, pendingBounds = null, pendingCenter = null, visuals = null;
   let gpuReady = false, drivingSafe = false;
   let visualGeneration = 0, visualAttempted = false, firstIdle = false, selectedQuality = quality, activity = 'idle';
   let lease = 0, attached = true, lastStatus = 'initializing', lastRendering;
@@ -152,12 +159,12 @@ async function constructNavigatorMap(host, configuration, {
   function dropVisuals() {
     const layer = visuals; visuals = null;
     try { layer?.destroy(); }
-    catch (error) { console.warn('[Frost] Navigator visual layer cleanup failed.', error.name); }
+    catch (error) { console.warn('[Frost] Navigator visual layer cleanup failed.', error?.message || String(error), error?.stack); }
   }
   function visualCall(method, ...args) {
     try { return visuals?.[method]?.(...args); }
     catch (error) {
-      console.warn('[Frost] Navigator visual layer unavailable.', error.name);
+      console.warn('[Frost] Navigator visual layer unavailable.', error?.message || String(error), error?.stack);
       dropVisuals(); visualStatus('unavailable');
     }
   }
@@ -166,16 +173,18 @@ async function constructNavigatorMap(host, configuration, {
     manualUntil = performance.now() + 6000;
     clearTimeout(cameraTimer); cameraTimer = null;
     visualCall('interaction');
-    if (pendingBounds) cameraTimer = setTimeout(fit, 6100);
+    if (pendingBounds || pendingCenter) cameraTimer = setTimeout(fit, 6100);
   };
   for (const name of ['pointerdown', 'pointermove', 'wheel', 'keydown']) {
     host.addEventListener(name, manual, { passive: true });
   }
   function fit() {
     clearTimeout(cameraTimer); cameraTimer = null;
-    if (disposed || !map || !pendingBounds || drivingSafe) return;
+    if (disposed || !map || (!pendingBounds && !pendingCenter) || drivingSafe) return;
     if (performance.now() < manualUntil) { cameraTimer = setTimeout(fit, manualUntil - performance.now() + 100); return; }
-    map.fitBounds(pendingBounds, 36); pendingBounds = null;
+    if (pendingBounds) map.fitBounds(pendingBounds, 36);
+    else { map.setCenter(pendingCenter); map.setZoom(13); }
+    pendingBounds = null; pendingCenter = null;
   }
   function clear() {
     for (const overlay of overlays) overlay.remove();
@@ -245,7 +254,7 @@ async function constructNavigatorMap(host, configuration, {
       replay();
     } catch (error) {
       if (disposed || version !== visualGeneration) return;
-      console.warn('[Frost] Navigator vector-map layer could not initialize.', error.name);
+      console.warn('[Frost] Navigator vector-map layer could not initialize.', error?.message || String(error), error?.stack);
       dropVisuals();
       visualStatus('unavailable');
     }
@@ -305,12 +314,13 @@ async function constructNavigatorMap(host, configuration, {
     });
   }
   const api = {
-    update(journey, places = [], { dayPath = [], selectedDayEventId = null, weather, history = [] } = {}) {
+    update(journey, places = [], { dayPath = [], selectedDayEventId = null, weather, history = [], center = initialCenter } = {}) {
       if (disposed || documentState.quota) return;
+      const centerPosition = mapPosition(center);
       if (!Array.isArray(history) || history.length > 300 || history.some(point =>
         !Number.isFinite(point.latitude) || Math.abs(point.latitude) > 90
         || !Number.isFinite(point.longitude) || Math.abs(point.longitude) > 180)) throw new Error('Invalid vehicle location history.');
-      latestUpdate = [journey, places, { dayPath, selectedDayEventId, weather, history }];
+      latestUpdate = [journey, places, { dayPath, selectedDayEventId, weather, history, center }];
       if (!map) return;
       clear();
       const bounds = new maps.LatLngBounds();
@@ -362,12 +372,18 @@ async function constructNavigatorMap(host, configuration, {
       }
       const selected = selectedDay ? selectedDay.route : journey?.routeOptions.find(route => route.id === journey.selectedRouteId);
       visualCall('update', selected, markerPoints);
+      const defaultCenter = bounds.isEmpty() || !journey && !dayPath.length && places.length <= 1 ? centerPosition : null;
       const signature = JSON.stringify([journey?.id, selected?.id, selectedDayEventId,
-        places.map(place => [place.id, place.coordinates]), dayPath.map(row => [row.id, row.route?.id, row.place?.coordinates])]);
-      if (!bounds.isEmpty() && signature !== fittedJourney) {
-        pendingBounds = bounds; fittedJourney = signature; fit();
+        places.map(place => [place.id, place.coordinates]), dayPath.map(row => [row.id, row.route?.id, row.place?.coordinates]),
+        defaultCenter]);
+      if (defaultCenter && signature !== fittedJourney) {
+        pendingBounds = null; pendingCenter = defaultCenter; fittedJourney = signature; fit();
+      } else if (!bounds.isEmpty() && signature !== fittedJourney) {
+        pendingBounds = bounds; pendingCenter = null; fittedJourney = signature; fit();
       } else if (bounds.isEmpty()) {
-        pendingBounds = null; fittedJourney = ''; clearTimeout(cameraTimer); cameraTimer = null;
+        if (!defaultCenter) {
+          pendingBounds = pendingCenter = null; fittedJourney = ''; clearTimeout(cameraTimer); cameraTimer = null;
+        }
       }
     },
     zoom(delta) { if (!disposed && map) map.setZoom(Math.max(2, Math.min(20, map.getZoom() + delta))); },

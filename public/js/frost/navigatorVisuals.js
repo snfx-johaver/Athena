@@ -273,7 +273,7 @@ export async function createNavigatorVisuals(map, maps, {
   let line, oldLine, particleGeometry, particles, nodeGeometry, nodeMesh;
   let meshes = [];
   const textureData = new Float32Array(CAPACITY * 8);
-  overlay.onAdd = () => {
+  const initializeMeshes = () => {
     try {
       meshes.push(line = ribbon()); meshes.push(oldLine = ribbon());
       particleGeometry = own(new THREE.BufferGeometry());
@@ -292,6 +292,7 @@ export async function createNavigatorVisuals(map, maps, {
       meshes.push(nodeMesh);
     } catch (error) { fail(error); }
   };
+  overlay.onAdd = () => {};
   const projected = new Float32Array(CAPACITY * 4);
   const clipW = new Float32Array(CAPACITY);
   function disposeRenderer() {
@@ -344,9 +345,9 @@ export async function createNavigatorVisuals(map, maps, {
     if (disposed) return;
     clearTimeout(timer); timer = null; suspended = true; ready = false; failed = true;
     telemetry.fps = telemetry.particles = telemetry.drawCalls = telemetry.triangles = 0;
-    console.warn('[Frost] Navigator shared-map visual layer unavailable.', error?.name || 'WebGLContextUnavailable');
+    console.warn('[Frost] Navigator shared-map visual layer unavailable.', error?.message || String(error), error?.stack);
     try { overlay.setMap(null); }
-    catch (detachError) { console.warn('[Frost] Navigator visual layer detach failed.', detachError?.name || 'WebGLContextUnavailable'); }
+    catch (detachError) { console.warn('[Frost] Navigator visual layer detach failed.', detachError?.message || String(detachError), detachError?.stack); }
     finally { dispose(); onStatus('unavailable'); }
   }
   overlay.onContextRestored = ({ gl }) => {
@@ -479,7 +480,9 @@ export async function createNavigatorVisuals(map, maps, {
     dispose();
     if (unexpected) onStatus('unavailable');
   };
-  try { overlay.setMap(map); }
+  // Google may defer onAdd until after the caller replays the current route.
+  initializeMeshes();
+  try { if (!disposed) overlay.setMap(map); }
   catch (error) { fail(error); }
   return {
     update(route, places = []) {

@@ -54,8 +54,9 @@ in the existing OpenClaw runtime separately from the Athena app update.
   fallback releases only the enhanced graphics, never the usable map.
   Routes, markers, zoom and driving-safe controls remain available in raster.
   Enhanced overlays require actual vector rendering, the SDK's WebGL overlay
-  capability and the first vector `idle` before attachment. Scene setup belongs
-  to `onAdd`; GPU setup uses only `onContextRestored`'s supplied context, drawing
+  capability and the first vector `idle` before attachment. CPU meshes are ready
+  before `setMap`, so route/quality/activity replay is safe even if Google defers
+  `onAdd`; GPU setup uses only `onContextRestored`'s supplied context, drawing
   uses `onDraw` and `requestRedraw`, and every draw restores changed shared GL
   state, including failure paths. A bounded direct-GL renderer supports WebGL1
   with `OES_vertex_array_object` and WebGL2; Three remains CPU geometry/color
@@ -216,6 +217,10 @@ or localhost, once per conversation while the widget is active and expanded.
 **Use my location** explicitly retries after a denial or failed observation.
 After consent, the widget shares the observed position with native Navigator
 in the current conversation and defaults an empty origin to `CURRENT_LOCATION`.
+Without a journey, the map starts at that available position at zoom 13, or a
+resolved Home/selected place when available. It waits for a real location rather
+than displaying the world at 0,0. No instance coordinates are built into source;
+ordinary refreshes retain the viewport, and Recenter restores the location view.
 Automatic sharing never overwrites an explicitly entered origin or existing
 journey. With native plugin **1.0.6 or later**, a new destination without an
 explicit from-to origin uses current location, not the previous journey's origin.
