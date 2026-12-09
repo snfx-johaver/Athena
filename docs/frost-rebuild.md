@@ -47,7 +47,10 @@ not retain these provider substages. If an owned final Ollama assistant message
 carries the stock `provider_timing` diagnostic, its `processingMs` is retained
 in logs and persisted native timings as `providerProcessingMs`. This is the
 provider's combined prompt-evaluation plus generation duration in milliseconds,
-not either individual stage. Missing, invalid, duplicate, foreign or interim
+not either individual stage or a total across the turn. It describes only the
+latest qualifying final assistant generation. A model change or a later
+qualifying final without a valid diagnostic clears the earlier value from both
+logs and persisted timing snapshots. Missing, invalid, duplicate, foreign or interim
 diagnostics stay unavailable; Gateway delivery of this diagnostic has not yet
 been observed in production. Neither the `starting_model` status nor
 its gap to the first answer delta measures provider load, prefill or reasoning.

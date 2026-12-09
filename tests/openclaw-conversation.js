@@ -454,6 +454,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
         assert.equal(provider.processingMs, processingMs);
         assert.equal(provider.unit, 'ms');
         assert.equal(provider.definition, 'prompt_eval_plus_eval');
+        assert.equal(provider.scope, 'latest_qualifying_final_generation');
         assert.equal(provider.source, 'assistant.diagnostics.provider_timing');
         assert.deepEqual([provider.loadMs, provider.prefillMs, provider.firstTokenMs], [null, null, null]);
       }
@@ -481,6 +482,32 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
         message: { ...message, diagnostics: [diagnostic(123)] } }] }).run();
       assert.equal(interim.nativeTimings.providerProcessingMs, undefined,
         'An interim diagnostic is not a completed provider processing receipt');
+    } finally { console.log = previous; }
+  });
+  await check('later qualifying finals replace or clear processing in both logs and persisted timings', async () => {
+    const previous = console.log, logs = [];
+    console.log = (...args) => { if (args[0] === '[Frost] latency') logs.push(JSON.parse(args[1])); };
+    const diagnostic = value => ({ type: 'provider_timing', details: { processingMs: value } });
+    const first = { role: 'assistant', provider: 'ollama', model: 'first',
+      content: [{ type: 'text', text: 'first generation' }], diagnostics: [diagnostic(100)] };
+    try {
+      for (const item of [
+        { message: { ...first, diagnostics: undefined }, expected: null, model: 'ollama/first' },
+        { message: { ...first, diagnostics: [diagnostic(-1)] }, expected: null, model: 'ollama/first' },
+        { message: { ...first, diagnostics: [diagnostic(25)] }, expected: 25, model: 'ollama/first' },
+        { message: { ...first, provider: 'other', model: 'second' }, expected: null, model: 'other/second' },
+        { message: { ...first, model: 'second', diagnostics: undefined }, expected: null, model: 'ollama/second' },
+      ]) {
+        logs.length = 0;
+        const result = await fixture({ deltaEvents: [{ state: 'final', message: first }],
+          mutateChat: value => ({ ...value, message: item.message }) }).run();
+        const provider = logs.find(row => row.event === 'native_provider_metrics');
+        assert.equal(provider.model, item.model);
+        assert.equal(provider.processingMs, item.expected);
+        assert.equal(provider.status, item.expected === null ? 'unavailable' : 'partial');
+        assert.equal(result.nativeTimings.providerProcessingMs, item.expected === null ? undefined : item.expected);
+        assert.equal(Object.hasOwn(result.nativeTimings, 'providerProcessingMs'), item.expected !== null);
+      }
     } finally { console.log = previous; }
   });
   await check('native media-only and mixed replies survive final projection without reasoning or tool observations', async () => {
