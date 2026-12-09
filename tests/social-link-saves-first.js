@@ -78,6 +78,8 @@ function sandboxFor(fields, opts) {
     calls, status, console, JSON,
     csrfToken: 'test-csrf-token',
     initAdminHelp() {},
+    compactAdminHelp() {},
+    initAdminActions() {},
     checkDbStatus() {},
     document: { getElementById: id => {
       const el = els[id] ||= { value: '', checked: false, textContent: '', className: '' };
