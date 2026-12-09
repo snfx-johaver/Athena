@@ -648,6 +648,76 @@ test('one map per role survives refresh, rehosting and stale release; quota stop
   refreshed.destroy(); car.destroy();
   assert.equal(dom.timers.size, 0); assert.equal(dom.observers.size, 0);
 });
+for (const phase of ['sdk', 'viewport']) {
+  test(`active waiter takes over a map cancelled before ${phase} readiness without another map load`, async () => {
+    const dom = mapDom(), instances = [];
+    let active = true;
+    dom.globals.globalThis = { google: { maps: {
+      importLibrary: async () => ({ ColorScheme: { DARK: 'DARK' }, RenderingType: { VECTOR: 'VECTOR', RASTER: 'RASTER' } }),
+      Map: class {
+        constructor(viewport, options) { this.viewport = viewport; this.options = options; instances.push(this); }
+        getRenderingType() { return this.options.renderingType; }
+        getMapCapabilities() { return {}; }
+        addListener() { return { remove() {} }; }
+      },
+    } } };
+    const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
+    const configuration = { configured: true, browserKey: 'fixture-key', vectorMapId: 'fixture-vector' };
+    const firstHost = dom.host(), secondHost = dom.host();
+    firstHost.size = { width: 0, height: 0 };
+    const first = createNavigatorMap(firstHost, configuration, { shouldMount: () => active });
+    const script = dom.document.head.querySelector('script');
+    const ready = dom.globals.globalThis[new URL(script.src).searchParams.get('callback')];
+    if (phase === 'viewport') {
+      ready(); await settle();
+      assert.equal(dom.observers.size, 2, 'the first caller must actually be waiting for viewport readiness');
+    }
+    const second = createNavigatorMap(secondHost, configuration, { shouldMount: () => true });
+    active = false;
+    if (phase === 'sdk') ready();
+    else dom.layout();
+    assert.equal(await first, null);
+    const map = await second;
+    assert.ok(map, `${phase}: an active waiter must not inherit the cancelled owner's null result`);
+    assert.equal(instances.length, 1, 'handoff before construction consumes only the eventual active map load');
+    assert.equal(instances[0].viewport.parentElement, secondHost);
+    assert.equal(firstHost.children.length, 0);
+    assert.equal(dom.document.head.querySelectorAll('script').length, 1);
+    map.destroy();
+    assert.equal(dom.observers.size, 0); assert.equal(dom.timers.size, 0);
+  });
+}
+test('joined callers cannot retry SDK or constructor errors after a pending slot rejects', async () => {
+  for (const phase of ['sdk', 'constructor']) {
+    const dom = mapDom();
+    let constructions = 0, imports = 0;
+    dom.globals.globalThis = { google: { maps: {
+      importLibrary: async () => {
+        imports++;
+        if (phase === 'sdk') throw new Error('SDK tripwire');
+        return { ColorScheme: { DARK: 'DARK' }, RenderingType: { VECTOR: 'VECTOR' } };
+      },
+      Map: class { constructor() { constructions++; throw new Error('constructor tripwire'); } },
+    } } };
+    const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
+    const configuration = { configured: true, browserKey: 'fixture-key', vectorMapId: 'fixture-vector' };
+    const first = createNavigatorMap(dom.host(), configuration);
+    const second = createNavigatorMap(dom.host(), configuration);
+    const settled = Promise.allSettled([first, second]);
+    const script = dom.document.head.querySelector('script');
+    dom.globals.globalThis[new URL(script.src).searchParams.get('callback')]();
+    for (const result of await settled) {
+      assert.equal(result.status, 'rejected');
+      assert.match(result.reason.message, /tripwire/);
+    }
+    const originalImports = imports;
+    await assert.rejects(createNavigatorMap(dom.host(), configuration), /tripwire/);
+    assert.equal(imports, originalImports, 'a rejected SDK/constructor slot cannot be retried');
+    assert.equal(constructions, phase === 'sdk' ? 0 : 1);
+    assert.equal(dom.document.head.querySelectorAll('script').length, 1);
+    assert.equal(dom.observers.size, 0); assert.equal(dom.timers.size, 0);
+  }
+});
 test('standard and vector maps initialize with the stock dark color scheme', async () => {
   for (const [vectorMapId, enhanced, renderer] of [
     ['', true, 'fixture-raster-rendering'],

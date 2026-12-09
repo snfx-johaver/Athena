@@ -69,6 +69,8 @@ in the existing OpenClaw runtime separately from the Athena app update.
   A document constructs at most one Navigator map and one Car map: refresh,
   configuration presentation changes, collapse, conversation switches and
   re-enabling a widget rehost the actual retained viewport/instance.
+  An active waiter can take over a cancelled pre-construction owner without a
+  second map load; SDK/constructor failures remain latched, not retried.
   **Recenter map** refits the existing map rather than requesting another load.
   The Car map explicitly requests raster rendering and waits until its widget
   is visible and in the viewport before reading configuration or constructing.

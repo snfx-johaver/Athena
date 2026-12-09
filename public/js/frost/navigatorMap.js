@@ -38,7 +38,10 @@ export async function createNavigatorMap(host, configuration, options = {}) {
   // A cancelled, not-yet-constructed map does not consume a map load.
   if (!api && state.slots.get(name) === pending) state.slots.delete(name);
   if (state.quota) throw new Error('Map quota reached');
-  return api?.attach(host, options) || null;
+  if (options.shouldMount && !options.shouldMount()) return null;
+  // Only an active waiter may take over a cancelled owner, never an SDK error.
+  if (!api) return createNavigatorMap(host, configuration, options);
+  return api.attach(host, options);
 }
 function waitForMapViewport(viewport, shouldMount, signal) {
   return new Promise((resolve, reject) => {
