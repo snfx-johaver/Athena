@@ -3,6 +3,26 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.109.2](https://github.com/snfx-johaver/Athena/compare/v5.109.1...v5.109.2) (2026-12-09)
+
+
+### Fixed
+
+* **admin:** share main login layout ([304fee7](https://github.com/snfx-johaver/Athena/commit/304fee78e0a56a2d0cfa55dadc312d114026b469))
+* **mobile:** follow shared login stylesheet extraction ([9f1a642](https://github.com/snfx-johaver/Athena/commit/9f1a64231bf88bbf6eaa1ff70a1f7f8ba315154c))
+* **navigator:** gate map layout and retry vector fallback [skip release] ([67e373e](https://github.com/snfx-johaver/Athena/commit/67e373e80128f2a2cc46bed37d3b6c6f9666365f))
+
+
+### Changed
+
+* **boards:** align target UI labels [skip release] ([0e923b5](https://github.com/snfx-johaver/Athena/commit/0e923b5930148cf2b60cd0cdc197342124203397)), closes [#631](https://github.com/snfx-johaver/Athena/issues/631)
+* **boards:** retire redundant Keeper and Pulse targets [skip release] ([e447bfb](https://github.com/snfx-johaver/Athena/commit/e447bfbd2cc024dee247acde5848da57f9488a99))
+
+
+### Maintenance
+
+* remove unused files [skip release] ([16a7df0](https://github.com/snfx-johaver/Athena/commit/16a7df07b13c4d43449c1c6e9ed3bb768438ad5a))
+
 ## [5.109.1](https://github.com/snfx-johaver/Athena/compare/v5.109.0...v5.109.1) (2026-12-09)
 
 
