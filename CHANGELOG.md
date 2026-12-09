@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.109.1](https://github.com/snfx-johaver/Athena/compare/v5.109.0...v5.109.1) (2026-12-09)
+
+
+### Fixed
+
+* stream native Chat voice answers as sentences ([7c18044](https://github.com/snfx-johaver/Athena/commit/7c180440d796e593e436eb309766502bba567b2e))
+
+
+### Maintenance
+
+* update search chat source anchors ([1852f3d](https://github.com/snfx-johaver/Athena/commit/1852f3df61fb4f2a376816ebf698a61432430fd8))
+
 ## [5.109.0](https://github.com/snfx-johaver/Athena/compare/v5.108.2...v5.109.0) (2026-12-09)
 
 
