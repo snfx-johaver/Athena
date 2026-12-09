@@ -1519,14 +1519,17 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
     codeModelError: '', codeModelEntries: [],
     nativeConversationReadOnly: false, nativeModelWriteError: false, currentNativeAgentId: 'main', nativeAgents: [],
     backgroundTasksEnabled: true,
-    nativeComposer: { applyRuntimeProgress() {}, setBusy() {} },
+    nativeComposer: { applyRuntimeProgress() {}, setBusy() {}, commit() {} },
     interactionMode: 'agent', createNativeTurnId: () => 'fixture-turn',
     isStreaming: false, pendingMcpTurnRoute: null, directCapabilityDefaults: [],
     isMcpEnabled: false, lifecycleProjector: null,
     chatHistory: [{ role: 'user', content: 'A model question.', channel: 'direct' }],
-    sendBtn: { disabled: false }, stopResponseBtn: { hidden: true }, voiceResponseBusy: false,
+    sendBtn: { disabled: false }, inputEl: { value: '', style: {} },
+    stopResponseBtn: { hidden: true }, voiceResponseBusy: false,
     messagesEl: { scrollHeight: 0 },
     resolveAgentTaskOwner: () => ({ id: 'main', name: 'Frost' }),
+    backgroundPhrase: (_request, _kind, phase) => phase === 'complete' ? 'Done. Details are in Activity.'
+      : phase === 'failed' ? 'Task failed. Details are in Activity.' : "I'm on it.",
     explicitAgentTaskExecution: () => null,
     ensureConversation: async () => 'conversation',
     publishRequestPath: () => ({ id: 'request' }),
@@ -1832,7 +1835,7 @@ async function appPendingControls(source) {
       if (!slow) native.releasePlayback();
       await started;
       const completions = native.events.filter(event => event.detail?.text ===
-        (outcome === 'failed' ? 'Background task failed: Tool result..' : 'Tool result.'));
+        (outcome === 'failed' ? 'Task failed. Details are in Activity.' : 'Done. Details are in Activity.'));
       assert.equal(completions.length, slow ? 1 : 0, 'only detached work emits background completion');
     }
   }
@@ -1867,6 +1870,39 @@ async function appPendingControls(source) {
     await started;
   }
 
+  for (const [objective, expected] of [
+    ['Research the topic for me', /^(On it|Consider|Right|Leave|I'll|Working|Very|Give|In hand|Underway)/],
+    ['Onderzoek mijn onderwerp even', /^(Komt|Ik |Laat|Ben|Moment|Wordt)/],
+  ]) {
+    const selector = require('../public/js/frost/acknowledgements');
+    const recent = [];
+    for (let index = 0; index < 5; index++) {
+      const native = appHarness(source, false, true);
+      native.sandbox.backgroundPhrase = (request, kind, phase) =>
+        selector.select({ request, kind, phase, name: 'Taylor' });
+      const start = performance.now();
+      const pending = native.sandbox.doAgentTask(objective, 'text', 'openclaw', null, { backgroundTask: true });
+      assert(performance.now() - start < 1000, 'a known background task must show its acknowledgement within one second');
+      const ack = native.messages[0].textContent;
+      assert.equal(pending.acknowledgement, ack);
+      assert.match(ack, expected);
+      assert(!recent.slice(-3).includes(ack));
+      recent.push(ack);
+      await settle();
+      native.requests[0].resolve({ ok: true, json: async () => ({ task: {
+        id: 'tool-task', status: 'running', repository_context: { nativeAgent: { runId: 'owned-run' } },
+      } }) });
+      await settle();
+      native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: 'Real result.',
+        repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+      await pending;
+      assert.equal(native.messages[0].innerHTML, 'Real result.');
+      assert.equal(native.events.length, 1);
+      assert(native.events[0].detail.text.trim().split(/\s+/).length <= 6);
+      assert.equal(native.requests.length, 1, 'completion must not submit another task');
+    }
+  }
+
   {
     const native = appHarness(source, false, true);
     const abort = new AbortController();
@@ -1897,7 +1933,9 @@ async function appPendingControls(source) {
     native.recovery.onTerminal({ id: 'timeout-task', status: 'completed', result_summary: 'A later confirmed answer.',
       repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
     assert.equal(native.events.filter(event => event.type === 'frost-response').length, 2);
-    assert.equal(native.events.at(-1).detail.text, 'A later confirmed answer.');
+    assert.equal(native.events.at(-1).detail.text, 'Done. Details are in Activity.');
+    assert.equal(native.messages[0].innerHTML, 'A later confirmed answer.',
+      'the full confirmed result remains available in chat');
   }
 
   {

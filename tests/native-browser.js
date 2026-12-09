@@ -246,12 +246,15 @@ test('native browser background acknowledgement precedes the actual result and f
   const start = source.indexOf('      function queueNativeBrowserNavigation(');
   const end = source.indexOf("\n      window.addEventListener('frost:browser-task-launch'", start);
   assert(start >= 0 && end > start);
-  for (const fail of [false, true]) {
+  for (const failure of [null, 'interrupted', 'timed out; outcome unconfirmed', 'native service unavailable']) {
     let settle;
-    const operation = new Promise((resolve, reject) => { settle = fail ? reject : resolve; });
+    const operation = new Promise((resolve, reject) => { settle = failure && failure !== 'interrupted' ? reject : resolve; });
     const messages = [], reports = [], events = [];
     const sandbox = {
       window: { SNFXNativeBrowser: ui }, browserConversationGeneration: 1,
+      backgroundPhrase: (_text, _kind, phase) => phase === 'complete' ? 'Browser opened.'
+        : phase === 'failed' ? 'Browser request returned an error.'
+          : phase === 'uncertain' ? 'Browser outcome unconfirmed.' : 'Opening the browser.',
       tryNativeBrowserNavigation: () => operation,
       appendMessage: (role, text) => messages.push({ role, text }),
       chatHistory: [], persistDurableMessage() {}, interactionMode: 'agent',
@@ -263,14 +266,98 @@ test('native browser background acknowledgement precedes the actual result and f
     vm.runInNewContext(source.slice(start, end), sandbox);
     const acknowledgement = await sandbox.queueNativeBrowserNavigation('open google.com in my browser', 'text');
     assert.equal(acknowledgement.backgroundPending, true);
-    assert.deepEqual(messages.map(row => row.text), ['open google.com in my browser', "I'm on it."]);
+    assert.deepEqual(messages.map(row => row.text), ['open google.com in my browser', 'Opening the browser.']);
+    assert.equal(acknowledgement.acknowledgement, messages[1].text);
     assert.equal(events.length, 0);
-    settle(fail ? new Error('timed out; outcome unconfirmed') : { status: 'completed' });
+    settle(failure === 'interrupted' ? null : failure ? new Error(failure) : { status: 'completed' });
     await new Promise(resolve => setImmediate(resolve));
-    assert.match(messages.at(-1).text, fail ? /could not open.*timed out/ : /Browser view opened/);
+    assert.match(messages.at(-1).text, !failure ? /Browser opened/ : failure === 'interrupted' ? /unconfirmed/
+      : failure.includes('unconfirmed') ? /unconfirmed.*timed out/ : /error.*unavailable/);
     assert.equal(events.length, 1);
     assert.equal(events[0].backgroundTask, true);
-    if (fail) assert.equal(reports.at(-1).status, 'failed');
+    if (failure) {
+      assert.equal(reports.at(-1).status, 'failed');
+      assert.match(events[0].text, failure === 'interrupted' || failure.includes('unconfirmed') ? /unconfirmed/i : /error/i);
+    }
+  }
+});
+
+test('five background launches select local, distinct, language-matched acknowledgements before completion', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  const helperStart = source.indexOf('      function backgroundPhrase(');
+  const helperEnd = source.indexOf('      function acknowledgeBackgroundTask(', helperStart);
+  const queueStart = source.indexOf('      function queueNativeBrowserNavigation(');
+  const queueEnd = source.indexOf("\n      window.addEventListener('frost:browser-task-launch'", queueStart);
+  assert(helperStart >= 0 && helperEnd > helperStart && queueStart >= 0 && queueEnd > queueStart);
+  const acknowledgements = require('../public/js/frost/acknowledgements');
+  const messages = [], completions = [], operations = [];
+  const sandbox = {
+    window: { SNFXNativeBrowser: { navigationUrl: () => 'https://example.invalid/', isOpenCommand: () => true },
+      SNFXAcknowledgements: acknowledgements, FrostPersona: { userName: () => 'Taylor' } },
+    document: { documentElement: { lang: 'en' }, dispatchEvent: event => completions.push(event.detail) },
+    CustomEvent: class { constructor(_name, options) { this.detail = options.detail; } },
+    browserConversationGeneration: 1, chatHistory: [], interactionMode: 'agent',
+    inputEl: { value: '', style: {} }, persistDurableMessage() {}, reportBrowserTaskState() {},
+    appendMessage: (role, text) => messages.push({ role, text }),
+    tryNativeBrowserNavigation: () => new Promise(resolve => operations.push(resolve)),
+  };
+  vm.runInNewContext(source.slice(helperStart, helperEnd) + source.slice(queueStart, queueEnd), sandbox);
+  for (const [request, expected] of [
+    ['Open my browser', /^(Opening|Pulling|Starting|Bringing|I'll)/],
+    ['Open mijn browser', /^(Ik |De browser)/],
+  ]) {
+    const selected = [];
+    for (let index = 0; index < 5; index++) {
+      const start = performance.now();
+      const result = await sandbox.queueNativeBrowserNavigation(request, 'voice');
+      assert(performance.now() - start < 1000, 'local acknowledgement must precede the unresolved operation within one second');
+      assert.equal(result.backgroundPending, true);
+      assert.match(result.acknowledgement, expected);
+      assert(!selected.slice(-3).includes(result.acknowledgement));
+      assert(result.acknowledgement.trim().split(/\s+/).length <= 6);
+      assert.equal(messages.at(-1).text, result.acknowledgement);
+      selected.push(result.acknowledgement);
+    }
+  }
+  assert.equal(completions.length, 0, 'Acknowledgements cannot impersonate completed work');
+  for (const resolve of operations) resolve({ status: 'completed' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(completions.length, 10);
+  assert(completions.every(event => event.backgroundTask && event.text.trim().split(/\s+/).length <= 6));
+  for (const [group, expected] of [
+    [completions.slice(0, 5), /^(Done|The browser|Browser opened)/],
+    [completions.slice(5, 10), /^(Klaar|De browser|Browser geopend)/],
+  ]) {
+    const previous = [];
+    for (const event of group) {
+      assert(!previous.slice(-3).includes(event.text), 'same-context completion notices must rotate');
+      assert.match(event.text, expected);
+      previous.push(event.text);
+    }
+  }
+});
+
+test('generic local phrases enforce recent-history and personal-address quotas', () => {
+  const selector = require('../public/js/frost/acknowledgements');
+  for (const language of ['en', 'nl']) {
+    const previous = [];
+    const perPhase = { ack: [], complete: [] };
+    for (let index = 0; index < 100; index++) {
+      const phase = index % 2 ? 'complete' : 'ack';
+      const text = selector.select({ language, name: 'Taylor Example', phase });
+      assert(!previous.slice(-3).includes(text));
+      assert(text.trim().split(/\s+/).length <= 6);
+      assert(!text.includes('!'));
+      assert(!(/\bsir\b/i.test(text) && text.includes('Taylor')));
+      const window = [...previous.slice(-4), text];
+      assert(window.filter(value => /\bsir\b/i.test(value)).length <= 1);
+      assert(window.filter(value => value.includes('Taylor')).length <= 1);
+      const phaseWindow = [...perPhase[phase].slice(-4), text];
+      assert(phaseWindow.filter(value => /\bsir\b/i.test(value)).length <= 1);
+      assert(phaseWindow.filter(value => value.includes('Taylor')).length <= 1);
+      previous.push(text);
+      perPhase[phase].push(text);
+    }
   }
 });
 

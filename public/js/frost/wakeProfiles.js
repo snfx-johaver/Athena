@@ -186,6 +186,18 @@
       Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
   }
 
+  function nexusBriefText(board, now = Date.now()) {
+    if (!board || board.slug !== 'openclaw-nexus-presentation-daily-brief'
+      || board.agent_key !== 'nexus' || board.visibility !== 'private') return 'NEXUS daily brief unavailable.';
+    const executive = board.metadata?.executive;
+    const headline = typeof executive?.headline === 'string' ? executive.headline.trim().replace(/\s+/g, ' ') : '';
+    if (!headline) return 'NEXUS daily brief unavailable.';
+    const observed = Date.parse(executive.as_of), expires = Date.parse(executive.stale_after);
+    const valid = Number.isFinite(observed) && observed <= now && Number.isFinite(expires) && expires > observed;
+    const freshness = !valid ? 'Freshness unavailable.' : expires <= now ? 'This brief is stale.' : '';
+    return ['NEXUS daily brief:', headline.slice(0, 300), freshness].filter(Boolean).join(' ');
+  }
+
   function invitation(config, mode, assistant) {
     if (mode === 'off') return '';
     if (mode === 'wake-word-model') return config.modelId === 'builtin' ? 'Hey Frost' : config.modelPhrase;
@@ -193,5 +205,5 @@
     return phrase ? phrase.replace(/\{assistant\}/g, () => assistant) : '';
   }
 
-  return { PERIODS, TOKENS, defaults, normalize, repositoryName, period, matchProfile, selectResponse, render, invitation, load };
+  return { PERIODS, TOKENS, defaults, normalize, repositoryName, period, matchProfile, selectResponse, render, nexusBriefText, invitation, load };
 }));

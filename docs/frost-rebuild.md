@@ -12,6 +12,12 @@ Ordinary Chat voice turns stay foreground so native answer deltas can reach
 speech as they arrive. Explicitly delegated tasks still use the configured
 background-task behavior.
 
+Background acknowledgements and short outcome notices are selected locally from
+`public/js/frost/acknowledgements.js`; configured identity supplies any name.
+English/Dutch detection uses request text and falls back to the page language
+when ambiguous. Full task results and failure details remain in Activity and
+the owning chat; a short spoken notice is not itself proof of a result.
+
 After playback ends, follow-up listening defaults to on for eight seconds.
 Admin can turn it off or select a window of 1–30 seconds. Silence returns to
 wake-word mode; accepted speech starts the next turn. The browser requests echo

@@ -5505,32 +5505,12 @@
     }, 2500);
   });
 
-  // Test the configured AI provider (manual re-test)
-  document.getElementById('test-localai-btn').addEventListener('click', async () => {
-    // Preserve current dropdown selections before re-populating
-    const currentSelections = getCurrentModelSelections();
-    const statusEl = document.getElementById('int-localai-status');
-    statusEl.innerHTML = integrationBadge('testing', 'Connecting to model service...');
-    try {
-      const res = await fetch('/api/admin/integrations/test-localai', { method: 'POST', headers: headers() });
-      const data = await res.json();
-      if (data.ok && data.models) {
-        cachedModels = data.models;
-        statusEl.innerHTML = integrationBadge('live', `Connected — ${data.models.length} model(s) available`);
-        // Re-populate dropdowns but keep current selections
-        populateModelDropdowns(data.models, currentSelections);
-      } else {
-        statusEl.innerHTML = integrationBadge('down', data.error || 'Cannot reach the model service');
-      }
-    } catch (e) {
-      statusEl.innerHTML = integrationBadge('unknown', 'Connection error');
-    }
-  });
-
-  // Refresh model catalogue
+  // The model refresh also verifies the configured service connection.
   document.getElementById('refresh-models-btn').addEventListener('click', async () => {
     const btn = document.getElementById('refresh-models-btn');
+    const statusEl = document.getElementById('int-localai-status');
     const currentSelections = getCurrentModelSelections();
+    statusEl.innerHTML = integrationBadge('testing', 'Connecting to model service...');
     btn.disabled = true;
     btn.textContent = '⏳ Loading...';
     try {
@@ -5539,12 +5519,15 @@
       if (data.ok && data.models) {
         cachedModels = data.models;
         populateModelDropdowns(data.models, currentSelections);
+        statusEl.innerHTML = integrationBadge('live', `Connected — ${data.models.length} model(s) available`);
         btn.textContent = `✓ ${data.models.length} models loaded`;
         btn.classList.add('btn-saved');
       } else {
+        statusEl.innerHTML = integrationBadge('down', data.error || 'Cannot reach the model service');
         btn.textContent = '✕ Failed to load';
       }
     } catch {
+      statusEl.innerHTML = integrationBadge('unknown', 'Connection error');
       btn.textContent = '✕ Connection error';
     }
     setTimeout(() => {

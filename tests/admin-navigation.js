@@ -280,6 +280,20 @@ test('Sound & Music owns wake configuration without duplicating integration fiel
   }
 });
 
+test('local speech exposes one action that tests the service and refreshes its models', () => {
+  assert.doesNotMatch(html, /id="test-localai-btn"/, 'the duplicate connection action is removed');
+  assert.match(html, /id="refresh-models-btn"/, 'the model refresh action remains available');
+  const handler = js.match(/document\.getElementById\('refresh-models-btn'\)\.addEventListener\('click', async \(\) => \{[\s\S]*?\n  \}\);/)?.[0];
+  assert(handler, 'the remaining action has a handler');
+  assert.strictEqual((handler.match(/fetch\('\/api\/admin\/integrations\/test-localai'/g) || []).length, 1,
+    'the button makes one connection and model request');
+  assert.match(handler, /populateModelDropdowns\(data\.models, currentSelections\)/);
+  assert.match(handler, /int-localai-status/);
+  assert.match(handler, /integrationBadge\('live'/);
+  assert.match(handler, /integrationBadge\('down'/);
+  assert.match(handler, /integrationBadge\('unknown'/);
+});
+
 test('Architecture owns search and MCP probe controls without duplicating saved fields', () => {
   const start = html.indexOf('<div class="content-block" id="int-architecture-discovery"');
   assert(start >= 0, 'Architecture discovery card must exist');

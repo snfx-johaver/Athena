@@ -3047,7 +3047,7 @@ export class VoiceController {
             (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
             true,
           );
-          await this.speak("On it, I'll let you know.", { voiceInput: true });
+          await this.speak(agentResult.acknowledgement, { voiceInput: true });
           return;
         }
         recordVoiceActivity(

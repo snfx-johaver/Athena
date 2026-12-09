@@ -30,6 +30,35 @@ function test(name, fn) {
 
 console.log('frost-background-tasks-wiring');
 
+test('both Frost entrypoints load local phrases before their consumers', () => {
+  for (const entry of [['public', 'index.html'], ['public', 'frost', 'index.html']]) {
+    const html = fs.readFileSync(path.join(root, ...entry), 'utf8');
+    const phrases = [...html.matchAll(/<script src="\/js\/frost\/acknowledgements\.js\?v=\d+"><\/script>/g)];
+    assert.equal(phrases.length, 1, `${entry.join('/')} must load the local selector once`);
+    const appIndex = html.indexOf('<script src="/js/app.js?');
+    const frostIndex = html.indexOf('<script type="module" src="/js/frost/Frost.js?');
+    assert.ok(phrases[0].index < appIndex && appIndex < frostIndex,
+      `${entry.join('/')} must load phrases before app and Frost`);
+  }
+});
+
+test('ordinary typed Chat retains foreground audio while explicit work can run in background', () => {
+  const start = app.indexOf('var nativeInput = { attachments: attachments, draftText: inputEl.value };');
+  const end = app.indexOf("if (useBackgroundTasks && experience === 'chat'", start);
+  assert.ok(start >= 0 && end > start);
+  const admission = new Function('useBackgroundTasks', 'experience', 'isExplicitAgentDelegation',
+    'objective', 'attachments', 'inputEl', app.slice(start, end) + 'return nativeInput;');
+  for (const [enabled, experience, delegated, expected] of [
+    [true, 'chat', false, false], [true, 'chat', true, true],
+    [true, 'agent', false, true], [true, 'code', false, true],
+    [false, 'chat', true, false], [false, 'agent', false, false],
+  ]) {
+    const input = admission(enabled, experience, () => delegated, 'A request', [], { value: '' });
+    assert.equal(input.backgroundTask === true, expected,
+      `${experience}, enabled=${enabled}, delegated=${delegated}`);
+  }
+});
+
 test('voice and chat controls recognize status, safe single-task cancel, and explicit targets', () => {
   const parse = new Function('text', extractFunction(app, 'parseBackgroundTaskCommand'));
   assert.deepEqual(parse("How's it going?"), { type: 'status' });
@@ -57,7 +86,7 @@ test('background detaches only after durable task creation and recovery starts',
   const detach = source.indexOf('if (backgroundMode) detachBackgroundTurn()');
   assert.ok(recoveryStart >= 0 && detach > recoveryStart,
     'the client turn is released only after the durable task has a recovery monitor');
-  assert.match(source, /latest\.status === 'completed'[\s\S]*?Background task completed, but no result summary was returned/);
+  assert.match(source, /latest\.status === 'completed'[\s\S]*?backgroundPhrase\(objective, latest\.result_summary \? 'generic' : 'noResult', 'complete'\)/);
   assert.match(source, /Background task could not start:/);
 });
 
@@ -93,7 +122,7 @@ test('flag-off paths retain legacy routing and FORGE still uses its existing end
 });
 
 test('voice acknowledgements and completions defer to existing voice activity', () => {
-  assert.match(voice, /agentResult\?\.backgroundPending[\s\S]*?On it, I'll let you know\./);
+  assert.match(voice, /agentResult\?\.backgroundPending[\s\S]*?this\.speak\(agentResult\.acknowledgement, \{ voiceInput: true \}\)/);
   assert.match(voice, /agentResult\?\.backgroundControl[\s\S]*?result_summary/);
   assert.match(voice, /queueBackgroundSpeech\(text\)/);
   assert.match(voice, /this\.isRecording \|\| this\.isProcessing \|\| this\.isTranscribing[\s\S]*?this\._pendingModelTurn/);
