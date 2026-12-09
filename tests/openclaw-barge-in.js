@@ -1604,11 +1604,11 @@ async function appPendingControls(source) {
     }
   }
 
-  {
+  for (const voiceInput of [true, false]) {
     const direct = appHarness(source, false, true);
     const pendingReads = [];
     let completed = false;
-    const started = direct.sandbox.doChat(undefined, { voiceInput: true })
+    const started = direct.sandbox.doChat(undefined, { voiceInput })
       .then(() => { completed = true; });
     direct.requests[0].resolve({ ok: true, headers: new Headers(), body: { getReader() {
       return { read: () => new Promise(resolve => pendingReads.push(resolve)) };
@@ -1621,7 +1621,8 @@ async function appPendingControls(source) {
     };
     await sendFrame('data: {"choices":[{"delta":{"content":"First sentence. "}}]}\n\n');
     assert.equal(direct.speechUpdates.length, 1, 'speech receives the first sentence before EOF');
-    assert.equal(direct.messages[0].innerHTML, '', 'the voice answer is hidden before playback');
+    assert.equal(direct.speechUpdates[0].options.voiceInput, voiceInput);
+    assert.equal(direct.messages[0].innerHTML, '', 'the answer is hidden before playback');
     direct.speechUpdates[0].options.onReveal('First sentence.');
     assert.equal(direct.messages[0].innerHTML, 'First sentence.', 'playback start reveals the first sentence');
     await sendFrame('data: {"choices":[{"delta":{"content":"Second sentence."}}]}\n\n');
@@ -1640,6 +1641,34 @@ async function appPendingControls(source) {
     await started;
     assert.equal(completed, true);
     assert.equal(direct.messages[0].citationsAdded, true, 'voice completion preserves citations');
+  }
+
+  {
+    const direct = appHarness(source, false, true);
+    direct.sandbox.window.Frost.voiceController.outputMuted = true;
+    const frames = ['data: {"choices":[{"delta":{"content":"Muted text."}}]}\n\n'];
+    let index = 0;
+    const started = direct.sandbox.doChat();
+    direct.requests[0].resolve({ ok: true, headers: new Headers(), body: { getReader() {
+      return { read: async () => index < frames.length
+        ? { done: false, value: Buffer.from(frames[index++]) } : { done: true } };
+    } } });
+    await started;
+    assert.equal(direct.messages[0].innerHTML, 'Muted text.');
+    assert.equal(direct.speechUpdates.length, 0);
+    assert.equal(direct.events.filter(event => event.type === 'frost-response').length, 0);
+  }
+
+  {
+    const direct = appHarness(source, false, true);
+    const started = direct.sandbox.doChat();
+    direct.requests[0].resolve({ ok: true, headers: new Headers(), body: { getReader() {
+      return { read: async () => { throw new Error('stream failure'); } };
+    } } });
+    await started;
+    assert.equal(direct.voiceEnds, 0, 'a typed stream failure must not end the active microphone conversation');
+    assert.equal(direct.speechStops, 1);
+    assert.equal(direct.messages[0].textContent, 'Model failed');
   }
 
   {
@@ -1698,7 +1727,7 @@ async function appPendingControls(source) {
       preview('A native answer. ');
       assert.equal(native.speechUpdates.length, 1, 'owned native deltas must reach speech before terminal');
       assert.equal(native.speechUpdates[0].options.voiceInput, surface === 'voice');
-      if (surface === 'voice' && outcome === 'completed') {
+      if (outcome === 'completed') {
         assert(!native.messages[0].children.some(child => child.textContent.includes('A native answer')),
           'voice preview must not reveal the answer before playback starts');
         native.speechUpdates[0].options.onReveal('A native answer.');
@@ -1720,7 +1749,7 @@ async function appPendingControls(source) {
       if (['completed', 'reconnect'].includes(outcome)) {
         assert.equal(native.speechFinishes.length, 1, 'terminal completes the existing speech owner once');
         if (surface === 'voice') assert.equal(settled, false, 'voice transport must await playback completion');
-        if (surface === 'voice' && outcome === 'completed') {
+        if (outcome === 'completed') {
           assert.equal(native.messages[0].children[0].innerHTML, '',
             'terminal answer must not render in full before playback completes');
         }
@@ -1735,6 +1764,28 @@ async function appPendingControls(source) {
       assert.equal(native.requests.filter(request => request.url === '/api/ai/chat').length, 0,
         'speech integration must not start a legacy model turn');
     }
+  }
+
+  {
+    const native = appHarness(source, false, true);
+    native.sandbox.window.Frost.voiceController.outputMuted = true;
+    const started = native.sandbox.doAgentTask('A native question.', 'text', 'openclaw');
+    await settle();
+    native.requests[0].resolve({ ok: true, json: async () => ({ task: {
+      id: 'muted-task', status: 'queued', repository_context: { nativeAgent: { runId: 'owned-run' } },
+    } }) });
+    await settle();
+    native.recovery.onEvent('task.answer_delta', { metadata: {
+      purpose: 'interactive_chat', callerComponent: 'openclawConversation',
+      correlationId: 'owned-run', runtimeRunId: 'owned-run',
+      sequence: 1, replace: true, text: 'Muted native text.',
+    } });
+    assert(native.messages[0].children.some(child => child.textContent === 'Muted native text.'));
+    native.recovery.onTerminal({ id: 'muted-task', status: 'completed', result_summary: 'Muted native text.',
+      repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+    await started;
+    assert.equal(native.speechUpdates.length, 0);
+    assert.equal(native.events.filter(event => event.type === 'frost-response').length, 0);
   }
 
   const typed = appHarness(source);

@@ -12651,14 +12651,15 @@
         var nativeTerminalBody = null;
         var nativeVoiceRender = null;
         var nativeSpeech = nativeTurn && !backgroundMode && window.Frost?.voiceController?.createNativeSpeech
+          && (surface === 'voice' || window.Frost.voiceController.outputMuted !== true)
           ? window.Frost.voiceController.createNativeSpeech({
             voiceInput: surface === 'voice', timing: voiceTiming,
-            onReveal: surface === 'voice' ? function(chunk) {
+            onReveal: function(chunk) {
               if (!ownsConversation() || turn.interrupted || turn.generation !== clientTurnGeneration) return;
               nativeVoiceSpokenText += chunk;
               if (nativeTerminalBody) nativeTerminalBody.textContent = nativeVoiceSpokenText;
               else if (nativeVoiceRender) nativeVoiceRender();
-            } : null,
+            },
           }) : null;
         var settleVoiceTask;
         var voiceTaskCompletion = surface === 'voice' ? new Promise(function(resolve) {
@@ -12918,11 +12919,11 @@
             if (waitingForNativeContinuation) {
               text = nativeContinuationNotice;
             } else if (metadata && metadata.rootTerminal === true && typeof metadata.rootAnswer === 'string') {
-              text = surface === 'voice' && nativeSpeech ? 'Finishing delegated work...'
+              text = nativeSpeech ? 'Finishing delegated work...'
                 : metadata.rootAnswer + '\n\nFinishing delegated work...';
             } else if (latest && ['native_delegation_unreconciled', 'native_root_failed_unreconciled']
               .includes(latest.error_code)) {
-              text = (latest.result_summary && !(surface === 'voice' && nativeSpeech) ? latest.result_summary + '\n\n' : '')
+              text = (latest.result_summary && !nativeSpeech ? latest.result_summary + '\n\n' : '')
                 + 'Checking unfinished work; no action has been resent.';
             } else if (metadata && ['tool_failed', 'tool_unavailable'].includes(metadata.code)) {
               text = assistantText('A tool could not complete its request. Frost is checking the next step.');
@@ -12939,7 +12940,7 @@
           var nativeAnswerSpeechReady = false;
           var nativeModelDeltaObserved = false;
           function renderNativeAnswerPreview() {
-            var visibleText = surface === 'voice' && nativeSpeech ? nativeVoiceSpokenText : nativeAnswerText;
+            var visibleText = nativeSpeech ? nativeVoiceSpokenText : nativeAnswerText;
             if (!visibleText && !nativeAnswerTruncated) return;
             if (!nativeAnswerPreview) {
               nativeAnswerPreview = document.createElement('div');
@@ -13320,7 +13321,7 @@
                   : '**' + agentLabel + ' ' + latest.status + '**'
                     + (latest.result_summary ? '\n\n' + latest.result_summary : '');
                 if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
-                if (nativeTurn && nativeSpeech && surface === 'voice' && latest.status === 'completed') {
+                if (nativeTurn && nativeSpeech && latest.status === 'completed') {
                   nativeTerminalBody = document.createElement('div');
                   nativeTerminalBody.textContent = nativeVoiceSpokenText;
                   taskMessage.replaceChildren(nativeTerminalBody);
@@ -13379,6 +13380,7 @@
                     routingReason: taskExecution.routingReason,
                   }, conversationGeneration);
                   if (!backgroundMode && surface !== 'voice' && !nativeSpeech
+                      && window.Frost?.voiceController?.outputMuted !== true
                       && latest.status === 'completed' && latest.result_summary) {
                     document.dispatchEvent(new CustomEvent('frost-response', {
                       detail: { text: latest.result_summary },
@@ -14371,14 +14373,14 @@
           var tokenCount = 0;
           var msgDiv = appendMessage('assistant', '', executionVisibility);
           var voiceInput = voiceOptions && voiceOptions.voiceInput === true;
-          if (voiceInput) {
-            var voice = window.Frost?.voiceController;
+          var voice = window.Frost?.voiceController;
+          if (voiceInput || voice?.createNativeSpeech && voice.outputMuted !== true) {
             if (!voice || typeof voice.createNativeSpeech !== 'function') {
               throw new Error('Voice playback is unavailable.');
             }
             turn.speech = voice.createNativeSpeech({
-              voiceInput: true,
-              timing: voiceOptions.timing,
+              voiceInput: voiceInput,
+              timing: voiceOptions?.timing,
               onReveal: function(chunk) {
                 if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
                 visibleVoiceText += chunk;
@@ -14472,7 +14474,9 @@
                     window._frostSetSpeaking(false);
                     window._frostSetAudioLevel(0);
                   }, 1500);
-                  if (!turn.speech) document.dispatchEvent(new CustomEvent('frost-response', { detail: { text: assistantText } }));
+                  if (!turn.speech && voice?.outputMuted !== true) {
+                    document.dispatchEvent(new CustomEvent('frost-response', { detail: { text: assistantText } }));
+                  }
                   updateRequestPath('completed', {
                     runtimeId: executionVisibility && executionVisibility.runtimeId,
                   });
@@ -14485,7 +14489,7 @@
               if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
               if (turn.speech) {
                 turn.speech.stop();
-                window.Frost.voiceController._endConversation();
+                if (voiceInput) window.Frost.voiceController._endConversation();
               }
               var reason = error && error.reason;
               var failureText = chatFailureMessage(undefined, reason,

@@ -572,7 +572,11 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     let speechStops = 0;
     const context = vm.createContext({
       nativeTurn: true,
-      nativeSpeech: { update: text => spoken.push(text), stop: () => { speechStops++; } },
+      nativeSpeech: { update: text => {
+        spoken.push(text);
+        context.nativeVoiceSpokenText = text;
+        context.nativeVoiceRender();
+      }, stop: () => { speechStops++; } },
       surface: 'text', nativeVoiceSpokenText: '', nativeVoiceRender: null,
       ownsConversation: () => true,
       turn: { generation: 7 },
@@ -606,7 +610,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     delta(2, 'foreign', { correlationId: 'foreign-run', runtimeRunId: 'foreign-run' });
     delta(2, 'mismatched runtime', { runtimeRunId: 'foreign-run' });
     delta(2, 'x'.repeat(4097));
-    assert.equal(appended.length, 2, 'foreign and oversized deltas are rejected');
+    assert.equal(appended.length, 1, 'foreign and oversized deltas are rejected');
     assert.equal(spoken.length, 1, 'foreign or malformed deltas cannot be spoken');
     delta(2, 'replacement', { replace: true });
     assert.equal(appended.at(-1).textContent, 'replacement');
