@@ -97,8 +97,21 @@ async function main() {
           vault_id: '123e4567-e89b-42d3-a456-426614174001', scope: 'private',
           captured_at: input.observed_at, snapshot: 'a'.repeat(64),
           ontology: { definitions: [{ description: 'x'.repeat(17000) }] }, records: [] };
-        await operator.keeper_knowledge_project.execute('rpc-project', projection);
-        assert.equal(requests.at(-1).url, endpoint + '/knowledge/projection');
+        const deadlines = [], originalTimeout = AbortSignal.timeout;
+        try {
+          AbortSignal.timeout = milliseconds => {
+            deadlines.push(milliseconds);
+            return originalTimeout(milliseconds);
+          };
+          await operator.keeper_knowledge_project.execute('rpc-project', projection);
+          assert.equal(requests.at(-1).url, endpoint + '/knowledge/projection');
+          await operator.keeper_graph_traverse.execute('rpc-graph-deadline', {
+            entity_id: '123e4567-e89b-42d3-a456-426614174001',
+          });
+          await operator.keeper_capabilities.execute('rpc-read-deadline', {});
+        } finally { AbortSignal.timeout = originalTimeout; }
+        assert.deepEqual(deadlines, [50000, 22000, 12000],
+          'Projection and graph work have bounded deadlines; ordinary reads keep their shorter deadline');
         await assert.rejects(make(context).keeper_knowledge_project.execute('model-project', projection),
           /native final effect authority/);
         await assert.rejects(operator.keeper_knowledge_project.execute('rpc-too-large', {

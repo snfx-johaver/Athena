@@ -872,7 +872,7 @@
       const host = document.getElementById('communication-admin');
       if (host && !host.dataset.mounting) {
         host.dataset.mounting = 'true';
-        import('/js/communication/admin.js?v=6').then(module => module.mountCommunicationAdmin(host, {
+        import('/js/communication/admin.js?v=7').then(module => module.mountCommunicationAdmin(host, {
           headers: async refresh => { if (refresh || !csrfToken) await fetchCsrf(); return headers(); },
           createHelp: createAdminHelp, initHelp: initAdminHelp,
         })).catch(error => {
@@ -2122,7 +2122,7 @@
   async function openPageImagePicker(pageId) {
     const page = getPageData().find(item => item.id === pageId);
     if (!page) return;
-    const { enhanceFrostDialog } = await import('/js/frost/dialogWindow.js?v=3');
+    const { enhanceFrostDialog } = await import('/js/frost/dialogWindow.js?v=4');
     const dialog = document.createElement('dialog');
     dialog.className = 'page-image-dialog';
     const title = 'Menu image - ' + page.label;
@@ -4072,7 +4072,7 @@
         if (refresh || !csrfToken) await fetchCsrf();
         return headers();
       });
-      const { mountNavigatorAdmin } = await import('/js/frost/navigatorAdmin.js?v=6');
+      const { mountNavigatorAdmin } = await import('/js/frost/navigatorAdmin.js?v=7');
       mountNavigatorAdmin(list, async refresh => {
         if (refresh || !csrfToken) await fetchCsrf();
         return headers();

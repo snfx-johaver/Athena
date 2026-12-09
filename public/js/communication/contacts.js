@@ -1,5 +1,5 @@
-import { widgetIcon, widgetIconButton } from '../frost/widgetIcons.js?v=6';
-import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=3';
+import { widgetIcon, widgetIconButton } from '../frost/widgetIcons.js?v=7';
+import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=4';
 import { providerIcon } from './providerIcon.js?v=1';
 import './contactsConfig.js?v=2';
 import { recordKey, analyseContacts, contactIssues, normalisePhone, formatPhone, appleReview, microsoftDraft } from './contactsQuality.js?v=1';

@@ -725,5 +725,5 @@ export function createCallsWidget(options = {}) {
     conversationChanged() { reset(conversation().id); if (active) void refresh(); },
   };
 }
-import { widgetIconButton } from './widgetIcons.js?v=6';
+import { widgetIconButton } from './widgetIcons.js?v=7';
 

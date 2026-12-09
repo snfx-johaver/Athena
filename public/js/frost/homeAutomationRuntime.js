@@ -1,9 +1,9 @@
 import './homeAutomationConfig.js?v=2';
 import './homeSecurityModel.js?v=3';
 import './homeAutomationWidgets.js?v=19';
-import { mountControlWidget } from './controlWidgets.js?v=18';
-import { widgetIcon } from './widgetIcons.js?v=6';
-import { enhanceFrostDialog } from './dialogWindow.js?v=3';
+import { mountControlWidget } from './controlWidgets.js?v=19';
+import { widgetIcon } from './widgetIcons.js?v=7';
+import { enhanceFrostDialog } from './dialogWindow.js?v=4';
 
 export function createHomeAutomationSource({ fetcher = (...args) => fetch(...args) } = {}) {
   const listeners = new Set();

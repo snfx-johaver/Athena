@@ -134,7 +134,7 @@
     }).join('') : '<p class="me-empty">No media jobs. Nothing starts automatically.</p>';
   }
   async function choosePurge() {
-    const { enhanceFrostDialog } = await import('/js/frost/dialogWindow.js?v=3');
+    const { enhanceFrostDialog } = await import('/js/frost/dialogWindow.js?v=4');
     return new Promise(resolve => {
       const dialog = root.document.createElement('dialog');
       dialog.className = 'media-executive mp-cleanup-dialog';

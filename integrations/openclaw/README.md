@@ -1115,6 +1115,11 @@ inventory, then fences capture against the vault, snapshot, ontology fingerprint
 and runtime identity. OpenClaw continues to own learning and automation; neither
 its Markdown/SQLite storage nor its runtime implementation is patched.
 
+Native Keeper requests allow up to 50 seconds for Knowledge projection and
+22 seconds for graph traversal; ordinary reads retain their 12-second deadline.
+Caller cancellation still applies. These transport deadlines do not authorize
+replaying retained input after an unconfirmed timeout.
+
 Operator/command callers use `records_detail` and `record_detail`, not the
 agent-only `records`/`record` operations. Inventory capture follows the returned
 `nextOffset` (not the requested limit), checks stable totals and query/scan

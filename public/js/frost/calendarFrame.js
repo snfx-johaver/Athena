@@ -1,5 +1,5 @@
 // Keep the opaque frame's CORS response separate from a previously cached page response.
-import { widgetIcon } from './widgetIcons.js?v=6&context=calendar';
+import { widgetIcon } from './widgetIcons.js?v=7&context=calendar';
 
 // The third-party renderer's cache is private to this frame, never browser storage.
 const cache = new Map();
@@ -30,7 +30,7 @@ class CalendarIcon extends HTMLElement {
 customElements.define('ha-icon', CalendarIcon);
 customElements.define('ha-ripple', class extends HTMLElement {});
 customElements.define('ha-card', class extends HTMLElement {});
-await import('/vendor/calendar-card-pro/calendar-card-pro.js?v=9');
+await import('/vendor/calendar-card-pro/calendar-card-pro.js?v=10');
 
 const host = document.getElementById('calendar');
 let card = null, hass = null, sequence = 0;

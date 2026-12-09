@@ -1,4 +1,4 @@
-import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=6';
+import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=7';
 import { resizeIcon } from './resizeIcon.js?v=2';
 
 let dialogSequence = 0;
