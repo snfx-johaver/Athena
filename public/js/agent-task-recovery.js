@@ -143,7 +143,7 @@
     let latestTask = task;
     let rateLimitDelay = 0;
     let backingOff = false;
-    let replaying = false;
+    let replaying = true;
 
     function taskUrl() {
       return '/api/frost/tasks/' + encodeURIComponent(task.id);
@@ -298,6 +298,7 @@
       source.onerror = function() {
         if (stopped || streamDown) return;
         streamDown = true;
+        replaying = true;
         reconnecting = true;
         options.onReconnecting(latestTask);
         void reconcile(false);

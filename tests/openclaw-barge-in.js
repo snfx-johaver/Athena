@@ -1520,6 +1520,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
     nativeConversationReadOnly: false, nativeModelWriteError: false, currentNativeAgentId: 'main', nativeAgents: [],
     backgroundTasksEnabled: true,
     nativeComposer: { applyRuntimeProgress() {}, setBusy() {}, commit() {} },
+    nativeBrowserView: null,
     interactionMode: 'agent', createNativeTurnId: () => 'fixture-turn',
     isStreaming: false, pendingMcpTurnRoute: null, directCapabilityDefaults: [],
     isMcpEnabled: false, lifecycleProjector: null,
@@ -1712,6 +1713,132 @@ async function appPendingControls(source) {
   }
 
   for (const surface of ['text', 'voice']) {
+    for (const tool of ['browser', 'web_search', 'web_fetch', 'x_search',
+      'code_execution', 'apply_patch', 'edit', 'sessions_spawn']) {
+      const native = appHarness(source, false, true);
+      const started = native.sandbox.doAgentTask('Use a tool.', surface, 'openclaw');
+      await settle();
+      native.requests[0].resolve({ ok: true, json: async () => ({ task: {
+        id: 'tool-task', status: 'running', repository_context: { nativeAgent: { runId: 'owned-run' } },
+      } }) });
+      await settle();
+      const progress = (name, runId = 'owned-run', id = 'tool-1') =>
+        native.recovery.onEvent('task.progress', { metadata: {
+          code: 'tool_started', tool: name, toolCallId: id, runtimeRunId: runId,
+        } });
+      progress(tool, 'foreign-run');
+      progress(tool, 'owned-run', 'invalid id');
+      assert(!native.messages.some(message => message.textContent === "I'm on it."),
+        'foreign or invalid tool events cannot acknowledge a task');
+      progress(tool);
+      assert(native.messages.some(message => message.textContent === "I'm on it."),
+        `${tool} must immediately acknowledge its existing owned task`);
+      assert.equal(native.sandbox.chatInFlight, false);
+      assert.equal(native.requests.length, 1, 'promotion cannot dispatch another native run');
+      if (surface === 'voice') assert.equal((await started).backgroundPending, true);
+      progress(tool);
+      native.advance(3000);
+      assert.equal(native.messages.filter(message => message.textContent === "I'm on it.").length, 1);
+      native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: 'Real tool result.',
+        repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+      await started;
+      assert.equal(native.messages[0].innerHTML, 'Real tool result.');
+      assert.equal(native.events.filter(event => event.detail?.text === 'Done. Details are in Activity.').length, 1);
+      assert.equal(native.requests.length, 1);
+    }
+  }
+
+  for (const surface of ['text', 'voice']) {
+    const native = appHarness(source, false, true);
+    const started = native.sandbox.doAgentTask('Use several tools.', surface, 'openclaw');
+    await settle();
+    native.requests[0].resolve({ ok: true, json: async () => ({ task: {
+      id: 'tool-task', status: 'running', repository_context: { nativeAgent: { runId: 'owned-run' } },
+    } }) });
+    await settle();
+    const event = (code, tool, toolCallId, parentToolCallId) => native.recovery.onEvent('task.progress', {
+      metadata: { code, tool, toolCallId, parentToolCallId, runtimeRunId: 'owned-run' },
+    });
+    event('tool_started', 'exec', 'parent');
+    event('tool_started', 'tool_call', 'deferred');
+    event('tool_started', 'memory_search', 'tool_call:parent:0123456789abcdef01234567:memory_search:1', 'parent');
+    event('tool_result_received', 'memory_search', 'tool_call:parent:0123456789abcdef01234567:memory_search:1');
+    event('tool_started', 'memory_search', 'tool_call:parent:0123456789abcdef01234567:memory_search:1', 'parent');
+    event('tool_result_received', 'exec', 'parent');
+    event('tool_started', 'exec', 'parent');
+    assert(!native.messages.some(message => message.textContent === "I'm on it."),
+      'wrappers and a replayed logical call must not count as multiple steps');
+    event('tool_started', 'exec', 'second-exec');
+    assert(native.messages.some(message => message.textContent === "I'm on it."),
+      'a second distinct logical tool must immediately acknowledge multi-step work');
+    assert.equal(native.requests.length, 1, 'multi-step handoff must retain the existing run');
+    if (surface === 'voice') assert.equal((await started).backgroundPending, true);
+    native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: 'Real result.',
+      repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+    await started;
+  }
+
+  for (const phase of ['initial', 'reconnect']) {
+    for (const outcome of ['active', 'finished', 'terminal']) {
+      const native = appHarness(source, false, true);
+      const started = native.sandbox.doAgentTask('Use a tool.', 'text', 'openclaw');
+      await settle();
+      native.requests[0].resolve({ ok: true, json: async () => ({ task: {
+        id: 'tool-task', status: 'running', repository_context: { nativeAgent: { runId: 'owned-run' } },
+      } }) });
+      await settle();
+      if (phase === 'reconnect') native.recovery.onReconnecting();
+      native.recovery.onReplayStart();
+      const event = code => native.recovery.onEvent('task.progress', {
+        metadata: { code, tool: 'browser', toolCallId: 'tool-1', runtimeRunId: 'owned-run' },
+      }, true);
+      event('tool_started');
+      assert(!native.messages.some(message => message.textContent === "I'm on it."),
+        'a replayed start alone must not acknowledge before the replay boundary');
+      if (outcome !== 'active') event('tool_result_received');
+      if (outcome === 'terminal') native.recovery.onEvent('task.completed', {}, true);
+      native.recovery.onReplayComplete();
+      assert.equal(native.messages.some(message => message.textContent === "I'm on it."), outcome === 'active',
+        'only an active replayed tool may be acknowledged at the replay boundary');
+      native.advance(3000);
+      assert.equal(native.messages.some(message => message.textContent === "I'm on it."), outcome === 'active',
+        'completed replay must not arm a fallback timer');
+      native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: 'Real result.',
+        repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+      if (outcome !== 'active') { await settle(); native.releasePlayback(); }
+      await started;
+      assert.equal(native.requests.length, 1, 'replay must not submit another native turn');
+    }
+  }
+
+  {
+    const native = appHarness(source, false, true);
+    const started = native.sandbox.doAgentTask('Use several tools.', 'text', 'openclaw');
+    await settle();
+    native.requests[0].resolve({ ok: true, json: async () => ({ task: {
+      id: 'tool-task', status: 'running', repository_context: { nativeAgent: { runId: 'owned-run' } },
+    } }) });
+    await settle();
+    native.recovery.onReplayStart();
+    const replay = (code, tool, toolCallId, parentToolCallId) =>
+      native.recovery.onEvent('task.progress', {
+        metadata: { code, tool, toolCallId, parentToolCallId, runtimeRunId: 'owned-run' },
+      }, true);
+    replay('tool_started', 'exec', 'first');
+    replay('tool_started', 'memory_get', 'nested', 'first');
+    replay('tool_result_received', 'memory_get', 'nested', 'first');
+    replay('tool_result_received', 'exec', 'first');
+    replay('tool_started', 'exec', 'second');
+    native.recovery.onReplayComplete();
+    assert(native.messages.some(message => message.textContent === "I'm on it."),
+      'an active second distinct exec must be acknowledged after replay, not counted as a nested alias');
+    assert.equal(native.requests.length, 1);
+    native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: 'Real result.',
+      repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+    await started;
+  }
+
+  for (const surface of ['text', 'voice']) {
     const native = appHarness(source);
     const started = native.sandbox.doAgentTask('A native question.', surface, 'openclaw');
     await settle();
@@ -1859,7 +1986,7 @@ async function appPendingControls(source) {
     if (stop === 'unconfirmed') {
       native.recovery.onSnapshot({ error_code: 'native_submission_unknown' });
       native.recovery.onEvent('task.progress', { metadata: {
-        code: 'tool_started', toolCallId: 'tool-2', runtimeRunId: 'owned-run',
+        code: 'tool_started', tool: 'browser', toolCallId: 'tool-2', runtimeRunId: 'owned-run',
       } });
     }
     native.advance(3000);
@@ -2167,8 +2294,15 @@ async function runAppControls() {
       'pending delegated turn must visibly retain'],
     ['confirmed attribution', 'if (task) taskExecution = agentTaskVisibility(task, false);',
       '/* receipt identity ignored */', 'confirmed task owner must override'],
-    ['slow tool deadline', '}, 3000));', '}, 3001));',
+    ['slow tool deadline', 'setTimeout(promoteNativeTool, 3000)', 'setTimeout(promoteNativeTool, 3001)',
       'a tool active for three seconds must be acknowledged'],
+    ['immediate tool promotion', "'apply_patch', 'edit', 'sessions_spawn'].includes(progress.tool)",
+      "'apply_patch', 'edit', 'sessions_spawn'].includes('disabled')",
+      'must immediately acknowledge its existing owned task'],
+    ['multi-step promotion', '&& observedNativeTools.size > 1)', '&& false)',
+      'a second distinct logical tool must immediately acknowledge'],
+    ['completed replay suppression', 'if (replaying) {', 'if (false) {',
+      'a replayed start alone must not acknowledge before the replay boundary'],
   ];
   for (const [name, needle, replacement, expectedFailure] of mutations) {
     assert(appSource.includes(needle), `app mutation did not match: ${name}`);
