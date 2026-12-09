@@ -356,13 +356,19 @@ Widgets' default repository. Add repositories individually using `owner/reposito
 or a GitHub repository URL; existing saved lists remain supported. Public
 repositories work without a token (with lower GitHub rate limits). Private
 repositories reuse Admin Widgets' encrypted token: select every briefing
-repository and grant read-only Issues and Metadata permissions, including
+repository and grant read-only Issues, Pull requests and Metadata permissions, including
 organization approval where required. **Check GitHub access** checks the current
 form without saving it, verifies every repository and reports actionable
 authentication, repository-access, network or rate-limit failures. Save the wake
 experience after a successful check.
 It counts issues created within the selected 1–168-hour window that are still
-open, excludes pull requests and reports unavailable checks rather than zero.
+open and excludes pull requests. The default wake also reads the private NEXUS
+Daily Brief headline, marking stale or unknown freshness, and reports open pull
+requests, pull requests with failing commit status, requested reviews and assigned
+items in the configured repositories. Commit status is not a complete audit of
+all CI checks. Review and assignment counts require an authenticated GitHub
+user; otherwise they are explicitly unavailable. Source failures are reported
+as unavailable rather than zero.
 This is not an unread/since-last-visit count. Apart from the explicit Admin check,
 checks occur only when a matching wake card needs them, with a short cache; they
 never interrupt an idle assistant or write to GitHub. All wake configuration stays in PostgreSQL and uploaded

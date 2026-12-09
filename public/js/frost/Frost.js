@@ -5660,25 +5660,35 @@ async function setupVoice() {
       if (!config) throw new Error('Wake reply settings are unavailable');
       if (!selected) return '';
       const hour = new Date().getHours();
+      const profile = config.profiles.find(item => item.id === selected);
+      const wantsBrief = selected === config.modelProfileId
+        || profile?.responses.some(item => item.condition === 'github-issues');
+      const nexus = wantsBrief ? sharedFetchWithDeadline(
+        '/api/boards/openclaw-nexus-presentation-daily-brief',
+        { cache: 'no-store', credentials: 'same-origin' }, 4500
+      ).then(result => window.FrostWakeProfiles.nexusBriefText(result.ok ? result.data?.board : null))
+        .catch(error => {
+          console.warn('[Frost] NEXUS wake brief unavailable:', error.message);
+          return 'NEXUS daily brief unavailable.';
+        }) : Promise.resolve('');
+      let greeting;
       try {
         const query = new URLSearchParams({ profile: selected, hour: String(hour) });
         const response = await sharedFetchWithDeadline('/api/instance/voice/greeting?' + query,
           { cache: 'no-store', credentials: 'same-origin' }, 4500);
         if (!response.ok || typeof response.data?.text !== 'string') throw new Error('Wake greeting could not be loaded');
         if (response.data.warning) console.warn('[Frost] Wake briefing:', response.data.warning);
-        return response.data.text;
+        greeting = response.data.text;
       } catch (error) {
         console.warn('[Frost] Using local wake replies; briefing request failed:', error.message);
-        const profile = config.profiles.find(item => item.id === selected);
         const response = profile && window.FrostWakeProfiles.selectResponse(profile, hour);
         const fallback = response ? window.FrostWakeProfiles.render(response.text, {
           name: window.FrostPersona.userName(), assistant: window.FrostPersona.assistantName(),
           timeOfDay: window.FrostWakeProfiles.period(hour), hours: config.github.hours,
         }) : '';
-        const warning = config.github.enabled && profile?.responses.some(item => item.condition === 'github-issues')
-          ? 'Your GitHub briefing is currently unavailable.' : '';
-        return [fallback, warning].filter(Boolean).join(' ');
+        greeting = [fallback, wantsBrief ? 'GitHub unavailable.' : ''].filter(Boolean).join(' ');
       }
+      return [greeting, await nexus].filter(Boolean).join(' ');
     }).catch(error => {
       console.error('[Frost] Wake greeting failed:', error.message);
       setStatus('Wake greeting unavailable');

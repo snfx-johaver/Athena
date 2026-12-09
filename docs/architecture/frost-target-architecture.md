@@ -14,12 +14,12 @@ Source: *Frost now.pptx* (deck dated 07-12-2026, boards revised; text regenerate
 
 | Mode | Path | Long work |
 |---|---|---|
-| **Chat** | Synchronous direct provider / MCP turn (`resolveMcpTurnRoute`). Selected provider and enabled MCP profiles only. | None. Stays synchronous; "stop that" can cancel an active Agent/Code task. |
+| **Chat** | Quick replies use the selected provider and enabled MCP profiles. Native OpenClaw turns use the existing durable task and retain their conversation identity. | Acknowledge promptly; tool work expected to exceed 3 seconds moves to the existing durable task in the background, with progress and a later result or failure. "Stop that" can cancel an active task. |
 | **Agent** | Text and voice via `/api/frost/tasks` → agentRouter / agentFabric → native OpenClaw turn. | Durable background task, steer / cancel by chat or voice. |
 | **Code: Quick** | Native OpenClaw turn as Frost's main identity in an isolated managed worktree; 2 to 15 min timeout (default 10). | Runs in the turn; result appears in Changes. |
 | **Code: Deliver** | FORGE drafts the issue (tool-free plan); the operator confirms once; Athena creates one labelled issue assigned to GitHub Copilot with a dedicated server token. | Durable FORGE task; Copilot builds the PR; board tracks PR and CI. FORGE never merges or deploys. |
 
-`frost.backgroundTasks` (Admin: **Background Tasks**, default ON) enables durable tasks for Agent and Code; Off restores legacy routing. It is separate from Keeper **Background AI** (default Off).
+`frost.backgroundTasks` (Admin: **Background Tasks**, default ON) enables background task handling in Chat, Agent and Code; Off restores legacy routing. It is separate from Keeper **Background AI** (default Off).
 
 ## 2. Frost Life Council: 12 personas
 

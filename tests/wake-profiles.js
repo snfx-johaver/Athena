@@ -5,6 +5,7 @@ const { test } = require('node:test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const express = require('express');
 const profiles = require('../public/js/frost/wakeProfiles');
 const { inspectWakeModel, MAX_WAKE_MODEL_BYTES } = require('../lib/wakeModel');
@@ -269,6 +270,7 @@ test('failed file or catalogue deletion retains a discoverable, retryable model 
 
 test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count pull requests as new issues', async t => {
   let calls = 0, credentialReads = 0;
+  const searches = [];
   const f = await fixture(t, {
     readGithubCredentials: () => { credentialReads++; return { token: 'fixture', repository: 'owner/repo' }; },
     fetchImpl: async (url, options) => {
@@ -284,8 +286,12 @@ test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count p
       assert.equal(parsed.searchParams.get('per_page'), '1');
       return { ok: true, json: async () => [] };
     }
+    if (parsed.pathname === '/user') return { ok: true, json: async () => ({ login: 'reader' }) };
     const query = parsed.searchParams.get('q');
-    assert.match(query, /repo:owner\/first repo:owner\/second is:issue is:open created:>=/);
+    searches.push(query);
+    assert.match(query, /^repo:owner\/first repo:owner\/second /);
+    if (query.includes('review-requested:')) assert.match(query, /review-requested:reader/);
+    if (query.includes('assignee:')) assert.match(query, /assignee:reader/);
     return { ok: true, json: async () => ({ total_count: 7, incomplete_results: false }) };
   } });
   const config = profiles.defaults();
@@ -298,13 +304,20 @@ test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count p
   assert.match(result.data.text, /last 12 hours: 7/);
   assert.deepEqual(result.data.github.repositories, ['owner/first', 'owner/second']);
   await f.request('/greeting?profile=briefing&hour=10');
-  assert.equal(calls, 3, 'Concurrent/repeated wakes reuse the access probes and count in the short bounded cache');
+  assert.match(result.data.text, /7 open pull requests; 7 with failing status; 7 review requests and 7 assigned items/);
+  assert.equal(searches.length, 5);
+  assert(searches.some(query => /is:issue is:open created:>=/.test(query)));
+  assert(searches.some(query => /is:pr is:open$/.test(query)));
+  assert(searches.some(query => /is:pr is:open status:failure$/.test(query)));
+  assert(searches.some(query => /is:pr is:open review-requested:reader$/.test(query)));
+  assert(searches.some(query => /is:open assignee:reader$/.test(query)));
+  assert.equal(calls, 8, 'Concurrent/repeated wakes reuse the bounded GitHub evidence');
   const welcome = await f.request('/greeting?profile=welcome&hour=9');
   assert.match(welcome.data.text, /last 12 hours: 7/, 'Enabling briefings must also work with the default wake card');
   const before = credentialReads;
   await f.request('/greeting?profile=ready&hour=9');
   assert.equal(credentialReads, before, 'Unconditional cards must not enter the briefing path, even with cached data');
-  assert.equal(calls, 3, 'Unconditional cards do not make contextual requests');
+  assert.equal(calls, 8, 'Unconditional cards do not make contextual requests');
   assert.equal((await f.request('/greeting?profile=welcome&hour=24')).status, 400);
 });
 
@@ -319,7 +332,7 @@ test('public repositories work without credentials and Admin checks validate uns
       const parsed = new URL(url);
       if (parsed.pathname === '/repos/owner/public/issues') return { ok: true, json: async () => [] };
       assert.equal(parsed.pathname, '/search/issues');
-      assert.match(parsed.searchParams.get('q'), /^repo:owner\/public is:issue is:open created:>=/);
+      assert.match(parsed.searchParams.get('q'), /^repo:owner\/public /);
       return { ok: true, json: async () => ({ total_count: 2, incomplete_results: false }) };
     },
   });
@@ -332,12 +345,13 @@ test('public repositories work without credentials and Admin checks validate uns
   assert.deepEqual(result.data.github.repositories, ['owner/public']);
   assert.equal(f.values.has('wakeProfiles'), false, 'A diagnostic must not save the form');
   await check();
-  assert.equal(calls, 4, 'An explicit check must bypass a previously cached success');
+  assert.equal(calls, 8, 'An explicit check must bypass a previously cached success');
   await f.save({ ...profiles.defaults(), github });
   const greeting = await f.request('/greeting?profile=briefing&hour=9');
   assert.match(greeting.data.text, /last 24 hours: 2/);
   assert.equal(greeting.data.warning, null);
-  assert.equal(calls, 4);
+  assert.match(greeting.data.text, /review requests and assigned items unavailable/);
+  assert.equal(calls, 8);
 });
 
 test('GitHub access diagnostics retain authentication guards and give actionable failures without partial success', async t => {
@@ -371,7 +385,7 @@ test('GitHub access diagnostics retain authentication guards and give actionable
     await f.save(config);
     const greeting = await f.request('/greeting?profile=briefing&hour=9');
     assert.equal(greeting.data.github, null);
-    assert.match(greeting.data.warning, /Check GitHub access/);
+    assert.equal(greeting.data.warning, 'GitHub unavailable.');
   }
 });
 
@@ -404,10 +418,70 @@ test('a failed or incomplete important-update check is spoken as unavailable, ne
     await f.save(config);
     const response = await f.request('/greeting?profile=briefing&hour=14');
     assert.equal(response.status, 200);
-    assert.match(response.data.text, /briefing is currently unavailable/);
+    assert.match(response.data.text, /GitHub unavailable\./);
     assert.equal(response.data.github, null);
     assert.doesNotMatch(response.data.text, /issues.*: 0/);
   }
+});
+
+test('one wake speaks the NEXUS brief and GitHub attention, or keeps the brief when GitHub fails', async t => {
+  const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
+  const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
+  const wake = frost.match(/  function openWakePanel\(profileId\) \{[\s\S]*?\n  \}/);
+  const greet = voice.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m);
+  assert(wake && greet, 'The shipped wake and speech entry points must be exercised');
+  const greetImpl = vm.runInNewContext(`({${greet[0]}}).greet`);
+  const now = Date.now();
+  const board = { slug: 'openclaw-nexus-presentation-daily-brief', agent_key: 'nexus', visibility: 'private',
+    metadata: { executive: { headline: 'Calendar and priorities are ready.',
+      as_of: new Date(now - 1000).toISOString(), stale_after: new Date(now + 60000).toISOString() } } };
+  for (const fail of [false, true]) {
+    const f = await fixture(t, {
+      readGithubCredentials: () => ({ token: 'fixture', repository: 'owner/repo' }),
+      fetchImpl: async url => {
+        if (fail) throw new Error('GitHub unavailable fixture');
+        const parsed = new URL(url);
+        if (parsed.pathname.startsWith('/repos/')) return { ok: true, json: async () => [] };
+        if (parsed.pathname === '/user') return { ok: true, json: async () => ({ login: 'reader' }) };
+        const query = parsed.searchParams.get('q');
+        const total = query.includes('status:failure') ? 1 : query.includes('review-requested:') ? 2
+          : query.includes('assignee:') ? 3 : query.includes('is:pr') ? 4 : 0;
+        return { ok: true, json: async () => ({ total_count: total, incomplete_results: false }) };
+      },
+    });
+    const config = profiles.defaults();
+    config.github.enabled = true;
+    await f.save(config);
+    const selected = profiles.matchProfile('Hey Nova', config.profiles, 'Nova').profileId;
+    const spoken = [];
+    let task;
+    const controller = {
+      beginConversation() { this.conversationActive = true; },
+      _pauseTriggerSources() {}, _setState() {},
+      speak(text) { spoken.push(text); },
+      greet(resolve) { task = greetImpl.call(this, resolve); return task; },
+    };
+    const context = {
+      panel: null, orb: null, URLSearchParams, console, setStatus() {},
+      window: { FrostWakeProfiles: profiles }, VOICE_CONFIG: { WAKE_PROFILES: config },
+      voiceController: controller,
+      sharedFetchWithDeadline: async url => {
+        if (url.startsWith('/api/boards/')) return { ok: true, data: { board } };
+        const result = await f.request(url.replace('/api/instance/voice', ''));
+        return { ok: result.status === 200, data: result.data };
+      },
+    };
+    vm.runInNewContext(wake[0] + '\nopenWakePanel(profileId);', { ...context, profileId: selected });
+    await task;
+    assert.equal(spoken.length, 1, 'One wake must produce one greeting');
+    assert.match(spoken[0], /NEXUS daily brief: Calendar and priorities are ready/);
+    if (fail) assert.match(spoken[0], /GitHub unavailable\./);
+    else assert.match(spoken[0], /4 open pull requests; 1 with failing status; 2 review requests and 3 assigned items/);
+  }
+  assert.match(profiles.nexusBriefText({ ...board, metadata: { executive: {
+    ...board.metadata.executive, stale_after: new Date(now - 1).toISOString(),
+  } } }, now), /stale/);
+  assert.equal(profiles.nexusBriefText({ ...board, visibility: 'public' }, now), 'NEXUS daily brief unavailable.');
 });
 
 test('briefing editor adds and removes individual repositories, normalizes pasted URLs and reports access errors inline', async () => {
