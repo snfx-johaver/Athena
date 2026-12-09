@@ -195,25 +195,30 @@ function communicationCronPatch(job) {
       + 'Do not read sources, publish boards, send messages, change grants or create schedules. Report this job as retired.';
   } else {
     const brief = 'persona=nexus; boardId=daily-brief; title=Daily Brief + Tasks';
+    const previousBrief = 'persona=nexus; boardId=daily-brief; title=Daily Brief + Open Loops';
     const communication = 'persona=nexus; boardId=communication; title=Communication';
     message = job.payload.message;
     const targets = message.split(/\r?\n/).filter(line => /^persona=/.test(line));
-    if (targets.filter(line => line === brief).length !== 1
-        || message.split(brief).length !== 2 || message.split(communication).length > 2
-        || targets.some(line => line !== brief && line !== communication)
+    const installedBriefs = targets.filter(line => line === brief || line === previousBrief);
+    if (installedBriefs.length !== 1
+        || message.split(installedBriefs[0]).length !== 2 || message.split(communication).length > 2
+        || targets.some(line => line !== brief && line !== previousBrief && line !== communication)
         || /persona=hearth;|boardId=household-pulse;/.test(message)) {
       throw new Error('Missing or ambiguous installed NEXUS board targets; inspect the actual job before migration');
     }
+    if (installedBriefs[0] === previousBrief) message = message.replace(previousBrief, brief);
     const guidance = DOMAIN_SOURCE_GUIDANCE.nexus;
     const lines = message.split(/\r?\n/);
-    if (lines.filter(line => line === guidance).length > 1
-        || message.split(guidance).length > 2
+    const previousGuidance = guidance.replace('Daily Brief + Tasks', 'Daily Brief + Open Loops');
+    const installedGuidance = [guidance, previousGuidance].filter(value => lines.includes(value));
+    if (installedGuidance.length > 1
+        || installedGuidance.some(value => lines.filter(line => line === value).length > 1)
         || message.split('Communication is a separate private NEXUS board').length > 2
         || (message.includes('Communication is a separate private NEXUS board')
-          && !lines.includes(guidance))) {
+          && installedGuidance.length !== 1)) {
       throw new Error('Missing or ambiguous installed Communication guidance; inspect the actual job before migration');
     }
-    for (const line of [communication, guidance]) {
+    for (const line of [communication, ...installedGuidance]) {
       if (!lines.includes(line)) continue;
       let start = message.indexOf(line);
       let end = start + line.length;
