@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.109.3](https://github.com/snfx-johaver/Athena/compare/v5.109.2...v5.109.3) (2026-12-09)
+
+
+### Fixed
+
+* **navigator:** retain usable map after vector fallback ([#639](https://github.com/snfx-johaver/Athena/issues/639)) ([243eed3](https://github.com/snfx-johaver/Athena/commit/243eed38bec802d3b56c9f21c6c34fe1c7b10f51))
+
 ## [5.109.2](https://github.com/snfx-johaver/Athena/compare/v5.109.1...v5.109.2) (2026-12-09)
 
 
