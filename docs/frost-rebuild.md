@@ -38,6 +38,17 @@ numbers are logged, never answer content or credentials. `elapsedMs` is local
 to the labeled browser/server clock and that operation's start: compare stages
 within that clock domain, never subtract browser and server timestamps.
 Missing first-delta/playing records are not a synthetic zero-duration success.
+Native records identify the app version, millisecond units and runtime-reported
+model (`null` until reported). A `native_model_selected` record marks model
+changes so different models are not silently pooled. The terminal
+`native_provider_metrics` record explicitly reports load, prefill and provider
+first-token durations as unavailable: the observed stock Gateway contract does
+not retain these provider substages. Neither the `starting_model` status nor
+its gap to the first answer delta measures provider load, prefill or reasoning.
+Unrecognized provider-looking usage fields are not treated as a supported
+timing receipt. Production percentiles must identify the deployed revision,
+model, time window and eligible sample count, excluding synthetic acceptance
+turns and separating before/after cohorts; an empty cohort has no percentiles.
 Sentence buffering, single-flight synthesis, retries and follow-up timing are
 unchanged.
 

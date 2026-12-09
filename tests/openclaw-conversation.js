@@ -396,7 +396,15 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.equal(logs.at(-1).outcome, 'ok');
       assert.equal(logs.at(-1).submission, 'terminal');
       assert(logs.every(row => row.clock === 'server' && row.turn === 'reserved-run'
+        && row.unit === 'ms' && row.appVersion === require('../package.json').version
         && Number.isFinite(row.elapsedMs) && row.elapsedMs >= 0));
+      const provider = logs.find(row => row.event === 'native_provider_metrics');
+      assert.equal(provider.status, 'unavailable');
+      assert.equal(provider.reason, 'not_reported_by_runtime');
+      assert.equal(provider.loadMs, null);
+      assert.equal(provider.prefillMs, null);
+      assert.equal(provider.firstTokenMs, null);
+      assert.equal(provider.model, null, 'An unknown model must not become the requested or default model');
       assert.doesNotMatch(JSON.stringify(logs), /private-answer-tripwire|Original public-only user intent|sessionKey|password/);
       for (const [failure, submission] of [['sessions.describe', 'not_submitted'], ['chat.send', 'submission_unknown']]) {
         logs.length = 0;
@@ -405,7 +413,28 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
         assert.equal(returned.outcome, 'failed');
         assert.equal(returned.submission, submission);
         assert(!logs.some(row => row.event === 'native_terminal' || row.event === 'native_completed'));
+        assert.equal(logs.find(row => row.event === 'native_provider_metrics').reason,
+          submission === 'not_submitted' ? 'native_not_submitted' : 'not_reported_by_runtime');
       }
+    } finally { console.log = previous; }
+  });
+  await check('provider-looking payloads cannot fabricate substages or contaminate model cohorts', async () => {
+    const previous = console.log, logs = [];
+    console.log = (...args) => { if (args[0] === '[Frost] latency') logs.push(JSON.parse(args[1])); };
+    try {
+      await fixture({ deltaEvents: [
+        { state: 'delta', deltaText: 'answer', message: { role: 'assistant', provider: 'ollama', model: 'fixture' },
+          usage: { load_duration: 0, prompt_eval_duration: 1000000, firstTokenMs: 1 } },
+        { state: 'delta', sessionKey: 'foreign', message: { role: 'assistant', provider: 'foreign', model: 'not-owned' } },
+        { state: 'delta', agentId: 'foreign', message: { role: 'assistant', provider: 'foreign', model: 'not-owned' } },
+        { state: 'delta', message: { role: 'user', provider: 'foreign', model: 'not-owned' } },
+      ], mutateChat: value => ({ ...value, usage: { load_duration: 4, prompt_eval_duration: 5, firstTokenMs: 6 } }) }).run();
+      assert.deepEqual(logs.filter(row => row.event === 'native_model_selected').map(row => row.model), ['ollama/fixture']);
+      assert.equal(logs.find(row => row.event === 'native_returned').model, 'ollama/fixture');
+      const provider = logs.find(row => row.event === 'native_provider_metrics');
+      assert.equal(provider.status, 'unavailable');
+      assert.deepEqual([provider.loadMs, provider.prefillMs, provider.firstTokenMs], [null, null, null]);
+      assert.doesNotMatch(JSON.stringify(logs), /not-owned|load_duration|prompt_eval_duration/);
     } finally { console.log = previous; }
   });
   await check('native media-only and mixed replies survive final projection without reasoning or tool observations', async () => {
