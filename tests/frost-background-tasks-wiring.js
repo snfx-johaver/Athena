@@ -57,7 +57,7 @@ test('background detaches only after durable task creation and recovery starts',
   const detach = source.indexOf('if (backgroundMode) detachBackgroundTurn()');
   assert.ok(recoveryStart >= 0 && detach > recoveryStart,
     'the client turn is released only after the durable task has a recovery monitor');
-  assert.match(source, /latest\.status === 'completed'[\s\S]*?Background task completed, but no result summary was returned/);
+  assert.match(source, /latest\.status === 'completed'[\s\S]*?backgroundPhrase\(objective, latest\.result_summary \? 'generic' : 'noResult', 'complete'\)/);
   assert.match(source, /Background task could not start:/);
 });
 
@@ -93,7 +93,7 @@ test('flag-off paths retain legacy routing and FORGE still uses its existing end
 });
 
 test('voice acknowledgements and completions defer to existing voice activity', () => {
-  assert.match(voice, /agentResult\?\.backgroundPending[\s\S]*?On it, I'll let you know\./);
+  assert.match(voice, /agentResult\?\.backgroundPending[\s\S]*?this\.speak\(agentResult\.acknowledgement, \{ voiceInput: true \}\)/);
   assert.match(voice, /agentResult\?\.backgroundControl[\s\S]*?result_summary/);
   assert.match(voice, /queueBackgroundSpeech\(text\)/);
   assert.match(voice, /this\.isRecording \|\| this\.isProcessing \|\| this\.isTranscribing[\s\S]*?this\._pendingModelTurn/);

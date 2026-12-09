@@ -11797,13 +11797,22 @@
         return request;
       }
 
-      function acknowledgeBackgroundTask(taskPromise) {
+      function backgroundPhrase(request, kind, phase) {
+        return window.SNFXAcknowledgements.select({
+          request: request, kind: kind, phase: phase || 'ack',
+          name: window.FrostPersona?.userName?.(),
+          fallbackLanguage: document.documentElement?.lang?.toLowerCase().startsWith('nl') ? 'nl' : 'en',
+        });
+      }
+
+      function acknowledgeBackgroundTask(taskPromise, request) {
         return new Promise(function(resolve, reject) {
           var settled = false;
           var timer = setTimeout(function() {
             if (settled) return;
             settled = true;
-            resolve({ status: 'background_pending', backgroundPending: true });
+            resolve({ status: 'background_pending', backgroundPending: true,
+              acknowledgement: taskPromise.acknowledgement || backgroundPhrase(request) });
           }, 700);
           Promise.resolve(taskPromise).then(function(result) {
             if (settled) return;
@@ -11887,7 +11896,7 @@
                   var chatTask = doAgentTask(text, 'voice', 'openclaw', signal, {
                     attachments: attachments, backgroundTask: delegated,
                   }, options?.voiceTiming);
-                  return delegated ? acknowledgeBackgroundTask(chatTask) : chatTask;
+                  return delegated ? acknowledgeBackgroundTask(chatTask, text) : chatTask;
                 }
                 var routedLast = chatHistory[chatHistory.length - 1];
                 if (!routedLast || routedLast.role !== 'user' || routedLast.content !== text) {
@@ -11906,7 +11915,7 @@
             var nativeTask = doAgentTask(text, 'voice', 'openclaw', signal,
               nativeInput, options?.voiceTiming);
             return nativeInput.backgroundTask
-              ? acknowledgeBackgroundTask(nativeTask) : nativeTask;
+              ? acknowledgeBackgroundTask(nativeTask, text) : nativeTask;
           })();
         }
         if (isExplicitAgentDelegation(text)) {
@@ -11919,7 +11928,7 @@
           if (!backgroundTasksOn) return doAgentTask(text, 'voice', 'openclaw', signal);
           return acknowledgeBackgroundTask(doAgentTask(text, 'voice', 'openclaw', signal, {
             backgroundTask: true,
-          }));
+          }), text);
         }
         if (interactionMode !== 'agent'
             || window.FrostPersona.simpleCommandKind(text)
@@ -11947,7 +11956,7 @@
             if (!backgroundTasksOn) return doAgentTask(text, 'voice', null, signal);
             return acknowledgeBackgroundTask(doAgentTask(text, 'voice', null, signal, {
               backgroundTask: true,
-            }));
+            }), text);
           }
           var routedLast = chatHistory[chatHistory.length - 1];
           if (!routedLast || routedLast.role !== 'user' || routedLast.content !== text) {
@@ -12048,7 +12057,7 @@
             || !window.SNFXNativeBrowser.navigationUrl(text) && !window.SNFXNativeBrowser.isOpenCommand(text)) return null;
         var generation = browserConversationGeneration;
         var operation = tryNativeBrowserNavigation(text);
-        var acknowledgement = "I'm on it.";
+        var acknowledgement = backgroundPhrase(text, 'browser');
         if (surface === 'text') {
           appendMessage('user', text);
           chatHistory.push({ role: 'user', content: text, channel: 'agent' });
@@ -12060,7 +12069,8 @@
         reportBrowserTaskState({ label: 'OpenClaw Browser', status: 'starting' });
         Promise.resolve(operation).then(function(result) {
           if (generation !== browserConversationGeneration) return;
-          var message = result ? 'Browser view opened.' : 'Browser opening was interrupted; its outcome is unconfirmed.';
+          var message = result ? backgroundPhrase(text, 'browser', 'complete')
+            : 'Browser opening was interrupted; its outcome is unconfirmed.';
           if (!result) reportBrowserTaskState({ label: 'OpenClaw Browser', status: 'failed', error: message });
           appendMessage('assistant', message);
           document.dispatchEvent(new CustomEvent('frost-response', {
@@ -12068,14 +12078,16 @@
           }));
         }).catch(function(error) {
           if (generation !== browserConversationGeneration) return;
-          var message = 'Browser could not open: ' + (error.message || 'unknown error');
+          var failure = backgroundPhrase(text, 'browser',
+            /outcome (?:is )?unconfirmed/i.test(error.message || '') ? 'uncertain' : 'failed');
+          var message = failure + ' ' + (error.message || 'Unknown error.');
           reportBrowserTaskState({ label: 'OpenClaw Browser', status: 'failed', error: message });
           appendMessage('assistant', message);
           document.dispatchEvent(new CustomEvent('frost-response', {
-            detail: { text: message, backgroundTask: true },
+            detail: { text: failure, backgroundTask: true },
           }));
         });
-        return Promise.resolve({ status: 'background_pending', backgroundPending: true });
+        return Promise.resolve({ status: 'background_pending', backgroundPending: true, acknowledgement: acknowledgement });
       }
 
       window.addEventListener('frost:browser-task-launch', function(event) {
@@ -12155,14 +12167,15 @@
             var forgeObjective = text.trim();
             if (!forgeObjective) return;
             var forgeAcknowledgement = null;
+            var forgeAcknowledgementText = null;
             if (useBackgroundTasks) {
               appendMessage('user', forgeObjective);
               chatHistory.push({ role: 'user', content: forgeObjective, channel: 'agent' });
               persistDurableMessage('user', forgeObjective, { mode: 'agent', provider: 'openclaw' });
               inputEl.value = '';
               inputEl.style.height = 'auto';
-              forgeAcknowledgement = appendMessage('assistant',
-                "On it, I'll let you know. Updates will appear in Activity.");
+              forgeAcknowledgementText = backgroundPhrase(forgeObjective);
+              forgeAcknowledgement = appendMessage('assistant', forgeAcknowledgementText);
             }
             loadForgeCodeConfig().then(function(config) {
               if (!config.repositories.length || !config.repositories.some(function(entry) {
@@ -12189,6 +12202,7 @@
               if (useBackgroundTasks) {
                 forgeInput.backgroundTask = true;
                 forgeInput.acknowledgementElement = forgeAcknowledgement;
+                forgeInput.acknowledgementText = forgeAcknowledgementText;
               }
               doAgentTask(objective, 'text', 'openclaw', null, forgeInput);
             }).catch(function(error) {
@@ -12363,7 +12377,7 @@
             ? doAgentTask(text, 'text', 'openclaw', null, { backgroundTask: true })
             : doAgentTask(text, 'text', 'openclaw');
           if (useBackgroundTasks && typeof acknowledgeBackgroundTask === 'function') {
-            acknowledgeBackgroundTask(delegatedTextTask);
+            acknowledgeBackgroundTask(delegatedTextTask, text);
           }
         } else if (isExplicitHomeAssistantControlRequest(text)
             && !(interactionMode === 'agent' && isExplicitAgentDelegation(text))) {
@@ -12411,7 +12425,7 @@
                 ? doAgentTask(text, 'text', null, null, { backgroundTask: true })
                 : doAgentTask(text, 'text');
               if (useBackgroundTasks && typeof acknowledgeBackgroundTask === 'function') {
-                acknowledgeBackgroundTask(agentTextTask);
+                acknowledgeBackgroundTask(agentTextTask, text);
               }
               return;
             }
@@ -12612,6 +12626,8 @@
         var forgeTask = nativeInput && nativeInput.forgeTask;
         var backgroundMode = typeof backgroundTasksEnabled !== 'undefined'
           && backgroundTasksEnabled === true && nativeInput?.backgroundTask === true;
+        var backgroundAcknowledgement = backgroundMode
+          ? nativeInput.acknowledgementText || backgroundPhrase(objective) : null;
         var taskAttachments = nativeInput && Array.isArray(nativeInput.attachments)
           ? nativeInput.attachments : [];
         var nativeTurn = (!forgeTask || forgeTask.action === 'confirm') && window.SNFXNativeAgentModeEnabled === true
@@ -12770,7 +12786,7 @@
           repository_context: { chatModel: taskModel },
         }, true);
         var taskMessage = nativeInput && nativeInput.acknowledgementElement || appendMessage('assistant', backgroundMode
-          ? "On it, I'll let you know. Updates will appear in Activity."
+          ? backgroundAcknowledgement
           : nativeTurn ? 'Thinking...' : 'Requesting agent task...',
           nativeTurn ? undefined : taskExecution);
         var requestPath = publishRequestPath('agent-task', objective, surface || 'text', {
@@ -12780,7 +12796,7 @@
         var contextualObjective = nativeTurn ? objective : window.SNFXChatHistoryState
           .buildAgentTaskObjective(chatHistory, objective);
         var nativeTurnId;
-        return Promise.resolve(historyWriteChain).then(function() {
+        var taskPromise = Promise.resolve(historyWriteChain).then(function() {
           if (turn.interrupted) return null;
           if (nativeTurn && nativeModelWriteError) throw new Error('The conversation settings were not saved. Select the model or thinking setting again before sending.');
           if (!ownsConversation() && !taskConversationId) return null;
@@ -12879,7 +12895,7 @@
           var agentLabel = delegatedAgentLabel(taskExecution) || 'Agent';
           if (!ownsConversation()) taskMessage = document.createElement('div');
           taskMessage.innerHTML = formatMarkdown(backgroundMode
-            ? "On it, I'll let you know.\n\nTask queued. Updates will appear in Activity."
+            ? backgroundAcknowledgement
             : nativeTurn ? 'Thinking...'
               : '**' + (task.title || 'Agent task') + '**\n\nStatus: ' + (task.status || 'queued'), 'assistant');
           if (!nativeTurn) appendExecutionVisibility(taskMessage, taskExecution);
@@ -13245,9 +13261,10 @@
                     clearNativeToolTimers();
                     clearNativeAnswerPreview(true);
                     if (nativeSpeech) { nativeSpeech.stop(); nativeSpeech = null; }
-                    var acknowledgement = "I'm on it.";
+                    var acknowledgement = backgroundPhrase(objective,
+                      nativeBrowserProgress.tool === 'browser' ? 'browserWork' : undefined);
                     appendMessage('assistant', acknowledgement);
-                    finishVoiceTask({ status: 'background_pending', backgroundPending: true });
+                    finishVoiceTask({ status: 'background_pending', backgroundPending: true, acknowledgement: acknowledgement });
                     backgroundMode = true;
                     detachBackgroundTurn();
                     if (surface !== 'voice') document.dispatchEvent(new CustomEvent('frost-response', {
@@ -13425,9 +13442,8 @@
                   || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
                 if (backgroundMode || unconfirmedOutcomeReported) {
                   var completionText = latest.status === 'completed'
-                    ? latest.result_summary || 'Background task completed, but no result summary was returned.'
-                    : 'Background task ' + String(latest.status || 'ended').replace(/_/g, ' ')
-                      + ': ' + (latest.result_summary || latest.error_code || 'terminal outcome confirmed') + '.';
+                    ? backgroundPhrase(objective, latest.result_summary ? 'generic' : 'noResult', 'complete')
+                    : backgroundPhrase(objective, 'generic', latest.status === 'cancelled' ? 'cancelled' : 'failed');
                   document.dispatchEvent(new CustomEvent('frost-response', {
                     detail: { text: completionText, backgroundTask: true },
                   }));
@@ -13506,6 +13522,8 @@
         }).then(function() {
           return voiceTaskCompletion;
         });
+        taskPromise.acknowledgement = backgroundAcknowledgement;
+        return taskPromise;
       }
 
       function showTyping() {

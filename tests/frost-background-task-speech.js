@@ -84,7 +84,17 @@ async function main() {
   assert(voiceSource.indexOf(fastCompletion[0])
     < voiceSource.indexOf('if (nativeAgentTurn && agentResult?.status === \'completed\'' ),
   'the background completion path must precede ordinary native result speech');
-  console.log('frost-background-task-speech: 4 checks passed');
+  const pending = voiceSource.match(/if \(agentResult\?\.backgroundPending\) \{([\s\S]*?)\n        \}/);
+  assert.ok(pending, 'the real pending voice branch must exist');
+  const pendingSpeech = vm.runInNewContext(`(async function(agentResult, userText, chatStarted) {${pending[1]}})`,
+    { recordVoiceActivity() {}, performance });
+  const ackSpeech = [];
+  await pendingSpeech.call({ speak: async (text, options) => ackSpeech.push({ text, options }) },
+    { backgroundPending: true, acknowledgement: 'Ik pak het op.' }, 'Zoek dit uit', performance.now());
+  assert.equal(ackSpeech.length, 1, 'the selected acknowledgement must be spoken exactly once');
+  assert.equal(ackSpeech[0].text, 'Ik pak het op.');
+  assert.equal(ackSpeech[0].options.voiceInput, true);
+  console.log('frost-background-task-speech: 5 checks passed');
 }
 
 main().catch(error => {
