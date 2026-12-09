@@ -117,7 +117,8 @@ async function constructNavigatorMap(host, configuration, {
   let viewport = createViewport(), map = null;
   const startingPosition = mapPosition(initialCenter);
   const mapOptions = {
-    center: startingPosition || { lat: 0, lng: 0 }, zoom: startingPosition ? 13 : 2, mapTypeControl: false, streetViewControl: false,
+    ...(startingPosition ? { center: startingPosition, zoom: 13 } : {}),
+    mapTypeControl: false, streetViewControl: false,
     fullscreenControl: false, gestureHandling: 'cooperative', keyboardShortcuts: true,
     colorScheme: ColorScheme.DARK,
     renderingType: vectorRequested ? RenderingType.VECTOR : RenderingType.RASTER,

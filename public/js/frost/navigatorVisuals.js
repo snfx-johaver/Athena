@@ -241,7 +241,8 @@ export async function createNavigatorVisuals(map, maps, {
   const motion = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
   let renderer = null, disposed = false, failed = false, suspended = false, visible = true, timer = null, activity = false;
   let projectionCanvas = null;
-  let level = Math.max(0, Math.min(2, quality)), autoLevel = level, expensiveFrames = 0;
+  let level = Math.max(0, Math.min(2, quality)), autoLevel = level;
+  let cpuSamples = [], cpuWindowAt = null, stableAt = null, sampledAt = null;
   let current = null, previous = null, signature = '', nodes = [], projectionDirty = true;
   const cameraMatrix = new Float64Array(16);
   let cameraWidth = 0, cameraHeight = 0;
@@ -249,7 +250,8 @@ export async function createNavigatorVisuals(map, maps, {
   let lastFrame = 0, frames = 0, ready = false;
   let requestedAt = null, redrawDelay = 0, nextFrameAt = 0;
   const telemetry = { fps: 0, frameMilliseconds: 0, drawCalls: 0, triangles: 0, particles: 0,
-    geometries: 0, textures: 0, overlayCpuMilliseconds: 0, mapCostMilliseconds: null, interactionMilliseconds: null };
+    geometries: 0, textures: 0, overlayCpuMilliseconds: 0, overlayCpuP95Milliseconds: null,
+    mapCostMilliseconds: null, interactionMilliseconds: null };
   let interactionAt = null;
   const modeColor = mode => mode === 'walking' || mode === 'cycling' ? '#50e5c0' :
     mode === 'transit' ? '#b397ff' : '#50d8ff';
@@ -300,6 +302,36 @@ export async function createNavigatorVisuals(map, maps, {
     finally { renderer = null; }
   }
   const coordinate = { lat: 0, lng: 0, altitude: 2 };
+  function resetCpuWindow() {
+    cpuSamples = []; cpuWindowAt = stableAt = sampledAt = null;
+    telemetry.overlayCpuP95Milliseconds = null;
+  }
+  function govern(started, elapsed) {
+    // Pauses and callbacks delayed by other canvases are not evidence of overlay load.
+    if (sampledAt !== null && started - sampledAt > 1000) resetCpuWindow();
+    sampledAt = started;
+    cpuWindowAt ??= started;
+    cpuSamples.push({ at: started, elapsed });
+    while (cpuSamples[0].at < started - 3000) cpuSamples.shift();
+    if (elapsed > 33) stableAt = null;
+    else if (autoLevel < level) stableAt ??= started;
+    if (started - cpuWindowAt < 3000) return;
+    const costs = cpuSamples.map(sample => sample.elapsed).sort((a, b) => a - b);
+    const p95 = costs[Math.ceil(costs.length * .95) - 1];
+    telemetry.overlayCpuP95Milliseconds = p95;
+    const minimum = Math.max(1, level - 1);
+    if (p95 > 33) {
+      if (autoLevel > minimum) {
+        autoLevel = minimum; stableAt = null;
+        onStatus('quality:' + NAVIGATOR_QUALITY[autoLevel].name);
+      }
+    } else if (autoLevel < level) {
+      if (stableAt !== null && started - stableAt >= 10000) {
+        autoLevel = level; resetCpuWindow();
+        onStatus('quality:' + NAVIGATOR_QUALITY[autoLevel].name);
+      }
+    }
+  }
   function project(model, mesh, transformer, width, height, updateTexture) {
     const count = model?.points.length || 0;
     if (count < 2) { mesh.geometry.setDrawRange(0, 0); return; }
@@ -344,6 +376,7 @@ export async function createNavigatorVisuals(map, maps, {
   function fail(error) {
     if (disposed) return;
     clearTimeout(timer); timer = null; suspended = true; ready = false; failed = true;
+    resetCpuWindow();
     telemetry.fps = telemetry.particles = telemetry.drawCalls = telemetry.triangles = 0;
     console.warn('[Frost] Navigator shared-map visual layer unavailable.', error?.message || String(error), error?.stack);
     try { overlay.setMap(null); }
@@ -358,6 +391,7 @@ export async function createNavigatorVisuals(map, maps, {
       renderer = sharedRenderer(gl, meshes);
       projectionCanvas = gl.canvas;
       suspended = false; projectionDirty = true;
+      resetCpuWindow();
     } catch (error) { failure = error; }
     if (failure) fail(failure);
     else wake();
@@ -365,6 +399,7 @@ export async function createNavigatorVisuals(map, maps, {
   overlay.onContextLost = () => {
     if (disposed) return;
     clearTimeout(timer); timer = null; suspended = true; ready = false;
+    resetCpuWindow();
     try { disposeRenderer(); onStatus('unavailable'); } catch (error) { fail(error); }
   };
   overlay.onDraw = ({ gl, transformer }) => {
@@ -434,13 +469,12 @@ export async function createNavigatorVisuals(map, maps, {
       nodeMesh.material.uniforms.uActivity.value = motion.matches ? 0 : activity ? 1 : 0;
       nodeMesh.material.uniforms.uSize.value = (highlight ? 42 : 36) * pixelRatio;
       renderer.render();
-      if (!suspended && !ready) { ready = true; onStatus('ready'); }
-      const elapsed = now() - started;
-      const delayedFrame = fps && lastFrame && started - lastFrame > 1800 / fps;
-      expensiveFrames = elapsed > 25 || delayedFrame ? expensiveFrames + 1 : Math.max(0, expensiveFrames - 1);
-      if (expensiveFrames >= 12 && autoLevel > 0) {
-        autoLevel--; expensiveFrames = 0; onStatus('quality:' + NAVIGATOR_QUALITY[autoLevel].name);
+      if (!suspended && !ready) {
+        ready = true; onStatus('ready');
+        if (autoLevel < level) onStatus('quality:' + NAVIGATOR_QUALITY[autoLevel].name);
       }
+      const elapsed = now() - started;
+      govern(started, elapsed);
       frames++;
       if (started - renderedAt >= 1000) { telemetry.fps = frames * 1000 / (started - renderedAt); renderedAt = started; frames = 0; }
       if (!fps) { telemetry.fps = 0; frames = 0; renderedAt = started; }
@@ -463,7 +497,7 @@ export async function createNavigatorVisuals(map, maps, {
     } catch (error) { failure = error; }
     if (failure) fail(failure);
   };
-  const visibility = () => { clearTimeout(timer); timer = null; if (!doc.hidden) wake(); };
+  const visibility = () => { clearTimeout(timer); timer = null; resetCpuWindow(); if (!doc.hidden) wake(); };
   doc.addEventListener('visibilitychange', visibility);
   motion.addEventListener('change', wake);
   function dispose() {
@@ -500,15 +534,19 @@ export async function createNavigatorVisuals(map, maps, {
       projectionDirty = true; wake();
     },
     activity(value) { activity = ['checking', 'working', 'thinking', 'listening', 'speaking'].includes(value); wake(); },
-    visible(value) { visible = value; clearTimeout(timer); timer = null; if (visible) wake(); },
+    visible(value) { visible = value; clearTimeout(timer); timer = null; resetCpuWindow(); if (visible) wake(); },
     interaction() { interactionAt = now(); interactionUntil = interactionAt + 1000; wake(); },
     highlight(id) { highlight = id || ''; wake(); },
     quality(value) {
       const next = Math.max(0, Math.min(2, value));
-      if (next === level && autoLevel === level) return;
-      level = next; autoLevel = level; expensiveFrames = 0; wake();
+      if (next === level) {
+        if (autoLevel < level) onStatus('quality:' + NAVIGATOR_QUALITY[autoLevel].name);
+        return;
+      }
+      level = next; autoLevel = level; resetCpuWindow(); wake();
     },
     metrics() { return { ...telemetry, quality: NAVIGATOR_QUALITY[autoLevel].name,
+      selectedQuality: NAVIGATOR_QUALITY[level].name,
       reducedMotion: motion.matches, hidden: doc.hidden, ready, sharedContext: true }; },
     screenRoute() {
       if (!ready || suspended || disposed || projectionDirty || !current || !projectionCanvas?.getBoundingClientRect) return null;

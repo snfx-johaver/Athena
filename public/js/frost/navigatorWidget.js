@@ -71,9 +71,8 @@ export function createNavigatorWidget(options = {}) {
   function updateQuality() {
     const unavailable = ['unconfigured', 'raster', 'unavailable', 'quota'].includes(visualStatus);
     const labels = ['Eco', 'Balanced', 'Cinematic'];
-    const selected = unavailable ? 0 : adaptedQuality ?? visualQuality;
     qualityLabel.textContent = unavailable ? 'Standard map only'
-      : `Map visuals: ${labels[selected]}${adaptedQuality !== null ? ' (adapted)' : ''}`;
+      : `Map visuals: ${labels[visualQuality]}${adaptedQuality !== null && adaptedQuality < visualQuality ? ' (reduced)' : ''}`;
   }
   updateQuality();
   const routeList = node('div', 'frost-navigator-routes');
@@ -463,9 +462,10 @@ export function createNavigatorWidget(options = {}) {
   function mapCenter() {
     const candidates = [
       state?.journey?.origin?.coordinates,
+      receipt?.currentLocation?.available ? state?.currentLocation?.coordinates : null,
+      receipt?.homeCoordinates,
       state?.places?.find(place => place.symbolicName === 'HOME')?.coordinates,
       state?.places?.length === 1 ? state.places[0].coordinates : null,
-      receipt?.currentLocation?.available ? state?.currentLocation?.coordinates : null,
       ...(state?.places || []).map(place => place.coordinates),
       ...(state?.dayPath || []).map(row => row.place?.coordinates),
     ];
@@ -498,7 +498,9 @@ export function createNavigatorWidget(options = {}) {
           if (status.startsWith('quality:')) {
             adaptedQuality = ['Eco', 'Balanced', 'Cinematic'].indexOf(status.slice(8));
             updateQuality();
-            mapStatus.textContent = `Google vector map. Visual quality adapted to ${status.slice(8)} to reduce rendering cost.`;
+            mapStatus.textContent = adaptedQuality < visualQuality
+              ? `Google vector map. ${['Eco', 'Balanced', 'Cinematic'][visualQuality]} visuals temporarily reduced to ${status.slice(8)} for sustained overlay CPU load.`
+              : 'Google vector map. Selected visual quality restored after stable overlay rendering.';
             return;
           }
           visualStatus = status; adaptedQuality = null; updateQuality();

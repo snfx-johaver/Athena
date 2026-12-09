@@ -757,6 +757,8 @@ test('standard and vector maps initialize with the stock dark color scheme', asy
       assert.equal(dom.globals.globalThis[callback], undefined, 'readiness callback must be removed');
     }
     const map = await pending;
+    assert.equal(constructed.at(-1).center, undefined, 'missing location must not invent a 0,0 center');
+    assert.equal(constructed.at(-1).zoom, undefined, 'missing location must not select world zoom');
     assert.equal(constructed.at(-1).colorScheme, 'fixture-dark-scheme',
       'the color scheme must be set at construction; changing it later has no effect');
     assert.equal(constructed.at(-1).mapId, vectorMapId || undefined);
@@ -1147,6 +1149,7 @@ for (const webgl2 of [false, true]) test(`shared WebGL${webgl2 ? 2 : 1} visuals 
   let overlay, shaderFailure = false, rendererCount = 0, rendererDisposals = 0;
   let bufferReleases = 0, constructorFailure = false, drawFailure = false, linkFailure = false, reducedMotion = true;
   let detached = 0, deferAdd = true;
+  let clock = 100, drawCost = 0;
   class Resource {
     constructor() { resources.add(this); this.listeners = new Set(); }
     dispose() {
@@ -1197,7 +1200,7 @@ for (const webgl2 of [false, true]) test(`shared WebGL${webgl2 ? 2 : 1} visuals 
     constructor() { overlay = this; }
     setMap(value) { if (value === null) { detached++; this.onRemove(); } else if (!deferAdd) this.onAdd(); }
     requestRedraw() {}
-  } }, { document: doc, loadThree: async () => THREE, onStatus: value => statuses.push(value), wallNow: () => at, now: () => 100 });
+  } }, { document: doc, loadThree: async () => THREE, onStatus: value => statuses.push(value), wallNow: () => at, now: () => clock });
   const visual = await create();
   assert.equal(visual.metrics().quality, 'Cinematic');
   const parameters = new Map([['DEPTH_FUNC', 'map-depth'], ['TEXTURE_BINDING_2D', 'map-texture'],
@@ -1271,6 +1274,7 @@ for (const webgl2 of [false, true]) test(`shared WebGL${webgl2 ? 2 : 1} visuals 
     },
     drawArrays(mode, start, count) {
       if (drawFailure) throw new Error('draw tripwire');
+      clock += drawCost; drawCost = 0;
       assert.ok(count > 0); assert.equal(start, 0); draws.push({ mode, count });
     },
     bindTexture: (target, value) => parameters.set('TEXTURE_BINDING_' + target.slice('TEXTURE_'.length), value),
@@ -1318,6 +1322,58 @@ for (const webgl2 of [false, true]) test(`shared WebGL${webgl2 ? 2 : 1} visuals 
   assert.ok(uploads.some(data => data.length === 256 * 4 && data.some(value => value !== 0)));
   reducedMotion = true;
   assert.ok(projections.some(point => point.lat === destination.coordinates.latitude && point.lng === destination.coordinates.longitude));
+  let frameAt = clock;
+  const draw = (cost, spacing = 250) => {
+    frameAt += spacing; clock = frameAt; drawCost = cost;
+    overlay.onDraw({ gl, transformer });
+    assert.equal(visual.metrics().overlayCpuMilliseconds, cost, 'measure actual overlay work, not the callback interval');
+  };
+  const runFrames = (duration, cost, spacing = 250) => {
+    for (let elapsed = 0; elapsed < duration; elapsed += spacing) draw(cost, spacing);
+  };
+  reducedMotion = false;
+  visual.activity('checking');
+  runFrames(6000, 1, 200);
+  assert.equal(visual.metrics().quality, 'Cinematic', 'late callbacks from other canvases must not lower quality');
+  assert.equal(visual.metrics().overlayCpuP95Milliseconds, 1);
+  runFrames(3000, 33, 50);
+  draw(80, 50);
+  runFrames(3000, 33, 50);
+  assert.equal(visual.metrics().quality, 'Cinematic', '33ms and isolated CPU spikes must not degrade the theme');
+  visual.quality(1); visual.quality(2);
+  draw(40);
+  runFrames(2750, 40);
+  assert.equal(visual.metrics().quality, 'Cinematic', 'a full three-second window is required');
+  draw(40);
+  assert.equal(visual.metrics().quality, 'Balanced');
+  assert.equal(visual.metrics().selectedQuality, 'Cinematic');
+  assert.equal(visual.metrics().overlayCpuP95Milliseconds, 40);
+  assert.equal(statuses.at(-1), 'quality:Balanced');
+  runFrames(6000, 40);
+  assert.equal(visual.metrics().quality, 'Balanced', 'continued overload must never push Cinematic to Eco');
+  visual.quality(2);
+  assert.equal(visual.metrics().quality, 'Balanced', 'routine replay of the selected theme must not bypass the governor');
+  draw(10);
+  runFrames(9750, 10);
+  assert.equal(visual.metrics().quality, 'Balanced', 'recovery needs ten complete seconds of stable frames');
+  draw(10);
+  assert.equal(visual.metrics().quality, 'Cinematic');
+  assert.equal(statuses.at(-1), 'quality:Cinematic');
+  draw(40); runFrames(3000, 40);
+  assert.equal(visual.metrics().quality, 'Balanced');
+  overlay.onContextRestored({ gl });
+  draw(1);
+  assert.equal(statuses.at(-1), 'quality:Balanced', 'context restoration must retain the reduced-theme label');
+  draw(1, 20000);
+  assert.equal(visual.metrics().quality, 'Balanced', 'a suspended callback is not ten seconds of stable frames');
+  assert.equal(visual.metrics().overlayCpuP95Milliseconds, null);
+  visual.quality(1);
+  runFrames(6000, 50);
+  assert.equal(visual.metrics().quality, 'Balanced', 'Balanced must never automatically reduce to Eco');
+  visual.quality(0); runFrames(4000, 1);
+  assert.equal(visual.metrics().quality, 'Eco', 'an explicit Eco choice must remain Eco');
+  assert.equal(visual.metrics().selectedQuality, 'Eco');
+  visual.activity('idle'); reducedMotion = true; visual.quality(2);
   for (let cycle = 0; cycle < 3; cycle++) {
     gl.lost = true; overlay.onContextLost();
     assert.equal(visual.metrics().ready, false);
@@ -2314,6 +2370,43 @@ test('empty Navigator waits for a location without loading a world map, then sta
   assert.equal(f.state().journey, null, 'centering must not create a journey');
   widget.destroy();
 });
+test('no-journey camera prefers shared location over configured Home and falls back when consent expires', async () => {
+  for (const savedPlaces of [[], [{ name: 'Home', address: 'Fixture home', placeId: 'fixture-home',
+    coordinates: destination.coordinates }]]) {
+    const dom = fixtureDom();
+    const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+    const f = fixture({ savedPlaces, symbolicPlaces: { HOME: savedPlaces.length ? origin.coordinates : destination.coordinates } });
+    const home = await f.execute({ operation: 'snapshot' });
+    assert.deepEqual(home.homeCoordinates, destination.coordinates, 'pinned Admin Home takes precedence over legacy configuration');
+    assert.equal(projectToolReceipt(home).homeCoordinates, undefined, 'private camera coordinates never enter the model receipt');
+    let loads = 0;
+    const centers = [];
+    const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id: 'home-center-fixture' }),
+      loadMapModule: async () => ({ createNavigatorMap: async (_host, _configuration, options) => {
+        loads++;
+        assert.deepEqual(options.initialCenter, destination.coordinates);
+        return { update(_journey, _places, { center }) { centers.push(center); }, destroy() {}, drivingSafe() {}, activity() {} };
+      } }),
+      fetch: async (_url, init) => new Response(JSON.stringify({
+        ...await f.execute(JSON.parse(init.body)), conversationId: 'home-center-fixture',
+        mapConfiguration: { provider: 'google', configured: true, browserKey: 'fixture-key' },
+      })) });
+    dom.document.body.append(widget.element);
+    widget.start(); await settle();
+    assert.deepEqual(centers.at(-1), destination.coordinates, 'an empty journey can center on configured Home without creating a route');
+    await f.change({ operation: 'update-journey', currentLocation: {
+      coordinates: origin.coordinates, observedAt: new Date(at).toISOString(),
+    } });
+    await widget.refresh();
+    assert.deepEqual(centers.at(-1), origin.coordinates, 'available shared location outranks Home');
+    f.advance(900000);
+    await widget.refresh();
+    assert.deepEqual(centers.at(-1), destination.coordinates, 'expired consent must fall back to Home');
+    assert.equal(loads, 1, 'location changes reuse the existing map');
+    assert.equal(f.state().journey, null);
+    widget.destroy();
+  }
+});
 test('enabled Navigator opens and loads the configured map automatically, preserving explicit collapse and conversation isolation', async () => {
   const dom = fixtureDom();
   const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
@@ -2462,7 +2555,13 @@ test('raster fallback stays usable and recentering never recreates its map', asy
   report('ready');
   assert.match(widget.element.querySelector('.frost-navigator-quality-label').textContent, /Balanced/);
   report('quality:Balanced');
-  assert.match(widget.element.querySelector('.frost-navigator-quality-label').textContent, /Balanced \(adapted\)/);
+  assert.equal(widget.element.querySelector('.frost-navigator-quality-label').textContent, 'Map visuals: Balanced');
+  dom.setVisualMode('cinematic');
+  report('quality:Balanced');
+  assert.equal(widget.element.querySelector('.frost-navigator-quality-label').textContent, 'Map visuals: Cinematic (reduced)');
+  report('quality:Cinematic');
+  assert.equal(widget.element.querySelector('.frost-navigator-quality-label').textContent, 'Map visuals: Cinematic');
+  assert.match(widget.element.textContent, /restored after stable overlay rendering/);
   widget.destroy();
 });
 test('real widget retains selected context, renders routes, clears on conversation switches and cleans up', async () => {
