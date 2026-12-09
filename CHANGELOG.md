@@ -3,6 +3,15 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.110.1](https://github.com/snfx-johaver/Athena/compare/v5.110.0...v5.110.1) (2026-12-09)
+
+
+### Fixed
+
+* repair Admin controls and native task continuity ([#647](https://github.com/snfx-johaver/Athena/issues/647)) ([2e1a95e](https://github.com/snfx-johaver/Athena/commit/2e1a95e9f5e0ac8e32f622f688e726fa29da8701)), closes [#624](https://github.com/snfx-johaver/Athena/issues/624)
+* **test:** align lifecycle source guard with replay callback ([#649](https://github.com/snfx-johaver/Athena/issues/649)) ([2edeb59](https://github.com/snfx-johaver/Athena/commit/2edeb59ffb2e7f3bcbeb1559d4f3cff817fc895b)), closes [#624](https://github.com/snfx-johaver/Athena/issues/624)
+* **test:** restore isolated Admin OAuth fixture ([#648](https://github.com/snfx-johaver/Athena/issues/648)) ([214310d](https://github.com/snfx-johaver/Athena/commit/214310d270eb1697cd9747d7f4a7f1b60dc0fa5e)), closes [#624](https://github.com/snfx-johaver/Athena/issues/624)
+
 ## [5.110.0](https://github.com/snfx-johaver/Athena/compare/v5.109.6...v5.110.0) (2026-12-09)
 
 
