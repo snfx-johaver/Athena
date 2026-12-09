@@ -141,6 +141,13 @@ visible and are not silently erased. Identity, music, microphone and integration
 settings are independent. **None (hide spine)** explicitly disables both the
 spine model and procedural spine, including its flow particles. This choice is
 saved per theme; **Procedural spine** retains the existing default.
+**Color mode** is the sole theme-mode selector; Visual Feature Defaults edits
+effects only and preserves the saved color mode.
+
+Admin action buttons use the existing icon, color and focus tokens, retaining
+accessible names and hover/focus labels when asynchronous operations update
+them. Setup copy and portal links live behind keyboard/touch-accessible **(i)**
+help. Live status, warnings and destructive confirmations remain outside help.
 
 **Identity > Branding** is the sole editor for the site name and tagline
 (system name and subtitle); Settings no longer duplicates those fields.
@@ -149,6 +156,10 @@ plus independently saved microphone defaults. Playback uses the canonical
 `system/music` settings and retains compatibility projections for existing
 players. Microphone saves change only `frostMicEnabled`, preserving current
 playback and visual defaults. Existing `#music` links remain valid.
+**Save follow-up listening** independently saves the follow-up toggle and
+window, then verifies their saved values. **Save wake experience** keeps
+ownership of the trigger, pre-listener endpoint and phrase cards. Neither
+save changes unrelated integrations.
 
 **Settings > Site Settings** owns the site-wide IANA timezone and 24-hour or
 12-hour (AM/PM) clock format. `siteTimeZone` and `siteTimeFormat` are persisted
