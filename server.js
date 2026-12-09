@@ -1718,10 +1718,16 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
       await keeperExtensions.requireGraph();
       return keeperExtensions.syncGraph(owner);
     },
+    syncEmbeddings: async owner => {
+      const result = await keeperExtensions.reconcileIndex(owner, { isInteractiveBusy: keeperInteractiveBusy });
+      logger.info('keeper', 'Current assertion embedding batch reconciled', {
+        indexed: result.indexed.length, model: result.model, dimensions: result.dimensions, deferred: result.deferred,
+      });
+    },
     owner: PRIVATE_KEEPER_OWNER,
     enabled: () => productModules.isEnabled('architecture'),
-    onError: (error, context) => logger.error('keeper', 'Graph projection synchronization failed', {
-      ...context, message: error.message,
+    onError: (error, context) => logger.error('keeper', 'Keeper reconciliation stage failed', {
+      ...context, message: error.message, indexed: error.indexedCount,
     }),
   });
   app.use('/api/frost/native-tasks', createNativeTaskRouter({

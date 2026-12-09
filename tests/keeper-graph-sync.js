@@ -27,7 +27,7 @@ const nextTurn = () => new Promise(resolve => setImmediate(resolve));
 async function main() {
   {
     const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-    const body = source.match(/syncGraph: async owner => \{([\s\S]*?)\n    \},\n    owner: PRIVATE_KEEPER_OWNER/);
+    const body = source.match(/syncGraph: async owner => \{([\s\S]*?)\n    \},\n    syncEmbeddings:/);
     assert(body, 'the production Keeper sync callback must be exercised');
     const calls = [];
     const sync = vm.runInNewContext(`(async owner => {${body[1]}})`, {
@@ -42,6 +42,24 @@ async function main() {
     await assert.rejects(sync('private'), /fixture AGE unavailable/);
     assert.deepEqual(calls, ['keeper_committed', 'source_work_committed', 'age_failed'],
       'AGE failure rejects the graph receipt only after deterministic Keeper/source work commits');
+    const embeddingsBody = source.match(/syncEmbeddings: async owner => \{([\s\S]*?)\n    \},\n    owner: PRIVATE_KEEPER_OWNER/);
+    assert(embeddingsBody, 'the production embedding reconciliation callback must be exercised');
+    const busy = async () => true;
+    let indexedOwner, busyPredicate, summary;
+    const syncEmbeddings = vm.runInNewContext(`(async owner => {${embeddingsBody[1]}})`, {
+      keeperInteractiveBusy: busy,
+      keeperExtensions: { reconcileIndex: async (owner, options) => {
+        indexedOwner = owner;
+        busyPredicate = options.isInteractiveBusy;
+        return { indexed: [], model: 'fixture', dimensions: 3, deferred: 'interactive_busy' };
+      } },
+      logger: { info: (_category, _message, data) => { summary = data; } },
+    });
+    await syncEmbeddings('private');
+    assert.equal(indexedOwner, 'private');
+    assert.equal(busyPredicate, busy, 'the canonical indexer receives the live interactive predicate');
+    assert.equal(summary.indexed, 0);
+    assert.equal(summary.deferred, 'interactive_busy', 'deferral is reported, not presented as completed coverage');
   }
   {
     const timers = fakeTimers();
@@ -69,6 +87,74 @@ async function main() {
     timers.callback();
     await nextTurn();
     assert.equal(owners.length, 2, 'a stopped timer callback must not synchronize again');
+  }
+
+  {
+    const timers = fakeTimers();
+    const failures = [];
+    const stages = [];
+    let releaseIndex;
+    const service = createKeeperGraphSyncService({
+      syncGraph: async owner => {
+        stages.push(['graph', owner]);
+        throw new Error('fixture AGE failure');
+      },
+      syncEmbeddings: async owner => {
+        stages.push(['embeddings', owner]);
+        await new Promise(resolve => { releaseIndex = resolve; });
+      },
+      owner: 'private-owner',
+      onError: (error, context) => failures.push({ error, context }),
+      timers,
+    });
+    service.start();
+    await nextTurn();
+    assert.deepEqual(stages, [['graph', 'private-owner'], ['embeddings', 'private-owner']],
+      'embedding reconciliation continues after AGE failure');
+    timers.callback();
+    const manual = service.refresh();
+    await nextTurn();
+    assert.equal(stages.length, 2, 'timer and manual refresh share the entire graph/embedding flight');
+    let stopped = false;
+    const stopping = service.stop().then(() => { stopped = true; });
+    await nextTurn();
+    assert.equal(stopped, false, 'shutdown also waits for the embedding stage');
+    releaseIndex();
+    assert.equal(await manual, null, 'AGE failure is not turned into graph success by indexing');
+    await stopping;
+    assert.equal(failures[0].context.stage, 'sync');
+    assert.equal(failures.length, 1);
+  }
+
+  {
+    const timers = fakeTimers();
+    const failures = [];
+    let attempts = 0;
+    let enabled = false;
+    const service = createKeeperGraphSyncService({
+      syncGraph: async () => ({ revision: 'graph-confirmed' }),
+      syncEmbeddings: async () => {
+        attempts++;
+        if (attempts === 1) throw new Error('fixture embedding failure');
+      },
+      enabled: () => enabled,
+      owner: 'private-owner',
+      onError: (error, context) => failures.push({ error, context }),
+      timers,
+    });
+    service.start();
+    await nextTurn();
+    assert.equal(attempts, 0, 'architecture gating also applies to embeddings');
+    enabled = true;
+    assert.deepEqual(await service.refresh(), { revision: 'graph-confirmed' },
+      'an embedding failure does not invalidate a committed graph receipt');
+    assert.equal(failures[0].error.message, 'fixture embedding failure');
+    assert.deepEqual(failures[0].context, { trigger: 'manual', stage: 'embeddings' });
+    timers.callback();
+    await nextTurn();
+    assert.equal(attempts, 2, 'failed embeddings retry on the existing interval');
+    assert.equal(timers.setCalls, 1, 'embedding reconciliation adds no scheduler');
+    await service.stop();
   }
 
   {

@@ -316,6 +316,8 @@ async function main() {
     assert.equal((await db.query('SELECT count(*)::int AS total FROM keeper.entities')).rows[0].total, 0);
     console.log('Keeper extension-negative controls: missing AGE/pgvector explicitly fail; no graph/semantic acceptance claimed by PGlite.');
     console.log('Run npm run test:keeper:postgres with explicit disposable DB configuration for real extension acceptance.');
+    await require('./helpers/keeper-index-controls').keeperIndexControls(pool);
+    console.log('Keeper embedding reconciliation: bounded current coverage, provenance, partial progress, busy/budget deferral and race rejection passed with instrumented vectors, not pgvector acceptance.');
     await enrichmentControls(pool);
     await discoveryControls(pool);
     await pagingControls(pool);
