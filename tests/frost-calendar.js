@@ -382,6 +382,7 @@ async function main() {
     doc.documentElement = doc.createElement('html'); doc.documentElement.lang = 'en';
     win.FrostCalendarConfig = require('../public/js/frost/calendarConfig');
     win.location = { origin: 'http://fixture.invalid' }; win.navigator = { language: 'en' };
+    win.crypto = require('node:crypto').webcrypto;
     win.getComputedStyle = () => ({ getPropertyValue: () => '' });
     win.matchMedia = () => ({ matches: false });
     win.MutationObserver = class { observe() {} };
@@ -417,8 +418,17 @@ async function main() {
     doc.body.append(widget.element);
     widget.start(); await settle();
     const initialFrame = widget.element.querySelector('iframe');
-    await listeners.message({ source: initialFrame.contentWindow, origin: win.location.origin,
-      data: { channel: 'frost-calendar', type: 'ready' } });
+    const connect = (frame, overrides = {}) => {
+      const port = { postMessage: data => posts.push(data), close() {} };
+      listeners.message({ source: frame.contentWindow, origin: 'null', ports: [port],
+        data: { channel: 'frost-calendar', nonce: frame.src.split('#')[1] }, ...overrides });
+      return port;
+    };
+    assert.equal(initialFrame.getAttribute('sandbox'), 'allow-scripts');
+    assert.equal(connect(initialFrame, { source: {} }).onmessage, undefined);
+    assert.equal(connect(initialFrame, { origin: win.location.origin }).onmessage, undefined);
+    assert.equal(connect(initialFrame, { data: { channel: 'frost-calendar', nonce: 'wrong' } }).onmessage, undefined);
+    const port = connect(initialFrame);
     assert.equal(posts.some(post => post.type === 'configure'), false, 'discovery must precede renderer event reads');
     releaseDiscovery(); await settle();
     assert.equal(posts.filter(post => post.type === 'configure').length, 1, 'ready frame is configured after discovery');
@@ -445,9 +455,8 @@ async function main() {
     assert.equal(settingsButton.getAttribute('aria-expanded'), 'false');
     widget.command({ action: 'next' }); await settle();
     const frame = widget.element.querySelector('iframe');
-    const send = data => listeners.message({ source: frame.contentWindow, origin: win.location.origin,
-      data: { channel: 'frost-calendar', ...data } });
-    send({ type: 'ready' });
+    assert.equal(frame, initialFrame, 'updating presentation settings must not reload Calendar');
+    const send = data => port.onmessage({ data });
     assert.equal(posts.some(post => post.type === 'command'), false);
     const configuration = posts.findLast(post => post.type === 'configure');
     assert.equal(configuration.config.entities[0].name, 'Calendar alias', 'the name setting changes calendar identity, not event prefixes');
@@ -486,6 +495,7 @@ async function main() {
       doc.documentElement = doc.createElement('html'); doc.documentElement.lang = 'en';
       win.FrostCalendarConfig = require('../public/js/frost/calendarConfig');
       win.location = { origin: 'http://fixture.invalid' }; win.navigator = { language: 'en' };
+      win.crypto = require('node:crypto').webcrypto;
       win.getComputedStyle = () => ({ getPropertyValue: () => '' });
       win.matchMedia = () => ({ matches: false });
       win.MutationObserver = class { observe() {} };
@@ -518,9 +528,10 @@ async function main() {
       const saved = JSON.stringify(widget.config());
       doc.body.append(widget.element); widget.start(); await settle();
       const frame = widget.element.querySelector('iframe');
-      const send = data => listeners.message({ source: frame.contentWindow, origin: win.location.origin,
-        data: { channel: 'frost-calendar', ...data } });
-      await send({ type: 'ready' });
+      const port = { postMessage: data => posts.push(data), close() {} };
+      listeners.message({ source: frame.contentWindow, origin: 'null', ports: [port],
+        data: { channel: 'frost-calendar', nonce: frame.src.split('#')[1] } });
+      const send = data => port.onmessage({ data });
       const status = widget.element.querySelector('.frost-native-message');
       assert.equal(status.dataset.state, 'error', 'missing selected calendars must stay visibly unavailable');
       if (mode === 'failure') assert.match(status.textContent, /Synthetic Google discovery failure/);

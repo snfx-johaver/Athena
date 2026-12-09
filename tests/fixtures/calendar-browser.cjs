@@ -5,7 +5,7 @@ const path = require('node:path');
 const express = require('express');
 const helmet = require('helmet');
 const { projectEvent, calendarEntityId } = require('../../lib/frostCalendar');
-const root = path.resolve(__dirname, '..', '..', 'public');
+const repository = path.resolve(__dirname, '..', '..');
 const day = new Date().toISOString().slice(0, 10);
 const event = projectEvent({ id: 'fixture-event', subject: 'Planning', isAllDay: false, isCancelled: false,
   start: { dateTime: day + 'T09:00:00', timeZone: 'UTC' }, end: { dateTime: day + 'T10:30:00', timeZone: 'UTC' },
@@ -15,7 +15,7 @@ const google = { id: 'fixture-google', entityId: calendarEntityId('fixture-googl
   name: 'Fixture Google calendar', canEdit: false, color: '#00aa88' };
 const app = express();
 async function start() {
-  const source = await fs.readFile(path.join(__dirname, '..', '..', 'server.js'), 'utf8');
+  const source = await fs.readFile(path.join(repository, 'server.js'), 'utf8');
   const start = source.indexOf('app.use(helmet({');
   const end = source.indexOf('\n}));', start);
   if (start < 0 || end < start) throw new Error('Actual Helmet middleware was not found');
@@ -23,6 +23,13 @@ async function start() {
   new Function('app', 'helmet', 'aboutImageSource', 'readJSON',
     source.slice(start, end + '\n}));'.length))(
     app, helmet, require('../../lib/siteMetadata').aboutImageSource, () => ({}),
+  );
+  const staticStart = source.indexOf('const calendarFrameAssets = ');
+  const staticEnd = source.indexOf('\n}));', staticStart);
+  if (staticStart < 0 || staticEnd < staticStart) throw new Error('Actual Calendar static middleware was not found');
+  // eslint-disable-next-line no-new-func
+  new Function('app', 'express', 'path', '__dirname', source.slice(staticStart, staticEnd + '\n}));'.length))(
+    app, express, path, repository,
   );
   app.use(handleRequest);
   const server = http.createServer(app);
@@ -58,6 +65,7 @@ async function handleRequest(req, res) {
         sources:scenario?['outlook','google']:['outlook'],
         entities:scenario==='zero'?['${google.entityId}']:scenario==='mixed'?['${calendar.entityId}','${google.entityId}']:['${calendar.entityId}'],
         show_past_events:true});
+      document.querySelector('textarea.frost-input').focus();
       document.getElementById('host').append(fixtureCalendar.element);fixtureCalendar.start();`);
       return;
     }
@@ -81,11 +89,7 @@ async function handleRequest(req, res) {
           : { calendarId: input.calendarId, events: [isGoogle ? { ...event, summary: 'Google planning' } : event] }) }));
       return;
     }
-    const filename = path.resolve(root, '.' + decodeURIComponent(url.pathname));
-    if (!filename.startsWith(root + path.sep)) { res.writeHead(403); res.end(); return; }
-    const bytes = await fs.readFile(filename);
-    res.setHeader('Content-Type', { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css' }[path.extname(filename)] || 'application/octet-stream');
-    res.end(bytes);
+    res.writeHead(404); res.end();
   } catch { res.writeHead(404); res.end(); }
 }
 start().catch(error => { console.error(error); process.exitCode = 1; });

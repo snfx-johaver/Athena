@@ -5010,7 +5010,6 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     class=${n?"legend-menu-action unavailable":"legend-menu-action"}
     data-action=${t?"show-all":"hide-all"}
     aria-disabled=${n?"true":V}
-    ?autofocus=${i}
     @click=${()=>{e.inert||n||e.onSetAll(t)}}
   >
     ${t?e.showAllLabel:e.hideAllLabel}
@@ -5160,7 +5159,6 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
             class=${n?"layout-menu-row selected":"layout-menu-row"}
             data-view=${t.view}
             aria-pressed=${n?"true":"false"}
-            ?autofocus=${n}
             @click=${i=t.view,t=>{t.stopPropagation();const n=t.currentTarget.closest("dialog"),r=n?.previousElementSibling;n&&(Mg(n,"picked"),0===t.detail&&r instanceof HTMLElement&&r.focus({preventScroll:!0}),e.onSelect(i))}}
           >
             ${rv(t.view)}
