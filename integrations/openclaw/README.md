@@ -301,6 +301,12 @@ blocking playback controls. Raw URLs, private speaker IPs and credentials never
 reach the widget. Native AI tool calls skip artwork to keep image bytes out of
 model context. No CSP widening or insecure browser LAN fetch is needed.
 
+Sonos snapshots also identify TV audio, line-in, radio, queue or Spotify from
+the reported transport URI, without exposing that URI. Missing song metadata
+shows the measured source rather than inventing a track title. The Spotify
+widget can therefore report TV audio when its selected Sonos room is playing
+the TV, instead of implying Spotify supplied an unnamed song.
+
 AI callers should load the existing `spotify-player` and `sonoscli` skills,
 search for an exact Spotify URI, and invoke `music_control` with
 `provider=spotify, operation=control, action=play, uri=<result URI>`.

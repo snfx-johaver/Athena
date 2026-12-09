@@ -141,6 +141,31 @@ test('Sonos uses the configured private default with direct IP, never discovery 
   assert(f.calls.every(call => call.binary === 'sonos' && call.args.includes('192.168.50.20')));
   assert(f.calls.every(call => !call.args.includes('discover') && !call.args.includes('--name')));
 });
+test('Sonos reports the actual TV, line-in or queue source without inventing track metadata or leaking URIs', async () => {
+  for (const [uri, source] of [
+    ['x-sonos-htastream:RINCON_FIXTURE:spdif', 'TV audio'],
+    ['x-rincon-stream:RINCON_FIXTURE', 'Line-in'],
+    ['x-rincon-queue:RINCON_FIXTURE#0', 'Sonos queue'],
+    ['spotify:track:1NeLwFETswx8Fzxl2AFl91', 'Spotify on Sonos'],
+    ['https://private.invalid/stream?credential=fixture', 'Sonos network stream'],
+  ]) {
+    const client = createMediaClient({ speakers: () => speakers, defaultSpeakerId: () => 'office',
+      run: async binary => binary === 'spogo' ? '[]' : JSON.stringify({
+        transport: { State: 'PLAYING' }, position: { TrackURI: uri }, volume: 20, mute: false,
+      }),
+    });
+    const input = { provider: 'spotify', operation: 'snapshot' };
+    const result = projectMediaReceipt(await client.execute(input), input);
+    assert.equal(result.status.playing, true);
+    assert.equal(result.status.title, '', 'a source name is not a fabricated song title');
+    assert.equal(result.status.source, source);
+    assert.doesNotMatch(JSON.stringify(result), /RINCON_FIXTURE|private\.invalid|credential/);
+  }
+  const track = projectStatus('sonos', { ...sonosStatus, position: { TrackURI: 'x-rincon-queue:fixture#0' } }, 'office');
+  assert.equal(track.title, 'A song');
+  assert.equal(track.artist, 'An artist');
+  assert.equal(track.source, 'Sonos queue');
+});
 test('a transfer within one Sonos group fails before play/pause, using direct bounded topology evidence', async () => {
   const sourceUdn = 'RINCON_AAAAAAAA01400', targetUdn = 'RINCON_BBBBBBBB01400';
   const rooms = [...speakers, {id:'other',name:'Other',ip:'192.168.50.22'}];
@@ -715,6 +740,9 @@ test('real Spotify widget loads playlists by default and applies slider changes 
       volume: null, artwork: 'https://evil.invalid/art.png' }, checkedAt: new Date().toISOString() });
     assert.equal(cover.getAttribute('src'), null, 'The browser never requests raw/native artwork URLs');
     assert.equal(panel.dataset.animating, 'false');
+    widget.render({ devices: [], status: { title: '', source: 'TV audio', artist: '', playing: true, state: 'PLAYING',
+      volume: 20 }, checkedAt: new Date().toISOString() });
+    assert.equal(panel.querySelectorAll('.frost-media-track-title')[0].textContent, 'TV audio');
     widget.clear();
     assert.equal(results.children.length, 0);
     assert.equal(panel.querySelectorAll('select')[0].children.length, 0);
