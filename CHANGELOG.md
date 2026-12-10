@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.113.0](https://github.com/snfx-johaver/Athena/compare/v5.112.2...v5.113.0) (2026-12-10)
+
+
+### Added
+
+* **frost:** gate research answers on fetched Source line ([#673](https://github.com/snfx-johaver/Athena/issues/673)) ([eba74f3](https://github.com/snfx-johaver/Athena/commit/eba74f320f9d5d7feb9ac098d0e824556f599615))
+
+
+### Documentation
+
+* **readme:** document research source gate ([#674](https://github.com/snfx-johaver/Athena/issues/674)) ([fa67af1](https://github.com/snfx-johaver/Athena/commit/fa67af1927388d601a5101a9261860a11526eb0d))
+
 ## [5.112.2](https://github.com/snfx-johaver/Athena/compare/v5.112.1...v5.112.2) (2026-12-10)
 
 
