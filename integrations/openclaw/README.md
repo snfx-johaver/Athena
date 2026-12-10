@@ -59,6 +59,10 @@ online examples. In particular, 2026.11.3 does not support the later Tool Search
 `catalogMode: "direct-only"` tool property lets the existing presentation plugin
 expose its four small controls directly, with ordinary native policy and
 invocation handling unchanged. Large board publication tools remain deferred.
+The existing read-only `repository_inspect({})` schema is also exposed directly
+so GitHub briefings can read the configured repository without deferred discovery.
+This changes neither its native permission checks nor its saved repository and
+credential scope. Other source-inspection tools retain their discovery behavior.
 
 `presentation_catalog` returns complete widget IDs, titles and enabled states by
 default, without duplicating layout/image/description metadata in model context.
@@ -83,6 +87,10 @@ It uses the stock authorized hook's `appendContext` result only while the
 finalized tool authority allows presentation, never reads or classifies the conversation,
 and does not rewrite private Markdown or change model settings. Disabled
 conversation-access or prompt-injection permissions remain disabled.
+Briefings, summaries and status questions are source-data requests, not merely
+requests to open a view. When the current tool authority also permits
+`repository_inspect`, the guide directs GitHub briefings to that read and its
+reported coverage limits, never to widget-opening or publication as a substitute.
 The optional catalogue `persona` field enumerates Council board selectors.
 Omit it for general widget lookup; it is not a user/account or calling-agent
 identity. Unsupported selectors fail schema validation rather than being

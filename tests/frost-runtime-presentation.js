@@ -858,7 +858,17 @@ async function main() {
   assert.match(guidance.appendContext, /directly available tool.*never through dispatch_action/);
   assert.match(guidance.appendContext, /not an account inventory/);
   assert.match(guidance.appendContext, /single-sentence acknowledgement/);
+  assert.match(guidance.appendContext, /briefing, summary or status question asks for source data/);
+  assert.doesNotMatch(guidance.appendContext, /read repository_inspect/,
+    'Presentation authority alone must not suggest an unavailable repository operation');
   assert(Buffer.byteLength(guidance.appendContext) < 1500);
+  const repositoryGuidance = promptHook(privateTripwire, { toolAuthority: {
+    allows: name => ['presentation_present_widget', 'repository_inspect'].includes(name), assertActive() {},
+  } });
+  assert.match(repositoryGuidance.appendContext, /repository_inspect with \{\}/);
+  assert.match(repositoryGuidance.appendContext, /returned facts and coverage limits/);
+  assert.match(repositoryGuidance.appendContext, /Never substitute opening the GitHub view or a publication tool/);
+  assert(Buffer.byteLength(repositoryGuidance.appendContext) < 1500);
   assert.throws(() => promptHook(privateTripwire, { toolAuthority: {
     allows: () => true, assertActive() { throw Error('revoked'); },
   } }), /revoked/);
@@ -888,6 +898,12 @@ async function main() {
   for (const name of ['infrastructure_inspect', 'repository_inspect', 'frost_health_inspect', 'nexus_brief_inspect']) {
     assert.deepEqual((await registered[name].execute('fixture', {})).details, evidenceFixture);
     await assert.rejects(registered[name].execute('fixture', { target: 'other' }), /Invalid presentation/);
+  }
+  assert.equal(registered.repository_inspect.catalogMode, 'direct-only',
+    'The existing bounded repository read must expose its exact schema without deferred discovery');
+  for (const name of ['infrastructure_inspect', 'frost_health_inspect', 'nexus_brief_inspect']) {
+    assert.equal(registered[name].catalogMode, undefined,
+      'The GitHub briefing fix must not change unrelated tool discovery');
   }
   evidenceFixture = { schema_version: 1, checkedAt: 'invalid', sections: [], kpis: [] };
   await assert.rejects(registered.infrastructure_inspect.execute('fixture', {}), /invalid infrastructure evidence/);
