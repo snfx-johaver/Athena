@@ -21,10 +21,14 @@ shared audio path, the end-of-utterance timing, the loader gating, the
 streaming speech pipeline, and the wake word models now being tracked in git.
 Those are level 2 territory.
 
+Set `SSH_PORT`, `DEPLOY_USER`, `DEPLOY_HOST`, `APP_DIR` and `PUBLIC_URL` from
+private operator configuration before using these commands. Do not store their
+values in the repository.
+
 Check the flag before deciding:
 
 ```bash
-ssh -p 2201 root@192.168.1.5 \
+ssh -p "$SSH_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
   "docker exec snfx-online sh -c 'echo \$FROST_COMMAND_CENTER_ENABLED'"
 ```
 
@@ -34,8 +38,8 @@ If it prints `true`, someone enabled it — do level 1. If it prints nothing or
 ## Level 1 — turn the feature off
 
 ```bash
-ssh -p 2201 root@192.168.1.5
-cd /mnt/user/appdata/snfx-online
+ssh -p "$SSH_PORT" "$DEPLOY_USER@$DEPLOY_HOST"
+cd "$APP_DIR"
 sed -i 's/^FROST_COMMAND_CENTER_ENABLED=.*/FROST_COMMAND_CENTER_ENABLED=false/' .env
 grep FROST_COMMAND_CENTER_ENABLED .env      # confirm before restarting
 docker compose up -d snfx-online
@@ -44,7 +48,7 @@ docker compose up -d snfx-online
 Verify:
 
 ```bash
-curl -s https://snfx.nl/api/settings/public | grep -o '"frostCommandCenter":[^,}]*'
+curl -s "$PUBLIC_URL/api/settings/public" | grep -o '"frostCommandCenter":[^,}]*'
 ```
 
 It should report the feature disabled. The site is now behaving as 4.24.3 did
@@ -53,8 +57,8 @@ in every respect the flag controls.
 ## Level 2 — restore the 4.24.3 image
 
 ```bash
-ssh -p 2201 root@192.168.1.5
-bash /mnt/user/appdata/snfx-online/scripts/rollback-snfx-5.0.sh
+ssh -p "$SSH_PORT" "$DEPLOY_USER@$DEPLOY_HOST"
+bash "$APP_DIR/scripts/rollback-snfx-5.0.sh"
 ```
 
 The script refuses to start if the preserved image is missing, checks that
@@ -115,7 +119,7 @@ working build at a moment when something is already wrong.
 ## If the script cannot run
 
 ```bash
-cd /mnt/user/appdata/snfx-online
+cd "$APP_DIR"
 docker tag snfx-rollback:pre-snfx-5.0-4.24.3 snfx-online:latest
 docker compose up -d --no-build --force-recreate snfx-online
 docker exec snfx-online node -p "require('/app/package.json').version"   # expect 4.24.3
@@ -127,7 +131,7 @@ still sitting in the deploy directory — precisely the code being rolled back.
 ## If the preserved image is also gone
 
 ```bash
-cd /mnt/user/appdata/snfx-online
+cd "$APP_DIR"
 git fetch --tags
 git checkout pre-snfx-5.0-4.24.3
 docker compose up -d --build snfx-online
@@ -141,8 +145,8 @@ exists to avoid.
 ```bash
 docker inspect -f '{{.State.Health.Status}}' snfx-online     # healthy
 docker exec snfx-online node -p "require('/app/package.json').version"
-curl -sf https://snfx.nl/api/health
-curl -so /dev/null -w '%{http_code}\n' https://snfx.nl/       # 200
+curl -sf "$PUBLIC_URL/api/health"
+curl -so /dev/null -w '%{http_code}\n' "$PUBLIC_URL/"       # 200
 
 # content survived and still parses
 docker exec snfx-online node -e \

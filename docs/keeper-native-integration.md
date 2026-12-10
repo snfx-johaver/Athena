@@ -581,7 +581,7 @@ it does not establish current ordinary no-prompt behavior. The later 15-case
 policy-correct matrix explicitly asserts that behavior.
 
 Isolated evidence is retained under
-`/mnt/fast-cache/snfx-frost-rebuild-20261023-0156/native-sdk-acceptance/keeper-native-write-policy-correct/work/`
+`$NATIVE_SDK_ACCEPTANCE_ROOT/keeper-native-write-policy-correct/work/`
 (`results.jsonl`, `evidence.jsonl`, `gateway.log`). Run the harness by mounting
 this fixture at `/fx`, the complete unchanged plugin at `/plugin`, the existing
 adapter fixture and dependencies at `/adapter`, and a unique uid-1000-owned
@@ -900,8 +900,10 @@ executed real native turns. Measured:
   `{decisionSubmitted: true}`. The browser already disables the buttons and shows
   "Check pending approval before retry" on a native failure, re-renders only from an
   authoritative projection, and shows the exact args as "Native detail".
-Reproduce (NAS, disposable, `--network none`): stage `tests/fixtures/native-sdk-acceptance`
-to `/mnt/fast-cache/snfx-frost-rebuild-20261023-0156/native-sdk-acceptance/fx`
+Reproduce (disposable, `--network none`): set
+`NATIVE_SDK_ACCEPTANCE_ROOT` in the private test environment, then stage
+`tests/fixtures/native-sdk-acceptance` to
+`$NATIVE_SDK_ACCEPTANCE_ROOT/fx`
 (`boot.sh` sources `/fx/scenario.sh`, so copy the wanted `scenario-*.sh` as
 `scenario.sh`), the repo `lib/` and `@openclaw/gateway-client` to `.../adapter`, then run
 `boot.sh` in the pinned image with `AUTH_MODE=password INERT_MCP=1` and a
@@ -974,7 +976,7 @@ unknown. Native clients must keep the connection through the bounded terminal
 read; absent evidence still remains unknown.
 
 Reproduce from Windows after staging the fixture sources under
-`/mnt/fast-cache/snfx-frost-rebuild-20261023-0156/native-sdk-acceptance/current`
+`$NATIVE_SDK_ACCEPTANCE_ROOT/current`
 (including `current-mcp-guard/` and `inert-mcp.mjs`), with the SDK fixture under
 `.../adapter` and an exact committed source archive at
 `.../candidates/cc2cce85`. Include `lib`, `migrate`, `config`, `integrations`,

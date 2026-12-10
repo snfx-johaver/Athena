@@ -1,8 +1,8 @@
 // Regression probe for the deploy-drift rule (scripts/deploy-drift.js).
 //
 // The rule decides whether the gap between production and main contains
-// anything that can execute. It was prose in docs/releases/snfx-5.0-final-report.md
-// section 13b until a reviewer found that `package*.json` -- one of its
+// anything that can execute. The original rule was documented in a historical
+// release report until a reviewer found that `package*.json` -- one of its
 // exclusions -- also matches `package-lock.json`, which is the dependency set
 // that `npm ci --omit=dev` installs.
 //
@@ -119,12 +119,12 @@ check('MUST-FAIL: shipped release notes beside a version-only bump require deplo
   const r = classifyDrift([
     { path: 'package.json', changedLines: ['-  "version": "5.5.3",', '+  "version": "5.5.4",'] },
     { path: 'CHANGELOG.md', changedLines: ['+## [5.5.4]'] },
-    { path: 'docs/releases/snfx-5.0-final-report.md', changedLines: ['+a paragraph'] },
+    { path: 'docs/athena-lifecycle.md', changedLines: ['+a paragraph'] },
   ]);
   assert.strictEqual(r.verdict, 'deploy');
   assert.deepStrictEqual(r.executable.map(e => e.path).sort(), [
     'CHANGELOG.md',
-    'docs/releases/snfx-5.0-final-report.md',
+    'docs/athena-lifecycle.md',
   ]);
   assert.deepStrictEqual(r.inert.map(e => e.path), ['package.json']);
 });

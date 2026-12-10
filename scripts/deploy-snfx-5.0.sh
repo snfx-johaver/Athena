@@ -1443,8 +1443,6 @@ fi
 # correct and stays. What changed is only the severity story told to the reader:
 # browsers are fine, non-browser clients are not.
 #
-# Full measurements, populations and controls: docs/snfx-front-door.md
-#
 # AND THE OBVIOUS REMEDIATION HAS A TRAP. The natural DSM action is a reverse
 # proxy rule for :80, and for the bare apex it happens to work: the app's own
 # lib/canonicalHost.js answers `snfx.nl` with a 301 to https://www.snfx.nl. But

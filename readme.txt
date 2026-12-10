@@ -272,9 +272,9 @@ DATA STORAGE
 
 POSTGRESQL (primary for structured data)
 -----------------------------------------
-  Host: 192.168.1.5:9999
-  Database: snfx
-  User: homeadmin
+  Host: <operator-configured-host>
+  Database: <operator-configured-database>
+  User: <operator-configured-user>
 
   Tables (managed by social/db.js):
     social_users       User profiles (session_username, password_hash, role)
@@ -1095,8 +1095,8 @@ WEBSOCKET AUTHENTICATION
                     This path previously had no origin check at all.
 - Origin matching:  Exact, case-insensitive equality against ALLOWED_ORIGINS —
                     never a prefix test. A prefix test would accept
-                    https://www.snfx.nl.evil.com for an allowed
-                    https://www.snfx.nl, because the attacker chooses the
+                    https://example.invalid.evil.com for an allowed
+                    https://example.invalid, because the attacker chooses the
                     suffix. Configure full origins, no trailing slash.
 - Secrets:          The upstream LocalAI key is attached server-side only and is
                     never reachable by an unauthenticated caller.
@@ -1408,10 +1408,10 @@ ALLOWED_ORIGINS           http://localhost:3000 WebSocket origin whitelist.
 REDIS_HOST                redis                Redis server address (compose
                                                network alias; not host-published)
 REDIS_PORT                6379                 Redis port (in-container)
-PG_HOST                   192.168.1.5          PostgreSQL server
-PG_PORT                   9999                 PostgreSQL port
-PG_DATABASE               snfx                 Database name
-PG_USER                   homeadmin            PostgreSQL user
+PG_HOST                   (from .env)          PostgreSQL server
+PG_PORT                   (from .env)          PostgreSQL port
+PG_DATABASE               (from .env)          Database name
+PG_USER                   (from .env)          PostgreSQL user
 PG_PASSWORD               (from .env)          PostgreSQL password
 LOCALAI_BASE_URL          (from settings)      LocalAI chat API endpoint
 LOCALAI_API_KEY           (from settings)      LocalAI auth key
@@ -2019,14 +2019,8 @@ snfx-online/
     openclaw-gateway.md       Measured gateway protocol and agent integration
     openclaw-searxng-plugin.md Official plugin activation, validation and rollback
     frost-command-center.md   How the three modes work, and how "off" is enforced
-    frost-command-center-plan.md  The 5.0 plan, audit findings and every decision made
-    audits/
-      2026-09-30-codebase-audit.md Historical repository audit; findings apply to its recorded commit
-      2026-10-11-repository-sharing-review.md Historical repository-sharing review
     releases/
-      snfx-5.0.md             5.0.0 release notes, including what could not be verified
       snfx-5.0-rollback.md    Two rollback levels, and which one answers which fault
-      snfx-5.0-final-report.md  What was measured, what was reasoned, what is unverified
 
   social/
     index.js                  Social module init
@@ -2435,11 +2429,11 @@ snfx-online/
                              together, so a "fix" that goes strictly sequential and reintroduces
                              dead air fails too
     xtts-concurrency-regression.js
-                             NOT in test:unit -- needs a reachable NAS, and FAILS ON PURPOSE
+                             NOT in test:unit -- needs a reachable disposable endpoint, and FAILS ON PURPOSE
                              against production until a serialising mutex ships in the adapter.
                              Fires two different texts concurrently and asserts both return 200
-                             AND differ. Run: XTTS_REGRESSION_URL=http://192.168.1.5:10022
-                             node tests/xtts-concurrency-regression.js
+                             AND differ. Set XTTS_REGRESSION_URL to the disposable endpoint,
+                             then run node tests/xtts-concurrency-regression.js.
     voice-turn-state-and-chunk-spacing.js
                              `transcribing` must not span the chat dispatch (it once
                              showed for 53.3 s against 779 ms of real STT), and the
@@ -3110,7 +3104,7 @@ RUNNING LOCALLY
    For local dev set REDIS_HOST=localhost (the 'redis' alias in .env.example
    only resolves inside the compose network).
 
-6. PostgreSQL at 192.168.1.5:9999 (database: snfx, user: homeadmin)
+6. Configure PostgreSQL host, port, database and user in private deployment settings.
 
 7. Run data migration:
      npm run migrate:run

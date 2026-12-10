@@ -278,10 +278,8 @@ unchanged, and direct GRID ownership remained intact. Dedicated proxy services,
 secrets, history and rollback assets were retained. No model calls or device
 changes were made during retirement.
 
-The protected hub backup is
-`/mnt/user/appdata/mcp-hub/retirement-unifi-20261018-2137-reconciled/hub.before.private.json`.
-The resulting hub configuration SHA-256 is
-`cb8e5eef1525e4caa5f9625f2c5f11b699ccced3c15b5b9274f554d0ac7579a8`.
+Retain the protected hub backup in the operator-managed private recovery store
+until the rollback window closes. Do not commit its location or contents.
 This completes the read/status-first migration described above, not an
 expansion of mutation authority.
 
