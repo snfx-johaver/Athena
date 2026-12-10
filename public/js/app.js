@@ -2168,8 +2168,16 @@
         || frostState.activeSurface === 'communication' && frostState.activeTab === key)
       ? 'communication' : 'command');
     const communication = surface === 'communication';
-    const root = document.querySelector(surface === 'social' ? '#socialDraftQueue .fcc-cockpit' : communication
-      ? '.custom-body--communication .fcc-cockpit' : '.custom-body--command .fcc-cockpit');
+    let root;
+    if (surface === 'social') {
+      root = document.querySelector('#socialDraftQueue .fcc-cockpit');
+    } else if (communication) {
+      root = document.querySelector('.custom-body--communication .fcc-cockpit');
+    } else {
+      const targetScope = key === 'sentinel' ? 'security' : 'boards';
+      const commandRoots = Array.from(document.querySelectorAll('.custom-body--command .fcc-cockpit'));
+      root = commandRoots.find(node => node?.dataset?.fccHostScope === targetScope) || commandRoots[0];
+    }
     if (!root || !frostState.data) return;
     const tabs = frostState.data.tabs || [];
     // A '-life' member no longer has a tab of its own, so resolve any agent key
@@ -2304,6 +2312,13 @@
         '<div class="fcc-tabstrip" role="tablist">' + strip + '</div>' +
         '<div class="fcc-panel" role="tabpanel"></div>' +
       '</div>';
+    const sectionId = (container.closest('section[id]')?.id || '').toLowerCase();
+    const hostScope = sectionId === 'security' ? 'security' : sectionId === 'boards' ? 'boards' : '';
+    const cockpit = container.querySelector('.fcc-cockpit');
+    if (cockpit) {
+      if (hostScope) cockpit.dataset.fccHostScope = hostScope;
+      else delete cockpit.dataset.fccHostScope;
+    }
 
     container.querySelector('.fcc-tabstrip').addEventListener('click', e => {
       const btn = e.target.closest('.fcc-tab');
