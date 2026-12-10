@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.111.2](https://github.com/snfx-johaver/Athena/compare/v5.111.1...v5.111.2) (2026-12-10)
+
+
+### Fixed
+
+* **voice:** speak completions and wake ack promptly ([#664](https://github.com/snfx-johaver/Athena/issues/664)) ([640caa8](https://github.com/snfx-johaver/Athena/commit/640caa8af09210d847ff9e3dd8daeceb833aa6b5))
+
 ## [5.111.1](https://github.com/snfx-johaver/Athena/compare/v5.111.0...v5.111.1) (2026-12-10)
 
 
