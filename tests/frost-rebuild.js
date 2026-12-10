@@ -595,8 +595,8 @@ check('all agents use one verified identity and voice, not legacy specialist pro
     assert.match(guidance, /cognitive partner and virtual Council lead/);
     assert.match(guidance, /clear, neutral language/);
     assert.doesNotMatch(guidance, /Joris|Haverkort|English butler|Best, Joris|Microsoft-aligned|The Loop/);
-    assert.match(guidance, /discover the effective `memory_search` with `tool_search`/);
-    assert.match(guidance, /returned ID through `tool_call` with object-valued `args`/);
+    assert.match(guidance, /discover the effective `memory_search` through the exposed native catalogue contract/);
+    assert.match(guidance, /invoke it with object-valued arguments/);
     assert.match(guidance, /do not invent or directly call `sessions_search`/);
     assert.match(guidance, /Do not assume workers can access main's private memory/);
     assert(!guidance.includes('legacy-receipt'));
@@ -615,6 +615,8 @@ check('staged guidance uses the declared native deferred-call envelope', () => {
     assert(guidance.includes(NATIVE_TOOL_GUIDANCE));
     assert.equal(guidance.split(NATIVE_TOOL_GUIDANCE).length - 1, 1,
       'The shared deferred-tool contract appears once, not duplicated in the compact operating contract');
+    assert.match(guidance, /In Code Mode, discover with the global catalog\.search, inspect handle\.describe\(\) and await the callable handle with an argument object/);
+    assert.match(guidance, /call a deferred tool through the dispatcher declared in the current function schemas with \{id: the exact discovered ID, args: an object matching its schema\}/);
     assert.match(skill, /exact returned ID through `tool_call` with `args` matching its declared schema/);
     assert.match(skill, /reuse that ID and schema for related calls in this run/i);
   }
