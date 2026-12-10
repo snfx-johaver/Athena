@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.114.0](https://github.com/snfx-johaver/Athena/compare/v5.113.0...v5.114.0) (2026-12-10)
+
+
+### Added
+
+* **keeper:** persist source-backed unifi site topology edges ([28aca5c](https://github.com/snfx-johaver/Athena/commit/28aca5c9addd0b4254e1c6ca628b7ae06e10b561))
+
+
+### Fixed
+
+* **keeper-native:** pin graph and projection timeouts in source ([68bfdac](https://github.com/snfx-johaver/Athena/commit/68bfdac5f39de8a5f0d01e9ab0edc0acbaf12fe3))
+
+
+### Maintenance
+
+* **repo:** remove superseded artifacts ([#676](https://github.com/snfx-johaver/Athena/issues/676)) ([b881408](https://github.com/snfx-johaver/Athena/commit/b881408ef02e7b931dce31d204e68a05f9c1c021))
+
 ## [5.113.0](https://github.com/snfx-johaver/Athena/compare/v5.112.2...v5.113.0) (2026-12-10)
 
 
