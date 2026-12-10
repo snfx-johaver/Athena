@@ -41,6 +41,8 @@ function load(directory) {
   `, directory], { encoding: 'utf8', timeout: 15000 });
 }
 try {
+  assert.ok(typeof expectedVersion === 'string' && expectedVersion.trim(),
+    'Keeper package version must be present');
   assert.equal(expectedPluginVersion, expectedVersion, 'Keeper package and plugin manifest versions must match');
   const sdk = path.join(scratch, 'node_modules', 'openclaw');
   fs.mkdirSync(sdk, { recursive: true });
