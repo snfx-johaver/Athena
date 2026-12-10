@@ -269,7 +269,8 @@ The hashes detect accidental changes; they are not signatures or authorization.
    A definition-only source instead produces a definition-only review copy.
    Imported `oc_<hash>` keys are resolved through the JSON-encoded original
    `definition.name` in their description, never guessed from the hash. Only
-   the three explicit case mappings are transformed; native 8/5 definitions
+   the three explicit imported aliases (`person`, `project`, `concept`, or their
+   capitalized legacy forms) are transformed; native 8/5 definitions
    remain unchanged. Conditional definitions remain unresolved without
    record-level evidence. Original descriptions and directed constraints are
    preserved exactly, and duplicate target-key collisions are reported, never

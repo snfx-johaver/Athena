@@ -209,11 +209,23 @@ async function migrationControls(vocabulary) {
   assert.deepEqual(restoreVocabularyCopy(definitionCopy), definitionVocabulary);
   assert.throws(() => createLensesPlan(definitionCopy), /comprehensive inventory/);
   assert.throws(() => createVocabularyCopy(definitionInventory, decisions), /Definition-only/);
+  const lowercaseInput = structuredClone(definitionInput);
+  const aliases = { Person: 'person', Project: 'project', Concept: 'concept' };
+  lowercaseInput.definitionVocabulary.concepts = definitionVocabulary.concepts.map(row => {
+    if (!row.key.startsWith('oc_')) return row;
+    const name = JSON.parse(row.description).name;
+    return Object.hasOwn(aliases, name) ? imported(aliases[name]) : row;
+  });
+  const lowercaseCopy = createVocabularyCopy(createInventory(lowercaseInput));
+  assert.deepEqual(lowercaseCopy.stages[1].data.comparison.keyChanges.map(row => row.to), ['person', 'project', 'concept']);
+  assert.equal(lowercaseCopy.stages[1].data.collisions.length, 3);
+  assert.equal(lowercaseCopy.stages[1].data.unresolved.length, 2);
+  assert.deepEqual(restoreVocabularyCopy(lowercaseCopy), lowercaseInput.definitionVocabulary);
   const importedNativeName = structuredClone(definitionInput);
-  importedNativeName.definitionVocabulary.concepts.push(imported('person'));
+  importedNativeName.definitionVocabulary.concepts.push(imported('organization'));
   const importedNativeCopy = createVocabularyCopy(createInventory(importedNativeName));
   assert.equal(importedNativeCopy.stages[1].data.mappings.find(row =>
-    row.originalKey === imported('person').key).target, null, 'An imported native-looking name is not semantic equivalence');
+    row.originalKey === imported('organization').key).target, null, 'Other imported native-looking names are not semantic equivalence');
 
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'frost-migration-'));
   try {
