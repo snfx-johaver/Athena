@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.112.2](https://github.com/snfx-johaver/Athena/compare/v5.112.1...v5.112.2) (2026-12-10)
+
+
+### Fixed
+
+* **site:** update camera widget recovery guidance ([#671](https://github.com/snfx-johaver/Athena/issues/671)) ([4ce1489](https://github.com/snfx-johaver/Athena/commit/4ce148933b91644e73b44046ad389a75b6c08569))
+
 ## [5.112.1](https://github.com/snfx-johaver/Athena/compare/v5.112.0...v5.112.1) (2026-12-10)
 
 
