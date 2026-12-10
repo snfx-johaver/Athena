@@ -826,7 +826,7 @@ async function checkHomeAutomationLayouts(client, capture) {
 
 async function main() {
   const browserPath = process.env.CONTROL_WIDGET_BROWSER || (process.platform === 'win32'
-    ? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : '/usr/bin/chromium');
+    ? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : 'msedge');
   await fs.access(browserPath);
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-control-browser-'));
   const server = http.createServer((req, res) => { serve(req, res).catch(error => { console.error(error); res.writeHead(500); res.end(); }); });

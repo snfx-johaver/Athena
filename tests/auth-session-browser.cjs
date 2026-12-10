@@ -12,7 +12,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function main() {
   const browserPath = process.env.CONTROL_WIDGET_BROWSER || (process.platform === 'win32'
-    ? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : '/usr/bin/chromium');
+    ? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : 'msedge');
   await fs.access(browserPath);
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-auth-browser-'));
   let unavailable = false, logins = 0, logouts = 0;

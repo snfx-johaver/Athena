@@ -440,11 +440,14 @@ fixture services, not a live home, network, model or vehicle integration.
 
 `npm run test:control-widgets:browser` is a manual, bounded browser acceptance
 suite using the real standalone Frost application and synthetic API responses.
-It uses installed Edge on Windows (or Chromium on Linux); override the browser
-path with `CONTROL_WIDGET_BROWSER`. Set `CONTROL_WIDGET_CAPTURE_DIR` to an
+It uses Microsoft Edge; override the browser path with
+`CONTROL_WIDGET_BROWSER`. Set `CONTROL_WIDGET_CAPTURE_DIR` to an
 explicit artifact directory to save labelled captures and
 `dashboard-performance.json`. No captures or temporary browser profiles are
 committed. No home, vehicle, model or network service is contacted.
+Acceptance policy is Edge-only: do not run these acceptance checks with Chrome
+or bundled Chromium. When automation fallback is needed, use headed Playwright
+channel `msedge` with `FROST_TEST_*` loaded privately from `~/.frost/test.env`.
 
 The suite checks native chrome, collapse/remount, detach/reattach, keyboard
 dialog dismissal, real computed button styling, mobile overflow, shared GPU
