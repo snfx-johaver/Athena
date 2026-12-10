@@ -98,7 +98,9 @@ check('scene viewport, October atmosphere, and infrastructure carousel remain mo
 check('top navigation and hero scroll hint retain readable type at 80% density', () => {
   const navigation = read('public/ui/styles/navigation.css');
   assert.match(navigation, /\.snfx-nav-links > a\s*\{[^}]*font-size:\s*max\(var\(--site-min-font-size\), calc\(13px \* var\(--site-font-scale, 1\)\)\)/);
-  assert.match(navigation, /@media \(min-width: 1181px\)[^]*?#nav \.snfx-nav-links\s*\{[^}]*left:\s*50%[^}]*transform:\s*translateX\(-50%\)/);
+  assert.match(navigation, /#nav\.snfx-nav-shell\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(navigation, /#nav \.snfx-nav-links\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(navigation, /#nav \.snfx-nav-controls\s*\{[^}]*flex-wrap:\s*nowrap/);
   assert.match(site, /\.scroll-indicator span\s*\{[^}]*font-size:\s*max\(var\(--site-min-font-size\), calc\(10px \* var\(--site-font-scale, 1\)\)\)/);
 });
 
