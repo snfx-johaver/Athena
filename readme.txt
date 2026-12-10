@@ -1665,6 +1665,7 @@ snfx-online/
     globalRateLimitPolicy.js  Public page and safe asset bypass policy for the global limiter
     gracefulShutdown.js       Clean SIGTERM drain. node is PID 1 in the container, and Linux discards a signal to PID 1 that has no handler, so every deploy took a SIGKILL and exited 137 instead of 143
     frostMarkdown.js          Markdown rendering for Frost replies
+    frostMigration.js         Offline private migration inventory, semantic copy review and rollback gates
     frostSynopsis.js          Conversation synopsis generation
     agentBoardContext.js      Deterministic current-board grounding for explicit agent status questions
     agentExecutionContracts.js Canonical mandates, operations, approvals, receipts and handoff policy
