@@ -11,6 +11,8 @@ const timestamp = { type: 'string', format: 'date-time' };
 const revision = { type: 'integer', minimum: 0, maximum: 2147483646 };
 const source = { type: 'object', additionalProperties: false,
   properties: { system: string(80), key: string(240) }, required: ['system', 'key'] };
+const GRAPH_TRAVERSE_TIMEOUT_MS = 22000;
+const KNOWLEDGE_PROJECTION_TIMEOUT_MS = 50000;
 const WRITE_TOOLS = {
   keeper_discovery_next: {
     method: 'POST', path: '/discovery/next', requestTimeoutMs: 120000,
@@ -33,7 +35,7 @@ const WRITE_TOOLS = {
   },
   keeper_knowledge_project: {
     method: 'POST', path: '/knowledge/projection',
-    requestTimeoutMs: 50000, maxBytes: 64 * 1024, operatorOnly: true,
+    requestTimeoutMs: KNOWLEDGE_PROJECTION_TIMEOUT_MS, maxBytes: 64 * 1024, operatorOnly: true,
     description: 'Operator automation only: publish one complete, coherent stock Knowledge vocabulary and typed metadata snapshot '
       + 'to private/home Keeper. No raw conversations, inferred links, model-authored snapshots or owner overrides. '
       + 'Exact retries require the same retained idempotency_key and payload.',
@@ -439,7 +441,7 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch, now
       }
       return { content: [{ type: 'text', text: JSON.stringify(await requestKeeper({
         config, context: current, method: 'POST', path: route, params, signal, fetchImpl, toolCallId: callId,
-        timeoutMs: name === 'keeper_graph_traverse' ? 22000 : 12000,
+        timeoutMs: name === 'keeper_graph_traverse' ? GRAPH_TRAVERSE_TIMEOUT_MS : 12000,
       })) }] };
     },
   }, context);
