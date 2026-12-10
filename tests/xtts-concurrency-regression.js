@@ -11,7 +11,8 @@
  * costs two real syntheses (several seconds each), and a unit suite that
  * depends on a host being up is not a unit suite. Run it deliberately:
  *
- *     XTTS_REGRESSION_URL=http://192.168.1.5:10022 node tests/xtts-concurrency-regression.js
+ *     Set XTTS_REGRESSION_URL to a reachable disposable endpoint, then run:
+ *     node tests/xtts-concurrency-regression.js
  *
  * Without that variable it SKIPS and exits 0.
  *

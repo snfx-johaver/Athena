@@ -102,7 +102,7 @@ const EXCLUDED = {
     'returns 500) and will only pass once a serialising mutex ships in the ' +
     'adapter. Wiring a deliberately-red test into CI would train everyone to ' +
     'ignore CI. Run it by hand: ' +
-    'XTTS_REGRESSION_URL=http://192.168.1.5:10022 node tests/xtts-concurrency-regression.js',
+    'Set XTTS_REGRESSION_URL to a reachable disposable endpoint, then run node tests/xtts-concurrency-regression.js.',
   'security-check.js':
     'Runs in CI through the separate Integration suites step, against the server ' +
     'that workflow boots with ADMIN_USER/ADMIN_PASS/FROST_INGEST_TOKEN set. It ' +

@@ -674,9 +674,10 @@ on.
 ## Turning it on
 
 ```bash
-# on the NAS
+# Set APP_DIR from private operator configuration before running.
+: "${APP_DIR:?Set APP_DIR to the existing deployment directory}"
 sed -i 's/^FROST_COMMAND_CENTER_ENABLED=.*/FROST_COMMAND_CENTER_ENABLED=true/' \
-  /mnt/user/appdata/snfx-online/.env
+  "$APP_DIR/.env"
 docker compose up -d snfx-online
 ```
 

@@ -4,17 +4,10 @@
 //
 // WHY THIS IS CODE AND NOT A PARAGRAPH
 //
-// This rule was first written as prose in docs/releases/snfx-5.0-final-report.md
-// section 13b:
-//
-//     "diff deployed against main excluding docs/, tests/, CHANGELOG.md and
-//      package*.json; if what remains is empty, or is comments only, the drift
-//      is cosmetic and stands."
-//
-// A reviewer found a hole in it within the hour, and the hole was the worst
-// possible one: `package*.json` also matches `package-lock.json`, which IS the
-// dependency set. Dockerfile:18 runs `npm ci --omit=dev`, so the lockfile
-// determines, exactly, which 479 packages execute in production. `npm audit fix`
+// A prose-only deployment rule missed the lockfile: `package*.json` also
+// matches `package-lock.json`, which IS the dependency set. Dockerfile:18 runs
+// `npm ci --omit=dev`, so the lockfile determines which packages execute in
+// production. `npm audit fix`
 // produces a diff that touches nothing but the lockfile. Under the prose rule
 // that diff is empty after exclusion, the verdict is "drift stands", and a
 // vulnerable dependency keeps serving -- arriving through the one path the rule

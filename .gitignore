@@ -98,3 +98,8 @@ public/uploads/*
 # rule exists for -- the build step is deliberate, so the file being untracked
 # must not depend on remembering to delete it.
 snfx-payload.tar
+
+# Local temporary files and test/browser output
+.tmp/
+test-results/
+playwright-report/

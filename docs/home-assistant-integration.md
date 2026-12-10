@@ -291,6 +291,11 @@ Sources: [legacy projection](../lib/homeAutomationLegacy.js),
 OpenClaw owns its HA MCP account and tool permissions. The official native
 configuration helper supports HA's MCP endpoint and OAuth; creating
 configuration is not authentication or device authorization.
+Frost's operational HA route uses a non-executing server classifier and pins
+qualified turns to OpenClaw's native `hearth` agent and HA MCP connection. The
+aggregate MCP hub is not an HA execution path, and no runtime cutover selector
+restores it. Direct-provider tool catalogues exclude `homeassistant__*`; this
+is separate from the general HA control route described below.
 Athena's direct-provider catalogue does not introduce a duplicate native HA
 tool loop. Bounded HEARTH reads require current-turn owning tool evidence and a
 validated receipt, not a model's statement that it queried a device.

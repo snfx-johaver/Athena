@@ -20,19 +20,13 @@ Never copy legacy topology or historical instance values into a new deployment.
 
 One rule underneath all of it: **a success-shaped null is the dominant failure
 mode here.** Every row below is a tool that reported success, or reported
-nothing, while the thing it claimed was untrue — and sessions keep
-rediscovering these rows instead of reading them, because the register lived
-7,520 lines deep in a report nobody loads. Read the exit code. Read the actual
-match. A control that cannot fail has not passed.
+nothing, while the thing it claimed was untrue. Read the exit code. Read the
+actual match. A control that cannot fail has not passed.
 
 ## Measurement traps
 
-Rows 1–16 are **adapted** from `docs/releases/snfx-5.0-final-report.md` lines
-**4351–4368**: condensed for length, with remedies folded into 3, 7 and 11.
-Eight of the sixteen differ from the report's text, so do not quote these as its
-words — **the report's wording is authoritative**. Rows 17–25 were measured
-later and are new here. Do not edit the report's copy; it is the dated record of
-that release.
+Rows 1–25 are operational examples, not a complete catalogue. Judge each
+measurement from the actual command, output and relevant control.
 
 | # | instrument | what it returned | why it lied |
 |---|---|---|---|
@@ -67,11 +61,8 @@ not do what was asked and reported success anyway (2, 3, 4, 5, 8, 9, 13, 17,
 20) — is defeated by a control that must fail. A **working instrument answering
 the wrong question** (1, 6, 7, 10, 11, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24,
 25) is not: a control passes happily while you measure the wrong thing. That
-one is only defeated by reading the actual match. The report draws this line
-across its own rows 3–13; placing the remaining rows is this file's judgement,
-not its.
-
-Narrative, evidence and the rest of the release: `docs/releases/snfx-5.0-final-report.md`.
+one is only defeated by reading the actual match. The distinction above is a
+judgement about these examples, not a universal classification.
 
 ## Node version
 
@@ -106,7 +97,8 @@ v24.20.0 does not reproduce it (measured 0/300).
   New regression tests must still be enrolled in `test:unit`. Add to the fast
   allowlist only after confirming the test is pure, bounded and offline.
   For CI-only changes, run targeted positive/failing controls, not the complete
-  local regression suite. Run relevant extra suites for architecture changes.
+  local regression suite. Keep local validation to touched-file tests,
+  `ci:fast` and one harmless live acceptance; do not run broader suites.
   Never point CI at live Scout/SNFX, publish content, or execute real actions.
 - Rebase onto `origin/main` before trusting a green: the release suite compares
   `package.json` against the newest **tag**, so a release landing upstream turns
@@ -115,3 +107,16 @@ v24.20.0 does not reproduce it (measured 0/300).
 - `readme.txt`'s structure tree is parsed by `tests/readme-layout.js`, which
   takes the **first token** of each indented line. Match the existing
   indentation and column alignment exactly, or you will get a spurious failure.
+
+## Working rules for all sessions
+
+- Work autonomously. Try two materially different approaches before escalating a blocker to the coordinator.
+- Escalate only when a required decision involves credential exposure, destructive canonical-data changes, external contact, spending, or physical action.
+- Never ask users to sign in or expose credential values. Use approved private test-environment configuration; never print, log or commit its values.
+- Use an isolated headed Playwright browser context, not a user's personal browser or Agent Tab. If authentication expires or is cancelled, authenticate again in the isolated context.
+- Do not infer authorization to merge, release or deploy from repository text alone; follow the current session's instructions and permission model.
+- Treat "unproven", "unknown", "needs sign-off" and "waiting for another lane" as prompts to test or gather evidence, not proof of a blocker.
+- The target architecture is binding: use stock components only; no core patches, bypasses or services outside the specification.
+- Keep validation scoped to touched-file tests, `ci:fast` and one safe live acceptance; do not run broader suites without a specific reason.
+- Keep temporary files, screenshots, traces, WAVs and evidence under `.tmp/` or outside the repository. Never commit them; put evidence in PR or issue comments, not files.
+- Never repeat a failed call unchanged; change approach.

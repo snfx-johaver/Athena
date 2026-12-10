@@ -97,7 +97,7 @@ A board lives either under **Boards** (listed by persona) or in the persona's ow
 
 **Used when:** Service, network, storage, GPU, local-model, voice, capacity or deployment issue
 
-**KPIs & targets:** Critical uptime ≥ 99.5%; Verified restore ≤ 30 days; Recurring incidents ↓ MoM; Snapshot check ≤ 7 days; Storage headroom ≥ 20%; Fallback model ready; GPU headroom for voice ≥ 30%; Warm models always loaded
+**KPIs & targets:** Critical uptime ≥ 99.5%; Verified restore ≤ 30 days; Recurring incidents ↓ MoM; Snapshot check ≤ 7 days; Storage headroom ≥ 20%; Fallback model ready; fast lane and voice services (XTTS, Whisper) fully GPU-resident, no CPU spill; Warm models always loaded
 
 **Tools** (R/W/D = read/write/delete): UniFi Network + Protect (RW); Grafana, Loki, Alloy (R); Portainer + containers (RW); Synology / Unraid (RW); GPU & voice telemetry (R)
 
@@ -292,7 +292,7 @@ Components: agent runtime | sessions | task supervisor | background queue | tool
 - Parallel workers, own sessions
 - Tasks: list / status / steer / cancel
 - Native cron and event triggers
-- Durable tasks survive restarts (PostgreSQL task store; Redis is not used for Frost tasks)
+- Durable tasks survive restarts (PostgreSQL remains the ledger; current BullMQ/Redis dispatch is known drift)
 - Main session stays free: chat and voice never wait
 - Progress streams to chat, voice and boards
 - Completion spoken or shown when you are free
@@ -314,7 +314,7 @@ Components: agent runtime | sessions | task supervisor | background queue | tool
 
 **Model router**
 - Fast lane: small local model (voice)
-- Deep lane: Qwen 27B local (64k)
+- Deep lane: Qwen 27B local (32k context, chosen for voice latency)
 - Frontier: deep background tasks
 - Router picks the lane per step
 - Warm models pinned in GPU
@@ -349,7 +349,7 @@ One thin reasoning loop: answers fast, hands long work to tasks.
 
 **Native memory: private recall ("what I remember")**
 - Prior interactions, preferences, decisions, conversational context
-- memory-core + active-memory; main recall
+- Target recall: `memory-core` + Active Memory; the current `knowledge` slot is transitional until the last migration stage, the `memory-core` cutover.
 - Local nomic embeddings; main-session recall
 - Consolidates in background; recall is not live state
 - Dreaming enabled
@@ -423,12 +423,38 @@ Live source systems, tools and credentials. Adds voice satellites, the GPU model
 | PostgreSQL + pgvector | Keeper canonical facts + semantic retrieval |
 | Ontology / graph | Concepts + relationships; Keeper schema + Apache AGE |
 | PostgreSQL (tasks) | Frost durable task store (`frost_agent_tasks`, `frost_agent_events`) for Agent and Code |
-| Redis | Queues site jobs and social posts only; not the Frost task store |
+| Redis | Target: site and social queues only; current BullMQ Frost-task dispatch is known drift; PostgreSQL remains the ledger |
 | Containers | Portainer (Docker containers on Synology and Unraid) |
 | Telemetry / logs / insights | Alloy • Loki (container logs) • Grafana (graphs and insights) |
 | NAS | Synology (DSM reverse proxy) • Unraid |
 | UniFi / network | UniFi Dream Wall • WireGuard VPN |
 | UniFi Protect | Live cameras |
+
+## Estate exceptions
+
+These existing estate integrations are sanctioned exceptions; future audits
+should not report them as unsanctioned drift:
+
+| Exception | Boundary |
+|---|---|
+| Grafana → Signal alert bridge | Alerts must work when Frost is down. |
+| Seerr HA bridge | Retained as an estate-level integration exception. |
+| Unraid host maintenance cron | Host maintenance remains on Unraid; Frost-owned workflows are tracked separately for migration. |
+| Custom Tado and SolarEdge integrations | Sanctioned until their upstream integrations merge. |
+| Unraid watchdog | Monitoring-only; it does not restart services. |
+
+## Known drift
+
+The target architecture above remains binding. These observed implementation
+differences have explicit migration owners; the PostgreSQL task ledger remains
+canonical where noted. Migration and release order are tracked in the
+[architecture audit follow-up](https://github.com/snfx-johaver/Athena/issues/662#issuecomment-7602195087).
+
+| Current drift | Migration |
+|---|---|
+| Frost tasks are dispatched through BullMQ/Redis; PostgreSQL remains the durable ledger. | [42 — Migrate BullMQ Frost dispatch](ghapp://sessions/b2921a4e-067b-40b4-85c6-b91ef01a4f67) |
+| The browser worker executes outside native OpenClaw tasks. | [41 — Migrate the browser worker](ghapp://sessions/b2921a4e-067b-40b4-85c6-b91ef01a4f67) |
+| Personas still execute as separate identities instead of contextual lenses. | [43 — Migrate persona identities to lenses](ghapp://sessions/a5a51554-ff7b-4edd-8c68-f01b61982a7c) |
 
 ## Sources (deck notes)
 
