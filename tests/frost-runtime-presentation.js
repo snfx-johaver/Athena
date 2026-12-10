@@ -818,6 +818,17 @@ async function main() {
       assert.equal(savedReceipt.boards[0].content_hash, boardContentHash(savedBoards.get(TARGETS[0].slug)));
       const rejected = await prepareReceipt();
       const beforeRejected = saveCount;
+      const beforeReceipt = structuredClone(savedReceipt);
+      for (const body_md of [
+        rejected.body_md.replace('athena:echo-receipt:v1', 'athena:echo-receipt:v2'),
+        rejected.body_md + '\nextra text',
+        rejected.body_md + MARKER + '{}\n-->',
+      ]) {
+        await assert.rejects(publish({ ...rejected, body_md }),
+          /Athena rejected the ECHO receipt before the board upsert: Receipt transport must be one trailing ECHO receipt block/);
+        assert.equal(saveCount, beforeRejected, 'Malformed transport is rejected before the board upsert');
+        assert.deepEqual(savedReceipt, beforeReceipt, 'Rejected transport cannot replace the durable receipt');
+      }
       await assert.rejects(publish({ ...rejected, body_md: rejected.body_md.replace(/"content_hash":"[a-f0-9]+"/,
         `"content_hash":"${'0'.repeat(64)}"`) }), /did not confirm/);
       assert.equal(saveCount, beforeRejected, 'Invalid proof is rejected before touching the board');
@@ -1096,6 +1107,26 @@ async function main() {
   await assert.rejects(invoke('presentation_publish_board', { ...board, executive: {
     schema_version: 1, kpis: [{ id: 'x', label: 'Bad link', value: '1', url: 'javascript:alert(1)' }],
   } }), /invalid URL/);
+  const echoBoard = { ...board, persona: 'echo', boardId: 'frost-health' };
+  const echoSlug = 'openclaw-echo-presentation-frost-health';
+  const transportError = 'Receipt transport must be one trailing ECHO receipt block';
+  const confirmedRejection = { success: true, accepted: 0, rejected: 1, results: [],
+    errors: [{ slug: echoSlug, error: transportError }] };
+  receipt = confirmedRejection;
+  await assert.rejects(invoke('presentation_publish_board', echoBoard), /rejected the ECHO receipt before the board upsert/);
+  for (const ambiguous of [
+    { ...confirmedRejection, success: false },
+    { ...confirmedRejection, accepted: 1 },
+    { ...confirmedRejection, results: [{}] },
+    { ...confirmedRejection, errors: [{ slug: 'other', error: transportError }] },
+    { ...confirmedRejection, errors: [{ slug: echoSlug, error: 'untrusted error' }] },
+    { ...confirmedRejection, errors: [...confirmedRejection.errors, confirmedRejection.errors[0]] },
+  ]) {
+    receipt = ambiguous;
+    await assert.rejects(invoke('presentation_publish_board', echoBoard), /did not confirm.*may already be stored/);
+  }
+  receipt = confirmedRejection;
+  await assert.rejects(invoke('presentation_publish_board', board), /did not confirm.*may already be stored/);
   receipt = { accepted: 1, rejected: 1, results: [{ slug: payload.slug, visibility: 'private' }] };
   await assert.rejects(invoke('presentation_publish_board', board), /did not confirm/);
   receipt = { accepted: 1, rejected: 0, results: [{ slug: 'wrong-board', visibility: 'private' }] };
