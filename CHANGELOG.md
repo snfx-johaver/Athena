@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.111.3](https://github.com/snfx-johaver/Athena/compare/v5.111.2...v5.111.3) (2026-12-10)
+
+
+### Fixed
+
+* **test:** enforce edge-only acceptance browser ([#665](https://github.com/snfx-johaver/Athena/issues/665)) ([f350a25](https://github.com/snfx-johaver/Athena/commit/f350a251d2c2b55532129846f628f39b5874db0a))
+
 ## [5.111.2](https://github.com/snfx-johaver/Athena/compare/v5.111.1...v5.111.2) (2026-12-10)
 
 
