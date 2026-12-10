@@ -9,12 +9,11 @@ const { spawnSync } = require('node:child_process');
 const { PLUGIN_FILES, keeperNativeSources, packageKeeperNative } = require('../integrations/openclaw/package-keeper-native');
 
 const root = path.resolve(__dirname, '..');
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'keeper-isolated-package-'));
 const source = path.join(root, 'integrations', 'openclaw', 'snfx-keeper-native');
 const expectedVersion = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8')).version;
 const expectedPluginVersion = JSON.parse(fs.readFileSync(path.join(source, 'openclaw.plugin.json'), 'utf8')).version;
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'keeper-isolated-package-'));
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
-assert.equal(expectedPluginVersion, expectedVersion, 'Keeper package and plugin manifest versions must match');
 function load(directory) {
   return spawnSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
@@ -42,6 +41,7 @@ function load(directory) {
   `, directory], { encoding: 'utf8', timeout: 15000 });
 }
 try {
+  assert.equal(expectedPluginVersion, expectedVersion, 'Keeper package and plugin manifest versions must match');
   const sdk = path.join(scratch, 'node_modules', 'openclaw');
   fs.mkdirSync(sdk, { recursive: true });
   fs.writeFileSync(path.join(sdk, 'package.json'), JSON.stringify({ type: 'module',
