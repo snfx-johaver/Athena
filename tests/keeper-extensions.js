@@ -205,11 +205,14 @@ async function pagingControls(pool) {
   const inserted = await pool.query(`INSERT INTO keeper.entities(owner,id,kind,name)
     SELECT $1,gen_random_uuid(),'service','Fixture '||i FROM generate_series(1,1201) i RETURNING id`, [owner]);
   await pool.query(`INSERT INTO keeper.observations(owner,id,entity_id,predicate,kind,target_id,revision)
-    SELECT $1,gen_random_uuid(),$2,'depends_on','relationship',$3,1 FROM generate_series(1,1201)`,
+    SELECT $1,gen_random_uuid(),CASE WHEN i=1201 THEN $3::uuid ELSE $2::uuid END,
+      'depends_on','relationship',CASE WHEN i=1201 THEN $2::uuid ELSE $3::uuid END,1 FROM generate_series(1,1201) i`,
   [owner, inserted.rows[0].id, inserted.rows[1].id]);
   await pool.query(`INSERT INTO keeper.revisions(owner,observation_id,revision,value,status,source_system,source_key,observed_at,valid_from)
     SELECT owner,id,1,'null','asserted','fixture','fixture',now(),now() FROM keeper.observations WHERE owner=$1`, [owner]);
   let entities = [], relations = [], fail = false, mismatch = false, graphWrites = 0;
+  const directionalReads = [];
+  let failOutgoing = false, foreignPath = false;
   const legacyVertices = [{ native_id: '1', entity_id: inserted.rows[0].id, source_system: 'external-fixture' },
     { native_id: '2', entity_id: randomUUID(), source_system: 'external-fixture' },
     ...Array.from({ length: 301 }, (_, index) => ({ native_id: String(index + 3),
@@ -220,6 +223,26 @@ async function pagingControls(pool) {
     if (sql.includes('FROM pg_settings')) return { rows: [{ loaded: true }] };
     if (sql.includes('FROM ag_catalog.ag_graph')) return { rows: [{ graphid: 1, namespace_oid: mismatch ? 2 : 1, namespace_name: graphName(owner) }] };
     if (sql.includes('FROM pg_class index_relation')) return { rows: [readyIndexRow(graphName(owner))] };
+    if (sql.includes('AS bounded_paths')) {
+      const payload = JSON.parse(params[0]);
+      const incoming = sql.includes('<-[r0:Relation]-');
+      directionalReads.push({ sql, params, incoming });
+      assert.equal(payload.owner, owner);
+      assert.equal(payload.limit, params[1]);
+      assert(sql.includes('ORDER BY depth,entity_ids,observation_ids LIMIT $2'));
+      assert.equal((sql.match(/UNION ALL/g) || []).length, payload.observation ? 0 : 2);
+      assert(sql.includes("r0.projection_source='keeper'") && sql.includes('n0.owner=$owner'));
+      assert(sql.includes('$visibleCommunicationIds') && sql.includes('$predicate') && sql.includes('$observation'));
+      if (!incoming && failOutgoing) throw new Error('planted outgoing traversal failure');
+      if (foreignPath) return { rows: [{ depth: 1, entity_ids: [payload.start, randomUUID()],
+        observation_ids: [randomUUID()] }] };
+      const selected = await pool.query(`SELECT id,entity_id,target_id FROM keeper.observations
+        WHERE owner=$1 AND ${incoming ? 'target_id' : 'entity_id'}=$2
+          AND ($4::uuid IS NULL OR id=$4) AND ($5::text IS NULL OR predicate=$5)
+        ORDER BY id LIMIT $3`, [owner, payload.start, params[1], payload.observation, payload.predicate]);
+      return { rows: selected.rows.map(row => ({ depth: 1,
+        entity_ids: [payload.start, incoming ? row.entity_id : row.target_id], observation_ids: [row.id] })) };
+    }
     if (sql.includes('ag_catalog.cypher')) {
       graphWrites++;
       const payload = JSON.parse(params[0]);
@@ -261,6 +284,31 @@ async function pagingControls(pool) {
   assert.equal(legacyVertices.filter(row => row.stale).length, 301,
     'the next bounded page retires later proven legacy orphans despite earlier protected vertices');
   assert(legacyVertices.slice(0, 2).every(row => !row.stale), 'unrelated vertices remain active');
+  const both = await fixture.traverse(owner, { entity_id: inserted.rows[0].id, direction: 'both', depth: 3, limit: 2 });
+  assert.equal(directionalReads.length, 2, 'both performs exactly two bounded directional reads');
+  assert.deepEqual(both.paths.map(path => path.direction), ['incoming', 'outgoing']);
+  assert.equal(both.paths.length, 2, 'the limit is shared across directions');
+  assert.equal(both.truncated, true, 'bounded output must not imply complete dependency coverage');
+  assert(both.paths.every(path => path.entities[0].id === inserted.rows[0].id
+    && path.entities[1].id === inserted.rows[1].id && path.relationships[0].source_system === 'fixture'));
+  const empty = await fixture.traverse(owner, { entity_id: inserted.rows[0].id, direction: 'both', depth: 3, predicate: 'related_to' });
+  assert.deepEqual(empty.paths, []);
+  assert.equal(empty.truncated, false);
+  const one = await fixture.traverse(owner, { entity_id: inserted.rows[0].id, direction: 'both', depth: 3, limit: 1 });
+  assert.equal(one.paths.length, 1);
+  assert.equal(one.truncated, true);
+  const maximum = await fixture.traverse(owner, { entity_id: inserted.rows[0].id, direction: 'both', depth: 3, limit: 50 });
+  assert.equal(maximum.paths.length, 50, 'fifty is one global cap, not fifty paths per side');
+  assert.equal(maximum.truncated, true);
+  assert(directionalReads.slice(-2).every(read => read.params[1] === 50));
+  failOutgoing = true;
+  await assert.rejects(fixture.traverse(owner, { entity_id: inserted.rows[0].id, direction: 'both', depth: 3 }),
+    /planted outgoing traversal failure/, 'a failed side must not become a successful partial result');
+  failOutgoing = false;
+  foreignPath = true;
+  await assert.rejects(fixture.traverse(owner, { entity_id: inserted.rows[0].id, direction: 'both', depth: 3 }),
+    /outside the authorized canonical snapshot/);
+  foreignPath = false;
   fail = true;
   await assert.rejects(fixture.syncGraph(owner), /planted AGE write failure/);
   const retained = (await pool.query('SELECT revision,last_succeeded_at FROM keeper.graph_sync_state WHERE owner=$1', [owner])).rows[0];

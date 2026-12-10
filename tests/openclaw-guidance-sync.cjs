@@ -92,6 +92,9 @@ async function main() {
     assert.doesNotMatch(nativeFiles['FROST.md'], /Answer directly; delegate|Act, observe and adapt/);
     assert.doesNotMatch(nativeFiles['frost-memory-strategy.md'], /exact returned ID|tool_call/);
     assert.match(nativeFiles['frost-memory-strategy.md'], /main-only where configured/);
+    assert.match(nativeFiles['frost-memory-strategy.md'], /resolve the intended entity with `keeper_entities_search`, then call `keeper_graph_traverse` with its returned ID/);
+    assert.match(nativeFiles['frost-memory-strategy.md'], /`direction: "both"`; the server merges two bounded directional reads/);
+    assert.match(nativeFiles['frost-memory-strategy.md'], /Cite the actual returned entities and relationship provenance/);
     assert.match(nativeFiles['frost-writing.md'], /actually sent on the user's behalf/);
     assert.doesNotMatch(Object.values(nativeFiles).join('\n'), /Joris|Haverkort|Best, Joris/);
     assert(Object.values(nativeFiles).every(text => text.endsWith('\n')));
