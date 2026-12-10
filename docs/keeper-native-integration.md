@@ -193,13 +193,24 @@ export a corpus, add backup machinery or copy instance values into source.
    expired records and requeues them under the existing attempt limit. The run
    is marked failed, not successful. Missing, changed, or inconsistent database
    evidence remains uncertain.
+   For a recorded `submission_unknown` timeout only, the Admin
+   `GET /api/admin/architecture/discovery/run/:runId/recover-timeout` previews
+   lease release. It requires the exact native main session's retained run error
+   and stable inactive timeout state, idle Gateway custody, and the complete set
+   of matching expired leases with no committed receipt. `PUT` to that path with
+   the preview's `fingerprint` repeats those checks, atomically records terminal
+   failure and releases only those lease rows, and makes no canonical writes or
+   deletes. A missing or changed proof leaves the receipt fenced. Neither call
+   starts a native turn or enables Background AI.
    Keeper diagnostics emit a bounded event for a failed transaction and for
    explicit receipt reconciliation, not for successful routine operations.
    Events use operation and callsite labels, an ephemeral transaction identifier,
    optional hashed run correlation, backend process ID, lock timing, rollback or
    commit uncertainty, and allowlisted error categories. The holder is UNKNOWN
    unless separately established; the capped process-local concurrency snapshot
-   is explicitly non-causal. Events do not include owner, source or candidate
+   is explicitly non-causal. Candidate completion failures identify the
+   application step even outside the owner lock attempts; that label is not
+   a measurement of database lock wait, mode, or holder. Events do not include owner, source or candidate
    contents, SQL parameters, or native session identifiers.
 6. **Return Off and assess actual evidence.** After the single terminal result,
    immediately set/read back Off and confirm the job still disabled. Record
