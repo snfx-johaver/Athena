@@ -177,6 +177,14 @@ check('general Boards navigation includes the core Nexus brief and Echo lens', (
   assert.ok(!keys.some(key => key.endsWith('-life')));
 });
 
+check('sentinel uses Security host while other command roles use Boards host', () => {
+  assert.match(appJs, /const targetScope = key === 'sentinel' \? 'security' : 'boards';/);
+  assert.match(appJs, /document\.querySelectorAll\('\.custom-body--command \.fcc-cockpit'\)/);
+  assert.match(appJs, /node\?\.\s*dataset\?\.\s*fccHostScope === targetScope/);
+  assert.match(appJs, /const hostScope = sectionId === 'security' \? 'security' : sectionId === 'boards' \? 'boards' : '';/);
+  assert.match(appJs, /cockpit\.dataset\.fccHostScope = hostScope/);
+});
+
 check('boards are listed once without producer sections; native fallback personas remain visible', () => {
   const overview = F.frostRenderOverview(data);
   assert.ok(!overview.includes('Recent activity'));

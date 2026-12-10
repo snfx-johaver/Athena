@@ -1143,8 +1143,8 @@ app.use(helmet({
   hsts: false,
   permissionsPolicy: {
     microphone: ['self'], // needed for Frost voice input
-    camera: [],
-    geolocation: [],
+    camera: ['self'], // Frost camera vision and the one-tap Enable Frost prompt
+    geolocation: ['self'], // widgets that use the visitor's location
   },
 }));
 
@@ -1874,7 +1874,7 @@ app.use('/api/frost/navigator', requireAuth, verifyCsrfUnsafe, createNavigatorRo
       if (!frostEnabledWidgetIds().includes('audi')) return null;
       try { return await controlWidgets.snapshot('audi', owner); }
       catch {
-        logger.warn('app', 'Navigator Audi lookup failed', { code: 'navigator-audi-unavailable' });
+        logger.warn('app', 'Navigator car lookup failed', { code: 'navigator-audi-unavailable' });
         return null;
       }
     },

@@ -279,9 +279,9 @@ export function createNavigatorWidget(options = {}) {
   ];
   contexts.append(widgetIconButton('Open Weather widget', 'weather', () => options.openWidget?.('weather'), doc),
     widgetIconButton('Open Home Assistant widget', 'home', () => options.openWidget?.('home-assistant'), doc),
-    widgetIconButton('Open Audi widget', 'driving', () => options.openWidget?.('audi'), doc),
+    widgetIconButton('Open car widget', 'driving', () => options.openWidget?.('audi'), doc),
     ...calendarButtons,
-    widgetIconButton(assistantText('Prepare Audi through Frost'), 'prepare', () => proposeNative('audi'), doc),
+    widgetIconButton(assistantText('Prepare car through Frost'), 'prepare', () => proposeNative('audi'), doc),
     widgetIconButton(assistantText('Ask Frost to monitor'), 'monitor', () => proposeNative('monitor'), doc));
   function proposeNative(action) {
     if (['day', 'travel-block'].includes(action) && options.calendarAvailable?.() === false) {
@@ -297,7 +297,7 @@ export function createNavigatorWidget(options = {}) {
     if (action !== 'day' && (!journey || action === 'audi' && journey.mode !== 'driving'
         || action === 'travel-block' && !journey.leaveBy)) {
       notice(action === 'travel-block' ? assistantText('Ask Frost to calculate departure before reviewing a travel block.')
-        : action === 'audi' ? 'Choose a driving journey before preparing the Audi.'
+        : action === 'audi' ? 'Choose a driving journey before preparing the car.'
           : 'Choose a journey before requesting monitoring.', true); return;
     }
     const requests = {
@@ -310,7 +310,7 @@ export function createNavigatorWidget(options = {}) {
         + 'Snapshot the actual leave-by calculation, resolve the source calendar/event through the existing authorized native Calendar capability and its selected account, '
         + 'and show the proposed interval and target. Do not infer the account, calendar, event or approval. '
         + 'Any later write must use the existing native calendar capability and its exact approval policy.',
-      audi: 'Prepare the Audi for this journey through the existing Home Assistant integration. '
+      audi: 'Prepare the car for this journey through the existing Home Assistant integration. '
         + 'Resolve its current device, entities and supported preparation capabilities; do not invent entity IDs. '
         + 'Preserve native approval policy and verify the requested effect with fresh Home Assistant readings. '
         + 'Range sufficiency, request acceptance and pending acknowledgement are not confirmed vehicle preparation.',
@@ -626,7 +626,7 @@ export function createNavigatorWidget(options = {}) {
       }
     }
     vehicleContext.textContent = receipt?.journeyVehicle?.reason || journey?.vehicleReadiness?.reason
-      || 'Audi has not been checked through Home Assistant. No vehicle action has been sent.';
+      || 'Car has not been checked through Home Assistant. No vehicle action has been sent.';
     weatherContext.textContent = receipt?.journeyWeather?.journeyImpact || journey?.weatherContext?.journeyImpact || 'Journey weather unavailable.';
     if (receipt?.journeyWeather?.status === 'available') {
       const weather = receipt.journeyWeather;

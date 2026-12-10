@@ -77,7 +77,7 @@ export default definePluginEntry({
         + 'read a bounded timezone-aware calendar range and preserve stable event IDs, attendance, privacy, cancellation, online/all-day and out-of-office flags. '
         + 'Pass only accepted physical commitments to routing; report incomplete paging or coverage. Calendar travel blocks are proposals: '
         + 'resolve the actual source calendar/event and use its existing native write/approval capability, never an inferred account or a direct Graph client. '
-        + 'Audi observations and preparation belong to the existing Home Assistant integration. Resolve current device/entities; never guess IDs or infer readiness from range alone. '
+        + 'Car observations and preparation belong to the existing Home Assistant integration. Resolve current device/entities; never guess IDs or infer readiness from range alone. '
         + 'No vehicle commands, calendar mutations, live sharing, bookings or invisible monitoring. '
         + 'This calculation tool does not schedule watchers. For requested monitoring, discover and describe the stock native automations tool. '
         + 'A caller-scoped list/get denial does not prove that new caller-scoped creation is unavailable; never recreate a known hidden job. '

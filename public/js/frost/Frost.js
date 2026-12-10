@@ -8,7 +8,7 @@ import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.
 import { createMediaWidget } from './mediaWidgets.js?v=8';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=10';
 import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=19';
-import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=34';
+import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=35';
 import { createCallsWidget } from './callsWidget.js?v=9';
 import { widgetIcon } from './widgetIcons.js?v=7';
 import { solarPhase } from './solarPhase.js?v=1';
@@ -20,7 +20,7 @@ import { createInfrastructureRenderer } from './infrastructureWidget.js?v=8';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=12';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=9';
 import { createVisualWidgets } from './visualWidgets.js?v=29';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=53';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=54';
 import './widgetCoordinator.js?v=36';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=32';
@@ -3951,22 +3951,6 @@ async function setupVoice() {
     registerWidget(unifiCameraWidget.element, 'unifi-cameras', 'right');
     registerWidget(navigatorWidget.element, 'navigator', 'right');
     registerWidget(callsWidget.element, 'calls', 'right');
-    const cameraLauncher = document.createElement('button');
-    cameraLauncher.type = 'button';
-    cameraLauncher.className = 'frost-cc-catalog-button';
-    cameraLauncher.textContent = 'Cameras';
-    cameraLauncher.setAttribute('aria-label', 'Open Cameras');
-    cameraLauncher.title = 'Open Cameras, including a previously closed widget';
-    cameraLauncher.hidden = true;
-    cameraLauncher.addEventListener('click', () => {
-      if (!widgetPreferencesReady) {
-        contextNotice.textContent = 'Wait for your widget layout to load, then open Cameras again.';
-        return;
-      }
-      const result = applyTargetedWidgetCommand({ action: 'open', ids: ['unifi-cameras'] }, 'Open Cameras');
-      if (result?.message) contextNotice.textContent = result.message;
-    });
-    catalogButton.parentElement.appendChild(cameraLauncher);
     registerWidget(agentTasksPanel, 'agent-tasks', 'right');
     registerWidget(securityPanel, 'system-security', 'right');
     widgetManager.reconcile();
@@ -4211,7 +4195,6 @@ async function setupVoice() {
         catalog = Array.isArray(data.catalog) ? data.catalog : [];
         enabledWidgetIds = new Set(Array.isArray(data.enabled) ? data.enabled : []);
         if (data.modules) window.dispatchEvent(new CustomEvent('snfx:product-modules', { detail: data.modules }));
-        cameraLauncher.hidden = !enabledWidgetIds.has('unifi-cameras');
         if (nativeActivityEnabled) {
           if (data.enabled.some(id => activityWidgetId(id, true) === 'agent-tasks')) {
             enabledWidgetIds.add('agent-tasks');

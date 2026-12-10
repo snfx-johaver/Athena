@@ -88,8 +88,8 @@ function acceptedCommitments(events) {
 }
 function vehicleReadiness(snapshot, route, now = Date.now()) {
   if (!snapshot || snapshot.connectivity !== 'connected' || !Number.isFinite(Date.parse(snapshot.dataFreshness?.checkedAt))
-      || Date.parse(snapshot.dataFreshness.checkedAt) > now + 60000) return { status: 'unavailable', reason: 'Audi state is unavailable.' };
-  if (now - Date.parse(snapshot.dataFreshness.checkedAt) > 15 * 60000) return { status: 'stale', reason: 'Current Audi range cannot be confirmed.' };
+      || Date.parse(snapshot.dataFreshness.checkedAt) > now + 60000) return { status: 'unavailable', reason: 'Car state is unavailable.' };
+  if (now - Date.parse(snapshot.dataFreshness.checkedAt) > 15 * 60000) return { status: 'stale', reason: 'Current car range cannot be confirmed.' };
   if (!Number.isFinite(snapshot.estimatedRangeKm)) return { status: 'partial', reason: 'Vehicle range is unavailable.' };
   return { status: snapshot.estimatedRangeKm * 1000 < route.distanceMeters ? 'insufficient-range' : 'range-sufficient',
     reason: 'Range estimate only; this does not confirm charging, climate or vehicle readiness.',
@@ -280,7 +280,7 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
         next.journey = { id: next.journey?.id || randomUUID(), origin, destination, waypoints,
           mode: selected.mode, options, routeOptions: routes, selectedRouteId: selected.id,
           status: failures.length ? 'partial' : 'planned', failures, watchers: [], proposedActions: [],
-          vehicleReadiness: { status: 'unavailable', reason: 'Audi state has not been checked through Home Assistant.' },
+          vehicleReadiness: { status: 'unavailable', reason: 'Car state has not been checked through Home Assistant.' },
           weatherContext: { status: 'unavailable', journeyImpact: 'Journey weather has not been checked.' },
           lastUpdated: new Date(now()).toISOString() };
         if (input.appointmentStart || state.journey?.leaveBy) next.journey.leaveBy = leaveBy(

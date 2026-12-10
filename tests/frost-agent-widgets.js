@@ -1450,6 +1450,41 @@ const snapshot = {
     assert.match(panel.innerHTML, /No private draft queue/);
     assert.equal(historyReads[1], undefined, 'work content cannot be used as private queue history');
   });
+  await check('command host selection scopes sentinel to Security and other roles to Boards in either DOM order', () => {
+    const source = read('public/js/app.js');
+    const selectFn = source.slice(source.indexOf('  function frostSetTab('), source.indexOf('  function frostActivateReportTab('));
+    const panelFor = () => ({ innerHTML: '', style: { setProperty() {} }, querySelector() { return null; } });
+    const buildRoot = panel => ({ dataset: {}, querySelectorAll: () => [], querySelector: () => panel });
+    const run = order => {
+      const securityPanel = panelFor();
+      const boardsPanel = panelFor();
+      const securityRoot = buildRoot(securityPanel); securityRoot.dataset.fccHostScope = 'security';
+      const boardsRoot = buildRoot(boardsPanel); boardsRoot.dataset.fccHostScope = 'boards';
+      const roots = order === 'security-first' ? [securityRoot, boardsRoot] : [boardsRoot, securityRoot];
+      const sandbox = {
+        frostState: {
+          data: { boards: [], tabs: [{ key: 'overview' }, { key: 'sentinel' }, { key: 'keeper' }] },
+          employeeViews: {}, activeSurface: 'command',
+        },
+        document: { querySelectorAll: selector => selector === '.custom-body--command .fcc-cockpit' ? roots : [] },
+        URL,
+        window: { SNFXExecutiveBoards: { visibleBoards: value => value }, history: { replaceState() {} } },
+        frostPaintArchitectureActions() {},
+        frostResolveTab: key => key,
+        frostRenderPanel: key => `panel:${key}`,
+        frostWireFilter() {},
+        frostRestorePanelState() {},
+      };
+      vm.runInNewContext(selectFn, sandbox);
+      sandbox.frostSetTab('sentinel', null, 'executive', { surface: 'command', updateUrl: false });
+      assert.equal(securityPanel.innerHTML, 'panel:sentinel');
+      assert.equal(boardsPanel.innerHTML, '');
+      sandbox.frostSetTab('keeper', null, 'executive', { surface: 'command', updateUrl: false });
+      assert.equal(boardsPanel.innerHTML, 'panel:keeper');
+    };
+    run('security-first');
+    run('boards-first');
+  });
   await check('embedded action refresh preserves pending receipts on errors and resumes until real completion', async () => {
     const source = read('public/js/app.js');
     const polling = source.slice(source.indexOf('  function frostScheduleActionRefresh() {'),

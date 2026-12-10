@@ -2275,7 +2275,7 @@ test('native request controls preserve composer drafts, bind current journey ide
   await f.change({ operation: 'calculate-route', origin, destination });
   await widget.refresh();
   const before = requests;
-  for (const label of ['Prepare Audi through Frost', 'Ask Frost to monitor']) {
+  for (const label of ['Prepare car through Frost', 'Ask Frost to monitor']) {
     composer.value = ''; click(label);
     assert.deepEqual(reference(), { conversationId: id, sessionId: f.state().sessionId,
       widgetInstanceId: f.state().widgetInstanceId, revision: f.state().revision,
@@ -2295,12 +2295,12 @@ test('native request controls preserve composer drafts, bind current journey ide
   const refreshing = widget.refresh();
   await settle();
   const synchronizedCount = proposals;
-  click('Prepare Audi through Frost');
+  click('Prepare car through Frost');
   assert.equal(proposals, synchronizedCount, 'pending synchronization must not draft stale effects');
   assert.equal(typeof release, 'function');
   release(); await refreshing;
   id = 'different-conversation';
-  click('Prepare Audi through Frost');
+  click('Prepare car through Frost');
   assert.equal(proposals, synchronizedCount, 'a conversation switch invalidates all old action references');
   widget.destroy();
   assert.equal(dom.timers.size, 0);
@@ -2601,8 +2601,8 @@ test('real widget retains selected context, renders routes, clears on conversati
     assert.equal(control.textContent, '', 'action buttons must not become text-heavy again');
   }
   dom.button(widget.element, 'Open Home Assistant widget').fire('click');
-  dom.button(widget.element, 'Open Audi widget').fire('click');
-  dom.button(widget.element, 'Prepare Audi through Frost').fire('click');
+  dom.button(widget.element, 'Open car widget').fire('click');
+  dom.button(widget.element, 'Prepare car through Frost').fire('click');
   assert.deepEqual(openedWidgets, ['home-assistant', 'audi']);
   assert.equal(proposals.length, 1);
   assert.match(proposals[0], /existing Home Assistant integration/);
@@ -2637,7 +2637,7 @@ test('real widget retains selected context, renders routes, clears on conversati
   assert.equal(widget.context(id).drivingSafe, true);
   assert.equal(widget.element.querySelector('form').hidden, true, 'driving-safe mode must suppress complex planning');
   assert.equal(widget.element.querySelector('.frost-navigator-routes').hidden, true);
-  assert.equal(dom.button(widget.element, 'Prepare Audi through Frost').hidden, true);
+  assert.equal(dom.button(widget.element, 'Prepare car through Frost').hidden, true);
   assert.equal(dom.button(widget.element, 'Review navigation handoff').hidden, false);
   dom.button(widget.element, 'Review navigation handoff').fire('click');
   await settle();
