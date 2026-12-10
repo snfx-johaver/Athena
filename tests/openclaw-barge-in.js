@@ -1394,7 +1394,7 @@ async function assertWakeGreeting() {
     greet(resolveGreeting) { greetingTask = greet.call(this, resolveGreeting); return greetingTask; },
   };
   vm.runInNewContext(wakePanel[0] + '\nopenWakePanel();', {
-    panel: null, orb: null, window: {}, setStatus() {}, URLSearchParams,
+    panel: null, orb: null, window: { FrostWakeProfiles: require('../public/js/frost/wakeProfiles') }, setStatus() {}, URLSearchParams, fetch,
     VOICE_CONFIG: { WAKE_PROFILES: require('../public/js/frost/wakeProfiles').defaults() },
     sharedFetchWithDeadline: async () => ({ ok: true, data: { text: 'Hello, Reader.' } }),
     voiceController: controller,
@@ -1454,9 +1454,9 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   let recoveryStops = 0;
   let now = 0, nextTimer = 0;
   const timers = new Map();
-  function element() {
+  function element(tag) {
     return {
-      textContent: '', innerHTML: '', children: [],
+      tagName: tag, textContent: '', innerHTML: '', children: [],
       appendChild(child) { this.children.push(child); },
       append(child) { this.children.push(child); },
       before(node) { this.precedingSibling = node; },
@@ -1466,6 +1466,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   }
   const voice = {
     _endConversation() { voiceEnds++; },
+    _cleanForSpeech: cleanForSpeech,
     beginPendingModelTurn(cancel, inputOptions) {
       const turn = { cancel, inputOptions, finished: false, finish(options) {
         this.finished = true; this.options = options;
@@ -1746,7 +1747,7 @@ async function appPendingControls(source) {
         repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
       await started;
       assert.equal(native.messages[0].innerHTML, 'Real tool result.');
-      assert.equal(native.events.filter(event => event.detail?.text === 'Done. Details are in Activity.').length, 1);
+      assert.equal(native.events.filter(event => event.detail?.text === 'Real tool result.').length, 1);
       assert.equal(native.requests.length, 1);
     }
   }
@@ -1979,8 +1980,45 @@ async function appPendingControls(source) {
       if (!slow) native.releasePlayback();
       await started;
       const completions = native.events.filter(event => event.detail?.text ===
-        (outcome === 'failed' ? 'Task failed. Details are in Activity.' : 'Done. Details are in Activity.'));
+        (outcome === 'failed' ? 'Task failed. Details are in Activity.' : 'Tool result.'));
       assert.equal(completions.length, slow ? 1 : 0, 'only detached work emits background completion');
+    }
+  }
+
+  for (const surface of ['text', 'voice']) {
+    for (const [result, expected] of [
+      ['A complete short answer.', 'A complete short answer.'],
+      [Array(60).fill('word').join(' '), Array(60).fill('word').join(' ')],
+      [Array(61).fill('word').join(' '),
+        Array(35).fill('word').join(' ') + '... Done. Details are in Activity.'],
+      ['One clear sentence. ' + Array(65).fill('detail').join(' '),
+        'One clear sentence. Done. Details are in Activity.'],
+      ['The command returned data.\n```json\n' + 'x'.repeat(100) + '\n```',
+        'The command returned data. Done. Details are in Activity.'],
+      ['```json\n' + 'x'.repeat(100) + '\n```',
+        'The task returned detailed tool output. Done. Details are in Activity.'],
+      [JSON.stringify({ records: [1, 2, 3] }),
+        'The task returned detailed tool output. Done. Details are in Activity.'],
+    ]) {
+      const native = appHarness(source, false, true);
+      const started = native.sandbox.doAgentTask('A question.', surface, 'openclaw');
+      await settle();
+      native.requests[0].resolve({ ok: true, json: async () => ({ task: {
+        id: 'tool-task', status: 'running', repository_context: { nativeAgent: { runId: 'owned-run' } },
+      } }) });
+      await settle();
+      native.recovery.onEvent('task.progress', { metadata: {
+        code: 'tool_started', tool: 'browser', toolCallId: 'tool-1', runtimeRunId: 'owned-run',
+      } });
+      native.advance(1000);
+      if (surface === 'voice') await started;
+      native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: result,
+        repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+      await started;
+      assert.equal(native.events.filter(event => event.type === 'frost-response').at(-1).detail.text, expected,
+        'detached native completion must speak the answer or a bounded summary');
+      assert(native.messages[0].children.some(child => child.tagName === 'br'),
+        'native activity must start on its own line');
     }
   }
 
@@ -2111,7 +2149,7 @@ async function appPendingControls(source) {
     native.recovery.onTerminal({ id: 'timeout-task', status: 'completed', result_summary: 'A later confirmed answer.',
       repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
     assert.equal(native.events.filter(event => event.type === 'frost-response').length, 2);
-    assert.equal(native.events.at(-1).detail.text, 'Done. Details are in Activity.');
+    assert.equal(native.events.at(-1).detail.text, 'A later confirmed answer.');
     assert.equal(native.messages[0].innerHTML, 'A later confirmed answer.',
       'the full confirmed result remains available in chat');
   }

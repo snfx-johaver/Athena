@@ -465,7 +465,9 @@ async function main() {
       const activity = { open: true, finishLive() { activityFinished++; } };
       const history = [];
       const persisted = [];
+      const lineBreak = { tagName: 'BR' };
       const context = {
+        document: { createElement(tag) { assert.equal(tag, 'br'); return lineBreak; } },
         clearGeneration: 0,
         historyClearGeneration: 0,
         updateRequestPath() {},
@@ -479,7 +481,7 @@ async function main() {
         window: { SNFXNativeReplyMedia: require('../public/js/frost/nativeReplyMedia') },
         surface: 'voice',
         nativeActivity: nativeTurn ? activity : null,
-        taskMessage: { appendChild(node) { assert.strictEqual(node, activity); } },
+        taskMessage: { appendChild(node) { assert.ok(node === activity || node === lineBreak); } },
         formatMarkdown: value => value,
         appendExecutionVisibility() {},
         taskExecution: { agentId: 'grid', agentName: 'GRID' },

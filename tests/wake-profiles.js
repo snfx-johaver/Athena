@@ -596,6 +596,103 @@ test('wake briefing deadline includes stalled response bodies', async () => {
   }
 });
 
+test('wake starts acknowledgement TTS while briefing loads and serializes playback', async () => {
+  const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
+  const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
+  const wake = frost.match(/  function openWakePanel\(profileId\) \{[\s\S]*?\n  \}/)[0];
+  const greet = voice.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m)[0];
+  const speak = voice.match(/^  async speak\(text, \{ syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null \} = \{\}\) \{[\s\S]*?^  \}/m)[0];
+  const phrases = require('../public/js/frost/acknowledgements');
+  const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
+  async function scenario(source, language, muted = false, close = false) {
+    const calls = [], audio = [], chosen = [];
+    let releaseLookup, task;
+    const lookup = new Promise(resolve => { releaseLookup = resolve; });
+    const config = profiles.defaults();
+    const board = { slug: 'openclaw-nexus-presentation-daily-brief', agent_key: 'nexus', visibility: 'private',
+      metadata: { executive: { headline: 'Ready.', as_of: new Date(Date.now() - 1000).toISOString(),
+        stale_after: new Date(Date.now() + 60000).toISOString() } } };
+    class FakeAudio {
+      constructor() { audio.push(this); }
+      addEventListener() {}
+      play() { calls.push('playing'); return Promise.resolve(); }
+    }
+    const methods = vm.runInNewContext(`({${greet},${speak}})`, {
+      console: { log() {}, error() {} }, TTS_TIMEOUT_MS: 10000,
+      URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL() {} }, Audio: FakeAudio,
+    });
+    const controller = {
+      ...methods, outputMuted: muted, _speechGeneration: 0,
+      config: { TTS_ENDPOINT: '/tts', TTS_MODEL: 'test', VOICE_ID: 'test', SPEECH_SPEED: 1 },
+      beginConversation() { this.conversationActive = true; },
+      _pauseTriggerSources() { calls.push('pause'); },
+      _setState() {}, _noteTtsEngine() {}, _cancelHttpBargeInMonitor() {},
+      _afterSpeaking() { calls.push('follow-up'); }, _endConversation() { calls.push('end'); },
+      _speechText() { return { sanitizeForSpeech: text => text, hasSpeakableText: text => !!text }; },
+      _fetchWithRetry(_url, options) {
+        calls.push(JSON.parse(options.body).input);
+        return Promise.resolve({ ok: true, headers: { get: () => 'audio/wav' },
+          blob: async () => ({ size: 1, type: 'audio/wav' }) });
+      },
+      onError(message) { throw new Error(message); },
+      greet(resolve) { task = methods.greet.call(this, resolve); return task; },
+    };
+    const context = {
+      panel: null, orb: null, URLSearchParams, console, setStatus() {}, fetch() {},
+      window: { FrostWakeProfiles: profiles, FrostPersona: { userName: () => 'Reader' },
+        SNFXAcknowledgements: { select(options) {
+          assert.equal(options.language, language);
+          const phrase = phrases.select(options);
+          chosen.push(phrase);
+          return phrase;
+        } } },
+      VOICE_CONFIG: { WAKE_PROFILES: config, WHISPER_LANGUAGE: language },
+      voiceController: controller,
+      sharedFetchWithDeadline: async (_fetch, url) => {
+        calls.push('lookup');
+        await lookup;
+        return { ok: true, data: url.startsWith('/api/boards/')
+          ? { board } : { text: 'Complete GitHub briefing.' } };
+      },
+    };
+    vm.runInNewContext(source + '\nopenWakePanel("welcome");', context);
+    await flush();
+    if (!muted) {
+      assert.equal(calls[0], 'pause');
+      assert.equal(calls[1], chosen[0], 'ack TTS must start before lookup completion');
+      assert.equal(audio.length, 1, 'acknowledgement audio must start');
+      assert.equal(audio[0].muted, false);
+    } else assert.equal(audio.length, 0, 'muted wake must not request acknowledgement audio');
+    assert.equal(calls.filter(item => item === 'lookup').length, 2);
+    releaseLookup();
+    await flush();
+    if (!muted) {
+      assert.equal(audio.length, 1, 'briefing must wait for acknowledgement playback');
+      if (close) { controller.conversationActive = false; controller._speechGeneration++; }
+      audio[0].onended();
+      await flush();
+    }
+    if (close) {
+      await task;
+      assert.equal(audio.length, 1, 'closing must suppress a late briefing');
+      return;
+    }
+    const briefing = 'Complete GitHub briefing. NEXUS daily brief: Ready.';
+    assert.ok(calls.includes(briefing), 'the entire briefing must reach TTS');
+    assert.equal(audio.at(-1).muted, muted);
+    audio.at(-1).onended();
+    await task;
+    assert.equal(calls.filter(item => item === 'follow-up').length, 1);
+  }
+  await scenario(wake, 'en');
+  await scenario(wake, 'nl');
+  await scenario(wake, 'en', true);
+  await scenario(wake, 'en', false, true);
+  const needle = 'voiceController.speak(acknowledgement, { voiceInput: false, allowBargeIn: false })';
+  assert.ok(wake.includes(needle));
+  await assert.rejects(scenario(wake.replace(needle, 'Promise.resolve()'), 'en'), /ack TTS/);
+});
+
 test('briefing editor adds and removes individual repositories, normalizes pasted URLs and reports access errors inline', async () => {
   const root = element('div');
   function descendants(parent) { return [parent, ...parent.children.flatMap(descendants)]; }
