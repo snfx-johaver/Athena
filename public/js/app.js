@@ -13477,6 +13477,7 @@
                     nativeRunId: latest.repository_context.nativeAgent.runId,
                   });
                 }
+                if (nativeTurn) taskMessage.appendChild(document.createElement('br'));
                 if (nativeActivity) {
                   taskMessage.appendChild(nativeActivity);
                   nativeActivity.finishLive(latest.status);
@@ -13499,6 +13500,38 @@
                   var completionText = latest.status === 'completed'
                     ? backgroundPhrase(objective, latest.result_summary ? 'generic' : 'noResult', 'complete')
                     : backgroundPhrase(objective, 'generic', latest.status === 'cancelled' ? 'cancelled' : 'failed');
+                  if (latest.status === 'completed' && nativeTurn && latest.result_summary) {
+                    var resultText = latest.result_summary.trim();
+                    var cleanResult = window.Frost?.voiceController?._cleanForSpeech?.(resultText) || '';
+                    var spokenWords = cleanResult.split(/\s+/).filter(Boolean);
+                    var codeLength = (resultText.match(/```[\s\S]*?```/g) || [])
+                      .reduce(function(total, block) { return total + block.length; }, 0);
+                    var jsonOutput = false;
+                    if (/^[{[]/.test(resultText)) {
+                      try {
+                        var parsedOutput = JSON.parse(resultText);
+                        jsonOutput = parsedOutput !== null && typeof parsedOutput === 'object';
+                      } catch (error) {
+                        if (!(error instanceof SyntaxError)) throw error;
+                      }
+                    }
+                    var toolOutput = jsonOutput || codeLength > resultText.length / 2;
+                    if (cleanResult && spokenWords.length <= 60 && !toolOutput) {
+                      completionText = resultText;
+                    } else if (cleanResult && !jsonOutput) {
+                      var firstSentence = cleanResult.match(/^.*?[.!?](?:\s|$)/s)?.[0]?.trim() || cleanResult;
+                      var summaryWords = firstSentence.split(/\s+/);
+                      var summary = summaryWords.slice(0, 35).join(' ');
+                      if (summaryWords.length > 35) summary += '...';
+                      completionText = summary + ' ' + completionText;
+                    } else if (toolOutput) {
+                      var completionLanguage = window.SNFXAcknowledgements?.language(objective,
+                        document.documentElement?.lang?.toLowerCase().startsWith('nl') ? 'nl' : 'en');
+                      completionText = (completionLanguage === 'nl'
+                        ? 'De taak gaf gedetailleerde uitvoer terug. '
+                        : 'The task returned detailed tool output. ') + completionText;
+                    }
+                  }
                   document.dispatchEvent(new CustomEvent('frost-response', {
                     detail: { text: completionText, backgroundTask: true },
                   }));
