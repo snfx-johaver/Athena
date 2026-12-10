@@ -1661,6 +1661,7 @@ snfx-online/
     redisDefaults.js          Redis connection defaults
     pulseBoardFacts.js        Bounded source-generated PULSE facts, actual read clocks and paired canonical boards
     repositoryBoardEvidence.js Admin-configured repository evidence with actual source refs and bounded coverage
+    researchSourceGate.js     Accepts a research answer only with a successful web_fetch and a final Source line citing it
     logger.js                 Structured logging
     globalRateLimitPolicy.js  Public page and safe asset bypass policy for the global limiter
     gracefulShutdown.js       Clean SIGTERM drain. node is PID 1 in the container, and Linux discards a signal to PID 1 that has no handler, so every deploy took a SIGKILL and exited 137 instead of 143
@@ -2628,6 +2629,10 @@ snfx-online/
                              boards and RAG. Public-only without research grants no Search.
                              Includes quoted/supplied/negated controls, typed/spoken dispatch
                              and a fresh request path for each public search turn.
+    research-source-gate.js
+                             Research answers need a successful 2xx web_fetch and an exact final
+                             Source line citing a fetched URL. Covers missing, malformed,
+                             unfetched and success cases.
     routed-capability-evidence.js
                              Routed private reads restrict streamed answers until concrete
                              authorized read evidence arrives. Disclosure and documentation
