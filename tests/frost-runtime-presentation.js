@@ -783,13 +783,14 @@ async function main() {
       const currentTools = tools({ fetchImpl: (url, options) => fetch(endpoint + url.pathname, options) },
         { ...actor, sessionKey: 'agent:main:cron:fixture-job:run:fixture-run' });
       const publish = params => currentTools.presentation_publish_board.execute('fixture', params);
+      const assessmentTime = Date.now();
       const assessment = {
         schema_version: 1, headline: 'Actual fixture source assessment',
-        as_of: new Date(Date.now() - 1000).toISOString(),
+        as_of: new Date(assessmentTime - 1000).toISOString(),
         stale_after: new Date(Date.now() + 86400000).toISOString(),
         source_sections: [{ id: 'fixture', label: 'Fixture source', source: 'Bounded fixture',
           state: 'available', detail: 'Actual offline fixture observation',
-          observed_at: new Date(Date.now() - 1000).toISOString() }],
+          observed_at: new Date(assessmentTime - 2000).toISOString() }],
         items: [], kpis: [],
       };
       const initialEcho = { persona: 'echo', boardId: 'frost-health', title: 'AI Health',
