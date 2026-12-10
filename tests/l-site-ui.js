@@ -87,6 +87,7 @@ function fakeStream() {
   // The Cameras chat-header button is gone but the widget and its command remain.
   const frost = read('public/js/frost/Frost.js');
   assert.doesNotMatch(frost, /cameraLauncher/);
+  assert.doesNotMatch(read('public/admin/index.html'), /Cameras shortcut beside Widgets/);
   assert.match(read('public/js/frost/widgetContext.js'), /'unifi-cameras', 'Cameras'/);
   console.log('l-site-ui: ok');
 })().catch(error => { console.error(error); process.exit(1); });
