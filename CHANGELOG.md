@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.111.0](https://github.com/snfx-johaver/Athena/compare/v5.110.1...v5.111.0) (2026-12-10)
+
+
+### Added
+
+* **frost:** verify ECHO receipts and stage approved migration ([#650](https://github.com/snfx-johaver/Athena/issues/650)) ([149a47e](https://github.com/snfx-johaver/Athena/commit/149a47ee4353094d27abeeda8876c3b0952331f1))
+
+
+### Documentation
+
+* list the staged migration helper in the layout ([#651](https://github.com/snfx-johaver/Athena/issues/651)) ([20fc241](https://github.com/snfx-johaver/Athena/commit/20fc2412f1c9f2ba2250c25356d75d0540e9ca1f))
+
 ## [5.110.1](https://github.com/snfx-johaver/Athena/compare/v5.110.0...v5.110.1) (2026-12-09)
 
 
