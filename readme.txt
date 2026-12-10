@@ -1708,6 +1708,7 @@ snfx-online/
     curatorMediaProviders.js  Bounded SABnzbd/Bazarr/Profilarr/Prowlarr evidence and confirmed controls
     curatorPulse.js           Live bounded media evidence and retained Curator board identities
     councilBoardEvidence.js   Private canonical board reads with scoped measurements and explicit gaps
+    echoReceipt.js            Self-written ECHO receipt transport, saved-content proof and freshness
     curatorServices.js        Server-only Seerr/Radarr/Sonarr status and inventory clients
     mediaWorkbench.js         Bounded provider-file inventory, subtitle evidence and review candidates
     mediaProcessing.js        Exact provider-file revalidation and private fixed-operation client

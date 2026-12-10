@@ -10,6 +10,7 @@ const SOURCES = {
   market: '/api/frost/widgets/market?symbols=MSFT',
   gateway: '/api/frost/gateway/status',
   agents: '/api/frost/agents',
+  echoReceipt: '/api/frost/echo-receipt',
 };
 const number = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 const count = (value, label) => number(value) === null ? 'Unavailable' : `${value} ${label}`;
@@ -28,6 +29,38 @@ const OPENCLAW_AGENTS = new Set([
   'nexus', 'echo', 'atlas', 'sentinel', 'forge', 'keeper', 'curator', 'grid', 'hearth',
   'aureus', 'pulse', 'envoy',
 ]);
+
+export function echoReceiptView(value, now = Date.now()) {
+  const unavailable = { state: 'error', label: 'Receipt unavailable', boards: [] };
+  if (!value || value.schema_version !== 1) return unavailable;
+  if (value.state === 'missing' && value.receipt === null) {
+    return { state: 'missing', label: 'Awaiting daily receipt', boards: [] };
+  }
+  const receipt = value.receipt;
+  const expected = ['openclaw-echo-presentation-frost-health', 'openclaw-atlas-presentation-research-learning'];
+  const timestamp = Date.parse(receipt?.recorded_at);
+  if (!['current', 'partial', 'stale'].includes(value.state)
+      || receipt?.verification !== 'saved-content-readback'
+      || !Number.isFinite(timestamp) || timestamp > now
+      || !Array.isArray(receipt.boards) || receipt.boards.length !== 2
+      || expected.some(slug => receipt.boards.filter(board => board?.slug === slug).length !== 1)
+      || receipt.boards.some(board => !/^[a-f0-9]{64}$/.test(board.content_hash || '')
+        || !Number.isFinite(Date.parse(board.revision)) || !Number.isFinite(Date.parse(board.as_of))
+        || !Number.isFinite(Date.parse(board.stale_after))
+        || !Number.isSafeInteger(board.sources?.available) || !Number.isSafeInteger(board.sources?.total)
+        || board.sources.available < 0 || board.sources.total < board.sources.available
+        || !Number.isSafeInteger(board.open_items) || board.open_items < 0
+        || !Array.isArray(board.gaps) || board.gaps.length > 30
+        || board.gaps.some(gap => typeof gap?.id !== 'string' || gap.id.length > 120
+          || typeof gap.state !== 'string' || gap.state.length > 40))) return unavailable;
+  const stale = value.state === 'stale' || now - timestamp >= 36 * 60 * 60 * 1000
+    || receipt.boards.some(board => Date.parse(board.stale_after) <= now);
+  const partial = value.state === 'partial' || receipt.boards.some(board => !board.sources.total
+    || board.sources.available !== board.sources.total || board.gaps.length);
+  return { state: stale ? 'stale' : partial ? 'partial' : 'current',
+    label: stale ? 'Stale daily receipt' : partial ? 'Saved with source gaps' : 'Saved-content receipt',
+    date: receipt.recorded_at, boards: receipt.boards };
+}
 
 export function agentBoardSummary(key, data, now = Date.now()) {
   const catalogue = globalThis.SNFXBoardProducts;
@@ -704,6 +737,36 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
         button.textContent += ' (unavailable)';
       }
     }
+    if (key === 'echo') {
+      const receipt = echoReceiptView(current.echoReceipt);
+      const section = document.createElement('section');
+      section.className = 'frost-cc-agent-product';
+      section.dataset.state = receipt.state;
+      section.append(text('h3', 'frost-cc-agent-product-title', receipt.label));
+      if (receipt.date) section.append(text('p', 'frost-cc-agent-report-date',
+        `Read back ${window.SNFXTime.dateTime(receipt.date)}`));
+      for (const board of receipt.boards) {
+        const row = document.createElement('div');
+        row.className = 'frost-cc-agent-report';
+        row.dataset.state = receipt.state;
+        row.append(text('strong', 'frost-cc-agent-product-title', board.slug),
+          text('p', 'frost-cc-agent-note',
+            `${board.sources.available}/${board.sources.total} sources; ${board.open_items} open items; ${board.gaps.length} gaps`));
+        if (board.gaps.length) row.append(text('p', 'frost-cc-agent-note',
+          board.gaps.map(gap => `${gap.id}: ${gap.state}`).join('; ')));
+        const proof = document.createElement('details');
+        proof.append(text('summary', '', 'Saved revision / SHA-256'),
+          text('p', 'frost-cc-agent-note', `${board.revision} / ${board.content_hash}`),
+          text('p', 'frost-cc-agent-note', `Source assessment ${board.as_of}; expires ${board.stale_after}`));
+        row.append(proof);
+        section.append(row);
+      }
+      section.append(text('p', 'frost-cc-agent-note', receipt.state === 'missing'
+        ? 'No self-written saved-content receipt. A cron OK or board summary is not save verification.'
+        : receipt.state === 'error' ? 'Receipt could not be read or validated. No successful save inferred.'
+          : 'Verified stored content at the recorded time, not source truth, cron health or rendered delivery.'));
+      problems.append(section);
+    }
     if (key === 'hearth') {
       const button = navigation(problems, 'Open Home', 'openclaw-hearth-presentation-household-pulse');
       button.title = 'Open household readings and alerts in the Home site section.';
@@ -876,6 +939,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     const updating = sources.some(source => pending.has(source));
     const hasData = !!current[key === 'curator' ? 'media' : 'boards'];
     const incomplete = failed.length || partial || states.includes('unavailable')
+      || key === 'echo' && echoReceiptView(current.echoReceipt).state !== 'current'
       || key !== 'curator' && (summary.missing || summary.reports.some(report => report.state !== 'current'));
     indicator.dataset.state = updating ? 'updating' : !hasData || !hasReading ? 'unavailable' : incomplete ? 'partial' : 'ready';
     const refreshLabel = { updating: 'Updating', partial: 'Partial', ready: 'Updated', unavailable: 'No data' }[indicator.dataset.state];
@@ -891,7 +955,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
 
   function sourcesFor(key) {
     if (key === 'curator') return ['media'];
-    if (key === 'echo') return ['boards', 'tasks', 'gateway'];
+    if (key === 'echo') return ['boards', 'tasks', 'gateway', 'echoReceipt'];
     if (key === 'nexus') return ['boards', 'tasks'];
     if (key === 'grid') return ['architecture', 'topology', 'stack', 'gateway', 'boards'];
     if (key === 'aureus') return ['market', 'boards'];
@@ -968,7 +1032,8 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       const response = await fetchImpl(SOURCES[source], { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const value = await response.json();
-      const valid = source === 'boards' ? boardRecords(value?.boards)
+      const valid = source === 'echoReceipt' ? echoReceiptView(value).state !== 'error'
+        : source === 'boards' ? boardRecords(value?.boards)
         : source === 'tasks' ? records(value?.tasks, 'agent_id')
           : source === 'agents' ? Array.isArray(value?.agents)
             && value.agents.every(agent => agent && typeof (agent.id || agent.key) === 'string')

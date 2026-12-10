@@ -297,6 +297,7 @@ const { deviceSettings: infrastructureDeviceSettings, publicSettings: publicInfr
 const { marketSnapshot } = require('./lib/marketData');
 const { encrypt, decrypt, isEncrypted } = require('./social/crypto');
 const { createInstanceSettingsRepository } = require('./lib/instanceSettingsRepository');
+const { boardContentHash, createEchoReceiptService } = require('./lib/echoReceipt');
 const {
   SECRET_INTEGRATION_KEYS,
   createInstanceSettingsPersistence,
@@ -1667,6 +1668,7 @@ let keeperGraphSync = null;
 let keeperContentDiscovery = null;
 const keeperDiagnostic = event => logger.info('keeper', 'Keeper transaction diagnostic', event);
 let activeFrostRequests = 0;
+let echoReceipts = null;
 app.use('/api/ai/chat', (_req, res, next) => {
   activeFrostRequests++;
   let released = false;
@@ -1677,6 +1679,18 @@ app.use('/api/ai/chat', (_req, res, next) => {
 });
 if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   const keeperPool = dal.getPool();
+  echoReceipts = createEchoReceiptService({
+    getBoard: slug => dal.frost.getBoard(slug, { presentation: false }),
+    repository: {
+      get: (...args) => instanceSettingsRepository.get(...args),
+      set: (...args) => instanceSettingsRepository.set(...args),
+    },
+  });
+  app.get('/api/frost/echo-receipt', requireAuth, async (_req, res, next) => {
+    res.set('Cache-Control', 'no-store, private');
+    try { res.json(await echoReceipts.read()); }
+    catch (error) { next(error); }
+  });
   const keeperExtensions = createKeeperExtensions(keeperPool, {
     embeddingConfig: getKeeperEmbeddingConfig, onDiagnostic: keeperDiagnostic,
   });
@@ -1739,7 +1753,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     requireToken: requireFrostToken,
     writeLimiter: frostIngestLimiter,
     readEnabledWidgets: () => frostEnabledWidgetIds(),
-    readBoards: () => dal.frost.listBoards({ limit: 500 }),
+    readBoards: () => dal.frost.listBoards({ limit: 500, presentation: false }),
     widgetAvailable: id => productModules.widgetEnabled(id),
     readInfrastructure: async () => {
       const checkedAt = Date.now();
@@ -2378,7 +2392,18 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
         errors.push({ slug: raw.slug, error: 'Enable Communication before publishing its personal reports.' });
         continue;
       }
+      let receiptPlan;
+      try {
+        if (board.bodyMd.includes('athena:echo-receipt:') && !echoReceipts) {
+          throw new Error('Native ECHO receipt verification unavailable');
+        }
+        receiptPlan = await echoReceipts?.prepare(board);
+      } catch (receiptError) {
+        errors.push({ slug: board.slug, error: receiptError.message });
+        continue;
+      }
       const saved = await dal.frost.upsertBoard(board);
+      const echoReceipt = receiptPlan ? await echoReceipts.finish(receiptPlan, saved) : null;
       try {
         await syncFrostBoardEmbedding(saved.slug);
       } catch (embeddingErr) {
@@ -2388,6 +2413,9 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
         slug: saved.slug,
         agent_key: saved.agent_key,
         visibility: saved.visibility,
+        revision: saved.updated_at instanceof Date ? saved.updated_at.toISOString() : saved.updated_at,
+        content_hash: boardContentHash(board),
+        ...(echoReceipt ? { echo_receipt: echoReceipt } : {}),
         action: saved.inserted ? 'created' : 'updated',
       });
     }

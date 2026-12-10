@@ -59,7 +59,7 @@ const context = vm.createContext({
 vm.runInContext(read('public/js/frost/boardProducts.js'), context);
 vm.runInContext(read('public/js/executive-boards.js'), context);
 vm.runInContext(read('public/js/frost/agentWidgets.js').replace(/^import .*;\r?$/gm, '').replace(/^export /gm, ''), context);
-const { agentRows, agentBoardSummary, systemMapSummary, createAgentWidgets, openAgentDestination, metricPresentation, agentImage, statusTone } = context;
+const { agentRows, agentBoardSummary, systemMapSummary, createAgentWidgets, openAgentDestination, metricPresentation, agentImage, statusTone, echoReceiptView } = context;
 const rows = (key, data) => Object.fromEntries(agentRows(key, data));
 const now = Date.now();
 const products = require('../public/js/frost/boardProducts');
@@ -621,6 +621,73 @@ const snapshot = {
     assert.deepEqual(JSON.parse(JSON.stringify(result.counts)), { healthy: 1, live: 2, degraded: 1, offline: 1, unknown: 2,
       configured: 1, disabled: 0, pending: 0 });
     assert.equal(result.problems.length, 2);
+  });
+  await check('ECHO receipt distinguishes verified saved content from missing, stale, partial and malformed claims', async () => {
+    const receipt = {
+      schema_version: 1, state: 'current',
+      receipt: { verification: 'saved-content-readback', recorded_at: new Date(now - 1000).toISOString(),
+        boards: ['openclaw-echo-presentation-frost-health', 'openclaw-atlas-presentation-research-learning'].map(slug => ({
+          slug, revision: new Date(now - 1000).toISOString(), content_hash: 'a'.repeat(64),
+          as_of: new Date(now - 2000).toISOString(), stale_after: new Date(now + 60000).toISOString(),
+          sources: { available: 2, total: 2 }, open_items: 0, gaps: [],
+        })) },
+    };
+    assert.equal(echoReceiptView(receipt, now).state, 'current');
+    assert.equal(echoReceiptView({ schema_version: 1, state: 'missing', receipt: null }, now).state, 'missing');
+    assert.equal(echoReceiptView(undefined, now).state, 'error');
+    assert.equal(echoReceiptView({ status: 'ok', reports: 2 }, now).state, 'error');
+    assert.equal(echoReceiptView(receipt, now + 37 * 3600000).state, 'stale');
+    assert.equal(echoReceiptView({ ...receipt, state: 'stale' }, now).state, 'stale');
+    const partial = structuredClone(receipt);
+    partial.receipt.boards[1].sources.available = 1;
+    partial.receipt.boards[1].gaps = [{ id: '<img src=x onerror=alert(1)>', state: 'unavailable' }];
+    assert.equal(echoReceiptView(partial, now).state, 'partial');
+    for (const mutate of [
+      value => { value.receipt.verification = 'cron-ok'; },
+      value => { value.receipt.boards.pop(); },
+      value => { value.receipt.boards[1] = { ...value.receipt.boards[0] }; },
+      value => { value.receipt.recorded_at = new Date(now + 60000).toISOString(); },
+      value => { value.receipt.boards[0].content_hash = 'metadata-only'; },
+      value => { value.receipt.boards[0].sources.available = 3; },
+      value => { value.receipt.boards[0].gaps = [{ id: {}, state: 'available' }]; },
+    ]) {
+      const malformed = structuredClone(receipt); mutate(malformed);
+      assert.equal(echoReceiptView(malformed, now).state, 'error');
+    }
+    let response = partial, fail = false;
+    const panels = new Map(), requests = [];
+    const widgets = createAgentWidgets({
+      register(panel, id) { panels.set(id, panel); }, visible: () => true, leave() {},
+      async fetchImpl(url) {
+        requests.push(url);
+        if (url === '/api/frost/echo-receipt' && fail) throw new Error('receipt fixture failure');
+        return { ok: true, json: async () => url === '/api/frost/echo-receipt' ? response
+          : url.includes('/tasks') ? { tasks: [] }
+            : url.includes('/gateway/') ? { openclaw: { reachable: true } } : { boards: [] } };
+      },
+    });
+    try {
+      widgets.add(CATALOG.find(item => item.agentKey === 'echo'));
+      widgets.start();
+      await new Promise(resolve => setImmediate(resolve));
+      const panel = panels.get('agent-echo');
+      assert(requests.includes('/api/frost/echo-receipt'));
+      assert.match(panel.text, /Saved with source gaps/);
+      assert.match(panel.text, /2\/2 sources; 0 open items; 0 gaps/);
+      assert.match(panel.text, /<img src=x onerror=alert\(1\)>: unavailable/);
+      assert.match(panel.text, /Saved revision \/ SHA-256/);
+      function descendants(node) { return [node, ...node.children.flatMap(descendants)]; }
+      assert.equal(descendants(panel).some(node => node.tagName === 'img' && node.src === 'x'), false);
+      response = { schema_version: 1, state: 'missing', receipt: null };
+      await widgets.refresh();
+      assert.match(panel.text, /Awaiting daily receipt/);
+      assert.doesNotMatch(panel.text, /Saved with source gaps/);
+      fail = true;
+      await widgets.refresh();
+      assert.match(panel.text, /Receipt unavailable/);
+      assert.match(panel.text, /No successful save inferred/);
+      assert.doesNotMatch(panel.text, /2\/2 sources/);
+    } finally { widgets.stop(); }
   });
   await check('must-fail control catches treating missing telemetry as healthy', () => {
     const result = systemMapSummary(snapshot, now);

@@ -157,6 +157,67 @@ exact stored board independently of persona filters and list limits; its `404`
 means that exact slug was not found. Existing authenticated
 `GET /api/boards/:slug/history` preserves publication evidence.
 
+### ECHO daily saved-content receipt (app-only transport)
+
+The existing isolated main-agent ECHO/ATLAS job can record its own receipt
+without a new plugin tool, Gateway restart, scratch read or administrator grant.
+Its exact targets are `openclaw-echo-presentation-frost-health` and
+`openclaw-atlas-presentation-research-learning`. This does not create, enable or
+reschedule a job. Keep instance job IDs and instructions in private native
+configuration, never in reusable defaults.
+
+Publish both normal reports using the existing `presentation_publish_board`.
+Then call the existing `nexus_brief_inspect` with `{}`. Its board projection now
+includes `revision` (the saved database `updated_at` ISO timestamp) and
+`content_hash` for these two targets. Require both exact identities and the
+expected assessment `as_of`, and reject truncated coverage. Preserve the
+returned `checkedAt`, both proofs and the original ECHO publication arguments.
+The SHA-256 covers canonical, recursively key-sorted JSON of the saved
+slug/persona/title/summary/Markdown/executive assessment, not rendered HTML or
+presentation overrides. A hash or summary alone is not a recorded receipt.
+
+Republish ECHO using **unchanged** title, summary, executive assessment and
+Markdown, appending exactly this versioned trailing block after one newline.
+Replace placeholders with the actual readback values; do not generate hashes
+or claim counts. No receipt block belongs in ATLAS.
+
+```text
+<!-- athena:echo-receipt:v1
+{"schema_version":1,"readback_at":"<checkedAt>","boards":[{"slug":"openclaw-echo-presentation-frost-health","revision":"<revision>","content_hash":"<SHA-256>"},{"slug":"openclaw-atlas-presentation-research-learning","revision":"<revision>","content_hash":"<SHA-256>"}]}
+-->
+```
+
+Ingest first rereads both exact raw saved rows, compares hashes/revisions,
+requires private OpenClaw ownership and the same trusted publisher
+`agent:main:cron:<job-id>:run:<run-id>` session, and verifies that the ECHO base
+content is unchanged. The bounded JSON block is at most 4 KiB; the server
+readback time must be within ten minutes and publication revisions within two
+hours. Missing, stale, malformed, cross-session or mismatched proofs reject
+before publication. This binds the receipt to the publishing cron invocation,
+not to a model-supplied job identity or cron's success summary; it does not
+attest the job's configured schedule.
+
+After saving the transport, code rereads **final** ECHO and ATLAS content and
+revisions again, deriving source `available/total`, open-item counts (excluding
+done/dismissed), and source gaps directly from their saved executive sections.
+The durable receipt hashes the final ECHO body including the block, not the
+superseded pre-transport body, so it has no circular self-hash.
+Only `results[0].echo_receipt.status: "recorded"` with
+`receipt.verification: "saved-content-readback"` confirms this step. The
+unchanged publisher forwards these extra ingest result fields. If the board
+write or receipt persistence is uncertain, stop and report that uncertainty;
+do not retry or fall back to scratch, shell or administrator APIs.
+
+The authenticated, private/no-store `GET /api/frost/echo-receipt` projection
+reads the durable `instance_settings` evidence record and checks both current
+raw rows again. Missing receipt, source gaps, expired assessment/36-hour
+receipt, changed content/revision and read failure remain distinct
+missing/partial/stale/error states in the ECHO widget. Valid zero counts stay
+zero; an empty source list is incomplete coverage, not verified health.
+The display uses text nodes for all source IDs/states. A recorded receipt
+proves saved content at its recorded readback time, not source truth, cron
+health, latency, rendered delivery or the absence of other open issues.
+
 Both catalog and board requests use `SNFX_FROST_INGEST_TOKEN` and the configured
 canonical `/api/frost/boards` endpoint. The catalog URL is derived on the same
 origin as `/api/frost/presentation/catalog`; HTTP redirects are rejected.

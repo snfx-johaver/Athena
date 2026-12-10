@@ -489,7 +489,7 @@ const frost = {
     return rows.map(row => boardFramework.effective(row, 'role'));
   },
 
-  async listBoards({ visibility, agentKey, limit = 200 } = {}) {
+  async listBoards({ visibility, agentKey, limit = 200, presentation = true } = {}) {
     const params = [];
     let query = `SELECT id, slug, agent_key, title, summary, body_md, body_html, visibility,
                         source_path, checksum, published_at, updated_at, metadata,
@@ -506,7 +506,7 @@ const frost = {
                         published_at DESC NULLS LAST, updated_at DESC LIMIT $${idx}`;
     params.push(Math.min(Math.max(parseInt(limit, 10) || 200, 1), 500));
     const { rows } = await getPool().query(query, params);
-    return rows.map(row => boardFramework.effective(row, 'board'));
+    return presentation ? rows.map(row => boardFramework.effective(row, 'board')) : rows;
   },
 
   async boardAgentKeys() {
@@ -514,9 +514,9 @@ const frost = {
     return rows.map(row => row.agent_key);
   },
 
-  async getBoard(slug) {
+  async getBoard(slug, { presentation = true } = {}) {
     const { rows } = await getPool().query('SELECT * FROM frost_boards WHERE slug = $1', [slug]);
-    return rows[0] ? boardFramework.effective(rows[0], 'board') : null;
+    return rows[0] ? (presentation ? boardFramework.effective(rows[0], 'board') : rows[0]) : null;
   },
 
   // Upsert by slug. The caller is responsible for having already resolved
