@@ -5664,9 +5664,10 @@ async function setupVoice() {
       const wantsBrief = selected === config.modelProfileId
         || profile?.responses.some(item => item.condition === 'github-issues');
       const nexus = wantsBrief ? sharedFetchWithDeadline(
+        fetch,
         '/api/boards/openclaw-nexus-presentation-daily-brief',
         { cache: 'no-store', credentials: 'same-origin' }, 4500
-      ).then(result => window.FrostWakeProfiles.nexusBriefText(result.ok ? result.data?.board : null))
+      ).then(async response => window.FrostWakeProfiles.nexusBriefText(response.ok ? (await response.json())?.board : null))
         .catch(error => {
           console.warn('[Frost] NEXUS wake brief unavailable:', error.message);
           return 'NEXUS daily brief unavailable.';
@@ -5674,11 +5675,13 @@ async function setupVoice() {
       let greeting;
       try {
         const query = new URLSearchParams({ profile: selected, hour: String(hour) });
-        const response = await sharedFetchWithDeadline('/api/instance/voice/greeting?' + query,
+        const response = await sharedFetchWithDeadline(fetch, '/api/instance/voice/greeting?' + query,
           { cache: 'no-store', credentials: 'same-origin' }, 4500);
-        if (!response.ok || typeof response.data?.text !== 'string') throw new Error('Wake greeting could not be loaded');
-        if (response.data.warning) console.warn('[Frost] Wake briefing:', response.data.warning);
-        greeting = response.data.text;
+        if (!response.ok) throw new Error('Wake greeting could not be loaded');
+        const data = await response.json();
+        if (typeof data?.text !== 'string') throw new Error('Wake greeting could not be loaded');
+        if (data.warning) console.warn('[Frost] Wake briefing:', data.warning);
+        greeting = data.text;
       } catch (error) {
         console.warn('[Frost] Using local wake replies; briefing request failed:', error.message);
         const response = profile && window.FrostWakeProfiles.selectResponse(profile, hour);

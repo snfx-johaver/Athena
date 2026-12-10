@@ -469,6 +469,8 @@ test('a failed or incomplete important-update check is spoken as unavailable, ne
 test('one wake speaks the NEXUS brief and GitHub attention, or keeps the brief when GitHub fails', async t => {
   const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
   const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
+  const errors = fs.readFileSync(path.join(__dirname, '../public/js/frost/errors.js'), 'utf8');
+  const { fetchWithDeadline } = await import('data:text/javascript;base64,' + Buffer.from(errors).toString('base64'));
   const wake = frost.match(/  function openWakePanel\(profileId\) \{[\s\S]*?\n  \}/);
   const greet = voice.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m);
   assert(wake && greet, 'The shipped wake and speech entry points must be exercised');
@@ -497,6 +499,7 @@ test('one wake speaks the NEXUS brief and GitHub attention, or keeps the brief w
     await f.save(config);
     const selected = profiles.matchProfile('Hey Nova', config.profiles, 'Nova').profileId;
     const spoken = [];
+    let greetingText;
     let task;
     const controller = {
       beginConversation() { this.conversationActive = true; },
@@ -508,15 +511,21 @@ test('one wake speaks the NEXUS brief and GitHub attention, or keeps the brief w
       panel: null, orb: null, URLSearchParams, console, setStatus() {},
       window: { FrostWakeProfiles: profiles }, VOICE_CONFIG: { WAKE_PROFILES: config },
       voiceController: controller,
-      sharedFetchWithDeadline: async url => {
-        if (url.startsWith('/api/boards/')) return { ok: true, data: { board } };
+      sharedFetchWithDeadline: fetchWithDeadline,
+      fetch: async (url, options) => {
+        assert.equal(options.cache, 'no-store');
+        assert.equal(options.credentials, 'same-origin');
+        assert.ok(options.signal, 'Both requests must use the actual deadline helper');
+        if (url.startsWith('/api/boards/')) return { ok: true, json: async () => ({ board }) };
         const result = await f.request(url.replace('/api/instance/voice', ''));
-        return { ok: result.status === 200, data: result.data };
+        greetingText = result.data.text;
+        return { ok: result.status === 200, json: async () => result.data };
       },
     };
     vm.runInNewContext(wake[0] + '\nopenWakePanel(profileId);', { ...context, profileId: selected });
     await task;
     assert.equal(spoken.length, 1, 'One wake must produce one greeting');
+    assert.equal(spoken[0], `${greetingText} NEXUS daily brief: Calendar and priorities are ready.`);
     assert.match(spoken[0], /NEXUS daily brief: Calendar and priorities are ready/);
     if (fail) assert.match(spoken[0], /GitHub unavailable\./);
     else assert.match(spoken[0], /4 open pull requests; 1 with failing commit status; CI checks: 1 failing among 4 checked; 2 review requests and 3 assigned items/);
