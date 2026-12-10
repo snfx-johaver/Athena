@@ -3,6 +3,32 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.112.0](https://github.com/snfx-johaver/Athena/compare/v5.111.3...v5.112.0) (2026-12-10)
+
+
+### Added
+
+* **site:** root permission prompts, car wording, wrapping nav, drop Cameras header button ([1504eed](https://github.com/snfx-johaver/Athena/commit/1504eed8bb7cef3d3786baf46d478ceb1f46c19f))
+* **ui:** root permissions, car terminology, wrapping menu, drop Cameras header button ([efb88b6](https://github.com/snfx-johaver/Athena/commit/efb88b6447abbb4b916ea1587c951d066727a9e6))
+
+
+### Fixed
+
+* **frost:** scope command host selection by section ([2e0f88f](https://github.com/snfx-johaver/Athena/commit/2e0f88f35e625749789dbed8383beae3911ab6f3))
+* **keeper:** guard recovery of expired discovery timeouts ([f91764a](https://github.com/snfx-johaver/Athena/commit/f91764aa15315859fae4ef60222a1c58ed3b7d96))
+* **keeper:** identify discovery rollback callsites ([7b714db](https://github.com/snfx-johaver/Athena/commit/7b714db0a611eb412c15e30211d3c5ee59242806))
+* **voice:** expose bounded GitHub briefing reads ([455c9c1](https://github.com/snfx-johaver/Athena/commit/455c9c19008ee6a5c3dd82cdb28967a3199eb2f8))
+
+
+### Documentation
+
+* list site UI regression test ([84aa8a0](https://github.com/snfx-johaver/Athena/commit/84aa8a0d2c61a4ff0cbdb0a1bbce3ffd6bc2093b))
+
+
+### Maintenance
+
+* **assets:** bump app cache version for scope fix ([2184e24](https://github.com/snfx-johaver/Athena/commit/2184e24aa27c672a3a9160fa6ac7e303508c6931))
+
 ## [5.111.3](https://github.com/snfx-johaver/Athena/compare/v5.111.2...v5.111.3) (2026-12-10)
 
 
