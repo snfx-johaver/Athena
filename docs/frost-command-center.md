@@ -477,6 +477,11 @@ An unsuccessful transcription HTTP response is a visible transcription failure,
 not an empty utterance. It follows the existing listening recovery path without
 counting a backend failure as one of the conversation's silent turns.
 
+Wake-listener transcriptions have a dedicated 100-request/minute budget per IP,
+separate from the unchanged 30-request/minute conversation AI budget. The browser
+retains two-second burst spacing (at most 30 sends/minute from one listener).
+An exhausted server budget still honors `Retry-After` before listening resumes.
+
 Batch transcription responses carry the middleware-generated UUID as
 `requestId` and `X-SNFX-STT-Request-ID`. The same ID is forwarded to the STT
 service and retained in the existing voice-turn log, so each HTTP attempt can

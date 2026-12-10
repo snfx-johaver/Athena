@@ -492,6 +492,7 @@ async function main() {
         task,
         turn: { interrupted: false },
         nativeTaskFinished: false,
+        clearNativeAdmissionTimer() {},
         clearNativeToolTimers() {},
         clearNativeAnswerPreview() {},
         endChatTurn() { unlocked++; },
@@ -575,6 +576,7 @@ async function main() {
         CustomEvent: function(type, init) { return { type, detail: init.detail }; },
         document: { createElement: () => ({ appendChild() {} }),
           dispatchEvent(event) { assert.strictEqual(event.detail.text, 'GRID result'); } },
+        clearTimeout() {},
         fetch() {}, EventSource: FakeEventSource,
         window: {
           SNFXChatHistoryState: { buildAgentTaskObjective: (_history, text) => text },

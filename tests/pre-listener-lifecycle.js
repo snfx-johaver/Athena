@@ -4,6 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const express = require('express');
+const rateLimit = require('express-rate-limit');
+const { PRELISTENER_SERVER_MAX_PER_MINUTE, PRE_LISTENER_SOURCE } = require('../lib/preListener');
 const { stateFromFlags } = require('../public/js/frost/FrostState');
 const source = fs.readFileSync(path.join(__dirname, '../public/js/frost/PreListener.js'), 'utf8')
   .replace(/^import .*;$/gm, '').replace(/^export \{.*;$/gm, '').replace(/^export /gm, '');
@@ -55,6 +58,46 @@ function fixture(fetch, { recorder = true, timeout = 200, acquisitionError = nul
 }
 
 async function main() {
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const limiterSource = ['aiLimiter', 'preListenerLimiter'].map(name => {
+    const block = serverSource.match(new RegExp(`^const ${name} = rateLimit\\(\\{[^]*?^\\}\\);`, 'm'));
+    assert.ok(block, `The shipped ${name} must be executed`);
+    return block[0];
+  });
+  const dispatchSource = serverSource.match(/^function transcribeLimiter\(req, res, next\) \{[^]*?^\}/m);
+  assert.ok(dispatchSource, 'The shipped transcription pool dispatcher must be executed');
+  const dispatch = vm.runInNewContext(limiterSource.join('\n') + '\n' + dispatchSource[0]
+    + '\ntranscribeLimiter;', { rateLimit, PRELISTENER_SERVER_MAX_PER_MINUTE, PRE_LISTENER_SOURCE });
+  const app = express();
+  app.use(express.json());
+  app.post('/fixture-transcribe', dispatch, (_req, res) => res.status(204).end());
+  const server = await new Promise(resolve => {
+    const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+  });
+  try {
+    const request = body => fetch(`http://127.0.0.1:${server.address().port}/fixture-transcribe`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    for (let count = 1; count <= 100; count++) {
+      assert.equal((await request({ source: PRE_LISTENER_SOURCE })).status, 204,
+        `Wake transcription ${count} must fit the tenfold dedicated budget`);
+    }
+    const exhausted = await request({ source: PRE_LISTENER_SOURCE });
+    assert.equal(exhausted.status, 429, 'Wake transcription 101 must still be bounded');
+    assert.equal((await exhausted.json()).speculative, true);
+    assert.match(exhausted.headers.get('Retry-After'), /^\d+$/);
+    assert(Number(exhausted.headers.get('Retry-After')) <= 60);
+    for (let count = 1; count <= 30; count++) {
+      assert.equal((await request(count === 1 ? {} : { source: 'unrecognised-source' })).status, 204,
+        'Exhausting wake requests cannot spend the conversation budget');
+    }
+    const committed = await request({});
+    assert.equal(committed.status, 429, 'The separate conversation budget remains 30/minute');
+    assert.match((await committed.json()).error, /Too many AI requests/);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+
   assert.equal(stateFromFlags({ preListenerState: 'capturing' }), 'listening');
   assert.equal(stateFromFlags({ preListenerState: 'transcribing' }), 'transcribing');
   assert.equal(stateFromFlags({ preListenerState: 'idle' }), 'idle');

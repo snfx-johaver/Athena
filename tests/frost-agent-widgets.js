@@ -684,10 +684,68 @@ const snapshot = {
       assert.doesNotMatch(panel.text, /Saved with source gaps/);
       fail = true;
       await widgets.refresh();
-      assert.match(panel.text, /Receipt unavailable/);
-      assert.match(panel.text, /No successful save inferred/);
+      assert.match(panel.text, /Awaiting daily receipt/);
+      assert.match(panel.text, /receipt fixture failure/);
+      assert.match(panel.text, /snapshot overdue; showing last read, refresh not confirmed/);
       assert.doesNotMatch(panel.text, /2\/2 sources/);
     } finally { widgets.stop(); }
+  });
+  await check('ECHO retains dated board evidence across overdue and failed reads, never auth or invalid snapshots', async () => {
+    const OriginalDate = context.Date;
+    let clock = now, shown = true, status = 200, malformed = false;
+    context.Date = class extends Date {
+      constructor(...args) { super(...(args.length ? args : [clock])); }
+      static now() { return clock; }
+    };
+    const board = canonicalReport('echo', 'frost-health');
+    board.metadata.executive.stale_after = new Date(now + 3600000).toISOString();
+    board.metadata.executive.source_sections = Array.from({ length: 14 }, (_, index) => ({
+      id: `source-${index}`, state: index < 9 ? 'available' : 'unavailable',
+      observed_at: new Date(now - 1000).toISOString(),
+    }));
+    const panels = new Map();
+    const widgets = createAgentWidgets({
+      register(panel, id) { panels.set(id, panel); }, visible: () => shown, leave() {},
+      async fetchImpl(url) {
+        return { ok: status === 200, status, json: async () => url.endsWith('/boards')
+          ? { boards: malformed ? null : [board] } : url.endsWith('/echo-receipt')
+            ? { schema_version: 1, state: 'missing', receipt: null } : url.includes('/tasks')
+              ? { tasks: [] } : { openclaw: { reachable: true } } };
+      },
+    });
+    try {
+      widgets.add(CATALOG.find(item => item.agentKey === 'echo'));
+      widgets.start();
+      await new Promise(resolve => setImmediate(resolve));
+      const panel = panels.get('agent-echo');
+      assert.match(panel.text, /9\/14 sources/);
+      shown = false;
+      clock += 90001;
+      await widgets.refresh();
+      assert.match(panel.text, /9\/14 sources/);
+      assert.match(panel.text, /boards, echoReceipt snapshot overdue/);
+      assert.doesNotMatch(panel.text, /Board source unavailable|Receipt unavailable/);
+      shown = true;
+      status = 503;
+      await widgets.refresh();
+      assert.match(panel.text, /9\/14 sources/);
+      assert.match(panel.text, /boards: HTTP 503/);
+      assert.match(panel.text, /refresh not confirmed/);
+      status = 200;
+      await widgets.refresh();
+      assert.doesNotMatch(panel.text, /snapshot overdue|HTTP 503/);
+      malformed = true;
+      await widgets.refresh();
+      assert.doesNotMatch(panel.text, /9\/14 sources/);
+      assert.match(panel.text, /Board source unavailable/);
+      malformed = false;
+      await widgets.refresh();
+      assert.match(panel.text, /9\/14 sources/);
+      status = 403;
+      await widgets.refresh();
+      assert.doesNotMatch(panel.text, /9\/14 sources/);
+      assert.match(panel.text, /boards: HTTP 403/);
+    } finally { widgets.stop(); context.Date = OriginalDate; }
   });
   await check('must-fail control catches treating missing telemetry as healthy', () => {
     const result = systemMapSummary(snapshot, now);

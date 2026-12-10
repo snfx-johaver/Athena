@@ -12669,6 +12669,12 @@
         var observedNativeTools = new Set();
         var replayedNativeTools = new Map();
         var nativeTaskFinished = false;
+        var nativeAdmissionTimer = null;
+        var nativeAdmissionText = null;
+        function clearNativeAdmissionTimer() {
+          clearTimeout(nativeAdmissionTimer);
+          nativeAdmissionTimer = null;
+        }
         function clearNativeToolTimers() {
           toolTimers.forEach(function(timer) { clearTimeout(timer); });
           toolTimers.clear();
@@ -12718,6 +12724,7 @@
           });
         }
         var turn = beginClientTurn(function() {
+          clearNativeAdmissionTimer();
           clearNativeToolTimers();
           hideTyping();
           endChatTurn(turn);
@@ -13184,8 +13191,10 @@
               clearNativeToolTimers();
               clearNativeAnswerPreview(true);
               if (nativeSpeech) { nativeSpeech.stop(); nativeSpeech = null; }
-              var acknowledgement = backgroundPhrase(objective, progress.tool === 'browser' ? 'browserWork' : undefined);
-              appendMessage('assistant', acknowledgement);
+              clearNativeAdmissionTimer();
+              var acknowledgement = nativeAdmissionText
+                || backgroundPhrase(objective, progress.tool === 'browser' ? 'browserWork' : undefined);
+              if (!nativeAdmissionText) appendMessage('assistant', acknowledgement);
               finishVoiceTask({ status: 'background_pending', backgroundPending: true, acknowledgement: acknowledgement });
               backgroundMode = true;
               detachBackgroundTurn();
@@ -13196,7 +13205,7 @@
             if (['browser', 'web_search', 'web_fetch', 'x_search', 'code_execution',
               'apply_patch', 'edit', 'sessions_spawn'].includes(progress.tool)
                 || isConcreteNativeTool(progress) && observedNativeTools.size > 1) {
-              promoteNativeTool();
+              toolTimers.set(toolCallId, setTimeout(promoteNativeTool, 1000));
             } else {
               toolTimers.set(toolCallId, setTimeout(promoteNativeTool, 3000));
             }
@@ -13291,6 +13300,7 @@
             onEvent: function(eventType, eventData, replaying) {
               if (turn.interrupted) return;
               if (['task.completed', 'task.failed', 'task.cancelled'].includes(eventType)) {
+                clearNativeAdmissionTimer();
                 clearNativeToolTimers();
                 nativeTaskFinished = true;
               }
@@ -13432,6 +13442,7 @@
             },
             onTerminal: function(latest) {
               nativeTaskFinished = true;
+              clearNativeAdmissionTimer();
               clearNativeToolTimers();
               clearNativeAnswerPreview(true);
               if (turn.interrupted) {
@@ -13521,9 +13532,22 @@
               }
             },
           });
+          if (nativeTurn && !backgroundMode
+              && !['greeting', 'identity'].includes(window.FrostPersona?.simpleCommandKind?.(objective))) {
+            // Admission owns the acknowledgement; only a sub-second final reply suppresses it.
+            nativeAdmissionTimer = setTimeout(function() {
+              nativeAdmissionTimer = null;
+              if (nativeTaskFinished || turn.interrupted || unconfirmedOutcomePending
+                  || !ownsConversation() || turn.generation !== clientTurnGeneration) return;
+              nativeAdmissionText = backgroundPhrase(objective);
+              var acknowledgement = appendMessage('assistant', nativeAdmissionText);
+              taskMessage.before(acknowledgement);
+            }, 1000);
+          }
           taskRecovery.start();
           if (backgroundMode) detachBackgroundTurn();
         }).catch(function(error) {
+          clearNativeAdmissionTimer();
           finishVoiceTask();
           if (error.task && error.task.id) {
             createdTask = error.task;

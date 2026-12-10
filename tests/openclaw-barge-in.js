@@ -1459,6 +1459,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
       textContent: '', innerHTML: '', children: [],
       appendChild(child) { this.children.push(child); },
       append(child) { this.children.push(child); },
+      before(node) { this.precedingSibling = node; },
       replaceChildren(...children) { this.children = children; },
       updateTask() {},
     };
@@ -1731,9 +1732,11 @@ async function appPendingControls(source) {
       assert(!native.messages.some(message => message.textContent === "I'm on it."),
         'foreign or invalid tool events cannot acknowledge a task');
       progress(tool);
+      native.advance(1000);
       assert(native.messages.some(message => message.textContent === "I'm on it."),
-        `${tool} must immediately acknowledge its existing owned task`);
-      assert.equal(native.sandbox.chatInFlight, false);
+        `${tool} must reuse the admission acknowledgement after its one-second grace`);
+      assert.equal(native.sandbox.chatInFlight, false,
+        `${tool} must promote its existing owned task after the admission grace`);
       assert.equal(native.requests.length, 1, 'promotion cannot dispatch another native run');
       if (surface === 'voice') assert.equal((await started).backgroundPending, true);
       progress(tool);
@@ -1769,8 +1772,11 @@ async function appPendingControls(source) {
     assert(!native.messages.some(message => message.textContent === "I'm on it."),
       'wrappers and a replayed logical call must not count as multiple steps');
     event('tool_started', 'exec', 'second-exec');
+    native.advance(1000);
     assert(native.messages.some(message => message.textContent === "I'm on it."),
-      'a second distinct logical tool must immediately acknowledge multi-step work');
+      'multi-step work reuses the admission acknowledgement without another dispatch');
+    assert.equal(native.sandbox.chatInFlight, false,
+      'a second distinct logical tool must promote multi-step work after admission');
     assert.equal(native.requests.length, 1, 'multi-step handoff must retain the existing run');
     if (surface === 'voice') assert.equal((await started).backgroundPending, true);
     native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: 'Real result.',
@@ -1795,14 +1801,22 @@ async function appPendingControls(source) {
       event('tool_started');
       assert(!native.messages.some(message => message.textContent === "I'm on it."),
         'a replayed start alone must not acknowledge before the replay boundary');
+      if (outcome === 'active') {
+        native.advance(1000);
+        assert.equal(native.sandbox.chatInFlight, true,
+          'replayed tools cannot promote before the replay boundary');
+      }
       if (['finished', 'terminal'].includes(outcome)) event('tool_result_received');
       if (outcome === 'terminal') native.recovery.onEvent('task.completed', {}, true);
       native.recovery.onReplayComplete({ complete: outcome !== 'truncated' });
       assert.equal(native.messages.some(message => message.textContent === "I'm on it."), outcome === 'active',
-        'only an active replayed tool may be acknowledged at the replay boundary');
+        outcome === 'active' ? 'Admission acknowledgement deadline is one second'
+          : 'tool replay does not bypass the admission grace');
       native.advance(3000);
-      assert.equal(native.messages.some(message => message.textContent === "I'm on it."), outcome === 'active',
-        'completed replay must not arm a fallback timer');
+      assert.equal(native.messages.some(message => message.textContent === "I'm on it."), outcome !== 'terminal',
+        'only a terminal reply suppresses the accepted-request acknowledgement');
+      assert.equal(native.sandbox.chatInFlight, outcome !== 'active',
+        'only a complete replay with an active tool may detach the existing task');
       native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: 'Real result.',
         repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
       if (outcome !== 'active') { await settle(); native.releasePlayback(); }
@@ -1830,6 +1844,7 @@ async function appPendingControls(source) {
     replay('tool_result_received', 'exec', 'first');
     replay('tool_started', 'exec', 'second');
     native.recovery.onReplayComplete({ complete: true });
+    native.advance(1000);
     assert(native.messages.some(message => message.textContent === "I'm on it."),
       'an active second distinct exec must be acknowledged after replay, not counted as a nested alias');
     assert.equal(native.requests.length, 1);
@@ -1936,13 +1951,15 @@ async function appPendingControls(source) {
       event('tool_started', 'tool-2');
       event('tool_result_received', 'tool-2');
       native.advance(2999);
-      assert(!native.messages.some(message => message.textContent === "I'm on it."));
+      assert.equal(native.messages.filter(message => message.textContent === "I'm on it.").length, 1,
+        'accepted work is acknowledged independently of tool duration');
       if (!slow) event('tool_result_received');
       native.advance(1);
       if (slow) {
         assert(native.messages.some(message => message.textContent === "I'm on it."),
           'a tool active for three seconds must be acknowledged');
-        assert.equal(native.sandbox.chatInFlight, false);
+        assert.equal(native.sandbox.chatInFlight, false,
+          'a tool active for three seconds must promote its existing task');
         assert.equal(native.requests.length, 1, 'backgrounding must not dispatch another native run');
         native.speechUpdates[0].options.onReveal('Stale playback.');
         assert(!native.messages[0].children.some(child => child.textContent === 'Stale playback.'),
@@ -1952,8 +1969,8 @@ async function appPendingControls(source) {
         native.advance(3000);
         assert.equal(native.messages.filter(message => message.textContent === "I'm on it.").length, 1);
       } else {
-        assert(!native.messages.some(message => message.textContent === "I'm on it."),
-          'a completed tool must not generate a background acknowledgement');
+        assert.equal(native.messages.filter(message => message.textContent === "I'm on it.").length, 1,
+          'a completed tool cannot duplicate the admission acknowledgement');
       }
       native.recovery.onTerminal({ id: 'tool-task', status: outcome === 'failed' ? 'failed' : 'completed',
         result_summary: 'Tool result.',
@@ -1990,11 +2007,45 @@ async function appPendingControls(source) {
       } });
     }
     native.advance(3000);
-    assert(!native.messages.some(message => message.textContent === "I'm on it."),
-      `${stop} cannot acknowledge an unconfirmed active tool`);
+    assert.equal(native.messages.filter(message => message.textContent === "I'm on it.").length,
+      ['interrupted', 'terminal', 'unconfirmed'].includes(stop) ? 0 : 1,
+      `${stop} cannot turn admission acknowledgement into tool-authority evidence`);
     native.recovery.onTerminal({ id: 'tool-task', status: 'failed',
       repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
     await started;
+  }
+
+  for (const fastFinal of [true, false]) {
+    const native = appHarness(source, false, true);
+    const pending = native.sandbox.doAgentTask('Find two points from the Node.js LTS docs.', 'text', 'openclaw');
+    await settle();
+    native.advance(2000);
+    assert.equal(native.messages.length, 1, 'No acknowledgement precedes actual request admission');
+    native.requests[0].resolve({ ok: true, json: async () => ({ task: {
+      id: 'admission-task', status: 'running',
+      repository_context: { nativeAgent: { runId: 'owned-run' } },
+    } }) });
+    await settle();
+    native.advance(999);
+    assert.equal(native.messages.length, 1, 'A sub-second final answer needs no extra acknowledgement');
+    if (!fastFinal) {
+      native.advance(1);
+      assert.equal(native.messages.length, 2, 'Admission acknowledgement deadline is one second');
+      assert.equal(native.messages[1].textContent, "I'm on it.",
+        'Admission is acknowledged at one second without any tool event');
+      assert.strictEqual(native.messages[0].precedingSibling, native.messages[1],
+        'The acknowledgement precedes the final-answer slot');
+      assert.equal(native.speechStops, 0, 'Admission feedback cannot interrupt synchronized answer playback');
+      assert.equal(native.sandbox.chatInFlight, true, 'An acknowledgement is not a request reroute');
+    }
+    native.recovery.onTerminal({ id: 'admission-task', status: 'completed', result_summary: 'Two sourced points.',
+      repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+    await settle();
+    native.releasePlayback();
+    await pending;
+    native.advance(5000);
+    assert.equal(native.messages.filter(message => message.textContent === "I'm on it.").length, fastFinal ? 0 : 1);
+    assert.equal(native.requests.length, 1);
   }
 
   for (const [objective, expected] of [
@@ -2295,16 +2346,18 @@ async function runAppControls() {
     ['confirmed attribution', 'if (task) taskExecution = agentTaskVisibility(task, false);',
       '/* receipt identity ignored */', 'confirmed task owner must override'],
     ['slow tool deadline', 'setTimeout(promoteNativeTool, 3000)', 'setTimeout(promoteNativeTool, 3001)',
-      'a tool active for three seconds must be acknowledged'],
+      'a tool active for three seconds must promote its existing task'],
     ['immediate tool promotion', "'apply_patch', 'edit', 'sessions_spawn'].includes(progress.tool)",
       "'apply_patch', 'edit', 'sessions_spawn'].includes('disabled')",
-      'must immediately acknowledge its existing owned task'],
+      'must promote its existing owned task after the admission grace'],
     ['multi-step promotion', '&& observedNativeTools.size > 1)', '&& false)',
-      'a second distinct logical tool must immediately acknowledge'],
+      'a second distinct logical tool must promote multi-step work after admission'],
     ['completed replay suppression', 'if (replaying) {', 'if (false) {',
-      'a replayed start alone must not acknowledge before the replay boundary'],
+      'replayed tools cannot promote before the replay boundary'],
     ['truncated replay suppression', 'if (replay && replay.complete === true) {', 'if (true) {',
-      'only an active replayed tool may be acknowledged at the replay boundary'],
+      'only a complete replay with an active tool may detach the existing task'],
+    ['admission acknowledgement deadline', '}, 1000);\n          }\n          taskRecovery.start();',
+      '}, 1001);\n          }\n          taskRecovery.start();', 'Admission acknowledgement deadline is one second'],
   ];
   for (const [name, needle, replacement, expectedFailure] of mutations) {
     assert(appSource.includes(needle), `app mutation did not match: ${name}`);

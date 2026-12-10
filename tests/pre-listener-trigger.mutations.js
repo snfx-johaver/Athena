@@ -162,10 +162,10 @@ const mutants = [
     "        this._report({ ok: false, reason: 'transcribe-failed', status: res.status });",
     "        this._report({ ok: true, filtered: null, text: '', verdict: { matched: false, reason: 'no-match' } });"],
 
-  ['remove the per-minute ceiling, letting a talkative room starve aiLimiter',
+  ['raise speculative work beyond the dedicated per-minute budget',
     'lib',
-    'PRELISTENER_MAX_PER_MINUTE = 10',
-    'PRELISTENER_MAX_PER_MINUTE = 60'],
+    'PRELISTENER_MAX_PER_MINUTE = 100',
+    'PRELISTENER_MAX_PER_MINUTE = 1000'],
 
   // --- name matching -----------------------------------------------------
   ['fold "nothing transcribed" into "no match"',
@@ -315,11 +315,8 @@ const mutants = [
     'const PRELISTENER_MIN_INTERVAL_MS = 2000;',
     'const PRELISTENER_MIN_INTERVAL_MS = 3000;'],
 
-  // The subtler one: at 6000 the interval permits exactly 10/minute, so it
-  // becomes co-binding with the per-minute cap and the comment's central
-  // claim -- "this constant is never the enforced ceiling" -- stops holding,
-  // while the number still looks conservative to a reviewer.
-  ['make the interval the binding constraint without saying so',
+  // A conservative-looking interval can silently reduce wake availability.
+  ['reduce the single-browser cadence without documenting it',
     'lib',
     'const PRELISTENER_MIN_INTERVAL_MS = 2000;',
     'const PRELISTENER_MIN_INTERVAL_MS = 6000;'],
@@ -330,19 +327,10 @@ const mutants = [
     '60000/2000 permits 30 sends per',
     '60000/1000 permits 60 sends per'],
 
-  // Inverts the relationship the comment's central claim rests on: at 30 the
-  // per-minute cap stops being lower than what the interval permits, so the
-  // interval becomes co-binding and "this constant is never the enforced
-  // ceiling" is no longer true of either.
-  //
-  // NOTE this kills JOINTLY -- it trips the absolute-ceiling bound as well.
-  // No single-site mutation isolates the binding-constraint assertion, so its
-  // independent strength is demonstrated by neither this nor any other mutant
-  // here, and it should not be credited with more than it has earned.
-  ['invert which bound is binding by raising the per-minute cap',
+  ['restore the old per-minute cap below the paced single-browser cadence',
     'lib',
-    'const PRELISTENER_MAX_PER_MINUTE = 10;',
-    'const PRELISTENER_MAX_PER_MINUTE = 30;'],
+    'const PRELISTENER_MAX_PER_MINUTE = 100;',
+    'const PRELISTENER_MAX_PER_MINUTE = 10;'],
 
   // Added with the rename of the refusal check. The case-folding half of that
   // assertion had no mutant, so renaming the check to advertise the property
