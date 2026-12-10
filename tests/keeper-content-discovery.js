@@ -810,6 +810,25 @@ async function main() {
     assert.equal((await query('SELECT state FROM keeper.content_work WHERE owner=$1', [abortOwner])).rows[0].state,
       'leased', 'abort rolls back completion and preserves the lease');
     await assert.rejects(abortService.runManual(abortOwner, async () => {}), /previous manual discovery run/);
+    await query("UPDATE keeper.content_work SET lease_until=now()-interval '1 second' WHERE owner=$1", [abortOwner]);
+    const proof = { runId: aborted.run_id, sessionKey: 'abort-fixture', sessionId: 'physical',
+      revision: 'revision', startedAt: Date.parse(aborted.started_at), endedAt: Date.now(), pid: 1 };
+    const recover = (observe, expected) => abortService.recoverManualTimeout(abortOwner, aborted.run_id, observe, expected);
+    await assert.rejects(recover(async () => ({ ...proof, sessionKey: 'foreign' })), /evidence did not match/);
+    const preview = await recover(async () => proof);
+    assert.deepEqual({ ...preview, fingerprint: null }, { run_id: aborted.run_id, released: 1,
+      pending: 1, failed: 0, canonical_writes: 0, deletes: 0, fingerprint: null });
+    await assert.rejects(recover(async () => ({ ...proof, revision: 'changed' }), preview.fingerprint), /preview changed/);
+    assert.equal((await abortService.manualRun(abortOwner)).native_state, 'submission_unknown');
+    const recovered = await recover(async () => proof, preview.fingerprint);
+    assert.equal(recovered.native_state, 'terminal');
+    assert.equal(recovered.native_terminal_evidence.source, 'native-session-timeout');
+    assert.equal(recovered.status, 'failed');
+    assert.equal(recovered.transaction_outcome, 'not_committed');
+    assert.equal(recovered.lease_reconciliation.records.length, 1);
+    assert.equal((await query('SELECT state FROM keeper.content_work WHERE owner=$1', [abortOwner])).rows[0].state, 'pending');
+    assert.equal((await query('SELECT count(*)::int AS count FROM keeper.content_candidates WHERE owner=$1',
+      [abortOwner])).rows[0].count, 0);
 
     const lateOwner = 'manual-committed-timeout-fixture';
     await query('INSERT INTO keeper.owners(owner) VALUES($1)', [lateOwner]);

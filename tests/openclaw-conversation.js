@@ -16,7 +16,7 @@ const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
   abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts,
-  terminalOutcome, steerTarget, steerReceipt, agentId = 'main', providerStart = false } = {}) {
+  terminalOutcome, steerTarget, steerReceipt, agentId = 'main', providerStart = false, history, status } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture', agentId),
@@ -35,6 +35,8 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
       calls.push({ method, params });
       if (failure === method) throw failureError || new Error('inert transport failure');
       if (method === 'sessions.describe') return describe || { session: { key: native.sessionKey, sessionId: 'physical-session' } };
+      if (method === 'chat.history' && history) return history;
+      if (method === 'status' && status) return status;
       if (method === 'sessions.steerTarget') return { target: steerTarget === undefined
         ? { sessionId: 'physical-session', runId: native.runId } : steerTarget };
       if (method === 'sessions.steerActive') return steerReceipt || {
@@ -899,6 +901,35 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.deepEqual(f.calls.find(call => call.method === 'chat.abort').params,
       { sessionKey: f.task.repository_context.nativeAgent.sessionKey, agentId: 'main', runId: 'reserved-run' });
     assert.match(result.summary, /not verified/);
+  });
+  await check('Keeper recovery requires an exact retained run error and reads without dispatch', async () => {
+    const runId = 'reserved-run';
+    const sessionId = `keeper-manual-discovery-${runId}`;
+    const key = sessionKeyFor(sessionId);
+    const session = { key, agentId: 'main', sessionId: 'physical', lifecycleRevision: 'revision',
+      status: 'timeout', lastRunId: runId, hasActiveRun: false, activeRunIds: [],
+      childOwnerSessionKeys: [], startedAt: 100, endedAt: 200 };
+    const history = { sessionKey: key, sessionId: 'physical', hasMore: false, totalMessages: 1,
+      messages: [{ role: 'custom', timestamp: 201, openclawRunError: { runId } }] };
+    const status = { pid: 7, degradedPlugins: [], shutdownBudget: { writeCustody: [],
+      activeWork: { rootRequests: 0, cronRuns: 0, sessionMutations: 0, terminalPersistence: 0, lifecycleWrites: 0 } } };
+    for (const [described, retained, runtime, valid] of [
+      [session, history, status, true],
+      [{ ...session, lastRunId: 'foreign' }, history, status, false],
+      [{ ...session, childOwnerSessionKeys: ['child'] }, history, status, false],
+      [session, { ...history, messages: [{ role: 'custom', timestamp: 201,
+        openclawRunError: { runId: 'foreign' } }] }, status, false],
+      [session, { ...history, sessionId: 'foreign' }, status, false],
+      [session, history, { ...status, shutdownBudget: { ...status.shutdownBudget, writeCustody: [{}] } }, false],
+    ]) {
+      const f = fixture({ describe: { session: described }, history: retained, status: runtime });
+      const result = await runConversation({ ...f.options, sessionId, reservedRunId: runId,
+        nativeAction: { kind: 'keeper-discovery-timeout' } },
+      { sessionKeyFor, readAgentConfig: () => ({ configured: true, password: 'fixture', timeoutMs: 20 }) });
+      assert.equal(result.ok, valid);
+      assert(!f.calls.some(call => ['chat.send', 'chat.abort', 'sessions.create', 'sessions.patch'].includes(call.method)));
+      if (valid) assert.equal(result.keeperTimeoutEvidence.endedAt, 200);
+    }
   });
   await check('approval resolution replays native owner set and preserves first-answer authority', async () => {
     const action = { kind: 'resolve', binding: { id: approval.id, kind: 'plugin',

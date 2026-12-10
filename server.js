@@ -4264,6 +4264,28 @@ app.put('/api/admin/architecture/discovery/run/:runId/reconcile', requireAuth, m
   if (!req.body || Object.keys(req.body).length) return res.status(400).json({ error: 'No reconciliation inputs are accepted' });
   try { res.json(await keeperContentDiscovery.reconcileManualRun(PRIVATE_KEEPER_OWNER, req.params.runId)); } catch (error) { next(error); }
 });
+async function recoverKeeperDiscoveryTimeout(req, res, next) {
+  architectureHeaders(res);
+  if (!keeperContentDiscovery) return res.status(503).json({ error: 'Native Knowledge Discovery is unavailable' });
+  const apply = req.method === 'PUT';
+  const expected = req.body?.fingerprint;
+  if (apply && (Object.keys(req.body || {}).length !== 1 || typeof expected !== 'string'
+      || !/^[0-9a-f]{64}$/.test(expected))) {
+    return res.status(400).json({ error: 'An exact timeout recovery preview fingerprint is required' });
+  }
+  try {
+    res.json(await keeperContentDiscovery.recoverManualTimeout(PRIVATE_KEEPER_OWNER, req.params.runId,
+      async runId => {
+        const result = await runOpenclawConversation({
+          env: getGatewayEnv(), reservedRunId: runId, sessionId: `keeper-manual-discovery-${runId}`,
+          clientVersion: pkg.version, timeoutMs: 5000, nativeAction: { kind: 'keeper-discovery-timeout' },
+        });
+        return result.ok ? result.keeperTimeoutEvidence : null;
+      }, apply ? expected : undefined));
+  } catch (error) { next(error); }
+}
+app.get('/api/admin/architecture/discovery/run/:runId/recover-timeout', requireAuth, moduleAdministrator, recoverKeeperDiscoveryTimeout);
+app.put('/api/admin/architecture/discovery/run/:runId/recover-timeout', requireAuth, moduleAdministrator, verifyCsrf, recoverKeeperDiscoveryTimeout);
 app.put('/api/admin/architecture/discovery/run', requireAuth, moduleAdministrator, verifyCsrf, async (req, res, next) => {
   architectureHeaders(res);
   if (!keeperContentDiscovery) return res.status(503).json({ error: 'Native Knowledge Discovery is unavailable' });
