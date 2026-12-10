@@ -140,14 +140,55 @@ async function main() {
       assert.strictEqual(result.bazarr.episodes, null);
       assert.ok(!JSON.stringify(result).includes('private-fixture'));
       assert.ok(!JSON.stringify(result).includes('apikey='));
-      assert.ok(calls.every(call => call.options.method === 'GET' && call.options.redirect === 'error'));
-      assert.ok(calls.filter(call => new URL(call.url).hostname !== 'sabnzbd.test')
+      assert.ok(calls.every(call => call.options.method === 'GET'
+        && call.options.redirect === (new URL(call.url).pathname === '/' ? 'manual' : 'error')));
+      assert.ok(calls.filter(call => new URL(call.url).hostname !== 'sabnzbd.test'
+        && new URL(call.url).pathname !== '/')
         .every(call => call.options.headers['X-Api-Key'] === 'private-fixture'));
       for (const mode of ['html', 'large']) {
         global.fetch = async () => new Response(mode === 'html' ? '<html>Sign in</html>' : 'x'.repeat(1024 * 1024 + 1));
         const invalid = await providers.inspectProvider(curator.resolveServiceConfig('sabnzbd', integrations, {}));
         assert.strictEqual(invalid.state, 'unavailable');
         assert.ok(invalid.gaps.length);
+      }
+    } finally { global.fetch = previous; }
+  });
+
+  await check('Profilarr root reachability is unauthenticated and only transport failures are down', async () => {
+    const previous = global.fetch;
+    const config = curator.resolveServiceConfig('profilarr',
+      { profilarrUrl: 'https://profilarr.test', profilarrApiKey: 'fixture-secret' }, {});
+    try {
+      for (const [status, expected] of [[200, 'available'], [401, 'available'], [403, 'available'], [503, 'degraded']]) {
+        const calls = [];
+        global.fetch = async (url, options) => {
+          calls.push({ url, options });
+          if (new URL(url).pathname === '/') return new Response(null, { status });
+          throw new TypeError('Fixture API data is unavailable');
+        };
+        const result = await providers.inspectProvider(config, { timeoutMs: 100 });
+        const root = calls.find(call => new URL(call.url).pathname === '/');
+        assert.ok(root);
+        assert.strictEqual(root.options.method, 'GET');
+        assert.strictEqual(root.options.headers['X-Api-Key'], undefined);
+        assert.strictEqual(root.options.redirect, 'manual');
+        assert.strictEqual(result.rootStatus, status);
+        assert.strictEqual(result.state, expected);
+      }
+
+      for (const failureMode of ['connection', 'timeout']) {
+        global.fetch = async (url, options) => {
+          if (new URL(url).pathname !== '/') throw new TypeError('Fixture API data is unavailable');
+          if (failureMode === 'connection') throw new TypeError('fetch failed');
+          return new Promise((resolve, reject) => {
+            const abort = () => reject(options.signal.reason);
+            if (options.signal.aborted) abort();
+            else options.signal.addEventListener('abort', abort, { once: true });
+          });
+        };
+        const result = await providers.inspectProvider(config, { timeoutMs: 1 });
+        assert.strictEqual(result.rootStatus, null);
+        assert.strictEqual(result.state, 'unavailable');
       }
     } finally { global.fetch = previous; }
   });
