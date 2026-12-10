@@ -8,6 +8,13 @@ Scout, explicit widget controls and unrelated site sections are unchanged.
 Frost is OpenClaw main's identity/guidance, not a second agent or policy loop.
 New owned tasks carry `nativeAgent.transport: "openclaw-chat-v1"` in addition
 to the existing origin, session key, reserved run UUID and conversation binding.
+Background turns derive a separate session from the authenticated owner,
+conversation and turn ID. When the owned conversation has a persisted native
+agent binding, the task session keeps that agent ID; otherwise it uses `main`.
+The binding selects the native session namespace only: it does not add tools,
+worker targets or grants. Code experience remains main-only. OpenClaw's
+effective per-agent policy and native delegation controls remain authoritative;
+Gateway-wide visibility alone does not prove worker access.
 
 The authenticated Gateway must grant operator read/write/approvals and expose
 the supported chat, session, wait and unified approval methods. This checks API
@@ -19,10 +26,10 @@ Session metadata is created without inference, then explicit model or Auto is
 applied with `sessions.patch` before `chat.send`. Auto clears prior overrides.
 Original text and typed attachments are sent unchanged; no application domain
 classifier, specialist handoff, execution receipt or injected policy prompt is
-part of this path. Public-only language remains original intent for native main,
-not an SNFX-derived tool boundary. Explicit client scope/context overrides are
-rejected. Historical custom-scoped tasks cannot silently execute without their
-unsupported restriction.
+part of this path. Public-only language remains original user intent for the
+selected native agent; it does not create an SNFX-derived tool boundary.
+Explicit client scope/context overrides are rejected. Historical custom-scoped
+tasks cannot silently execute without their unsupported restriction.
 
 `chat.send` uses the owned physical session and reserved idempotency key.
 Only matching run/session/agent chat events with increasing sequence numbers
@@ -32,6 +39,10 @@ successful tool effects or settled descendants. Native error is failed;
 are never automatically replayed. A reconnect invalidates the connection.
 Native owns reasoning, tools, approval policy, delegation and continuation.
 SNFX does not reconstruct their former custom-fork guarantees.
+Steering resolves the owner-authorized task's persisted agent and session key,
+reserved run ID and stable input ID. A persisted `accepted` receipt means native
+accepted the steering input, not that the task or a worker completed; ambiguous
+steering is inspected rather than replayed.
 
 Approvals use `sessions.messages.subscribe(includeApprovals:true)` and its
 complete, canonical session replay. Pending child approvals retain native
