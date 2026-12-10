@@ -141,6 +141,10 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         "This is a presentation request, not an account inventory: the view loads its own data and saved selection.",
         "Finish with the returned single-sentence acknowledgement; do not enumerate source lists/pages, investigate, offer more work or start a worker.",
         "For source-data questions or edits instead, use the required source operation. Describe an abbreviated schema before calling; never guess required arguments or use an empty call to discover them.",
+        "A briefing, summary or status question asks for source data, not merely an open view.",
+        ...(authority.allows("repository_inspect") ? [
+          "For a GitHub briefing, read repository_inspect with {} and summarize its returned facts and coverage limits. Never substitute opening the GitHub view or a publication tool for this read.",
+        ] : []),
       ].join(" ") };
     }, { requiresToolAuthority: true });
   }
@@ -152,6 +156,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
   ]) {
     api.registerTool({
       name, description, parameters: objectSchema({}),
+      ...(name === "repository_inspect" ? { catalogMode: "direct-only" } : {}),
       async execute(_id, params) {
         exactObject(params, []);
         return result(await inspect(domain));
