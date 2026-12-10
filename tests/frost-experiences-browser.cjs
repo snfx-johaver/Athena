@@ -348,7 +348,7 @@ async function fixture(req, res) {
 
 async function main() {
   const browserPath = process.env.FROST_EXPERIENCE_BROWSER || (process.platform === 'win32'
-    ? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : '/usr/bin/chromium');
+    ? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : 'msedge');
   await fs.access(browserPath);
   const profile = path.join(root, '.frost-experience-browser-' + process.pid);
   await fs.mkdir(profile);
