@@ -80,7 +80,8 @@ export function projectNetwork(operation, response) {
   }
   if (operation === 'devices') {
     const data = list(response.data,
-      ['_id', 'mac', 'name', 'model', 'type', 'state', 'uptime', 'version', 'adopted', 'disabled'], '_id');
+      ['_id', 'mac', 'name', 'model', 'type', 'state', 'uptime', 'version', 'adopted', 'disabled',
+        'network', 'network_id', 'network_name'], '_id');
     data.items = data.items.map((item, index) => {
       const stats = response.data[index]['system-stats'];
       const percent = value => (typeof value === 'number' || typeof value === 'string' && value.trim())
@@ -379,7 +380,8 @@ export function createUnifiClient({ domain, origin, username, password, fingerpr
       assertCurrent?.();
       const data = domain === 'network'
         ? projectNetwork(operation, response.data) : projectProtect(operation, response.data, now());
-      return { source: 'unifi-direct', domain, operation, observedAt: new Date(now()).toISOString(), data };
+      return { source: 'unifi-direct', domain, operation, ...(domain === 'network' ? { site } : {}),
+        observedAt: new Date(now()).toISOString(), data };
     },
     async change(input, { signal, assertAllowed } = {}) {
       const effect = validateChange(domain, input);

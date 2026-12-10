@@ -28,6 +28,7 @@ export default definePluginEntry({
       const observed = Date.parse(source?.observedAt);
       if (receipt?.ok !== true || receipt.toolName !== 'unifi_network__read'
           || source?.source !== 'unifi-direct' || source.domain !== 'network' || source.operation !== 'devices'
+          || typeof source.site !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(source.site)
           || source.data?.truncated !== false || !Array.isArray(source.data.items)
           || source.data.count !== source.data.items.length || source.data.items.length > 200
           || source.data.items.some(item => typeof item?._id !== 'string' || !item._id
@@ -37,7 +38,7 @@ export default definePluginEntry({
         throw new Error('Native inventory proof is invalid');
       }
       assertCurrent();
-      return { ok: true, source: source.source, operation: source.operation,
+      return { ok: true, source: source.source, site: source.site, operation: source.operation,
         observedAt: source.observedAt, count: source.data.count, complete: true };
     });
     const clients = new Map();

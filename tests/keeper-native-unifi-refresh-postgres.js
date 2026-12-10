@@ -44,6 +44,7 @@ function syntheticUniFiReceipt(observedAt) {
         source: 'unifi-direct',
         domain: 'network',
         operation: 'devices',
+        site: 'default',
         observedAt,
         data: { count: items.length, truncated: false, items },
       },
@@ -176,27 +177,27 @@ async function main() {
       'Recovery reuses the exact synthetic source receipt without another source read');
     assert.equal(attemptedKeys[0], attemptedKeys[1],
       'Recovery retries the exact original idempotency key after the committed response was lost');
-    assert.equal(recovered.source_records, 3);
-    assert.equal(recovered.verified_entities, 3);
+    assert.equal(recovered.source_records, 4);
+    assert.equal(recovered.verified_entities, 4);
     assert.equal(recovered.graph_engine, 'apache_age');
-    assert.equal(recovered.graph_paths, 0,
-      'The source supplies no proven relationships; no graph edges are inferred');
-    assert.equal(recovered.indexed_observations, 3);
+    assert.equal(recovered.graph_paths, 3,
+      'UniFi inventory maps each device to a source-backed site node, yielding traversable location edges');
+    assert.equal(recovered.indexed_observations, 7);
     assert.equal(recovered.semantic_engine, 'pgvector');
     assert.equal(fs.existsSync(pendingPath), false,
       'Pending evidence is removed only after real repository readback and indexing succeed');
 
     const repeated = await runUnifiRefresh({ invoke, stateDirectory });
     assert.equal(syntheticSourceReads, 2);
-    assert.equal(repeated.verified_entities, 3);
-    assert.equal(repeated.indexed_observations, 3);
+    assert.equal(repeated.verified_entities, 4);
+    assert.equal(repeated.indexed_observations, 7);
 
     const entities = await repository.listEntities(owner, { limit: 100 });
     const observations = await repository.listObservations(owner, { limit: 100 });
     const states = await repository.listState(owner, { limit: 100 });
-    assert.equal(entities.length, 3, 'Exact replay must not duplicate source-identified entities');
-    assert.equal(observations.length, 3, 'Exact replay must not duplicate canonical inventory facts');
-    assert.equal(states.length, 3, 'Each device keeps a separate inventory_seen state');
+    assert.equal(entities.length, 4, 'Exact replay must not duplicate source-identified entities');
+    assert.equal(observations.length, 7, 'Exact replay must not duplicate canonical inventory facts and location edges');
+    assert.equal(states.length, 4, 'Each source record keeps a separate inventory_seen state');
     assert(observations.every(row => row.source_system === 'unifi-network'
       && row.knowledge_type === 'remembered_observation' && row.live === false));
     assert(states.every(row => row.key === 'inventory_seen'
@@ -215,11 +216,11 @@ async function main() {
       [owner],
     );
     assert.deepEqual(counts, {
-      entities: 3,
-      observations: 3,
-      revisions: 3,
-      states: 3,
-      embeddings: 3,
+      entities: 4,
+      observations: 7,
+      revisions: 7,
+      states: 4,
+      embeddings: 7,
     });
 
     const retrieved = await extensions.search(owner, {
