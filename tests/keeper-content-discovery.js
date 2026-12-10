@@ -781,7 +781,8 @@ async function main() {
       readSettings: () => {
         if (remainingSettings && --remainingSettings === 0) controller.abort();
         return discoverySettings;
-      }, isInteractiveBusy: async () => false, onError: (error, context) => errors.push(context) });
+      }, isInteractiveBusy: async () => false, onError: (error, context) => errors.push(context),
+      onDiagnostic: event => diagnosticEvents.push(event) });
     const aborted = await abortService.runManual(abortOwner, async ({ runId, onLifecycleEvent }) => {
       const currentBinding = { agentId: 'main', sessionKey: 'abort-fixture', runId };
       const batch = await abortService.next(abortOwner, currentBinding);
@@ -799,6 +800,11 @@ async function main() {
     assert.equal(aborted.model, 'ollama/fixture-policy-model');
     assert.equal(aborted.failures, 1);
     assert.equal(aborted.completion_outcome, 'failure_observed');
+    const abortedDiagnostic = diagnosticEvents.find(event => event.operation === 'candidate_complete');
+    assert.equal(abortedDiagnostic.transaction_outcome, 'rolled_back');
+    assert.equal(abortedDiagnostic.callsite, 'before_commit');
+    assert.equal(abortedDiagnostic.wait_ms, null);
+    assert.equal(abortedDiagnostic.holder, 'UNKNOWN');
     assert.equal((await query('SELECT count(*)::int AS count FROM keeper.content_candidates WHERE owner=$1',
       [abortOwner])).rows[0].count, 0, 'abort before commit rolls back candidate persistence');
     assert.equal((await query('SELECT state FROM keeper.content_work WHERE owner=$1', [abortOwner])).rows[0].state,

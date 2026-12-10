@@ -199,7 +199,9 @@ export a corpus, add backup machinery or copy instance values into source.
    optional hashed run correlation, backend process ID, lock timing, rollback or
    commit uncertainty, and allowlisted error categories. The holder is UNKNOWN
    unless separately established; the capped process-local concurrency snapshot
-   is explicitly non-causal. Events do not include owner, source or candidate
+   is explicitly non-causal. Candidate completion failures identify the
+   application step even outside the owner lock attempts; that label is not
+   a measurement of database lock wait, mode, or holder. Events do not include owner, source or candidate
    contents, SQL parameters, or native session identifiers.
 6. **Return Off and assess actual evidence.** After the single terminal result,
    immediately set/read back Off and confirm the job still disabled. Record
