@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.111.1](https://github.com/snfx-johaver/Athena/compare/v5.111.0...v5.111.1) (2026-12-10)
+
+
+### Fixed
+
+* **agent:** preserve bound identity for task sessions ([8057eed](https://github.com/snfx-johaver/Athena/commit/8057eedce0955f3d12a2f59298fdcd6d1e8e9ca0))
+* **agent:** preserve bound identity for task sessions [skip release] ([22fdffd](https://github.com/snfx-johaver/Athena/commit/22fdffdb6e124bc880db69f8d842c363d36fa913))
+* **curator:** distinguish Profilarr reachability [skip release] ([0b42228](https://github.com/snfx-johaver/Athena/commit/0b42228c4bc058b0602df62f5e5a05c35e9dd82a))
+* **curator:** release Profilarr root response ([9ad76cf](https://github.com/snfx-johaver/Athena/commit/9ad76cf29f5cb5b59a6b81e04d82ba6a098b969b))
+* **curator:** report incomplete Profilarr evidence ([afe5e1b](https://github.com/snfx-johaver/Athena/commit/afe5e1b546ca736dbc4b785ea31013c793646a92))
+* **curator:** treat Profilarr root responses as reachable ([8d70f7b](https://github.com/snfx-johaver/Athena/commit/8d70f7bc2a4385f03166d722a6fa0e3da911be6e))
+* **frost:** acknowledge requests and ground native web research ([#653](https://github.com/snfx-johaver/Athena/issues/653)) ([1f29e7d](https://github.com/snfx-johaver/Athena/commit/1f29e7d57792c86b74057dd697812e007c9cf80a))
+* **frost:** bound wake briefing body reads ([68af4eb](https://github.com/snfx-johaver/Athena/commit/68af4ebe30d3091c11b1e55c5d8db1f1c0f98e52))
+* **frost:** restore wake briefing fetch ([2b84160](https://github.com/snfx-johaver/Athena/commit/2b841604a7eac79a8c856aba0c5600e05b004c6b))
+* **keeper:** expose bounded bidirectional dependency reads ([#655](https://github.com/snfx-johaver/Athena/issues/655)) ([7bd4e1d](https://github.com/snfx-johaver/Athena/commit/7bd4e1d223c6123515994c3f7785ed07aa0b5f76))
+* **test:** align native guidance assertions ([e0f975c](https://github.com/snfx-johaver/Athena/commit/e0f975ca170b79efbe0f381791cd6b999f6611f3))
+
 ## [5.111.0](https://github.com/snfx-johaver/Athena/compare/v5.110.1...v5.111.0) (2026-12-10)
 
 
