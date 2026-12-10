@@ -11,7 +11,10 @@ const { PLUGIN_FILES, keeperNativeSources, packageKeeperNative } = require('../i
 const root = path.resolve(__dirname, '..');
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'keeper-isolated-package-'));
 const source = path.join(root, 'integrations', 'openclaw', 'snfx-keeper-native');
+const expectedVersion = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8')).version;
+const expectedPluginVersion = JSON.parse(fs.readFileSync(path.join(source, 'openclaw.plugin.json'), 'utf8')).version;
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
+assert.equal(expectedPluginVersion, expectedVersion, 'Keeper package and plugin manifest versions must match');
 function load(directory) {
   return spawnSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
@@ -73,9 +76,9 @@ try {
   assert.ifError(positive.error);
   assert.equal(positive.signal, null);
   assert.equal(positive.status, 0, `Complete Keeper package must import without repository/sibling access:\n${positive.stderr}`);
-  assert.equal(JSON.parse(positive.stdout).version, '1.7.1');
+  assert.equal(JSON.parse(positive.stdout).version, expectedPluginVersion);
   const packageVersion = JSON.parse(fs.readFileSync(path.join(output, 'package.json'))).version;
-  assert.equal(packageVersion, '1.7.1');
+  assert.equal(packageVersion, expectedVersion);
   console.log('Keeper package: isolated 15-file import and all 18 registrations passed; raw old five-file import rejected without Publisher. Host SDK is a registration-only fixture, not native execution acceptance.');
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });

@@ -10,7 +10,7 @@ knowledge maintenance does not add an always-ask approval boundary.
 It adds no separate Frost agent, model router, owner policy engine, SQL/Cypher
 surface, or SNFX admission/approval layer.
 
-## Complete isolated package (plugin v1.7.1)
+## Complete isolated package (plugin v1.7.2)
 
 Build a new distribution directory with
 `node integrations/openclaw/package-keeper-native.js NEW_OUTPUT_DIRECTORY`.
@@ -74,7 +74,7 @@ No model name or provider is hard-coded or made an Athena setting.
 
 Activation belongs to the runtime operator: apply the additive
 `012_keeper_content.sql` migration through normal startup, stage the complete
-v1.7.1 plugin, validate native registration/permissions, explicitly opt in the
+v1.7.2 plugin, validate native registration/permissions, explicitly opt in the
 intended Admin account's retained chats if desired, and review the disabled
 declaration before enabling it. This is not a new token, agent, model policy,
 vector database or backup system. Keep synthetic qualification turns excluded
@@ -105,7 +105,7 @@ export a corpus, add backup machinery or copy instance values into source.
 2. **Verify the staged artifact and boundaries.** Finish other serialized
    releases first; update this branch against the final main/release and rerun
    `npm run ci:fast` before source publication. The runtime owner then stages the
-   exact approved app revision, additive migration and complete Keeper v1.7.1
+   exact approved app revision, additive migration and complete Keeper v1.7.2
    plugin through existing procedures, preserving native policy/credentials.
    Confirm the actual running revision, Off readback, both native tool
    registrations, zero new content work/candidate changes and no discovery job
