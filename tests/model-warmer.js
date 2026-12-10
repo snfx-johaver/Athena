@@ -97,6 +97,30 @@ async function run() {
   delete overridden.config.agents.list;
   assert.equal(resolveOpenclawWarmupTarget(overridden).options.num_ctx, 65536,
     'native main-agent entries use the same parameter precedence');
+  const fastLane = nativeConfig();
+  delete fastLane.config.agents.list;
+  fastLane.config.agents.entries = {
+    main: {
+      model: { primary: 'ollama/qwen3:4b-q4_K_M' },
+      models: { 'ollama/qwen3:4b-q4_K_M': { params: {
+        num_ctx: 16384, num_batch: 256, keep_alive: -1, thinking: false,
+      } } },
+      subagents: { model: { primary: 'ollama/qwen3.8:27b-q4_K_M' },
+        delegationMode: 'prefer' },
+    },
+  };
+  fastLane.config.models.providers.ollama.models[0].params.num_ctx = 32768;
+  fastLane.config.models.providers.ollama.models.push({
+    id: 'qwen3:4b-q4_K_M', params: { num_ctx: 8192, num_batch: 512, keep_alive: '5m' },
+  });
+  const fastTarget = resolveOpenclawWarmupTarget(fastLane);
+  assert.equal(fastTarget.model, 'qwen3:4b-q4_K_M',
+    'warm the main primary, not the default/depth model');
+  assert.deepEqual(buildWarmupBody(fastTarget), {
+    model: 'qwen3:4b-q4_K_M', messages: [{ role: 'user', content: 'ping' }],
+    stream: false, options: { num_ctx: 16384, num_batch: 256, num_predict: 1 },
+    keep_alive: -1, think: false,
+  }, 'a fast primary uses its own native context and options, not depth model settings');
   for (const numCtx of [undefined, null, '65536', 0, 0.5, -1, NaN, Infinity]) {
     const invalid = nativeConfig();
     invalid.config.models.providers.ollama.models[0].params.num_ctx = numCtx;
@@ -218,6 +242,33 @@ async function run() {
   assert.equal(startupBody.options.num_ctx, 65536);
   assert.equal(startupBody.options.num_batch, 2048);
   assert.equal(startupBody.tools, undefined);
+
+  for (const keepAlive of [-1, '-1', '30m']) {
+    const fastRequests = [];
+    const fastResident = createModelWarmer({
+      resolveTarget: async () => ({ ...fastTarget, keepAlive }),
+      fetchImpl: async (_url, init) => {
+        fastRequests.push(init);
+        return init.method === 'GET'
+          ? response(200, { models: [{ name: fastTarget.model }] })
+          : response(200, { model: fastTarget.model, done: true });
+      },
+    });
+    const pinned = keepAlive === -1 || keepAlive === '-1';
+    const startup = await fastResident.warmOnce('startup');
+    assert.equal(startup.outcome, pinned ? 'warmed' : 'already_resident',
+      'startup reapplies explicitly pinned primary settings without pinning generic expiring models');
+    if (pinned) {
+      assert.equal(fastRequests.length, 3);
+      assert.deepEqual(JSON.parse(fastRequests[1].body), {
+        ...buildWarmupBody(fastTarget), keep_alive: keepAlive,
+      });
+    } else assert.equal(fastRequests.length, 1);
+    fastRequests.length = 0;
+    assert.equal((await fastResident.warmOnce('interval')).outcome, 'already_resident');
+    assert.equal(fastRequests.length, 1,
+      'routine residency checks must not generate another discarded answer');
+  }
 
   let now = Date.parse('2026-01-01T00:00:00.000Z');
   const freshness = createModelWarmer({

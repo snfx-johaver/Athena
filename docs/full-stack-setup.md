@@ -61,18 +61,41 @@ service or authorize an account. Do not start schedules, imports, playback,
 publishing, device actions or media processing merely to demonstrate setup.
 
 For an independently managed Ollama serving `qwen3.8:27b-q4_K_M`, the operator
-must set `OLLAMA_KEEP_ALIVE=-1` on the Ollama service itself and retain
-`OLLAMA_MAX_LOADED_MODELS=2`. This repository does not provision that service.
+must set `OLLAMA_KEEP_ALIVE=-1` on the Ollama service itself. A single chat
+model plus one embedding model uses `OLLAMA_MAX_LOADED_MODELS=2`; a separately
+selected fast chat model, depth model and embedding model requires capacity
+for three residents and `OLLAMA_MAX_LOADED_MODELS=3`. Verify actual memory
+capacity and configured contexts/concurrency before loading another model;
+the count alone does not establish that they fit. This repository does not
+provision that service.
 In the private OpenClaw configuration, set any `keep_alive` override for that
 model to `-1` or remove it; preserve all other model settings. When that model
 is the configured OpenClaw primary, the Athena startup warmer requests it with
-`keep_alive: -1` after its Ollama residency check succeeds. The model name,
+`keep_alive: -1` after its Ollama residency check succeeds. Other primaries
+explicitly configured with `keep_alive: -1` are also refreshed on startup,
+even when already resident, using their own configured context/load options.
+Other unpinned primaries retain their configured lifetime and are only warmed
+if absent. Routine checks do not generate answers for resident models. The model name,
 `num_ctx`, `num_batch` and other configured native load options come from the
 active OpenClaw configuration, including main-agent overrides. The warmer
 requires explicit numeric context and batch settings; it skips with a warning
 if those cannot be resolved, rather than loading at Ollama's environment
 defaults or the model's advertised context window. Only its output bound is
 reduced to one token. Its bounded attempt runs independently of server startup.
+
+For an explicitly selected fast/depth arrangement, configure the stock
+`agents.entries.main.model.primary` as the fast model and
+`agents.entries.main.subagents.model.primary` as the depth model; their normal
+provider catalogue entries and tool grants must also be present. Set explicit
+per-model context, batch and `keep_alive: -1` parameters; main-agent overrides
+must match the fast model rather than retaining the depth model's load sizes.
+Stock `subagents.delegationMode: "prefer"` guides native `sessions_spawn`;
+it is not a deterministic depth pass or an error fallback. Confirm the actual
+accepted child model and native parent/run ownership, not just these defaults.
+The Athena warmer targets only the configured main primary: it does not pin,
+infer settings for, or periodically exercise depth/embedding models. Their
+residency remains with the separately managed provider/native configuration.
+Keep a single-model installation unchanged unless this arrangement is selected.
 
 For Home Automation, install/configure ATHENA Companion through the HA
 environment's own guarded update process. Select its Home, Lights, Energy,
