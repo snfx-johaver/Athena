@@ -2277,6 +2277,7 @@ snfx-online/
                               test:galaxy-mutations; not in CI)
     suite-enrolment.js        Every tests/ file runs in CI or is allowlisted
     site-time.js              Shared site timezone, clock format and persisted settings
+    l-site-ui.js              Root permissions, car terminology, responsive nav and camera UI
     api-404.js                Unknown /api/* paths 404 as JSON, never the SPA
     soft-404.js               Unmatched pages 404 with a small dedicated page, not
                              200 + the homepage; must-pass controls for the real
