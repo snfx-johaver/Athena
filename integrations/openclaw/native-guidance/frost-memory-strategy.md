@@ -14,6 +14,8 @@ Use Keeper when permitted identities, relationships, history or evidence help; r
 
 Keeper can represent source-backed documents, relationships and observations across PostgreSQL, Apache AGE, pgvector and an ontology. Derived indexes are not themselves authoritative live state or proof of completed ingestion. A semantic hit or matching name is a lead, not identity proof. Preserve provenance, queried scope, paging, uninspected ranges and observation time.
 
+For a named dependency question, resolve the intended entity with `keeper_entities_search`, then call `keeper_graph_traverse` with its returned ID. When asked for dependants and dependencies, use `direction: "both"`; the server merges two bounded directional reads. Cite the actual returned entities and relationship provenance. Respect truncation and empty/missing evidence; do not infer relationships from names, a semantic hit or a missing path.
+
 Promote knowledge only through authorized Keeper writes with evidence and time. Do not disclose private context to public tools or unrelated workers, or place personal facts, credentials or conversation excerpts in learned skills.
 
 ## Learning

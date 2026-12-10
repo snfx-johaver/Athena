@@ -28,6 +28,19 @@ The maintained `native-guidance/AGENTS.md`, `frost-toolsuse.md` and
 Update only their applicable local sections with exact revision checks; the
 historical `frost-core` projection is not a live synchronization mechanism.
 
+The same stock visibility selectors use `source: "openclaw"` for
+`keeper_semantic_search`, `keeper_entities_search` and `keeper_graph_traverse`,
+including these non-MCP plugin tools. A named dependency question first resolves
+the entity, then traverses its returned ID. `direction: "both"` performs two
+bounded directional reads server-side, interleaves and deduplicates their paths,
+and shares one result limit (at most 50, depth at most three). Paths retain their
+direction and canonical relationship provenance; truncation is not evidence that
+missing dependencies do not exist. `frost-memory-strategy.md` owns this guidance.
+Independently installed Keeper plugin files and their schema need a separately
+verified supported plugin reload; replacing the Athena image alone does not
+activate that native tool schema. This does not require replacing OpenClaw core
+or restarting Gateway.
+
 Agent widgets retain their last valid stored board/receipt snapshot when a
 hidden card goes beyond the 90-second polling freshness window or a transport
 read fails. They label it overdue/stale and show the actual read error, never a

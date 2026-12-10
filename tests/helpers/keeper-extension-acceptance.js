@@ -12,9 +12,10 @@ const { createCommunicationCorpusRepository } = require('../../lib/communication
 const { reconcileSource } = require('../../lib/keeperAthenaEnrichment');
 const { graphReadEquivalence, denseGraphReadControls } = require('./keeper-graph-read-controls');
 
-async function runKeeperExtensionAcceptance(pool) {
+async function runKeeperExtensionAcceptance(pool, { namePattern } = {}) {
   let checks = 0;
   async function check(name, action) {
+    if (namePattern && !namePattern.test(name)) return;
     await action();
     checks++;
     console.log(`  ok real extensions: ${name}`);
@@ -289,6 +290,27 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.equal((await service.traverse(owner, { entity_id: a.id, predicate: 'related_to' })).paths.length, 0);
     assert.equal((await service.traverse(owner, { entity_id: a.id, depth: 2, limit: 1 })).truncated, true);
   });
+  await check('both directions use two bounded real AGE queries and one shared result limit', async () => {
+    const reads = [];
+    const observed = createKeeperExtensions({ query: (...args) => pool.query(...args),
+      connect: async () => {
+        const client = await pool.connect();
+        return { release: () => client.release(), query: (sql, params) => {
+          if (sql.includes('AS bounded_paths')) reads.push({ sql, params });
+          return client.query(sql, params);
+        } };
+      } });
+    const result = await observed.traverse(owner, { entity_id: b.id, direction: 'both', depth: 3, limit: 2 });
+    assert.equal(reads.length, 2);
+    assert(reads.every(read => read.params[1] === 2 && read.sql.includes('LIMIT $2')));
+    assert.deepEqual(result.paths.map(path => path.direction), ['incoming', 'outgoing']);
+    assert.deepEqual(result.paths.map(path => path.entities.map(entity => entity.id)), [[b.id, a.id], [b.id, c.id]]);
+    assert.deepEqual(result.paths.map(path => path.relationships[0].id), [ab.id, bc.id]);
+    assert.equal(result.paths.length, 2);
+    assert.equal((await observed.traverse(owner, { entity_id: b.id, direction: 'both', limit: 1 })).paths.length, 1);
+    assert.equal((await observed.traverse(owner, { entity_id: b.id, direction: 'both', predicate: 'related_to' })).paths.length, 0);
+    await assert.rejects(observed.traverse(other, { entity_id: b.id, direction: 'both' }), /Entity not found/);
+  });
   await check('a restored graph namespace mismatch fails closed without destructive automatic repair', async () => {
     const graph = graphName(owner);
     const oldSchema = 'fixture_restored_' + graph.slice(2, 30);
@@ -386,6 +408,9 @@ async function runKeeperExtensionAcceptance(pool) {
     }));
     const loop = await service.traverse(scope, { entity_id: node.id, observation_id: self.id });
     assert.deepEqual(loop.paths[0].entities.map(item => item.id), [node.id, node.id]);
+    const both = await service.traverse(scope, { entity_id: node.id, observation_id: self.id, direction: 'both' });
+    assert.equal(both.paths.length, 1, 'the same exact self-edge is deduplicated across directions');
+    assert.equal(both.paths[0].direction, 'both');
     assert(!(await service.traverse(scope, { entity_id: node.id })).paths
       .some(path => path.relationships.some(item => item.id === self.id)),
     'Normal traversals still exclude cyclic walks');
@@ -416,6 +441,10 @@ async function runKeeperExtensionAcceptance(pool) {
     for (const path of paths.paths) assert.equal(new Set(path.entities.map(item => item.id)).size, path.entities.length);
     const incoming = await service.traverse(owner, { entity_id: d.id, direction: 'incoming', depth: 3, predicate: 'depends_on' });
     assert.equal(incoming.paths[2].entities.at(-1).id, a.id);
+    const both = await service.traverse(owner, { entity_id: b.id, direction: 'both', depth: 3, predicate: 'depends_on' });
+    assert.deepEqual(both.paths.map(path => [path.direction, path.depth, path.entities.at(-1).id]),
+      [['incoming', 1, a.id], ['outgoing', 1, c.id], ['outgoing', 2, d.id]]);
+    for (const path of both.paths) assert.equal(new Set(path.entities.map(item => item.id)).size, path.entities.length);
     for (const relation of [cd, ca]) {
       await repository.writeObservation(owner, observation(c.id, {
         id: relation.id, expected_revision: 1, kind: 'relationship',
@@ -630,6 +659,10 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.deepEqual((await paths()).paths, [], 'source disconnection hides the intermediate vertex without changing AGE');
     await pool.query('UPDATE communication_sources SET connected=true WHERE id=$1', [sourceId]);
     assert.equal((await paths()).paths.length, 1, 'disabled acquisition on a connected source remains readable');
+    const both = () => service.traverse(scope, { entity_id: first.id, direction: 'both', depth: 3 });
+    assert.equal((await both()).paths.length, 2);
+    await pool.query('UPDATE communication_messages SET deleted=true WHERE id=$1', [messages[0].id]);
+    assert.deepEqual((await both()).paths, [], 'both directions retain source-backed intermediate visibility guards');
   });
   await check('graph indexes provision once for new/existing graphs before concurrent read snapshots and sync', async () => {
     const scope = 'fixture-index-' + randomUUID(), graph = graphName(scope);
@@ -675,6 +708,7 @@ async function runKeeperExtensionAcceptance(pool) {
   await check('dense real AGE paths and globally ranked Universe stay inside unchanged five-second statements', async () => {
     await denseGraphReadControls(pool);
   });
+  assert(checks > 0, 'No extension acceptance controls matched');
   return checks;
 }
 

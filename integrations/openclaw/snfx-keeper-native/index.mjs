@@ -450,7 +450,8 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch, now
       { type: 'object', additionalProperties: false, properties: {
         format: { type: 'string', enum: ['json', 'turtle', 'shacl'] },
       } }, params => ({ format: params.format })),
-    get('keeper_entities_search', '/entities', 'Search entities in the shared private/home Keeper store.',
+    get('keeper_entities_search', '/entities', 'Search entities in the shared private/home Keeper store. '
+      + 'For a named dependency question, resolve the entity here first, then pass its returned ID to keeper_graph_traverse.',
       { type: 'object', additionalProperties: false, properties: {
         query: { type: 'string', maxLength: 500 }, limit,
       } }, params => ({ query: params.query, limit: params.limit })),
@@ -464,13 +465,16 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch, now
     get('keeper_state_list', '/state', 'Read owner-scoped operational state and its freshness.',
       { type: 'object', additionalProperties: false, properties: { entity_id: id, limit },
       }, params => ({ entity_id: params.entity_id, limit: params.limit })),
-    post('keeper_graph_traverse', '/graph/traverse', 'Traverse the bounded typed Keeper graph; observation_id proves an exact one-hop relationship.',
+    post('keeper_graph_traverse', '/graph/traverse', 'Traverse the bounded typed Keeper graph; observation_id proves an exact one-hop relationship. '
+      + 'Resolve the named entity with keeper_entities_search first. For what depends on it and what it depends on, use direction both. '
+      + 'Cite returned entities and relationship provenance, not inferred dependencies. Results may be truncated.',
       { entity_id: id, observation_id: id, depth: { type: 'integer', minimum: 1, maximum: 3 },
         limit: { type: 'integer', minimum: 1, maximum: 50 },
-        direction: { type: 'string', enum: ['incoming', 'outgoing'] },
+        direction: { type: 'string', enum: ['incoming', 'outgoing', 'both'] },
         predicate: { type: 'string', maxLength: 120 } }, ['entity_id']),
     post('keeper_semantic_search', '/semantic/search', 'Search indexed Keeper knowledge using configured pgvector retrieval. '
-      + 'Model runs default to 3 results; use an explicit limit only to resolve a specific evidence gap.',
+      + 'Model runs default to 3 results; use an explicit limit only to resolve a specific evidence gap. '
+      + 'Named dependency questions need keeper_entities_search followed by keeper_graph_traverse, not semantic hits as relationship proof.',
       { query: { type: 'string', minLength: 1, maxLength: 500 },
         limit: { type: 'integer', minimum: 1, maximum: 12 } }, ['query']),
     ...Object.keys(WRITE_TOOLS).map(name => createWriteTool({ name, config, context, fetchImpl, now })),
