@@ -536,6 +536,66 @@ test('one wake speaks the NEXUS brief and GitHub attention, or keeps the brief w
   assert.equal(profiles.nexusBriefText({ ...board, visibility: 'public' }, now), 'NEXUS daily brief unavailable.');
 });
 
+test('wake briefing deadline includes stalled response bodies', async () => {
+  const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
+  const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
+  const errors = fs.readFileSync(path.join(__dirname, '../public/js/frost/errors.js'), 'utf8');
+  const wake = frost.match(/  function openWakePanel\(profileId\) \{[\s\S]*?\n  \}/)[0];
+  const greet = voice.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m)[0];
+  const greetImpl = vm.runInNewContext(`({${greet}}).greet`);
+  const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
+  for (const stalled of ['greeting', 'board']) {
+    let now = 0, next = 0, task, settled = false;
+    const timers = new Map(), spoken = [];
+    const fetchWithDeadline = vm.runInNewContext(
+      errors.replace(/^export /gm, '') + '\nfetchWithDeadline;', {
+        AbortController,
+        setTimeout(fn, ms) { const id = ++next; timers.set(id, { fn, at: now + ms }); return id; },
+        clearTimeout(id) { timers.delete(id); },
+      });
+    const board = { slug: 'openclaw-nexus-presentation-daily-brief', agent_key: 'nexus', visibility: 'private',
+      metadata: { executive: { headline: 'Ready.', as_of: new Date(Date.now() - 1000).toISOString(),
+        stale_after: new Date(Date.now() + 60000).toISOString() } } };
+    const controller = {
+      beginConversation() { this.conversationActive = true; },
+      _pauseTriggerSources() {}, _setState() {}, _endConversation() {},
+      async speak(text) { spoken.push(text); },
+      greet(resolve) {
+        task = greetImpl.call(this, resolve).then(() => { settled = true; });
+        return task;
+      },
+    };
+    const context = {
+      panel: null, orb: null, URLSearchParams, console: { warn() {}, error() {} }, setStatus() {},
+      window: { FrostWakeProfiles: profiles, FrostPersona: { userName: () => 'Reader', assistantName: () => 'Nova' } },
+      VOICE_CONFIG: { WAKE_PROFILES: profiles.defaults() }, voiceController: controller,
+      sharedFetchWithDeadline: fetchWithDeadline,
+      fetch: async (url, options) => {
+        const name = url.startsWith('/api/boards/') ? 'board' : 'greeting';
+        return { ok: true, json: () => name !== stalled
+          ? Promise.resolve(name === 'board' ? { board } : { text: 'Complete GitHub briefing.' })
+          : new Promise((_resolve, reject) => {
+            options.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+          }) };
+      },
+    };
+    vm.runInNewContext(wake + '\nopenWakePanel("welcome");', context);
+    await flush();
+    assert.equal(timers.size, 1, `${stalled} body must remain under its deadline after headers`);
+    now = 4499;
+    for (const timer of timers.values()) if (timer.at <= now) timer.fn();
+    await flush();
+    assert.equal(settled, false, 'the body must not time out before 4.5 seconds');
+    now = 4500;
+    for (const [id, timer] of timers) if (timer.at <= now) { timers.delete(id); timer.fn(); }
+    await flush();
+    assert.equal(settled, true, `${stalled} body must time out at 4.5 seconds`);
+    await task;
+    assert.equal(spoken.length, 1);
+    assert.match(spoken[0], stalled === 'board' ? /NEXUS daily brief unavailable/ : /GitHub unavailable/);
+  }
+});
+
 test('briefing editor adds and removes individual repositories, normalizes pasted URLs and reports access errors inline', async () => {
   const root = element('div');
   function descendants(parent) { return [parent, ...parent.children.flatMap(descendants)]; }
