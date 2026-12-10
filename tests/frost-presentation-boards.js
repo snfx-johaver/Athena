@@ -12,6 +12,7 @@ const framework = require('../lib/boardFramework');
 const { createBoardFrameworkRouter } = require('../lib/boardFrameworkRouter');
 const { createFrostPresentationRouter, COUNCIL_PERSONA_KEYS, presentationBoardTabs,
   presentationCatalog } = require('../lib/frostPresentation');
+const { boardContentHash, createEchoReceiptService } = require('../lib/echoReceipt');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const serverSource = read('server.js');
 
@@ -51,6 +52,13 @@ function mountActualRoutes(app, store, keys, token, requireAuth) {
     + '\nreturn FROST_STATIC_TABS;')();
   const dal = { frost: store, audit: { log() {} } };
   const normaliseFrostBoard = actualNormalizer();
+  const echoReceipts = createEchoReceiptService({
+    getBoard: slug => store.getBoard(slug, { presentation: false }),
+    repository: {
+      get: () => assert.fail('Ordinary publication must not read an ECHO receipt'),
+      set: () => assert.fail('Ordinary publication must not persist an ECHO receipt'),
+    },
+  });
   const writeLimiter = (_req, _res, next) => next();
   app.use('/api/frost/presentation', createFrostPresentationRouter({
     requireToken: requirePublisher, readEnabledWidgets: async () => [], writeLimiter,
@@ -60,9 +68,10 @@ function mountActualRoutes(app, store, keys, token, requireAuth) {
   assert(begin > 0 && end > begin);
   new Function('app', 'frostIngestLimiter', 'requireFrostToken', 'dal', 'FROST_STATIC_TABS',
     'COUNCIL_PERSONA_KEYS', 'normaliseFrostBoard', 'syncFrostBoardEmbedding', 'logger', 'communicationModule', 'productModules',
+    'echoReceipts', 'boardContentHash',
     serverSource.slice(begin, end))(
     app, writeLimiter, requirePublisher, dal, staticTabs, keys, normaliseFrostBoard, async () => {}, logger,
-    require('../lib/communicationModule'), { isEnabled: () => true });
+    require('../lib/communicationModule'), { isEnabled: () => true }, echoReceipts, boardContentHash);
   const getBegin = serverSource.indexOf("app.get('/api/frost/boards',");
   const getEnd = serverSource.indexOf('\nfunction frostActionOwner', getBegin);
   assert(getBegin > 0 && getEnd > getBegin);
@@ -147,9 +156,23 @@ async function main() {
       assert.equal((await readBoard(slug(retired))).body_md, 'Retained source evidence');
     }
     assert.equal((await publish(canonical)).details.status, 'persisted');
-    assert.deepEqual(receipts.at(-1).results, [{ slug: slug(canonical),
-      agent_key: 'nexus', visibility: 'private', action: 'created' }]);
+    const { revision, content_hash: contentHash, ...identity } = receipts.at(-1).results[0];
+    assert.deepEqual(identity, { slug: slug(canonical),
+      agent_key: 'nexus', visibility: 'private', action: 'created' });
+    const savedCanonical = await store.getBoard(slug(canonical), { presentation: false });
+    assert.equal(revision, new Date(savedCanonical.updated_at).toISOString());
+    assert.match(contentHash, /^[a-f0-9]{64}$/);
+    assert.equal(contentHash, boardContentHash(savedCanonical));
     assert.equal(receipts.at(-1).accepted, 1); assert.equal(receipts.at(-1).rejected, 0);
+    await assert.rejects(tools.presentation_publish_board.execute('offline-invalid-receipt', {
+      ...args(canonical),
+      body_md: args(canonical).body_md + '\n<!-- athena:echo-receipt:v1\n{}\n-->',
+    }), /did not confirm/);
+    assert.equal(receipts.at(-1).accepted, 0);
+    assert.equal(receipts.at(-1).rejected, 1);
+    assert.match(receipts.at(-1).errors[0].error, /one trailing ECHO receipt block/);
+    assert.deepEqual(await store.getBoard(slug(canonical), { presentation: false }), savedCanonical,
+      'The real receipt guard must reject a foreign transport without changing saved content');
     assert.equal((await readBoard(slug(canonical))).agent_key, 'nexus');
     assert.equal((await store.agents({ includeHidden: true })).length, 0, 'Persona lenses must not create worker/role rows');
     assert.equal((await fetch(origin + '/api/boards/' + slug(canonical))).status, 401);
