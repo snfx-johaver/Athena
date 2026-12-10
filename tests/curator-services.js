@@ -163,8 +163,10 @@ async function main() {
         const calls = [];
         global.fetch = async (url, options) => {
           calls.push({ url, options });
-          if (new URL(url).pathname === '/') return new Response(null, { status });
-          throw new TypeError('Fixture API data is unavailable');
+          const pathname = new URL(url).pathname;
+          if (pathname === '/') return new Response(null, { status });
+          if (pathname === '/api/v1/health') return Response.json({ status: 'healthy', timestamp: '2026-12-10T00:00:00Z' });
+          return Response.json([]);
         };
         const result = await providers.inspectProvider(config, { timeoutMs: 100 });
         const root = calls.find(call => new URL(call.url).pathname === '/');
@@ -174,6 +176,23 @@ async function main() {
         assert.strictEqual(root.options.redirect, 'manual');
         assert.strictEqual(result.rootStatus, status);
         assert.strictEqual(result.state, expected);
+      }
+
+      for (const failedPaths of [
+        ['/api/v1/health'],
+        ['/api/v1/health', '/api/v1/databases', '/api/v1/arr'],
+      ]) {
+        global.fetch = async url => {
+          const pathname = new URL(url).pathname;
+          if (pathname === '/') return new Response(null, { status: 403 });
+          if (failedPaths.includes(pathname)) return new Response(null, { status: 401 });
+          if (pathname === '/api/v1/health') return Response.json({ status: 'healthy', timestamp: '2026-12-10T00:00:00Z' });
+          return Response.json([]);
+        };
+        const result = await providers.inspectProvider(config, { timeoutMs: 100 });
+        assert.strictEqual(result.rootStatus, 403);
+        assert.strictEqual(result.state, 'degraded');
+        assert.strictEqual(result.gaps.length, failedPaths.length);
       }
 
       for (const failureMode of ['connection', 'timeout']) {
