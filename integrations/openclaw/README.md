@@ -168,9 +168,9 @@ For Home Assistant, prefer its
 [first-party MCP server](https://www.home-assistant.io/integrations/mcp_server/)
 through OpenClaw's native MCP client. Select only the intended tool sets and
 entity exposure: the main URL can expose every tool, while the individual
-Assist URL does not inherit main-URL read-only settings. Audi can use that route
+Assist URL does not inherit main-URL read-only settings. The car can use that route
 only for actual configured/exposed vehicle entities; do not invent a bundled
-Audi integration or silently install/change the Home Assistant integration.
+car integration or silently install/change the Home Assistant integration.
 GitHub/`gh` and Browser use their stock native capabilities with existing
 authorization and sandboxing.
 

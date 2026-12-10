@@ -884,33 +884,11 @@ check('targeted widget commands reuse panels, expand and focus them, and leave p
   assert.equal(heading.focusCalls, 2);
   assert.equal(persisted, 2);
 });
-check('Cameras shortcut reuses the targeted reopen path and waits for account layout readiness', () => {
-  const start = frost.indexOf("    const cameraLauncher = document.createElement('button');");
-  const end = frost.indexOf('    registerWidget(agentTasksPanel', start);
-  assert(start > 0 && end > start);
-  let click, ready = false;
-  const button = { setAttribute() {}, addEventListener(_name, handler) { click = handler; } };
-  const notice = {}, calls = [];
-  new Function('document', 'catalogButton', 'contextNotice', 'isReady', 'applyTargetedWidgetCommand', `
-    const widgetPreferencesReady = isReady();
-    ${frost.slice(start, end)}
-  `)({ createElement: () => button }, { parentElement: { appendChild(element) { assert.equal(element, button); } } },
-    notice, () => ready, command => { calls.push(command); return { message: 'Opened Cameras.' }; });
-  click();
-  assert.equal(calls.length, 0);
-  assert.match(notice.textContent, /Wait/);
-  ready = true;
-  new Function('document', 'catalogButton', 'contextNotice', 'applyTargetedWidgetCommand', `
-    const widgetPreferencesReady = true;
-    ${frost.slice(start, end)}
-  `)({ createElement: () => button }, { parentElement: { appendChild() {} } }, notice,
-    command => { calls.push(command); return { message: 'Opened Cameras.' }; });
-  click();
-  assert.deepEqual(calls, [{ action: 'open', ids: ['unifi-cameras'] }]);
-  assert.equal(notice.textContent, 'Opened Cameras.');
-  assert.match(frost, /cameraLauncher\.hidden = !enabledWidgetIds\.has\('unifi-cameras'\)/);
+check('Cameras has no chat-header shortcut and stays reachable by command and the manual widget', () => {
+  assert.doesNotMatch(frost, /cameraLauncher/);
+  assert.doesNotMatch(frost, /Open Cameras, including a previously closed widget/);
+  assert.match(frost, /unifi-cameras/);
 });
-
 check('targeted minimize never reopens a removed widget', () => {
   const start = frost.indexOf('    function applyTargetedWidgetCommand(command, text)');
   const end = frost.indexOf('    const handleWidgetCommand = text =>', start);

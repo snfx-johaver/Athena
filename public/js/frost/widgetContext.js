@@ -50,7 +50,7 @@ const WIDGET_COMMAND_TARGETS = [
   ['autonomous-actions', 'Autonomous Actions', ['autonomy history']],
   ['ai-cost-usage', 'AI Cost & Usage', ['ai cost', 'ai costs', 'ai usage', 'ai spend']],
   ['network', 'Network', ['network health', 'network topology']],
-  ['audi', 'Car', ['Audi', 'vehicle', 'car status']],
+  ['audi', 'Car', ['audi', 'vehicle', 'car status']],
   ['lights', 'Lights', ['lighting', 'lampen', 'verlichting']],
   ['energy', 'Energy', ['energy flow', 'energie']],
   ['navigator', 'Navigator', ['journey map', 'map', 'travel map']],
