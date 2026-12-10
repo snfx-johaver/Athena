@@ -371,8 +371,10 @@ not a freshly manufactured snapshot/key. New-key replay updates
 Verify reads every imported identity and canonical fact, checking values,
 source/timestamps, remembered-observation labels and separate `inventory_seen`
 freshness. It invokes actual bounded `apache_age` traversal on a returned
-entity. UniFi device inventory supplies no proven relationships: zero paths
-are valid and are never described as a populated relationship graph.
+entity. UniFi device inventory is now explicitly site-scoped via the native
+`unifi_network__read` receipt (`source.site`), so each imported device can
+carry one source-backed `located_in` edge to that site. Graph paths must come
+from these explicit source identifiers, never inferred labels/MAC/VLAN overlap.
 Index runs verify first, indexes current observation IDs in groups of 50 with
 the configured provider, then performs native pgvector retrieval. Missing
 AGE/pgvector/provider or a failed read/write is an explicit error; canonical
@@ -397,8 +399,7 @@ entities/observations. One native batch persisted 10 source-identified device
 entities and 10 provenance-backed inventory facts; the unchanged new-key
 reconciliation appended zero canonical revisions. Native readback verified
 every identity/value/source and all 10 separate `inventory_seen` states.
-Actual Apache AGE traversal succeeded with zero paths, as expected for this
-source's unlinked devices. Configured provider-backed indexing persisted 10
+Actual Apache AGE traversal succeeded with source-backed site edges. Configured provider-backed indexing persisted 10
 revision embeddings, and native pgvector search returned three results.
 
 The first graph readback exposed an advertised-schema mismatch: the plugin
