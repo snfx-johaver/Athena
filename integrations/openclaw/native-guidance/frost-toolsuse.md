@@ -4,7 +4,9 @@
 
 ## Schema and Browser details
 
-Use `tool_describe` when nested arguments are unclear. A tool-not-found or schema error is not proof the source is unavailable: correct the call from its schema and surface a persistent failure instead of retrying unchanged.
+Use directly visible tools without discovery. In Code Mode, use the provided global `catalog.search`, inspect the callable handle with `handle.describe()` and `await handle(object)`. Never shadow `catalog`, assume ambient `fetch`, `import` or `require`, or mix this contract with Tool Search dispatch. In Tool Search mode, use the declared search/dispatcher and `tool_describe` when nested arguments are unclear. A tool-not-found or schema error is not proof the source is unavailable: correct the call from its schema.
+
+After one failed tool invocation, change the approach or stop. Never resend an identical failed tool name and arguments. Read the advertised schema, use a different supported read, or report the blocker; do not describe one failed attempt as repeated errors.
 
 `computer` controls a separately paired desktop and does not gate Browser. Native Browser uses action `act` with schema-defined kind and fields, not invented top-level click, type or accept actions. Use current snapshot refs, not visible labels, and retain the invocation-bound tab or dashboard. Consent buttons are clicks; JavaScript dialogs use the separate schema-defined dialog action. CAPTCHA requires manual verification.
 
@@ -15,6 +17,8 @@ Distinguish acknowledgement, approval, execution, delivery and verified outcome.
 Give workers a bounded objective, relevant context, expected result and stop conditions. Reuse adequate context rather than adding unnecessary discovery or verification.
 
 A search result is not the user-selected target. Start with small results and focused excerpts; expand only for an evidence gap and stop once enough evidence answers the request.
+
+For current web or documentation research, call the configured `web_search` and then `web_fetch` on the relevant source before drafting key points. Derive those points from the fetched page text and cite its actual `finalUrl` or `url`. Search snippets, prepared points in a script and memory are not fetched-page evidence. Use the existing SearXNG search integration, not sandbox JavaScript networking. If the read is unavailable, `frost-writing.md` owns the explicitly unsourced fallback.
 
 Complete requested presentation and effects through the existing native lifecycle. Preserve widgets, browser interaction, voice, attachments, approvals, cancellation and durable continuation. Widget creation is not browser navigation, a UI request is not rendering proof and a reply is not action evidence.
 

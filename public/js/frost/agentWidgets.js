@@ -92,7 +92,8 @@ export function agentBoardSummary(key, data, now = Date.now()) {
           ? metadata.headline : typeof board.synopsis?.headline === 'string' && !board.synopsis.derived
             ? board.synopsis.headline : 'Published report; executive assessment unavailable.',
         asOf: structured ? metadata.as_of : null,
-        state: !view || !verified ? 'unverified' : view.stale ? 'stale' : gaps ? 'partial' : 'current',
+        state: !view || !verified ? 'unverified'
+          : data.boards.snapshotStale || view.stale ? 'stale' : gaps ? 'partial' : 'current',
         open: view ? view.active.length : null,
         attention: view ? view.active.filter(item => typeof item.id === 'string'
           && typeof item.title === 'string' && item.title.trim()).slice(0, 2) : [],
@@ -630,8 +631,15 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
 
   function render(card) {
     const { key, body, footer, status, problems, image, metrics, indicator, technical, technicalBody } = card;
+    const storedSources = new Set(['boards', 'echoReceipt']);
+    const snapshotStale = source => !!errors[source] || Date.now() - received[source] >= 90000;
     const current = Object.fromEntries(Object.entries(data).filter(([source]) =>
-      typeof received[source] === 'number' && Date.now() - received[source] < 90000));
+      typeof received[source] === 'number'
+      && (storedSources.has(source) || !snapshotStale(source))).map(([source, value]) => {
+      if (!storedSources.has(source) || !snapshotStale(source)) return [source, value];
+      return [source, { ...value, snapshotStale: true,
+        ...(source === 'echoReceipt' && value.receipt ? { state: 'stale' } : {}) }];
+    }));
     const imageUrl = agentImage(card.defaultImage);
     if (imageUrl && image.getAttribute('src') !== imageUrl) {
       image.hidden = false;
@@ -932,13 +940,18 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     }
     const sources = sourcesFor(key).filter(source => source !== 'boards' || !['curator', 'grid'].includes(key));
     const failed = sources.filter(source => errors[source]);
+    const retained = sources.filter(source => current[source]?.snapshotStale);
     const states = [...metrics.values()].map(metric => metric.row.dataset.state);
     const partial = states.includes('partial');
     const hasReading = states.some(state => state !== 'unavailable');
-    status.textContent = failed.length ? `${failed.join(', ')} unavailable` : partial ? '* Partial reading' : '';
+    status.textContent = [
+      failed.length ? failed.map(source => `${source}: ${errors[source]}`).join('; ') : '',
+      retained.length ? `${retained.join(', ')} snapshot overdue; showing last read, refresh not confirmed.`
+        : partial ? '* Partial reading' : '',
+    ].filter(Boolean).join(' ');
     const updating = sources.some(source => pending.has(source));
-    const hasData = !!current[key === 'curator' ? 'media' : 'boards'];
-    const incomplete = failed.length || partial || states.includes('unavailable')
+    const hasData = !!current[key === 'curator' ? 'media' : key === 'grid' ? 'architecture' : 'boards'];
+    const incomplete = failed.length || retained.length || partial || states.includes('unavailable')
       || key === 'echo' && echoReceiptView(current.echoReceipt).state !== 'current'
       || key !== 'curator' && (summary.missing || summary.reports.some(report => report.state !== 'current'));
     indicator.dataset.state = updating ? 'updating' : !hasData || !hasReading ? 'unavailable' : incomplete ? 'partial' : 'ready';
@@ -1028,9 +1041,12 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     pending.set(source, controller);
     for (const card of cards.values()) render(card);
     const timeout = setTimeout(() => controller.abort(), 20000);
+    let retainStored = true;
     try {
       const response = await fetchImpl(SOURCES[source], { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
+      if ([401, 403].includes(response.status)) retainStored = false;
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      retainStored = false;
       const value = await response.json();
       const valid = source === 'echoReceipt' ? echoReceiptView(value).state !== 'error'
         : source === 'boards' ? boardRecords(value?.boards)
@@ -1051,8 +1067,8 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       delete errors[source];
     } catch (error) {
       if (token !== generation || !isCurrent()) return;
-      delete data[source];
-      errors[source] = error.message;
+      if (!retainStored || !['boards', 'echoReceipt'].includes(source)) delete data[source];
+      errors[source] = error.name === 'AbortError' ? 'Read timed out after 20 seconds' : error.message;
     } finally {
       clearTimeout(timeout);
       if (pending.get(source) === controller) pending.delete(source);

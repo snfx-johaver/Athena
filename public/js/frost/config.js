@@ -63,13 +63,11 @@ export const VOICE_CONFIG = {
   PRE_LISTENER_SILENCE_MAX_MS: 1500,
 
   // Rate bounds on pre-listener transcription. Not operator-tunable: these
-  // protect a SHARED resource, and an operator lowering them would break a
-  // different feature than the one they were adjusting. aiLimiter is 30/minute
-  // across every /api/ai route, so an unbounded pre-listener in a noisy room
-  // would spend the owner's conversation budget on discarded clips and the
-  // symptom would be Frost returning 429 to a real question.
+  // protect a shared transcription resource. The dedicated server pool is
+  // 100/minute per IP, separate from the conversation's 30/minute AI budget.
+  // Two-second burst spacing still limits a single browser to 30/minute.
   PRE_LISTENER_MIN_INTERVAL_MS: 2000,
-  PRE_LISTENER_MAX_PER_MINUTE: 10,
+  PRE_LISTENER_MAX_PER_MINUTE: 100,
 
   // Deadline on the pre-listener's transcribe request.
   //

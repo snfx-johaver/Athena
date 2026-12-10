@@ -12,6 +12,28 @@ Ordinary Chat voice turns stay foreground so native answer deltas can reach
 speech as they arrive. Explicitly delegated tasks still use the configured
 background-task behavior.
 
+Accepted native requests receive one local acknowledgement after a one-second
+grace, independently of tool events; a final reply within that grace suppresses
+it. Admission feedback does not stop or reroute foreground answer speech.
+Tool-driven background promotion reuses the same acknowledgement.
+
+The configured interactive model can use stock per-model `codeMode: false`
+with exact `tools.toolSearch.exclude` selectors for core `web_search` and
+`web_fetch`, keeping those reads visible without changing grants or the depth
+model's Code Mode. SearXNG remains the configured search provider. Research
+points must come from fetched page text and cite that page, not prewritten
+JavaScript or unsourced memory. A failed call must change approach or stop.
+The maintained `native-guidance/AGENTS.md`, `frost-toolsuse.md` and
+`frost-writing.md` own these rules for the hand-maintained native workspace.
+Update only their applicable local sections with exact revision checks; the
+historical `frost-core` projection is not a live synchronization mechanism.
+
+Agent widgets retain their last valid stored board/receipt snapshot when a
+hidden card goes beyond the 90-second polling freshness window or a transport
+read fails. They label it overdue/stale and show the actual read error, never a
+current health verdict. Invalid snapshots and authentication failures clear
+the retained data; live runtime measurements still expire normally.
+
 Background acknowledgements and short outcome notices are selected locally from
 `public/js/frost/acknowledgements.js`; configured identity supplies any name.
 English/Dutch detection uses request text and falls back to the page language

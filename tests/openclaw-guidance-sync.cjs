@@ -61,7 +61,11 @@ async function main() {
     assert.match(nativeFiles['frost-toolsuse.md'], /does not gate Browser/);
     assert.match(nativeFiles['AGENTS.md'], /exact returned ID and schema/);
     assert.match(nativeFiles['AGENTS.md'], /dispatcher declared by the current runtime/);
-    assert.match(nativeFiles['AGENTS.md'], /Use `tool_describe` when the schema is missing/);
+    assert.match(nativeFiles['AGENTS.md'], /use `tool_describe` for missing schemas/);
+    assert.match(nativeFiles['AGENTS.md'], /global `catalog\.search` -> `handle\.describe\(\)` -> `await handle\(object\)`/);
+    assert.match(nativeFiles['AGENTS.md'], /`web_search` -> `web_fetch` before drafting; cite the fetched page/);
+    assert.match(nativeFiles['AGENTS.md'], /Couldn't reach the docs; from memory, unverified:/);
+    assert.doesNotMatch(nativeFiles['AGENTS.md'], /Deferred tools: `tool_search`/);
     assert.doesNotMatch(nativeFiles['AGENTS.md'], /`(?:tool_call|dispatch_action)\(/);
     assert.match(nativeFiles['AGENTS.md'], /Ask only before external send, pay or delete/);
     assert.match(nativeFiles['AGENTS.md'], /FORGE's durable task API and approved native-turn executor/);
@@ -75,7 +79,12 @@ async function main() {
     assert.match(nativeFiles['AGENTS.md'], /Replies and voice: useful outcomes, not tool internals/);
     assert.match(nativeFiles['SOUL.md'], /Use one sentence when it answers the request/);
     assert.match(nativeFiles['AGENTS.md'], /Stop once the requested outcome is supported/);
-    assert.match(nativeFiles['AGENTS.md'], /Correct schema errors with `tool_describe`, not unchanged retries/);
+    assert.match(nativeFiles['AGENTS.md'], /After one failed call, change approach or stop; never retry identical failed arguments/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /Never shadow `catalog`, assume ambient `fetch`/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /Never resend an identical failed tool name and arguments/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /fetched page text and cite its actual `finalUrl` or `url`/);
+    assert.match(nativeFiles['frost-writing.md'], /exact one-line preface: "Couldn't reach the docs; from memory, unverified:"/);
+    assert.match(nativeFiles['frost-writing.md'], /Mark the answer unsourced\. No apology or canned failure preamble/);
     assert.match(nativeFiles['frost-toolsuse.md'], /widget owns its normal source loading/);
     assert.match(nativeFiles['frost-toolsuse.md'], /not verified rendering or source health/);
     assert.match(nativeFiles['AGENTS.md'], /readable names; keep IDs\/metadata in Activity unless requested or needed for a user decision/);
@@ -124,7 +133,10 @@ async function main() {
     assert(workingProjection.includes('Selected sections:'));
     assert(sync.WORKING_GUIDANCE_INSTRUCTIONS.includes('Private recall is main-only'));
     assert(workingProjection.includes('Native clicks and typing use action "act"'));
-    assert(workingProjection.includes('first discover the native browser tool with tool_search'));
+    assert(workingProjection.includes('use the visible native browser tool or discover it through the current native catalogue contract'));
+    assert(workingProjection.includes('global catalog.search'));
+    assert(workingProjection.includes('derive the points from its text and cite the actual fetched URL'));
+    assert(workingProjection.includes('never resend an identical failed tool name and arguments'));
     assert(workingProjection.includes('invoke deferred browser actions through the dispatcher declared in the current function schemas'));
     assert(workingProjection.includes('Do not use computer or require desktop-node pairing'));
     assert(workingProjection.includes('Use current snapshot refs, never visible button labels as refs'));
