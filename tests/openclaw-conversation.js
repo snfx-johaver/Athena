@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { createOpenClawRuntimeAdapter, createNativeAgentAdmission } = require('../lib/agentRuntimeAdapters');
 const { METHODS, conversationAdmission, runConversation } = require('../lib/openclawConversation');
+const { nativeAgentContext, validNativeBinding, matchesNativeAgentRequest } = require('../lib/nativeAgentMode');
 const { readConversationOutcome } = require('../lib/nativeAgentProjection');
 const { sessionKeyFor } = require('../lib/openclawAgent');
 const { createAgentFabric } = require('../lib/agentFabric');
@@ -121,6 +122,75 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       'the foreground RPC observation deadline must not become a two-minute task execution limit');
     assert.equal(dispatched.idempotencyKey, f.task.repository_context.nativeAgent.runId);
     assert.equal(dispatched.sessionKey, f.task.repository_context.nativeAgent.sessionKey);
+  });
+  await check('background turns retain the authenticated source agent without accepting caller identity', async () => {
+    const conversationId = '00000000-0000-4000-8000-000000000001';
+    const readConversation = async (owner, id) => owner === 'alice' && id === conversationId
+      ? { mode: 'agent', native_agent_id: 'fast', native_session_key: 'agent:fast:source',
+        native_session_id: 'source-physical-session' } : null;
+    const input = { turnId: '00000000-0000-4000-8000-000000000002', conversationId,
+      objective: 'Inspect the requested code change', mode: 'native-task', agentId: 'main' };
+    const admitted = await nativeAgentContext(input, 'alice', readConversation);
+    assert(admitted.context);
+    const native = admitted.context.nativeAgent;
+    assert.equal(native.binding, 'native-task-session-v1');
+    assert.equal(native.agentId, 'fast');
+    assert.equal(native.sessionKey, sessionKeyFor(native.sessionSeed, 'fast'));
+    assert.notEqual(native.sessionKey, 'agent:fast:source',
+      'A background task owns a fresh session, not the source conversation session');
+    assert.equal(native.sessionId, undefined, 'A newly created task session has no borrowed physical session ID');
+    assert.equal(validNativeBinding(native), true);
+    const retry = await nativeAgentContext(input, 'alice', readConversation);
+    assert.equal(retry.context.nativeAgent.sessionKey, native.sessionKey);
+    assert.equal(matchesNativeAgentRequest({ repository_context: { nativeAgent: native } }, retry.context), true);
+    assert.equal(matchesNativeAgentRequest({ repository_context: { nativeAgent: native } }, {
+      ...retry.context, nativeAgent: { ...retry.context.nativeAgent, agentId: 'main' },
+    }), false, 'An idempotent retry cannot cross the authenticated agent binding');
+    assert.equal(validNativeBinding({ ...native, agentId: 'main' }), false,
+      'Changing the bound agent must invalidate the task session key');
+    assert.equal(validNativeBinding({ ...native, sessionKey: 'agent:main:foreign' }), false,
+      'A foreign agent session key cannot be attached to the task');
+    assert.equal(validNativeBinding({ ...native, sessionId: 'foreign-physical-session' }), false,
+      'A task-owned session cannot borrow a physical session ID');
+    assert.equal((await nativeAgentContext(input, 'bob', readConversation)).status, 404,
+      'Another owner cannot derive a task from this conversation binding');
+    assert.equal((await nativeAgentContext({ ...input, experience: 'code',
+      codeContext: { projectId: conversationId } }, 'alice', readConversation)).status, 400,
+    'A non-main agent binding cannot claim the main-only Code experience');
+    assert.equal((await nativeAgentContext({ ...input, repositoryContext: {
+      nativeAgent: { ...native, agentId: 'main' },
+    } }, 'alice', readConversation)).status, 409, 'Client-supplied native identity remains rejected');
+  });
+  await check('background selected-agent turns preserve identity for chat and steering', async () => {
+    const f = fixture({ agentId: 'fast', mutateHello: value => ({ ...value,
+      features: { methods: [...METHODS, 'sessions.steerTarget', 'sessions.steerActive'] } }) });
+    const native = f.task.repository_context.nativeAgent;
+    native.binding = 'native-task-session-v1';
+    native.agentId = 'fast';
+    native.sessionSeed = 'owner-bound-task-session';
+    native.sessionKey = sessionKeyFor(native.sessionSeed, 'fast');
+    native.executionMode = 'background';
+    assert.equal(validNativeBinding(native), true);
+    const result = await f.run();
+    assert.equal(result.ok, true);
+    const sent = f.calls.find(call => call.method === 'chat.send').params;
+    assert.equal(sent.agentId, 'fast');
+    assert.equal(sent.sessionKey, native.sessionKey);
+    assert.equal(sent.idempotencyKey, native.runId);
+    const steering = await f.adapter.sendMessage(f.task, 'Continue with the bounded check.', 'fast-input');
+    assert.equal(steering.ok, true);
+    assert.deepEqual(f.calls.find(call => call.method === 'sessions.steerTarget').params,
+      { sessionKey: native.sessionKey, agentId: 'fast' });
+    assert.equal(f.calls.find(call => call.method === 'sessions.steerActive').params.runId, native.runId);
+    assert.equal(f.calls.find(call => call.method === 'sessions.steerActive').params.sessionKey, native.sessionKey);
+
+    const foreign = fixture({ agentId: 'fast',
+      describe: { session: { key: 'agent:main:foreign', sessionId: 'foreign-physical-session' } } });
+    Object.assign(foreign.task.repository_context.nativeAgent, native);
+    const rejected = await foreign.run();
+    assert.equal(rejected.ok, false, 'A foreign session description cannot satisfy the task binding');
+    assert.equal(rejected.code, 'native_session_unverified');
+    assert.equal(foreign.calls.some(call => call.method === 'chat.send'), false);
   });
   await check('exact task steering preserves the active run and reports native acceptance, never completion', async () => {
     const f = fixture({ mutateHello: value => ({ ...value,
