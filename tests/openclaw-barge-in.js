@@ -1394,7 +1394,7 @@ async function assertWakeGreeting() {
     greet(resolveGreeting) { greetingTask = greet.call(this, resolveGreeting); return greetingTask; },
   };
   vm.runInNewContext(wakePanel[0] + '\nopenWakePanel();', {
-    panel: null, orb: null, window: {}, setStatus() {}, URLSearchParams,
+    panel: null, orb: null, window: { FrostWakeProfiles: require('../public/js/frost/wakeProfiles') }, setStatus() {}, URLSearchParams, fetch,
     VOICE_CONFIG: { WAKE_PROFILES: require('../public/js/frost/wakeProfiles').defaults() },
     sharedFetchWithDeadline: async () => ({ ok: true, data: { text: 'Hello, Reader.' } }),
     voiceController: controller,
