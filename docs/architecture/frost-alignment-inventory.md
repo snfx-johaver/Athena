@@ -189,3 +189,112 @@
 | `integrations/openclaw/frost-core/guidance/FROST.md` | 11790 | 11473 | Removed obsolete work-plane wording; aligned lenses, family M365, tasks, approvals and memory precedence |
 | `integrations/openclaw/native-guidance/frost-memory-strategy.md` | 2817 | 2779 | Replaced introduction with live > Keeper > recall and background consolidation |
 | Other tracked Frost MD files | unchanged | unchanged | No new sections; no installation-specific guidance overwritten; `MEMORY.md` absent from tracked source |
+
+## Approval-gated migration rehearsal
+
+The approved order is **inventory -> vocabulary on a copy -> agents to lenses ->
+memory slot last** ([#624](https://github.com/snfx-johaver/Athena/issues/624),
+artifact 2). Implementation approval is not live-cutover approval.
+`scripts/stage-frost-migration.js` is offline file tooling, not a native exporter,
+configuration installer or database migration. It has no network/native execution
+path. It does not collect or prove the completeness of an operator's export.
+
+Run each phase with `node scripts/stage-frost-migration.js --phase <phase>
+--source <private-json> --output <new-private-directory>`. Output must be outside
+the checkout, under an existing private parent without symlink traversal. POSIX
+files/directories use 0600/0700; on Windows, provision the parent's private ACL
+before use. Never put instance exports, decisions, receipts or backups in source.
+Each successful directory contains a byte-exact input copy, a hash-chained
+`bundle.private.json` and a last-written `receipt.json` hashing all outputs.
+An exception/nonzero exit or missing receipt means incomplete output, not success.
+The hashes detect accidental changes; they are not signatures or authorization.
+
+1. **`inventory`**, additionally `--checkpoint <private-backup>`.
+   The JSON input requires `scope: "private"`, `capturedAt`, full
+   `sourceRevision`, `runtime: {instanceId, backendRevision}`, resolved `config`
+   with `agents.entries.main` and the actual `plugins.slots.memory`, and
+   `knowledge` using the existing complete bounded Knowledge metadata snapshot
+   contract (`normalizeKnowledgeProjection`). `targetVocabulary` is the canonical
+   SQL ontology JSON (`concepts`, `relationship_types`), not inferred legacy names.
+   The untouched full checkpoint must independently retain content and history:
+   the metadata projection is **not** a memory/workspace backup.
+   `checkpoint` supplies `reference`, byte `sha256`, `covers` containing
+   `identities`, `knowledge`, `workspaces`, `memories`, `schedules`, `sessions`,
+   `grants`, `consumers`, and `restoreEvidence`.
+   The six latter plural sections are arrays with unique `id` and owning
+   `agentId`; preserve original references, policies and evidence in each row.
+   Include explicit empty memory/grant entries where independently confirmed.
+   Each grant row requires `authority: "effective"`, the same runtime `instanceId`
+   and its unmerged `effective` array. Every configured identity needs workspace,
+   memory and grant coverage. `counts` supplies independently inventoried totals
+   for these arrays, `identities`, `records` and `definitions`.
+   `baselines` includes `recall`, `permissions` and `historicalOwnership`.
+   Each baseline and any available `restoreEvidence` supplies `reference`,
+   `sha256` and the actual `passed` result; baselines also record `instanceId`
+   and `observedAt`. These remain **operator-attested evidence**, not probes
+   performed by the script. A recorded failed recall is an honest baseline:
+   it does not prevent a non-mutating copy experiment. Missing complete restore,
+   failed/stale baselines, configured-only grants and unknown ownership remain
+   explicit inventory gaps and prevent claims of comprehensive continuity.
+   A scoped Knowledge checkpoint suffices for the record-copy experiment, not
+   for a live cutover.
+
+   For an existing **structural-only inventory plus canonical definitions**,
+   use `--definitions <definition-export-json>` instead of `--checkpoint`.
+   The structural export must include `agents` and `schedules` arrays; all
+   additional fields are retained. The definition export contains `concepts`
+   and `relationship_types` arrays with their original canonical keys,
+   descriptions and directed domain/range constraints. The receipt binds both
+   exact input byte hashes. This inventory is always explicitly incomplete:
+   it cannot establish effective grants, historical custody or a restore.
+2. **`vocabulary`**, using the inventory bundle, optionally
+   `--decisions <private-review-json>`. Only native types and the explicit
+   `Person`/`Project`/`Concept` case mappings are automatic. Other records remain
+   unchanged/unresolved unless their individual decision supplies `id`,
+   `sourceSha256` (the existing canonical JSON `fingerprint(record)`), `target`,
+   `qualification`, `reason`, and `evidence: {reference, sha256}`.
+   Allowed qualifications follow artifact 2: `business`,
+   `source-addressable-artifact`, `idea`, `annotation`,
+   `lossy-event-or-transaction-semantics-retained`,
+   `established-person-organization`, `source-document-describes-target`,
+   `directed-association-with-legacy-subtype`. Unknown types/aliases require
+   review rather than guessed coercion.
+   `vocabulary-copy.private.json` contains actual reviewed record-type changes;
+   the bundle retains the originals, original definitions and review/subtype
+   evidence. The copy deliberately retains the original ontology as provenance:
+   it is **not a native-import document**. Count/type-query comparisons and an
+   exact JSON rollback are checked; every field except reviewed `type` must
+   remain identical, including directed endpoints and qualifiers.
+   `rollback.private.json` restores the original metadata snapshot.
+   A definition-only source instead produces a definition-only review copy.
+   Imported `oc_<hash>` keys are resolved through the JSON-encoded original
+   `definition.name` in their description, never guessed from the hash. Only
+   the three explicit imported aliases (`person`, `project`, `concept`, or their
+   capitalized legacy forms) are transformed; native 8/5 definitions
+   remain unchanged. Conditional definitions remain unresolved without
+   record-level evidence. Original descriptions and directed constraints are
+   preserved exactly, and duplicate target-key collisions are reported, never
+   silently deduplicated. That copy is deliberately not importable.
+   Canonical PostgreSQL rehearsal, AGE/pgvector regeneration and representative
+   semantic-query comparison are still required before a vocabulary cutover;
+   JSON preservation controls do not establish those outcomes.
+3. **`lenses`**, requiring comprehensive inventory and a gap-free record-level
+   vocabulary bundle; a structural/definition-only rehearsal cannot advance.
+   Produces a declarative
+   context-only registry for **existing** persona identities, never additional
+   target personas. It retains all source identities, grants, bindings, schedules,
+   memory references and historical ownership unchanged. It neither unions
+   permissions into main nor rewrites callers/jobs. Authorized historical
+   dual-read comparisons and per-consumer capability/task qualification precede
+   each separately approved live wave.
+4. **`memory`**, using the lens bundle. Records the actual occupied slot and
+   unchanged plugin configuration for private stock-coexistence/recall/citation/
+   privacy qualification. It cannot enable memory-core, disable knowledge or
+   change the slot. A conflict means retain the current configuration and propose
+   an amendment; a live switch requires its own approval and restore proof.
+
+Source controls exercise synthetic private copies only. They are not evidence
+that a real inventory, successful ordinary recall, database rehearsal, live lens
+cutover or memory-slot migration has occurred. The existing
+`tests/keeper-ontology.js` suite covers these controls using the actual disposable
+SQL target vocabulary and is already enrolled in `test:unit`.

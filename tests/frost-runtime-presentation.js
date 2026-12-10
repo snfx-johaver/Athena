@@ -17,12 +17,155 @@ const { createKeeperAthenaEnrichment } = require('../lib/keeperAthenaEnrichment'
 const { createKeeperContentDiscovery } = require('../lib/keeperContentDiscovery');
 const { knowledgeDiscoverySettings } = require('../lib/architecture/config');
 const { PRIVATE_KEEPER_OWNER } = require('../lib/keeperScope');
+const { TARGETS, MARKER, boardContentHash, createEchoReceiptService } = require('../lib/echoReceipt');
 const { CATALOG, WIDGET_CATALOG_VERSION, normalizeEnabledForCatalog: normalizeWidgetIdsForCatalog } = require('../lib/widgetCatalog');
 const { resolveWeatherConfig } = require('../lib/weather');
 const coordinator = require('../public/js/frost/widgetCoordinator');
 
 async function main() {
+  {
+    let clock = Date.parse('2026-12-01T12:00:00Z');
+    let stored = null, writes = 0, failRead = false, failWrite = false;
+    const sessionKey = 'agent:main:cron:fixture-job:run:fixture-run';
+    const originals = TARGETS.map(target => ({
+      slug: target.slug, agent_key: target.persona, visibility: 'private',
+      title: 'Saved report', summary: 'Measured source evidence', body_md: '# Original evidence',
+      updated_at: new Date(clock - 1000),
+      metadata: { producer: 'openclaw', action_runtime: 'openclaw', trust_domain: 'private',
+        acting_agent_id: 'main', sessionKey,
+        executive: { schema_version: 1, as_of: new Date(clock - 2000).toISOString(),
+          stale_after: new Date(clock + 86400000).toISOString(),
+          source_sections: [{ id: 'fixture', state: 'available' }],
+          items: [{ id: 'one', status: 'open' }, { id: 'closed', status: 'done' }] } },
+    }));
+    let boards = structuredClone(originals);
+    const service = createEchoReceiptService({
+      now: () => clock,
+      getBoard: async slug => {
+        if (failRead) throw new Error('fixture read failure');
+        return boards.find(board => board.slug === slug) || null;
+      },
+      repository: {
+        get: async () => stored,
+        set: async (_scope, _key, value) => {
+          if (failWrite) throw new Error('fixture write failure');
+          writes++;
+          stored = structuredClone(value);
+        },
+      },
+    });
+    const publication = () => {
+      const saved = boards[0];
+      return { slug: saved.slug, agentKey: saved.agent_key, title: saved.title, summary: saved.summary,
+        bodyMd: saved.body_md, metadata: structuredClone(saved.metadata), visibility: 'private' };
+    };
+    const transport = () => ({ schema_version: 1, readback_at: new Date(clock).toISOString(),
+      boards: boards.map(board => ({ slug: board.slug, revision: board.updated_at.toISOString(),
+        content_hash: boardContentHash(board) })) });
+    const request = (value = transport()) => {
+      const result = publication();
+      result.bodyMd += MARKER + JSON.stringify(value) + '\n-->';
+      return result;
+    };
+    const save = async submitted => {
+      const plan = await service.prepare(submitted);
+      boards[0] = { ...boards[0], body_md: submitted.bodyMd, updated_at: new Date(clock) };
+      return service.finish(plan, boards[0]);
+    };
+    assert.equal((await service.read()).state, 'missing');
+    assert.equal(await service.prepare(publication()), null);
+    for (const mutate of [
+      value => { value.boards.pop(); },
+      value => { value.boards[1] = { ...value.boards[0] }; },
+      value => { value.boards[0].content_hash = '0'.repeat(64); },
+      value => { value.boards[0].revision = new Date(clock - 5000).toISOString(); },
+      value => { value.boards[0].revision = new Date(clock - 7200001).toISOString(); },
+      value => { value.readback_at = new Date(clock + 1000).toISOString(); },
+      value => { value.readback_at = new Date(clock - 600001).toISOString(); },
+      value => { value.readback_at = [new Date(clock).toISOString()]; },
+      value => { value.claimedSuccess = true; },
+    ]) {
+      const value = transport(); mutate(value);
+      await assert.rejects(service.prepare(request(value)), /receipt|Receipt|revision|Saved board/);
+      assert.equal(writes, 0);
+    }
+    const changedContent = request();
+    changedContent.bodyMd = changedContent.bodyMd.replace('Original evidence', 'Fabricated replacement');
+    await assert.rejects(service.prepare(changedContent), /preserve/);
+    const crossJob = request();
+    crossJob.metadata.sessionKey = 'agent:main:cron:other-job:run:other-run';
+    await assert.rejects(service.prepare(crossJob), /attribution/);
+    const chat = request();
+    chat.metadata.sessionKey = 'agent:main:main';
+    await assert.rejects(service.prepare(chat), /isolated ECHO job/);
+    const wrongTarget = request();
+    wrongTarget.slug = TARGETS[1].slug;
+    await assert.rejects(service.prepare(wrongTarget), /trailing ECHO/);
+    const malformed = publication(); malformed.bodyMd += MARKER + '{}';
+    await assert.rejects(service.prepare(malformed), /trailing ECHO/);
+    const submitted = request();
+    const result = await save(submitted);
+    assert.equal(result.status, 'recorded');
+    assert.equal(stored.verification, 'saved-content-readback');
+    assert.equal(stored.boards[0].revision, boards[0].updated_at.toISOString());
+    assert.equal(stored.boards[0].content_hash, boardContentHash(boards[0]),
+      'Stored proof hashes final saved transport, not its superseded pre-save ECHO body');
+    assert.equal(stored.boards[0].open_items, 1);
+    assert.equal((await service.read()).state, 'current');
+    const confirmed = structuredClone(stored);
+    stored.boards[0].stale_after = 'invalid';
+    await assert.rejects(service.read(), /invalid/);
+    stored = confirmed;
+    boards[0].metadata.producer = 'scout';
+    assert.equal((await service.read()).state, 'stale');
+    boards[0].metadata.producer = 'openclaw';
+    boards[1].body_md += '\nConcurrent change';
+    assert.equal((await service.read()).state, 'stale');
+    boards = structuredClone(originals);
+    boards[0].metadata.executive.source_sections = [];
+    boards[1].metadata.executive.source_sections.push({ id: '<img onerror=alert(1)>', state: 'unavailable' });
+    await save(request());
+    assert.equal((await service.read()).state, 'partial');
+    assert.deepEqual(stored.boards[1].sources, { available: 1, total: 2 });
+    assert.deepEqual(stored.boards[0].sources, { available: 0, total: 0 });
+    assert.equal(stored.boards[1].gaps.length, 1);
+    clock += 37 * 3600000;
+    assert.equal((await service.read()).state, 'stale');
+    failRead = true;
+    await assert.rejects(service.read(), /fixture read failure/);
+    failRead = false;
+    clock -= 37 * 3600000;
+    boards = structuredClone(originals);
+    const plan = await service.prepare(request());
+    boards[1].metadata.sessionKey = 'agent:main:cron:other-job:run:other-run';
+    boards[0].updated_at = new Date(clock);
+    await assert.rejects(service.finish(plan, boards[0]), /Saved board/);
+    boards = structuredClone(originals);
+    failWrite = true;
+    await assert.rejects(save(request()), /fixture write failure/);
+    assert.equal(writes, 2, 'Rejected or uncertain writes do not manufacture a new receipt');
+    stored = { schema_version: 1, verification: 'metadata-only' };
+    await assert.rejects(service.read(), /invalid/);
+  }
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  {
+    const dalSource = fs.readFileSync(path.join(__dirname, '..', 'migrate', 'dal.js'), 'utf8');
+    const raw = { slug: TARGETS[0].slug, title: 'Stored title', presentation: { title: 'Display override' } };
+    const listStart = dalSource.indexOf('  async listBoards(');
+    const listEnd = dalSource.indexOf('  async boardAgentKeys(', listStart);
+    const getStart = dalSource.indexOf('  async getBoard(');
+    const getEnd = dalSource.indexOf('\n  // Upsert by slug.', getStart);
+    assert(listStart > 0 && listEnd > listStart && getStart > 0 && getEnd > getStart);
+    const readers = vm.runInNewContext(`({${dalSource.slice(listStart, listEnd)}${dalSource.slice(getStart, getEnd)}})`, {
+      getPool: () => ({ query: async () => ({ rows: [raw] }) }),
+      boardFramework: require('../lib/boardFramework'),
+    });
+    assert.equal((await readers.getBoard(raw.slug)).title, 'Display override');
+    assert.equal((await readers.getBoard(raw.slug, { presentation: false })).title, 'Stored title');
+    assert.equal((await readers.listBoards())[0].title, 'Display override');
+    assert.equal((await readers.listBoards({ presentation: false }))[0].title, 'Stored title',
+      'Readback must hash raw saved content, not an operator presentation override');
+  }
   function serverFunction(name) {
     const match = source.match(new RegExp(`^function ${name}\\([^]*?^}`, 'm'));
     assert.ok(match, `Execute the shipped ${name} function`);
@@ -62,7 +205,7 @@ async function main() {
   assert.ok(mountStart > 0 && mountEnd > mountStart, 'Native service mounts precede interactive Frost authentication');
   const mounts = source.slice(mountStart, mountEnd);
   const presentationMount = mounts.slice(mounts.indexOf("app.use('/api/frost/presentation'"));
-  assert.match(presentationMount, /createFrostPresentationRouter\(\{[^]*?readBoards: \(\) => dal\.frost\.listBoards\(\{ limit: 500 \}\)/,
+  assert.match(presentationMount, /createFrostPresentationRouter\(\{[^]*?readBoards: \(\) => dal\.frost\.listBoards\(\{ limit: 500, presentation: false \}\)/,
     'Wire the private board reader into the actual presentation router, not an unrelated service');
   for (const flag of [undefined, 'false', 'TRUE', true]) {
     let mounted = 0;
@@ -452,6 +595,7 @@ async function main() {
   app.use(express.json({ limit: '5mb' }));
   vm.runInNewContext(mounts, {
     process: fixtureProcess, app, createFrostPresentationRouter, createKeeperRouter,
+    createEchoReceiptService,
     createNativeTaskRouter, agentFabricService: {}, agentFabricRepository: {},
     requireFrostActionRuntime: (_req, res) => res.sendStatus(401),
     productModules: { widgetEnabled: () => true },
@@ -487,6 +631,8 @@ async function main() {
   await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
   try {
     const endpoint = `http://127.0.0.1:${server.address().port}/api/frost/presentation/catalog`;
+    assert.equal((await fetch(endpoint.replace('/presentation/catalog', '/echo-receipt'))).status, 401,
+      'Saved-content evidence remains behind interactive authentication');
     const mountedEvidence = (domain, credential = token) => fetch(
       endpoint.replace('/catalog', `/${domain}`), {
         method: 'POST', headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' },
@@ -571,6 +717,115 @@ async function main() {
       }, ...options,
     });
     return registered;
+  }
+  {
+    const savedBoards = new Map();
+    let savedReceipt = null, saveCount = 0, failReceiptStore = false;
+    const echoReceipts = createEchoReceiptService({
+      getBoard: async slug => savedBoards.get(slug) || null,
+      repository: { get: async () => savedReceipt, set: async (_scope, _key, value) => {
+        if (failReceiptStore) throw new Error('fixture receipt persistence failed');
+        savedReceipt = structuredClone(value);
+      } },
+    });
+    const ingestApp = express();
+    ingestApp.use(express.json());
+    const normaliseBoard = vm.runInNewContext(
+      `${serverFunction('frostSlug')}\n${serverFunction('normaliseFrostBoard')}\nnormaliseFrostBoard`, {
+        frostMarkdown: require('../lib/frostMarkdown'), frostSynopsis: require('../lib/frostSynopsis'),
+        frostActions: require('../lib/frostActions'), frostExecutiveMetadata: require('../lib/frostExecutiveMetadata'),
+        frostBoardProducts: require('../public/js/frost/boardProducts'),
+        catalogActionItems: require('../lib/frostBoardActionCatalog').catalogActionItems,
+      });
+    const ingestStart = source.indexOf("app.post('/api/frost/boards',");
+    const ingestEnd = source.indexOf("\napp.post(\n  '/api/frost/knowledge/documents'", ingestStart);
+    assert(ingestStart > 0 && ingestEnd > ingestStart);
+    vm.runInNewContext(source.slice(ingestStart, ingestEnd), {
+      app: ingestApp, echoReceipts, boardContentHash, Date, console,
+      frostIngestLimiter: (_req, _res, next) => next(), requireFrostToken: requireToken,
+      normaliseFrostBoard: normaliseBoard, FROST_STATIC_TABS: [], COUNCIL_PERSONA_KEYS: ['echo', 'atlas'],
+      communicationModule: { requiresModule: () => false }, productModules: { isEnabled: () => true },
+      syncFrostBoardEmbedding: async () => {},
+      logger: { security() {}, error() {} },
+      dal: { audit: { log() {} }, frost: {
+        agents: async () => [],
+        upsertBoard: async board => {
+          saveCount++;
+          const saved = { slug: board.slug, agent_key: board.agentKey, title: board.title,
+            summary: board.summary, body_md: board.bodyMd, visibility: board.visibility,
+            metadata: structuredClone(board.metadata), updated_at: new Date(), inserted: !savedBoards.has(board.slug) };
+          savedBoards.set(board.slug, saved);
+          return saved;
+        },
+      } },
+    });
+    ingestApp.use('/api/frost/presentation', createFrostPresentationRouter({
+      requireToken, readEnabledWidgets: async () => ['agent-echo', 'agent-atlas'],
+      readBoards: async () => [...savedBoards.values()],
+    }));
+    const receiptGetStart = source.indexOf("  app.get('/api/frost/echo-receipt'");
+    const receiptGetEnd = source.indexOf('\n  });', receiptGetStart) + '\n  });'.length;
+    assert(receiptGetStart > 0 && receiptGetEnd > receiptGetStart);
+    vm.runInNewContext(source.slice(receiptGetStart, receiptGetEnd), {
+      app: ingestApp, echoReceipts,
+      requireAuth: (req, res, next) => req.headers['x-fixture-session'] === 'yes' ? next() : res.sendStatus(401),
+    });
+    const fixtureServer = await new Promise(resolve => {
+      const listening = ingestApp.listen(0, '127.0.0.1', () => resolve(listening));
+    });
+    try {
+      const endpoint = `http://127.0.0.1:${fixtureServer.address().port}`;
+      const readReceipt = () => fetch(endpoint + '/api/frost/echo-receipt', { headers: { 'x-fixture-session': 'yes' } });
+      assert.equal((await fetch(endpoint + '/api/frost/echo-receipt')).status, 401);
+      const missing = await readReceipt();
+      assert.match(missing.headers.get('cache-control'), /no-store, private/);
+      assert.equal((await missing.json()).state, 'missing');
+      const currentTools = tools({ fetchImpl: (url, options) => fetch(endpoint + url.pathname, options) },
+        { ...actor, sessionKey: 'agent:main:cron:fixture-job:run:fixture-run' });
+      const publish = params => currentTools.presentation_publish_board.execute('fixture', params);
+      const assessment = {
+        schema_version: 1, headline: 'Actual fixture source assessment',
+        as_of: new Date(Date.now() - 1000).toISOString(),
+        stale_after: new Date(Date.now() + 86400000).toISOString(),
+        source_sections: [{ id: 'fixture', label: 'Fixture source', source: 'Bounded fixture',
+          state: 'available', detail: 'Actual offline fixture observation',
+          observed_at: new Date(Date.now() - 1000).toISOString() }],
+        items: [], kpis: [],
+      };
+      const initialEcho = { persona: 'echo', boardId: 'frost-health', title: 'AI Health',
+        summary: 'Measured fixture sources', body_md: '# Read fixture sources', executive: assessment };
+      const initialAtlas = { ...initialEcho, persona: 'atlas', boardId: 'research-learning', title: 'Research & Learning' };
+      async function prepareReceipt() {
+        const first = await publish(initialEcho);
+        await publish(initialAtlas);
+        assert.match(first.details.content_hash, /^[a-f0-9]{64}$/);
+        assert(Number.isFinite(Date.parse(first.details.revision)));
+        const readback = (await currentTools.nexus_brief_inspect.execute('fixture', {})).details;
+        assert.equal(readback.coverage.possiblyTruncated, false);
+        assert.equal(readback.boards.length, 2);
+        const transport = { schema_version: 1, readback_at: readback.checkedAt,
+          boards: readback.boards.map(({ slug, revision, content_hash }) => ({ slug, revision, content_hash })) };
+        return { ...initialEcho, body_md: initialEcho.body_md + MARKER + JSON.stringify(transport) + '\n-->' };
+      }
+      const finalEcho = await prepareReceipt();
+      const final = (await publish(finalEcho)).details;
+      assert.equal(final.echo_receipt.status, 'recorded',
+        'Unmodified existing native tool/schema transports the receipt through the real ingest handler');
+      assert.equal(final.echo_receipt.receipt.verification, 'saved-content-readback');
+      assert.equal((await echoReceipts.read()).state, 'current');
+      assert.equal((await (await readReceipt()).json()).state, 'current');
+      assert.equal(savedReceipt.boards[0].content_hash, boardContentHash(savedBoards.get(TARGETS[0].slug)));
+      const rejected = await prepareReceipt();
+      const beforeRejected = saveCount;
+      await assert.rejects(publish({ ...rejected, body_md: rejected.body_md.replace(/"content_hash":"[a-f0-9]+"/,
+        `"content_hash":"${'0'.repeat(64)}"`) }), /did not confirm/);
+      assert.equal(saveCount, beforeRejected, 'Invalid proof is rejected before touching the board');
+      const uncertain = await prepareReceipt();
+      failReceiptStore = true;
+      await assert.rejects(publish(uncertain), /HTTP 500/,
+        'A saved board without its durable receipt must not report a recorded receipt');
+      assert.equal((await echoReceipts.read()).state, 'stale');
+    } finally { await new Promise(resolve => fixtureServer.close(resolve)); }
   }
   const registered = tools();
   assert.equal(requests.length, 0,

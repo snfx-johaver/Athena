@@ -131,6 +131,7 @@ function runIngest(incoming, knownTabKeys, opts = {}) {
     frost: {
       upsertBoard: async (b) => ({
         slug: b.slug, agent_key: b.agentKey, visibility: b.visibility, inserted: true,
+        updated_at: new Date(),
       }),
     },
     audit: { log: (...a) => auditCalls.push(a) },
@@ -141,7 +142,7 @@ function runIngest(incoming, knownTabKeys, opts = {}) {
   // eslint-disable-next-line no-new-func
   const fn = new Function(
     'incoming', 'knownTabKeys', 'normaliseFrostBoard', 'dal', 'logger', 'res', 'req',
-    'syncFrostBoardEmbedding', 'communicationModule', 'productModules',
+    'syncFrostBoardEmbedding', 'communicationModule', 'productModules', 'echoReceipts', 'boardContentHash',
     `return (async () => {\n${src}\n})();`,
   );
   return fn(
@@ -155,6 +156,8 @@ function runIngest(incoming, knownTabKeys, opts = {}) {
     async () => {},
     require('../lib/communicationModule'),
     { isEnabled: () => opts.communicationEnabled !== false },
+    null,
+    require('../lib/echoReceipt').boardContentHash,
   )
     .then(() => ({ body, securityCalls, auditCalls }));
 }
