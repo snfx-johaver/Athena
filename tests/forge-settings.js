@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { applyForgeSettings, forgeTokenChange, migrateForgeSettings } = require('../lib/forgeSettings');
 const { forgeReadiness } = require('../lib/forgeReadiness');
-const { createForgeIssue, makeForgeDraft } = require('../lib/forgeDelivery');
+const { createForgeIssue, makeForgeDraft, findForgePullRequest, watchForgeDelivery } = require('../lib/forgeDelivery');
 const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
 const { applyGatewaySettings, gatewayRuntimeEnv } = require('../lib/gatewayIntegrationSettings');
 
@@ -227,6 +227,51 @@ async function deliveryResponseChecks() {
       method: 'POST', authorization: 'Bearer fixture-secret', redirect: 'error' }]);
     assert(!JSON.stringify(result).includes('fixture-secret'));
   }
+  let timelineCalls = 0;
+  const prLookup = await findForgePullRequest({
+    repository: 'owner/repo', issueNumber: 1,
+    issueUrl: 'https://github.com/owner/repo/issues/1',
+    token: 'fixture-secret',
+    fetchImpl: async (url, options) => {
+      timelineCalls++;
+      assert.equal(options.headers.Authorization, 'Bearer fixture-secret');
+      if (url.includes('/timeline')) {
+        return { ok: true, json: async () => [{
+          event: 'cross-referenced',
+          source: { issue: { number: 42,
+            html_url: 'https://github.com/other/repo/pull/42',
+            pull_request: { html_url: 'https://github.com/other/repo/pull/42' } } },
+        }] };
+      }
+      assert.fail('A cross-repository timeline link must not become a FORGE PR.');
+    },
+  });
+  assert.equal(prLookup.ok, false);
+  assert.equal(prLookup.code, 'forge_pr_pending');
+  assert.equal(timelineCalls, 1);
+  const status = [];
+  const watched = await watchForgeDelivery({
+    repository: 'owner/repo', issueNumber: 1,
+    issueUrl: 'https://github.com/owner/repo/issues/1',
+    token: 'fixture-secret', timeoutMs: 300, pollMs: 100,
+    fetchImpl: async (url) => {
+      if (url.includes('/timeline')) return { ok: true, json: async () => [{
+        event: 'cross-referenced',
+        source: { issue: { number: 42,
+          html_url: 'https://github.com/owner/repo/pull/42',
+          pull_request: { html_url: 'https://github.com/owner/repo/pull/42' } } },
+      }] };
+      if (url.endsWith('/pulls/42')) return { ok: true, json: async () => ({
+        number: 42, html_url: 'https://github.com/owner/repo/pull/42',
+        state: 'open', draft: false, merged_at: null,
+      }) };
+      assert.fail(`Unexpected GitHub URL: ${url}`);
+    },
+    onStatus: value => status.push(value),
+  });
+  assert.equal(watched.ok, true);
+  assert.equal(watched.prUrl, 'https://github.com/owner/repo/pull/42');
+  assert.equal(status.at(-1).stage, 'pr_ready');
 }
 
 async function forgeRuntimeIsolationChecks() {
