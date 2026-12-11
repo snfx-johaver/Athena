@@ -12,6 +12,7 @@
         generic: ['On it.', 'Consider it in hand.', 'Right away.', 'Leave it with me.',
           "I'll see to it.", 'Working on it now.', 'Very good, on it.', 'Give me a moment.',
           'In hand, sir.', 'Underway.', 'On it, {name}.'],
+        handoff: ["I'll continue in the background.", 'This is moving to background work.'],
         browser: ['Opening the browser.', 'Pulling that up.', 'Opening it now.', "I'll open that.",
           'Starting the browser.', 'Bringing that up.'],
         browserWork: ['Working in the browser.', 'On the browser task.', 'Handling the browser task.',
@@ -42,6 +43,7 @@
       ack: {
         generic: ['Komt eraan.', 'Ik pak het op.', 'Laat maar aan mij over.',
           'Ben ermee bezig.', 'Moment, {name}.', 'Wordt geregeld.', 'Ik ga ermee aan de slag.'],
+        handoff: ['Ik werk verder op de achtergrond.', 'Dit loopt verder op de achtergrond.'],
         browser: ['Ik open de browser.', 'Ik open het nu.', 'Ik haal het erbij.',
           'De browser wordt geopend.', 'Ik start de browser.', 'Ik pak het erbij.'],
         browserWork: ['Ik werk in de browser.', 'Ik pak de browsertaak op.', 'Ik werk aan de browsertaak.',

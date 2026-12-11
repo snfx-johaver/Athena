@@ -128,3 +128,21 @@ test('voice acknowledgements and completions defer to existing voice activity', 
   assert.match(voice, /this\.isRecording \|\| this\.isProcessing \|\| this\.isTranscribing[\s\S]*?this\._pendingModelTurn/);
   assert.match(frost, /e\.detail\.backgroundTask === true[\s\S]*?queueBackgroundSpeech\(clean\)/);
 });
+
+test('native handoffs use concise templates promptly and retain the voice follow-up window', () => {
+  const acknowledgements = require('../public/js/frost/acknowledgements');
+  for (const language of ['en', 'nl']) {
+    const text = acknowledgements.select({
+      request: language === 'nl' ? 'Onderzoek dit' : 'Research this',
+      kind: 'handoff',
+      language,
+    });
+    assert(text.trim().split(/\s+/).length <= 6);
+    assert(!text.includes('!'));
+  }
+  assert.match(app, /nativeAdmissionText = backgroundPhrase\(objective, 'handoff'\)/);
+  assert.match(app, /setTimeout\(promoteNativeTool, 650\)/);
+  assert.match(app, /setTimeout\(function\(\) \{[\s\S]*?nativeAdmissionText = backgroundPhrase\(objective, 'handoff'\)[\s\S]*?\}, 650\)/);
+  assert.match(voice, /if \(result\.spoken > 0 && !result\.stopped\) this\._afterSpeaking\(\)/);
+  assert.match(voice, /FOLLOW_UP_SECONDS \* 1000/);
+});

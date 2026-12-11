@@ -8,6 +8,7 @@ const {
 } = require('../lib/runtimeRegistry');
 const {
   DIRECT_TOOL_DEFAULTS,
+  OPENCLAW_DEFAULTS,
   filterMcpCatalogue,
 } = require('../lib/capabilityProfiles');
 const {
@@ -32,6 +33,10 @@ function check(name, fn) {
 }
 
 console.log('Runtime registry and capability policy\n');
+
+check('OpenClaw Chat defaults to the tool-free conversation profile', () => {
+  assert.deepStrictEqual(OPENCLAW_DEFAULTS, ['conversation-basic']);
+});
 
 check('public registry separates direct, agent, work, voice, STT, TTS and tools', () => {
   const registry = publicRegistry(createRuntimeRegistry({

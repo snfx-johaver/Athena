@@ -2066,15 +2066,14 @@ appropriate structured result. A read route cannot return a control receipt,
 and a completed `home.inspect` task cannot claim mutations. Routing completion
 is never a substitute for child fulfillment; failed history remains intact.
 
-Automatic routine controls require independently qualified argument-level
-runtime enforcement. Generic `ha_call_service` and `ha_bulk_control` also reach
-security-sensitive domains and are not themselves routine-control grants.
-Until that bounded native guard is installed and integrated, direct controls
-fail explicitly with `homeassistant_control_policy_unavailable` before a model
-call. This read/conversation repair does not claim that control support is
-complete, change approval ownership, or validate by actuating real devices.
-Destructive, security-sensitive and external-send operations retain their
-confirmation boundaries; explicit no-write/user restrictions still apply.
+Explicit Home Assistant state changes in direct HEARTH Chat use the dedicated
+control profile and an exact native allowlist: the existing read tools plus
+`homeassistant__ha_call_service`. Bulk control, configuration mutation and
+unrelated tools remain excluded. Each request still requires a verified
+resolve/capability-check/execute/re-read receipt and retains native effect
+approval and confirmation boundaries; no routine or autonomous control is
+granted. This path does not validate by actuating real devices. Explicit
+no-write/user restrictions still apply.
 
 Bounded specialists accept native structured Tool Search controls only after a
 version-1 `tool_surface` event binds the actual catalog to the dispatched run,
