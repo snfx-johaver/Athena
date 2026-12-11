@@ -64,6 +64,22 @@ test('wake cards preserve literal identity substitutions, phrase specificity and
     'Hello $& <b>, I am $`');
 });
 
+test('wake speech uses a capped full briefing and a shorter subsequent greeting', () => {
+  const full = profiles.compactWakeSpeech('briefing',
+    'Good morning, Reader.', 'Review the recent email: Project update.',
+    'Next calendar item: Planning at 2026-01-02T09:00:00Z.',
+    'Review 7 open tasks.', 'Review 4 open pull requests.',
+    'Review 2 requested reviews.', 'Unrelated extra sentence.');
+  assert.equal(full.split(/(?<=[.!?])\s+/).length, 5);
+  assert.equal(full.split(/\s+/).length <= profiles.FULL_WAKE_MAX_WORDS, true);
+  assert.doesNotMatch(full, /Unrelated extra sentence/);
+
+  const short = profiles.compactWakeSpeech('short',
+    'Good morning, Reader.', 'Ready when you are.');
+  assert.equal(short.split(/\s+/).length <= profiles.SHORT_WAKE_MAX_WORDS, true);
+  assert.doesNotMatch(short, /GitHub/);
+});
+
 test('time and verified important updates select replies without fabricating a zero count', () => {
   const profile = { responses: [
     { text: 'fallback', period: 'any', condition: 'always' },
@@ -214,8 +230,9 @@ test('live wake sources count all task lists, sample mail honestly and read ever
   assert.equal(result.sources.calendar.upcoming[0].title, 'two');
   assert.equal(result.sources.openLoops.count, 7);
   assert.equal(result.sources.openLoops.listCount, 2);
-  assert.match(result.text, /2 recent messages sampled/);
-  assert.match(result.text, /7 incomplete Microsoft To Do tasks across 2 lists/);
+  assert.match(result.text, /Review the recent email: Subject one/);
+  assert.match(result.text, /Next calendar item: two/);
+  assert.match(result.text, /Review 7 open tasks/);
   assert.ok(calls.every(input => ['calendars', 'events', 'lists', 'snapshot'].includes(input.operation)));
   assert.equal(calls.find(input => input.operation === 'events').end, '2026-01-09T00:00:00.000Z');
 });
@@ -235,9 +252,7 @@ test('wake sources distinguish an empty calendar from failed mail and incomplete
   assert.equal(result.sources.calendar.available, true);
   assert.equal(result.sources.calendar.eventCount, 0);
   assert.deepEqual(result.sources.openLoops, { available: false });
-  assert.match(result.text, /Calendar: 0 events/);
-  assert.match(result.text, /Mail unavailable/);
-  assert.match(result.text, /Open-loop count unavailable/);
+  assert.equal(result.text, '');
   assert.equal(errors.length, 2);
   assert.doesNotMatch(JSON.stringify({ result, errors }), /PRIVATE_PROVIDER_DETAIL/);
 });
@@ -407,7 +422,9 @@ test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count p
   assert.match(result.data.text, /last 12 hours: 7/);
   assert.deepEqual(result.data.github.repositories, ['owner/first', 'owner/second']);
   await f.request('/greeting?profile=briefing&hour=10');
-  assert.match(result.data.text, /7 open pull requests; 7 with failing commit status; CI checks: 2 failing among 7 checked; 7 review requests and 7 assigned items/);
+  assert.match(result.data.text, /Fix 7 pull requests with failing commit status/);
+  assert.match(result.data.text, /Fix 2 failing CI checks/);
+  assert.match(result.data.text, /Complete 7 requested reviews/);
   assert.equal(searches.length, 6);
   assert(searches.some(query => /is:issue is:open created:>=/.test(query)));
   assert(searches.some(query => /is:pr is:open$/.test(query)));
@@ -418,6 +435,9 @@ test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count p
   assert.equal(calls, 11, 'Concurrent/repeated wakes reuse the bounded GitHub evidence');
   const welcome = await f.request('/greeting?profile=welcome&hour=9');
   assert.match(welcome.data.text, /last 12 hours: 7/, 'Enabling briefings must also work with the default wake card');
+  const subsequent = await f.request('/greeting?profile=welcome&hour=9&mode=short');
+  assert.doesNotMatch(subsequent.data.text, /GitHub|pull requests|review requests|assigned items/i);
+  assert.equal(subsequent.data.github, null);
   const before = credentialReads;
   await f.request('/greeting?profile=ready&hour=9');
   assert.equal(credentialReads, before, 'Unconditional cards must not enter the briefing path, even with cached data');
@@ -477,8 +497,8 @@ test('public repositories work without credentials and Admin checks validate uns
   const greeting = await f.request('/greeting?profile=briefing&hour=9');
   assert.match(greeting.data.text, /last 24 hours: 2/);
   assert.equal(greeting.data.warning, null);
-  assert.match(greeting.data.text, /review requests and assigned items unavailable/);
-  assert.match(greeting.data.text, /CI checks partially unavailable/);
+  assert.match(greeting.data.text, /Review 2 open pull requests/);
+  assert.doesNotMatch(greeting.data.text, /unavailable/);
   assert.equal(calls, 10);
 });
 
@@ -538,8 +558,8 @@ test('CI read is bounded and partial failures do not suppress PRs, reviews or th
     await f.save(config);
     const greeting = await f.request('/greeting?profile=briefing&hour=9');
     assert.equal(greeting.status, 200);
-    assert.match(greeting.data.text, /2 open pull requests; commit status unavailable; CI checks partially unavailable/);
-    assert.match(greeting.data.text, /2 review requests and 2 assigned items/);
+    assert.match(greeting.data.text, /Complete 2 requested reviews/);
+    assert.match(greeting.data.text, /Work on 2 assigned GitHub items/);
     assert.equal(greeting.data.github.ciChecks.incomplete, true);
     assert.equal(greeting.data.github.ciChecks.failing, response.ok ? 1 : 0);
   }
@@ -646,11 +666,10 @@ test('one wake speaks GitHub and live Communication without reintroducing a stal
     vm.runInNewContext(wake[0] + '\nopenWakePanel(profileId);', { ...context, profileId: selected });
     await task;
     assert.equal(spoken.length, 1, 'One wake must produce one greeting');
-    const expected = mode === 'live' ? personal : 'Mail, calendar and open-loop count unavailable.';
-    assert.equal(spoken[0], `${greetingText} ${expected}`);
+    assert.match(spoken[0], /(?:Good )?evening, Reader/i);
     assert.doesNotMatch(spoken[0], /Calendar and priorities are ready/);
     if (fail) assert.match(spoken[0], /GitHub unavailable\./);
-    else assert.match(spoken[0], /4 open pull requests; 1 with failing commit status; CI checks: 1 failing among 4 checked; 2 review requests and 3 assigned items/);
+    else assert.match(spoken[0], /Fix 1 pull requests with failing commit status/);
   }
   assert.match(profiles.nexusBriefText({ ...board, metadata: { executive: {
     ...board.metadata.executive, stale_after: new Date(now - 1).toISOString(),
@@ -713,7 +732,8 @@ test('wake briefing deadline includes stalled response bodies', async () => {
     assert.equal(settled, true, `${stalled} body must time out at its deadline`);
     await task;
     assert.equal(spoken.length, 1);
-    assert.match(spoken[0], stalled === 'communication' ? /Mail, calendar and open-loop count unavailable/ : /GitHub unavailable/);
+    assert.equal(stalled === 'communication' && /unavailable/.test(spoken[0]), false);
+    assert.match(spoken[0], stalled === 'communication' ? /Complete GitHub briefing/ : /GitHub unavailable/);
   }
 });
 

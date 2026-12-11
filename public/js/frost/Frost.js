@@ -5649,6 +5649,15 @@ async function setupVoice() {
     void voiceController.greet(async () => {
       if (!config) throw new Error('Wake reply settings are unavailable');
       if (!selected) return '';
+      let wakeMode = 'briefing';
+      const wakeOpenKey = 'athena:wake-open-count:v1';
+      try {
+        const previous = Number(window.sessionStorage.getItem(wakeOpenKey) || '0');
+        wakeMode = Number.isSafeInteger(previous) && previous > 0 ? 'short' : 'briefing';
+        window.sessionStorage.setItem(wakeOpenKey, String(Number.isSafeInteger(previous) && previous >= 0 ? previous + 1 : 1));
+      } catch {
+        wakeMode = 'briefing';
+      }
       const acknowledged = acknowledgement && !voiceController.outputMuted
         ? voiceController.speak(acknowledgement, { voiceInput: false, allowBargeIn: false })
         : Promise.resolve();
@@ -5661,18 +5670,19 @@ async function setupVoice() {
           const response = await fetch(requestUrl, options);
           return { ok: response.ok, data: response.ok ? await response.json() : null };
         }, url, { cache: 'no-store', credentials: 'same-origin' }, timeout);
-        const communication = wantsBrief ? fetchJson('/api/instance/voice/communication-briefing', 60000)
+        const communication = wakeMode === 'briefing' && wantsBrief ? fetchJson('/api/instance/voice/communication-briefing', 60000)
           .then(response => {
             if (!response.ok || response.data?.source !== 'athena-wake-communication'
                 || typeof response.data.text !== 'string') throw new Error('Live communication brief could not be loaded');
             return response.data.text;
           }).catch(error => {
             console.warn('[Frost] Communication wake brief unavailable:', error.message);
-            return 'Mail, calendar and open-loop count unavailable.';
+            return '';
           }) : Promise.resolve('');
         let greeting;
         try {
-          const query = new URLSearchParams({ profile: selected, hour: String(hour) });
+          const query = new URLSearchParams({ profile: selected, hour: String(hour),
+            mode: wakeMode === 'short' ? 'short' : 'briefing' });
           const response = await fetchJson('/api/instance/voice/greeting?' + query);
           if (!response.ok) throw new Error('Wake greeting could not be loaded');
           const data = response.data;
@@ -5686,9 +5696,12 @@ async function setupVoice() {
             name: window.FrostPersona.userName(), assistant: window.FrostPersona.assistantName(),
             timeOfDay: window.FrostWakeProfiles.period(hour), hours: config.github.hours,
           }) : '';
-          greeting = [fallback, wantsBrief ? 'GitHub unavailable.' : ''].filter(Boolean).join(' ');
+          greeting = [fallback, wakeMode === 'briefing' && wantsBrief ? 'GitHub unavailable.' : ''].filter(Boolean).join(' ');
         }
-        return [greeting, await communication].filter(Boolean).join(' ');
+        return window.FrostWakeProfiles.compactWakeSpeech(
+          wakeMode === 'briefing' ? 'briefing' : 'short',
+          greeting,
+          wakeMode === 'briefing' ? await communication : '');
       } finally {
         await acknowledged;
       }
