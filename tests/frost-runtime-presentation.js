@@ -12,6 +12,7 @@ const { createKeeperNativeRouter } = require('../lib/keeperNativeRouter');
 const { createNativeTaskRouter } = require('../lib/agentRouter');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { createKeeperExtensions } = require('../lib/keeperExtensions');
+const { createKeeperChatContext } = require('../lib/keeperChatContext');
 const { createKeeperGraphSyncService } = require('../lib/keeperGraphSyncService');
 const { createKeeperAthenaEnrichment } = require('../lib/keeperAthenaEnrichment');
 const { createKeeperContentDiscovery } = require('../lib/keeperContentDiscovery');
@@ -609,7 +610,7 @@ async function main() {
     requireFrostActionRuntime: (_req, res) => res.sendStatus(401),
     productModules: { widgetEnabled: () => true },
     createKeeperNativeRouter, createKeeperRepository, createKeeperExtensions,
-    createKeeperGraphSyncService, createKeeperAthenaEnrichment, PRIVATE_KEEPER_OWNER,
+    createKeeperChatContext, createKeeperGraphSyncService, createKeeperAthenaEnrichment, PRIVATE_KEEPER_OWNER,
     createKeeperContentDiscovery, knowledgeDiscoverySettings, activeFrostRequests: 0,
     architectureConfig: { read: async () => ({ knowledgeDiscovery: { backgroundAI: 'off' } }) },
     requireFrostKnowledgeAccess: readAuth,

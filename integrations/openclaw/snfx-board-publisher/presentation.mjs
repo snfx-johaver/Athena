@@ -7,9 +7,10 @@ const { validateWidgetPresentation, UPDATE_TYPE, CLEAR_TYPE } = require("../../.
 const { CATALOG } = require("../../../lib/widgetCatalog");
 const { normaliseExecutiveMetadata } = require("../../../lib/frostExecutiveMetadata");
 const { publicPreviewAction } = require("../../../lib/envoyDraftContract");
-const { AUTOMATIONS } = require("../frost-core/automations.cjs");
-const products = new Map(AUTOMATIONS.map(automation =>
-  [automation.persona, automation.boards.map(board => board.id)]));
+const { definitions: boardProducts } = require("../../../public/js/frost/boardProducts");
+const products = new Map(Object.entries(boardProducts).map(([persona, definitions]) => [
+  persona, definitions.filter(product => product.domains.includes("private") && !product.destination),
+]));
 
 const objectSchema = properties => ({ type: "object", additionalProperties: false, properties });
 const text = maxLength => ({ type: "string", minLength: 1, maxLength });
@@ -247,7 +248,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
       return result({
         version: data.version,
         boards: { ...data.boards, personas: [params.persona],
-          targets: AUTOMATIONS.find(entry => entry.persona === params.persona).boards },
+          targets: products.get(params.persona).map(({ id, title }) => ({ id, title })) },
         evidence: data.evidence,
       });
     },
@@ -341,12 +342,13 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
 
   const boardPublisher = (context, sourceBoundPulse = false) => ({
       name: "presentation_publish_board",
-      description: "Persist a canonical private Council board with executive metadata. Use the exact persona/boardId pair from AUTOMATIONS.json, never a slug, source path or persona name as boardId. PULSE requires pulse_boards_refresh instead. No work/Scout or standalone CURATOR boards. ENVOY draft-queue may propose strict public-safe preview actions.",
+      description: "Persist a canonical private Council board with executive metadata. Use the exact persona/boardId pair from the board product catalogue, never a slug, source path or persona name as boardId. PULSE requires pulse_boards_refresh instead. No work/Scout or standalone CURATOR boards. ENVOY draft-queue may propose strict public-safe preview actions.",
       parameters: {
         ...objectSchema({
           persona: { ...text(40), enum: [...products].filter(([persona, ids]) => ids.length
             && (sourceBoundPulse || persona !== "pulse")).map(([persona]) => persona) },
-          boardId: { type: "string", enum: [...new Set([...products.values()].flat())] },
+          boardId: { type: "string", enum: [...new Set([...products.values()].flatMap(targets =>
+            targets.map(target => target.id)))] },
           title: text(200), summary: text(500), body_md: text(20000),
           executive: executiveSchema,
           draft_previews: { type: "array", maxItems: 5, minItems: 1,
@@ -415,13 +417,13 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         const data = await catalog();
         if (!data.boards.personas.includes(params.persona)) throw new Error("Unknown Council persona");
         const allowed = products.get(params.persona) || [];
-        if (!allowed.includes(params.boardId)) {
+        const target = allowed.find(product => product.id === params.boardId);
+        if (!target) {
           throw new Error(allowed.length
-            ? `Canonical ${params.persona} boardId must be exactly one of: ${allowed.join(", ")}`
+            ? `Canonical ${params.persona} boardId must be exactly one of: ${allowed.map(product => product.id).join(", ")}`
             : `${params.persona} has no private board publication targets; use its existing Media or Scout destination`);
         }
-        const title = AUTOMATIONS.find(automation => automation.persona === params.persona)
-          .boards.find(board => board.id === params.boardId).title;
+        const title = target.title;
         const slug = `openclaw-${params.persona}-presentation-${params.boardId}`;
         const receipt = await request("/boards", { boards: [{
           slug, agent_key: params.persona, title, summary, body_md: body,
