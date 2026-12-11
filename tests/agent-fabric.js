@@ -1304,6 +1304,11 @@ function memoryRepository() {
     assert.equal(await service.isNativeForegroundModelAvailable(taskId, 'ollama/operator-configured-default'), false);
     task.repository_context.chatModel = 'vllm/operator-selected-model';
     assert.equal(await service.nativeForegroundQueueKey(taskId), 'vllm/operator-selected-model');
+    task.repository_context.nativeAgent.executionMode = 'background';
+    assert.equal(await service.nativeForegroundQueueKey(taskId), null);
+    task.repository_context.nativeAgent.chatHandoff = { conversationId };
+    assert.equal(await service.nativeForegroundQueueKey(taskId), 'vllm/operator-selected-model',
+      'Chat-origin background handoffs must share the existing one-local-model queue');
     task.repository_context.chatModel = 'github-copilot/gpt-5.3-codex';
     assert.equal(await service.nativeForegroundQueueKey(taskId), null);
     assert.deepEqual(resolved[0], ['alice', conversationId]);
@@ -3586,6 +3591,20 @@ function memoryRepository() {
       assert.equal(audit.length, 3);
       assert.equal(limited, 5);
       await assert.rejects(repository.clearTaskActivityHistory('alice', 'active'), /Invalid activity history group/);
+      const reportConversation = crypto.randomUUID();
+      const report = await create('Chat-origin result', 'completed');
+      await db.query('UPDATE frost_agent_tasks SET repository_context = $2::jsonb WHERE id = $1',
+        [report.id, JSON.stringify({ nativeAgent: { chatHandoff: { conversationId: reportConversation } } })]);
+      assert.deepEqual((await repository.listTasks('alice', {
+        chatHandoffConversationId: reportConversation, chatReportOffset: 0,
+      })).map(task => task.id), [report.id]);
+      assert.deepEqual(await repository.listTasks('bob', {
+        chatHandoffConversationId: reportConversation, chatReportOffset: 0,
+      }), [], 'Chat results are owned even when the conversation ID is known');
+      assert.deepEqual(await repository.listTasks('alice', {
+        chatHandoffConversationId: reportConversation, chatReportOffset: 1,
+      }), []);
+      await assert.rejects(repository.listTasks('alice', { chatHandoffConversationId: 'not-an-id' }), /Invalid Chat/);
     } finally {
       await db.close();
     }

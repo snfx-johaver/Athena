@@ -937,7 +937,7 @@ async function main() {
     allows: () => true, assertActive() { throw Error('revoked'); },
   } }), /revoked/);
   assert.equal(requests.length, 0, 'Prompt guidance must not inspect source data or fetch a catalogue');
-  assert.equal(Object.keys(registered).length, 12);
+  assert.equal(Object.keys(registered).length, 13);
   assert.deepEqual((await registered.weather_inspect.execute('fixture', {})).details, weatherEvidenceFixture);
   assert.equal(requests.at(-1).url, 'https://snfx.invalid/api/frost/presentation/weather');
   assert.equal(registered.weather_inspect.catalogMode, 'direct-only');
@@ -976,12 +976,13 @@ async function main() {
   queueFixture = savedQueueFixture;
   await assert.rejects(tools({ fetchImpl: async () => ({ ok: false, status: 503 }) })
     .envoy_queue_inspect.execute('fixture', {}), /HTTP 503/);
-  for (const name of ['infrastructure_inspect', 'repository_inspect', 'frost_health_inspect', 'nexus_brief_inspect']) {
+  for (const name of ['infrastructure_inspect', 'repository_inspect', 'frost_health_inspect', 'nexus_brief_inspect', 'status_overview']) {
     assert.deepEqual((await registered[name].execute('fixture', {})).details, evidenceFixture);
     await assert.rejects(registered[name].execute('fixture', { target: 'other' }), /Invalid presentation/);
   }
   assert.equal(registered.repository_inspect.catalogMode, 'direct-only',
     'The existing bounded repository read must expose its exact schema without deferred discovery');
+  assert.equal(registered.status_overview.catalogMode, 'direct-only');
   for (const name of ['infrastructure_inspect', 'frost_health_inspect', 'nexus_brief_inspect']) {
     assert.equal(registered[name].catalogMode, undefined,
       'The GitHub briefing fix must not change unrelated tool discovery');

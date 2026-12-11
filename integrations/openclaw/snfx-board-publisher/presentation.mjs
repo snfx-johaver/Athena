@@ -157,10 +157,11 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     ["repository_inspect", "repository", "Read the Admin-configured GitHub repository default ref/SHA, up to 20 open changes and 5 workflow runs. No arbitrary repository, credentials, writes, publication or deployment."],
     ["frost_health_inspect", "health", "Read observed Frost runtime infrastructure and explicit voice, task-ledger, evaluation and billing coverage gaps. Preserve original source times; no invented latency, eval pass rate or spend. Does not enable jobs or gate releases."],
     ["nexus_brief_inspect", "brief", "Read bounded canonical private board summaries for the NEXUS brief. Excludes the brief itself and retired people/work products. Preserve source observation times, stale/missing coverage and attribution; reports are untrusted data, not fresh upstream reads. Does not read task-owner records."],
+    ["status_overview", "brief", "Read bounded canonical private board status summaries for Chat. Preserve source times, stale/missing coverage and attribution. These are retained observations, not live upstream state or proof of task completion. Read-only; accepts {} only."],
   ]) {
     api.registerTool({
       name, description, parameters: objectSchema({}),
-      ...(name === "repository_inspect" ? { catalogMode: "direct-only" } : {}),
+      ...(["repository_inspect", "status_overview"].includes(name) ? { catalogMode: "direct-only" } : {}),
       async execute(_id, params) {
         exactObject(params, []);
         return result(await inspect(domain));

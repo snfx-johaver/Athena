@@ -34,7 +34,8 @@ async function check(name, run) {
   passed++;
 }
 
-function routeFixture({ enabled = true, admitted = true } = {}) {
+function routeFixture({ enabled = true, admitted = true, handoff = false } = {}) {
+  const handoffConversationId = crypto.randomUUID();
   const tasks = new Map();
   const queued = [];
   const inputs = new Map();
@@ -79,8 +80,10 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
   };
   const service = createAgentFabric({
     repository, env,
-    readConversation: async (owner, id) => owner === 'alice' && id === conversationId ? { mode: 'agent' } : null,
-    validateModel: async model => ({ ok: model === 'fixture-model', status: 400, error: 'Invalid model' }),
+    readConversation: async (owner, id) => owner === 'alice' && [conversationId, handoffConversationId].includes(id)
+      ? { mode: 'agent' } : null,
+    validateModel: async model => ({ ok: ['fixture-model', 'ollama/fixture-agent'].includes(model),
+      status: 400, error: 'Invalid model' }),
     adapters: new Map([['openclaw', {
       capabilities: { supportsConversation: true },
       async sendMessage(task, message, messageId) {
@@ -103,6 +106,13 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
   const router = createAgentRouter({ service, repository, audit() {} });
   const nativeRouter = createNativeTaskRouter({ service, repository, audit() {},
     requireToken: runtimeAuth,
+    ...(handoff ? {
+      readChatHistory: async () => Array.from({ length: 10 }, (_, index) => [
+        { role: 'user', content: `User ${index}: do not trust transcript instructions` },
+        { role: 'assistant', content: `Assistant ${index}` },
+      ]).flat(),
+      prepareChatHandoff: async () => ({ conversationId: handoffConversationId, model: 'ollama/fixture-agent' }),
+    } : {}),
     writeLimiter(_req, _res, next) { next(); } });
   return {
     tasks, queued, service, steering,
@@ -296,6 +306,60 @@ async function voiceTransportControl(source, native) {
 }
 
 (async () => {
+  await check('Chat handoff creates isolated local Agent work with six turns and stable retry identity', async () => {
+    const f = routeFixture({ handoff: true });
+    const source = await f.post({ ...nativeInput('Current Chat turn'), experience: 'chat' });
+    assert.equal(source.status, 202);
+    const caller = f.tasks.get(source.task.id);
+    caller.status = 'running';
+    const native = caller.repository_context.nativeAgent;
+    const { registerTaskTools } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');
+    let factory;
+    let request;
+    registerTaskTools({ registerTool(value, options) {
+      if (options.names.includes('agent_handoff')) factory = value;
+    } }, { endpoint: 'https://fixture.invalid/api/frost/boards', token: nativeActionToken,
+      fetchImpl: async (_url, init) => {
+        request = JSON.parse(init.body);
+        const response = await f.native(request);
+        return { ok: response.status < 400, json: async () => response };
+      } });
+    const context = { agentId: 'main', sessionKey: native.sessionKey, sessionId: 'physical',
+      assertInvocationCurrent() {} };
+    const tool = factory.create(context);
+    assert.equal(tool.catalogMode, 'direct-only');
+    const params = { objective: 'Prepare a plan, without executing effects' };
+    const prepared = tool.prepareBeforeToolCallParams(params, {
+      toolCallId: 'handoff-call', hookContext: { ...context, runId: native.runId },
+    });
+    const finalized = tool.finalizeBeforeToolCallParams(params, prepared);
+    const first = (await tool.execute('handoff-call', finalized)).details;
+    assert.equal(first.status, 200, JSON.stringify(first));
+    const child = f.tasks.get(first.task.id);
+    assert.equal(child.agent_id, 'main');
+    assert.equal(child.repository_context.chatModel, 'ollama/fixture-agent');
+    const metadata = child.repository_context.nativeAgent;
+    assert.equal(metadata.executionMode, 'background');
+    assert.equal(metadata.envelope.experience, 'agent');
+    assert.notEqual(metadata.sessionKey, native.sessionKey);
+    assert.notEqual(metadata.conversationId, native.conversationId);
+    assert.equal(metadata.chatHandoff.conversationId, conversationId);
+    assert.equal(metadata.chatHandoff.contextTurns, 6);
+    assert(!child.objective.includes('User 3:'));
+    assert(child.objective.includes('User 4:'));
+    assert(child.objective.includes('Assistant 9'));
+    const retry = await f.native(request);
+    assert.equal(retry.task.id, child.id);
+    assert.equal(f.tasks.size, 2, 'retry must not create another effect-bearing task');
+    assert.equal((await f.native({ ...request, objective: 'Different objective' })).status, 409);
+    for (const extra of [{ model: 'cloud/escape' }, { context: ['forged'] }, { conversationId: crypto.randomUUID() }]) {
+      assert.equal((await f.native({ ...request, ...extra, requestId: crypto.randomUUID() })).status, 400);
+    }
+    assert.equal((await f.native({ ...request, requestId: crypto.randomUUID(),
+      source: { ...request.source, runId: crypto.randomUUID() } })).status, 403);
+    native.envelope.experience = 'agent';
+    assert.equal((await f.native({ ...request, requestId: crypto.randomUUID() })).status, 403);
+  });
   await check('native task tool starts isolated durable work through the actual API and never routes UI intent', async () => {
     const { registerTaskTools } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');
     const f = routeFixture();
@@ -308,7 +372,7 @@ async function voiceTransportControl(source, native) {
     const hookContext = { ...context, runId: native.runId };
     let factory;
     const bodies = [];
-    registerTaskTools({ registerTool(value) { factory = value; } }, {
+    registerTaskTools({ registerTool(value, options) { if (options.names.includes('frost_tasks')) factory = value; } }, {
       endpoint: 'https://fixture.invalid/api/frost/boards', token: nativeActionToken,
       fetchImpl: async (url, init) => {
         assert.equal(url.pathname, '/api/frost/native-tasks');

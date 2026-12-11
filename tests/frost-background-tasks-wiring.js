@@ -124,9 +124,9 @@ test('flag-off paths retain legacy routing and FORGE still uses its existing end
 test('voice acknowledgements and completions defer to existing voice activity', () => {
   assert.match(voice, /agentResult\?\.backgroundPending[\s\S]*?this\.speak\(agentResult\.acknowledgement, \{ voiceInput: true \}\)/);
   assert.match(voice, /agentResult\?\.backgroundControl[\s\S]*?result_summary/);
-  assert.match(voice, /queueBackgroundSpeech\(text\)/);
+  assert.match(voice, /queueBackgroundSpeech\(text, isCurrent\)/);
   assert.match(voice, /this\.isRecording \|\| this\.isProcessing \|\| this\.isTranscribing[\s\S]*?this\._pendingModelTurn/);
-  assert.match(frost, /e\.detail\.backgroundTask === true[\s\S]*?queueBackgroundSpeech\(clean\)/);
+  assert.match(frost, /e\.detail\.backgroundTask === true[\s\S]*?queueBackgroundSpeech\(clean, e\.detail\.isCurrent\)/);
 });
 
 test('native handoffs use concise templates promptly and retain the voice follow-up window', () => {

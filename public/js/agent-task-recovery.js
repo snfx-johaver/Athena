@@ -125,6 +125,42 @@
     return { start, stop, visibilityChanged };
   }
 
+  function createChatReports(options) {
+    const delivered = new Set();
+    let pageContext = '';
+    let offset = 0;
+    return createPoller({
+      ...options,
+      activeDelayMs: 3000,
+      async poll() {
+        const context = options.context();
+        if (!context) return;
+        const key = JSON.stringify([context.account, context.conversationId]);
+        if (key !== pageContext) { pageContext = key; offset = 0; }
+        const response = await options.fetch('/api/frost/tasks?limit=100&chatReports='
+          + encodeURIComponent(context.conversationId) + '&offset=' + offset,
+        { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+        if (!response.ok) throw new Error('Chat task reports unavailable: HTTP ' + response.status);
+        const payload = await response.json();
+        const current = options.context();
+        if (!current || current.account !== context.account || current.conversationId !== context.conversationId) return;
+        if (!Array.isArray(payload.tasks)) throw new Error('Chat task report response is invalid');
+        for (const task of payload.tasks) {
+          const native = task.repository_context?.nativeAgent;
+          if (native?.chatHandoff?.conversationId !== context.conversationId
+              || native.envelope?.experience !== 'agent' || native.executionMode !== 'background'
+              || !TERMINAL_STATUSES.has(task.status)) continue;
+          const receipt = 'frost:chat-report:' + JSON.stringify([context.account, task.id]);
+          if (delivered.has(receipt) || options.storage.getItem(receipt)) continue;
+          options.onReport(task, context);
+          delivered.add(receipt);
+          options.storage.setItem(receipt, task.status);
+        }
+        offset = payload.tasks.length === 100 ? offset + 100 : 0;
+      },
+    });
+  }
+
   function create(options) {
     const task = options.task;
     const fetchImpl = options.fetch;
@@ -318,6 +354,7 @@
   return {
     create,
     createPoller,
+    createChatReports,
     retryAfterMs,
     TERMINAL_STATUSES,
     PROGRESS_EVENTS,

@@ -668,6 +668,39 @@ nonterminal and ordinary recovery reads still reconcile with the native runtime.
 These changes remove application-side waits, not model generation time; offline
 regressions do not establish live end-to-end latency.
 
+Native Chat now requires the publisher's registered `agent_handoff` and supports
+the read-only `status_overview` board-summary tool. Update the independently
+installed publisher before enabling this application path: Athena does not
+silently replace OpenClaw or its plugins during an app update. A missing handoff
+or unverifiable owned effective-tool inventory refuses the turn, rather than
+falling back to unrestricted execution. The exact seven-tool cap also includes
+weather and the four widget display verbs; search, execution, memory/discovery
+and Browser tools are excluded. Existing stricter session restrictions remain
+in force. The stock policy and effective inventory are checked again after model
+preparation and immediately before submission.
+
+`agent_handoff` accepts only an objective. Trusted native v2 invocation hooks
+bind source session/run and deterministic correlation; the server reads only
+that owned active session's last six user-started turns, marks text truncation,
+and creates local-main Agent work through the existing durable task API.
+Transcript text cannot select the model, tools or target. Effects still use the
+native task's existing approvals, not the handoff's acknowledgement. The
+Chat-origin task shares the existing local-model queue; there is no automatic
+frontier selection. Task results are polled with exact owner/conversation
+filtering and paged recovery. Delivery renders the result and queues a bounded
+spoken excerpt only while the original Chat/account remains selected; it never
+replays the task or its tools. Same-tab receipts are not a cross-device audio
+delivery guarantee or a native transcript write.
+
+The home-control alias and automatic fast/4B profile are deliberately not
+fabricated. See the target architecture's remaining runtime/acceptance gaps.
+Qualification must later use an isolated headed browser and a synthetic,
+inert tool source with real deny controls, after deployment custody is released.
+Capture the actual policy receipt/effective inventory before and after model
+selection, source/child correlation, composer availability and one idle-time
+report. Offline fixtures do not establish live timing, native policy support in
+the installed version, or a no-egress boundary for unrestricted Agent tasks.
+
 The experimental mid-turn schema-pressure patch is not part of the supported
 native image recipe. Its heuristic estimate is not the rendered request.
 Keep that optional precheck disabled: a production pilot

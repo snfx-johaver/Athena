@@ -27,7 +27,7 @@ import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=3
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=11';
-import { VoiceController } from './VoiceController.js?v=128';
+import { VoiceController } from './VoiceController.js?v=129';
 import { createEchoMonitor } from './echoMonitor.js?v=1';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=22';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
@@ -6200,7 +6200,7 @@ async function setupVoice() {
       const clean = voiceController._cleanForSpeech(e.detail.text);
       if (clean) {
         if (e.detail.backgroundTask === true && voiceController.queueBackgroundSpeech) {
-          voiceController.queueBackgroundSpeech(clean);
+          voiceController.queueBackgroundSpeech(clean, e.detail.isCurrent);
         } else {
           voiceController.speak(clean, { voiceInput: false });
         }

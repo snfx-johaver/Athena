@@ -11,13 +11,14 @@ const { readConversationOutcome } = require('../lib/nativeAgentProjection');
 const { sessionKeyFor } = require('../lib/openclawAgent');
 const { createAgentFabric } = require('../lib/agentFabric');
 const { cancellationDiagnostic } = require('../lib/nativeCancellationDiagnostic');
+const { CHAT_TOOLS } = require('../lib/frostChatRuntime');
 
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
   abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts,
   terminalOutcome, steerTarget, steerReceipt, agentId = 'main', providerStart = false, history, status,
-  spawnResult } = {}) {
+  spawnResult, chatPolicy, loseChatPolicy = false } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture', agentId),
@@ -30,6 +31,7 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
     start() {
       calls.push({ method: 'connect', params: { caps: this.options.caps } });
       const greeting = hello();
+      if (chatPolicy) greeting.features.methods.push('tools.effective');
       if (artifacts) greeting.features.methods.push('artifacts.list');
       this.options.onHelloOk(mutateHello ? mutateHello(greeting) : greeting);
     }
@@ -49,6 +51,15 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
         ? { sessionId: 'physical-session', runId: native.runId } : steerTarget };
       if (method === 'sessions.steerActive') return steerReceipt || {
         runId: native.runId, inputId: params.idempotencyKey, status: 'accepted', receiptPersisted: true };
+      if (method === 'tools.effective') return { agentId,
+        groups: [{ tools: chatPolicy.map(id => ({ id })) }] };
+      if (method === 'sessions.patch' && params.toolOverrides) {
+        session = { ...session, toolOverrides: params.toolOverrides,
+          toolRestrictionOwner: { deviceId: 'a'.repeat(64), sessionId: session.sessionId,
+            lifecycleRevision: session.lifecycleRevision } };
+        return { ok: true, key: native.sessionKey, entry: session };
+      }
+      if (method === 'sessions.patch' && loseChatPolicy) session = { ...session, toolOverrides: null };
       if (method === 'sessions.patch') return preference || { ok: true, key: native.sessionKey,
         entry: { sessionId: session?.sessionId || 'physical-session' } };
       if (method === 'artifacts.list') {
@@ -116,7 +127,8 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
   }
   const options = { env: { OPENCLAW_GATEWAY_URL: 'ws://inert-native-fixture',
     OPENCLAW_GATEWAY_PASSWORD: 'fixture', OPENCLAW_AGENT_TIMEOUT_MS: '20' },
-  clientPackages: { GatewayClient, PROTOCOL_VERSION: 4 }, deviceStore: { loadOrCreateDeviceIdentity: () => ({}) } };
+  clientPackages: { GatewayClient, PROTOCOL_VERSION: 4 },
+  deviceStore: { loadOrCreateDeviceIdentity: () => ({ deviceId: 'a'.repeat(64) }) } };
   options.nativeAgentAdmission = createNativeAgentAdmission(options);
   const adapter = createOpenClawRuntimeAdapter(options);
   return { calls, task, options, adapter, run: onLifecycleEvent =>
@@ -130,6 +142,38 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
+  await check('actual Chat dispatch verifies its exact native cap before sending and fails closed on extra tools', async () => {
+    for (const inventory of [CHAT_TOOLS, [...CHAT_TOOLS, 'browser'], undefined]) {
+      const f = fixture({ chatPolicy: inventory, describe: { session: {
+        key: sessionKeyFor('official-fixture'), sessionId: 'physical-session',
+        lifecycleRevision: 'revision', category: 'frost-chat',
+      } } });
+      f.task.repository_context.nativeAgent.envelope = { experience: 'chat' };
+      const result = await f.run();
+      assert.equal(result.ok, inventory === CHAT_TOOLS, JSON.stringify(result));
+      const send = f.calls.findIndex(call => call.method === 'chat.send');
+      if (inventory === CHAT_TOOLS) {
+        assert(send > f.calls.findIndex(call => call.method === 'tools.effective'));
+      } else {
+        assert.equal(send, -1, 'policy failures must prove no native turn was sent');
+        assert.equal(result.reason, 'native_chat_policy_unavailable');
+      }
+    }
+    const mismatch = fixture({ describe: { session: {
+      key: sessionKeyFor('official-fixture'), sessionId: 'physical-session', category: 'frost-chat',
+    } } });
+    mismatch.task.repository_context.nativeAgent.envelope = { experience: 'agent' };
+    assert.equal((await mismatch.run()).reason, 'native_experience_mismatch');
+    assert(!mismatch.calls.some(call => call.method === 'chat.send'));
+    const lost = fixture({ chatPolicy: CHAT_TOOLS, loseChatPolicy: true, describe: { session: {
+      key: sessionKeyFor('official-fixture'), sessionId: 'physical-session',
+      lifecycleRevision: 'revision', category: 'frost-chat',
+    } } });
+    lost.task.repository_context.nativeAgent.envelope = { experience: 'chat' };
+    assert.equal((await lost.run()).reason, 'native_chat_policy_unavailable');
+    assert(!lost.calls.some(call => call.method === 'chat.send'),
+      'a model-preference patch that loses restrictions must not permit execution');
+  });
   await check('new native task sessions retain the selected Frost experience category', async () => {
     const f = fixture({ describe: { session: null } });
     f.task.repository_context.nativeAgent.envelope = { experience: 'agent' };

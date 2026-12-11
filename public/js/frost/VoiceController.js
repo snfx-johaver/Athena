@@ -646,9 +646,9 @@ export class VoiceController {
     });
   }
 
-  queueBackgroundSpeech(text) {
+  queueBackgroundSpeech(text, isCurrent) {
     if (typeof text !== 'string' || !text.trim()) return;
-    this._backgroundSpeechQueue.push(text.trim());
+    this._backgroundSpeechQueue.push({ text: text.trim(), isCurrent });
     this._drainBackgroundSpeechQueue();
   }
 
@@ -663,7 +663,12 @@ export class VoiceController {
       }, 250);
       return;
     }
-    const text = this._backgroundSpeechQueue.shift();
+    const entry = this._backgroundSpeechQueue.shift();
+    if (typeof entry.isCurrent === 'function' && !entry.isCurrent()) {
+      this._drainBackgroundSpeechQueue();
+      return;
+    }
+    const text = entry.text;
     this._backgroundSpeechActive = true;
     Promise.resolve(this.speak(text, { voiceInput: false })).catch((error) => {
       console.error('[Frost] Background task speech failed:', error);

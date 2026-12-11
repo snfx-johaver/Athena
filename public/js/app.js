@@ -10648,6 +10648,34 @@
         },
       });
       document.addEventListener('visibilitychange', browserTaskPoller.visibilityChanged);
+      var chatReports = window.SNFXAgentTaskRecovery.createChatReports({
+        fetch: fetch,
+        storage: sessionStorage,
+        context: function() {
+          return window.SNFXNativeAgentModeEnabled === true && backgroundTasksEnabled
+            && experience === 'chat' && mcpAccountScope && currentConversationId
+            ? { account: mcpAccountScope, conversationId: currentConversationId } : null;
+        },
+        visibility: function() { return document.hidden ? 'hidden' : 'visible'; },
+        onError: function(error) { console.error('[Frost] Chat report-back unavailable:', error); },
+        onReport: function(task, context) {
+          var text = task.result_summary || ('Agent task ' + task.status
+            + (task.error_code ? ': ' + task.error_code : '.'));
+          appendMessage('assistant', text);
+          var spoken = text.replace(/\s+/g, ' ').trim();
+          if (spoken.length > 600) spoken = spoken.slice(0, 600) + ' More detail is available in Agent tasks.';
+          document.dispatchEvent(new CustomEvent('frost-response', { detail: {
+            text: spoken, backgroundTask: true,
+            isCurrent: function() {
+              return window.SNFXNativeAgentModeEnabled === true && backgroundTasksEnabled
+                && mcpAccountScope === context.account && experience === 'chat'
+                && currentConversationId === context.conversationId;
+            },
+          } }));
+        },
+      });
+      document.addEventListener('visibilitychange', chatReports.visibilityChanged);
+      chatReports.start();
 
       function invalidateBrowserTaskSnapshots() {
         browserTaskSnapshotGeneration += 1;
@@ -13651,7 +13679,7 @@
                 }
                 var durableResult = latest.result_summary
                   || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
-                if (backgroundMode || unconfirmedOutcomeReported) {
+                if ((backgroundMode || unconfirmedOutcomeReported) && taskExperience === 'chat') {
                   var completionText = latest.status === 'completed'
                     ? backgroundPhrase(objective, latest.result_summary ? 'generic' : 'noResult', 'complete')
                     : backgroundPhrase(objective, 'generic', latest.status === 'cancelled' ? 'cancelled' : 'failed');
@@ -13688,7 +13716,8 @@
                     }
                   }
                   document.dispatchEvent(new CustomEvent('frost-response', {
-                    detail: { text: completionText, backgroundTask: true },
+                    detail: { text: completionText, backgroundTask: true,
+                      isCurrent: function() { return ownsConversation() && experience === 'chat'; } },
                   }));
                 }
                 if (ownsConversation() && !forgeTask) {

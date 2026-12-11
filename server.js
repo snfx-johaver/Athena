@@ -1761,6 +1761,13 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     service: agentFabricService, repository: agentFabricRepository,
     requireToken: requireFrostActionRuntime, writeLimiter: frostIngestLimiter,
     audit: (...args) => dal.audit.log(...args),
+    readChatHistory: caller => nativeConversations.handoffHistory(caller),
+    prepareChatHandoff: async (caller, requestId) => {
+      const conversation = await nativeConversations.create(caller.owner, {
+        agentId: 'main', creationId: requestId, experience: 'agent', title: 'Chat handoff',
+      });
+      return { conversationId: conversation.id, model: conversation.effectiveModel };
+    },
   }));
   app.use('/api/frost/presentation', createFrostPresentationRouter({
     requireToken: requireFrostToken,

@@ -3,6 +3,7 @@
 const { nativeContinuation } = require('../lib/nativeAgentProjection');
 const { settleNativeOrphan } = require('../lib/nativeOrphanReconciliation');
 const { FORGE_DRAFT_APPROVAL } = require('../lib/forgeDelivery');
+const { UUID_RE } = require('./chatHistoryRepository');
 
 const AGENT_ALIASES = Object.freeze({
   'nexus-life': 'nexus',
@@ -227,6 +228,11 @@ function createAgentFabricRepository(pool) {
       await expireApprovals(owner);
       const params = [owner];
       let where = 't.owner = $1';
+      if (filters.chatHandoffConversationId !== undefined) {
+        if (!UUID_RE.test(filters.chatHandoffConversationId)) throw new Error('Invalid Chat report conversation');
+        params.push(filters.chatHandoffConversationId);
+        where += ` AND t.repository_context->'nativeAgent'->'chatHandoff'->>'conversationId' = $${params.length}`;
+      }
       if (filters.activity === true) {
         where += ` AND (t.activity_hidden_at IS NULL
           OR t.status NOT IN ('completed', 'failed', 'cancelled')
@@ -250,6 +256,15 @@ function createAgentFabricRepository(pool) {
           AND t.repository_context->'execution'->>'operation' IN ('implementation.plan', 'github.write')`;
       }
       params.push(Math.min(Math.max(parseInt(filters.limit, 10) || 100, 1), 200));
+      const limitParameter = params.length;
+      let reportPage = '';
+      if (filters.chatHandoffConversationId !== undefined && filters.chatReportOffset !== undefined) {
+        if (!Number.isSafeInteger(filters.chatReportOffset) || filters.chatReportOffset < 0) {
+          throw new Error('Invalid Chat report page');
+        }
+        params.push(filters.chatReportOffset);
+        reportPage = ` OFFSET $${params.length}`;
+      }
       const { rows } = await pool.query(
         `SELECT ${filters.forgeConversationId ? `(
                   SELECT a.status FROM frost_agent_approvals a
@@ -321,7 +336,7 @@ function createAgentFabricRepository(pool) {
                         ORDER BY child.created_at ASC LIMIT 3) c
                 ), '[]'::jsonb) AS children
          FROM frost_agent_tasks t WHERE ${where}
-         ORDER BY t.created_at DESC LIMIT $${params.length}`,
+         ORDER BY t.created_at DESC LIMIT $${limitParameter}${reportPage}`,
         params
       );
       return rows;

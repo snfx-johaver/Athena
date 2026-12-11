@@ -73,8 +73,19 @@ async function main() {
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(sequence, ['first', 'second']);
 
-  assert.match(frostSource, /e\.detail\.backgroundTask === true[\s\S]{0,180}?queueBackgroundSpeech\(clean\)/,
+  assert.match(frostSource, /e\.detail\.backgroundTask === true[\s\S]{0,180}?queueBackgroundSpeech\(clean, e\.detail\.isCurrent\)/,
     'background completion events must use the idle-aware speech queue');
+  const scoped = controllerWithTimers();
+  const scopedSpeech = [];
+  scoped.controller.speak = async text => { scopedSpeech.push(text); };
+  scoped.controller.isProcessing = true;
+  let inChat = true;
+  scoped.controller.queueBackgroundSpeech('Chat-only result', () => inChat);
+  inChat = false;
+  scoped.controller.isProcessing = false;
+  scoped.timers.shift().fn();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(scopedSpeech, [], 'queued Chat reports cannot speak after switching into Agent');
   const fastCompletion = voiceSource.match(/if \(agentResult\?\.backgroundTask\) \{([\s\S]*?)\n        \}/);
   assert.ok(fastCompletion, 'fast background completions must not enter the ordinary result speech path');
   assert.match(fastCompletion[1], /_continueConversation\(/,
