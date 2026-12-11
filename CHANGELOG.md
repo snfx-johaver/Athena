@@ -3,6 +3,26 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.116.0](https://github.com/snfx-johaver/Athena/compare/v5.115.0...v5.116.0) (2026-12-11)
+
+
+### Added
+
+* **agent:** queue configured local native turns ([#703](https://github.com/snfx-johaver/Athena/issues/703)) ([90ba677](https://github.com/snfx-johaver/Athena/commit/90ba677c86f8ea376ecdd3c879277326be7f5f30))
+* **chat:** add bounded Chat profile and Keeper recall ([#697](https://github.com/snfx-johaver/Athena/issues/697)) ([bf66776](https://github.com/snfx-johaver/Athena/commit/bf66776c4affd0610bd046ead0014bc79e9e1fd5))
+* **frost:** make ECHO a passive voice monitor ([#698](https://github.com/snfx-johaver/Athena/issues/698)) ([cbb18ea](https://github.com/snfx-johaver/Athena/commit/cbb18ea4ab703afebcd284f5b2d9b3efea70bd79))
+
+
+### Fixed
+
+* **frost:** decouple board targets from schedules ([2c89f2b](https://github.com/snfx-johaver/Athena/commit/2c89f2b5e95a6fc1e88a96ced94ea7de2a6b6586))
+* **wake:** preserve sources in capped wake briefing ([#700](https://github.com/snfx-johaver/Athena/issues/700)) ([97d6812](https://github.com/snfx-johaver/Athena/commit/97d6812c4caf39103a4fb958720192d247c2d7a1))
+
+
+### Documentation
+
+* **frost:** list passive ECHO monitor test ([#706](https://github.com/snfx-johaver/Athena/issues/706)) ([85fdde9](https://github.com/snfx-johaver/Athena/commit/85fdde99e2bcb3676cdd9c7f8303d3016ee94d13))
+
 ## [5.115.0](https://github.com/snfx-johaver/Athena/compare/v5.114.10...v5.115.0) (2026-12-11)
 
 
