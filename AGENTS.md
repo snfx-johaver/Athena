@@ -38,6 +38,13 @@ for that deploy attempt. `agent.wait` timeouts are not clearance evidence and
 not, by themselves, a reason to hold deploy execution. Owner decisions in a
 prompt are final for that run; sessions must not re-add a removed gate.
 
+## Session completion rule
+
+A session is finished only when every assigned item is **DONE** with live
+evidence. A blocker report is not terminal: resolve the blocker or request
+explicit unblocking from FORGE. FORGE must not archive a session while any
+assigned item remains open.
+
 ## Measurement principle
 
 One rule underneath all of it: **a success-shaped null is the dominant failure
