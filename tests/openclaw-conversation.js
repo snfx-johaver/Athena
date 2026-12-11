@@ -248,6 +248,46 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(rejected.code, 'native_session_unverified');
     assert.equal(foreign.calls.some(call => call.method === 'chat.send'), false);
   });
+  await check('task steering accepts its own run and rejects a different active run with HTTP 409', async () => {
+    const { randomUUID } = require('node:crypto');
+    const { createAgentRouter } = require('../lib/agentRouter');
+    for (const foreignRun of [false, true]) {
+      const f = fixture({
+        mutateHello: value => ({ ...value,
+          features: { methods: [...METHODS, 'sessions.steerTarget', 'sessions.steerActive'] } }),
+        ...(foreignRun ? { steerTarget: { sessionId: 'physical-session', runId: 'different-task-run' } } : {}),
+      });
+      Object.assign(f.task.repository_context.nativeAgent, {
+        binding: 'native-task-session-v1', agentId: 'main', executionMode: 'background',
+        sessionSeed: 'collision-control', sessionKey: sessionKeyFor('collision-control', 'main'),
+      });
+      Object.assign(f.task, { id: randomUUID(), owner: 'alice', runtime_id: 'openclaw', status: 'running' });
+      let stored;
+      const repository = {
+        async getTask(id, owner) { return id === f.task.id && owner === 'alice' ? f.task : null; },
+        async claimTaskMessage(_id, _owner, _messageId, fingerprint) { return { created: true, fingerprint }; },
+        async finishTaskMessage(_id, _messageId, _fingerprint, result) { stored = result; },
+        async addEvent(event) { return event; },
+      };
+      const service = createAgentFabric({ repository, adapters: new Map([['openclaw', f.adapter]]) });
+      const router = createAgentRouter({ service, repository, audit() {} });
+      const result = await new Promise((resolve, reject) => {
+        const res = {
+          statusCode: 200,
+          status(code) { this.statusCode = code; return this; },
+          json(payload) { resolve({ status: this.statusCode, payload }); },
+        };
+        router.handle({ method: 'POST', url: `/tasks/${f.task.id}/message`,
+          session: { username: 'alice' }, body: { message: 'Continue', messageId: randomUUID() } },
+        res, error => reject(error || new Error('Task message route did not respond')));
+      });
+      assert.equal(result.status, foreignRun ? 409 : 200);
+      assert.equal(stored.ok, !foreignRun);
+      assert.equal(f.calls.some(call => call.method === 'sessions.steerActive'), !foreignRun);
+      assert.equal(f.calls.some(call => call.method === 'chat.send'), false);
+      if (foreignRun) assert.equal(result.payload.code, 'native_steering_target_changed');
+    }
+  });
   await check('exact task steering preserves the active run and reports native acceptance, never completion', async () => {
     const f = fixture({ mutateHello: value => ({ ...value,
       features: { methods: [...METHODS, 'sessions.steerTarget', 'sessions.steerActive'] } }) });
