@@ -25,6 +25,20 @@ function fakeStream() {
 }
 
 (async () => {
+  const promptStates = { geolocation: 'prompt', microphone: 'prompt', camera: 'prompt' };
+  const initial = fakeWindow(promptStates);
+  let event;
+  let elementsCreated = 0;
+  initial.CustomEvent = class { constructor(type, options) { this.type = type; this.detail = options.detail; } };
+  initial.dispatchEvent = value => { event = value; };
+  initial.document = { createElement: () => { elementsCreated += 1; throw new Error('unexpected banner'); } };
+  await permissions.start(initial);
+  assert.deepEqual(initial.asked.media, [], 'page load must not request media');
+  assert.equal(initial.asked.location, 0, 'page load must not request location');
+  assert.equal(elementsCreated, 0, 'page load must not display a permission banner');
+  assert.equal(event.type, 'snfx:site-permissions');
+  assert.deepEqual(event.detail, promptStates);
+
   // Only "prompt" states are requested, in one media call, and captured tracks stop at once.
   const stream = fakeStream();
   const win = fakeWindow({ geolocation: 'prompt', microphone: 'prompt', camera: 'prompt' }, { stream });
