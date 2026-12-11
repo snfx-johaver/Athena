@@ -9,15 +9,25 @@ Source: *Frost now.pptx* (deck dated 07-12-2026, boards revised; text regenerate
 - **Operator:** physical council lead. Sets priorities and approves only irreversible actions: send, pay, delete.
 - **Frost:** virtual council lead.
 - **"Send" includes any external write:** publishing, messaging, payments, deletions and creating a GitHub issue from a FORGE draft.
+- **Owner closeout authority:** When an owner explicitly requests full autonomous closeout, FORGE may merge, release, deploy, restart and roll back for that run, subject to the current session's instructions and permission model. Request platform-native approvals through their tool flow and continue independent work. Work around or reassign non-physical blockers. Report lane state, next action and evidence in the issue ledger.
 
-### Modes (Frost AI site)
+### Frost modes (binding target behavior)
+
+- **Chat:** Use the fast profile (local 4B, 16k context), with a narrow deterministic tool set. Code-enforced widget display verbs present widgets; weather questions receive spoken answers. Hand off multi-step, research, irreversible or low-confidence work to Agent via the standard task flow with immediate spoken acknowledgment. Keep follow-up listening open for about eight seconds after speech, extending while speech is detected. Frontier is manual outside Code mode.
+- **Agent:** Use the main profile (local 27B, 32k context), with one active lens tool group loaded by native `tool_search` from `agent-execution-contracts.json`. Browser capability is enabled here, never in Chat. If 27B is unavailable or busy, ask once whether to wait locally or run that task on frontier; do not persist that answer as a preference. Return responses in Agent context, without unsolicited report-back into Chat.
+- **Code:** Run on frontier without a model-switch prompt. Convert requests into issues, assigned coding-agent execution, streamed status and PR result links; parallel requests become parallel issue lanes.
+- **Background monitors:** SENTINEL and ECHO run passively outside conversation turns, queuing fix tasks into GRID/FORGE lanes without blocking voice or chat.
+
+### Current mode paths (Frost AI site)
+
+The following paths describe current behavior where it differs from the binding target above.
 
 | Mode | Path | Long work |
 |---|---|---|
 | **Chat** | Quick replies use the selected provider and enabled MCP profiles. Native OpenClaw turns use the existing durable task and retain their conversation identity. | Acknowledge promptly; tool work expected to exceed 3 seconds moves to the existing durable task in the background, with progress and a later result or failure. "Stop that" can cancel an active task. |
 | **Agent** | Text and voice via `/api/frost/tasks` → agentRouter / agentFabric → native OpenClaw turn. | Durable background task, steer / cancel by chat or voice. |
 | **Code: Quick** | Native OpenClaw turn as Frost's main identity in an isolated managed worktree; 2 to 15 min timeout (default 10). | Runs in the turn; result appears in Changes. |
-| **Code: Deliver** | FORGE drafts the issue (tool-free plan); the operator confirms once; Athena creates one labelled issue assigned to GitHub Copilot with a dedicated server token. | Durable FORGE task; Copilot builds the PR; board tracks PR and CI. FORGE never merges or deploys. |
+| **Code: Deliver** | FORGE drafts the issue (tool-free plan); the operator confirms once; Athena creates one labelled issue assigned to GitHub Copilot with a dedicated server token. | Durable FORGE task; Copilot builds the PR; board tracks PR and CI. Outside an explicitly delegated owner closeout, FORGE does not merge or deploy. |
 
 `frost.backgroundTasks` (Admin: **Background Tasks**, default ON) enables background task handling in Chat, Agent and Code; Off restores legacy routing. It is separate from Keeper **Background AI** (default Off).
 
@@ -163,7 +173,7 @@ A board lives either under **Boards** (listed by persona) or in the persona's ow
 
 **Goal:** FORGE is Frost's engineering, creation & delivery lens.
 
-**What Frost does:** Code mode. Quick: small edits in an isolated worktree. Deliver: drafts an issue, creates it on confirmation and assigns GitHub Copilot; tracks PRs & CI to merge. Never merges or deploys.
+**What Frost does:** Code mode. Quick: small edits in an isolated worktree. Deliver: drafts an issue, creates it on confirmation and assigns GitHub Copilot; tracks PRs & CI to merge. Merges or deploys only when explicitly delegated for owner closeout.
 
 **Used when:** Build, fix, prototype, automate, document, status, blocker or CI failure
 
