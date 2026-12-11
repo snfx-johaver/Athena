@@ -11598,6 +11598,41 @@
         return Promise.resolve(null);
       }
 
+      function startNativeBrowserTask(text, surface, signal) {
+        if (signal && signal.aborted) return Promise.resolve(null);
+        var taskSurface = surface || 'text';
+        var last = chatHistory[chatHistory.length - 1];
+        if (!last || last.role !== 'user' || last.content !== text) {
+          appendMessage('user', text);
+          chatHistory.push({ role: 'user', content: text, channel: 'agent' });
+          persistDurableMessage('user', text, { mode: interactionMode, provider: 'openclaw' });
+        } else {
+          last.channel = 'agent';
+        }
+        if (taskSurface === 'text') {
+          inputEl.value = '';
+          inputEl.style.height = 'auto';
+        }
+        var requestPath = publishRequestPath('agent-task', text, taskSurface, { runtimeId: 'openclaw' });
+        if (window.SNFXNativeAgentModeEnabled !== true || interactionMode !== 'agent') {
+          var modeError = 'Native OpenClaw Browser tasks require Agent mode.';
+          updateRequestPath('failed', null, requestPath.id);
+          appendMessage('assistant', modeError);
+          return Promise.resolve(null);
+        }
+        var backgroundTasksOn = typeof backgroundTasksEnabled !== 'undefined'
+          && backgroundTasksEnabled === true;
+        if (!backgroundTasksOn) {
+          var error = 'Native OpenClaw Browser tasks are unavailable because background tasks are disabled.';
+          updateRequestPath('failed', null, requestPath.id);
+          appendMessage('assistant', error);
+          return Promise.resolve(null);
+        }
+        var task = doAgentTask(text, taskSurface, 'openclaw', signal || null, { backgroundTask: true });
+        return typeof acknowledgeBackgroundTask === 'function'
+          ? acknowledgeBackgroundTask(task, text) : task;
+      }
+
       function continueBrowserTask(text, surface) {
         if (!canContinueBrowserTask()) return Promise.resolve(null);
         var conversationGeneration = browserConversationGeneration;
@@ -11661,7 +11696,6 @@
       }
 
       window._frostTryBrowserTask = function(text) {
-        if (window.SNFXNativeAgentModeEnabled === true) return null;
         if (activeBrowserTask && isBrowserFollowUp(text)
             && (['completed', 'failed', 'stopped'].indexOf(activeBrowserTask.status) === -1
               || !isExplicitBrowserTask(text))) {
@@ -11670,6 +11704,7 @@
             : rejectBusyBrowserFollowUp(text, 'voice');
         }
         if (!isExplicitBrowserTask(text)) return null;
+        if (window.SNFXNativeAgentModeEnabled === true) return startNativeBrowserTask(text, 'voice');
         return browserWorkerCutoverEnabled
           ? startBrowserTask(text, 'voice')
           : unavailableBrowserTask(text, 'voice');
@@ -11891,6 +11926,9 @@
               ? queueNativeBrowserNavigation(text, 'voice')
               : !attachments.length && tryNativeBrowserNavigation(text, signal);
             if (navigation) return navigation;
+            if (!attachments.length && isExplicitBrowserTask(text)) {
+              return startNativeBrowserTask(text, 'voice', signal);
+            }
             var nativeLast = chatHistory[chatHistory.length - 1];
             if (!nativeLast || nativeLast.role !== 'user' || nativeLast.content !== text) {
               chatHistory.push({ role: 'user', content: text, channel: 'agent' });
@@ -12254,6 +12292,9 @@
             });
             return;
           }
+          if (!attachments.length && isExplicitBrowserTask(text)) {
+            return startNativeBrowserTask(text, 'text');
+          }
           var objective = text || 'Please review the attached files.';
           var displayed = objective + (attachments.length
             ? '\n\nAttached: ' + attachments.map(function(file) { return file.fileName; }).join(', ') : '');
@@ -12385,9 +12426,14 @@
           if (canContinueBrowserTask()) continueBrowserTask(text, 'text');
           else rejectBusyBrowserFollowUp(text, 'text');
         } else if (isExplicitBrowserTask(text)) {
-          userHistoryEntry.channel = 'browser';
-          if (browserWorkerCutoverEnabled) startBrowserTask(text, 'text');
-          else unavailableBrowserTask(text, 'text');
+          if (window.SNFXNativeAgentModeEnabled === true) {
+            userHistoryEntry.channel = 'agent';
+            startNativeBrowserTask(text, 'text');
+          } else {
+            userHistoryEntry.channel = 'browser';
+            if (browserWorkerCutoverEnabled) startBrowserTask(text, 'text');
+            else unavailableBrowserTask(text, 'text');
+          }
         } else if (isExplicitAgentDelegation(text)) {
           userHistoryEntry.channel = 'agent';
           var delegatedTextTask = useBackgroundTasks

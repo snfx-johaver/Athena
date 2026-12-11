@@ -685,7 +685,6 @@ function createAgentFabricRepository(pool) {
            UPDATE frost_agent_tasks t
            SET status = 'running', started_at = COALESCE(started_at, NOW()), updated_at = NOW()
            WHERE t.id = $1 AND t.runtime_id = $2 AND t.status = 'queued'
-             AND t.updated_at > NOW() - INTERVAL '30 minutes'
              AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
              AND (NOT (lower(t.agent_id) IN ('forge', 'forge-life')
                  AND COALESCE(t.repository_context->'execution'->>'operation', '') = 'github.write')
@@ -708,11 +707,10 @@ function createAgentFabricRepository(pool) {
       return rows[0] || null;
     },
 
-    async listUnclaimedNativeTasks(afterId = null) {
+    async listUnclaimedDispatchTasks(afterId = null) {
       const { rows } = await pool.query(
         `SELECT t.id FROM frost_agent_tasks t
-         WHERE t.runtime_id = 'openclaw' AND t.status = 'queued'
-           AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+         WHERE t.status = 'queued'
            AND ($1::uuid IS NULL OR t.id > $1::uuid)
            AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
          ORDER BY t.id LIMIT 100`, [afterId]);
@@ -721,13 +719,16 @@ function createAgentFabricRepository(pool) {
 
     async recoverNativeTasks(activeTaskIds = []) {
       const { rows } = await pool.query(
-        `UPDATE frost_agent_tasks
+        `UPDATE frost_agent_tasks t
          SET current_activity = 'Native outcome unknown; reconciliation required',
              cancellation_state = CASE WHEN status = 'cancellation_requested' THEN 'unconfirmed'
                ELSE cancellation_state END
          WHERE repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
            AND status IN ('queued', 'running', 'delegated', 'cancellation_requested', 'waiting_for_approval')
            AND updated_at <= NOW() - INTERVAL '30 minutes'
+           AND (status <> 'queued' OR EXISTS (
+             SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id
+           ))
            AND current_activity IS DISTINCT FROM 'Native outcome unknown; reconciliation required'
            AND NOT (id = ANY($1::uuid[]))
          RETURNING id`,
@@ -762,6 +763,18 @@ function createAgentFabricRepository(pool) {
            ) r ON TRUE
            WHERE t.status IN ('queued', 'running', 'cancellation_requested')
              AND t.updated_at <= NOW() - INTERVAL '30 minutes'
+             AND (t.status <> 'queued' OR r.task_id IS NOT NULL OR (
+               lower(t.agent_id) IN ('forge', 'forge-life')
+               AND COALESCE(t.repository_context->'execution'->>'operation', '') = 'github.write'
+               AND NOT EXISTS (
+                 SELECT 1 FROM frost_agent_approvals a
+                 JOIN frost_agent_tasks draft ON draft.id = a.task_id
+                 WHERE a.id::text = t.repository_context->>'forgeApprovalId'
+                   AND a.source_kind = $2 AND a.action_type = 'github.write'
+                   AND a.metadata->>'deliveryTaskId' = t.id::text AND a.expires_at > NOW()
+                   AND a.status = 'approved' AND a.decided_by = t.owner AND draft.owner = t.owner
+               )
+             ))
              AND NOT (t.repository_context ? 'handoffOutcome')
              AND COALESCE(t.repository_context->'nativeAgent'->>'origin', '') <> 'openclaw-native-v1'
              AND NOT (t.id = ANY($1::uuid[]))
@@ -821,7 +834,7 @@ function createAgentFabricRepository(pool) {
            FROM recovered RETURNING *
          )
          SELECT * FROM audit`,
-        [activeTaskIds]
+        [activeTaskIds, FORGE_DRAFT_APPROVAL]
       );
       return rows;
     },

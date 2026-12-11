@@ -20,7 +20,7 @@
     <div class="node a"><span class="dot" data-arch-node="agent-fabric-store"></span>
       <div class="t">PostgreSQL</div><div class="d">Owner-scoped conversations, task outcomes and audit records.</div></div>
     <div class="node a"><span class="dot" data-arch-node="agent-dispatch-queue"></span>
-      <div class="t">Redis / BullMQ</div><div class="d">Dispatch, not durable truth. Failed dispatch remains a failed task.</div></div>
+      <div class="t">PostgreSQL task dispatcher</div><div class="d">Queued rows are atomically claimed; restart recovery does not replay claimed tasks.</div></div>
   </div>
 </div>
 <!-- fabric-constraints:start -->
