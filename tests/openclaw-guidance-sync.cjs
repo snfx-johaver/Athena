@@ -74,7 +74,8 @@ async function main() {
     assert.doesNotMatch(nativeFiles['AGENTS.md'], /`(?:tool_call|dispatch_action)\(/);
     assert.match(nativeFiles['AGENTS.md'], /Ask only before external send, pay or delete/);
     assert.match(nativeFiles['AGENTS.md'], /FORGE's durable task API and approved native-turn executor/);
-    assert.match(nativeFiles['AGENTS.md'], /ECHO monitors voice latency\/playback outside turns/);
+    assert.match(nativeFiles['AGENTS.md'], /ECHO watches voice off-turn; no replies or blocking/);
+    assert.match(nativeFiles['FROST.md'], /ECHO monitors voice latency and playback outside conversation turns\. Service issues go to GRID; app fixes go to FORGE/);
     assert.match(nativeFiles['AGENTS.md'], /SENTINEL queues fixes for GRID, never blocks Frost/);
     assert.match(nativeFiles['AGENTS.md'], /Live source > Keeper fact > recall/);
     assert.doesNotMatch(nativeFiles['AGENTS.md'], /\bHUB\b|\bScout\b|work\/private/);
@@ -92,7 +93,7 @@ async function main() {
     assert.match(nativeFiles['frost-writing.md'], /Mark the answer unsourced\. No apology or canned failure preamble/);
     assert.match(nativeFiles['frost-toolsuse.md'], /widget owns its normal source loading/);
     assert.match(nativeFiles['frost-toolsuse.md'], /not verified rendering or source health/);
-    assert.match(nativeFiles['AGENTS.md'], /readable names; keep IDs\/metadata in Activity unless needed/);
+    assert.match(nativeFiles['AGENTS.md'], /readable names; keep IDs\/metadata in Activity unless requested or needed for a user decision/);
     assert.doesNotMatch(nativeFiles['frost-writing.md'], /Keep routine execution details in Activity/);
     assert.doesNotMatch(nativeFiles['FROST.md'], /Answer directly; delegate|Act, observe and adapt/);
     assert.doesNotMatch(nativeFiles['frost-memory-strategy.md'], /exact returned ID|tool_call/);

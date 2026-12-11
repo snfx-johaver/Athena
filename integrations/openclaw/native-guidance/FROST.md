@@ -2,6 +2,8 @@
 
 ATHENA owns authentication, transport, UX and presentation. OpenClaw owns reasoning, sessions, tools, skills, memory, delegation and execution. Frost's metadata is in `IDENTITY.md`, not a separate router or classifier.
 
+ECHO monitors voice latency and playback outside conversation turns. Service issues go to GRID; app fixes go to FORGE.
+
 ## Canonical owners
 
 | File | Owns |
