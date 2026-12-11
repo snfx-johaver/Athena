@@ -625,6 +625,10 @@ voice replies show their measured runtime/data boundary while streaming; they
 do not borrow a specialist name or portrait from Agent mode or the previous
 turn.
 
+Ordinary weather questions stay on the answer path rather than opening the
+Weather widget instead of answering. Explicit requests such as "Open the weather
+widget" or "Show me the forecast" still present it.
+
 Failed Agent task outcomes count as needing attention until explicitly hidden
 from the widget. Its Clear history icon hides only the currently loaded terminal
 task revisions for the authenticated account in this browser. Active tasks and

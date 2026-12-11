@@ -389,7 +389,12 @@ test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count p
     searches.push(query);
     assert.match(query, /^repo:owner\/first repo:owner\/second /);
     if (query.includes('review-requested:')) assert.match(query, /review-requested:reader/);
-    if (query.includes('assignee:')) assert.match(query, /assignee:reader/);
+    if (query.includes('assignee:')) {
+      assert.match(query, /assignee:reader/);
+      if (!/ is:(?:issue|pr) /.test(query)) return { ok: false, status: 422 };
+      return { ok: true, json: async () => ({ total_count: query.includes('is:issue') ? 3 : 4,
+        incomplete_results: false }) };
+    }
     return { ok: true, json: async () => ({ total_count: 7, incomplete_results: false }) };
   } });
   const config = profiles.defaults();
@@ -403,20 +408,43 @@ test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count p
   assert.deepEqual(result.data.github.repositories, ['owner/first', 'owner/second']);
   await f.request('/greeting?profile=briefing&hour=10');
   assert.match(result.data.text, /7 open pull requests; 7 with failing commit status; CI checks: 2 failing among 7 checked; 7 review requests and 7 assigned items/);
-  assert.equal(searches.length, 5);
+  assert.equal(searches.length, 6);
   assert(searches.some(query => /is:issue is:open created:>=/.test(query)));
   assert(searches.some(query => /is:pr is:open$/.test(query)));
   assert(searches.some(query => /is:pr is:open status:failure$/.test(query)));
   assert(searches.some(query => /is:pr is:open review-requested:reader$/.test(query)));
-  assert(searches.some(query => /is:open assignee:reader$/.test(query)));
-  assert.equal(calls, 10, 'Concurrent/repeated wakes reuse the bounded GitHub evidence');
+  assert(searches.some(query => /is:issue is:open assignee:reader$/.test(query)));
+  assert(searches.some(query => /is:pr is:open assignee:reader$/.test(query)));
+  assert.equal(calls, 11, 'Concurrent/repeated wakes reuse the bounded GitHub evidence');
   const welcome = await f.request('/greeting?profile=welcome&hour=9');
   assert.match(welcome.data.text, /last 12 hours: 7/, 'Enabling briefings must also work with the default wake card');
   const before = credentialReads;
   await f.request('/greeting?profile=ready&hour=9');
   assert.equal(credentialReads, before, 'Unconditional cards must not enter the briefing path, even with cached data');
-  assert.equal(calls, 10, 'Unconditional cards do not make contextual requests');
+  assert.equal(calls, 11, 'Unconditional cards do not make contextual requests');
   assert.equal((await f.request('/greeting?profile=welcome&hour=24')).status, 400);
+});
+
+test('a failed assigned issue or pull-request count never produces a partial assignment total', async t => {
+  for (const failedKind of ['issue', 'pr']) {
+    const f = await fixture(t, { fetchImpl: async url => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/graphql') return { ok: true, json: async () => ciResponse(['SUCCESS']) };
+      if (parsed.pathname.startsWith('/repos/')) return { ok: true, json: async () => [] };
+      if (parsed.pathname === '/user') return { ok: true, json: async () => ({ login: 'reader' }) };
+      const query = parsed.searchParams.get('q');
+      if (query.includes('assignee:') && query.includes(`is:${failedKind} `)) return { ok: false, status: 403 };
+      return { ok: true, json: async () => ({ total_count: 1, incomplete_results: false }) };
+    } });
+    const config = profiles.defaults();
+    config.github.enabled = true;
+    await f.save(config);
+    const greeting = await f.request('/greeting?profile=briefing&hour=9');
+    assert.equal(greeting.status, 200);
+    assert.equal(greeting.data.github, null);
+    assert.equal(greeting.data.warning, 'GitHub unavailable.');
+    assert.doesNotMatch(greeting.data.text, /\d+ assigned items/);
+  }
 });
 
 test('public repositories work without credentials and Admin checks validate unsaved settings without persisting them', async t => {
@@ -501,6 +529,8 @@ test('CI read is bounded and partial failures do not suppress PRs, reviews or th
       if (parsed.pathname === '/user') return { ok: true, json: async () => ({ login: 'reader' }) };
       const query = parsed.searchParams.get('q');
       if (query.includes('status:failure')) return { ok: false, status: 403 };
+      if (query.includes('assignee:')) return { ok: true,
+        json: async () => ({ total_count: 1, incomplete_results: false }) };
       return { ok: true, json: async () => ({ total_count: 2, incomplete_results: false }) };
     } });
     const config = profiles.defaults();
@@ -581,7 +611,7 @@ test('one wake speaks GitHub and live Communication without reintroducing a stal
         if (parsed.pathname === '/user') return { ok: true, json: async () => ({ login: 'reader' }) };
         const query = parsed.searchParams.get('q');
         const total = query.includes('status:failure') ? 1 : query.includes('review-requested:') ? 2
-          : query.includes('assignee:') ? 3 : query.includes('is:pr') ? 4 : 0;
+          : query.includes('assignee:') ? (query.includes('is:issue') ? 1 : 2) : query.includes('is:pr') ? 4 : 0;
         return { ok: true, json: async () => ({ total_count: total, incomplete_results: false }) };
       },
     });

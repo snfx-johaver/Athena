@@ -171,10 +171,6 @@ export function weatherPresentationIntent(text) {
   if (negated.test(input)) return false;
   if (/\b(?:weather|forecast|temperature)\s+(?:in|for|at)\s+[a-z]/i.test(input)) return false;
   if (/\b(?:time|clock)\b/i.test(input)) return false;
-  if (/^(?:please\s+)?(?:what(?:'s| is)\s+(?:the\s+)?weather(?:\s+(?:like|outside|today))?|how(?:'s| is)\s+(?:the\s+)?weather(?:\s+(?:outside|today))?|what(?:'s| is)\s+(?:the\s+)?forecast|what(?:'s| is)\s+(?:the\s+)?temperature\s+outside|hoe\s+is\s+het\s+weer|wat\s+is\s+de\s+weersverwachting)\s*[?.!]*$/i.test(input)) {
-    return true;
-  }
-
   return new RegExp(
     `\\b(?:show|open|display|reveal|bring\\s+up|pull\\s+up|toon|laat\\s+zien)\\b[^.!?]{0,40}\\b${weatherTarget}\\b`,
     'i'
