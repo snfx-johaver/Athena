@@ -13721,7 +13721,7 @@
           });
           if (nativeTurn && !backgroundMode
               && !['greeting', 'identity'].includes(window.FrostPersona?.simpleCommandKind?.(objective))) {
-            // Admission owns the acknowledgement; only a sub-second final reply suppresses it.
+            // Admission owns the acknowledgement; a final reply before this deadline suppresses it.
             nativeAdmissionTimer = setTimeout(function() {
               nativeAdmissionTimer = null;
               if (nativeTaskFinished || turn.interrupted || unconfirmedOutcomePending
