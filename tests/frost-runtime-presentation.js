@@ -532,6 +532,9 @@ async function main() {
     for (const text of ['What time is it?', "What's the weather today?"]) {
       contextualListener({ detail: { text }, cancelable: false });
     }
+    assert.deepEqual(presentations.map(action => action.widgetId), ['clock'],
+      'Ordinary weather questions stay on the answer path without opening Weather');
+    contextualListener({ detail: { text: 'Show the weather' }, cancelable: false });
     assert.deepEqual(presentations.map(action => action.widgetId), ['clock', 'weather']);
     for (const action of presentations) assert.deepEqual([...action.behavior], ['open', 'expand', 'focus', 'highlight']);
     contextualListener({ detail: { text: 'Do not open the clock' }, cancelable: false });
