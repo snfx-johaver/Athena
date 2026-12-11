@@ -38,6 +38,7 @@ const { createKeeperRouter } = require('./lib/keeperRouter');
 const { createKeeperNativeRouter } = require('./lib/keeperNativeRouter');
 const { createKeeperRepository } = require('./migrate/keeperRepository');
 const { createKeeperExtensions } = require('./lib/keeperExtensions');
+const { createKeeperChatContext } = require('./lib/keeperChatContext');
 const { createKeeperGraphSyncService } = require('./lib/keeperGraphSyncService');
 const { createKeeperAthenaEnrichment } = require('./lib/keeperAthenaEnrichment');
 const { createKeeperContentDiscovery, MANUAL_NATIVE_TIMEOUT_MS } = require('./lib/keeperContentDiscovery');
@@ -1667,6 +1668,7 @@ function frostInteractiveAuth(req, res, next) {
 
 let keeperGraphSync = null;
 let keeperContentDiscovery = null;
+let keeperChatContext = null;
 const keeperDiagnostic = event => logger.info('keeper', 'Keeper transaction diagnostic', event);
 let activeFrostRequests = 0;
 let echoReceipts = null;
@@ -1694,6 +1696,16 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   });
   const keeperExtensions = createKeeperExtensions(keeperPool, {
     embeddingConfig: getKeeperEmbeddingConfig, onDiagnostic: keeperDiagnostic,
+  });
+  keeperChatContext = createKeeperChatContext({
+    search: (query, options) => keeperExtensions.search(
+      PRIVATE_KEEPER_OWNER,
+      { query, limit: options.limit },
+      { signal: options.signal, timeoutMs: options.timeoutMs },
+    ),
+    onError: error => logger.info('keeper', 'Chat recall unavailable', {
+      code: keeperDiagnosticCode(error),
+    }),
   });
   const keeperInteractiveBusy = async () => activeFrostRequests > 0 || (await keeperPool.query(
     `SELECT EXISTS(SELECT 1 FROM frost_agent_tasks WHERE runtime_id='openclaw'
@@ -9623,13 +9635,6 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       });
     }
     const allowControl = homeAssistantDecision.capabilityProfiles.includes('home-control');
-    if (allowControl) {
-      return res.status(503).json({
-        error: 'Home Assistant controls require a bounded routine-control runtime policy',
-        provider: 'openclaw',
-        reason: 'homeassistant_control_policy_unavailable',
-      });
-    }
     const openclawStartedAt = Date.now();
     const openclawAbort = new AbortController();
     const unbindClientAbandonment = bindClientAbandonment(req, res, openclawAbort);
@@ -9653,7 +9658,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     try {
       result = await runOpenclawAgentTurn({
         env: getGatewayEnv(),
-        ...homeAssistantRuntimePolicy(),
+        ...homeAssistantRuntimePolicy({ allowControl }),
         messages: withResponsePolicyDetails([
           {
             role: 'system',
@@ -9767,6 +9772,34 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     : await withSiteRag(boardMessages, req, res);
   if (stopIfChatRequestEnded()) return undefined;
   const responseModelMessages = withResponsePolicyDetails(modelMessages, responsePolicyDetails);
+  const mcpRequested = req.body.mcp === true || directToolRequirement.mode === 'required';
+  const keeperContextEligible = provider === 'openclaw'
+    && !conversationOnly
+    && req.body.surface !== 'voice'
+    && !mcpRequested
+    && mcpBoundary.privateMcpAllowed
+    && mcpBoundary.reason !== 'public-source-request';
+  if (keeperContextEligible) {
+    const recall = keeperChatContext
+      ? await keeperChatContext(latestUserText)
+      : { status: 'unavailable', context: '' };
+    res.setHeader('X-SNFX-Keeper-Recall', recall.status);
+    if (recall.context) {
+      let latestPromptIndex = -1;
+      for (let index = responseModelMessages.length - 1; index >= 0; index--) {
+        if (responseModelMessages[index].role === 'user') {
+          latestPromptIndex = index;
+          break;
+        }
+      }
+      if (latestPromptIndex >= 0) {
+        responseModelMessages.splice(latestPromptIndex, 0, {
+          role: 'system',
+          content: recall.context,
+        });
+      }
+    }
+  }
 
   // ---- MCP TOOL PATH ----
   //
@@ -9780,7 +9813,6 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   // When this branch is not taken, every line below it is exactly the code
   // that shipped before — the blind pump included. There is no shared path to
   // regress.
-  const mcpRequested = req.body.mcp === true || directToolRequirement.mode === 'required';
   if (mcpBoundary.privateMcpAllowed && mcpRequested) {
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
@@ -10272,7 +10304,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           messages: responseModelMessages,
           sessionId: conversationOnly
             ? `${req.sessionID}:conversation:v1` : req.sessionID,
-          ...(conversationOnly ? { toolPolicy: 'none', preflightTools: true } : {}),
+          toolPolicy: 'none',
+          preflightTools: true,
           clientVersion: pkg.version,
           signal: openclawAbort.signal,
         });

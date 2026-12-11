@@ -11,6 +11,7 @@ const {
   HOME_ASSISTANT_ROUTE_TOOL_NAME,
   HOME_ASSISTANT_ROUTE_TOOL,
   HOME_ASSISTANT_READ_TOOLS,
+  HOME_ASSISTANT_CONTROL_TOOLS,
   createHomeAssistantClassifierCallAccumulator,
   hasHomeAssistantProfile,
   homeAssistantContext,
@@ -112,9 +113,27 @@ check('home read admission excludes mutations and isolates read/control and lega
   assert.deepStrictEqual(policy.requiredToolPrefixes, ['homeassistant__']);
   assert.ok(policy.allowedTools.includes('homeassistant__ha_get_state'));
   assert.ok(!policy.allowedTools.some(name => /call_service|bulk_control|eval_template|config_|[*]/.test(name)));
+  const controlPolicy = homeAssistantRuntimePolicy({ allowControl: true });
+  assert.deepStrictEqual(HOME_ASSISTANT_CONTROL_TOOLS, ['homeassistant__ha_call_service']);
+  assert.deepStrictEqual(controlPolicy.allowedTools, [
+    ...HOME_ASSISTANT_READ_TOOLS, ...HOME_ASSISTANT_CONTROL_TOOLS,
+  ]);
+  assert.ok(!controlPolicy.allowedTools.some(name => /bulk_control|eval_template|config_|[*]/.test(name)));
   assert.notStrictEqual(homeAssistantSessionId('private', false), 'private');
   assert.notStrictEqual(homeAssistantSessionId('private', false), homeAssistantSessionId('private', true));
   assert.notStrictEqual(homeAssistantSessionId('private', false), homeAssistantSessionId('other', false));
+});
+
+check('normal OpenClaw Chat is tool-free; explicit private MCP requests keep their separate path', () => {
+  const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const chatStart = server.indexOf("} else if (provider === 'openclaw') {");
+  const chatEnd = server.indexOf("\n    } else {", chatStart);
+  assert.ok(chatStart >= 0 && chatEnd > chatStart);
+  const chatRoute = server.slice(chatStart, chatEnd);
+  assert.match(chatRoute, /toolPolicy: 'none',\s*preflightTools: true/);
+  assert.doesNotMatch(chatRoute, /allowedTools:\s*\[/);
+  assert.match(server, /...homeAssistantRuntimePolicy\(\{ allowControl \}\)/);
+  assert.doesNotMatch(server, /homeassistant_control_policy_unavailable/);
 });
 
 check('read outcomes need successful owning tool evidence and cannot smuggle control receipts', () => {
@@ -991,11 +1010,14 @@ async function executionControls() {
   assert.ok(branchStart > 0 && branchEnd > branchStart);
   const branch = server.slice(branchStart, branchEnd);
   const { createChatStreamParser } = require('../public/js/frost/chatStream');
-  for (const scenario of ['verified', 'verified-constrained', 'missing-evidence', 'write-receipt', 'invalid-receipt', 'upstream-failure', 'throw', 'control-unavailable']) {
+  for (const scenario of ['verified', 'verified-control', 'verified-constrained', 'missing-evidence',
+    'write-receipt', 'invalid-receipt', 'upstream-failure', 'throw']) {
     const headers = new Map();
     const frames = [];
+    const allowControl = scenario === 'verified-control';
     const latestUserText = scenario === 'verified-constrained'
-      ? 'Read office lights in one sentence' : 'Read office lights';
+      ? 'Read office lights in one sentence'
+      : allowControl ? 'Turn on the office light' : 'Read office lights';
     const responsePolicyDetails = responsePolicyDetailsMessage(latestUserText);
     let headersSent = false;
     let cleared = false;
@@ -1012,7 +1034,7 @@ async function executionControls() {
     const sandbox = {
       AbortController, AbortSignal,
       chatRequestSignal: new AbortController().signal,
-      homeAssistantDecision: { capabilityProfiles: scenario === 'control-unavailable'
+      homeAssistantDecision: { capabilityProfiles: allowControl
         ? ['home-read', 'home-control'] : ['home-read'] },
       res: response,
       req: { session: { save: callback => callback() }, sessionID: 'test' },
@@ -1047,9 +1069,11 @@ async function executionControls() {
         assert.strictEqual(options.agentId, 'hearth');
         assert.strictEqual(options.preflightTools, true);
         assert.strictEqual(options.collectToolAudit, true);
-        assert.deepStrictEqual(options.allowedTools, HOME_ASSISTANT_READ_TOOLS);
-        assert.strictEqual(options.sessionId, homeAssistantSessionId('test', false));
-        assert.notStrictEqual(scenario, 'control-unavailable', 'unbounded control cannot reach inference');
+        assert.deepStrictEqual(options.allowedTools, [
+          ...HOME_ASSISTANT_READ_TOOLS,
+          ...(allowControl ? HOME_ASSISTANT_CONTROL_TOOLS : []),
+        ]);
+        assert.strictEqual(options.sessionId, homeAssistantSessionId('test', allowControl));
         assert.match(options.messages[0].content, /^ATHENA RESPONSE AND SOURCE POLICY:/);
         assert.strictEqual(options.messages.length, scenario === 'verified-constrained' ? 3 : 2);
         if (scenario === 'verified-constrained') {
@@ -1063,28 +1087,27 @@ async function executionControls() {
           reason: 'agent_failed',
           text: scenario === 'invalid-receipt'
             ? 'Done, trust me.'
-            : `${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(scenario === 'write-receipt'
-              ? validReceipt() : readReceipt())}`,
-          toolEvents: scenario === 'missing-evidence' ? [] : [{
-            toolName: 'homeassistant__ha_get_state', action: 'tool.action.finished', status: 'succeeded',
-          }],
+            : `${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(
+              scenario === 'verified-control' || scenario === 'write-receipt'
+                ? validReceipt() : readReceipt())}`,
+          toolEvents: scenario === 'missing-evidence' ? [] : [
+            { toolName: 'homeassistant__ha_get_state', action: 'tool.action.finished', status: 'succeeded' },
+            ...(scenario === 'verified-control'
+              ? [{ toolName: 'homeassistant__ha_call_service', action: 'tool.action.finished', status: 'succeeded' }]
+              : []),
+          ],
           timings: { connectMs: 1, agentRunMs: 2 },
         };
       },
     };
     await vm.runInNewContext(`(async () => { ${branch} })()`, sandbox);
-    if (scenario === 'control-unavailable') {
-      assert.strictEqual(response.statusCode, 503);
-      assert.strictEqual(response.body.reason, 'homeassistant_control_policy_unavailable');
-      assert.strictEqual(headersSent, false);
-      continue;
-    }
     assert.strictEqual(cleared, true, 'heartbeat must be cleaned up');
     assert.strictEqual(response.writableEnded, true, 'every connected response must terminate');
     let answer = '';
     const parser = createChatStreamParser({ onDelta: text => { answer += text; } });
     const consume = () => { parser.push(Buffer.from(frames.join(''))); parser.finish(); };
-    if (scenario === 'verified' || scenario === 'verified-constrained') {
+    if (scenario === 'verified' || scenario === 'verified-control'
+        || scenario === 'verified-constrained') {
       consume();
       assert.ok(answer);
     } else {

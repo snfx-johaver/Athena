@@ -11862,7 +11862,7 @@
             if (settled) return;
             settled = true;
             resolve({ status: 'background_pending', backgroundPending: true,
-              acknowledgement: taskPromise.acknowledgement || backgroundPhrase(request) });
+              acknowledgement: taskPromise.acknowledgement || backgroundPhrase(request, 'handoff') });
           }, 700);
           Promise.resolve(taskPromise).then(function(result) {
             if (settled) return;
@@ -13254,7 +13254,7 @@
               if (nativeSpeech) { nativeSpeech.stop(); nativeSpeech = null; }
               clearNativeAdmissionTimer();
               var acknowledgement = nativeAdmissionText
-                || backgroundPhrase(objective, progress.tool === 'browser' ? 'browserWork' : undefined);
+                || backgroundPhrase(objective, progress.tool === 'browser' ? 'browserWork' : 'handoff');
               if (!nativeAdmissionText) appendMessage('assistant', acknowledgement);
               finishVoiceTask({ status: 'background_pending', backgroundPending: true, acknowledgement: acknowledgement });
               backgroundMode = true;
@@ -13266,7 +13266,7 @@
             if (['browser', 'web_search', 'web_fetch', 'x_search', 'code_execution',
               'apply_patch', 'edit', 'sessions_spawn'].includes(progress.tool)
                 || isConcreteNativeTool(progress) && observedNativeTools.size > 1) {
-              toolTimers.set(toolCallId, setTimeout(promoteNativeTool, 1000));
+              toolTimers.set(toolCallId, setTimeout(promoteNativeTool, 650));
             } else {
               toolTimers.set(toolCallId, setTimeout(promoteNativeTool, 3000));
             }
@@ -13633,10 +13633,10 @@
               nativeAdmissionTimer = null;
               if (nativeTaskFinished || turn.interrupted || unconfirmedOutcomePending
                   || !ownsConversation() || turn.generation !== clientTurnGeneration) return;
-              nativeAdmissionText = backgroundPhrase(objective);
+              nativeAdmissionText = backgroundPhrase(objective, 'handoff');
               var acknowledgement = appendMessage('assistant', nativeAdmissionText);
               taskMessage.before(acknowledgement);
-            }, 1000);
+            }, 650);
           }
           taskRecovery.start();
           if (backgroundMode) detachBackgroundTurn();

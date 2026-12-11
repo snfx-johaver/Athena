@@ -29,6 +29,7 @@ const suites = [
   'plugin-effect-async-consumers.mjs',
   'app-deployment-readiness.js',
   'keeper-inventory-sources.js',
+  'keeper-chat-context.js',
   'keeper-source-boards.js',
   'social-insights.js',
   'social-insights-admin.js',

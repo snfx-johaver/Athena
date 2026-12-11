@@ -1620,6 +1620,7 @@ snfx-online/
     instanceSettingsRepository.js Instance settings repository
     instanceThemes.js         Instance theme profiles
     keeperAthenaEnrichment.js Authorized Athena metadata and aggregate communication evidence reconciliation
+    keeperChatContext.js      Selective deadline-bounded private Keeper recall for Chat
     keeperContentDiscovery.js Bounded native content candidates, canonical promotion and Off staging gates
     keeperContentSources.js   Authorized retained content, source fingerprints and exact contact resolution
     keeperExtensions.js       Keeper graph and vector extensions
@@ -2070,6 +2071,7 @@ snfx-online/
     instance-config-portability.js Generic defaults and saved instance identity/entity round trips
     instance-presentation.js Instance appearance and theme controls
     instance-settings-persistence.js Instance settings migration and persistence
+    keeper-chat-context.js  Selective deadline-bounded private Keeper recall
     keeper-composed-acceptance.js Disposable composed Keeper integration
     keeper-content-discovery.js Content admission, native batch bounds, provenance, authority and Off controls
     keeper-discovery-postgres.js Disposable PostgreSQL completion, abort and reconciliation controls

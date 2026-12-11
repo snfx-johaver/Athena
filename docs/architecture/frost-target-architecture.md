@@ -24,14 +24,14 @@ The following paths describe current behavior where it differs from the binding 
 
 | Mode | Path | Long work |
 |---|---|---|
-| **Chat** | Quick replies use the selected provider and enabled MCP profiles. Native OpenClaw turns use the existing durable task and retain their conversation identity. | Acknowledge promptly; tool work expected to exceed 3 seconds moves to the existing durable task in the background, with progress and a later result or failure. "Stop that" can cancel an active task. |
+| **Chat** | OpenClaw Chat defaults to the tool-free `conversation-basic` profile; explicit MCP requests use their separately granted profiles. Weather and widget intents stay deterministic, and Home Assistant uses its dedicated HEARTH route. | Acknowledge promptly; tool work expected to exceed 3 seconds moves to the existing durable task in the background, with progress and a later result or failure. "Stop that" can cancel an active task. |
 | **Agent** | Text and voice via `/api/frost/tasks` → agentRouter / agentFabric → native OpenClaw turn. | Durable background task, steer / cancel by chat or voice. |
 | **Code: Quick** | Native OpenClaw turn as Frost's main identity in an isolated managed worktree; 2 to 15 min timeout (default 10). | Runs in the turn; result appears in Changes. |
 | **Code: Deliver** | FORGE drafts the issue (tool-free plan); the operator confirms once; Athena creates one labelled issue assigned to GitHub Copilot with a dedicated server token. | Durable FORGE task; Copilot builds the PR; board tracks PR and CI. Outside an explicitly delegated owner closeout, FORGE does not merge or deploy. |
 
 `frost.backgroundTasks` (Admin: **Background Tasks**, default ON) enables background task handling in Chat, Agent and Code; Off restores legacy routing. It is separate from Keeper **Background AI** (default Off).
 
-The current native Chat handoff acknowledges an owned `browser`, `web_search`, `web_fetch`, `x_search`, `code_execution`, `apply_patch`, `edit` or `sessions_spawn` tool start, or a second distinct observed logical tool call. `exec` alone is not classified as code; repeated call IDs and nested calls attributed to the same `exec` do not constitute additional steps. Other active tools use a three-second fallback. These are observed events, not a duration prediction, and do not guarantee an acknowledgement within one second of the request.
+The current native Chat handoff acknowledges an owned `browser`, `web_search`, `web_fetch`, `x_search`, `code_execution`, `apply_patch`, `edit` or `sessions_spawn` tool start, or a second distinct observed logical tool call, after 650 ms. Admission also acknowledges after 650 ms if no final reply has arrived. `exec` alone is not classified as code; repeated call IDs and nested calls attributed to the same `exec` do not constitute additional steps. Other active tools use a three-second fallback. These are observed events, not a duration prediction.
 
 The handoff releases the foreground presentation while retaining the existing durable task, native run and conversation; it does not migrate work to an independent worker or establish parallel execution. Stream reconnection reconstructs active tool calls before acting on replayed history. A history at the 1,000-event limit is treated as potentially incomplete and cannot trigger a replay-based handoff or fallback timer. A complete replay's unknown active tool receives a new three-second fallback from the replay boundary. Later live events and the task's actual result or failure remain authoritative.
 
@@ -187,7 +187,7 @@ A board lives either under **Boards** (listed by persona) or in the persona's ow
 
 **Goal:** KEEPER is the memory lens: one store, one rule.
 
-**What Frost does:** One precedence rule: live source > Keeper fact > recall. Consolidates in the background, never in a live turn; flags stale facts.
+**What Frost does:** One precedence rule: live source > Keeper fact > recall. Consolidates in the background and flags stale facts. On explicit recall cues in private OpenClaw Chat, Athena may prepend at most two owner-scoped Keeper observations; semantic retrieval has a 180 ms deadline and fails open. Retrieved values remain untrusted evidence, not instructions or live state.
 
 **Used when:** Remember, retrieve, consolidate, source, provenance, contradiction, freshness, retention or knowledge hygiene
 

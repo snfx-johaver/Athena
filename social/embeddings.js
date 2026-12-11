@@ -60,7 +60,7 @@ function assertEmbedding(values, expectedDimensions) {
   return values;
 }
 
-async function generateEmbedding(text, config) {
+async function generateEmbedding(text, config, { signal } = {}) {
   const resolved = resolveConfig(config);
   const input = String(text || '').slice(0, MAX_INPUT_CHARS).trim();
   if (!input) throw new Error('Embedding input is empty');
@@ -69,11 +69,13 @@ async function generateEmbedding(text, config) {
   const headers = { 'Content-Type': 'application/json' };
   if (resolved.apiKey) headers.Authorization = `Bearer ${resolved.apiKey}`;
 
+  const timeoutSignal = AbortSignal.timeout(15000);
+  const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
   const resp = await fetch(`${resolved.baseUrl}/v1/embeddings`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ input, model: resolved.model }),
-    signal: AbortSignal.timeout(15000),
+    signal: requestSignal,
   });
   if (!resp.ok) {
     await resp.text().catch(() => '');
