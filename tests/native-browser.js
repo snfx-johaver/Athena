@@ -34,6 +34,7 @@ test('native Browser tab operations share the session dashboard through native r
       if (mutate) return mutate(method, params);
       if (method === 'sessions.describe') return { session: {
         key: context.sessionKey, sessionId: context.sessionId, lifecycleRevision: 1,
+        category: 'frost-agent',
       } };
       if (method === 'board.widget.put') {
         widget = { name: params.name, instanceId: 'widget-instance', contentKind: params.content.kind,
@@ -116,10 +117,20 @@ test('native Browser tab operations share the session dashboard through native r
     mutate = () => response;
     assert.equal((await invoke({ action: 'open', targetUrl: image.url })).block, true);
   }
+  for (const category of ['frost-chat', 'frost-code', undefined]) {
+    widget = null;
+    mutate = method => {
+      assert.equal(method, 'sessions.describe', 'Non-Agent experiences must be denied before board access');
+      return { session: { key: context.sessionKey, sessionId: context.sessionId, category } };
+    };
+    const before = calls.length;
+    assert.equal((await invoke({ action: 'open', targetUrl: image.url })).block, true);
+    assert.deepEqual(calls.slice(before).map(call => call.method), ['sessions.describe']);
+  }
   let descriptions = 0;
   widget = null;
   mutate = method => method === 'sessions.describe' ? { session: { key: context.sessionKey,
-    sessionId: context.sessionId, lifecycleRevision: ++descriptions } }
+    sessionId: context.sessionId, lifecycleRevision: ++descriptions, category: 'frost-agent' } }
     : { sessionKey: context.sessionKey, widgets: [] };
   assert.equal((await invoke({ action: 'open', targetUrl: image.url })).block, true,
     'Session retirement between inspection and creation must block the operation');

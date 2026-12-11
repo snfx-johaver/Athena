@@ -36,6 +36,9 @@ export function registerBrowserDashboardBinding(api, { loadGateway } = {}) {
       if (session?.key !== sessionKey || session.sessionId !== sessionId || session.archived) {
         throw new Error("Native browser session changed");
       }
+      if (session.category !== "frost-agent") {
+        throw new Error("Native Browser is available only in the Agent experience");
+      }
       const assertCurrent = async () => {
         const current = (await request("sessions.describe", { key: sessionKey, agentId }))?.session;
         if (current?.key !== sessionKey || current.sessionId !== sessionId
