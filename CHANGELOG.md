@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.114.5](https://github.com/snfx-johaver/Athena/compare/v5.114.4...v5.114.5) (2026-12-11)
+
+
+### Documentation
+
+* add shared session working rules ([#683](https://github.com/snfx-johaver/Athena/issues/683)) ([7f8d1be](https://github.com/snfx-johaver/Athena/commit/7f8d1be7e2bfea9ff5fc66d03194acfc0858c30a))
+
 ## [5.114.4](https://github.com/snfx-johaver/Athena/compare/v5.114.3...v5.114.4) (2026-12-11)
 
 
