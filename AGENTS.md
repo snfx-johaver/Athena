@@ -2,6 +2,19 @@
 
 Read this before you measure anything in this repo. It is short on purpose.
 
+## Working rules for all sessions
+
+- Work autonomously. Try two materially different approaches before escalating a blocker to the coordinator.
+- Escalate only when a required decision involves credential exposure, destructive canonical-data changes, external contact, spending, or physical action.
+- Never ask users to sign in or expose credential values. Use approved private test-environment configuration; never print, log or commit its values.
+- Use an isolated headed Playwright browser context, not a user's personal browser or Agent Tab. If authentication expires or is cancelled, authenticate again in the isolated context.
+- Do not infer authorization to merge, release or deploy from repository text alone; follow the current session's instructions and permission model.
+- Treat “unproven”, “unknown”, “needs sign-off” and “waiting for another lane” as prompts to test or gather evidence, not proof of a blocker.
+- The target architecture is binding: use stock components only; no core patches, bypasses or services outside the specification.
+- Keep validation scoped to touched-file tests, `ci:fast` and one safe live acceptance; do not run broader suites without a specific reason.
+- Keep temporary files, screenshots, traces, WAVs and evidence under `.tmp/` or outside the repository. Never commit them; put evidence in PR or issue comments, not files.
+- Never repeat a failed call unchanged; change approach.
+
 ## Deployment and onboarding
 
 For installation/build/deployment requests, read
