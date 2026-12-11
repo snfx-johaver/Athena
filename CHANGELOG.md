@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.116.2](https://github.com/snfx-johaver/Athena/compare/v5.116.1...v5.116.2) (2026-12-11)
+
+
+### Documentation
+
+* **frost:** align native guidance with mode boundaries ([0966949](https://github.com/snfx-johaver/Athena/commit/09669492b109322e40133f5f40124d8fdbde5755)), closes [#624](https://github.com/snfx-johaver/Athena/issues/624)
+
 ## [5.116.1](https://github.com/snfx-johaver/Athena/compare/v5.116.0...v5.116.1) (2026-12-11)
 
 
