@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.114.4](https://github.com/snfx-johaver/Athena/compare/v5.114.3...v5.114.4) (2026-12-11)
+
+
+### Fixed
+
+* **ci:** bump Frost module cache keys ([8ccf67b](https://github.com/snfx-johaver/Athena/commit/8ccf67b9bb5c009458499d1f92b3f6acbb522dda))
+* **voice:** raise recorder max window to 30s ([d40a7f9](https://github.com/snfx-johaver/Athena/commit/d40a7f95808737ac6ed82a24b52bc936efa65d79))
+
 ## [5.114.3](https://github.com/snfx-johaver/Athena/compare/v5.114.2...v5.114.3) (2026-12-11)
 
 
