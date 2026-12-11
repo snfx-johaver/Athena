@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.116.1](https://github.com/snfx-johaver/Athena/compare/v5.116.0...v5.116.1) (2026-12-11)
+
+
+### Fixed
+
+* **frost:** integrate wake and queued model fixes ([6c2382d](https://github.com/snfx-johaver/Athena/commit/6c2382d8898f06acc074e97cf0dad37fdc283200))
+
 ## [5.116.0](https://github.com/snfx-johaver/Athena/compare/v5.115.0...v5.116.0) (2026-12-11)
 
 
