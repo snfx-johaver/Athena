@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.114.3](https://github.com/snfx-johaver/Athena/compare/v5.114.2...v5.114.3) (2026-12-11)
+
+
+### Fixed
+
+* **voice:** build wake briefings from live communication sources ([#680](https://github.com/snfx-johaver/Athena/issues/680)) ([e325e04](https://github.com/snfx-johaver/Athena/commit/e325e04cea67e39441a7e195c359ea4044b7f353))
+
+
+### Documentation
+
+* list live wake communication helper ([#681](https://github.com/snfx-johaver/Athena/issues/681)) ([6f0bdf8](https://github.com/snfx-johaver/Athena/commit/6f0bdf874dc61399408b594456e5732493ee3ad0))
+
 ## [5.114.2](https://github.com/snfx-johaver/Athena/compare/v5.114.1...v5.114.2) (2026-12-11)
 
 
