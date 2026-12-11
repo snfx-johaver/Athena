@@ -181,7 +181,7 @@ check('Clock coordinator intent handles direct requests but rejects negation quo
     'Time flies when tests are focused.',
   ]) assert.equal(module.exports.clockPresentationIntent(text), false, text);
 });
-check('Weather coordinator intent handles local requests but rejects negation quotations and named locations', () => {
+check('Weather coordinator requires explicit presentation and leaves questions on the answer path', () => {
   const module = { exports: {} };
   new Function('module', 'exports',
     widgetContextSource.replace(/export function /g, 'exports.').replace(
@@ -189,14 +189,16 @@ check('Weather coordinator intent handles local requests but rejects negation qu
       'exports.$1 = function($2) {',
     ))(module, module.exports);
   for (const text of [
+    'Open the weather widget',
+    'Show me the forecast',
+    'Toon de weersverwachting',
+  ]) assert.equal(module.exports.weatherPresentationIntent(text), true, text);
+  for (const text of [
     "What's the weather?",
     'How is the weather outside?',
     'What is the forecast?',
     'What is the temperature outside?',
-    'Open the weather widget',
-    'Toon de weersverwachting',
-  ]) assert.equal(module.exports.weatherPresentationIntent(text), true, text);
-  for (const text of [
+    'Tell me the weather today.',
     'Do not open the weather.',
     "Don't show the forecast.",
     'The documentation says "open the weather widget".',
