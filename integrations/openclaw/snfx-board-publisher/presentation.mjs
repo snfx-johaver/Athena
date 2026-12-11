@@ -413,6 +413,14 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
             ...(draftActions.length ? { action_items: draftActions } : {}),
             ...(normalized.executive ? { executive: normalized.executive } : {}) },
         }] }, assertCurrent);
+        if (slug === "openclaw-echo-presentation-frost-health"
+            && receipt?.success === true && receipt.accepted === 0 && receipt.rejected === 1
+            && Array.isArray(receipt.results) && receipt.results.length === 0
+            && Array.isArray(receipt.errors) && receipt.errors.length === 1
+            && receipt.errors[0]?.slug === slug
+            && receipt.errors[0].error === "Receipt transport must be one trailing ECHO receipt block") {
+          throw new Error("Athena rejected the ECHO receipt before the board upsert: Receipt transport must be one trailing ECHO receipt block.");
+        }
         if (receipt?.accepted !== 1 || receipt.rejected !== 0 || receipt.results?.length !== 1
             || receipt.results[0].slug !== slug || receipt.results[0].agent_key !== params.persona
             || receipt.results[0].visibility !== "private") {
