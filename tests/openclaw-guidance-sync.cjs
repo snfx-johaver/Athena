@@ -56,6 +56,11 @@ async function main() {
     assert(Buffer.byteLength(nativeFiles['AGENTS.md']) < 2048);
     assert.match(nativeFiles['AGENTS.md'], /Personas are lenses, not agents or approval authorities/);
     assert.match(nativeFiles['AGENTS.md'], /no global locks/);
+    assert.match(nativeFiles['AGENTS.md'], /For Agent mode, load `frost-toolsuse\.md`/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /Compose one relevant lens group from the execution contracts through Tool Search/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /Use the stock native Browser/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /retain one local queue entry; ask exactly one frontier question and default to local queue if it receives no response/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /Do not create Chat report-back side effects/);
     assert.doesNotMatch(nativeFiles['AGENTS.md'], /snapshot refs|action `act`|English butler/);
     assert.match(nativeFiles['frost-toolsuse.md'], /current snapshot refs/);
     assert.match(nativeFiles['frost-toolsuse.md'], /does not gate Browser/);

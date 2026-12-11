@@ -2,6 +2,10 @@
 
 `AGENTS.md` owns the shared invocation, execution, authority and recovery rules.
 
+## Agent mode
+
+Compose one relevant lens group from the execution contracts through Tool Search. Use the stock native Browser. If the main 27B model is busy, retain one local queue entry; ask exactly one frontier question and default to local queue if it receives no response. Do not create Chat report-back side effects.
+
 ## Schema and Browser details
 
 Use directly visible tools without discovery. In Code Mode, use the provided global `catalog.search`, inspect the callable handle with `handle.describe()` and `await handle(object)`. Never shadow `catalog`, assume ambient `fetch`, `import` or `require`, or mix this contract with Tool Search dispatch. In Tool Search mode, use the declared search/dispatcher and `tool_describe` when nested arguments are unclear. A tool-not-found or schema error is not proof the source is unavailable: correct the call from its schema.
