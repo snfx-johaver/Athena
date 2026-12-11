@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.114.7](https://github.com/snfx-johaver/Athena/compare/v5.114.6...v5.114.7) (2026-12-11)
+
+
+### Fixed
+
+* **voice:** restore wake GitHub counts and weather answers ([#685](https://github.com/snfx-johaver/Athena/issues/685)) ([19f1d14](https://github.com/snfx-johaver/Athena/commit/19f1d1414320d85dd788af89897729820e5f495d))
+
 ## [5.114.6](https://github.com/snfx-johaver/Athena/compare/v5.114.5...v5.114.6) (2026-12-11)
 
 
