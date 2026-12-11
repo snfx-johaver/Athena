@@ -192,7 +192,11 @@ export a corpus, add backup machinery or copy instance values into source.
    recorded lease row still exists and has expired, reconciliation records those
    expired records and requeues them under the existing attempt limit. The run
    is marked failed, not successful. Missing, changed, or inconsistent database
-   evidence remains uncertain.
+   evidence remains uncertain. A recorded, closed native-terminal run with zero
+   leased records and no lease ID, receipt, submission hash or candidate IDs can
+   also be reconciled as failed without changing queue rows. Its completion
+   remains unconfirmed; this does not prove extraction or a successful no-work
+   result. Lease acquisition and completion remain fenced by the manual receipt.
    For a recorded `submission_unknown` timeout only, the Admin
    `GET /api/admin/architecture/discovery/run/:runId/recover-timeout` previews
    lease release. It requires the exact native main session's retained run error
