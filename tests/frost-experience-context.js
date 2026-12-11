@@ -62,6 +62,7 @@ console.log('ok Code context is bound to Frost and its selected native isolated 
 const source = { agents: { defaults: { model: { primary: 'local/model' }, compaction: { memoryFlush: { enabled: false } } },
   entries: { main: { name: 'Frost', tools: { deny: ['private-write'] }, memory: { search: { enabled: true } } } } },
 tools: { profile: 'full', deny: ['external-send'], toolSearch: { enabled: true, mode: 'tools' } },
+models: { providers: { ollama: { models: [{ id: 'qwen3.8:27b-q4_K_M', name: 'Qwen 27B', reasoning: true }] } } },
 plugins: { slots: { memory: 'knowledge' }, entries: { 'active-memory': { enabled: true }, dreaming: { enabled: true } } } };
 const before = structuredClone(source);
 const configured = configureFrostExperiences(source);
@@ -71,8 +72,14 @@ assert.deepEqual(configured.agents.defaults.model, source.agents.defaults.model)
 assert.deepEqual(configured.agents.defaults.compaction.memoryFlush, source.agents.defaults.compaction.memoryFlush);
 assert.deepEqual(configured.agents.entries.main.tools.deny, source.agents.entries.main.tools.deny);
 assert.equal(configured.agents.entries.main.tools.fs.workspaceOnly, true);
+assert.equal(configured.agents.entries.main.model.primary, 'ollama/qwen3.8:27b-q4_K_M');
+assert.equal(configured.browser.enabled, true);
 assert.deepEqual(configured.tools.deny, source.tools.deny);
 assert.deepEqual(configureFrostExperiences(configured), configured);
+const without27b = structuredClone(source);
+without27b.models.providers.ollama.models = [{ id: 'ollama/other', name: 'Other', reasoning: true }];
+assert.deepEqual(configureFrostExperiences(without27b).agents.entries.main.model,
+  without27b.agents.entries.main.model);
 const tighter = structuredClone(source);
 tighter.agents.entries.main.tools.codeMode = {
   executor: 'quickjs', maxOutputBytes: 8192, searchDefaultLimit: 1, maxPendingToolCalls: 2,

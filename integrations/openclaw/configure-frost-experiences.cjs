@@ -12,6 +12,16 @@ function configureFrostExperiences(source, { skillsPromptChars = 7000, transcrip
   if (!resolved(source)) throw new Error('Resolve native configuration includes before applying experience defaults.');
   const config = structuredClone(source);
   const main = config.agents.entries.main;
+  const ollamaModel = 'ollama/qwen3.8:27b-q4_K_M';
+  const ollamaModels = config.models?.providers?.ollama?.models;
+  if (Array.isArray(ollamaModels)
+      && ollamaModels.some(entry => entry?.id === 'qwen3.8:27b-q4_K_M')) {
+    const model = main.model && typeof main.model === 'object'
+      ? structuredClone(main.model)
+      : {};
+    model.primary = ollamaModel;
+    main.model = model;
+  }
   main.tools ||= {};
   main.tools.fs = { ...main.tools.fs, workspaceOnly: true };
   const codeMode = main.tools.codeMode;
@@ -40,6 +50,8 @@ function configureFrostExperiences(source, { skillsPromptChars = 7000, transcrip
   config.tools ||= {};
   config.tools.toolSearch = { ...(search && typeof search === 'object' ? search : {}),
     enabled: true, mode: 'tools', searchDefaultLimit: Math.min(search?.searchDefaultLimit ?? 3, 3) };
+  config.browser ||= {};
+  config.browser.enabled = true;
   return config;
 }
 
