@@ -874,8 +874,8 @@ PostgreSQL is authoritative. The idempotent `AGENT FABRIC` migration block in
 
 PostgreSQL task rows are both the durable ledger and dispatch source. The
 application process admits at most two background tasks while native
-foreground turns bypass those slots. Startup and periodic recovery scan only
-recent, unclaimed queued rows; `claimRun` atomically reserves each task so
+foreground turns bypass those slots. Startup and periodic recovery scan
+unclaimed queued rows regardless of age; `claimRun` atomically reserves each task so
 multiple processes cannot execute it twice. Redis/BullMQ is not used for Agent
 Fabric task dispatch.
 
@@ -900,7 +900,7 @@ Agent recovery skips locally active runs, delegated work and pending/resolving
 approvals, including cancelling parents still waiting on delegated children.
 Recovered children reconcile their parent's existing handoff lifecycle;
 unknown child stop outcomes cannot become confirmed parent cancellation.
-Orphaned queued/running/cancellation-requested rows idle for at least
+Claimed queued, running and cancellation-requested rows idle for at least
 30 minutes reconcile a persisted terminal runtime run, or fail with
 `stale_execution` when no terminal evidence exists. A cancellation request is never promoted to confirmed cancellation without a
 persisted cancelled run or overwritten with success. Missing stop evidence is
@@ -909,9 +909,9 @@ normal receipt/approval validation, not a queue acknowledgement or artifact
 preview. Recovery writes a durable terminal event, publishes it through the
 existing SSE emitter and removes the row from running/queued projections.
 Atomic dispatch claiming prevents a delayed queue job from reviving a recovered
-task. Recovery neither dispatches nor retries work.
-Both claim paths refuse already-stale queued work even before the next sweep,
-so startup ordering cannot dispatch an old request while recovery is pending.
+task. Unclaimed queued work remains eligible for dispatch, while previously
+claimed work is reconciled without replay. A stale Forge write without a valid
+approval fails rather than remaining queued indefinitely.
 
 ## Execution contracts
 

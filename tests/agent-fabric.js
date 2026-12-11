@@ -3021,14 +3021,14 @@ function memoryRepository() {
     assert.deepEqual(queued, ['unclaimed']);
   });
 
-  await check('restart recovery scans all recent queued runtimes without selecting claimed work', async () => {
+  await check('restart recovery scans all queued runtimes without selecting claimed work', async () => {
     const queries = [];
     const repository = createAgentFabricRepository({
       async query(sql) { queries.push(sql); return { rows: [] }; },
     });
     await repository.listUnclaimedDispatchTasks();
     assert.match(queries[0], /t\.status = 'queued'/);
-    assert.match(queries[0], /t\.updated_at > NOW\(\) - INTERVAL '30 minutes'/);
+    assert.doesNotMatch(queries[0], /t\.updated_at/);
     assert.match(queries[0], /NOT EXISTS \(SELECT 1 FROM frost_agent_runs/);
     assert.doesNotMatch(queries[0], /nativeAgent|runtime_id = 'openclaw'/,
       'durable dispatch is not limited to new native tasks');
@@ -3368,7 +3368,28 @@ function memoryRepository() {
       assert.deepEqual((await repository.claimTaskMessage(background.id, nativeInput.owner, inputId, 'bound')).result, response);
       assert.equal(await repository.claimTaskMessage(background.id, nativeInput.owner, crypto.randomUUID(), 'fresh'), null,
         'completed tasks return old steering receipts but admit no new input');
+      const legacyTask = await repository.createTask({
+        ...nativeInput, correlationId: crypto.randomUUID(), repositoryContext: {},
+      });
+      const expiredForgeTask = await repository.createTask({
+        ...nativeInput, agentId: 'forge', correlationId: crypto.randomUUID(),
+        repositoryContext: { execution: { operation: 'github.write' } },
+      });
+      await db.query("UPDATE frost_agent_tasks SET updated_at=NOW()-INTERVAL '31 minutes' WHERE id = ANY($1::uuid[])",
+        [[nativeTask.id, legacyTask.id, expiredForgeTask.id]]);
       assert.equal((await repository.listUnclaimedDispatchTasks()).some(task => task.id === nativeTask.id), true);
+      assert.equal((await repository.listUnclaimedDispatchTasks()).some(task => task.id === legacyTask.id), true);
+      await repository.recoverNativeTasks([]);
+      await repository.recoverStaleTasks([]);
+      assert.equal((await repository.getTask(nativeTask.id)).status, 'queued');
+      assert.doesNotMatch((await repository.getTask(nativeTask.id)).current_activity || '', /outcome unknown/i);
+      assert.equal((await repository.getTask(legacyTask.id)).status, 'queued',
+        'never-claimed legacy work must remain eligible while waiting for a dispatch slot');
+      assert.equal((await repository.getTask(expiredForgeTask.id)).status, 'failed',
+        'stale Forge delivery without a valid approval must not remain queued forever');
+      assert.equal(await repository.claimRun(expiredForgeTask.id, 'openclaw'), null);
+      assert.ok(await repository.claimRun(legacyTask.id, 'openclaw'));
+      assert.equal(await repository.claimRun(legacyTask.id, 'openclaw'), null);
       const nativeRun = await repository.claimRun(nativeTask.id, 'openclaw');
       assert.ok(nativeRun);
       assert.equal((await repository.listUnclaimedDispatchTasks()).some(task => task.id === nativeTask.id), false,
