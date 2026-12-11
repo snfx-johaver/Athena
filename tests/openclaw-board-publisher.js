@@ -779,6 +779,7 @@ async function main() {
     'envoy_queue_inspect',
     'frost_health_inspect',
     'nexus_brief_inspect',
+    'weather_inspect',
     'frost_tasks',
   ]);
   const source = fs.readFileSync(pluginPath, 'utf8');
@@ -852,6 +853,7 @@ async function main() {
     'presentation_update_widget',
     'pulse_boards_refresh',
     'repository_inspect',
+    'weather_inspect',
   ]);
   assert.deepStrictEqual(loaded.testing.projectMessagingStatus({
     servers: [

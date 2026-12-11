@@ -63,6 +63,13 @@ The existing read-only `repository_inspect({})` schema is also exposed directly
 so GitHub briefings can read the configured repository without deferred discovery.
 This changes neither its native permission checks nor its saved repository and
 credential scope. Other source-inspection tools retain their discovery behavior.
+The direct, read-only `weather_inspect({})` tool reads the same Admin-configured
+provider and cache as the Weather widget without opening it. It returns current
+conditions, five forecast days, up to five forecast hours and original freshness
+or hourly-coverage warnings, but no exact coordinates. It rejects location
+overrides; disabled weather and failed source reads remain errors, not empty
+forecasts. Native tool policy must allow this read for ordinary weather answers
+and `presentation_present_widget` for explicit display requests.
 
 `presentation_catalog` returns complete widget IDs, titles and enabled states by
 default, without duplicating layout/image/description metadata in model context.
@@ -91,6 +98,8 @@ Briefings, summaries and status questions are source-data requests, not merely
 requests to open a view. When the current tool authority also permits
 `repository_inspect`, the guide directs GitHub briefings to that read and its
 reported coverage limits, never to widget-opening or publication as a substitute.
+When `weather_inspect` is also authorized, the guide directs weather questions to
+the saved-location source and preserves answer-first behavior and freshness.
 The optional catalogue `persona` field enumerates Council board selectors.
 Omit it for general widget lookup; it is not a user/account or calling-agent
 identity. Unsupported selectors fail schema validation rather than being

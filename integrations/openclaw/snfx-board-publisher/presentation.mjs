@@ -145,6 +145,9 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         ...(authority.allows("repository_inspect") ? [
           "For a GitHub briefing, read repository_inspect with {} and summarize its returned facts and coverage limits. Never substitute opening the GitHub view or a publication tool for this read.",
         ] : []),
+        ...(authority.allows("weather_inspect") ? [
+          "For weather questions, read weather_inspect with {} for the saved location; answer its values and freshness without opening a view unless explicitly asked. Never invent or ask for an already-configured location.",
+        ] : []),
       ].join(" ") };
     }, { requiresToolAuthority: true });
   }
@@ -163,6 +166,25 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
       },
     });
   }
+
+  api.registerTool({
+    name: "weather_inspect",
+    catalogMode: "direct-only",
+    description: "Read current weather and five-day/hourly forecasts for the Admin-saved location. Accepts {} only; no location overrides. Answer ordinary weather questions with these values and freshness, without opening a widget. Preserve stale and missing-hourly warnings. Read-only; no settings, layout or external actions.",
+    parameters: objectSchema({}),
+    async execute(_id, params) {
+      exactObject(params, []);
+      const data = await inspect("weather");
+      if (typeof data.location !== "string" || !data.location.trim()
+          || !Number.isFinite(Date.parse(data.fetchedAt)) || typeof data.stale !== "boolean"
+          || !Number.isFinite(data.current?.temperatureC)
+          || !Array.isArray(data.days) || data.days.length !== 5
+          || !Array.isArray(data.hours) || ![0, 5].includes(data.hours.length)) {
+        throw new Error("Athena returned invalid weather evidence");
+      }
+      return result(data);
+    },
+  });
 
   api.registerTool({
     contextVersion: 2,
