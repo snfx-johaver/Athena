@@ -26,12 +26,13 @@ async function main() {
   for (const personas of ['', 'grid,grid', 'unknown', 'hub', 'curator']) {
     assert.throws(() => prepareBoards({ ...options, personas }));
   }
-  for (const persona of ['atlas', 'echo']) {
-    const [job] = prepareBoards({ ...options, personas: persona });
-    assert.equal(job.persona, persona);
-    assert.equal(job.enabled, false);
-    assert.equal(job.nativeArguments[job.nativeArguments.indexOf('--agent') + 1], 'main');
-    assert(job.nativeArguments.includes('--disabled'));
+  const [atlas] = prepareBoards({ ...options, personas: 'atlas' });
+  assert.equal(atlas.persona, 'atlas');
+  assert.equal(atlas.enabled, false);
+  assert.equal(atlas.nativeArguments[atlas.nativeArguments.indexOf('--agent') + 1], 'main');
+  assert(atlas.nativeArguments.includes('--disabled'));
+  for (const personas of ['echo', 'grid,echo']) {
+    assert.throws(() => prepareBoards({ ...options, personas }), /ECHO passive monitoring has no scheduled board automation/);
   }
   assert.throws(() => prepareBoards({ ...options, timeZone: '' }), /time zone/);
   assert.throws(() => prepareBoards({ ...options, timeZone: 'invalid' }), RangeError);
@@ -113,6 +114,11 @@ async function main() {
     const plan = JSON.parse(cli.stdout);
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.jobs, jobs);
+    const echoCli = spawnSync(process.execPath, [path.resolve(__dirname, '..', 'scripts', 'frost-onboarding.cjs'),
+      'boards', '--personas', 'grid,echo', '--cron', '0 8 * * *', '--time-zone', 'UTC'], { encoding: 'utf8' });
+    assert.notEqual(echoCli.status, 0);
+    assert.equal(echoCli.stdout, '');
+    assert.match(echoCli.stderr, /ECHO passive monitoring has no scheduled board automation/);
     const resolver = path.join(temp, 'chrome.executables-fixture.mjs');
     const preload = path.join(temp, 'browser-launch-fixture.cjs');
     const witness = '71221baf-3c83-4d39-9b9e-4d2ec5bbb81e';
