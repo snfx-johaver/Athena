@@ -342,22 +342,26 @@ check('explicit Home Assistant controls keep only the unambiguous fast path', ()
   assert.strictEqual(isControl('set the speaker volume to 100%'), false);
 });
 
-function nativeDispatchControls(app) {
+async function nativeDispatchControls(app, surfaces = ['text', 'voice']) {
   const vm = require('node:vm');
   const send = app.match(/      function sendMessage\(\) \{[\s\S]*?\n      \}/);
   const voice = app.match(/      window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/);
   const navigation = app.match(/      function tryNativeBrowserNavigation\(text, signal\) \{[\s\S]*?\n      \}/);
-  assert.ok(send && voice && navigation, 'actual shared dispatch functions are extractable');
-  for (const surface of ['text', 'voice']) {
+  const browserIntent = app.match(/      function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/);
+  const browserTask = app.match(/      function startNativeBrowserTask\(text, surface, signal\) \{[\s\S]*?\n      \}/);
+  assert.ok(send && voice && navigation && browserIntent && browserTask, 'actual shared dispatch functions are extractable');
+  for (const surface of surfaces) {
     for (const text of ['Hello Frost', 'What time is it?', 'Show the weather widget',
       'Open https://example.com in the browser', 'How are my agents doing?',
       'What is happening in the news?', 'Read my recent WhatsApp messages',
       'Ask HEART to read WhatsApp', 'ask grid on the status of my network devices',
       'Research the latest news using public sources only.']) {
       const calls = [];
+      const browserRequest = text === 'Open https://example.com in the browser';
       const context = {
         historyClearGeneration: 0, historyClearing: false, isStreaming: false,
         browserConversationGeneration: 0, nativeComposer: { prepare: () => [] },
+        backgroundTasksEnabled: browserRequest,
         interactionMode: 'agent', experience: 'agent', forgeCodePath: 'deliver',
         currentProvider: 'openclaw', activeBrowserTask: null,
         chatHistory: [], inputEl: { value: text, style: {} }, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }, window: {
@@ -367,8 +371,9 @@ function nativeDispatchControls(app) {
           FrostSourcePolicy: { sourceRequestPolicy() { throw new Error('Legacy source classifier called'); } },
           SNFXHandleWidgetCommand() { throw new Error('Widget classifier called'); },
         },
-        appendMessage() {}, persistDurableMessage() {}, boundSearchContext() {}, publishRequestPath() {},
-        isExplicitBrowserTask() { throw new Error('Legacy browser classifier called'); },
+        appendMessage() {}, persistDurableMessage() {}, boundSearchContext() {}, publishRequestPath() { return { id: 'fixture' }; },
+        queueNativeBrowserNavigation: () => null,
+        acknowledgeBackgroundTask: task => task,
         isAgentStatusRequest() { throw new Error('Legacy status classifier called'); },
         isBrowserFollowUp: () => false,
         doAgentTask: (...args) => { calls.push(args); return Promise.resolve({}); },
@@ -377,30 +382,46 @@ function nativeDispatchControls(app) {
         doChat() { throw new Error('Direct model called'); },
       };
       vm.createContext(context);
-      vm.runInContext(send[0] + '\n' + voice[0] + '\n' + navigation[0], context);
-      if (surface === 'text') context.sendMessage();
-      else context.window._frostTryAgentTask(text, {});
+      vm.runInContext([send[0], voice[0], navigation[0], browserIntent[0], browserTask[0]].join('\n'), context);
+      if (surface === 'text') await context.sendMessage();
+      else await context.window._frostTryAgentTask(text, {});
       assert.equal(calls.length, 1, surface + ': native turn dispatched once');
       assert.equal(calls[0][0], text);
       assert.equal(calls[0][1], surface);
       assert.equal(calls[0][2], 'openclaw');
+      if (browserRequest) assert.equal(calls[0][4].backgroundTask, true, 'browser work uses a task-owned background run');
       if (surface === 'voice') assert.equal(calls[0][4].draftText, undefined, 'voice admission must not consume a typed draft');
     }
   }
 }
 
-check('native flag dispatches actual typed and voice Agent paths before every legacy classifier', () => {
+async function checkNativeDispatch() {
   const app = read('public/js/app.js');
-  nativeDispatchControls(app);
-  const marker = "window.SNFXNativeAgentModeEnabled === true";
-  assert.ok(app.includes(marker));
-  assert.throws(() => nativeDispatchControls(app.replaceAll(marker, 'false')),
-    /Legacy .* classifier called|Legacy specialist parser called|Widget classifier called|Direct classifier called|Direct model called/,
-    'CONTROL: disabling native admission must fail the native-path assertion');
-  const controller = read('public/js/frost/VoiceController.js');
-  assert.ok(controller.includes('sourcePolicy.publicOnly && !nativeAgentTurn ? null'),
-    'public-only voice turns still reach native ownership rather than bypassing the shared bridge');
-});
+  try {
+    await nativeDispatchControls(app);
+    const marker = "window.SNFXNativeAgentModeEnabled === true";
+    assert.ok(app.includes(marker));
+    const browserDispatch = "doAgentTask(text, taskSurface, 'openclaw', signal || null, { backgroundTask: true })";
+    assert.ok(app.includes(browserDispatch));
+    for (const surface of ['text', 'voice']) {
+      await assert.rejects(nativeDispatchControls(app.replaceAll(marker, 'false'), [surface]),
+        /Legacy .* classifier called|Legacy specialist parser called|Widget classifier called|Direct classifier called|Direct model called/,
+        `CONTROL: disabling native ${surface} admission must fail`);
+      await assert.rejects(nativeDispatchControls(app.replace(browserDispatch, browserDispatch.replace('true', 'false')), [surface]),
+        /browser work uses a task-owned background run/,
+        `CONTROL: ${surface} browser dispatch must use a background task`);
+    }
+    const controller = read('public/js/frost/VoiceController.js');
+    assert.ok(controller.includes('sourcePolicy.publicOnly && !nativeAgentTurn ? null'),
+      'public-only voice turns still reach native ownership rather than bypassing the shared bridge');
+    passed++;
+    console.log('  ok  native text and voice dispatch preserve native browser and Agent ownership');
+  } catch (error) {
+    failed++;
+    console.error('  FAIL  native text and voice dispatch preserve native browser and Agent ownership');
+    console.error(`        ${error.message}`);
+  }
+}
 
 function attributionControls(app, frost) {
   const vm = require('node:vm');
@@ -797,7 +818,7 @@ async function conversationRoutingControls() {
   console.log('  ok  text/voice conversation avoids receipt tasks, home reads retain their owner, unsupported Agent work stays a task');
 }
 
-conversationRoutingControls().then(() => {
+checkNativeDispatch().then(conversationRoutingControls).then(() => {
   if (failed) {
     console.error(`\n${failed} failed, ${passed} passed`);
     process.exitCode = 1;
