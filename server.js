@@ -11267,6 +11267,14 @@ initData().then(async () => {
     audioDir: path.join(__dirname, 'public', 'audio'),
     uploadMountCheck: uploadsMount.check,
     saveValue: persistPresentationSetting,
+    readCommunicationBrief: require('./lib/wakeCommunicationBrief').createWakeCommunicationBrief({
+      accounts: communicationAccounts,
+      mail: require('./lib/communicationMail').createMailService({ accounts: communicationAccounts }),
+      calendar: communicationCalendarService,
+      todo: communicationTodoService,
+      enabled: () => productModules.isEnabled('communication'),
+      onError: communicationError,
+    }),
     async saveWakeConfiguration(config, integrations, actor) {
       const current = instanceSettingsPersistence.read();
       await writeJSON('settings.json', { ...current, integrations: { ...current.integrations, ...integrations } }, actor,

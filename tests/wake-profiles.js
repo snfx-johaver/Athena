@@ -10,6 +10,7 @@ const express = require('express');
 const profiles = require('../public/js/frost/wakeProfiles');
 const { inspectWakeModel, MAX_WAKE_MODEL_BYTES } = require('../lib/wakeModel');
 const { createWakeProfilesRouter } = require('../lib/wakeProfilesRouter');
+const { createWakeCommunicationBrief } = require('../lib/wakeCommunicationBrief');
 const { sanitiseWakeWordReport } = require('../lib/wakeWordReport');
 
 function ciResponse(states, hasNextPage = false) {
@@ -157,6 +158,7 @@ async function fixture(t, options = {}) {
       next();
     },
     readGithubCredentials: options.readGithubCredentials || (() => ({ token: 'fixture', repository: 'owner/repo' })),
+    readCommunicationBrief: options.readCommunicationBrief,
     fetchImpl: options.fetchImpl || (async () => { throw new Error('Unexpected external request'); }),
   }));
   const server = await new Promise(resolve => {
@@ -176,6 +178,88 @@ async function fixture(t, options = {}) {
   }
   return { request, save, values, directory, app, origin };
 }
+
+test('live wake sources count all task lists, sample mail honestly and read every connected calendar', async () => {
+  const calls = [];
+  const read = createWakeCommunicationBrief({
+    now: () => Date.parse('2026-01-02T00:00:00Z'),
+    accounts: { list: async () => [
+      { id: 'one', capabilities: ['mail', 'calendar', 'todo'] },
+      { id: 'two', capabilities: ['mail', 'calendar'] },
+    ] },
+    mail: { async execute(input, { signal }) {
+      assert.equal(input.operation, 'list'); assert.ok(signal);
+      return { messages: [{ subject: 'Subject ' + input.accountId }], nextCursor: 'another-page' };
+    } },
+    calendar: { async execute(input) {
+      calls.push(input);
+      if (input.operation === 'calendars') return { complete: true, calendars: [{ id: 'calendar' }] };
+      assert.equal(input.operation, 'events');
+      return { complete: true, events: [
+        { summary: input.accountId, start: { date: input.accountId === 'one' ? '2026-01-04' : '2026-01-03' } },
+        { summary: 'Cancelled', status: 'cancelled', start: { date: '2026-01-03' } },
+      ] };
+    } },
+    todo: { async countIncomplete(accountId, signal) {
+      assert.equal(accountId, 'one'); assert.ok(signal);
+      return { complete: true, count: 7, listCount: 2 };
+    } },
+    onError(details) { assert.fail(JSON.stringify(details)); },
+  });
+  const result = await read(new AbortController().signal);
+  assert.equal(result.sources.mail.sampledMessages, 2);
+  assert.equal(result.sources.mail.more, true);
+  assert.equal(result.sources.calendar.calendarCount, 2);
+  assert.equal(result.sources.calendar.eventCount, 2);
+  assert.equal(result.sources.calendar.upcoming[0].title, 'two');
+  assert.equal(result.sources.openLoops.count, 7);
+  assert.equal(result.sources.openLoops.listCount, 2);
+  assert.match(result.text, /2 recent messages sampled/);
+  assert.match(result.text, /7 incomplete Microsoft To Do tasks across 2 lists/);
+  assert.ok(calls.every(input => ['calendars', 'events', 'lists', 'snapshot'].includes(input.operation)));
+  assert.equal(calls.find(input => input.operation === 'events').end, '2026-01-09T00:00:00.000Z');
+});
+
+test('wake sources distinguish an empty calendar from failed mail and incomplete task reads', async () => {
+  const errors = [];
+  const read = createWakeCommunicationBrief({
+    accounts: { list: async () => [{ id: 'one', capabilities: ['mail', 'calendar', 'todo'] }] },
+    mail: { execute: async () => { throw new Error('PRIVATE_PROVIDER_DETAIL'); } },
+    calendar: { execute: async input => input.operation === 'calendars'
+      ? { complete: true, calendars: [{ id: 'calendar' }] } : { complete: true, events: [] } },
+    todo: { countIncomplete: async () => { throw new Error('PRIVATE_PROVIDER_DETAIL'); } },
+    onError: details => errors.push(details),
+  });
+  const result = await read(new AbortController().signal);
+  assert.equal(result.sources.mail.available, false);
+  assert.equal(result.sources.calendar.available, true);
+  assert.equal(result.sources.calendar.eventCount, 0);
+  assert.deepEqual(result.sources.openLoops, { available: false });
+  assert.match(result.text, /Calendar: 0 events/);
+  assert.match(result.text, /Mail unavailable/);
+  assert.match(result.text, /Open-loop count unavailable/);
+  assert.equal(errors.length, 2);
+  assert.doesNotMatch(JSON.stringify({ result, errors }), /PRIVATE_PROVIDER_DETAIL/);
+});
+
+test('communication briefing is authenticated and disabling Communication never reads connected sources', async t => {
+  let calls = 0;
+  const errors = [];
+  const read = createWakeCommunicationBrief({
+    enabled: () => false,
+    accounts: { list: async () => { calls++; return []; } },
+    onError: details => errors.push(details),
+  });
+  const f = await fixture(t, { readCommunicationBrief: read });
+  assert.equal((await f.request('/communication-briefing', { headers: { Authorization: '' } })).status, 401);
+  const result = await f.request('/communication-briefing');
+  assert.equal(result.status, 200);
+  assert.equal(result.data.source, 'athena-wake-communication');
+  assert.ok(Object.values(result.data.sources).every(source => source.available === false));
+  assert.equal(calls, 0);
+  assert.equal(errors.length, 3);
+  assert.doesNotMatch(result.data.text, /\b0\b/);
+});
 
 test('model files use the real session guard before public static admission without a startup forward reference', async t => {
   const f = await fixture(t);
@@ -466,7 +550,7 @@ test('a failed or incomplete important-update check is spoken as unavailable, ne
   }
 });
 
-test('one wake speaks the NEXUS brief and GitHub attention, or keeps the brief when GitHub fails', async t => {
+test('one wake speaks GitHub and live Communication without reintroducing a stale NEXUS headline', async t => {
   const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
   const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
   const errors = fs.readFileSync(path.join(__dirname, '../public/js/frost/errors.js'), 'utf8');
@@ -479,8 +563,15 @@ test('one wake speaks the NEXUS brief and GitHub attention, or keeps the brief w
   const board = { slug: 'openclaw-nexus-presentation-daily-brief', agent_key: 'nexus', visibility: 'private',
     metadata: { executive: { headline: 'Calendar and priorities are ready.',
       as_of: new Date(now - 1000).toISOString(), stale_after: new Date(now + 60000).toISOString() } } };
-  for (const fail of [false, true]) {
+  for (const mode of ['legacy', 'github-failed', 'live', 'communication-failed']) {
+    const fail = mode === 'github-failed';
+    const personal = 'Mail: fixture subject. Calendar: fixture appointment. Open loops: 9 incomplete Microsoft To Do tasks across 2 lists.';
     const f = await fixture(t, {
+      readCommunicationBrief: ['live', 'communication-failed'].includes(mode) ? async signal => {
+        assert.ok(signal);
+        if (mode === 'communication-failed') throw new Error('Fixture source failure');
+        return { source: 'athena-wake-communication', text: personal };
+      } : undefined,
       readGithubCredentials: () => ({ token: 'fixture', repository: 'owner/repo' }),
       fetchImpl: async url => {
         if (fail) throw new Error('GitHub unavailable fixture');
@@ -516,17 +607,18 @@ test('one wake speaks the NEXUS brief and GitHub attention, or keeps the brief w
         assert.equal(options.cache, 'no-store');
         assert.equal(options.credentials, 'same-origin');
         assert.ok(options.signal, 'Both requests must use the actual deadline helper');
-        if (url.startsWith('/api/boards/')) return { ok: true, json: async () => ({ board }) };
+        assert.ok(!url.startsWith('/api/boards/'), 'Do not read an unverified NEXUS headline as a live count');
         const result = await f.request(url.replace('/api/instance/voice', ''));
-        greetingText = result.data.text;
-        return { ok: result.status === 200, json: async () => result.data };
+        if (url.includes('/greeting?')) greetingText = result.data.text;
+        return { ok: result.status === 200, status: result.status, json: async () => result.data };
       },
     };
     vm.runInNewContext(wake[0] + '\nopenWakePanel(profileId);', { ...context, profileId: selected });
     await task;
     assert.equal(spoken.length, 1, 'One wake must produce one greeting');
-    assert.equal(spoken[0], `${greetingText} NEXUS daily brief: Calendar and priorities are ready.`);
-    assert.match(spoken[0], /NEXUS daily brief: Calendar and priorities are ready/);
+    const expected = mode === 'live' ? personal : 'Mail, calendar and open-loop count unavailable.';
+    assert.equal(spoken[0], `${greetingText} ${expected}`);
+    assert.doesNotMatch(spoken[0], /Calendar and priorities are ready/);
     if (fail) assert.match(spoken[0], /GitHub unavailable\./);
     else assert.match(spoken[0], /4 open pull requests; 1 with failing commit status; CI checks: 1 failing among 4 checked; 2 review requests and 3 assigned items/);
   }
@@ -544,7 +636,8 @@ test('wake briefing deadline includes stalled response bodies', async () => {
   const greet = voice.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m)[0];
   const greetImpl = vm.runInNewContext(`({${greet}}).greet`);
   const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
-  for (const stalled of ['greeting', 'board']) {
+  for (const stalled of ['greeting', 'communication']) {
+    const deadline = stalled === 'communication' ? 60000 : 4500;
     let now = 0, next = 0, task, settled = false;
     const timers = new Map(), spoken = [];
     const fetchWithDeadline = vm.runInNewContext(
@@ -553,9 +646,6 @@ test('wake briefing deadline includes stalled response bodies', async () => {
         setTimeout(fn, ms) { const id = ++next; timers.set(id, { fn, at: now + ms }); return id; },
         clearTimeout(id) { timers.delete(id); },
       });
-    const board = { slug: 'openclaw-nexus-presentation-daily-brief', agent_key: 'nexus', visibility: 'private',
-      metadata: { executive: { headline: 'Ready.', as_of: new Date(Date.now() - 1000).toISOString(),
-        stale_after: new Date(Date.now() + 60000).toISOString() } } };
     const controller = {
       beginConversation() { this.conversationActive = true; },
       _pauseTriggerSources() {}, _setState() {}, _endConversation() {},
@@ -571,9 +661,10 @@ test('wake briefing deadline includes stalled response bodies', async () => {
       VOICE_CONFIG: { WAKE_PROFILES: profiles.defaults() }, voiceController: controller,
       sharedFetchWithDeadline: fetchWithDeadline,
       fetch: async (url, options) => {
-        const name = url.startsWith('/api/boards/') ? 'board' : 'greeting';
+        const name = url.endsWith('/communication-briefing') ? 'communication' : 'greeting';
         return { ok: true, json: () => name !== stalled
-          ? Promise.resolve(name === 'board' ? { board } : { text: 'Complete GitHub briefing.' })
+          ? Promise.resolve(name === 'communication'
+            ? { source: 'athena-wake-communication', text: 'Live communication briefing.' } : { text: 'Complete GitHub briefing.' })
           : new Promise((_resolve, reject) => {
             options.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
           }) };
@@ -582,17 +673,17 @@ test('wake briefing deadline includes stalled response bodies', async () => {
     vm.runInNewContext(wake + '\nopenWakePanel("welcome");', context);
     await flush();
     assert.equal(timers.size, 1, `${stalled} body must remain under its deadline after headers`);
-    now = 4499;
+    now = deadline - 1;
     for (const timer of timers.values()) if (timer.at <= now) timer.fn();
     await flush();
-    assert.equal(settled, false, 'the body must not time out before 4.5 seconds');
-    now = 4500;
+    assert.equal(settled, false, 'the body must not time out before its deadline');
+    now = deadline;
     for (const [id, timer] of timers) if (timer.at <= now) { timers.delete(id); timer.fn(); }
     await flush();
-    assert.equal(settled, true, `${stalled} body must time out at 4.5 seconds`);
+    assert.equal(settled, true, `${stalled} body must time out at its deadline`);
     await task;
     assert.equal(spoken.length, 1);
-    assert.match(spoken[0], stalled === 'board' ? /NEXUS daily brief unavailable/ : /GitHub unavailable/);
+    assert.match(spoken[0], stalled === 'communication' ? /Mail, calendar and open-loop count unavailable/ : /GitHub unavailable/);
   }
 });
 
@@ -609,9 +700,6 @@ test('wake starts acknowledgement TTS while briefing loads and serializes playba
     let releaseLookup, task;
     const lookup = new Promise(resolve => { releaseLookup = resolve; });
     const config = profiles.defaults();
-    const board = { slug: 'openclaw-nexus-presentation-daily-brief', agent_key: 'nexus', visibility: 'private',
-      metadata: { executive: { headline: 'Ready.', as_of: new Date(Date.now() - 1000).toISOString(),
-        stale_after: new Date(Date.now() + 60000).toISOString() } } };
     class FakeAudio {
       constructor() { audio.push(this); }
       addEventListener() {}
@@ -651,8 +739,8 @@ test('wake starts acknowledgement TTS while briefing loads and serializes playba
       sharedFetchWithDeadline: async (_fetch, url) => {
         calls.push('lookup');
         await lookup;
-        return { ok: true, data: url.startsWith('/api/boards/')
-          ? { board } : { text: 'Complete GitHub briefing.' } };
+        return { ok: true, data: url.endsWith('/communication-briefing')
+          ? { source: 'athena-wake-communication', text: 'Live communication briefing.' } : { text: 'Complete GitHub briefing.' } };
       },
     };
     vm.runInNewContext(source + '\nopenWakePanel("welcome");', context);
@@ -677,7 +765,7 @@ test('wake starts acknowledgement TTS while briefing loads and serializes playba
       assert.equal(audio.length, 1, 'closing must suppress a late briefing');
       return;
     }
-    const briefing = 'Complete GitHub briefing. NEXUS daily brief: Ready.';
+    const briefing = 'Complete GitHub briefing. Live communication briefing.';
     assert.ok(calls.includes(briefing), 'the entire briefing must reach TTS');
     assert.equal(audio.at(-1).muted, muted);
     audio.at(-1).onended();
