@@ -715,6 +715,50 @@ function sharedAccounts(overrides = {}) {
       return callback(account);
     } };
 }
+test('wake task counts page through large lists using only IDs and status, without snapshot bodies or checklists', async () => {
+  const calls = [];
+  const service = createCommunicationTodoService({ accounts: sharedAccounts(), fetchImpl: async (target, init) => {
+    const url = new URL(target);
+    calls.push(url.href);
+    assert.equal(init.method, 'GET');
+    assert.equal(init.headers.Authorization, 'Bearer fixture-hub-access');
+    if (url.pathname.endsWith('/lists')) return json({ value: ['one', 'two'].map(key =>
+      ({ id: key, displayName: key, isOwner: true })) });
+    assert.equal(url.searchParams.get('$select'), 'id,status');
+    assert.equal(url.searchParams.has('$expand'), false);
+    const page = Number(url.searchParams.get('page') || 0);
+    const first = url.pathname.endsWith('/one/tasks');
+    const value = Array.from({ length: first ? 100 : 2 }, (_, index) => ({
+      id: `task-${page}-${index}`, status: index % 2 ? 'notStarted' : 'completed',
+    }));
+    const next = new URL(url); next.searchParams.set('page', String(page + 1));
+    return json({ value, ...(first && page < 10 ? { '@odata.nextLink': next.href } : {}) });
+  } });
+  const result = await service.countIncomplete(sharedAccountId, new AbortController().signal);
+  assert.equal(result.complete, true);
+  assert.equal(result.count, 551);
+  assert.equal(result.listCount, 2);
+  assert.equal(calls.length, 13);
+});
+test('wake task counts reject incomplete or foreign pages, duplicates, unknown statuses and revoked accounts', async () => {
+  for (const problem of ['foreign', 'repeat', 'duplicate', 'status', 'revoked', 'limit']) {
+    const accounts = sharedAccounts();
+    let page = 0;
+    const service = createCommunicationTodoService({ accounts, fetchImpl: async target => {
+      const url = new URL(target);
+      if (url.pathname.endsWith('/lists')) return json({ value: [{ id: 'one', displayName: 'one', isOwner: true }] });
+      page++;
+      const task = { id: problem === 'duplicate' ? 'same' : `task-${page}`,
+        status: problem === 'status' ? 'unknown' : 'notStarted' };
+      if (problem === 'revoked') accounts.disable();
+      const next = new URL(url); next.searchParams.set('page', String(page));
+      return json({ value: [task], '@odata.nextLink': problem === 'foreign' ? 'https://other.invalid/tasks'
+        : problem === 'repeat' ? url.href : next.href });
+    } });
+    await assert.rejects(service.countIncomplete(sharedAccountId), /invalid-graph|account-disabled/);
+    assert.ok(page <= 100);
+  }
+});
 test('direct To Do uses shared personal accounts and the same guarded Graph operations without a second token store', async () => {
   const f = fixture();
   const accounts = sharedAccounts();

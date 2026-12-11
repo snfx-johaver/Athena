@@ -5657,15 +5657,18 @@ async function setupVoice() {
         const profile = config.profiles.find(item => item.id === selected);
         const wantsBrief = selected === config.modelProfileId
           || profile?.responses.some(item => item.condition === 'github-issues');
-        const fetchJson = url => sharedFetchWithDeadline(async (requestUrl, options) => {
+        const fetchJson = (url, timeout = 4500) => sharedFetchWithDeadline(async (requestUrl, options) => {
           const response = await fetch(requestUrl, options);
           return { ok: response.ok, data: response.ok ? await response.json() : null };
-        }, url, { cache: 'no-store', credentials: 'same-origin' }, 4500);
-        const nexus = wantsBrief ? fetchJson('/api/boards/openclaw-nexus-presentation-daily-brief')
-          .then(response => window.FrostWakeProfiles.nexusBriefText(response.ok ? response.data?.board : null))
-          .catch(error => {
-            console.warn('[Frost] NEXUS wake brief unavailable:', error.message);
-            return 'NEXUS daily brief unavailable.';
+        }, url, { cache: 'no-store', credentials: 'same-origin' }, timeout);
+        const communication = wantsBrief ? fetchJson('/api/instance/voice/communication-briefing', 60000)
+          .then(response => {
+            if (!response.ok || response.data?.source !== 'athena-wake-communication'
+                || typeof response.data.text !== 'string') throw new Error('Live communication brief could not be loaded');
+            return response.data.text;
+          }).catch(error => {
+            console.warn('[Frost] Communication wake brief unavailable:', error.message);
+            return 'Mail, calendar and open-loop count unavailable.';
           }) : Promise.resolve('');
         let greeting;
         try {
@@ -5685,7 +5688,7 @@ async function setupVoice() {
           }) : '';
           greeting = [fallback, wantsBrief ? 'GitHub unavailable.' : ''].filter(Boolean).join(' ');
         }
-        return [greeting, await nexus].filter(Boolean).join(' ');
+        return [greeting, await communication].filter(Boolean).join(' ');
       } finally {
         await acknowledged;
       }

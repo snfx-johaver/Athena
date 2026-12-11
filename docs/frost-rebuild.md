@@ -263,6 +263,13 @@ barge-in during playback, so speaker leakage cannot become a user turn. Normal
 response interruption remains available; conversation capture resumes after the
 acknowledgement finishes.
 
+Wake briefings read connected Communication accounts directly: a labelled recent
+mail sample, every connected calendar's next seven days, and incomplete Microsoft
+To Do tasks across every connected task list. The open-loop count means those
+tasks, not a number inferred from a NEXUS headline. A failed or incomplete source
+is spoken as unavailable, never as zero; current source results replace the older
+NEXUS headline. These bounded reads do not send mail or change events or tasks.
+
 Completed typed Direct and native Agent replies also play aloud without arming
 microphone capture; voice turns retain their own playback to avoid duplicates.
 Separate microphone and speaker mute controls sit beside the avatar, not in the
