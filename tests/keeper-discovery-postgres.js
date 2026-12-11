@@ -321,6 +321,40 @@ async function main() {
     assert.equal(retriedRun.status, 'completed');
     assert.equal(retriedRun.receipt.evaluated, 1);
     assert.equal(await count(contendedOwner), 1, 'reconciliation and replay must not duplicate a real candidate');
+    const zeroOwner = await fixture();
+    let zeroBinding;
+    const zeroRun = await service.runManual(zeroOwner, async ({ runId }) => {
+      zeroBinding = { agentId: 'main', sessionKey: 'fixture-' + runId, runId };
+      return { ok: true, nativeSubmission: { state: 'terminal' } };
+    });
+    assert.equal(zeroRun.status, 'uncertain');
+    let reconcileLocked, releaseReconcile;
+    const reconcileReady = new Promise(resolve => { reconcileLocked = resolve; });
+    const reconcileReleased = new Promise(resolve => { releaseReconcile = resolve; });
+    behavior = { beforeCommit: async () => { reconcileLocked(); await reconcileReleased; } };
+    const zeroReconciliation = service.reconcileManualRun(zeroOwner, zeroRun.run_id);
+    await reconcileReady;
+    const lateNext = service.next(zeroOwner, zeroBinding).then(result => ({ result }), error => ({ error }));
+    try {
+      let blocked = false;
+      for (let attempt = 0; attempt < 20 && !blocked; attempt++) {
+        blocked = (await pool.query(`SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+          WHERE pid<>pg_backend_pid() AND wait_event_type='Lock'
+            AND query LIKE 'SELECT result FROM keeper.operations%FOR UPDATE') AS blocked`)).rows[0].blocked;
+        if (!blocked) await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      assert.ok(blocked, 'late acquisition must actually wait on the locked manual receipt');
+    } finally { releaseReconcile(); }
+    const zeroReconciled = await zeroReconciliation;
+    const lateNextResult = await lateNext;
+    if (lateNextResult.error) throw lateNextResult.error;
+    assert.equal(zeroReconciled.status, 'failed');
+    assert.equal(zeroReconciled.finalization_state, 'no_lease_reconciled');
+    assert.equal(zeroReconciled.completion_outcome, 'not_confirmed');
+    assert.equal(lateNextResult.result.status, 'disabled');
+    await assert.rejects(service.complete(zeroOwner, zeroBinding, { lease_id: randomUUID(), candidates: [] }));
+    assert.equal((await pool.query('SELECT state FROM keeper.content_work WHERE owner=$1', [zeroOwner])).rows[0].state, 'pending');
+    assert.equal(await count(zeroOwner), 0);
     const unknownExpiryOwner = await fixture();
     let unknownExpiryBinding;
     await service.runManual(unknownExpiryOwner, async ({ runId }) => {

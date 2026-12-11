@@ -771,6 +771,43 @@ async function main() {
     assert.equal(emptyRun.records_offered, 0);
     assert.equal(emptyRun.rejected_before_ai.source_unavailable, 1);
     assert.equal(emptyRun.receipt.no_useful_durable_knowledge, null);
+    const zeroOwner = 'manual-terminal-zero-lease-fixture';
+    await query('INSERT INTO keeper.owners(owner) VALUES($1)', [zeroOwner]);
+    await query(`INSERT INTO keeper.content_work(owner,source,record_id,source_version,source_at,state)
+      VALUES($1,'document',$2,'obsolete',now(),'pending')`, [zeroOwner, staleIds[0]]);
+    let zeroBinding;
+    const zeroRun = await service.runManual(zeroOwner, async ({ runId }) => {
+      zeroBinding = { agentId: 'main', sessionKey: 'zero-fixture', runId };
+      return { ok: true, nativeSubmission: { state: 'terminal' } };
+    });
+    assert.equal(zeroRun.status, 'uncertain');
+    assert.equal(zeroRun.transaction_outcome, 'not_applicable');
+    await assert.rejects(service.runManual(zeroOwner, async () => {}), /previous manual discovery run/);
+    const zeroKey = `keeper-manual-discovery:${zeroRun.run_id}`;
+    const setZero = result => query('UPDATE keeper.operations SET result=$3::jsonb WHERE owner=$1 AND idempotency_key=$2',
+      [zeroOwner, zeroKey, JSON.stringify(result)]);
+    for (const conflict of [
+      { run_id: randomUUID() }, { agent_id: 'other' }, { background_ai: 'auto' },
+      { native_state: 'submission_unknown' }, { completion_closed: false }, { finalization_state: 'running' },
+      { transaction_outcome: 'uncertain' }, { completion_outcome: 'committed' },
+      { records_leased: 1 }, { lease_id: randomUUID() },
+      { receipt: { status: 'complete' } }, { submission_hash: 'conflict' }, { candidate_ids: [randomUUID()] },
+      { candidate_ids: 'invalid' },
+    ]) {
+      await setZero({ ...zeroRun, ...conflict });
+      assert.equal((await service.reconcileManualRun(zeroOwner, zeroRun.run_id)).status, 'uncertain',
+        `conflicting ${Object.keys(conflict)[0]} must not admit another run`);
+    }
+    await setZero(zeroRun);
+    const zeroReconciled = await service.reconcileManualRun(zeroOwner, zeroRun.run_id);
+    assert.equal(zeroReconciled.status, 'failed');
+    assert.equal(zeroReconciled.finalization_state, 'no_lease_reconciled');
+    assert.equal(zeroReconciled.completion_outcome, 'not_confirmed');
+    assert.equal((await service.next(zeroOwner, zeroBinding)).status, 'disabled');
+    await assert.rejects(service.complete(zeroOwner, zeroBinding, { lease_id: randomUUID(), candidates: [] }));
+    assert.equal((await query('SELECT state FROM keeper.content_work WHERE owner=$1', [zeroOwner])).rows[0].state, 'pending');
+    assert.equal((await query('SELECT count(*)::int AS count FROM keeper.content_candidates WHERE owner=$1',
+      [zeroOwner])).rows[0].count, 0);
     const abortOwner = 'manual-abort-before-commit-fixture';
     await query('INSERT INTO keeper.owners(owner) VALUES($1)', [abortOwner]);
     await query(`INSERT INTO keeper.content_work(owner,source,record_id,source_version,source_at,state)
