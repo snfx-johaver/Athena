@@ -2128,6 +2128,7 @@ snfx-online/
     agent-responsibility-projection.mutations.js Must-fail controls for detection, schema and denial guards
     shared-knowledge.js      Knowledge manifests, trust isolation and retrieval wiring
     agent-execution-contracts.js Mandates, operation ownership, approvals and receipt validation
+    echo-passive-monitor.js  Passive voice anomaly monitoring and asynchronous task routing
     approval-return-contract.js Action classes, immutable bindings, redaction and visible approval UI
     approval-return-contract.mutations.js Approval bypass, drift, leakage and generic-denial controls
     hearth-messaging-contract.js Signal refusal, preview and closed status projection regressions
