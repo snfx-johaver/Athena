@@ -3,6 +3,26 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.115.0](https://github.com/snfx-johaver/Athena/compare/v5.114.10...v5.115.0) (2026-12-11)
+
+
+### Added
+
+* **agent:** add slice 4 Agent profile ([#693](https://github.com/snfx-johaver/Athena/issues/693)) ([c6f8f56](https://github.com/snfx-johaver/Athena/commit/c6f8f565d57e30483efd935b8b50521cdcfb2d1c))
+* **forge:** stream code delivery to pull requests ([#694](https://github.com/snfx-johaver/Athena/issues/694)) ([9bab6ae](https://github.com/snfx-johaver/Athena/commit/9bab6aea4177d5d0123a7ff1c9d14b76ba6cbe63))
+* **wake:** add briefing-first and greeting-follow-up behavior ([#695](https://github.com/snfx-johaver/Athena/issues/695)) ([24142d8](https://github.com/snfx-johaver/Athena/commit/24142d8739fda60d784a301fd4ba0d4793fe4862))
+
+
+### Fixed
+
+* **frost:** keep runtime guidance within limit ([#699](https://github.com/snfx-johaver/Athena/issues/699)) ([01f73ba](https://github.com/snfx-johaver/Athena/commit/01f73baeb3826c2042ff75671f5618dc6037c239))
+* **site:** avoid unsolicited permission prompts ([#692](https://github.com/snfx-johaver/Athena/issues/692)) ([cb70d28](https://github.com/snfx-johaver/Athena/commit/cb70d28a6cfeae033855474e4e0c79b51a57e95b))
+
+
+### Documentation
+
+* **frost:** bind closeout and mode behavior ([#696](https://github.com/snfx-johaver/Athena/issues/696)) ([796222d](https://github.com/snfx-johaver/Athena/commit/796222d3855bf0455c7f58b901bad352c39cfa0f))
+
 ## [5.114.10](https://github.com/snfx-johaver/Athena/compare/v5.114.9...v5.114.10) (2026-12-11)
 
 
