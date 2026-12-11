@@ -7,7 +7,7 @@ const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { normalizeInventory } = require('../lib/keeperInventory');
-const { unifiInventoryBatches } = require('../lib/keeperInventorySources');
+const { unifiInventoryBatches, unifiTopologyBatches } = require('../lib/keeperInventorySources');
 const {
   buildKeeperInventoryAutomation,
   buildKeeperUnifiCommandAutomation,
@@ -158,6 +158,105 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
       records: [{ key: 'device:one', kind: 'device', name: 'Lamp', facts: {} }] });
     assert.notEqual(unifi.entities[0].id, first.entities.find(e => e.key === 'device:one').id,
       'Identical source key/name in different sources is not a proven identity merge');
+    const manyUnifi = { ok: true, toolName: 'unifi_network__read', output: { structuredContent: {
+      source: 'unifi-direct', domain: 'network', operation: 'devices', site: 'batch-site',
+      observedAt: input.observed_at, data: { count: 41, truncated: false,
+        items: Array.from({ length: 41 }, (_, index) => ({ _id: `batch-${index}`, name: `Device ${index}` })) },
+    } } };
+    const batches = unifiInventoryBatches(manyUnifi).batches;
+    for (const batch of batches) await repo.inventory('batch-owner', batch);
+    const batchObservations = await repo.listObservations('batch-owner', { limit: 100 });
+    assert.equal(batchObservations.filter(row => row.predicate === 'located_in').length, 41,
+      'Parent site exists before a multi-batch inventory writes device locations');
+    const topologyRecords = [
+      { key: 'client:one', kind: 'device', name: 'Client', facts: { ap_mac: '00:00:00:00:00:01' },
+        related_to: ['device:ap'] },
+      { key: 'device:ap', kind: 'device', name: 'AP', facts: {}, related_to: ['device:switch'] },
+      { key: 'device:switch', kind: 'device', name: 'Switch', facts: {} },
+    ];
+    const topologyInput = { source: 'unifi-network', observed_at: input.observed_at,
+      records: topologyRecords, idempotency_key: 'topology-first' };
+    await repo.inventory('topology-owner', topologyInput);
+    const topologyRows = await repo.listObservations('topology-owner', { limit: 100 });
+    const links = topologyRows.filter(row => row.predicate === 'related_to');
+    assert.equal(links.length, 2);
+    assert.ok(links.every(row => row.status === 'asserted' && row.source_system === 'unifi-network:topology'));
+    const noLinks = { ...topologyInput, idempotency_key: 'topology-remove',
+      observed_at: new Date(Date.parse(input.observed_at) + 1).toISOString(),
+      records: [{ ...topologyRecords[0], related_to: [] }] };
+    await assert.rejects(repo.inventory('topology-owner', noLinks), /explicitly retract/);
+    const removed = (await repo.listObservations('topology-owner', { limit: 100 }))
+      .find(row => row.id === links.find(link => link.source_key === 'client:one').id);
+    assert.equal(removed.status, 'asserted', 'Missing topology fields cannot retract a relationship');
+    assert.deepEqual((await repo.history('topology-owner', removed.id)).map(row => row.status),
+      ['asserted']);
+    const topologyReceipt = (operation, items) => ({ ok: true, toolName: 'unifi_network__read',
+      output: { structuredContent: { source: 'unifi-direct', domain: 'network', operation,
+        site: 'synthetic', observedAt: input.observed_at,
+        data: { count: items.length, truncated: false, items } } } });
+    const preparedTopology = unifiTopologyBatches({
+      devices: topologyReceipt('devices', [
+        { _id: 'ap', name: 'AP', mac: '00:00:00:00:00:01', uplink_mac: '00:00:00:00:00:02' },
+        { _id: 'switch', name: 'Switch', mac: '00:00:00:00:00:02' },
+      ]),
+      clients: topologyReceipt('clients', [{ _id: 'client', name: 'Client', ap_mac: '00:00:00:00:00:01' }]),
+      networks: topologyReceipt('networks', []),
+    });
+    for (const batch of preparedTopology.batches) await repo.inventory('topology-path-owner', batch);
+    const pathRows = await db.query(
+      `WITH RECURSIVE paths(id, depth) AS (
+         SELECT entity_id,0 FROM keeper.identities WHERE owner=$1 AND namespace='inventory:unifi-network'
+           AND source_key='client:client'
+         UNION ALL
+         SELECT o.target_id,p.depth+1 FROM paths p JOIN keeper.observations o ON o.owner=$1 AND o.entity_id=p.id
+           JOIN keeper.revisions r ON r.owner=o.owner AND r.observation_id=o.id AND r.revision=o.revision
+         WHERE o.kind='relationship' AND r.status='asserted' AND p.depth<3
+       ) SELECT i.source_key,paths.depth FROM paths JOIN keeper.identities i ON i.owner=$1 AND i.entity_id=paths.id
+         WHERE i.source_key='site:synthetic' AND paths.depth=3`,
+      ['topology-path-owner']);
+    assert.ok(pathRows.rows.length > 0, 'Canonical source-backed client→AP→switch→site path exists');
+    const topologyOwner = 'topology-refresh-owner';
+    const topologySources = {
+      devices: topologyReceipt('devices', [
+        { _id: 'ap', name: 'AP', mac: '00:00:00:00:00:01', uplink_mac: '00:00:00:00:00:02' },
+        { _id: 'switch', name: 'Switch', mac: '00:00:00:00:00:02' },
+      ]),
+      clients: topologyReceipt('clients', [{ _id: 'client', name: 'Client', ap_mac: '00:00:00:00:00:01' }]),
+      networks: topologyReceipt('networks', [{ _id: 'lan', name: 'LAN', vlan: 12 }]),
+    };
+    const sourceOperations = [];
+    const topologyInvoke = async (name, args) => {
+      switch (name) {
+        case 'unifi_network__read':
+          sourceOperations.push(args.operation);
+          return topologySources[args.operation];
+        case 'keeper_inventory_reconcile': return repo.inventory(topologyOwner, args);
+        case 'keeper_entities_search': return { entities: await repo.listEntities(topologyOwner, args) };
+        case 'keeper_observations_search': return { observations: await repo.listObservations(topologyOwner, args) };
+        case 'keeper_state_list': return { state: await repo.listState(topologyOwner, args) };
+        case 'keeper_capabilities':
+          return { capabilities: { graph: { available: true }, semantic: { available: true } } };
+        case 'keeper_graph_traverse': {
+          const entities = await repo.listEntities(topologyOwner, { limit: 100 });
+          const rows = await repo.listObservations(topologyOwner, { entity_id: args.entity_id, limit: 100 });
+          return { graph: { engine: 'apache_age', paths: rows.filter(row => row.id === args.observation_id
+            && row.kind === 'relationship' && row.status === 'asserted').map(row => ({
+            depth: 1, entities: [entities.find(entity => entity.id === row.entity_id),
+              entities.find(entity => entity.id === row.target_id)], relationships: [row],
+          })) } };
+        }
+        case 'keeper_semantic_index':
+          return { engine: 'pgvector', indexed: args.observation_ids.map(observation_id => ({ observation_id })) };
+        default: throw new Error(`Unexpected topology fixture tool ${name}`);
+      }
+    };
+    const topologyRefresh = await runUnifiRefresh({
+      invoke: topologyInvoke, stateDirectory: path.join(refreshRoot, 'topology-state'),
+    });
+    assert.deepEqual(sourceOperations, ['devices', 'clients', 'networks']);
+    assert.equal(topologyRefresh.verified_entities, 5);
+    assert.equal(topologyRefresh.graph_paths, 6);
+    assert.equal(topologyRefresh.indexed_observations, 11);
     const count = (await db.query('SELECT count(*)::int AS n FROM keeper.entities')).rows[0].n;
     for (const records of [
       [{ key: 'fresh', kind: 'device', name: 'New', facts: {}, located_in: 'missing' }],
@@ -295,7 +394,7 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
     };
     const pendingPath = path.join(refreshRoot, 'state', 'unifi-refresh.pending.json');
     const lostWrite = await runUnifiRefresh({
-      invoke: refreshInvoke, stateDirectory: path.dirname(pendingPath),
+      invoke: refreshInvoke, stateDirectory: path.dirname(pendingPath), topology: false,
     }).then(() => assert.fail('Ambiguous committed write must stop for recovery'),
       error => error);
     assert.equal(lostWrite.stage, 'keeper_write');
@@ -310,7 +409,7 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
     const pending = JSON.parse(fs.readFileSync(pendingPath, 'utf8'));
     assert.equal(pending.source_receipt_sha256, require('../lib/keeperKnowledge').fingerprint(nativeReceipt));
     const recovery = await runUnifiRefresh({
-      invoke: refreshInvoke, stateDirectory: path.dirname(pendingPath),
+      invoke: refreshInvoke, stateDirectory: path.dirname(pendingPath), topology: false,
     });
     assert.equal(sourceReads, 1, 'Recovery reuses its exact source receipt instead of collecting new evidence');
     assert.equal(attemptedKeys[0], attemptedKeys[1], 'Ambiguous recovery retries the identical idempotency key');
@@ -334,7 +433,7 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
     assert.equal(lockedRun.cause.cause.code, 'EEXIST');
     release();
     const refreshed = await runUnifiRefresh({
-      invoke: refreshInvoke, stateDirectory: path.dirname(pendingPath),
+      invoke: refreshInvoke, stateDirectory: path.dirname(pendingPath), topology: false,
     });
     assert.equal(sourceReads, 2);
     assert.equal(refreshed.verified_entities, 1);

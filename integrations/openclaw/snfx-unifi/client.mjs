@@ -61,6 +61,22 @@ function list(value, fields, identity) {
     truncated: value.length > 200 };
 }
 
+function topology(value, fields) {
+  const result = {};
+  for (const field of fields) {
+    const item = value[field];
+    if (item === undefined || item === null || item === '') continue;
+    if (field === 'vlan') {
+      if (!Number.isInteger(item) || item < 0 || item > 4094) throw failure('invalid_topology_field');
+    } else if (typeof item !== 'string' || item.length > 160
+      || (field.endsWith('_mac') && !/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(item))) {
+      throw failure('invalid_topology_field');
+    }
+    result[field] = item;
+  }
+  return result;
+}
+
 export function projectNetwork(operation, response) {
   if (!record(response) || response.meta?.rc !== 'ok' || !Array.isArray(response.data)) {
     throw failure('invalid_network_response');
@@ -81,23 +97,39 @@ export function projectNetwork(operation, response) {
   if (operation === 'devices') {
     const data = list(response.data,
       ['_id', 'mac', 'name', 'model', 'type', 'state', 'uptime', 'version', 'adopted', 'disabled',
-        'network', 'network_id', 'network_name'], '_id');
+        'network', 'network_name'], '_id');
     data.items = data.items.map((item, index) => {
-      const stats = response.data[index]['system-stats'];
+      const original = response.data[index];
+      const stats = original['system-stats'];
+      const links = topology(original, ['network_id', 'site_id', 'vlan', 'uplink_mac']);
+      const nestedUplink = topology(record(original.uplink) ? original.uplink : {}, ['uplink_mac']).uplink_mac;
+      if (links.uplink_mac && nestedUplink && links.uplink_mac.toLowerCase() !== nestedUplink.toLowerCase()) {
+        throw failure('ambiguous_device_uplink');
+      }
       const percent = value => (typeof value === 'number' || typeof value === 'string' && value.trim())
         && Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 100;
-      return { ...item, ...Object.fromEntries([['cpuPercent', stats?.cpu], ['memoryPercent', stats?.mem]]
+      return { ...item, ...links, ...(nestedUplink ? { uplink_mac: nestedUplink } : {}),
+        ...Object.fromEntries([['cpuPercent', stats?.cpu], ['memoryPercent', stats?.mem]]
         .filter(([, value]) => percent(value)).map(([key, value]) => [key, Number(value)])) };
     });
     return data;
   }
-  if (operation === 'clients') return list(response.data,
-    ['_id', 'mac', 'hostname', 'name', 'is_wired', 'is_guest', 'uptime', 'signal', 'satisfaction'], '_id');
+  if (operation === 'clients') {
+    const data = list(response.data,
+      ['_id', 'mac', 'hostname', 'name', 'is_wired', 'is_guest', 'uptime', 'signal', 'satisfaction'], '_id');
+    data.items = data.items.map((item, index) => ({ ...item,
+      ...topology(response.data[index], ['ap_mac', 'sw_mac', 'network_id', 'site_id', 'vlan']) }));
+    return data;
+  }
   if (operation === 'known-clients') return list(response.data,
     ['_id', 'mac', 'hostname', 'name', 'blocked'], '_id');
   if (operation === 'wifi') return list(response.data, ['_id', 'name', 'enabled'], '_id');
-  if (operation === 'networks') return list(response.data,
-    ['_id', 'name', 'purpose', 'enabled', 'vlan_enabled', 'vlan', 'dhcpd_enabled'], '_id');
+  if (operation === 'networks') {
+    const data = list(response.data,
+      ['_id', 'name', 'purpose', 'enabled', 'vlan_enabled', 'vlan', 'dhcpd_enabled'], '_id');
+    data.items = data.items.map((item, index) => ({ ...item, ...topology(response.data[index], ['site_id']) }));
+    return data;
+  }
   throw failure('unsupported_operation');
 }
 

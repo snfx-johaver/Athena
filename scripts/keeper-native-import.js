@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { unifiInventoryBatches } = require('../lib/keeperInventorySources');
+const { unifiInventoryBatches, unifiTopologyBatches } = require('../lib/keeperInventorySources');
 const { normalizeInventory } = require('../lib/keeperInventory');
 const { fingerprint } = require('../lib/keeperKnowledge');
 
@@ -22,7 +22,7 @@ function inventoryReceipt(result, batch) {
   assert.deepEqual(result.entities.map(row => row.key).sort(), batch.records.map(row => row.key).sort());
   assert.ok(result.entities.every(row => typeof row.id === 'string'));
   const expectedObservations = batch.records.reduce((count, record) =>
-    count + 1 + Number(record.located_in !== undefined), 0);
+    count + 1 + Number(record.located_in !== undefined) + (record.related_to?.length || 0), 0);
   assert.ok(Array.isArray(result.observation_ids) && result.observation_ids.length === expectedObservations);
   assert.ok(result.observation_ids.every(id => typeof id === 'string' && id.length > 0));
   assert.equal(new Set(result.observation_ids).size, expectedObservations, 'Inventory receipt has duplicate observations');
@@ -72,7 +72,7 @@ async function verify(invoke, payload) {
   let verified = 0;
   let root;
   const observationIds = new Set();
-  const locations = new Map();
+  const relationships = new Map();
   const resolved = new Map();
   const records = new Map(payload.batches.flatMap(batch => batch.records.map(record =>
     [`${batch.source}\0${record.key}`, record])));
@@ -91,6 +91,7 @@ async function verify(invoke, payload) {
   }
   for (const batch of payload.batches) {
     for (const record of batch.records) {
+      if (records.get(`${batch.source}\0${record.key}`) !== record) continue;
       const entity = await resolveEntity(batch.source, record.key);
       assert.equal(entity.kind, record.kind);
       assert.equal(entity.name, record.name);
@@ -118,7 +119,17 @@ async function verify(invoke, payload) {
         assert.ok(Date.parse(relation.observed_at) <= Date.parse(batch.observed_at),
           'Location revision cannot be from the future');
         observationIds.add(relation.id);
-        locations.set(entity.id, { observationId: relation.id, targetId: target.id });
+        relationships.set(relation.id, { entityId: entity.id, targetId: target.id });
+      }
+      for (const key of record.related_to || []) {
+        const target = await resolveEntity(batch.source, key);
+        const relation = facts.find(row => row.entity_id === entity.id && row.kind === 'relationship'
+          && row.predicate === 'related_to' && row.target_id === target.id
+          && row.source_system === 'unifi-network:topology' && row.source_key === record.key);
+        assert.ok(relation && relation.status === 'asserted' && relation.validity === 'within_validity'
+          && relation.value === null, 'Native inventory topology relationship not confirmed');
+        observationIds.add(relation.id);
+        relationships.set(relation.id, { entityId: entity.id, targetId: target.id });
       }
       const state = boundedRows((await invoke('keeper_state_list', {
         entity_id: entity.id, limit: 100,
@@ -139,18 +150,19 @@ async function verify(invoke, payload) {
   if (root) {
     const capabilities = (await invoke('keeper_capabilities', {})).capabilities;
     assert.equal(capabilities?.graph?.available, true, 'Keeper Apache AGE capability is unavailable; canonical writes may still be persisted');
-    for (const entityId of new Set([root, ...locations.keys()])) {
-      const location = locations.get(entityId);
+    const checks = relationships.size ? [...relationships].map(([observationId, relation]) =>
+      ({ observationId, ...relation })) : [{ entityId: root }];
+    for (const { entityId, targetId, observationId } of checks) {
       graph = (await invoke('keeper_graph_traverse', {
         entity_id: entityId, depth: 1, direction: 'outgoing', limit: 10,
-        ...(location ? { predicate: 'located_in' } : {}),
+        ...(observationId ? { observation_id: observationId } : {}),
       })).graph;
       assert.equal(graph.engine, 'apache_age');
       assert.ok(Array.isArray(graph.paths));
-      if (location) assert.ok(graph.paths.some(path => path.depth === 1
-        && path.entities?.[0]?.id === entityId && path.entities?.[1]?.id === location.targetId
-        && path.relationships?.[0]?.id === location.observationId),
-      'Native inventory location is missing from AGE readback');
+      if (observationId) assert.ok(graph.paths.some(path => path.depth === 1
+        && path.entities?.[0]?.id === entityId && path.entities?.[1]?.id === targetId
+        && path.relationships?.[0]?.id === observationId),
+      'Native inventory relationship is missing from AGE readback');
       graphPaths += graph.paths.length;
     }
   }
@@ -168,10 +180,12 @@ async function main() {
   const file = path.resolve(args[3]);
   const phase = args[5];
   const payload = JSON.parse(fs.readFileSync(file, 'utf8'));
-  assert.equal(payload.format, 'keeper-native-inventory-v1');
+  assert.ok(['keeper-native-inventory-v1', 'keeper-native-topology-v2'].includes(payload.format));
   const source = JSON.parse(fs.readFileSync(file.replace(/\.payload\.private\.json$/, '.source.private.json'), 'utf8'));
   assert.equal(fingerprint(source), payload.source_receipt_sha256, 'Original source receipt hash changed');
-  const expected = unifiInventoryBatches(source, Date.parse(payload.prepared_at));
+  const expected = payload.format === 'keeper-native-topology-v2'
+    ? unifiTopologyBatches(source, Date.parse(payload.prepared_at))
+    : unifiInventoryBatches(source, Date.parse(payload.prepared_at));
   assert.equal(fingerprint(payload.batches), fingerprint(expected.batches), 'Prepared source batches changed');
   async function invoke(name, input) {
     const params = { name, args: input, agentId: 'main', conversationReadOrigin: 'direct-operator' };

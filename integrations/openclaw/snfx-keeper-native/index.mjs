@@ -49,7 +49,8 @@ const WRITE_TOOLS = {
     description: 'Atomically reconcile 1-40 freshly observed Home Assistant or UniFi inventory records. '
       + 'Stable source keys deduplicate entities and facts across reruns; locations use keys from the same source. '
       + 'No deletion, name-based merging, device actions or health inference. Import parent locations first. '
-      + 'Only submit exact source tool evidence; facts accept model,manufacturer,type,mac,version,source_type,floor_level '
+      + 'Only submit exact source tool evidence; facts accept model,manufacturer,type,mac,version,source_type,floor_level,'
+      + 'network_id,site_id,vlan,uplink_mac,ap_mac,sw_mac '
       + '(string/number/boolean only), never connectivity, health or secrets. '
       + 'Reuse the same idempotency_key only for an identical batch and observation time.',
     properties: { idempotency_key: string(160), source: { type: 'string', enum: ['homeassistant', 'unifi-network'] },
@@ -57,7 +58,7 @@ const WRITE_TOOLS = {
         items: { type: 'object', additionalProperties: false, properties: {
           key: string(200), kind: { type: 'string', enum: ['device', 'service', 'place'] },
           name: string(300), facts: { type: 'object', additionalProperties: true },
-          located_in: string(200),
+          located_in: string(200), related_to: { type: 'array', maxItems: 20, items: string(200) },
         }, required: ['key', 'kind', 'name', 'facts'] } } },
     required: ['idempotency_key', 'source', 'observed_at', 'records'],
   },
