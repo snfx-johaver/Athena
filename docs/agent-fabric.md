@@ -872,10 +872,12 @@ PostgreSQL is authoritative. The idempotent `AGENT FABRIC` migration block in
 - `frost_agent_handoffs`
 - `frost_agent_approvals`
 
-Redis/BullMQ is dispatch infrastructure only. A task row and creation event are
-written before enqueue. If Redis refuses the job, the task is marked `failed`
-with `queue_unavailable` and the API returns `503`; no queued-looking success is
-returned.
+PostgreSQL task rows are both the durable ledger and dispatch source. The
+application process admits at most two background tasks while native
+foreground turns bypass those slots. Startup and periodic recovery scan only
+recent, unclaimed queued rows; `claimRun` atomically reserves each task so
+multiple processes cannot execute it twice. Redis/BullMQ is not used for Agent
+Fabric task dispatch.
 
 Task state is one of `queued`, `running`, `delegated`,
 `waiting_for_approval`, `cancellation_requested`, `cancelled`, `completed`, or
@@ -1181,6 +1183,6 @@ The Architecture
 view distinguishes live, down, unknown, stale, captured, standby, and disabled
 states. It does not expose internal endpoints.
 
-The worker is started with the application and closed before the database
-during graceful shutdown. Configure the existing `REDIS_HOST` and `REDIS_PORT`
-values for BullMQ. No additional secret is required for the queue.
+The bounded dispatcher starts with the application and drains active tasks
+during graceful shutdown. Redis remains available for site and social work but
+is not required for Agent Fabric task execution.

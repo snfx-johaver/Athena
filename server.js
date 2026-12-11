@@ -351,7 +351,6 @@ const { downloadReplyMedia } = require('./lib/nativeReplyMedia');
 const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository');
 const { createWidgetLayoutRouter, microsoftWidgetOwner, widgetAccountScope } = require('./lib/widgetLayout');
 const { createAgentDispatcher } = require('./lib/jobs/agentDispatch');
-const { resolveJobConnection } = require('./lib/jobs/connection');
 const {
   DIRECT_TOOL_DEFAULTS,
   DIRECT_TOOL_SELECTABLE,
@@ -440,7 +439,6 @@ const copilotAuthManager = createCopilotAuthManager({
   onError: ({ code }) => logger.warn('app', 'Copilot account management failed', { code }),
 });
 const agentDispatcher = createAgentDispatcher({
-  connection: resolveJobConnection(loadSocialSettings(), process.env),
   service: agentFabricService,
   recoverActions: () => dal.frostActions.recoverStaleActions(),
 });

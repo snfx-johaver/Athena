@@ -708,11 +708,10 @@ function createAgentFabricRepository(pool) {
       return rows[0] || null;
     },
 
-    async listUnclaimedNativeTasks(afterId = null) {
+    async listUnclaimedDispatchTasks(afterId = null) {
       const { rows } = await pool.query(
         `SELECT t.id FROM frost_agent_tasks t
-         WHERE t.runtime_id = 'openclaw' AND t.status = 'queued'
-           AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+         WHERE t.status = 'queued' AND t.updated_at > NOW() - INTERVAL '30 minutes'
            AND ($1::uuid IS NULL OR t.id > $1::uuid)
            AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
          ORDER BY t.id LIMIT 100`, [afterId]);

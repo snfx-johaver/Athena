@@ -107,6 +107,47 @@ check('browser intent is narrow and leaves ordinary questions and search alone',
   ]) assert.strictEqual(context.detect(prompt), false, prompt);
 });
 
+check('native-mode browser requests use background Agent Fabric tasks', () => {
+  const helper = app.match(/function startNativeBrowserTask\(text, surface, signal\) \{[\s\S]*?\n      \}/);
+  assert.ok(helper, 'startNativeBrowserTask was not found');
+  const calls = [];
+  const history = [{ role: 'user', content: 'Browser: visit https://example.com', channel: 'browser' }];
+  const context = {
+    backgroundTasksEnabled: true,
+    interactionMode: 'agent',
+    window: { SNFXNativeAgentModeEnabled: true },
+    inputEl: { value: '', style: {} },
+    chatHistory: history,
+    doAgentTask(...args) { calls.push(['task', ...args]); return { started: true }; },
+    acknowledgeBackgroundTask(task, request) { calls.push(['acknowledge', task.started, request]); return 'acknowledged'; },
+    appendMessage() {},
+    persistDurableMessage() {},
+    publishRequestPath() { return { id: 'route' }; },
+    updateRequestPath() {},
+  };
+  const result = vm.runInNewContext(
+    `${helper[0]}\nstartNativeBrowserTask('Browser: visit https://example.com', 'text');`, context);
+  assert.strictEqual(result, 'acknowledged');
+  assert.strictEqual(history[0].channel, 'agent');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(calls)), [
+    ['task', 'Browser: visit https://example.com', 'text', 'openclaw', null, { backgroundTask: true }],
+    ['acknowledge', true, 'Browser: visit https://example.com'],
+  ]);
+
+  assert.match(app,
+    /if \(!attachments\.length && isExplicitBrowserTask\(text\)\) \{\s*return startNativeBrowserTask\(text, 'text'\);/,
+    'native text browser actions that are not direct navigation must use a durable background task');
+  const voiceRoute = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/);
+  assert.ok(voiceRoute);
+  assert.ok(voiceRoute[0].indexOf('if (activeBrowserTask') < voiceRoute[0].indexOf('startNativeBrowserTask'),
+    'existing legacy task follow-ups must remain attached to their task');
+  const nativeVoiceRoute = app.match(/window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/);
+  assert.ok(nativeVoiceRoute);
+  assert.match(nativeVoiceRoute[0],
+    /if \(!attachments\.length && isExplicitBrowserTask\(text\)\) \{\s*return startNativeBrowserTask\(text, 'voice', signal\);/,
+    'native voice browser actions that are not direct navigation must use a durable background task');
+});
+
 check('browser-context navigation remains a follow-up without implying policy approval', () => {
   const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
   const context = {};
@@ -607,7 +648,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
       return Promise.resolve();
     },
   };
-  vm.runInNewContext(`${delegationHelpers}\n${information[0]}\n${agentStatus}\n${agentBridge[0]}`, agentContext);
+  vm.runInNewContext(`${delegationHelpers}\n${detect}\n${information[0]}\n${agentStatus}\n${agentBridge[0]}`, agentContext);
   assert.strictEqual(agentContext.window._frostTryAgentTask('Give me the latest agent status'), null);
   agentContext.isExplicitHomeAssistantControlRequest = () => true;
   assert.strictEqual(agentContext.window._frostTryAgentTask('Turn off the office lights'), null);

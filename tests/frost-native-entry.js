@@ -593,7 +593,7 @@ async function voiceTransportControl(source, native) {
     const end = source.indexOf("\n      sendBtn.addEventListener('click', sendMessage);", start);
     assert(start > 0 && end > start, 'Execute the shipped composer submission');
     function submit(implementation, text, attachments = []) {
-      const events = [], tasks = [], messages = [];
+      const events = [], tasks = [], browserTasks = [], messages = [];
       const context = vm.createContext({
         window: { SNFXNativeAgentModeEnabled: true, dispatchEvent: event => events.push(event) },
         CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
@@ -601,12 +601,17 @@ async function voiceTransportControl(source, native) {
         historyClearGeneration: 0, isStreaming: false, historyClearing: false,
         inputEl: { value: text }, chatHistory: [],
         nativeComposer: { prepare: () => attachments }, tryNativeBrowserNavigation: () => null,
+        startNativeBrowserTask: (...args) => browserTasks.push(args),
         appendMessage: (...args) => messages.push(args), persistDurableMessage() {},
         doAgentTask: (...args) => tasks.push(args),
       });
+      const intentStart = source.indexOf('      function isExplicitBrowserTask(text) {');
+      const intentEnd = source.indexOf('\n      function isAgentInformationRequest(text)', intentStart);
+      assert(intentStart > 0 && intentEnd > intentStart, 'Execute the shipped browser-intent classifier');
+      vm.runInContext(source.slice(intentStart, intentEnd), context);
       vm.runInContext(implementation, context);
       context.sendMessage();
-      return { events, tasks, messages };
+      return { events, tasks, browserTasks, messages };
     }
     const implementation = source.slice(start, end);
     for (const text of ['Show my camera', 'Show my To Do list', 'What is the weather?',
@@ -615,9 +620,14 @@ async function voiceTransportControl(source, native) {
       assert.equal(result.tasks.length, 1);
       assert.equal(result.tasks[0][0], text);
       assert.equal(result.tasks[0][2], 'openclaw');
+      assert.equal(result.browserTasks.length, 0);
       assert.equal(result.events.length, 0, 'Presentation must come from the native turn, not local text matching');
       assert.equal(result.messages.length, 1);
     }
+    const browser = submit(implementation, 'Open https://example.com in the browser');
+    assert.deepEqual(browser.browserTasks, [['Open https://example.com in the browser', 'text']]);
+    assert.equal(browser.tasks.length, 0);
+    assert.equal(browser.events.length, 0);
     const attachments = [{ fileName: 'fixture.txt', content: 'fixture' }];
     const file = submit(implementation, '', attachments);
     assert.equal(file.tasks.length, 1);

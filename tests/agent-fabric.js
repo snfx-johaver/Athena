@@ -1525,7 +1525,7 @@ function memoryRepository() {
     assert.strictEqual(repository.events.at(-1).event_type, 'task.failed');
   });
 
-  await check('queue failure is persisted and returned as unavailable', async () => {
+  await check('dispatcher failure is persisted and returned as unavailable', async () => {
     const repository = memoryRepository();
     const service = createAgentFabric({
       repository,
@@ -1536,7 +1536,7 @@ function memoryRepository() {
       }]]),
     });
     service.setDispatcher({
-      async enqueue() { throw new Error('redis refused'); },
+      async enqueue() { throw new Error('dispatcher stopped'); },
       async cancel() { return false; },
     });
     const result = await service.createTask({
@@ -1546,7 +1546,7 @@ function memoryRepository() {
     assert.strictEqual(result.ok, false);
     assert.strictEqual(result.status, 503);
     assert.strictEqual(result.task.status, 'failed');
-    assert.strictEqual(result.task.error_code, 'queue_unavailable');
+    assert.strictEqual(result.task.error_code, 'dispatch_unavailable');
     assert.strictEqual(repository.events.at(-1).event_type, 'task.failed');
   });
 
@@ -2951,14 +2951,14 @@ function memoryRepository() {
     assert.strictEqual((await fixture.repository.getTask(child.id)).status, 'cancelled');
   });
 
-  await check('specialist queue failure fails the parent without inventing execution', async () => {
+  await check('specialist dispatcher failure fails the parent without inventing execution', async () => {
     const fixture = handoffFixture();
     const root = (await fixture.create()).task;
-    fixture.service.setDispatcher({ enqueue: async () => { throw new Error('queue unavailable'); } });
+    fixture.service.setDispatcher({ enqueue: async () => { throw new Error('dispatcher unavailable'); } });
     await fixture.service.executeTask(root.id);
     assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'failed');
     const [child] = await fixture.repository.listChildren(root.id);
-    assert.strictEqual(child.error_code, 'queue_unavailable');
+    assert.strictEqual(child.error_code, 'dispatch_unavailable');
     assert.deepStrictEqual(fixture.starts, [root.id]);
   });
 
@@ -3009,10 +3009,10 @@ function memoryRepository() {
     assert.match(queries[3].sql, /< 3/);
   });
 
-  await check('restart recovery dispatches only durably never-claimed native input', async () => {
+  await check('restart recovery dispatches only durably unclaimed queued tasks', async () => {
     const queued = [];
     const service = createAgentFabric({ repository: {
-      async listUnclaimedNativeTasks() { return [{ id: 'unclaimed' }, { id: 'claimed-during-read' }]; },
+      async listUnclaimedDispatchTasks() { return [{ id: 'unclaimed' }, { id: 'claimed-during-read' }]; },
       async isQueuedUnclaimed(id) { return id === 'unclaimed'; },
       async recoverStaleTasks() { return []; },
     } });
@@ -3021,111 +3021,74 @@ function memoryRepository() {
     assert.deepEqual(queued, ['unclaimed']);
   });
 
-  await check('native chat dispatch remains responsive while every background slot is occupied', async () => {
+  await check('restart recovery scans all recent queued runtimes without selecting claimed work', async () => {
+    const queries = [];
+    const repository = createAgentFabricRepository({
+      async query(sql) { queries.push(sql); return { rows: [] }; },
+    });
+    await repository.listUnclaimedDispatchTasks();
+    assert.match(queries[0], /t\.status = 'queued'/);
+    assert.match(queries[0], /t\.updated_at > NOW\(\) - INTERVAL '30 minutes'/);
+    assert.match(queries[0], /NOT EXISTS \(SELECT 1 FROM frost_agent_runs/);
+    assert.doesNotMatch(queries[0], /nativeAgent|runtime_id = 'openclaw'/,
+      'durable dispatch is not limited to new native tasks');
+  });
+
+  await check('PostgreSQL dispatcher bounds background work and bypasses its slots for native foreground turns', async () => {
     const source = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'jobs', 'agentDispatch.js'), 'utf8');
-    let processor;
     const started = [];
-    const finishes = [];
-    class Worker {
-      constructor(_name, run, options) {
-        assert.equal(options.concurrency, 2);
-        processor = run;
-      }
-      on() {}
-      async close() {}
-    }
-    class Queue {
-      constructor() { throw new Error('foreground must not depend on occupied Redis workers'); }
-    }
-    const context = { module: { exports: {} }, require: () => ({ Queue, Worker }),
-      console, setInterval, clearInterval };
+    const finishes = new Map();
+    let activeBackground = 0;
+    let maxBackground = 0;
+    let bullmqRequested = false;
+    const context = {
+      module: { exports: {} },
+      require(name) {
+        bullmqRequested ||= name === 'bullmq';
+        throw new Error(`unexpected dependency: ${name}`);
+      },
+      console, setInterval, clearInterval, queueMicrotask,
+    };
     require('vm').runInNewContext(source, context);
-    const claimed = new Set();
     const dispatcher = context.module.exports.createAgentDispatcher({ service: {
       async recoverStaleTasks() {},
       async isNativeForegroundTask(id) { return id === 'foreground'; },
-      async canDispatchTask(id) { return !claimed.has(id); },
+      async canDispatchTask(id) { return id !== 'already-claimed'; },
       async executeTask(id) {
-        if (claimed.has(id)) return;
-        claimed.add(id);
         started.push(id);
-        await new Promise(resolve => finishes.push(resolve));
+        if (id !== 'foreground') {
+          activeBackground += 1;
+          maxBackground = Math.max(maxBackground, activeBackground);
+        }
+        await new Promise(resolve => finishes.set(id, resolve));
+        if (id !== 'foreground') activeBackground -= 1;
       },
     } });
     dispatcher.start();
-    const backgrounds = [processor({ data: { taskId: 'background-one' } }),
-      processor({ data: { taskId: 'background-two' } })];
-    await Promise.all([dispatcher.enqueue('foreground'), dispatcher.enqueue('foreground')]);
+    await Promise.all(['background-one', 'background-two', 'background-three', 'background-four']
+      .map(id => dispatcher.enqueue(id)));
+    await new Promise(setImmediate);
+    await dispatcher.enqueue('background-one');
+    await dispatcher.enqueue('foreground');
+    assert.equal(await dispatcher.enqueue('already-claimed'), false);
+    await new Promise(setImmediate);
     assert.deepEqual(started, ['background-one', 'background-two', 'foreground']);
+    assert.equal(maxBackground, 2, 'background tasks never exceed the established two-slot limit');
+    assert.equal(await dispatcher.ownsTask('background-three'), true);
+    assert.equal(await dispatcher.cancel('background-four'), true, 'queued task can be cancelled before claim');
+    assert.equal(await dispatcher.ownsTask('background-four'), false);
     assert.equal(await dispatcher.ownsTask('foreground'), true);
     assert.equal(await dispatcher.cancel('foreground'), false, 'running cancellation stays with exact native service');
-    finishes.forEach(finish => finish());
-    await Promise.all(backgrounds);
+    finishes.get('background-one')();
+    await new Promise(setImmediate);
+    assert.equal(started.includes('background-three'), true, 'a persisted pending task starts when a slot opens');
+    assert.equal(maxBackground, 2);
+    finishes.get('background-two')();
+    finishes.get('background-three')();
+    finishes.get('foreground')();
     await dispatcher.close();
     await assert.rejects(dispatcher.enqueue('foreground'), /closing/);
-  });
-
-  await check('retained terminal dispatch jobs are replaced only for durable never-claimed tasks', async () => {
-    const fs = require('fs');
-    const path = require('path');
-    const vm = require('vm');
-    for (const scenario of [
-      { state: 'failed', dispatchable: true, replaced: true },
-      { state: 'completed', dispatchable: true, replaced: true },
-      { state: 'completed', dispatchable: false, error: /cannot replay/ },
-      { state: 'failed', dispatchable: false, error: /cannot replay/ },
-      { state: 'active', dispatchable: false },
-      { state: 'waiting', dispatchable: true },
-      { state: 'unknown', dispatchable: true, error: /state is unavailable/ },
-      { state: 'failed', dispatchable: true, removeError: true, error: /removal race/ },
-      { state: 'failed', dispatchable: true, addRace: true, error: /not admitted/ },
-    ]) {
-      let removes = 0;
-      let adds = 0;
-      let admissions = 0;
-      const job = {
-        getState: async () => scenario.state,
-        remove: async () => {
-          removes += 1;
-          if (scenario.removeError) throw new Error('terminal job removal race');
-        },
-      };
-      class Queue {
-        async getJob() { return job; }
-        async add(_name, data, options) {
-          adds += 1;
-          assert.strictEqual(options.jobId, data.taskId);
-          assert.strictEqual(options.attempts, 1);
-          return { getState: async () => scenario.addRace ? 'failed' : 'waiting' };
-        }
-      }
-      const context = {
-        module: { exports: {} },
-        require(name) {
-          assert.strictEqual(name, 'bullmq');
-          return { Queue, Worker: class {} };
-        },
-        console,
-      };
-      vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'lib', 'jobs', 'agentDispatch.js'), 'utf8'), context);
-      const dispatcher = context.module.exports.createAgentDispatcher({
-        service: { canDispatchTask: async () => { admissions += 1; return scenario.dispatchable; } },
-        connection: {},
-      });
-      if (scenario.state === 'unknown') await assert.rejects(dispatcher.ownsTask('child'), /ownership is unavailable/);
-      else assert.equal(await dispatcher.ownsTask('child'), !['failed', 'completed'].includes(scenario.state));
-      assert.equal(removes + adds, 0, 'Ownership observation cannot remove or enqueue a job');
-      if (scenario.error) await assert.rejects(dispatcher.enqueue('child'), scenario.error);
-      else await dispatcher.enqueue('child');
-      if (scenario.replaced) {
-        assert.strictEqual(removes, 1);
-        assert.strictEqual(adds, 1);
-        assert.strictEqual(admissions, 1);
-      } else if (!scenario.removeError && !scenario.addRace) {
-        assert.strictEqual(removes, 0, 'claimed/nonterminal/unknown job must not be removed');
-        assert.strictEqual(adds, 0);
-      }
-    }
+    assert.equal(bullmqRequested, false, 'task dispatch no longer loads BullMQ');
   });
 
   await check('durable dispatch admission fails closed for absent, terminal and already claimed tasks', async () => {
@@ -3405,10 +3368,10 @@ function memoryRepository() {
       assert.deepEqual((await repository.claimTaskMessage(background.id, nativeInput.owner, inputId, 'bound')).result, response);
       assert.equal(await repository.claimTaskMessage(background.id, nativeInput.owner, crypto.randomUUID(), 'fresh'), null,
         'completed tasks return old steering receipts but admit no new input');
-      assert.equal((await repository.listUnclaimedNativeTasks()).some(task => task.id === nativeTask.id), true);
+      assert.equal((await repository.listUnclaimedDispatchTasks()).some(task => task.id === nativeTask.id), true);
       const nativeRun = await repository.claimRun(nativeTask.id, 'openclaw');
       assert.ok(nativeRun);
-      assert.equal((await repository.listUnclaimedNativeTasks()).some(task => task.id === nativeTask.id), false,
+      assert.equal((await repository.listUnclaimedDispatchTasks()).some(task => task.id === nativeTask.id), false,
         'restart dispatch recovery never selects a previously claimed run');
       assert.equal(await repository.claimRun(nativeTask.id, 'openclaw'), null, 'claimed native turn cannot replay');
       await db.query("UPDATE frost_agent_tasks SET updated_at=NOW()-INTERVAL '31 minutes' WHERE id=$1", [nativeTask.id]);
