@@ -16,7 +16,8 @@ const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
   abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts,
-  terminalOutcome, steerTarget, steerReceipt, agentId = 'main', providerStart = false, history, status } = {}) {
+  terminalOutcome, steerTarget, steerReceipt, agentId = 'main', providerStart = false, history, status,
+  spawnResult } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture', agentId),
@@ -84,6 +85,12 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
               sessionKey: native.sessionKey, agentId, stream: 'tool', seq: 1,
               data: { phase: 'start', name: typeof progress === 'string' ? progress : 'fixture_tool',
                 toolCallId: 'fixture-call' } } });
+            if (spawnResult) {
+              this.options.onEvent({ event: 'agent', payload: { runId: native.runId,
+                sessionKey: native.sessionKey, agentId, stream: 'tool', seq: 2,
+                data: { phase: 'result', name: 'sessions_spawn', toolCallId: 'fixture-call',
+                  result: { details: spawnResult } } } });
+            }
           }
           for (const delta of deltaEvents) {
             this.options.onEvent({ event: 'chat', payload: { runId: native.runId,
@@ -117,7 +124,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
 (async () => {
   await check('delegated replies select the bound final receipt instead of interim acknowledgements', async () => {
     const text = 'There are 497 trailing zeros. The completed child result agrees with the independent check.';
-    const f = fixture({ progress: 'sessions_spawn',
+    const f = fixture({ progress: 'sessions_spawn', spawnResult: { status: 'accepted', runId: 'child-run' },
       mutateChat(payload) {
         payload.message.content = [{ type: 'text', text: "I'll delegate this to the depth model.\n\n" + text }];
         return payload;
@@ -143,11 +150,22 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       if (mutation === 'hidden') terminalOutcome.terminalReply.disposition = 'suppressed';
       if (mutation === 'foreign-run') terminalOutcome.terminalReceipt.runId = 'foreign-run';
       if (mutation === 'foreign-session') terminalOutcome.terminalReceipt.sessionId = 'foreign-session';
-      const f = fixture({ progress: 'sessions_spawn', terminalOutcome });
+      const f = fixture({ progress: 'sessions_spawn', terminalOutcome,
+        spawnResult: { status: 'accepted', runId: 'child-run' } });
       const result = await f.run();
       assert.equal(result.ok, false, mutation);
       assert.equal(result.code, 'native_empty_reply', mutation);
       assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1, mutation);
+    }
+  });
+  await check('a spawn start or rejected spawn does not invalidate an ordinary native final reply', async () => {
+    for (const spawnResult of [undefined, { status: 'error', error: 'not-accepted' }]) {
+      const f = fixture({ progress: 'sessions_spawn', spawnResult });
+      const result = await f.run();
+      assert.equal(result.ok, true);
+      assert.equal(result.text, 'Runtime-owned reply');
+      assert.equal(result.nativeOutcome.evidenceSource, 'native-chat-final');
+      assert.equal(f.calls.some(call => call.method === 'agent.wait'), false);
     }
   });
   await check('background turns keep native task-session identity and native runtime duration defaults', async () => {
