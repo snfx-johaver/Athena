@@ -850,6 +850,11 @@ async function main() {
     const end = app.indexOf('          function renderNativeProgress(latest, progress) {', start);
     assert(start >= 0 && end > start, 'Read the actual native model choice control');
     const source = app.slice(start, end);
+    const snapshotStart = app.indexOf('onSnapshot: function(latest) {', start);
+    const modelChoiceCall = app.indexOf('renderNativeModelChoice(latest);', snapshotStart);
+    const projectionGuard = app.indexOf('if (!latest.native_projection) return;', snapshotStart);
+    assert(snapshotStart >= 0 && modelChoiceCall >= snapshotStart && projectionGuard > modelChoiceCall,
+      'Render the local queue choice before requiring a native projection');
     const requests = [];
     let reconciles = 0;
     const context = vm.createContext({

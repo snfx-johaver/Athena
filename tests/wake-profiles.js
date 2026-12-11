@@ -677,7 +677,12 @@ test('first wake gives the live briefing, then the next open gives a short greet
         return { ok: result.status === 200, status: result.status, json: async () => result.data };
       },
     };
-    const openWakePanel = vm.runInNewContext(wake[0] + '\nopenWakePanel;', { ...context, profileId: selected });
+    const FixedWakeDate = class extends Date {
+      getHours() { return 19; }
+    };
+    const openWakePanel = vm.runInNewContext(wake[0] + '\nopenWakePanel;', {
+      ...context, Date: FixedWakeDate, profileId: selected,
+    });
     openWakePanel(selected);
     await task;
     openWakePanel(selected);
@@ -685,7 +690,7 @@ test('first wake gives the live briefing, then the next open gives a short greet
     assert.deepEqual(greetingModes, ['briefing', 'short']);
     assert.equal(communicationReads, 1, 'Only the first open reads Communication briefing data');
     assert.equal(spoken.length, 2, 'Each open must produce one greeting');
-    assert.match(spoken[0], /(?:Good )?evening, Reader/i);
+    assert.match(spoken[0], /(?:Good evening|Evening), Reader/i);
     assert.doesNotMatch(spoken[0], /Calendar and priorities are ready/);
     if (fail) assert.match(spoken[0], /GitHub unavailable\./);
     else assert.match(spoken[0], /Fix 1 pull requests with failing commit status/);

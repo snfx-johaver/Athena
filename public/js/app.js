@@ -13398,7 +13398,7 @@
                   detail: { text: unconfirmedMessage, backgroundTask: true },
                 }));
               }
-              if (turn.interrupted || !latest.native_projection) return;
+              if (turn.interrupted) return;
               var approvals = latest.native_pending_approvals || [];
               if (approvals.length) {
                 renderVisibleApproval(approvals[0]);
@@ -13406,11 +13406,12 @@
               }
               if (nativeDecisionInFlight || nativeDecisionNeedsRefresh) return;
               visibleNativeApproval = null;
+              if (nativeTurn && !unconfirmedOutcomePending) renderNativeModelChoice(latest);
+              if (!latest.native_projection) return;
               if (nativeTurn) {
                 if (unconfirmedOutcomePending) return;
                 renderNativeProgress(latest);
                 renderNativeAnswerPreview();
-                renderNativeModelChoice(latest);
                 return;
               }
               var projectedTurn = latest.native_projection.turn;
