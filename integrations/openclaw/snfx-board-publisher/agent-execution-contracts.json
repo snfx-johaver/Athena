@@ -69,7 +69,6 @@
         { "to": "grid", "when": "private infrastructure and current UniFi Network or Protect status need read-only diagnostics; no configuration, restart, shell or security changes" },
         { "to": "nexus", "when": "front-door task tracking, the private brief, family Mail, Calendar, OneDrive, To Do or authorized Signal/WhatsApp communication" },
         { "to": "atlas", "when": "source-backed research, learning or personal growth; use a native background task when long" },
-        { "to": "echo", "when": "voice, latency, errors, evals or cost need actual measured evidence" },
         { "to": "envoy", "when": "private social drafts, relationships or public-source engagement evidence" },
         { "to": "forge", "when": "private engineering needs an implementation plan or non-mutating prototype validation within the original objective; delegate without repeated confirmation, never infer file, GitHub, deployment, external-effect, credential, tool or export authority" },
         { "to": "hearth", "when": "private household state, family coordination or Home Assistant needs its registered owner; private messaging belongs to NEXUS; reads do not require an extra approval" },
@@ -96,7 +95,6 @@
         "openclaw": ["execution-contract"]
       },
       "handoffs": [
-        { "to": "echo", "when": "a slow reply, failed task or quality complaint needs measured runtime evidence" },
         { "to": "atlas", "when": "source-backed research or learning needs deeper investigation" },
         { "to": "envoy", "when": "LinkedIn drafting, public voice, or communication preparation" },
         { "to": "forge", "when": "an artifact, code change, or implementation is required" },
@@ -104,21 +102,17 @@
       ]
     },
     "echo": {
-      "mandate": "Frost's voice, performance and quality lens: inspect observed latency, task errors, evaluation coverage and cost.",
-      "decisionBoundary": "Read-only measurements with source times and bounded scope. Unavailable eval, voice or billing sources are unknown, not passing or zero. Never relabel historical people records as telemetry or enable nightly jobs implicitly.",
-      "runtimes": ["openclaw"],
-      "operations": {
-        "health.inspect": { "capability": "investigation.run", "approval": "observe" }
-      },
-      "tools": {
-        "openclaw": ["frost_health_inspect"]
-      },
+      "mandate": "ECHO is a passive monitor for measured voice latency and playback failures; it never participates in conversation turns.",
+      "decisionBoundary": "Consume bounded voice timing and playback-quality observations asynchronously, outside the turn path. Never answer, gate or delay a turn, infer a root cause, or claim semantic quality without an evaluation. Queue observed provider/infrastructure failures to GRID and measured application regressions to FORGE as evidence-backed tasks.",
+      "runtimes": [],
+      "operations": {},
+      "tools": {},
       "skills": {
         "openclaw": ["execution-contract"]
       },
       "handoffs": [
-        { "to": "grid", "when": "an observed runtime exception needs infrastructure remediation" },
-        { "to": "forge", "when": "a measured quality regression needs a tracked implementation fix" }
+        { "to": "grid", "when": "a measured voice-provider or infrastructure failure needs an evidence-backed diagnostic task; do not change services" },
+        { "to": "forge", "when": "measured first-audio latency or incomplete playback needs an application investigation and tracked fix" }
       ]
     },
     "atlas": {

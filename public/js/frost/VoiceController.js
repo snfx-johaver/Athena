@@ -2597,6 +2597,10 @@ export class VoiceController {
         clock: 'browser', event, elapsedMs: Math.max(0, now - timing.start), ...details };
       setTimeout(() => {
         try { console.log('[Frost] voice timing', record); } catch { /* telemetry is optional */ }
+        try {
+          if (typeof window !== 'undefined') window.dispatchEvent(
+            new CustomEvent('frost:voice-timing', { detail: record }));
+        } catch { /* telemetry is optional */ }
       }, 0);
     } catch { /* telemetry must not affect voice */ }
   }
@@ -2918,6 +2922,9 @@ export class VoiceController {
     } catch (err) {
       if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
       const detail = err.status ? 'HTTP ' + err.status : isTimeoutError(err) ? 'timeout' : 'request or response error';
+      if (timing && (err.status === 424 || err.status >= 500)) {
+        this._markVoiceTiming(timing, 'voice_service_unavailable', { status: err.status });
+      }
       console.error('[Frost] Transcription failed:', detail);
       recordVoiceActivity('transcribe', 'Transcribe', detail, null, false);
       this.onError(err.status === 504 || isTimeoutError(err) ? 'Transcription timed out.'
@@ -3478,7 +3485,12 @@ export class VoiceController {
       onSkip: (text) => {
         if (syncText || onReveal) this._revealSpeechChunk(text, onReveal);
       },
-      onError: (err) => console.error('[Frost] speech chunk failed:', err && err.message),
+      onError: (err) => {
+        if (timing && (err?.status === 424 || err?.status >= 500)) {
+          this._markVoiceTiming(timing, 'voice_service_unavailable', { status: err.status });
+        }
+        console.error('[Frost] speech chunk failed:', err && err.message);
+      },
     });
 
     // Pause BOTH trigger sources, never just the detector. See
@@ -3508,6 +3520,9 @@ export class VoiceController {
         const result = await pipeline.done;
         if (this._activeSpeech !== pipeline) return;
         this._activeSpeech = null;
+        if (timing && result.failed > 0) {
+          this._markVoiceTiming(timing, 'tts_playback_incomplete', { failedChunks: result.failed });
+        }
         if (voiceInput) this._cancelHttpBargeInMonitor();
         this._setState('isSpeaking', false);
         if (result.failed > 0) this.onError('Voice response could not be fully played. Please try again.');

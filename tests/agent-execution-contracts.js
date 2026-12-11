@@ -162,8 +162,12 @@ check('every canonical Council agent has a bounded execution contract', () => {
     const contract = contracts.agents[id];
     assert.ok(contract.mandate);
     assert.ok(contract.decisionBoundary);
-    assert.ok(Object.keys(contract.operations).length);
     assert.ok(contract.handoffs.length);
+    if (id === 'echo') {
+      assert.deepStrictEqual(contract.runtimes, []);
+      assert.deepStrictEqual(Object.keys(contract.operations), []);
+      assert.deepStrictEqual(contract.tools, {});
+    } else assert.ok(Object.keys(contract.operations).length);
   }
 });
 
@@ -173,7 +177,7 @@ check('runtime aliases resolve without creating duplicate identities', () => {
   assert.strictEqual(contractFor('sentinel', 'copilot'), null);
   assert.strictEqual(contractFor('hub', 'openclaw'), null);
   assert.strictEqual(contractFor('hub', 'copilot'), null);
-  assert.strictEqual(operationFor('echo', 'openclaw', 'health.inspect').policy.approval, 'observe');
+  assert.strictEqual(contractFor('echo', 'openclaw'), null, 'ECHO is a passive monitor, not an execution target');
   assert.strictEqual(contractFor('nexus', 'copilot'), null, 'Nexus no longer admits a work runtime');
   assert.strictEqual(contractFor('nexus', 'openclaw').id, 'nexus');
 });
@@ -882,7 +886,7 @@ check('personal mail/calendar declaration belongs to NEXUS without moving other 
   const routes = new Map(contracts.agents.frost.handoffs.map(handoff => [handoff.to, handoff.when]));
   assert.match(routes.get('nexus'), /family Mail, Calendar, OneDrive, To Do/);
   assert.match(routes.get('atlas'), /research, learning or personal growth/);
-  assert.match(routes.get('echo'), /measured evidence/);
+  assert.strictEqual(routes.has('echo'), false, 'the main conversational route never invokes ECHO');
   assert.match(routes.get('envoy'), /private social drafts/);
 });
 

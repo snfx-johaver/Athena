@@ -89,9 +89,11 @@ asyncTest('voice timing records actual playback and native deltas once without r
   const context = {
     Audio: FakeAudio,
     URL: { revokeObjectURL() {} },
+    CustomEvent: class CustomEvent { constructor(type, options) { this.type = type; this.detail = options.detail; } },
     console: { log: (...args) => logs.push(args), warn() {}, error() {} },
     performance: { now: () => 110 },
     setTimeout: fn => queued.push(fn),
+    window: { dispatchEvent: event => logs.push(['event', event]) },
   };
   vm.createContext(context);
   const Controller = vm.runInContext(raw.slice(raw.indexOf('export class VoiceController'))
@@ -120,7 +122,7 @@ asyncTest('voice timing records actual playback and native deltas once without r
   native.stop();
   native.modelDelta();
   queued.forEach(fn => fn());
-  const records = logs.map(row => row[1]);
+  const records = logs.filter(row => row[0] === '[Frost] voice timing').map(row => row[1]);
   assert.deepStrictEqual(records.map(row => row.event),
     ['recording_ended', 'transcript_ready', 'first_audio_played', 'ollama_durations', 'first_model_token']);
   assert(records.every(row => row.turn === 'turn-1'));
@@ -128,6 +130,8 @@ asyncTest('voice timing records actual playback and native deltas once without r
   assert.equal(records.find(row => row.event === 'first_model_token').nativeRun, '12345678-1234-1234-1234-123456789abc');
   assert(records.every(row => row.clock === 'browser'));
   assert(!JSON.stringify(records).includes('blob:fixture'));
+  assert.equal(logs.filter(row => row[0] === 'event')
+    .every(row => row[1].type === 'frost:voice-timing'), true);
   context.console.log = () => { throw new Error('logger failed'); };
   controller._markVoiceTiming({ id: 'turn-2', start: 100, events: new Set() }, 'recording_ended');
   assert.doesNotThrow(() => queued.at(-1)());

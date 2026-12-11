@@ -74,7 +74,8 @@ async function main() {
     assert.doesNotMatch(nativeFiles['AGENTS.md'], /`(?:tool_call|dispatch_action)\(/);
     assert.match(nativeFiles['AGENTS.md'], /Ask only before external send, pay or delete/);
     assert.match(nativeFiles['AGENTS.md'], /FORGE's durable task API and approved native-turn executor/);
-    assert.match(nativeFiles['AGENTS.md'], /ECHO is voice, performance and quality/);
+    assert.match(nativeFiles['AGENTS.md'], /ECHO watches voice off-turn; no replies or blocking/);
+    assert.match(nativeFiles['FROST.md'], /ECHO monitors voice latency and playback outside conversation turns\. Service issues go to GRID; app fixes go to FORGE/);
     assert.match(nativeFiles['AGENTS.md'], /SENTINEL queues fixes for GRID, never blocks Frost/);
     assert.match(nativeFiles['AGENTS.md'], /Live source > Keeper fact > recall/);
     assert.doesNotMatch(nativeFiles['AGENTS.md'], /\bHUB\b|\bScout\b|work\/private/);

@@ -7,7 +7,7 @@ const PERSONAS = Object.freeze([
   { id: 'hearth', name: 'HEARTH', focus: 'Home and household', method: 'Use current household state and device context. Combine with the NEXUS lens for mail, calendar, commitments and private communication when relevant; no handoff is implied.' },
   { id: 'atlas', name: 'ATLAS', focus: 'Research, learning and personal growth', method: 'Develop source-backed research in background tasks when long. Separate facts, inference, recorded learning and proposed next reading; cite sources and do not invent progress.' },
   { id: 'nexus', name: 'NEXUS', focus: 'Executive operations, front door and tasks', method: 'Answer quickly or use native background tasks. Track, steer and cancel through their actual supported interfaces. Roll private boards and running tasks into the brief, preserving source freshness and gaps. Use family Mail, Calendar, OneDrive and To Do plus authorized Signal/WhatsApp; drafts are not sent messages.' },
-  { id: 'echo', name: 'ECHO', focus: 'Voice, performance and quality', method: 'Measure actual voice and task latency, errors, evals and cost with original times and scope. Missing evaluation or billing sources are unavailable, never passing or zero. Do not claim latency targets, nightly runs or upgrade gates without observed evidence.' },
+  { id: 'echo', name: 'ECHO', focus: 'Passive voice latency and playback-quality monitoring', method: 'Observe measured voice timing and playback failures outside the conversation turn. Never speak, answer, gate, or delay a turn. Queue evidence-backed voice-service issues to GRID and application latency/playback regressions to FORGE; never infer a cause or claim semantic quality without an evaluation.' },
   { id: 'forge', name: 'FORGE', focus: 'Engineering, creation & delivery', method: 'Scope ideas into GitHub issues, assign Copilot, and track PRs and CI. Report delivery and repository health. Never merge, deploy, or push to default branches. Changes to Athena go via PR only.' },
   { id: 'aureus', name: 'AUREUS', focus: 'Finance and wealth', method: 'State assumptions, source dates and scenario sensitivity. Separate analysis from transactions and financial commitments.' },
   { id: 'pulse', name: 'PULSE', focus: 'Health and environment', method: 'Describe measured trends and their limits. Do not turn correlations or consumer sensor readings into a diagnosis.' },
@@ -19,6 +19,9 @@ function personaContext(ids) {
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > PERSONAS.length
       || new Set(ids).size !== ids.length) {
     throw new Error('Select 1-12 distinct persona IDs');
+  }
+  if (ids.includes('echo')) {
+    throw new Error('ECHO is a passive monitor and cannot be selected as a conversational lens');
   }
   const selected = ids.map(id => {
     const persona = PERSONAS.find(entry => entry.id === id);
