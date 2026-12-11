@@ -628,6 +628,11 @@ turn.
 Ordinary weather questions stay on the answer path rather than opening the
 Weather widget instead of answering. Explicit requests such as "Open the weather
 widget" or "Show me the forecast" still present it.
+Native mode uses the read-only `weather_inspect({})` tool against the same
+Admin-configured source and cache. Its native policy must permit the read;
+explicit display also requires `presentation_present_widget`. Disabled or
+failed sources remain errors, and cached/stale or missing-hourly warnings must
+not be represented as fresh complete weather.
 
 Failed Agent task outcomes count as needing attention until explicitly hidden
 from the widget. Its Clear history icon hides only the currently loaded terminal

@@ -576,6 +576,12 @@ async function main() {
   const scoutToken = 'scout-read-fixture-token'.padEnd(40, 'x');
   let reads = 0;
   let repositoryReads = 0;
+  let weatherReads = 0;
+  let weatherFixture = { enabled: true, location: 'Fixture location', timezone: 'Etc/UTC',
+    latitude: 0, longitude: 0, fetchedAt: '2026-12-01T11:30:00Z', stale: false,
+    current: { temperatureC: 8, condition: 'Overcast' },
+    days: Array.from({ length: 5 }, (_, day) => ({ date: `2026-12-0${day + 1}`, minC: 4, maxC: 9 })),
+    hours: [], hourlyError: 'Hourly forecast unavailable' };
   const architectureFixture = {};
   const fixtureProcess = { env: {
     SNFX_NATIVE_AGENT_MODE_ENABLED: 'true', FROST_INGEST_TOKEN: token,
@@ -624,6 +630,12 @@ async function main() {
       repositoryReads++;
       return { repository: 'fixture/mounted-repository', sha: 'a'.repeat(40), sections: [], kpis: [] };
     },
+    loadWeatherForecast: async (...args) => {
+      assert.equal(args.length, 0, 'Native weather reads only the configured location');
+      weatherReads++;
+      if (weatherFixture instanceof Error) throw weatherFixture;
+      return weatherFixture;
+    },
     logger: { error() {} },
     requireAuth: (_req, res) => res.status(401).json({ error: 'Session required' }),
     verifyCsrfUnsafe: () => { throw new Error('Unauthenticated Keeper request reached CSRF middleware'); },
@@ -647,6 +659,34 @@ async function main() {
     assert.equal(mountedRepository.status, 200, 'The shipped server mount must wire the repository reader');
     assert.equal((await mountedRepository.json()).repository, 'fixture/mounted-repository');
     assert.equal(repositoryReads, 1);
+    assert.equal((await mountedEvidence('weather', 'wrong')).status, 401);
+    assert.equal(weatherReads, 0);
+    const mountedWeather = await mountedEvidence('weather');
+    assert.equal(mountedWeather.status, 200);
+    const weatherEvidence = await mountedWeather.json();
+    assert.equal(weatherEvidence.current.temperatureC, 8);
+    assert.equal(weatherEvidence.fetchedAt, weatherFixture.fetchedAt);
+    assert.equal(weatherEvidence.sections[0].state, 'available');
+    assert.equal(weatherEvidence.hourlyError, 'Hourly forecast unavailable');
+    assert.equal(weatherEvidence.latitude, undefined, 'Exact coordinates are not needed in a weather answer');
+    assert.equal(weatherEvidence.longitude, undefined);
+    const savedWeatherFixture = weatherFixture;
+    weatherFixture = { ...weatherFixture, stale: true };
+    const staleWeather = await (await mountedEvidence('weather')).json();
+    assert.equal(staleWeather.stale, true);
+    assert.equal(staleWeather.sections[0].state, 'stale');
+    assert.equal(staleWeather.sections[0].observed_at, savedWeatherFixture.fetchedAt);
+    weatherFixture = { enabled: false };
+    assert.equal((await mountedEvidence('weather')).status, 503);
+    weatherFixture = new Error('Planted upstream weather failure');
+    assert.equal((await mountedEvidence('weather')).status, 503);
+    weatherFixture = savedWeatherFixture;
+    const readsBeforeOverride = weatherReads;
+    assert.equal((await fetch(endpoint.replace('/catalog', '/weather'), {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ location: 'Other location' }),
+    })).status, 400);
+    assert.equal(weatherReads, readsBeforeOverride);
     const mountedInfrastructure = await mountedEvidence('infrastructure');
     assert.equal(mountedInfrastructure.status, 200, 'The shipped server mount must wire the infrastructure reader');
     const mountedObservation = await mountedInfrastructure.json();
@@ -690,6 +730,7 @@ async function main() {
   let receipt;
   let evidenceFixture = { schema_version: 1, checkedAt: new Date().toISOString(),
     sections: [{ id: 'configured-inventory', state: 'available' }], kpis: [] };
+  let weatherEvidenceFixture = { ...evidenceFixture, ...weatherFixture };
   let queueFixture = { schema_version: 1, checkedAt: new Date().toISOString(),
     drafts: [{ id: '12345678-1234-4234-9234-123456789abc', action_id: '12345678-1234-4234-9234-123456789abd',
       title: 'Actual saved title', status: 'draft', updated_at: new Date().toISOString(), prepared_at: new Date().toISOString() }],
@@ -712,6 +753,7 @@ async function main() {
         if (/\/(?:infrastructure|repository|health|brief)$/.test(url.pathname)) {
           return { ok: true, json: async () => evidenceFixture };
         }
+        if (url.pathname.endsWith('/weather')) return { ok: true, json: async () => weatherEvidenceFixture };
         if (url.pathname.endsWith('/envoy-drafts')) return { ok: true, json: async () => queueFixture };
         const board = JSON.parse(options.body).boards[0];
         return { ok: true, json: async () => receipt || {
@@ -875,6 +917,8 @@ async function main() {
   assert.match(guidance.appendContext, /briefing, summary or status question asks for source data/);
   assert.doesNotMatch(guidance.appendContext, /read repository_inspect/,
     'Presentation authority alone must not suggest an unavailable repository operation');
+  assert.doesNotMatch(guidance.appendContext, /read weather_inspect/,
+    'Presentation authority alone must not suggest an unavailable weather operation');
   assert(Buffer.byteLength(guidance.appendContext) < 1500);
   const repositoryGuidance = promptHook(privateTripwire, { toolAuthority: {
     allows: name => ['presentation_present_widget', 'repository_inspect'].includes(name), assertActive() {},
@@ -883,11 +927,33 @@ async function main() {
   assert.match(repositoryGuidance.appendContext, /returned facts and coverage limits/);
   assert.match(repositoryGuidance.appendContext, /Never substitute opening the GitHub view or a publication tool/);
   assert(Buffer.byteLength(repositoryGuidance.appendContext) < 1500);
+  const weatherGuidance = promptHook(privateTripwire, { toolAuthority: {
+    allows: name => ['presentation_present_widget', 'weather_inspect'].includes(name), assertActive() {},
+  } });
+  assert.match(weatherGuidance.appendContext, /weather_inspect with \{\}/);
+  assert.match(weatherGuidance.appendContext, /without opening a view unless explicitly asked/);
   assert.throws(() => promptHook(privateTripwire, { toolAuthority: {
     allows: () => true, assertActive() { throw Error('revoked'); },
   } }), /revoked/);
   assert.equal(requests.length, 0, 'Prompt guidance must not inspect source data or fetch a catalogue');
-  assert.equal(Object.keys(registered).length, 11);
+  assert.equal(Object.keys(registered).length, 12);
+  assert.deepEqual((await registered.weather_inspect.execute('fixture', {})).details, weatherEvidenceFixture);
+  assert.equal(requests.at(-1).url, 'https://snfx.invalid/api/frost/presentation/weather');
+  assert.equal(registered.weather_inspect.catalogMode, 'direct-only');
+  const beforeWeatherRejection = requests.length;
+  await assert.rejects(registered.weather_inspect.execute('fixture', { location: 'Other' }), /Invalid presentation/);
+  assert.equal(requests.length, beforeWeatherRejection);
+  const savedWeatherEvidence = weatherEvidenceFixture;
+  for (const invalid of [{ current: {} }, { fetchedAt: 'invalid' }, { stale: undefined },
+    { days: [] }, { hours: [{}] }]) {
+    weatherEvidenceFixture = { ...savedWeatherEvidence, ...invalid };
+    await assert.rejects(registered.weather_inspect.execute('fixture', {}), /invalid weather evidence/);
+  }
+  weatherEvidenceFixture = { ...savedWeatherEvidence, stale: true };
+  assert.equal((await registered.weather_inspect.execute('fixture', {})).details.stale, true);
+  weatherEvidenceFixture = savedWeatherEvidence;
+  await assert.rejects(tools({ fetchImpl: async () => ({ ok: false, status: 503 }) })
+    .weather_inspect.execute('fixture', {}), /HTTP 503/);
   assert.deepEqual((await registered.envoy_queue_inspect.execute('fixture', {})).details, queueFixture);
   assert.equal(requests.at(-1).url, 'https://snfx.invalid/api/frost/presentation/envoy-drafts');
   assert.equal(requests.at(-1).body, '{}');

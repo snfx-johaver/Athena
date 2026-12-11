@@ -1760,6 +1760,21 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
         ...await require('./lib/councilBoardEvidence').architectureEvidence(architecture, checkedAt) };
     },
     readRepository: () => readBoardRepositoryEvidence(),
+    readWeather: async () => {
+      const forecast = await loadWeatherForecast();
+      if (forecast.enabled !== true) throw new Error('Configured weather is disabled');
+      return {
+        checkedAt: new Date().toISOString(),
+        scope: 'Admin-configured weather location only; read-only forecast, no location overrides or widget changes.',
+        location: forecast.location, timezone: forecast.timezone,
+        fetchedAt: forecast.fetchedAt, stale: forecast.stale,
+        current: forecast.current, days: forecast.days, hours: forecast.hours,
+        hourlyError: forecast.hourlyError,
+        sections: [{ id: 'weather', source: 'Configured weather provider',
+          state: forecast.stale ? 'stale' : 'available', observed_at: forecast.fetchedAt }],
+        kpis: [],
+      };
+    },
     readPulse: async () => require('./lib/pulseBoardFacts').buildPulseBoardFacts(
       await homeAssistantWidgetSnapshot({ environmentOnly: true })),
     readEnvoyDrafts: () => envoyQueueEvidence.read(),
