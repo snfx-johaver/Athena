@@ -10,8 +10,8 @@ const { createAgentFabricRepository } = require('../migrate/agentFabricRepositor
 const { createAgentFabric } = require('../lib/agentFabric');
 
 async function dispatcherControls() {
-  let tick;
-  let cleared = false;
+  const timers = new Map();
+  const cleared = new Set();
   let scans = 0;
   let boardScans = 0;
   let release;
@@ -22,12 +22,12 @@ async function dispatcherControls() {
     module,
     queueMicrotask,
     setInterval(callback, delay) {
-      assert.equal(delay, 60_000);
-      assert.equal(tick, undefined, 'only one recovery timer');
-      tick = callback;
-      return { unref() {} };
+      assert.equal(timers.has(delay), false, 'no duplicate timer');
+      const timer = { callback, unrefed: false, unref() { this.unrefed = true; } };
+      timers.set(delay, timer);
+      return timer;
     },
-    clearInterval() { cleared = true; },
+    clearInterval(timer) { cleared.add(timer); },
     console,
   });
   const dispatcher = module.exports.createAgentDispatcher({
@@ -42,8 +42,13 @@ async function dispatcherControls() {
     logger: { warn() {}, error(...args) { errors.push(args.join(' ')); } },
   });
   assert.equal(dispatcher.start(), dispatcher, 'start returns dispatcher');
-  assert.equal(dispatcher.start(), dispatcher, 'one recovery timer');
+  assert.equal(dispatcher.start(), dispatcher, 'start is idempotent');
+  assert.deepEqual([...timers.keys()].sort((a, b) => a - b), [15_000, 60_000]);
+  assert.ok([...timers.values()].every(timer => timer.unrefed), 'both timers are unrefed');
+  const tick = timers.get(60_000).callback;
   assert.equal(scans, 1, 'startup recovery');
+  timers.get(15_000).callback();
+  assert.equal(scans, 1, 'native queue polling does not start recovery');
   const pending = tick();
   assert.equal(scans, 1, 'no overlapping sweep');
   release();
@@ -58,7 +63,7 @@ async function dispatcherControls() {
   let closed = false;
   const closing = dispatcher.close().then(() => { closed = true; });
   await Promise.resolve();
-  assert.equal(cleared, true);
+  assert.deepEqual(cleared, new Set(timers.values()), 'close clears both timers');
   assert.equal(closed, false, 'close waits for in-flight recovery');
   release();
   await last;
