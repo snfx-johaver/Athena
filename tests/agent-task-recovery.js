@@ -817,6 +817,103 @@ async function main() {
     assert.equal(context.chatInFlight, false);
     assert.equal(context.sendBtn.disabled, false);
   }
+  {
+    class Element {
+      constructor(tag) {
+        this.tagName = tag;
+        this.children = [];
+        this.listeners = new Map();
+        this.parentNode = null;
+        this.attributes = {};
+        this.disabled = false;
+        this.value = '';
+        this.textContent = '';
+      }
+      appendChild(child) {
+        if (child.parentNode) child.remove();
+        this.children.push(child);
+        child.parentNode = this;
+        if (this.tagName === 'select' && !this.value) this.value = child.value;
+        return child;
+      }
+      append(...children) { children.forEach(child => this.appendChild(child)); }
+      remove() {
+        if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this);
+        this.parentNode = null;
+      }
+      setAttribute(name, value) { this.attributes[name] = value; }
+      addEventListener(name, handler) { this.listeners.set(name, handler); }
+      click() { if (!this.disabled) return this.listeners.get('click')?.(); }
+    }
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const start = app.indexOf('          function renderNativeModelChoice(latest) {');
+    const end = app.indexOf('          function renderNativeProgress(latest, progress) {', start);
+    assert(start >= 0 && end > start, 'Read the actual native model choice control');
+    const source = app.slice(start, end);
+    const requests = [];
+    let reconciles = 0;
+    const context = vm.createContext({
+      nativeTurn: true,
+      task: { id: 'queued-native-task', repository_context: { nativeAgent: {
+        envelope: { experience: 'agent' },
+      } } },
+      taskMessage: new Element('div'),
+      nativeModelChoice: null,
+      nativeModelChoiceDismissed: false,
+      nativeModelChoiceSubmitted: false,
+      openclawModelEntries: [
+        { id: 'ollama/qwen3.8:27b-q4_K_M', owned_by: 'ollama', runtime: 'openclaw', name: 'Local 27B' },
+        { id: 'github-copilot/gpt-5.3-codex', owned_by: 'github-copilot', runtime: 'openclaw', name: 'Frontier' },
+      ],
+      document: { createElement: tag => new Element(tag) },
+      window: { snfxCsrfFetch: (url, options) => {
+        requests.push({ url, options });
+        return Promise.resolve({ ok: true, json: async () => ({ task: { id: 'queued-native-task' } }) });
+      } },
+      taskRecovery: { reconcile() { reconciles += 1; } },
+      console, encodeURIComponent,
+    });
+    vm.runInContext(`${source}\nrenderNativeModelChoice`, context);
+    const waiting = { status: 'queued', current_activity: 'Waiting for local model slot' };
+    context.renderNativeModelChoice(waiting);
+    const choice = context.taskMessage.children[0];
+    assert.match(choice.children[0].textContent, /Run this task on a frontier model instead/);
+    const selector = choice.children[1];
+    assert.equal(selector.children.length, 1, 'local models are excluded from frontier choices');
+    assert.equal(selector.value, 'github-copilot/gpt-5.3-codex');
+    assert.equal(requests.length, 0, 'silence leaves the task queued locally');
+    await choice.children[2].click();
+    await flush();
+    assert.equal(requests.length, 1, 'one explicit answer sends one route request');
+    assert.equal(requests[0].url, '/api/frost/tasks/queued-native-task/model');
+    assert.deepEqual(JSON.parse(requests[0].options.body), { model: 'github-copilot/gpt-5.3-codex' });
+    assert.equal(reconciles, 1);
+    assert.equal(context.taskMessage.children.length, 0, 'confirmed choice removes the prompt');
+    await choice.children[2].click();
+    assert.equal(requests.length, 1, 'a repeated click cannot route the task twice');
+
+    const keepContext = vm.createContext({
+      nativeTurn: true,
+      task: { id: 'queued-native-task', repository_context: { nativeAgent: {
+        envelope: { experience: 'agent' },
+      } } },
+      taskMessage: new Element('div'),
+      nativeModelChoice: null,
+      nativeModelChoiceDismissed: false,
+      nativeModelChoiceSubmitted: false,
+      openclawModelEntries: context.openclawModelEntries,
+      document: { createElement: tag => new Element(tag) },
+      window: { snfxCsrfFetch: () => { throw new Error('keeping local must not submit a request'); } },
+      taskRecovery: { reconcile() {} },
+      console, encodeURIComponent,
+    });
+    vm.runInContext(`${source}\nrenderNativeModelChoice`, keepContext);
+    keepContext.renderNativeModelChoice(waiting);
+    const keepChoice = keepContext.taskMessage.children[0];
+    keepChoice.children[3].click();
+    keepContext.renderNativeModelChoice(waiting);
+    assert.equal(keepContext.taskMessage.children.length, 0, 'an explicit local choice dismisses the one question');
+  }
   console.log('Agent task recovery: error recovery, healthy-stream watchdog and terminal races passed');
 }
 

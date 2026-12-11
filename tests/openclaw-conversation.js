@@ -22,6 +22,8 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture', agentId),
     ...(agentId === 'forge' ? { binding: 'forge-delivery-v1', agentId } : {}) };
+  const useDefaultSession = describe === undefined;
+  let session = useDefaultSession ? undefined : describe?.session;
   const task = { objective: 'Original public-only user intent', repository_context: { nativeAgent: native } };
   class GatewayClient {
     constructor(options) { this.options = options; }
@@ -35,14 +37,20 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
     async request(method, params) {
       calls.push({ method, params });
       if (failure === method) throw failureError || new Error('inert transport failure');
-      if (method === 'sessions.describe') return describe || { session: { key: native.sessionKey, sessionId: 'physical-session' } };
+      if (method === 'sessions.describe') return { session: useDefaultSession && session === undefined
+        ? { key: native.sessionKey, sessionId: 'physical-session' } : session };
+      if (method === 'sessions.create') {
+        session = { key: params.key, sessionId: 'created-session' };
+        return { ok: true, key: params.key, sessionId: session.sessionId, runStarted: false };
+      }
       if (method === 'chat.history' && history) return history;
       if (method === 'status' && status) return status;
       if (method === 'sessions.steerTarget') return { target: steerTarget === undefined
         ? { sessionId: 'physical-session', runId: native.runId } : steerTarget };
       if (method === 'sessions.steerActive') return steerReceipt || {
         runId: native.runId, inputId: params.idempotencyKey, status: 'accepted', receiptPersisted: true };
-      if (method === 'sessions.patch') return preference || { ok: true, key: native.sessionKey, entry: { sessionId: 'physical-session' } };
+      if (method === 'sessions.patch') return preference || { ok: true, key: native.sessionKey,
+        entry: { sessionId: session?.sessionId || 'physical-session' } };
       if (method === 'artifacts.list') {
         assert.equal(params.sessionKey, native.sessionKey);
         assert.equal(params.runId, native.runId);
@@ -122,6 +130,18 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
+  await check('new native task sessions retain the selected Frost experience category', async () => {
+    const f = fixture({ describe: { session: null } });
+    f.task.repository_context.nativeAgent.envelope = { experience: 'agent' };
+    const result = await f.run();
+    assert.equal(result.ok, true);
+    const created = f.calls.find(call => call.method === 'sessions.create');
+    assert.deepEqual(created.params, {
+      key: f.task.repository_context.nativeAgent.sessionKey,
+      agentId: 'main',
+      category: 'frost-agent',
+    });
+  });
   await check('delegated replies select the bound final receipt instead of interim acknowledgements', async () => {
     const text = 'There are 497 trailing zeros. The completed child result agrees with the independent check.';
     const f = fixture({ progress: 'sessions_spawn', spawnResult: { status: 'accepted', runId: 'child-run' },

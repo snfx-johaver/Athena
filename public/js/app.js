@@ -13006,6 +13006,95 @@
           var unconfirmedOutcomeReported = false;
           var unconfirmedOutcomePending = false;
           var nativeContinuationNotice = assistantText('The native turn ended, but its delegated reply has not been verified. Frost will keep checking without resending the request.');
+          var nativeModelChoice = null;
+          var nativeModelChoiceDismissed = false;
+          var nativeModelChoiceSubmitted = false;
+          function renderNativeModelChoice(latest) {
+            var waiting = nativeTurn
+              && task.repository_context?.nativeAgent?.envelope?.experience === 'agent'
+              && latest?.status === 'queued'
+              && latest.current_activity === 'Waiting for local model slot';
+            if (!waiting) {
+              if (nativeModelChoice) nativeModelChoice.remove();
+              nativeModelChoice = null;
+              nativeModelChoiceDismissed = false;
+              nativeModelChoiceSubmitted = false;
+              return;
+            }
+            if (nativeModelChoiceDismissed) return;
+            if (!nativeModelChoice) {
+              nativeModelChoice = document.createElement('div');
+              nativeModelChoice.className = 'native-model-queue-choice';
+              var question = document.createElement('p');
+              question.textContent = 'The configured local model is busy or unavailable. Run this task on a frontier model instead? If you do not choose, it will stay queued locally.';
+              nativeModelChoice.appendChild(question);
+              var frontierModels = Array.isArray(openclawModelEntries)
+                ? openclawModelEntries.filter(function(entry) {
+                  var provider = String(entry.owned_by || String(entry.id || '').split('/')[0]).toLowerCase();
+                  return entry.runtime === 'openclaw' && !['ollama', 'vllm'].includes(provider);
+                }) : [];
+              if (!frontierModels.length) {
+                var unavailable = document.createElement('p');
+                unavailable.textContent = 'No frontier model is currently available. The task remains queued locally.';
+                nativeModelChoice.appendChild(unavailable);
+              } else {
+                var selector = document.createElement('select');
+                selector.setAttribute('aria-label', 'Frontier model');
+                frontierModels.forEach(function(entry) {
+                  var option = document.createElement('option');
+                  option.value = entry.id;
+                  option.textContent = (entry.name || entry.id) + ' (' + entry.owned_by + ')';
+                  selector.appendChild(option);
+                });
+                var useFrontier = document.createElement('button');
+                useFrontier.type = 'button';
+                useFrontier.textContent = 'Use frontier model';
+                var keepLocal = document.createElement('button');
+                keepLocal.type = 'button';
+                keepLocal.textContent = 'Keep waiting locally';
+                var status = document.createElement('p');
+                status.setAttribute('role', 'status');
+                useFrontier.addEventListener('click', function() {
+                  if (nativeModelChoiceSubmitted) return;
+                  nativeModelChoiceSubmitted = true;
+                  nativeModelChoiceDismissed = true;
+                  selector.disabled = true;
+                  useFrontier.disabled = true;
+                  keepLocal.disabled = true;
+                  status.textContent = 'Saving the model choice…';
+                  window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(task.id) + '/model', {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+                    },
+                    body: JSON.stringify({ model: selector.value }),
+                  }).then(function(response) {
+                    return response.json().catch(function() { return {}; }).then(function(payload) {
+                      if (!response.ok) throw new Error(payload.error || 'HTTP ' + response.status);
+                      if (!payload.task || payload.task.id !== task.id) {
+                        throw new Error('The task model change was not confirmed');
+                      }
+                      nativeModelChoice?.remove();
+                      nativeModelChoice = null;
+                      taskRecovery?.reconcile();
+                    });
+                  }).catch(function(error) {
+                    status.textContent = 'The frontier choice could not be confirmed (' + error.message
+                      + '). Checking this task without resending the choice.';
+                    taskRecovery?.reconcile();
+                  });
+                });
+                keepLocal.addEventListener('click', function() {
+                  nativeModelChoiceDismissed = true;
+                  nativeModelChoice?.remove();
+                  nativeModelChoice = null;
+                });
+                nativeModelChoice.append(selector, useFrontier, keepLocal, status);
+              }
+            }
+            if (nativeModelChoice.parentNode !== taskMessage) taskMessage.appendChild(nativeModelChoice);
+          }
           function renderNativeProgress(latest, progress) {
             if (nativeAnswerText && !waitingForNativeContinuation) {
               renderNativeAnswerPreview();
@@ -13321,6 +13410,7 @@
                 if (unconfirmedOutcomePending) return;
                 renderNativeProgress(latest);
                 renderNativeAnswerPreview();
+                renderNativeModelChoice(latest);
                 return;
               }
               var projectedTurn = latest.native_projection.turn;
@@ -13364,6 +13454,9 @@
                 clearNativeAdmissionTimer();
                 clearNativeToolTimers();
                 nativeTaskFinished = true;
+                nativeModelChoiceDismissed = true;
+                if (nativeModelChoice) nativeModelChoice.remove();
+                nativeModelChoice = null;
               }
               if (nativeTurn && eventType === 'task.answer_delta') {
                 showNativeAnswerDelta(eventData);
