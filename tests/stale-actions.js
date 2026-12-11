@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { EventEmitter } = require('node:events');
 const { PGlite } = require('@electric-sql/pglite');
 const { createFrostActionStore } = require('../lib/frostActionStore');
 const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
@@ -17,17 +16,14 @@ async function dispatcherControls() {
   let boardScans = 0;
   let release;
   let fail = false;
-  let closed = false;
   const errors = [];
   const module = { exports: {} };
-  class Worker extends EventEmitter {
-    async close() { closed = true; }
-  }
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'lib', 'jobs', 'agentDispatch.js'), 'utf8'), {
     module,
-    require: () => ({ Worker }),
+    queueMicrotask,
     setInterval(callback, delay) {
       assert.equal(delay, 60_000);
+      assert.equal(tick, undefined, 'only one recovery timer');
       tick = callback;
       return { unref() {} };
     },
@@ -45,8 +41,8 @@ async function dispatcherControls() {
     async recoverActions() { boardScans += 1; return []; },
     logger: { warn() {}, error(...args) { errors.push(args.join(' ')); } },
   });
-  const worker = dispatcher.start();
-  assert.equal(dispatcher.start(), worker, 'one worker and recovery timer');
+  assert.equal(dispatcher.start(), dispatcher, 'start returns dispatcher');
+  assert.equal(dispatcher.start(), dispatcher, 'one recovery timer');
   assert.equal(scans, 1, 'startup recovery');
   const pending = tick();
   assert.equal(scans, 1, 'no overlapping sweep');
@@ -59,7 +55,9 @@ async function dispatcherControls() {
   assert.match(errors[0], /database unavailable/, 'recovery errors are visible');
   fail = false;
   const last = tick();
-  const closing = dispatcher.close();
+  let closed = false;
+  const closing = dispatcher.close().then(() => { closed = true; });
+  await Promise.resolve();
   assert.equal(cleared, true);
   assert.equal(closed, false, 'close waits for in-flight recovery');
   release();
@@ -169,6 +167,8 @@ async function main() {
     }
     const service = createAgentFabric({ repository });
     const published = [];
+    const enqueued = new Set();
+    service.setDispatcher({ async enqueue(id) { enqueued.add(id); } });
     service.events.on('*', event => published.push(event));
     const originalRecovery = repository.recoverStaleTasks;
     repository.recoverStaleTasks = async ids => {
@@ -176,12 +176,15 @@ async function main() {
       return originalRecovery([taskIds.get('active')]);
     };
     await service.recoverStaleTasks();
-    assert.equal(published.length, 8, 'one durable SSE event per recovered task');
-    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_agent_events')).rows[0].n, 8);
+    assert.ok(enqueued.has(taskIds.get('queued')), 'stale unclaimed work is offered for dispatch');
+    assert.ok(!published.some(event => event.task_id === taskIds.get('queued')),
+      'unclaimed queued work does not receive a terminal event');
+    assert.equal(published.length, 7, 'one durable SSE event per recovered task');
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_agent_events')).rows[0].n, 7);
     const tasks = (await db.query('SELECT * FROM frost_agent_tasks')).rows;
     const get = name => tasks.find(row => row.id === taskIds.get(name));
     assert.equal(get('young').status, 'queued');
-    assert.equal(get('queued').status, 'failed');
+    assert.equal(get('queued').status, 'queued', 'unclaimed queued work remains dispatchable');
     assert.equal(get('orphan').error_code, 'stale_execution');
     assert.match(get('orphan').current_activity, /Outcome unknown/);
     assert.equal(get('completed-run').status, 'completed');
@@ -203,7 +206,7 @@ async function main() {
       'SELECT status FROM frost_agent_runs WHERE task_id=$1', [taskIds.get('orphan')]
     )).rows[0].status, 'failed', 'orphan run counter also terminalizes');
     await service.recoverStaleTasks();
-    assert.equal(published.length, 8, 'no duplicate audit/SSE events');
+    assert.equal(published.length, 7, 'no duplicate audit/SSE events');
     for (const cancelling of [false, true]) {
       const parentId = await task(`handoff-parent-${cancelling}`,
         cancelling ? 'cancellation_requested' : 'delegated', '2 hours');
@@ -232,8 +235,10 @@ async function main() {
       assert.ok(published.some(event => event.task_id === parentId && event.event_type === 'task.failed'),
         'parent reconciliation publishes its own durable terminal event');
     }
+    assert.ok(await repository.claimRun(taskIds.get('queued'), 'openclaw'),
+      'unclaimed queued work can be dispatched');
     assert.equal(await repository.claimRun(taskIds.get('queued'), 'openclaw'), null,
-      'late dispatch cannot revive recovered work');
+      'claimed work cannot be dispatched twice');
     await db.query('UPDATE frost_agent_tasks SET updated_at=NOW() WHERE id=$1', [taskIds.get('young')]);
     await db.exec('COMMIT');
 
@@ -283,14 +288,16 @@ async function main() {
     assert.equal((await store.recoverStaleActions()).length, 100, 'bounded board batch');
     assert.equal((await store.recoverStaleActions()).length, 5);
     assert.equal((await store.recoverStaleActions()).length, 0);
-    for (let i = 0; i < 105; i += 1) await task(`batch-${i}`, 'queued', '1 hour');
+    for (let i = 0; i < 105; i += 1) await task(`batch-${i}`, 'running', '1 hour');
     assert.equal((await originalRecovery([taskIds.get('active')])).length, 100, 'bounded task batch');
     assert.equal((await originalRecovery([taskIds.get('active')])).length, 5);
     assert.equal((await originalRecovery([taskIds.get('active')])).length, 0);
     await db.exec('COMMIT');
-    const refused = await task('stale-admission', 'queued', '30 minutes');
-    assert.equal(await repository.claimRun(refused, 'openclaw'), null,
-      'stale queued tasks cannot start before the sweep');
+    const queued = await task('stale-admission', 'queued', '30 minutes');
+    assert.ok(await repository.claimRun(queued, 'openclaw'),
+      'unclaimed queued tasks can start after 30 minutes');
+    assert.equal(await repository.claimRun(queued, 'openclaw'), null,
+      'claimed tasks cannot start twice');
     const staleBoard = await board('stale-admission', 'queued', '30 minutes');
     assert.equal(await store.claim('openclaw', 'new-worker'), null,
       'stale queued actions cannot execute before the sweep');
