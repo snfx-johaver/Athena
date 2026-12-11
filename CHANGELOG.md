@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.114.6](https://github.com/snfx-johaver/Athena/compare/v5.114.5...v5.114.6) (2026-12-11)
+
+
+### Fixed
+
+* **keeper:** project UniFi topology joins ([#684](https://github.com/snfx-johaver/Athena/issues/684)) ([5c88298](https://github.com/snfx-johaver/Athena/commit/5c882980b30d289a0d78a52f24a103f1494ee612))
+
 ## [5.114.5](https://github.com/snfx-johaver/Athena/compare/v5.114.4...v5.114.5) (2026-12-11)
 
 
