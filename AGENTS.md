@@ -51,6 +51,18 @@ for that deploy attempt. `agent.wait` timeouts are not clearance evidence and
 not, by themselves, a reason to hold deploy execution. Owner decisions in a
 prompt are final for that run; sessions must not re-add a removed gate.
 
+## Owner closeout execution mode
+
+When an owner run explicitly requests full autonomous closeout:
+
+- Treat merge, release, deploy, restart and rollback as delegated authority for
+  that run, subject to the current session's instructions and permission model.
+- Do not ask chat-confirmation questions already answered in the owner directive.
+- Work around or reassign non-physical blockers; request any required
+  platform-native approval through its tool flow.
+- Report concrete progress and evidence in the issue ledger.
+- Run independent work in parallel up to the current run's concurrency cap.
+
 ## Measurement principle
 
 One rule underneath all of it: **a success-shaped null is the dominant failure
