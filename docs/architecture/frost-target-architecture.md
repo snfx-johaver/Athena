@@ -4,11 +4,40 @@ Source: *Frost now.pptx* (deck dated 07-12-2026, boards revised; text regenerate
 
 ## 1. Operating model
 
+- **Owner closeout authority (binding for this architecture):**
+  - FORGE may merge, release, deploy, restart and roll back without additional owner chat confirmations.
+  - If a platform-native approval gate appears, request that approval through the tool flow and continue independent work in parallel.
+  - A blocker is considered operator-blocked only when it physically requires the operator's hands on a device.
+  - Progress reporting for closeout runs is issue-ledger first: lane state, next action, and evidence references.
+
 - **One Frost identity.** Personas are lenses, not agents.
 - **Approvals by risk tier.** Reversible actions run on their own. Only external **send, pay, delete** need the operator.
 - **Operator:** physical council lead. Sets priorities and approves only irreversible actions: send, pay, delete.
 - **Frost:** virtual council lead.
 - **"Send" includes any external write:** publishing, messaging, payments, deletions and creating a GitHub issue from a FORGE draft.
+
+### Frost modes (binding behavior)
+
+- **Chat mode (instant voice and home control):**
+  - Uses the fast profile (local 4B, 16k context); frontier remains manual except Code mode.
+  - Tool set is intentionally narrow and deterministic for low-latency interaction.
+  - Deterministic intents are code-enforced: widget display verbs present widgets; weather question intents answer in speech.
+  - Multi-step/research/irreversible work or low-confidence outcomes hand off to Agent via standard task flow with immediate spoken acknowledgment.
+  - Follow-up listening window remains open for ~8 seconds after speech and extends while speech is still detected.
+
+- **Agent mode (deep execution):**
+  - Uses main profile (local 27B, 32k context) with one active lens tool group loaded by native tool_search from `agent-execution-contracts.json`.
+  - Browser capability is enabled in Agent mode, never in Chat mode.
+  - If 27B is unavailable/busy, Frost asks once to wait locally or run that task on frontier; no persistent preference is stored from that answer.
+  - Agent responses return in Agent context; no unsolicited report-back into Chat.
+
+- **Code mode (Copilot coding agent lane):**
+  - Runs on frontier by design and does not prompt for model switching.
+  - Converts request -> issue -> assigned coding-agent execution -> streamed status -> PR result link.
+  - Parallel code requests become parallel issue lanes.
+
+- **Background monitors:**
+  - SENTINEL and ECHO run as passive monitors outside conversation turns and queue fix tasks into GRID/FORGE lanes without blocking voice/chat flows.
 
 ### Modes (Frost AI site)
 
