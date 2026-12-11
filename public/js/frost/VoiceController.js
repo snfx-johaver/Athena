@@ -199,7 +199,7 @@ const SILENCE_BEFORE_SPEECH_MS = 2500;
  *      refreshed, so the stop condition was always `now - recordingStart >
  *      2500`. Every recording was a fixed 2.5s window from the moment the mic
  *      opened, and any utterance longer than that was cut off mid-sentence.
- *      The 10s `maxTimer` below could never fire. `polls` pinned at exactly
+ *      The 30s `maxTimer` below could never fire. `polls` pinned at exactly
  *      50-51 on all 20 turns (2500ms / 50ms) is the arithmetic proof.
  *
  *      READ THAT PROOF ONLY ACROSS TURNS CONTAINING SPEECH. On a genuinely
@@ -217,7 +217,7 @@ const SILENCE_BEFORE_SPEECH_MS = 2500;
  *
  *   too HIGH -- the defect above: no working regime, speech truncated at 2.5s.
  *   too LOW  -- room noise refreshes `lastSoundTime` continuously, so recording
- *               runs to the 10s ceiling and the user waits. Bad, but bounded by
+ *               runs to the 30s ceiling and the user waits. Bad, but bounded by
  *               maxTimer, and it degrades latency rather than destroying words.
  *
  * Truncating the owner mid-sentence is worse than making him wait, so the
@@ -260,7 +260,7 @@ const WAKE_WORD_REPORT_INTERVAL_MS = 15000;
  * Silence is polled on a timer rather than on animation frames. rAF is
  * throttled hard in background tabs and stops entirely in some browsers, so a
  * recording started before the user switched tabs would never end itself and
- * would run to the 10s ceiling. A timer also decouples the poll rate from the
+ * would run to the 30s ceiling. A timer also decouples the poll rate from the
  * display: on a 144Hz screen rAF was checking nearly three times as often as
  * on a 50Hz one, for no benefit. 50ms is far finer than the windows above.
  */
@@ -2257,7 +2257,7 @@ export class VoiceController {
         lastSoundTime = Date.now();
         this._lastSoundAt = lastSoundTime;
         if (this.maxTimer) clearTimeout(this.maxTimer);
-        this.maxTimer = setTimeout(() => this._stopRecorder('maxTimer'), 10000);
+        this.maxTimer = setTimeout(() => this._stopRecorder('maxTimer'), 30000);
         this._startSttStream(claim);
         this._interruptHttpSpeech();
       };
@@ -2366,7 +2366,7 @@ export class VoiceController {
 
       this.maxTimer = setTimeout(
         () => this._stopRecorder(bargeInMode ? 'bargeMonitorTimeout' : 'maxTimer'),
-        bargeInMode ? 120000 : followUp ? VOICE_CONFIG.FOLLOW_UP_SECONDS * 1000 + 10000 : 10000
+        bargeInMode ? 120000 : followUp ? VOICE_CONFIG.FOLLOW_UP_SECONDS * 1000 + 30000 : 30000
       );
       await this._startHttpBargeInDetector(claim, mediaRecorder, () =>
         !this.muted && ((bargeInMode && !bargeInDetected

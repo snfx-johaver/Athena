@@ -16,6 +16,28 @@ Keep examples generic and all instance credentials, accounts, private guidance
 and infrastructure values out of source, build contexts and shared diagnostics.
 Never copy legacy topology or historical instance values into a new deployment.
 
+## Host access
+
+When managed-service handoff is unavailable, use the direct host route instead of
+stopping:
+
+- Use the dedicated deploy key already present at `~/.ssh/snfx-unraid-deploy`.
+- Use `~/.ssh/known_hosts` for host key pinning and strict host verification.
+- Connect with non-interactive SSH and run guarded operations in order:
+  backup -> apply -> verify -> receipt.
+- Keep all host/user/secret values in private local configuration only (for
+  example private env files). Never print, log, commit, or copy credential
+  values into issues, comments, or repository files.
+- If direct execution fails, change approach before retrying unchanged.
+
+## Owner deploy override
+
+When an owner decision explicitly accepts deploy custody risk and preflight
+reports active tasks as zero, do not re-introduce custody/effect-custody gates
+for that deploy attempt. `agent.wait` timeouts are not clearance evidence and
+not, by themselves, a reason to hold deploy execution. Owner decisions in a
+prompt are final for that run; sessions must not re-add a removed gate.
+
 ## Measurement principle
 
 One rule underneath all of it: **a success-shaped null is the dominant failure
