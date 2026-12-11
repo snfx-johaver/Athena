@@ -203,20 +203,27 @@
 
   function compactWakeSpeech(mode, ...parts) {
     const maxWords = mode === 'briefing' ? FULL_WAKE_MAX_WORDS : SHORT_WAKE_MAX_WORDS;
-    const text = parts.filter(part => typeof part === 'string').join(' ');
-    const sentences = text.split(/(?<=[.!?])\s+|\s*;\s*/)
+    const sources = parts.filter(part => typeof part === 'string').map(part => part.split(/(?<=[.!?])\s+|\s*;\s*/)
       .map(sentence => sentence.replace(/\s+/g, ' ').trim())
-      .filter(Boolean);
+      .filter(Boolean));
+    const positions = sources.map(() => 0);
+    const maxItems = mode === 'briefing' ? FULL_WAKE_MAX_ITEMS : 1;
     const chosen = [];
     const seen = new Set();
-    let words = 0;
-    for (const sentence of sentences) {
-      if (mode === 'short' && chosen.length >= 1) break;
-      if (mode === 'briefing' && chosen.length >= FULL_WAKE_MAX_ITEMS) break;
+    let words = 0, sourceIndex = 0, idleSources = 0;
+    while (chosen.length < maxItems && idleSources < sources.length) {
+      const source = sources[sourceIndex];
+      const sentence = source[positions[sourceIndex]++];
+      sourceIndex = (sourceIndex + 1) % sources.length;
+      if (!sentence) {
+        idleSources++;
+        continue;
+      }
+      idleSources = 0;
       const normalized = sentence.toLocaleLowerCase();
       if (seen.has(normalized)) continue;
       const count = sentence.split(/\s+/).length;
-      if (words + count > maxWords) break;
+      if (words + count > maxWords) continue;
       seen.add(normalized);
       chosen.push(sentence);
       words += count;

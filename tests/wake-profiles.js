@@ -78,6 +78,12 @@ test('wake speech uses a capped full briefing and a shorter subsequent greeting'
     'Good morning, Reader.', 'Ready when you are.');
   assert.equal(short.split(/\s+/).length <= profiles.SHORT_WAKE_MAX_WORDS, true);
   assert.doesNotMatch(short, /GitHub/);
+
+  const balanced = profiles.compactWakeSpeech('briefing',
+    'Greeting. GitHub update one. GitHub update two. GitHub update three.',
+    'Mail update. Calendar update. Task update.');
+  assert.deepEqual(balanced.split(/(?<=[.!?])\s+/),
+    ['Greeting.', 'Mail update.', 'GitHub update one.', 'Calendar update.', 'GitHub update two.']);
 });
 
 test('time and verified important updates select replies without fabricating a zero count', () => {
@@ -600,7 +606,7 @@ test('a failed or incomplete important-update check is spoken as unavailable, ne
   }
 });
 
-test('one wake speaks GitHub and live Communication without reintroducing a stale NEXUS headline', async t => {
+test('first wake gives the live briefing, then the next open gives a short greeting without stale NEXUS data', async t => {
   const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
   const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
   const errors = fs.readFileSync(path.join(__dirname, '../public/js/frost/errors.js'), 'utf8');
@@ -640,6 +646,9 @@ test('one wake speaks GitHub and live Communication without reintroducing a stal
     await f.save(config);
     const selected = profiles.matchProfile('Hey Nova', config.profiles, 'Nova').profileId;
     const spoken = [];
+    const greetingModes = [];
+    const session = new Map();
+    let communicationReads = 0;
     let greetingText;
     let task;
     const controller = {
@@ -650,7 +659,10 @@ test('one wake speaks GitHub and live Communication without reintroducing a stal
     };
     const context = {
       panel: null, orb: null, URLSearchParams, console, setStatus() {},
-      window: { FrostWakeProfiles: profiles }, VOICE_CONFIG: { WAKE_PROFILES: config },
+      window: { FrostWakeProfiles: profiles, sessionStorage: {
+        getItem(key) { return session.get(key) || null; },
+        setItem(key, value) { session.set(key, String(value)); },
+      } }, VOICE_CONFIG: { WAKE_PROFILES: config },
       voiceController: controller,
       sharedFetchWithDeadline: fetchWithDeadline,
       fetch: async (url, options) => {
@@ -658,18 +670,32 @@ test('one wake speaks GitHub and live Communication without reintroducing a stal
         assert.equal(options.credentials, 'same-origin');
         assert.ok(options.signal, 'Both requests must use the actual deadline helper');
         assert.ok(!url.startsWith('/api/boards/'), 'Do not read an unverified NEXUS headline as a live count');
+        if (url.includes('/communication-briefing')) communicationReads++;
+        if (url.includes('/greeting?')) greetingModes.push(new URL(url, 'http://frost.test').searchParams.get('mode'));
         const result = await f.request(url.replace('/api/instance/voice', ''));
         if (url.includes('/greeting?')) greetingText = result.data.text;
         return { ok: result.status === 200, status: result.status, json: async () => result.data };
       },
     };
-    vm.runInNewContext(wake[0] + '\nopenWakePanel(profileId);', { ...context, profileId: selected });
+    const openWakePanel = vm.runInNewContext(wake[0] + '\nopenWakePanel;', { ...context, profileId: selected });
+    openWakePanel(selected);
     await task;
-    assert.equal(spoken.length, 1, 'One wake must produce one greeting');
+    openWakePanel(selected);
+    await task;
+    assert.deepEqual(greetingModes, ['briefing', 'short']);
+    assert.equal(communicationReads, 1, 'Only the first open reads Communication briefing data');
+    assert.equal(spoken.length, 2, 'Each open must produce one greeting');
     assert.match(spoken[0], /(?:Good )?evening, Reader/i);
     assert.doesNotMatch(spoken[0], /Calendar and priorities are ready/);
     if (fail) assert.match(spoken[0], /GitHub unavailable\./);
     else assert.match(spoken[0], /Fix 1 pull requests with failing commit status/);
+    if (mode === 'live') {
+      assert.match(spoken[0], /Mail: fixture subject/);
+      assert.match(spoken[0], /Calendar: fixture appointment/);
+    }
+    assert.doesNotMatch(spoken[1], /Calendar: fixture appointment|Open loops:|Fix 1 pull requests|GitHub unavailable\./);
+    assert.ok(spoken[1].trim().split(/\s+/).length <= profiles.SHORT_WAKE_MAX_WORDS);
+    assert.equal(session.get('athena:wake-open-count:v1'), '2');
   }
   assert.match(profiles.nexusBriefText({ ...board, metadata: { executive: {
     ...board.metadata.executive, stale_after: new Date(now - 1).toISOString(),
