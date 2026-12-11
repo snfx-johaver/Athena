@@ -110,6 +110,28 @@ async function main() {
     assert.deepEqual(networks.items, [{ _id: 'lan', name: 'LAN' }]);
   });
 
+  await test('Network topology projection preserves explicit join keys without private extras', () => {
+    const response = item => ({ meta: { rc: 'ok' }, data: [item] });
+    const device = { _id: 'ap', mac: '00:00:00:00:00:01', site_id: 'site-id',
+      network_id: 'network-id', vlan: 12, uplink: { uplink_mac: '00:00:00:00:00:02', secret: 'excluded' } };
+    assert.deepEqual(projectNetwork('devices', response(device)).items, [{
+      _id: device._id, mac: device.mac, site_id: device.site_id, network_id: device.network_id,
+      vlan: 12, uplink_mac: '00:00:00:00:00:02',
+    }]);
+    assert.throws(() => projectNetwork('devices', response({ ...device, uplink_mac: '00:00:00:00:00:03' })),
+      /ambiguous_device_uplink/);
+    assert.throws(() => projectNetwork('clients', response({ _id: 'bad', ap_mac: true })),
+      /invalid_topology_field/);
+    const client = { _id: 'client', ap_mac: device.mac, sw_mac: '00:00:00:00:00:02',
+      network_id: 'network-id', site_id: 'site-id', vlan: 12, password: 'excluded' };
+    assert.deepEqual(projectNetwork('clients', response(client)).items, [{
+      _id: client._id, ap_mac: client.ap_mac, sw_mac: client.sw_mac,
+      network_id: client.network_id, site_id: client.site_id, vlan: client.vlan,
+    }]);
+    assert.deepEqual(projectNetwork('networks', response({ _id: 'network-id', site_id: 'site-id', vlan: 12,
+      wlan_passphrase: 'excluded' })).items, [{ _id: 'network-id', vlan: 12, site_id: 'site-id' }]);
+  });
+
   await test('Authentication, concurrent reads, expired sessions and upstream failures fail explicitly', async () => {
     let logins = 0;
     let clock = Date.now();

@@ -24,6 +24,9 @@ as `cpuPercent` / `memoryPercent` for the configurable Infrastructure widget.
 Only the selected connected, adopted `UDW` device supplies Dream Wall readings.
 Network device versions do not establish console OS update availability or
 grant firmware-update authority.
+Device, client and network reads retain their bounded source-supplied topology
+join keys, including site/network identifiers, VLAN and attachment or uplink
+MACs when present. These fields are source evidence, not inferred graph edges.
 
 Read executors require a current native GRID invocation, including the trusted
 agent and session identity supplied by a version-2 factory. MAIN retains tool

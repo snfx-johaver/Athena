@@ -4,11 +4,12 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { unifiInventoryBatches } = require('../lib/keeperInventorySources');
+const { unifiInventoryBatches, unifiTopologyBatches } = require('../lib/keeperInventorySources');
 const { fingerprint } = require('../lib/keeperKnowledge');
 const { write, verify } = require('./keeper-native-import');
 
 const FORMAT = 'keeper-native-inventory-v1';
+const TOPOLOGY_FORMAT = 'keeper-native-topology-v2';
 const MAX_PENDING_BYTES = 2 * 1024 * 1024;
 const MAX_AUDIT_ROWS = 30;
 const NATIVE_TOOLS = new Set([
@@ -251,10 +252,10 @@ function readPrivateJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-function createPending(source, now) {
-  const prepared = unifiInventoryBatches(source, now);
+function createPending(source, now, topology) {
+  const prepared = topology ? unifiTopologyBatches(source, now) : unifiInventoryBatches(source, now);
   return {
-    format: FORMAT,
+    format: topology ? TOPOLOGY_FORMAT : FORMAT,
     source_receipt_sha256: fingerprint(source),
     prepared_at: new Date(now).toISOString(),
     ...prepared,
@@ -264,7 +265,7 @@ function createPending(source, now) {
 }
 
 function validatePending(pending, now) {
-  if (pending?.format !== FORMAT || !pending.source_receipt
+  if (![FORMAT, TOPOLOGY_FORMAT].includes(pending?.format) || !pending.source_receipt
       || fingerprint(pending.source_receipt) !== pending.source_receipt_sha256) {
     throw new Error('Private pending source receipt hash does not match');
   }
@@ -272,7 +273,9 @@ function validatePending(pending, now) {
   if (!Number.isFinite(preparedAt) || now - preparedAt > 3600000 || preparedAt > now + 60000) {
     throw new Error('Pending source evidence is stale; preserve it for operator review');
   }
-  const expected = unifiInventoryBatches(pending.source_receipt, preparedAt);
+  const expected = pending.format === TOPOLOGY_FORMAT
+    ? unifiTopologyBatches(pending.source_receipt, preparedAt)
+    : unifiInventoryBatches(pending.source_receipt, preparedAt);
   if (fingerprint(pending.batches) !== fingerprint(expected.batches)
       || pending.record_count !== expected.record_count
       || pending.observed_at !== expected.observed_at) {
@@ -339,7 +342,7 @@ async function indexObservations(invoke, observationIds) {
   return { indexed, engine };
 }
 
-async function runUnifiRefresh({ invoke, stateDirectory, now = Date.now } = {}) {
+async function runUnifiRefresh({ invoke, stateDirectory, now = Date.now, topology = true } = {}) {
   if (typeof invoke !== 'function' || typeof stateDirectory !== 'string') {
     throw new TypeError('Keeper refresh requires a native invoker and private state directory');
   }
@@ -357,9 +360,17 @@ async function runUnifiRefresh({ invoke, stateDirectory, now = Date.now } = {}) 
       pending = readPrivateJson(pendingFile);
       validatePending(pending, now());
     } else {
-      const source = await invoke('unifi_network__read', { operation: 'devices' });
+      let source;
+      if (topology) {
+        source = {};
+        for (const operation of ['devices', 'clients', 'networks']) {
+          source[operation] = await invoke('unifi_network__read', { operation });
+        }
+      } else {
+        source = await invoke('unifi_network__read', { operation: 'devices' });
+      }
       stage = 'source_validation';
-      pending = createPending(source, now());
+      pending = createPending(source, now(), topology);
       if (pending.batches.length) writeJsonAtomic(pendingFile, pending, { exclusive: true });
     }
     const payload = {

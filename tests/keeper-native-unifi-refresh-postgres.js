@@ -160,7 +160,7 @@ async function main() {
       }
     }
 
-    const uncertainWrite = await runUnifiRefresh({ invoke, stateDirectory })
+    const uncertainWrite = await runUnifiRefresh({ invoke, stateDirectory, topology: false })
       .then(() => assert.fail('The synthetic post-commit response loss must be observed'), error => error);
     assert.deepEqual(failureSummary(uncertainWrite), {
       stage: 'keeper_write',
@@ -172,7 +172,7 @@ async function main() {
     assert.equal(fs.existsSync(pendingPath), true,
       'The runner must preserve the synthetic receipt and original idempotency key after an ambiguous commit');
 
-    const recovered = await runUnifiRefresh({ invoke, stateDirectory });
+    const recovered = await runUnifiRefresh({ invoke, stateDirectory, topology: false });
     assert.equal(syntheticSourceReads, 1,
       'Recovery reuses the exact synthetic source receipt without another source read');
     assert.equal(attemptedKeys[0], attemptedKeys[1],
@@ -187,7 +187,7 @@ async function main() {
     assert.equal(fs.existsSync(pendingPath), false,
       'Pending evidence is removed only after real repository readback and indexing succeed');
 
-    const repeated = await runUnifiRefresh({ invoke, stateDirectory });
+    const repeated = await runUnifiRefresh({ invoke, stateDirectory, topology: false });
     assert.equal(syntheticSourceReads, 2);
     assert.equal(repeated.verified_entities, 4);
     assert.equal(repeated.indexed_observations, 7);
@@ -245,7 +245,7 @@ async function main() {
       }
       return invoke(name, args);
     };
-    const invalid = await runUnifiRefresh({ invoke: invalidInvoke, stateDirectory: invalidDirectory })
+    const invalid = await runUnifiRefresh({ invoke: invalidInvoke, stateDirectory: invalidDirectory, topology: false })
       .then(() => assert.fail('Truncated synthetic source must fail closed'), error => error);
     assert.deepEqual(failureSummary(invalid), {
       stage: 'source_validation',

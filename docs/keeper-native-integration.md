@@ -316,8 +316,8 @@ CLI helper. It accepts only the real successful `unifi-direct` / `network`
 receipt, an explicit non-truncated complete count, stable `_id` identities and
 the source's own `observedAt`. Missing provenance, stale/future evidence,
 duplicate IDs, partial responses and malformed metadata fail explicitly.
-`lib/keeperInventorySources.js` projects only inventory name/model/MAC/type/
-version metadata; it excludes health, uptime, credentials and inferred
+`lib/keeperInventorySources.js` projects inventory name/model/MAC/type/
+version and bounded topology join metadata; it excludes health, uptime, credentials and inferred
 locations. Source-specific entity IDs and typed `device` concepts remain the
 existing repository's responsibility.
 
@@ -373,8 +373,8 @@ source/timestamps, remembered-observation labels and separate `inventory_seen`
 freshness. It invokes actual bounded `apache_age` traversal on a returned
 entity. UniFi device inventory is now explicitly site-scoped via the native
 `unifi_network__read` receipt (`source.site`), so each imported device can
-carry one source-backed `located_in` edge to that site. Graph paths must come
-from these explicit source identifiers, never inferred labels/MAC/VLAN overlap.
+carry one source-backed `located_in` edge to that site. This initializer does
+not construct attachment or network topology edges.
 Index runs verify first, indexes current observation IDs in groups of 50 with
 the configured provider, then performs native pgvector retrieval. Missing
 AGE/pgvector/provider or a failed read/write is an explicit error; canonical
@@ -391,6 +391,16 @@ Actual extension behavior remains separately qualified by the real
 PostgreSQL/AGE/pgvector suite. Preparation from a fresh native UniFi receipt
 succeeded (10 devices, one 2,174-byte batch); no production ingestion or
 deployment is implied by that preparation.
+
+The separate native refresh command reads complete, fresh `devices`, `clients`
+and `networks` receipts for the same site. It imports entities before their
+source-backed `related_to` attachment/uplink/network edges and verifies every
+edge by observation ID through AGE. Exact MAC and network ID joins, or an
+unambiguous explicitly enabled VLAN join, are used only within that source scope. Missing or
+ambiguous targets are not inferred. A changed previously asserted edge fails
+closed for explicit reconciliation; a missing field is not proof of
+disconnection. A pending legacy device-only receipt retains its original
+format and can be recovered with its existing idempotency keys.
 
 The coordinator-released initial run on 2026-10-23 used fresh native source
 evidence at 20:07:34.230 UTC, after the coordinator's full database backup and
