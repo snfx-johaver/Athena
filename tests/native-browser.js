@@ -1132,13 +1132,15 @@ test('explicit voice and text browser commands open and close the window without
   assert.equal(context.tryNativeBrowserNavigation('Open the browser and search for cats'), null);
 });
 
-test('shipped native text and voice route simple URLs once; compound requests and attachments stay native model turns', async () => {
+test('shipped native text and voice route simple URLs, browser tasks and attachments to their owners', async () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
   const voiceStart = source.indexOf('      window._frostTryAgentTask = function(text, options) {');
   const voiceEnd = source.indexOf('\n      function openNativeBrowser(', voiceStart);
   const textStart = source.indexOf('      function sendMessage() {');
   const textEnd = source.indexOf('\n        if (!text) return;\n        var publicSources', textStart);
-  assert(voiceStart > 0 && voiceEnd > voiceStart && textStart > 0 && textEnd > textStart);
+  const browserIntent = source.match(/      function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/);
+  const browserTask = source.match(/      function startNativeBrowserTask\(text, surface, signal\) \{[\s\S]*?\n      \}/);
+  assert(voiceStart > 0 && voiceEnd > voiceStart && textStart > 0 && textEnd > textStart && browserIntent && browserTask);
   const controls = [];
   const modelTurns = [];
   const presentations = [];
@@ -1146,12 +1148,15 @@ test('shipped native text and voice route simple URLs once; compound requests an
   const context = vm.createContext({
     window: { SNFXNativeAgentModeEnabled: true, dispatchEvent: event => presentations.push(event.detail) },
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
-    experience: 'agent',
+    experience: 'agent', interactionMode: 'agent', backgroundTasksEnabled: false,
     historyClearGeneration: 0, browserConversationGeneration: 1,
     historyClearing: false, isStreaming: false, chatHistory: [],
     sendBtn: { disabled: false }, inputEl: { value: '', style: {} },
     nativeComposer: { prepare: () => attachments, report: message => { throw new Error(message); } },
     appendMessage() {}, persistDurableMessage() {},
+    publishRequestPath: () => ({ id: 'fixture' }),
+    acknowledgeBackgroundTask: task => task,
+    queueNativeBrowserNavigation: () => null,
     tryNativeBrowserNavigation: text => {
       const url = ui.navigationUrl(text);
       if (!url) return null;
@@ -1160,10 +1165,10 @@ test('shipped native text and voice route simple URLs once; compound requests an
     },
     doAgentTask: (...args) => { modelTurns.push(args); return Promise.resolve({ status: 'completed' }); },
   });
-  vm.runInContext(source.slice(voiceStart, voiceEnd) + source.slice(textStart, textEnd) + '\n}', context);
+  vm.runInContext(browserIntent[0] + '\n' + browserTask[0] + '\n'
+    + source.slice(voiceStart, voiceEnd) + source.slice(textStart, textEnd) + '\n}', context);
   context.inputEl.value = 'Open a browser to example.com.';
-  context.sendMessage();
-  await new Promise(resolve => setImmediate(resolve));
+  await context.sendMessage();
   assert.equal(controls.length, 1);
   assert.equal(modelTurns.length, 0, 'A direct browser control cannot also launch a model turn');
   assert.equal(context.inputEl.value, '');
@@ -1171,19 +1176,26 @@ test('shipped native text and voice route simple URLs once; compound requests an
   assert.equal(controls.length, 2);
   assert.equal(modelTurns.length, 0);
   const complex = 'Open https://example.com and search for documentation';
+  context.backgroundTasksEnabled = true;
   context.inputEl.value = complex;
-  context.sendMessage();
+  await context.sendMessage();
   assert.equal(modelTurns.length, 1);
   assert.equal(modelTurns[0][0], complex);
-  assert.equal(presentations.length, 0, 'Native objectives cannot infer browser-side widget presentation');
-  context.inputEl.value = 'What time is it?';
-  context.sendMessage();
+  assert.equal(modelTurns[0][4].backgroundTask, true, 'Compound browser work requires a task-owned run');
+  await context.window._frostTryAgentTask(complex);
   assert.equal(modelTurns.length, 2);
+  assert.equal(modelTurns[1][1], 'voice');
+  assert.equal(modelTurns[1][4].backgroundTask, true);
+  assert.equal(presentations.length, 0, 'Native objectives cannot infer browser-side widget presentation');
+  context.backgroundTasksEnabled = false;
+  context.inputEl.value = 'What time is it?';
+  await context.sendMessage();
+  assert.equal(modelTurns.length, 3);
   assert.equal(presentations.length, 0, 'Native widget choice remains with the authoritative model turn');
   attachments = [{ fileName: 'fixture.txt' }];
   context.inputEl.value = 'Open https://example.com';
-  context.sendMessage();
+  await context.sendMessage();
   assert.equal(controls.length, 2);
-  assert.equal(modelTurns.length, 3, 'Attached objectives must retain their files and model transport');
+  assert.equal(modelTurns.length, 4, 'Attached objectives must retain their files and model transport');
   assert.equal(modelTurns.at(-1)[4].attachments, attachments);
 });
