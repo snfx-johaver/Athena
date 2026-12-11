@@ -81,13 +81,9 @@ function packageBoardPublisher(destination) {
   files.set('frost-executive-metadata.cjs', fs.readFileSync(
     path.join(__dirname, '..', '..', 'lib', 'frostExecutiveMetadata.js')));
   files.set('presentation.mjs', Buffer.from(replaceOnce(files.get('presentation.mjs').toString('utf8'),
-    'require("../frost-core/automations.cjs")', 'require("./board-automations.cjs")')));
-  files.set('board-automations.cjs', Buffer.from(replaceOnce(
-    fs.readFileSync(path.join(__dirname, 'frost-core', 'automations.cjs'), 'utf8'),
-    "require('../../../public/js/frost/boardProducts')", "require('./board-products.cjs')")));
+    'require("../../../public/js/frost/boardProducts")', 'require("./board-products.cjs")')));
   files.set('board-products.cjs', fs.readFileSync(
     path.join(__dirname, '..', '..', 'public', 'js', 'frost', 'boardProducts.js')));
-  files.set('personas.cjs', fs.readFileSync(path.join(__dirname, 'frost-core', 'personas.cjs')));
   files.set('envoy-linkedin-SKILL.md', fs.readFileSync(
     path.join(__dirname, 'skills', 'envoy-linkedin', 'SKILL.md')));
   files.set('safe-mcp-catalogue.cjs', Buffer.from(replaceOnce(

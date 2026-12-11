@@ -61,7 +61,7 @@ try {
 
   const output = path.join(scratch, 'complete-keeper');
   const packaged = packageKeeperNative(output);
-  assert.equal(packaged.files.length, 15);
+  assert.equal(packaged.files.length, 13);
   const expected = keeperNativeSources();
   assert.deepEqual(packaged.files.map(entry => entry.path), [...expected.keys()]);
   for (const entry of packaged.files) {
@@ -81,7 +81,7 @@ try {
   assert.equal(JSON.parse(positive.stdout).version, expectedPluginVersion);
   const packageVersion = JSON.parse(fs.readFileSync(path.join(output, 'package.json'))).version;
   assert.equal(packageVersion, expectedVersion);
-  console.log('Keeper package: isolated 15-file import and all 18 registrations passed; raw old five-file import rejected without Publisher. Host SDK is a registration-only fixture, not native execution acceptance.');
+  console.log('Keeper package: isolated 13-file import and all 18 registrations passed; raw old five-file import rejected without Publisher. Host SDK is a registration-only fixture, not native execution acceptance.');
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });
 }
