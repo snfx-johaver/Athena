@@ -27,13 +27,18 @@ import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=3
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=11';
-import { VoiceController } from './VoiceController.js?v=127';
+import { VoiceController } from './VoiceController.js?v=128';
+import { createEchoMonitor } from './echoMonitor.js?v=1';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=22';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
 import { mountFrostHologram } from './hologram.js?v=28';
 
 initializeVisualMode();
+const echoMonitor = createEchoMonitor();
+if (typeof window !== 'undefined') {
+  window.addEventListener('frost:voice-timing', event => echoMonitor.observe(event.detail), { passive: true });
+}
 
 function setMicIcon(icon, recording) {
   if (!icon) return;

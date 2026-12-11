@@ -167,7 +167,7 @@ check('Frost policy is goal-led and preserves the native authority boundary', ()
   assert.match(FROST_GUIDANCE, /Microsoft 365 means the family tenant: Mail, Calendar, OneDrive and To Do, not Teams/);
   assert.match(FROST_GUIDANCE, /SENTINEL queues fixes for GRID and never blocks Frost/);
   assert.match(FROST_GUIDANCE, /NEXUS chooses a fast answer or a task/);
-  assert.match(FROST_GUIDANCE, /ECHO owns voice, performance and quality/);
+  assert.match(FROST_GUIDANCE, /ECHO is a passive voice-latency and playback-quality monitor outside conversation turns/);
   assert.match(FROST_GUIDANCE, /Live source > Keeper fact > recall/);
   assert.doesNotMatch(FROST_GUIDANCE, /\bHUB\b|\bScout\b/);
   for (const guidance of [FROST_GUIDANCE, FROST_CONTEXT_SKILL, CAPABILITY_COMPOSITION_SKILL]) {
@@ -178,7 +178,8 @@ check('Frost policy is goal-led and preserves the native authority boundary', ()
 });
 
 check('native automation outputs follow the architecture without duplicate boards or private work reports', () => {
-  assert.deepEqual(AUTOMATIONS.map(entry => entry.persona), PERSONAS.map(persona => persona.id));
+  assert.deepEqual(AUTOMATIONS.map(entry => entry.persona), PERSONAS
+    .filter(persona => persona.id !== 'echo').map(persona => persona.id));
   const expected = {
     nexus: ['daily-brief'],
     grid: ['actions'],
@@ -191,7 +192,6 @@ check('native automation outputs follow the architecture without duplicate board
     pulse: ['wellbeing-trends'],
     envoy: ['draft-queue'],
     keeper: ['source-coverage'],
-    echo: ['frost-health'],
   };
   for (const automation of AUTOMATIONS) {
     assert.deepEqual(automation.boards.map(board => board.id), expected[automation.persona]);
@@ -277,10 +277,7 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert.match(job.nativeArguments.at(-1), /another persona or a job-name board is not completion/);
   assert(!job.nativeArguments.at(-1).includes('boardId=research-queue'));
   assert.throws(() => buildNativeAutomation('hub', { cron: '0 8 * * *' }), /Unknown/);
-  const echo = buildNativeAutomation('echo', { cron: '0 8 * * *' });
-  assert.equal(echo.enabled, false);
-  assert.match(echo.nativeArguments.at(-1), /frost_health_inspect/);
-  assert.match(echo.nativeArguments.at(-1), /do not.*enable nightly schedules/i);
+  assert.throws(() => buildNativeAutomation('echo', { cron: '0 8 * * *' }), /passive monitoring/);
   assert.throws(() => buildNativeAutomation('unknown', { cron: '0 8 * * *' }), /Unknown/);
   assert.throws(() => buildNativeAutomation('nexus'), /explicit native cron/);
   assert.throws(() => buildNativeAutomation('nexus', { cron: '0 8 * * *\n--announce' }), /cron/);
