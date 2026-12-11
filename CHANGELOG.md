@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.114.1](https://github.com/snfx-johaver/Athena/compare/v5.114.0...v5.114.1) (2026-12-11)
+
+
+### Fixed
+
+* **frost:** distinguish rejected echo receipt transport ([#672](https://github.com/snfx-johaver/Athena/issues/672)) ([7f2d68e](https://github.com/snfx-johaver/Athena/commit/7f2d68e1d5e7a86ea51687f3311e96c03bcd598a))
+
 ## [5.114.0](https://github.com/snfx-johaver/Athena/compare/v5.113.0...v5.114.0) (2026-12-10)
 
 
