@@ -12,6 +12,11 @@ Ordinary Chat voice turns stay foreground so native answer deltas can reach
 speech as they arrive. Explicitly delegated tasks still use the configured
 background-task behavior.
 
+After native delegation, the displayed result comes from the visible terminal
+receipt bound to that exact run and physical session. The chat final can also
+contain interim delegation narration; it is not the final-answer selector.
+Missing or mismatched terminal receipts fail without replaying the request.
+
 Accepted native requests receive one local acknowledgement after a one-second
 grace, independently of tool events; a final reply within that grace suppresses
 it. Admission feedback does not stop or reroute foreground answer speech.

@@ -82,7 +82,8 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
               sessionKey: native.sessionKey, seq: ++chatSequence, state: 'status' } });
             this.options.onEvent({ event: 'agent', payload: { runId: native.runId,
               sessionKey: native.sessionKey, agentId, stream: 'tool', seq: 1,
-              data: { phase: 'start', name: 'fixture_tool', toolCallId: 'fixture-call' } } });
+              data: { phase: 'start', name: typeof progress === 'string' ? progress : 'fixture_tool',
+                toolCallId: 'fixture-call' } } });
           }
           for (const delta of deltaEvents) {
             this.options.onEvent({ event: 'chat', payload: { runId: native.runId,
@@ -114,6 +115,41 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
+  await check('delegated replies select the bound final receipt instead of interim acknowledgements', async () => {
+    const text = 'There are 497 trailing zeros. The completed child result agrees with the independent check.';
+    const f = fixture({ progress: 'sessions_spawn',
+      mutateChat(payload) {
+        payload.message.content = [{ type: 'text', text: "I'll delegate this to the depth model.\n\n" + text }];
+        return payload;
+      },
+      terminalOutcome: { runId: 'reserved-run', status: 'ok',
+        terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
+        terminalReply: { disposition: 'visible', text } },
+    });
+    const deltas = [];
+    const result = await f.run(event => { if (event.type === 'runtime.answer_delta') deltas.push(event); });
+    assert.equal(result.ok, true);
+    assert.equal(result.text, text);
+    assert.equal(result.nativeOutcome.evidenceSource, 'native-terminal-receipt');
+    assert.ok(deltas.some(event => event.replace === true && event.text === text));
+    assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
+  });
+  await check('delegated reply recovery rejects missing, hidden and foreign terminal receipts', async () => {
+    for (const mutation of ['missing', 'hidden', 'foreign-run', 'foreign-session']) {
+      const terminalOutcome = { runId: 'reserved-run', status: 'ok',
+        terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
+        terminalReply: { disposition: 'visible', text: 'Completed answer.' } };
+      if (mutation === 'missing') delete terminalOutcome.terminalReceipt;
+      if (mutation === 'hidden') terminalOutcome.terminalReply.disposition = 'suppressed';
+      if (mutation === 'foreign-run') terminalOutcome.terminalReceipt.runId = 'foreign-run';
+      if (mutation === 'foreign-session') terminalOutcome.terminalReceipt.sessionId = 'foreign-session';
+      const f = fixture({ progress: 'sessions_spawn', terminalOutcome });
+      const result = await f.run();
+      assert.equal(result.ok, false, mutation);
+      assert.equal(result.code, 'native_empty_reply', mutation);
+      assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1, mutation);
+    }
+  });
   await check('background turns keep native task-session identity and native runtime duration defaults', async () => {
     const f = fixture();
     f.task.repository_context.nativeAgent.executionMode = 'background';
