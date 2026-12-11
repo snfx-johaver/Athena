@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.114.2](https://github.com/snfx-johaver/Athena/compare/v5.114.1...v5.114.2) (2026-12-11)
+
+
+### Fixed
+
+* **voice:** require accepted spawn evidence for final recovery ([#678](https://github.com/snfx-johaver/Athena/issues/678)) ([c0ad0f3](https://github.com/snfx-johaver/Athena/commit/c0ad0f3a34b78b9440b237e4aa1d785660d07e5b))
+* **voice:** select bound final replies after native delegation ([#677](https://github.com/snfx-johaver/Athena/issues/677)) ([37abf20](https://github.com/snfx-johaver/Athena/commit/37abf2075ea8fccbc2ae366102f5bceb3d479910))
+
 ## [5.114.1](https://github.com/snfx-johaver/Athena/compare/v5.114.0...v5.114.1) (2026-12-11)
 
 
