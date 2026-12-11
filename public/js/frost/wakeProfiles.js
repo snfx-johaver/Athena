@@ -8,6 +8,9 @@
   const PERIODS = ['any', 'morning', 'afternoon', 'evening', 'night'];
   const TOKENS = ['name', 'assistant', 'timeOfDay', 'issueCount', 'repositories', 'hours'];
   const MODEL_ID = /^(?:builtin|[a-f0-9-]{36}\.onnx)$/;
+  const FULL_WAKE_MAX_ITEMS = 5;
+  const FULL_WAKE_MAX_WORDS = 75;
+  const SHORT_WAKE_MAX_WORDS = 25;
   let loading = null;
 
   function load() {
@@ -198,6 +201,29 @@
     return ['NEXUS daily brief:', headline.slice(0, 300), freshness].filter(Boolean).join(' ');
   }
 
+  function compactWakeSpeech(mode, ...parts) {
+    const maxWords = mode === 'briefing' ? FULL_WAKE_MAX_WORDS : SHORT_WAKE_MAX_WORDS;
+    const text = parts.filter(part => typeof part === 'string').join(' ');
+    const sentences = text.split(/(?<=[.!?])\s+|\s*;\s*/)
+      .map(sentence => sentence.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    const chosen = [];
+    const seen = new Set();
+    let words = 0;
+    for (const sentence of sentences) {
+      if (mode === 'short' && chosen.length >= 1) break;
+      if (mode === 'briefing' && chosen.length >= FULL_WAKE_MAX_ITEMS) break;
+      const normalized = sentence.toLocaleLowerCase();
+      if (seen.has(normalized)) continue;
+      const count = sentence.split(/\s+/).length;
+      if (words + count > maxWords) break;
+      seen.add(normalized);
+      chosen.push(sentence);
+      words += count;
+    }
+    return chosen.join(' ').slice(0, 500);
+  }
+
   function invitation(config, mode, assistant) {
     if (mode === 'off') return '';
     if (mode === 'wake-word-model') return config.modelId === 'builtin' ? 'Hey Frost' : config.modelPhrase;
@@ -205,5 +231,7 @@
     return phrase ? phrase.replace(/\{assistant\}/g, () => assistant) : '';
   }
 
-  return { PERIODS, TOKENS, defaults, normalize, repositoryName, period, matchProfile, selectResponse, render, nexusBriefText, invitation, load };
+  return { PERIODS, TOKENS, FULL_WAKE_MAX_ITEMS, FULL_WAKE_MAX_WORDS, SHORT_WAKE_MAX_WORDS,
+    defaults, normalize, repositoryName, period, matchProfile, selectResponse, render, nexusBriefText,
+    compactWakeSpeech, invitation, load };
 }));
