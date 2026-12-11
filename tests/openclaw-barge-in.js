@@ -2064,20 +2064,26 @@ async function appPendingControls(source) {
       repository_context: { nativeAgent: { runId: 'owned-run' } },
     } }) });
     await settle();
-    native.advance(999);
-    assert.equal(native.messages.length, 1, 'A sub-second final answer needs no extra acknowledgement');
-    if (!fastFinal) {
+    native.advance(649);
+    assert.equal(native.messages.length, 1, 'No acknowledgement precedes the 650ms deadline');
+    if (fastFinal) {
+      native.recovery.onTerminal({ id: 'admission-task', status: 'completed', result_summary: 'Two sourced points.',
+        repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+      await settle();
       native.advance(1);
-      assert.equal(native.messages.length, 2, 'Admission acknowledgement deadline is one second');
+      assert.equal(native.messages.length, 1, 'A final before the deadline suppresses the acknowledgement');
+    } else {
+      native.advance(1);
+      assert.equal(native.messages.length, 2, 'Admission is acknowledged at the 650ms deadline');
       assert.equal(native.messages[1].textContent, "I'm on it.",
-        'Admission is acknowledged at one second without any tool event');
+        'Admission is acknowledged without any tool event');
       assert.strictEqual(native.messages[0].precedingSibling, native.messages[1],
         'The acknowledgement precedes the final-answer slot');
       assert.equal(native.speechStops, 0, 'Admission feedback cannot interrupt synchronized answer playback');
       assert.equal(native.sandbox.chatInFlight, true, 'An acknowledgement is not a request reroute');
+      native.recovery.onTerminal({ id: 'admission-task', status: 'completed', result_summary: 'Two sourced points.',
+        repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
     }
-    native.recovery.onTerminal({ id: 'admission-task', status: 'completed', result_summary: 'Two sourced points.',
-      repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
     await settle();
     native.releasePlayback();
     await pending;
@@ -2394,8 +2400,8 @@ async function runAppControls() {
       'replayed tools cannot promote before the replay boundary'],
     ['truncated replay suppression', 'if (replay && replay.complete === true) {', 'if (true) {',
       'only a complete replay with an active tool may detach the existing task'],
-    ['admission acknowledgement deadline', '}, 1000);\n          }\n          taskRecovery.start();',
-      '}, 1001);\n          }\n          taskRecovery.start();', 'Admission acknowledgement deadline is one second'],
+    ['admission acknowledgement deadline', '}, 650);\n          }\n          taskRecovery.start();',
+      '}, 651);\n          }\n          taskRecovery.start();', 'Admission is acknowledged at the 650ms deadline'],
   ];
   for (const [name, needle, replacement, expectedFailure] of mutations) {
     assert(appSource.includes(needle), `app mutation did not match: ${name}`);
