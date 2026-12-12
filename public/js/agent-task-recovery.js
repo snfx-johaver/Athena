@@ -143,7 +143,7 @@
     function readDelivered(context) {
       const key = storageKey(context);
       if (unavailableKeys.has(key)) return null;
-      if (deliveredByKey.has(key)) return deliveredByKey.get(key);
+      if (!options.withReceiptLock && deliveredByKey.has(key)) return deliveredByKey.get(key);
       try {
         const value = JSON.parse(storage.getItem(key) || '[]');
         if (!Array.isArray(value) || value.length > 200 || value.some(id => typeof id !== 'string')) {
@@ -193,6 +193,14 @@
     async function poll() {
       const context = options.getContext();
       if (!context || context.paused !== true || !context.accountScope || !context.conversationId) return true;
+      if (typeof options.withReceiptLock === 'function') {
+        return options.withReceiptLock(context, () => pollPage(context));
+      }
+      return pollPage(context);
+    }
+
+    async function pollPage(context) {
+      if (!isPaused(context)) return true;
       const pageKey = storageKey(context);
       const cursor = cursors.get(pageKey) || null;
       const response = await options.fetch(context, cursor);
@@ -238,7 +246,8 @@
         if (delivered.has(report.taskId)) {
           if (typeof options.acknowledge === 'function') {
             pending.add(key);
-            acknowledgeStored(report, context, delivered, key);
+            const acknowledgment = acknowledgeStored(report, context, delivered, key);
+            if (options.withReceiptLock) await acknowledgment;
           }
           continue;
         }
@@ -253,21 +262,27 @@
         }
         capacityWarnings.delete(pageKey);
         pending.add(key);
+        let complete;
+        const completion = new Promise(resolve => { complete = resolve; });
         const onComplete = async status => {
-          if (status === 'spoken' && isPaused(context)) {
-            delivered.add(report.taskId);
-            writeDelivered(context, delivered);
-            if (typeof options.acknowledge === 'function') {
-              await acknowledgeStored(report, context, delivered, key);
+          try {
+            if (status === 'spoken' && isPaused(context)) {
+              delivered.add(report.taskId);
+              writeDelivered(context, delivered);
+              if (typeof options.acknowledge === 'function') {
+                await acknowledgeStored(report, context, delivered, key);
+                return;
+              }
+            }
+            pending.delete(key);
+            if (status === 'failed') {
+              retryAfter.set(key, now() + 15000);
               return;
             }
+            retryAfter.delete(key);
+          } finally {
+            complete();
           }
-          pending.delete(key);
-          if (status === 'failed') {
-            retryAfter.set(key, now() + 15000);
-            return;
-          }
-          retryAfter.delete(key);
         };
         let accepted;
         try {
@@ -277,6 +292,10 @@
           throw error;
         }
         if (!accepted) pending.delete(key);
+        else if (options.withReceiptLock) {
+          await completion;
+          if (!isPaused(context)) return true;
+        }
       }
       if (isPaused(context)) cursors.set(pageKey, nextCursor);
       return true;

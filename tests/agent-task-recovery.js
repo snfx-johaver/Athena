@@ -38,6 +38,81 @@ function flush() {
 }
 
 async function main() {
+  for (const full of [false, true]) {
+    const storageKey = 'snfx-chat-handoff-reports:account:chat';
+    const legacy = full ? Array.from({ length: 199 }, (_, n) => 'legacy-' + n) : ['legacy'];
+    const stored = new Map([[storageKey, JSON.stringify(legacy)]]);
+    let tail = Promise.resolve();
+    const withReceiptLock = (_context, run) => {
+      const next = tail.then(run);
+      tail = next.catch(() => {});
+      return next;
+    };
+    function tab(reports = [], fail = true) {
+      const offered = [];
+      const scheduled = [];
+      const errors = [];
+      const callbacks = [];
+      let values = reports;
+      const poller = createHandoffReportPoller({
+        storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+        withReceiptLock,
+        getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused: true }),
+        fetch: async () => ({ ok: true, json: async () => ({ choices: [], reports: values }) }),
+        acknowledge: async () => { if (fail) throw new Error('Unconfirmed receipt POST'); },
+        onReport: (report, _context, complete) => { offered.push(report.taskId); callbacks.push(complete); return true; },
+        onError: error => errors.push(error.message),
+        schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+        visibility: () => 'visible',
+      });
+      return { poller, offered, scheduled, callbacks, errors, setReports(reports) { values = reports; } };
+    }
+    const report = taskId => ({ taskId, correlationId: taskId, status: 'completed' });
+    const a = tab([report('tab-a')]);
+    const b = tab();
+    b.poller.start();
+    await flush();
+    b.setReports([report('tab-b')]);
+    a.poller.start();
+    await flush();
+    assert.deepEqual(a.offered, ['tab-a']);
+    b.scheduled.shift()();
+    await flush();
+    assert.equal(b.offered.length, 0, 'another tab cannot mutate receipts while playback owns the lock');
+    await a.callbacks[0]('spoken');
+    await flush();
+    if (full) {
+      assert.equal(b.offered.length, 0, 'a concurrent tab sees the filled capacity before it can speak');
+      assert.equal(b.errors.length, 1, 'full shared receipt capacity is reported rather than evicting');
+    } else {
+      assert.deepEqual(b.offered, ['tab-b']);
+      await b.callbacks[0]('spoken');
+      await flush();
+    }
+    const receipts = JSON.parse(stored.get(storageKey));
+    assert.deepEqual(receipts, [...legacy, 'tab-a', ...(full ? [] : ['tab-b'])],
+      'two-tab interleaving preserves legacy and every unconfirmed spoken receipt without stale-array overwrite');
+    assert(receipts.length <= 200);
+    a.poller.stop();
+    b.poller.stop();
+    const reload = tab(receipts.map(report), false);
+    reload.poller.start();
+    await flush();
+    assert.equal(reload.offered.length, 0, 'reload migrates all shared receipts without repeating either tab playback');
+    assert.deepEqual(JSON.parse(stored.get(storageKey)), [], 'confirmed migrations release shared bounded capacity');
+    reload.poller.stop();
+  }
+  {
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const start = app.indexOf('        withReceiptLock: function(context, run) {');
+    const end = app.indexOf('        getContext: function()', start);
+    assert(start >= 0 && end > start);
+    const unavailable = vm.runInNewContext('({' + app.slice(start, end) + '}).withReceiptLock', { navigator: {} });
+    let ran = false;
+    await assert.rejects(unavailable({ accountScope: 'account', conversationId: 'chat' },
+      () => { ran = true; }), /locking is unavailable/);
+    assert.equal(ran, false, 'unsupported cross-tab locking parks speech rather than using an unsafe fallback');
+  }
   for (const kind of ['legacy', 'failed-post', 'uncertain-post']) {
     const stored = new Map();
     const scheduled = [];

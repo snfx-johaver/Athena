@@ -10673,6 +10673,13 @@
       }
       var handoffReportPoller = window.SNFXAgentTaskRecovery.createHandoffReportPoller({
         storage: localStorage,
+        withReceiptLock: function(context, run) {
+          if (!navigator.locks || typeof navigator.locks.request !== 'function') {
+            return Promise.reject(new Error('Chat handoff speech is paused: cross-tab receipt locking is unavailable'));
+          }
+          return navigator.locks.request('snfx-chat-handoff-reports:'
+            + context.accountScope + ':' + context.conversationId, { mode: 'exclusive' }, run);
+        },
         getContext: function() {
           if (!nativeConversationMode || experience !== 'chat' || !currentConversationId
               || !mcpAccountScope || historyClearing || experienceSwitching) return null;
