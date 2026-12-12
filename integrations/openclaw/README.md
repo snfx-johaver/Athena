@@ -2633,6 +2633,9 @@ Cancellation settles the background queue immediately even while synthesis is
 pending; it does not wait for the TTS response to release the Chat receipt lock.
 Late synthesis success or failure cannot complete that receipt twice or clear a
 newer playback owner.
+Conversation switches use the native speech-stop path to interrupt background
+reports too. Partial playback is not acknowledged; a later pause in the source
+Chat may retry the report, never continue its audio in the newly selected Chat.
 Report reads use stable task-ID cursor pages of at most 100 tasks, with one
 page per paused poll and a fresh sweep after the last page. New tasks cannot
 push older pending choices or late results out of the scan; choice cleanup
