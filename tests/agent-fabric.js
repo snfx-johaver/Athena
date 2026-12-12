@@ -3421,6 +3421,79 @@ function memoryRepository() {
     await dispatcher.close();
   });
 
+  for (const path of ['enqueue', 'pumpNative']) {
+    await check(`${path} rechecks background capacity after deferred local-model availability`, async () => {
+      const { createAgentDispatcher } = require('../lib/jobs/agentDispatch');
+      const started = [];
+      const finishes = new Map();
+      let active = 0;
+      let maxActive = 0;
+      let availabilityCalls = 0;
+      let releaseAvailability;
+      const availability = new Promise(resolve => { releaseAvailability = resolve; });
+      let availabilityStarted;
+      const checkingAvailability = new Promise(resolve => { availabilityStarted = resolve; });
+      const dispatcher = createAgentDispatcher({ nativeQueuePollMs: 5, service: {
+        async recoverStaleTasks() {},
+        async nativeForegroundQueueKey(id) {
+          return id === 'local-background' ? 'ollama/qwen3.8:27b-q4_K_M' : null;
+        },
+        async isNativeForegroundTask() { return false; },
+        async canDispatchTask() { return true; },
+        async isNativeForegroundModelAvailable() {
+          availabilityCalls += 1;
+          if (path === 'pumpNative' && availabilityCalls === 1) return false;
+          availabilityStarted();
+          return availability;
+        },
+        async executeTask(id) {
+          started.push(id);
+          active += 1;
+          maxActive = Math.max(maxActive, active);
+          await new Promise(resolve => finishes.set(id, resolve));
+          active -= 1;
+        },
+      } });
+      dispatcher.start();
+      try {
+        await dispatcher.enqueue('background-one');
+        await new Promise(setImmediate);
+        const admission = dispatcher.enqueue('local-background');
+        let timeout;
+        try {
+          await Promise.race([
+            checkingAvailability,
+            new Promise((_, reject) => {
+              timeout = setTimeout(() => reject(new Error('local availability was not checked')), 1000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timeout);
+        }
+        await dispatcher.enqueue('background-two');
+        await new Promise(setImmediate);
+        assert.deepEqual(started, ['background-one', 'background-two']);
+        releaseAvailability(true);
+        await admission;
+        await new Promise(setImmediate);
+        assert.equal(started.includes('local-background'), false,
+          'the native task must not occupy a third background slot after availability resolves');
+        assert.equal(dispatcher.queueState('local-background')?.kind, 'native-model');
+        finishes.get('background-one')();
+        await new Promise(setImmediate);
+        await new Promise(setImmediate);
+        assert.equal(started.includes('local-background'), true,
+          'the retained native task starts when capacity actually becomes available');
+        assert.equal(maxActive, 2);
+      } finally {
+        releaseAvailability(true);
+        await dispatcher.cancel('local-background');
+        for (const finish of finishes.values()) finish();
+        await dispatcher.close();
+      }
+    });
+  }
+
   await check('queued frontier routing uses an owner-scoped unclaimed task compare-and-set', async () => {
     const crypto = require('node:crypto');
     const taskId = crypto.randomUUID();
