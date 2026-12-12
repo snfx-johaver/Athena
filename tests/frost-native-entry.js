@@ -558,7 +558,8 @@ async function voiceTransportControl(source, native) {
   await check('HEARTH handoff creates one target-bound task with bounded Chat context and rejects stale or invalid authority', async () => {
     const { registerHandoffTool } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');
     const f = routeFixture({ handoffSource: true });
-    const parent = (await f.post({ ...nativeInput('Keep the chat responsive'), agentId: 'hearth' })).task;
+    const original = 'Delegate this comparison to NEXUS once. Do not send anything; answer in at most 60 words.';
+    const parent = (await f.post({ ...nativeInput(original), agentId: 'hearth' })).task;
     f.tasks.get(parent.id).status = 'running';
     const native = parent.repository_context.nativeAgent;
     let current = true;
@@ -583,7 +584,14 @@ async function voiceTransportControl(source, native) {
       const final = tool.finalizeBeforeToolCallParams(params, prepared);
       return tool.execute(toolCallId, final);
     }
-    const params = { objective: 'Compare the options and report the recommendation' };
+    assert.equal(tool.catalogMode, 'direct-only',
+      'HEARTH must see the handoff schema without a deferred search/describe/dispatch loop');
+    const foreign = factory.create({ ...context, agentId: 'nexus' });
+    assert.throws(() => foreign.prepareBeforeToolCallParams(
+      { objective: 'Attempt a handoff outside HEARTH' }, { toolCallId: 'foreign', hookContext },
+    ), /current native HEARTH invocation authority/);
+    const params = { objective: 'Compare the options and report the recommendation; '
+      + 'use approved read-only tools or further verification subtasks if needed.' };
     const first = await invoke(params, 'handoff-call');
     assert.equal(first.details.ok, true, JSON.stringify(first.details));
     const task = f.tasks.get(first.details.task.id);
@@ -598,7 +606,14 @@ async function voiceTransportControl(source, native) {
       objectiveHash: crypto.createHash('sha256').update(params.objective).digest('hex'),
       contextTurns: 1,
     });
-    assert.match(task.objective, /User: Keep the chat responsive/);
+    assert.match(task.objective, /^You are NEXUS, receiving an already-created HEARTH handoff\./);
+    assert.match(task.objective, /instructions to HEARTH about selecting or creating this handoff are already satisfied/);
+    assert.match(task.objective, /Preserve its other constraints and requested answer format/);
+    assert.ok(task.objective.includes(`Task: ${params.objective}\n\n`),
+      'the delegated objective retains legitimate tool and further-subtask instructions');
+    assert.ok(task.objective.includes(`Original HEARTH Chat request (quoted context):\nUser: ${original}`),
+      'the entire original question, routing text, safety constraints and answer format remain unchanged quoted context');
+    assert.equal(task.objective.indexOf(original), task.objective.lastIndexOf(original));
     assert.equal(first.details.task.correlationId, bodies[0].requestId);
     task.current_activity = 'Waiting for local model slot';
     task.repository_context.nativeAgent.modelChoice = 'pending';

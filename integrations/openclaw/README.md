@@ -71,6 +71,12 @@ overrides; disabled weather and failed source reads remain errors, not empty
 forecasts. Native tool policy must allow this read for ordinary weather answers
 and `presentation_present_widget` for explicit display requests.
 
+The small `agent_handoff` schema is also direct-only so HEARTH Chat can hand
+long-running work to a specialist without a deferred search/describe/dispatch
+loop. It remains optional and subject to native tool policy; current HEARTH
+source authority, bounded context, idempotency and target validation are unchanged.
+This does not expose specialist or device tools more broadly.
+
 `presentation_catalog` returns complete widget IDs, titles and enabled states by
 default, without duplicating layout/image/description metadata in model context.
 Request `detail: "full"` explicitly when that metadata is needed. The
@@ -2674,7 +2680,11 @@ session history. Earlier Chat context is not copied because this path cannot
 prove a run-specific history cutoff; HEARTH must make the task objective
 self-contained. The complete original request is preserved, and a combined
 input that exceeds 8,000 characters is rejected before task creation rather
-than silently dropping constraints. Source requests with file or image attachments
+than silently dropping constraints. The task identifies the selected recipient
+and marks the original request as quoted context: instructions to HEARTH for
+selecting or creating this handoff are already satisfied, while the original
+question, other constraints and answer format remain intact.
+Source requests with file or image attachments
 are explicitly rejected before handoff creation because this path does not yet
 preserve their native attachment envelope; they remain in the original Chat.
 The source must still be running under a row lock in the
@@ -2683,6 +2693,10 @@ guarantee, not a distributed transaction with native Gateway cancellation.
 The target task uses Agent experience,
 while its durable report remains tied to the source Chat and is spoken only
 when that same account, conversation and Chat experience are current at a pause.
+Background task reports select the exact run/session-bound native terminal reply,
+not aggregate Chat-final text that can include earlier tool-turn narration.
+Missing, foreign or suppressed terminal receipts fail instead of persisting that
+aggregate as a successful report; the native final text is retained verbatim.
 Starting another Chat turn interrupts and invalidates active report playback,
 even if that turn ends before playback settles. Interrupted reports remain
 unacknowledged for the next pause; delayed synthesis cannot replace or clear a

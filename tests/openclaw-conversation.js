@@ -17,7 +17,7 @@ const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
   abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts,
   terminalOutcome, steerTarget, steerReceipt, agentId = 'main', providerStart = false, history, status,
-  spawnResult } = {}) {
+  spawnResult, toolResult } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture', agentId),
@@ -98,6 +98,12 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
                 sessionKey: native.sessionKey, agentId, stream: 'tool', seq: 2,
                 data: { phase: 'result', name: 'sessions_spawn', toolCallId: 'fixture-call',
                   result: { details: spawnResult } } } });
+            }
+            if (toolResult) {
+              this.options.onEvent({ event: 'agent', payload: { runId: native.runId,
+                sessionKey: native.sessionKey, agentId, stream: 'tool', seq: 2,
+                data: { phase: 'result', name: typeof progress === 'string' ? progress : 'fixture_tool',
+                  toolCallId: 'fixture-call', result: toolResult } } });
             }
           }
           for (const delta of deltaEvents) {
@@ -189,7 +195,9 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     }
   });
   await check('background turns keep native task-session identity and native runtime duration defaults', async () => {
-    const f = fixture();
+    const f = fixture({ terminalOutcome: { runId: 'reserved-run', status: 'ok',
+      terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
+      terminalReply: { disposition: 'visible', text: 'Runtime-owned reply' } } });
     f.task.repository_context.nativeAgent.executionMode = 'background';
     const result = await f.run();
     assert.equal(result.ok, true);
@@ -198,6 +206,44 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       'the foreground RPC observation deadline must not become a two-minute task execution limit');
     assert.equal(dispatched.idempotencyKey, f.task.repository_context.nativeAgent.runId);
     assert.equal(dispatched.sessionKey, f.task.repository_context.nativeAgent.sessionKey);
+  });
+  await check('background reports select the exact final receipt after a failed tool without deduplicating text', async () => {
+    for (const text of ['FINISH_DIRECT_DUMMY_OK', 'First part.\n\nSecond part.\n\nFirst part.']) {
+      const f = fixture({ progress: 'dispatch_action',
+        toolResult: { isError: true, content: [{ type: 'text', text: 'Unknown tool id agent_handoff' }] },
+        mutateChat(payload) {
+          payload.message.content = [{ type: 'text', text: 'FINISH_DIRECT_DUMMY_OK\n\n' + text }];
+          return payload;
+        },
+        terminalOutcome: { runId: 'reserved-run', status: 'ok',
+          terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
+          terminalReply: { disposition: 'visible', text } } });
+      f.task.repository_context.nativeAgent.executionMode = 'background';
+      const result = await f.run();
+      assert.equal(result.ok, true);
+      assert.equal(result.text, text, 'the native final is preserved verbatim, including intentional repeated paragraphs');
+      assert.equal(result.nativeOutcome.evidenceSource, 'native-terminal-receipt');
+      assert.equal(f.calls.filter(call => call.method === 'agent.wait').length, 1);
+      assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
+      assert.equal(f.calls.some(call => call.method === 'chat.history'), false);
+    }
+  });
+  await check('background reports reject unbound or suppressed terminal replies instead of using aggregate text', async () => {
+    for (const mutation of ['missing', 'hidden', 'foreign-run', 'foreign-session']) {
+      const terminalOutcome = { runId: 'reserved-run', status: 'ok',
+        terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
+        terminalReply: { disposition: 'visible', text: 'Final only' } };
+      if (mutation === 'missing') delete terminalOutcome.terminalReceipt;
+      if (mutation === 'hidden') terminalOutcome.terminalReply.disposition = 'suppressed';
+      if (mutation === 'foreign-run') terminalOutcome.terminalReceipt.runId = 'foreign-run';
+      if (mutation === 'foreign-session') terminalOutcome.terminalReceipt.sessionId = 'foreign-session';
+      const f = fixture({ terminalOutcome });
+      f.task.repository_context.nativeAgent.executionMode = 'background';
+      const result = await f.run();
+      assert.equal(result.ok, false, mutation);
+      assert.equal(result.code, 'native_empty_reply', mutation);
+      assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1, mutation);
+    }
   });
   await check('background turns retain the authenticated source agent without accepting caller identity', async () => {
     const conversationId = '00000000-0000-4000-8000-000000000001';
@@ -238,7 +284,11 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     } }, 'alice', readConversation)).status, 409, 'Client-supplied native identity remains rejected');
   });
   await check('background selected-agent turns preserve identity for chat and steering', async () => {
-    const f = fixture({ agentId: 'fast', mutateHello: value => ({ ...value,
+    const f = fixture({ agentId: 'fast',
+      terminalOutcome: { runId: 'reserved-run', status: 'ok',
+        terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
+        terminalReply: { disposition: 'visible', text: 'Runtime-owned reply' } },
+      mutateHello: value => ({ ...value,
       features: { methods: [...METHODS, 'sessions.steerTarget', 'sessions.steerActive'] } }) });
     const native = f.task.repository_context.nativeAgent;
     native.binding = 'native-task-session-v1';
