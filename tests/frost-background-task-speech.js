@@ -88,6 +88,7 @@ async function main() {
     historyClearing: false, experienceSwitching: false,
     mcpAccountScope: 'account', currentConversationId: 'chat', browserConversationGeneration: 1,
     window: { Frost: { voiceController: pausedSpeech.controller } },
+    handoffSpeechReady: () => pausedSpeech.controller.canPlayBackgroundSpeech(),
     CustomEvent: class { constructor(_type, options) { this.detail = options.detail; } },
     document: { dispatchEvent(event) {
       pausedSpeech.controller.queueBackgroundSpeech(event.detail.text, event.detail);
@@ -97,20 +98,20 @@ async function main() {
   const binding = { accountScope: 'account', conversationId: 'chat', generation: 1 };
   const report = { status: 'completed', targetAgentId: 'nexus', resultSummary: 'Done' };
   pausedSpeech.controller.isRecording = true;
-  assert.equal(onReport(report, binding, status => pauseResults.push(status)), true);
+  assert.equal(onReport(report, binding, status => pauseResults.push(status)), false,
+    'report dispatch refuses blocked playback instead of queuing while holding the receipt lock');
   reportContext.chatInFlight = true;
   pausedSpeech.controller.isRecording = false;
-  pausedSpeech.timers.shift().fn();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(pauseSpoken, [], 'queued playback cannot start during a text Chat turn');
-  assert.deepEqual(pauseResults, ['stale'], 'temporary activity is not reported as spoken');
+  assert.deepEqual(pauseResults, [], 'temporary activity is not reported as spoken');
   assert.equal(onReport(report, binding, status => pauseResults.push(status)), false,
     'an active text turn cannot accept another report');
   reportContext.chatInFlight = false;
   assert.equal(onReport(report, binding, status => pauseResults.push(status)), true);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(pauseSpoken, ['NEXUS report: Done'], 'the next real pause plays the retained report once');
-  assert.deepEqual(pauseResults, ['stale', 'spoken']);
+  assert.deepEqual(pauseResults, ['spoken']);
 
   const serialized = controllerWithTimers().controller;
   const sequence = [];
@@ -274,6 +275,7 @@ async function main() {
     } else if (kind === 'muted-during-playback') {
       assert.equal(clips.length, 1);
       target.setOutputMuted(true);
+      assert.equal(clips[0].paused, true, 'muting immediately interrupts active report audio instead of holding its lock');
       target.setOutputMuted(false);
       clips[0].end();
     } else if (kind === 'stale') {
@@ -323,7 +325,7 @@ async function main() {
       /\.finally\(finishHandoffSubmission\)/, 'routing holds are released on both success and failure');
   }
   assert.deepEqual(await playbackCase('interrupted'), ['failed'], 'interrupted audio cannot acknowledge a report');
-  assert.deepEqual(await playbackCase('muted-during-playback'), ['failed'],
+  assert.deepEqual(await playbackCase('muted-during-playback'), ['stale'],
     'muting any part of playback cannot acknowledge a report');
   assert.deepEqual(await playbackCase('stale'), ['stale'], 'an outdated Chat cannot acknowledge a report');
   assert.deepEqual(await playbackCase('muted'), ['spoken'], 'muted reports remain queued until audible playback');

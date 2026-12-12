@@ -579,6 +579,7 @@ export class VoiceController {
   setOutputMuted(muted) {
     this.outputMuted = Boolean(muted);
     if (this.outputMuted) this._outputMuteGeneration = (this._outputMuteGeneration || 0) + 1;
+    if (this.outputMuted) this.interruptBackgroundSpeech();
     if (this.currentAudio) this.currentAudio.muted = this.outputMuted;
     if (this._realtimeOutputGain) {
       this._realtimeOutputGain.gain.value = this.outputMuted ? 0 : 1;
@@ -658,6 +659,12 @@ export class VoiceController {
     return true;
   }
 
+  canPlayBackgroundSpeech() {
+    return !(this.isRecording || this.isProcessing || this.isTranscribing
+      || this.isStreaming || this.isSpeaking || this._pendingModelTurn || this.outputMuted
+      || this._backgroundSpeechActive);
+  }
+
   _drainBackgroundSpeechQueue() {
     if (!this._backgroundSpeechQueue.length || this._backgroundSpeechTimer || this._backgroundSpeechActive) return;
     const queued = this._backgroundSpeechQueue[0];
@@ -667,8 +674,7 @@ export class VoiceController {
       this._drainBackgroundSpeechQueue();
       return;
     }
-    const userBusy = this.isRecording || this.isProcessing || this.isTranscribing
-      || this.isStreaming || this.isSpeaking || this._pendingModelTurn || this.outputMuted;
+    const userBusy = !this.canPlayBackgroundSpeech();
     if (userBusy) {
       this._backgroundSpeechTimer = setTimeout(() => {
         this._backgroundSpeechTimer = null;

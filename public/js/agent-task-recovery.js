@@ -227,12 +227,12 @@
       const context = options.getContext();
       if (!context || context.paused !== true || !context.accountScope || !context.conversationId) return true;
       if (typeof options.withReceiptLock === 'function') {
-        return options.withReceiptLock(context, () => pollPage(context));
+        return options.withReceiptLock(context, (speechEnabled = true) => pollPage(context, speechEnabled));
       }
       return pollPage(context);
     }
 
-    async function pollPage(context) {
+    async function pollPage(context, speechEnabled = true) {
       if (!isPaused(context)) return true;
       const pageKey = storageKey(context);
       const cursor = cursors.get(pageKey) || null;
@@ -258,6 +258,10 @@
         await options.onChoices(payload.choices, context, payload.coverage || {});
       }
       if (!isPaused(context)) return true;
+      if (!speechEnabled) {
+        cursors.set(pageKey, nextCursor);
+        return true;
+      }
       const delivered = readDelivered(context);
       if (!delivered) return true;
       const confirmed = payload.coverage?.deliveredTaskIds || [];
@@ -270,6 +274,7 @@
       }
       if (changed) writeDelivered(context, delivered);
       for (const report of payload.reports) {
+        if (typeof options.canSpeak === 'function' && !options.canSpeak()) return true;
         if (!report || typeof report.taskId !== 'string' || typeof report.correlationId !== 'string'
             || !TERMINAL_STATUSES.has(report.status)) {
           throw new Error('Chat handoff report receipt is invalid');
