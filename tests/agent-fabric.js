@@ -3559,6 +3559,81 @@ function memoryRepository() {
     });
   }
 
+  const duplicateAdmissionScenarios = [
+    { kind: 'local', gate: 'dispatch', available: true },
+    { kind: 'local', gate: 'dispatch', available: false },
+    { kind: 'local', gate: 'availability', available: true },
+    { kind: 'local', gate: 'availability', available: false },
+    { kind: 'foreground', gate: 'dispatch', available: true },
+    { kind: 'background', gate: 'dispatch', available: true },
+  ];
+  for (const { kind, gate, available } of duplicateAdmissionScenarios) {
+    await check(`duplicate ${kind} enqueue after deferred ${gate} (available=${available}) preserves one owner`, async () => {
+      const { createAgentDispatcher } = require('../lib/jobs/agentDispatch');
+      const checks = [];
+      const started = [];
+      const finishes = [];
+      let bothChecking;
+      const checking = new Promise(resolve => { bothChecking = resolve; });
+      function waitForCheck(id) {
+        if (id !== 'same-task') return true;
+        return new Promise(resolve => {
+          checks.push(resolve);
+          if (checks.length === 2) bothChecking();
+        });
+      }
+      const dispatcher = createAgentDispatcher({ nativeQueuePollMs: 60_000, service: {
+        async recoverStaleTasks() {},
+        async nativeForegroundQueueKey() { return kind === 'local' ? 'ollama/shared-model' : null; },
+        async isNativeForegroundTask() { return kind !== 'background'; },
+        async canDispatchTask(id) { return gate === 'dispatch' ? waitForCheck(id) : true; },
+        async isNativeForegroundModelAvailable(id) {
+          return gate === 'availability' ? waitForCheck(id) : available;
+        },
+        async executeTask(id) {
+          started.push(id);
+          await new Promise(resolve => finishes.push(resolve));
+        },
+      } });
+      dispatcher.start();
+      const first = dispatcher.enqueue('same-task');
+      const second = dispatcher.enqueue('same-task');
+      try {
+        let timeout;
+        try {
+          await Promise.race([
+            checking,
+            new Promise((_, reject) => {
+              timeout = setTimeout(() => reject(new Error('duplicate admissions did not reach deferred checks')), 1000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timeout);
+        }
+        checks[0](gate === 'dispatch' ? true : available);
+        assert.equal(await first, true);
+        await new Promise(setImmediate);
+        checks[1](gate === 'dispatch' ? true : available);
+        assert.equal(await second, true, 'redelivery reuses the active or queued admission');
+        await new Promise(setImmediate);
+        assert.deepEqual(started, kind !== 'local' || available ? ['same-task'] : [],
+          'redelivery cannot execute the same task twice');
+        if (kind === 'local' && available) {
+          assert.equal(dispatcher.queueState('same-task'), null, 'an active task cannot also occupy its waiting slot');
+          await dispatcher.enqueue('other-task');
+          assert.equal(dispatcher.queueState('other-task')?.kind, 'native-model',
+            'the genuine next task can still use the one waiting slot');
+        }
+      } finally {
+        for (const release of checks) release(true);
+        await dispatcher.cancel('same-task');
+        await dispatcher.cancel('other-task');
+        for (const finish of finishes) finish();
+        await dispatcher.close();
+      }
+    });
+  }
+
   await check('queued frontier routing uses an owner-scoped unclaimed task compare-and-set', async () => {
     const crypto = require('node:crypto');
     const taskId = crypto.randomUUID();
