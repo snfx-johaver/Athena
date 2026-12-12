@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.119.0](https://github.com/snfx-johaver/Athena/compare/v5.118.2...v5.119.0) (2026-12-12)
+
+
+### Added
+
+* **hearth:** add guarded native Assist wrapper [HELD] ([#734](https://github.com/snfx-johaver/Athena/issues/734)) ([b87880c](https://github.com/snfx-johaver/Athena/commit/b87880ca4a4d050944ec78b7b5f9c25f887a8052))
+
 ## [5.118.2](https://github.com/snfx-johaver/Athena/compare/v5.118.1...v5.118.2) (2026-12-12)
 
 
