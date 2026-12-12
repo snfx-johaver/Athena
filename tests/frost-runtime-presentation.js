@@ -606,7 +606,7 @@ async function main() {
   vm.runInNewContext(mounts, {
     process: fixtureProcess, app, createFrostPresentationRouter, createKeeperRouter,
     createEchoReceiptService,
-    createNativeTaskRouter, agentFabricService: {}, agentFabricRepository: {},
+    createNativeTaskRouter, agentFabricService: {}, agentFabricRepository: {}, nativeConversations: {},
     requireFrostActionRuntime: (_req, res) => res.sendStatus(401),
     productModules: { widgetEnabled: () => true },
     createKeeperNativeRouter, createKeeperRepository, createKeeperExtensions,
