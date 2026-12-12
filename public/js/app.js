@@ -10691,9 +10691,13 @@
               && context.accountScope === mcpAccountScope && context.conversationId === currentConversationId
               && context.generation === browserConversationGeneration;
           };
+          var reportTurnGeneration = clientTurnGeneration;
+          var reportIsCurrent = function() {
+            return isCurrent() && reportTurnGeneration === clientTurnGeneration;
+          };
           if (!isCurrent()) return false;
           document.dispatchEvent(new CustomEvent('frost-response', {
-            detail: { text: lens + ' report: ' + summary, backgroundTask: true, isCurrent, onComplete },
+            detail: { text: lens + ' report: ' + summary, backgroundTask: true, isCurrent: reportIsCurrent, onComplete },
           }));
           return true;
         },
@@ -14714,6 +14718,7 @@
         activeClientTurn = turn;
         syncStopResponseControl();
         var voice = window.Frost && window.Frost.voiceController;
+        if (voice && typeof voice.interruptBackgroundSpeech === 'function') voice.interruptBackgroundSpeech();
         // A supplied signal belongs to the VoiceController turn already monitoring this request.
         if (!signal && voice && typeof voice.beginPendingModelTurn === 'function') {
           turn.voice = voice.beginPendingModelTurn(turn.interrupt, { voiceInput: voiceInput === true });
