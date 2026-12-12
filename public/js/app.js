@@ -10658,6 +10658,12 @@
       var handoffChoiceRequests = new Set();
       var handoffRoutingInFlight = 0;
       var handoffSubmissionGeneration = 0;
+      var handoffLockWarningShown = false;
+      function handoffSpeechReady() {
+        var voice = window.Frost && window.Frost.voiceController;
+        return !!(voice && typeof voice.canPlayBackgroundSpeech === 'function'
+          && voice.canPlayBackgroundSpeech());
+      }
       function beginHandoffChatSubmission() {
         if (experience !== 'chat') return function() {};
         handoffSubmissionGeneration += 1;
@@ -10673,12 +10679,21 @@
       }
       var handoffReportPoller = window.SNFXAgentTaskRecovery.createHandoffReportPoller({
         storage: localStorage,
+        canSpeak: handoffSpeechReady,
         withReceiptLock: function(context, run) {
           if (!navigator.locks || typeof navigator.locks.request !== 'function') {
-            return Promise.reject(new Error('Chat handoff speech is paused: cross-tab receipt locking is unavailable'));
+            if (!handoffLockWarningShown) {
+              handoffLockWarningShown = true;
+              console.error('[Frost] Chat handoff speech is paused: cross-tab receipt locking is unavailable');
+            }
+            return run(false);
           }
+          if (!handoffSpeechReady()) return run(false);
+          var readOnly = {};
           return navigator.locks.request('snfx-chat-handoff-reports:'
-            + context.accountScope + ':' + context.conversationId, { mode: 'exclusive' }, run);
+            + context.accountScope + ':' + context.conversationId, { mode: 'exclusive' },
+            function() { return handoffSpeechReady() ? run(true) : readOnly; })
+            .then(function(result) { return result === readOnly ? run(false) : result; });
         },
         getContext: function() {
           if (!nativeConversationMode || experience !== 'chat' || !currentConversationId
@@ -10715,7 +10730,7 @@
         },
         onReport: function(report, context, onComplete) {
           var voice = window.Frost && window.Frost.voiceController;
-          if (!voice || typeof voice.queueBackgroundSpeech !== 'function') return false;
+          if (!voice || typeof voice.queueBackgroundSpeech !== 'function' || !handoffSpeechReady()) return false;
           var lens = String(report.targetAgentId || 'specialist').toUpperCase();
           var summary = report.status === 'completed'
             ? String(report.resultSummary || 'The delegated task completed.')

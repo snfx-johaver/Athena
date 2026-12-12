@@ -107,11 +107,115 @@ async function main() {
     const start = app.indexOf('        withReceiptLock: function(context, run) {');
     const end = app.indexOf('        getContext: function()', start);
     assert(start >= 0 && end > start);
-    const unavailable = vm.runInNewContext('({' + app.slice(start, end) + '}).withReceiptLock', { navigator: {} });
-    let ran = false;
-    await assert.rejects(unavailable({ accountScope: 'account', conversationId: 'chat' },
-      () => { ran = true; }), /locking is unavailable/);
-    assert.equal(ran, false, 'unsupported cross-tab locking parks speech rather than using an unsafe fallback');
+    const warnings = [];
+    const unavailable = vm.runInNewContext('({' + app.slice(start, end) + '}).withReceiptLock', {
+      navigator: {}, handoffLockWarningShown: false, console: { error: message => warnings.push(message) },
+    });
+    const choices = [];
+    const scheduled = [];
+    const cursors = [];
+    const nextCursor = '00000000-0000-4000-8000-000000000100';
+    const poller = createHandoffReportPoller({
+      withReceiptLock: unavailable,
+      storage: { getItem() { throw new Error('Read-only discovery must not access receipts'); },
+        setItem() { throw new Error('Read-only discovery must not write receipts'); } },
+      getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused: true }),
+      fetch: async (_context, cursor) => {
+        cursors.push(cursor);
+        return { ok: true, json: async () => ({
+          choices: [{ taskId: cursor ? 'old-choice' : 'new-choice', correlationId: 'correlation',
+            targetAgentId: 'nexus', localModel: 'ollama/fixture' }],
+          reports: [{ taskId: 'report', correlationId: 'report', status: 'completed' }],
+          coverage: { nextCursor: cursor ? null : nextCursor },
+        }) };
+      },
+      onChoices: values => choices.push(values[0].taskId),
+      onReport() { throw new Error('Unlocked speech must never be dispatched'); },
+      schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+      visibility: () => 'visible',
+    });
+    poller.start();
+    await flush();
+    scheduled.shift()();
+    await flush();
+    assert.deepEqual(choices, ['new-choice', 'old-choice'], 'no Web Locks still discovers paginated model choices');
+    assert.deepEqual(cursors, [null, nextCursor]);
+    assert.equal(warnings.length, 1, 'unsafe speech remains explicitly parked without hiding choices');
+    poller.stop();
+  }
+  {
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const start = app.indexOf('        withReceiptLock: function(context, run) {');
+    const end = app.indexOf('        getContext: function()', start);
+    let tail = Promise.resolve();
+    let requests = 0;
+    const locks = { request(_key, _options, run) {
+      requests++;
+      const next = tail.then(run);
+      tail = next.catch(() => {});
+      return next;
+    } };
+    function tab(ready, fetch) {
+      const choices = [];
+      const callbacks = [];
+      const withReceiptLock = vm.runInNewContext('({' + app.slice(start, end) + '}).withReceiptLock', {
+        navigator: { locks }, handoffSpeechReady: () => ready, handoffLockWarningShown: false,
+      });
+      const poller = createHandoffReportPoller({
+        withReceiptLock, canSpeak: () => ready,
+        storage: { getItem: () => null, setItem() {} },
+        getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused: true }),
+        fetch,
+        onChoices: values => choices.push(values),
+        onReport: (_report, _context, complete) => { callbacks.push(complete); return true; },
+        schedule: () => 1, cancelSchedule() {}, visibility: () => 'visible',
+      });
+      return { poller, choices, callbacks, setReady(value) { ready = value; } };
+    }
+    const payload = { choices: [{ taskId: 'choice', correlationId: 'correlation',
+      targetAgentId: 'nexus', localModel: 'ollama/fixture' }],
+      reports: [{ taskId: 'report', correlationId: 'report', status: 'completed' }] };
+    let releaseMutedFetch;
+    const muted = tab(false, () => new Promise(resolve => { releaseMutedFetch = resolve; }));
+    const audible = tab(true, async () => ({ ok: true, json: async () => payload }));
+    muted.poller.start();
+    await flush();
+    audible.poller.start();
+    await flush();
+    assert.equal(requests, 1, 'muted discovery never acquires or holds the speech lock');
+    assert.equal(audible.choices.length, 1, 'another tab discovers choices without waiting for the muted tab');
+    assert.equal(audible.callbacks.length, 1, 'another tab can play reports while the muted fetch is pending');
+    releaseMutedFetch({ ok: true, json: async () => payload });
+    await flush();
+    assert.equal(muted.choices.length, 1, 'the muted tab still discovers its choices');
+    assert.equal(muted.callbacks.length, 0, 'muted discovery never queues playback under a lock');
+    await audible.callbacks[0]('spoken');
+    await flush();
+    muted.poller.stop();
+    audible.poller.stop();
+    const blocking = tab(true, async () => ({ ok: true, json: async () => payload }));
+    let releaseWaitingFetch;
+    const waiting = tab(true, () => new Promise(resolve => { releaseWaitingFetch = resolve; }));
+    blocking.poller.start();
+    await flush();
+    waiting.poller.start();
+    await flush();
+    waiting.setReady(false);
+    await blocking.callbacks[0]('failed');
+    await flush();
+    const third = tab(true, async () => ({ ok: true, json: async () => payload }));
+    third.poller.start();
+    await flush();
+    assert.equal(third.choices.length, 1, 'a tab muted while awaiting its lock releases it before read-only fetching');
+    assert.equal(third.callbacks.length, 1, 'a waiting muted tab cannot block another tab playback');
+    releaseWaitingFetch({ ok: true, json: async () => payload });
+    await flush();
+    assert.equal(waiting.callbacks.length, 0);
+    await third.callbacks[0]('failed');
+    await flush();
+    blocking.poller.stop();
+    waiting.poller.stop();
+    third.poller.stop();
   }
   for (const kind of ['legacy', 'failed-post', 'uncertain-post']) {
     const stored = new Map();
