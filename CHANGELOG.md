@@ -3,6 +3,20 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.117.1](https://github.com/snfx-johaver/Athena/compare/v5.117.0...v5.117.1) (2026-12-12)
+
+
+### Fixed
+
+* align generated persona guidance with target ([e8c9657](https://github.com/snfx-johaver/Athena/commit/e8c9657352ecfceded4545544da31fc11b71b1eb))
+
+
+### Documentation
+
+* align native persona agent guidance ([5fe8d28](https://github.com/snfx-johaver/Athena/commit/5fe8d283c384819b60a6d5832c07a5331d186bee))
+* **hearth:** clarify lock and alarm confirmation ([0e57c8a](https://github.com/snfx-johaver/Athena/commit/0e57c8a9657d92769464628b3102e4cd80bde295))
+* specify lock and alarm approval boundary ([60eb9b2](https://github.com/snfx-johaver/Athena/commit/60eb9b2b3f25b25193cf210caf36e941cd03bdfd))
+
 ## [5.117.0](https://github.com/snfx-johaver/Athena/compare/v5.116.4...v5.117.0) (2026-12-12)
 
 
