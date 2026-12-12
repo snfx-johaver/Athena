@@ -230,11 +230,11 @@ check('CONTROL: the decision region was actually found in VoiceController.js',
  * decided to stop. `Date` is shadowed by a parameter, so the region's own
  * `Date.now()` reads our fake clock without the region being modified.
  */
-function ranStop(source, { configuredWindow, heardSound, silentForMs, followUp = false }) {
+function ranStop(source, { configuredWindow, heardSound, silentForMs, followUp = false, followUpSeconds = 8 }) {
   const calls = [];
   const fakeThis = { _stopRecorder: (reason, detail) => calls.push({ reason, detail }) };
   const fn = new Function(
-    'VOICE_CONFIG', 'SILENCE_BEFORE_SPEECH_MS', 'heardSound', 'lastSoundTime', 'Date', 'followUp',
+    'VOICE_CONFIG', 'SILENCE_BEFORE_SPEECH_MS', 'heardSound', 'lastSoundTime', 'Date', 'followUp', 'followUpSeconds',
     'return (function () {\n' + source + '\n}).call(this);'
   );
   const NOW = 1000000;
@@ -245,7 +245,8 @@ function ranStop(source, { configuredWindow, heardSound, silentForMs, followUp =
     heardSound,
     NOW - silentForMs,
     { now: () => NOW },
-    followUp
+    followUp,
+    followUpSeconds
   );
   return calls;
 }
@@ -294,6 +295,10 @@ if (decision) {
   check('a follow-up waits eight seconds without extending ordinary capture',
     ranStop(decision, { configuredWindow: 1500, heardSound: false, silentForMs: 7900, followUp: true }).length === 0
     && ranStop(decision, { configuredWindow: 1500, heardSound: false, silentForMs: 8100, followUp: true })[0]?.reason === 'noSpeech');
+  check('a different follow-up duration changes the actual endpoint',
+    ranStop(decision, { configuredWindow: 1500, heardSound: false, silentForMs: 4900, followUp: true, followUpSeconds: 5 }).length === 0
+    && ranStop(decision, { configuredWindow: 1500, heardSound: false, silentForMs: 5100, followUp: true, followUpSeconds: 5 })[0]?.reason === 'noSpeech'
+    && ranStop(decision, { configuredWindow: 1500, heardSound: false, silentForMs: 5100, followUp: true, followUpSeconds: 8 }).length === 0);
 
   check('a finished turn reports the silence it actually observed',
     wayPast.length === 1 && wayPast[0].detail

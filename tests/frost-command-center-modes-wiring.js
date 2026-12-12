@@ -121,10 +121,47 @@ check(
   /if\s*\(!commandCenterEnabled\s*\|\|\s*document\.body\?\.dataset\.frostStandalone\s*!==\s*['"]true['"]\)\s*return null/.test(frost)
 );
 
+const launcherMatch = app.match(/orb\.addEventListener\('click', function\(\) \{([\s\S]*?)\n\s*\}\);/);
+function launcherNavigatesCorrectly(body) {
+  function run(standalone, enabled, storageFails = false) {
+    const destinations = [];
+    let panelOpens = 0;
+    const storage = {
+      removeItem() { if (storageFails) throw new Error('storage unavailable'); },
+      setItem() {},
+    };
+    const handler = new Function('frostStandalonePage', 'window', 'openFrostPanel', 'console', body);
+    handler(standalone, {
+      SNFXFrostCommandCenterEnabled: enabled,
+      sessionStorage: storage,
+      location: { assign: (destination) => destinations.push(destination) },
+    }, () => { panelOpens++; }, { warn() {} });
+    return { destinations, panelOpens };
+  }
+  const navigates = (result) => result.destinations.length === 1
+    && result.destinations[0] === '/frost' && result.panelOpens === 0;
+  const opens = (result) => result.destinations.length === 0 && result.panelOpens === 1;
+  return navigates(run(false, true)) && navigates(run(false, true, true))
+    && opens(run(false, false)) && opens(run(true, true));
+}
+
 check(
   'the homepage launcher navigates to the standalone Frost route',
-  /!frostStandalonePage\s*&&\s*window\.SNFXFrostCommandCenterEnabled[\s\S]{0,120}?window\.location\.assign\(['"]\/frost['"]\)/.test(app)
+  Boolean(launcherMatch) && launcherNavigatesCorrectly(launcherMatch[1])
 );
+if (launcherMatch) {
+  const body = launcherMatch[1];
+  const wrongRoute = body.replace("window.location.assign('/frost')", "window.location.assign('/')");
+  const missingGuard = body.replace('!frostStandalonePage && window.SNFXFrostCommandCenterEnabled', 'true');
+  const missingReturn = body.replace(/\breturn;/, '');
+  check(
+    'CONTROL: launcher rejects a wrong route, missing guard, or missing return',
+    wrongRoute !== body && missingGuard !== body && missingReturn !== body
+      && !launcherNavigatesCorrectly(wrongRoute)
+      && !launcherNavigatesCorrectly(missingGuard)
+      && !launcherNavigatesCorrectly(missingReturn)
+  );
+}
 
 check(
   'the standalone Frost page opens the chat immediately and closes back to SNFX',
