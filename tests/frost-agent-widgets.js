@@ -622,6 +622,7 @@ const snapshot = {
       assert.match(panels.get('agent-echo').text, /Protocol reachable/);
       assert.match(panels.get('agent-echo').text, /12345678-1234-4234-8234-123456789abc \/ grid \/ completed/);
       assert.match(panels.get('agent-echo').text, /not ECHO executions or voice-quality results/);
+      assert.match(panels.get('agent-echo').text, /Automatic remediation is parked: GRID-only fix queue unavailable/);
       assert.doesNotMatch(panels.get('agent-echo').text, /Private task objective/);
       assert.equal(CATALOG.some(item => item.agentKey === 'hub'), false);
     } finally { widgets.stop(); }

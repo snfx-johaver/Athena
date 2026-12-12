@@ -767,6 +767,8 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       observation.append(text('h3', 'frost-cc-agent-product-title', 'Sampled native tasks'));
       observation.append(text('p', 'frost-cc-agent-note',
         'Latest visible task records, not ECHO executions or voice-quality results.'));
+      observation.append(text('p', 'frost-cc-agent-note',
+        'Automatic remediation is parked: GRID-only fix queue unavailable. Telemetry only; no background tasks are dispatched.'));
       if (sample === null) {
         observation.append(text('p', 'frost-cc-agent-note', 'Task sample unavailable.'));
       } else if (!sample.length) {

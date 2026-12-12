@@ -763,8 +763,23 @@ async function voiceTransportControl(source, native) {
         const prepared = tool.prepareBeforeToolCallParams(params, {
           toolCallId: 'start-child', hookContext: { ...context, runId: source.runId },
         });
+        const dispatchCount = f.executedModels.length;
         const result = (await tool.execute('start-child',
           tool.finalizeBeforeToolCallParams(params, prepared))).details;
+        if (experience === 'code') {
+          assert.equal(result.ok, false, 'unsupported Code workspaces cannot create an accepted background task');
+          assert.match(result.error, /Code background tasks are unavailable/);
+          assert.equal(f.tasks.size, 1, 'the foreground Code task remains the only persisted task');
+          const direct = await f.post({ ...nativeInput('Direct Code background request'),
+            mode: 'native-task', experience: 'code', codeContext: { projectId: conversationId } });
+          assert.equal(direct.status, 409);
+          assert.match(direct.error, /managed-worktree handoff/);
+          assert.equal(f.tasks.size, 1);
+          assert.equal(f.executedModels.length, dispatchCount, 'Code rejection precedes dispatch as well as persistence');
+          assert.equal(source.envelope.experience, 'code');
+          assert.equal(source.executionMode, undefined, 'the admitted foreground Code turn is unchanged');
+          return;
+        }
         assert.equal(result.ok, true, JSON.stringify(result));
         const child = f.tasks.get(result.task.id);
         assert.equal(child.repository_context.nativeAgent.envelope.experience, experience);

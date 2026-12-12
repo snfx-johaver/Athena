@@ -2,64 +2,23 @@ const FIRST_AUDIO_TARGET_MS = 500;
 const MAX_TRACKED_TURNS = 100;
 const LATENCY_WINDOW_SIZE = 5;
 const LATENCY_ALERT_COUNT = 3;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TURN_ID_RE = /^[a-z0-9-]{1,40}$/i;
 const MONITORED_EVENTS = new Set([
   'first_answer_text', 'first_audio_played', 'tts_playback_incomplete', 'voice_service_unavailable',
 ]);
 
-async function csrfToken(fetchImpl) {
-  const current = globalThis.window?.snfxRefreshCsrfToken
-    ? await globalThis.window.snfxRefreshCsrfToken()
-    : globalThis.window?.snfxCsrfToken?.();
-  if (typeof current === 'string' && current) return current;
-  const response = await fetchImpl('/api/csrf', { cache: 'no-store', credentials: 'same-origin' });
-  if (!response.ok) throw new Error(`CSRF token request failed (${response.status})`);
-  const body = await response.json();
-  if (typeof body?.token !== 'string' || !body.token) throw new Error('CSRF token response was invalid');
-  return body.token;
-}
-
 export function createEchoMonitor({
-  fetchImpl = (...args) => globalThis.fetch(...args),
-  defer = callback => globalThis.setTimeout(callback, 0),
   logger = globalThis.console,
 } = {}) {
   const turns = new Map();
   const queued = new Set();
 
-  function queueFix(issue, turn, objective) {
+  function queueFix(issue, turn) {
     if (queued.has(issue)) return;
     queued.add(issue);
     if (queued.size > MAX_TRACKED_TURNS * 2) queued.delete(queued.values().next().value);
-    defer(() => {
-      void (async () => {
-        const token = await csrfToken(fetchImpl);
-        const response = await fetchImpl('/api/frost/tasks', {
-          method: 'POST',
-          cache: 'no-store',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
-          body: JSON.stringify({
-            title: 'ECHO: Inspect voice output health',
-            objective,
-            runtimeId: 'openclaw',
-            agentId: 'grid',
-            sensitivity: 'private',
-            execution: { operation: 'infrastructure.inspect', approvalMode: 'observe' },
-          }),
-        });
-        const result = await response.json();
-        if (!response.ok || !UUID_RE.test(result?.task?.id || '')) {
-          throw new Error(`Task queue rejected or returned no task receipt (${response.status})`);
-        }
-        logger?.log?.('[Frost] ECHO fix task queued', {
-          target: 'grid', taskId: result.task.id, turn,
-        });
-      })().catch(error => {
-        logger?.warn?.('[Frost] ECHO fix task queue failed:', error?.message || 'request failed');
-      });
-    });
+    logger?.warn?.('[Frost] ECHO remediation dispatch is parked: GRID-only fix-queue binding is unavailable',
+      { issue, turn });
   }
 
   function observe(record) {
@@ -87,27 +46,16 @@ export function createEchoMonitor({
         .filter(Number.isFinite).slice(-LATENCY_WINDOW_SIZE);
       if (latencyWindow.length === LATENCY_WINDOW_SIZE
           && latencyWindow.filter(sample => sample > FIRST_AUDIO_TARGET_MS).length >= LATENCY_ALERT_COUNT) {
-        queueFix('voice-latency', record.turn,
-          `ECHO measured first-answer-text to first-audio latencies of ${latencyWindow.join(', ')} ms `
-          + `over ${LATENCY_WINDOW_SIZE} voice turns; ${latencyWindow.filter(sample => sample > FIRST_AUDIO_TARGET_MS).length} `
-          + `exceeded ${FIRST_AUDIO_TARGET_MS} ms. Values use the same browser clock per turn. `
-          + 'Inspect the voice streaming and TTS application path and record an evidence-backed '
-          + 'suggested remediation. Do not infer the cause or change production.');
+        queueFix('voice-latency', record.turn);
       }
     }
     if (record.event === 'tts_playback_incomplete'
         && Number.isSafeInteger(record.failedChunks) && record.failedChunks > 0) {
-      queueFix('playback-failure', record.turn,
-        `ECHO observed ${record.failedChunks} failed voice playback chunk(s) in turn ${record.turn}; `
-        + 'inspect the application voice playback and synthesis path, and suggest a remediation '
-        + 'using current evidence. No transcript or answer content was retained.');
+      queueFix('playback-failure', record.turn);
     }
     if (record.event === 'voice_service_unavailable'
         && Number.isInteger(record.status) && (record.status === 424 || (record.status >= 500 && record.status <= 599))) {
-      queueFix('voice-service-failure', record.turn,
-        `ECHO observed voice service HTTP ${record.status} in turn ${record.turn}; inspect current `
-        + 'authorized voice-provider and infrastructure health, then report an evidence-backed '
-        + 'remediation task. Do not change or restart services.');
+      queueFix('voice-service-failure', record.turn);
     }
     return true;
   }

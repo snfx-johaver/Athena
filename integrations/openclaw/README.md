@@ -2628,8 +2628,15 @@ pairing, login or send operations.
 native `frost_tasks` and `agent_handoff` tools. Native-primary retires automatic
 `agent_end` boards; Work/Scout/HUB publication is rejected, never relabelled as
 ECHO. Generic `frost_tasks` remains main-only and starts background work in
-distinct main sessions. HEARTH Chat uses the separate `agent_handoff` tool for
-long work, restricted to registered ATLAS, ENVOY, CURATOR or NEXUS agents;
+distinct main sessions. Code-origin background tasks are explicitly unavailable (HTTP 409
+before persistence/dispatch): stock managed-worktree handoff does not yet
+preserve the parent's source/dirty workspace. Continue in the owning foreground
+Code conversation; its admission and frontier policy are unchanged. Browser
+ECHO retains read-only timing telemetry and sampled task views, but automatic
+remediation dispatch is parked with a visible notice until a GRID-only fix-queue
+binding exists. It does not create unrestricted GRID/Code execution tasks.
+HEARTH Chat uses the separate `agent_handoff` tool for long work,
+restricted to registered ATLAS, ENVOY, CURATOR or NEXUS agents;
 omitting the target selects NEXUS. The server binds each handoff to its active
 HEARTH source run, owned conversation, objective and target, and includes a
 bounded copy of that task's original user request rather than later, unscoped
