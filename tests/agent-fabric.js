@@ -3736,6 +3736,106 @@ function memoryRepository() {
     });
   }
 
+  for (const storageFailure of [false, true]) {
+    await check(`recovery cannot reclaim the old local queue during choice persistence (storageFailure=${storageFailure})`, async () => {
+      const { createAgentDispatcher } = require('../lib/jobs/agentDispatch');
+      const localModel = 'ollama/shared-model';
+      const frontierModel = 'github-copilot/frontier-fixture';
+      const task = { id: require('node:crypto').randomUUID(), owner: 'alice', status: 'queued',
+        runtime_id: 'openclaw', agent_id: 'atlas', parent_task_id: null,
+        current_activity: 'Waiting for local model slot',
+        repository_context: { chatModel: localModel, nativeAgent: {
+          origin: 'openclaw-native-v1', modelChoice: 'pending', envelope: { experience: 'agent' },
+        } } };
+      let writing, releaseWrite, reading;
+      const writeStarted = new Promise(resolve => { writing = resolve; });
+      const writeGate = new Promise(resolve => { releaseWrite = resolve; });
+      const recoveryRead = new Promise(resolve => { reading = resolve; });
+      let failNextWrite = storageFailure;
+      const repository = {
+        async getTask(id, owner) { return id === task.id && (!owner || owner === task.owner) ? task : null; },
+        async isQueuedUnclaimed() { return task.status === 'queued'; },
+        async listUnclaimedDispatchTasks() { reading(); return [task]; },
+        async recoverStaleTasks() { return []; },
+        async addEvent(event) { return event; },
+        async markNativeLocalModelQueued(_id, activity, model) {
+          if (task.status !== 'queued' || task.repository_context.chatModel !== model) return null;
+          task.current_activity = activity;
+          return task;
+        },
+        async updateQueuedNativeTaskModel(id, owner, activity, expected, model) {
+          writing();
+          await writeGate;
+          if (id !== task.id || owner !== task.owner || task.status !== 'queued'
+              || task.current_activity !== activity || task.repository_context.chatModel !== expected) return null;
+          if (failNextWrite) {
+            failNextWrite = false;
+            throw new Error('Fixture model-choice storage failure');
+          }
+          task.repository_context.chatModel = model;
+          task.repository_context.nativeAgent.modelChoice = 'selected';
+          task.current_activity = 'Model selected; waiting for dispatch';
+          return task;
+        },
+      };
+      const service = createAgentFabric({ repository,
+        validateModel: async model => ({ ok: model === frontierModel }) });
+      const executed = [];
+      const dispatcher = createAgentDispatcher({ nativeQueuePollMs: 60_000, service: {
+        ...service, async recoverStaleTasks() {},
+        async executeTask() {
+          task.status = 'running';
+          executed.push(task.repository_context.chatModel);
+        },
+      } });
+      service.setDispatcher(dispatcher);
+      dispatcher.start();
+      let selection, recovery;
+      try {
+        await dispatcher.enqueue(task.id);
+        assert.equal(dispatcher.queueState(task.id)?.model, localModel);
+        selection = service.routeQueuedNativeTaskModel(task.id, frontierModel, task.owner);
+        await writeStarted;
+        assert.equal(dispatcher.queueState(task.id), null, 'choice removed its original local admission');
+        recovery = service.recoverStaleTasks();
+        await recoveryRead;
+        await new Promise(setImmediate);
+        const duringWrite = dispatcher.queueState(task.id);
+        releaseWrite();
+        if (storageFailure) {
+          await assert.rejects(selection, /Fixture model-choice storage failure/);
+        } else {
+          assert.equal((await selection).ok, true);
+        }
+        await recovery;
+        if (storageFailure) {
+          assert.equal(dispatcher.queueState(task.id)?.model, localModel,
+            'failed storage restores local ownership without changing the model');
+          let timeout;
+          try {
+            const retried = await Promise.race([
+              service.routeQueuedNativeTaskModel(task.id, frontierModel, task.owner),
+              new Promise((_, reject) => {
+                timeout = setTimeout(() => reject(new Error('failed choice left the dispatch mutation locked')), 1000);
+              }),
+            ]);
+            assert.equal(retried.ok, true, 'the failed mutation releases the task for a later explicit choice');
+          } finally {
+            clearTimeout(timeout);
+          }
+        }
+        await new Promise(setImmediate);
+        assert.equal(duringWrite, null, 'recovery must not install old local state while the choice is being saved');
+        assert.deepEqual(executed, [frontierModel], 'a successful frontier choice executes once, not on the old queue');
+        assert.equal(dispatcher.queueState(task.id), null);
+      } finally {
+        releaseWrite();
+        await Promise.allSettled([selection, recovery]);
+        await dispatcher.close();
+      }
+    });
+  }
+
   await check('queued frontier routing uses an owner-scoped unclaimed task compare-and-set', async () => {
     const crypto = require('node:crypto');
     const taskId = crypto.randomUUID();

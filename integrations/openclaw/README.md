@@ -657,6 +657,11 @@ authorizing a configured frontier route. Typed and voice Chat parents remain
 foreground so only authorized handoff children use correlated report-back.
 An uncertain choice POST is never resent automatically; confirmed pending
 readback re-enables a manual choice.
+Within one fabric instance, task admission, model-choice cancellation/storage/requeue
+and restart recovery serialize per task. Recovery rechecks durable unclaimed state
+inside that section, so it cannot reclaim the old local queue while a selected
+frontier route is being saved. Storage failures remain explicit and release the
+section for a later retry rather than silently accepting a new model.
 
 Downloads use owner-bound native conversation handles and `artifacts.download`.
 Gateway-signed HTTP tickets remain server-side; Athena accepts only the configured
