@@ -1857,7 +1857,8 @@ export class VoiceController {
       const text = await resolveGreeting();
       if (generation !== (this._speechGeneration || 0) || !this.conversationActive) return;
       this._setState('isProcessing', false);
-      if (text) await this.speak(text, { allowBargeIn: false, maxPlaybackMs: 30000, followUpSeconds: 8,
+      // Leave 1s of timer/media margin for Wake's 30s target; browser delays can still exceed it.
+      if (text) await this.speak(text, { allowBargeIn: false, maxPlaybackMs: 29000, followUpSeconds: 8,
         ...(resolveGreeting.wakeTrace ? { wakeTrace: { ...resolveGreeting.wakeTrace, kind: 'briefing' } } : {}) });
       else this._endConversation();
     } catch (error) {
