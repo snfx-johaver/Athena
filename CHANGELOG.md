@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.117.0](https://github.com/snfx-johaver/Athena/compare/v5.116.4...v5.117.0) (2026-12-12)
+
+
+### Added
+
+* **frost:** queue bounded ECHO findings for GRID ([#720](https://github.com/snfx-johaver/Athena/issues/720)) ([79c945e](https://github.com/snfx-johaver/Athena/commit/79c945ebd98cc65be1c3360ad5e50ec58ba6c7d8)), closes [#624](https://github.com/snfx-johaver/Athena/issues/624)
+
+
+### Fixed
+
+* **frost:** integrate Agent queue and durable Chat handoff ([#716](https://github.com/snfx-johaver/Athena/issues/716)) ([5777ea9](https://github.com/snfx-johaver/Athena/commit/5777ea9353ae2e343a1fa1cf301adb1b132b17fb)), closes [#624](https://github.com/snfx-johaver/Athena/issues/624)
+
+
+### Documentation
+
+* list GRID findings queue in repository tree ([#721](https://github.com/snfx-johaver/Athena/issues/721)) ([1a8c9ca](https://github.com/snfx-johaver/Athena/commit/1a8c9cab0e9dde2a2e93d997b6d2ca01c433aecb)), closes [#624](https://github.com/snfx-johaver/Athena/issues/624)
+
 ## [5.116.4](https://github.com/snfx-johaver/Athena/compare/v5.116.3...v5.116.4) (2026-12-12)
 
 
