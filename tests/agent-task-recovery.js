@@ -38,6 +38,66 @@ function flush() {
 }
 
 async function main() {
+  {
+    const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
+    const queries = [];
+    const repository = createAgentFabricRepository({ query: async (sql, params) => {
+      queries.push({ sql, params });
+      return { rows: [] };
+    } });
+    const cursor = '00000000-0000-4000-8000-000000000100';
+    await repository.listTasks('owner', {
+      chatHandoffConversationId: 'chat', chatHandoffBeforeTaskId: cursor, limit: 101,
+    });
+    assert.equal(queries.length, 1, 'each handoff page requires only one bounded repository read');
+    assert.match(queries[0].sql, /t\.owner = \$1/);
+    assert.match(queries[0].sql, /t\.id < \$3::uuid/);
+    assert.match(queries[0].sql, /ORDER BY t\.id DESC LIMIT \$4/);
+    assert.deepEqual(queries[0].params, ['owner', 'chat', cursor, 101]);
+  }
+  {
+    const scheduled = [];
+    const cursors = [];
+    const stored = new Map();
+    const oldCursor = '00000000-0000-4000-8000-000000000100';
+    let late = false;
+    let paused = true;
+    const received = [];
+    const poller = createHandoffReportPoller({
+      storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+      getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused }),
+      fetch: async (_context, cursor) => {
+        cursors.push(cursor);
+        return { ok: true, json: async () => ({
+          choices: [], reports: cursor && late ? [{
+            taskId: 'old-task', correlationId: 'old-correlation', status: 'completed',
+          }] : [], coverage: { nextCursor: cursor ? null : oldCursor },
+        }) };
+      },
+      onReport: (report, _context, complete) => { received.push(report); complete('spoken'); return true; },
+      schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+      visibility: () => 'visible',
+    });
+    poller.start();
+    await flush();
+    paused = false;
+    scheduled.shift()();
+    await flush();
+    assert.deepEqual(cursors, [null], 'active Chat does not advance pagination');
+    paused = true;
+    scheduled.shift()();
+    await flush();
+    late = true;
+    scheduled.shift()();
+    await flush();
+    scheduled.shift()();
+    await flush();
+    assert.deepEqual(cursors, [null, oldCursor, null, oldCursor],
+      'one page per pause poll completes and restarts sweeps instead of rereading only the newest page');
+    assert.equal(received[0].taskId, 'old-task', 'a later sweep discovers an old late result');
+    assert.equal(JSON.parse([...stored.values()][0])[0], 'old-task');
+    poller.stop();
+  }
   for (const stage of ['fetch', 'json', 'choices']) {
     const stored = new Map();
     const scheduled = [];
@@ -1127,6 +1187,10 @@ async function main() {
     assert.equal(controls.children[1].children.length, 1,
       'local models are excluded from frontier choices');
     assert.equal(requests.length, 0, 'no answer leaves the task queued without a POST');
+    card.getAttribute = name => card.attributes[name];
+    vmContext.renderChatHandoffChoices([], context, { complete: true, taskIds: ['other-task'] });
+    assert.equal(vmContext.messagesEl.children.length, 1,
+      'the final page cannot remove an unanswered choice from another page');
     const localButton = controls.children[0];
     await localButton.click();
     await flush();

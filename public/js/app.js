@@ -10668,9 +10668,10 @@
             paused: !chatInFlight,
           };
         },
-        fetch: function(context) {
+        fetch: function(context, cursor) {
           return fetch('/api/frost/tasks/chat-handoff-reports?conversationId='
-            + encodeURIComponent(context.conversationId), { cache: 'no-store', credentials: 'same-origin' });
+            + encodeURIComponent(context.conversationId) + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
+            { cache: 'no-store', credentials: 'same-origin' });
         },
         onChoices: async function(choices, context, coverage) {
           if (choices.length && !openclawModelEntries.length && !openclawModelError) {
@@ -10883,10 +10884,12 @@
           if (!view.card.parentNode) messagesEl.appendChild(view.card);
           if (!view.inFlight) view.setDisabled(false);
         });
-        if (coverage && coverage.complete === true) {
+        if (coverage && (Array.isArray(coverage.taskIds) || coverage.complete === true)) {
+          var scanned = Array.isArray(coverage.taskIds) ? new Set(coverage.taskIds) : null;
           handoffChoiceViews.forEach(function(view, key) {
             if (view.context.accountScope === context.accountScope
                 && view.context.conversationId === context.conversationId
+                && (!scanned || scanned.has(view.card.getAttribute('data-task-id')))
                 && !present.has(key) && !view.inFlight) {
               removeHandoffChoiceView(key, view);
             }
