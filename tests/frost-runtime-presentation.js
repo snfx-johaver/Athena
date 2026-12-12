@@ -202,9 +202,12 @@ async function main() {
   assert.equal(embeddingConfig().db, pool);
 
   const mountStart = source.indexOf("if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {");
-  const mountEnd = source.indexOf("\napp.use('/api/frost', frostInteractiveAuth", mountStart);
-  assert.ok(mountStart > 0 && mountEnd > mountStart, 'Native service mounts precede interactive Frost authentication');
-  const mounts = source.slice(mountStart, mountEnd);
+  const mountEnd = source.indexOf('\n}', mountStart);
+  const interactiveMount = source.indexOf("\napp.use('/api/frost', frostInteractiveAuth", mountStart);
+  assert.ok(mountStart > 0 && mountEnd > mountStart && interactiveMount > mountEnd,
+    'Native service mounts precede interactive Frost authentication');
+  // Execute only the native opt-in block, not intervening interactive routes.
+  const mounts = source.slice(mountStart, mountEnd + '\n}'.length);
   const presentationMount = mounts.slice(mounts.indexOf("app.use('/api/frost/presentation'"));
   assert.match(presentationMount, /createFrostPresentationRouter\(\{[^]*?readBoards: \(\) => dal\.frost\.listBoards\(\{ limit: 500, presentation: false \}\)/,
     'Wire the private board reader into the actual presentation router, not an unrelated service');
