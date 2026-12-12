@@ -72,6 +72,14 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false }
         && (!filters.chatHandoffBeforeTaskId || task.id < filters.chatHandoffBeforeTaskId))
         .sort((a, b) => b.id.localeCompare(a.id)).slice(0, filters.limit || 100);
     },
+    async acknowledgeChatHandoffReport(owner, taskId, id, correlationId) {
+      const task = tasks.get(taskId);
+      if (!task || task.owner !== owner || task.correlation_id !== correlationId
+          || task.repository_context.nativeAgent.chatHandoff.conversationId !== id
+          || !['completed', 'failed', 'cancelled'].includes(task.status)) return false;
+      task.repository_context.chatHandoffReportReceipt ||= { conversationId: id, correlationId };
+      return true;
+    },
     async claimTaskMessage(taskId, owner, messageId, fingerprint) {
       const key = `${taskId}:${messageId}`;
       if (inputs.has(key)) return { ...inputs.get(key), created: false };
@@ -164,6 +172,15 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false }
           query: { conversationId: id, ...(cursor !== undefined ? { cursor } : {}) },
           session: { username: owner } }, res,
         error => reject(error || new Error('Chat handoff report route did not respond')));
+      });
+    },
+    acknowledgeReport(taskId, correlationId, owner = 'alice') {
+      return new Promise((resolve, reject) => {
+        const res = { statusCode: 200, status(code) { this.statusCode = code; return this; },
+          json(payload) { resolve({ status: this.statusCode, ...payload }); } };
+        router.handle({ method: 'POST', url: '/tasks/' + taskId + '/chat-report-receipt',
+          body: { conversationId, correlationId }, session: { username: owner } }, res,
+        error => reject(error || new Error('Report receipt route did not respond')));
       });
     },
     post(body, owner = 'alice') {
@@ -362,6 +379,13 @@ async function voiceTransportControl(source, native) {
     const middle = await f.handoffReports(conversationId, 'alice', restart.coverage.nextCursor);
     const last = await f.handoffReports(conversationId, 'alice', middle.coverage.nextCursor);
     assert.equal(last.reports[0].taskId, id(1), 'the next sweep sees a late terminal result');
+    assert.equal((await f.acknowledgeReport(id(1), id(1), 'bob')).status, 404);
+    assert.equal((await f.acknowledgeReport(id(1), id(2))).status, 404);
+    assert.equal((await f.acknowledgeReport(id(2), id(2))).status, 404, 'queued work cannot be acknowledged');
+    assert.equal((await f.acknowledgeReport(id(1), id(1))).delivered, true);
+    assert.equal((await f.acknowledgeReport(id(1), id(1))).delivered, true, 'exact receipt retries are idempotent');
+    const acknowledged = await f.handoffReports(conversationId, 'alice', middle.coverage.nextCursor);
+    assert.deepEqual(acknowledged.reports, [], 'server delivery survives client receipt eviction or reload');
     assert.equal((await f.handoffReports(conversationId, 'bob', first.coverage.nextCursor)).status, 404);
     assert.equal((await f.handoffReports(conversationId, 'alice', 'invalid')).status, 400);
   });

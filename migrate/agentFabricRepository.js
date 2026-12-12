@@ -357,6 +357,26 @@ function createAgentFabricRepository(pool) {
       return rows[0].cleared;
     },
 
+    async acknowledgeChatHandoffReport(owner, taskId, conversationId, correlationId) {
+      const { rowCount } = await pool.query(
+        `UPDATE frost_agent_tasks
+         SET repository_context = jsonb_set(repository_context, '{chatHandoffReportReceipt}',
+           COALESCE(repository_context->'chatHandoffReportReceipt',
+             jsonb_build_object('conversationId', $3::text, 'correlationId', $4::text, 'deliveredAt', NOW())))
+         WHERE owner = $1 AND id = $2 AND correlation_id = $4
+           AND status IN ('completed', 'failed', 'cancelled')
+           AND runtime_id = 'openclaw'
+           AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND repository_context->'nativeAgent'->'chatHandoff'->>'sourceAgentId' = 'hearth'
+           AND repository_context->'nativeAgent'->'chatHandoff'->>'sourceExperience' = 'chat'
+           AND repository_context->'nativeAgent'->'chatHandoff'->>'conversationId' = $3
+           AND repository_context->'nativeAgent'->'chatHandoff'->>'targetAgentId'
+             IN ('atlas', 'envoy', 'curator', 'nexus')`,
+        [owner, taskId, conversationId, correlationId],
+      );
+      return rowCount === 1;
+    },
+
     async updateTask(taskId, patch) {
       const fields = [];
       const params = [taskId];

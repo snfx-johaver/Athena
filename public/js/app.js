@@ -10688,6 +10688,18 @@
             + encodeURIComponent(context.conversationId) + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
             { cache: 'no-store', credentials: 'same-origin' });
         },
+        acknowledge: async function(report, context) {
+          var response = await window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(report.taskId)
+            + '/chat-report-receipt', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ conversationId: context.conversationId, correlationId: report.correlationId }),
+            });
+          var payload = await response.json();
+          if (!response.ok || payload.delivered !== true || payload.taskId !== report.taskId
+              || payload.correlationId !== report.correlationId) {
+            throw new Error(payload.error || 'Chat handoff delivery receipt was not confirmed');
+          }
+        },
         onChoices: async function(choices, context, coverage) {
           if (choices.length && !openclawModelEntries.length && !openclawModelError) {
             await loadOpenclawModelOptions();
@@ -12173,13 +12185,20 @@
         if (signal && signal.aborted) return Promise.resolve(null);
         var backgroundTasksOn = typeof backgroundTasksEnabled !== 'undefined'
           && backgroundTasksEnabled === true;
-        var control = typeof handleBackgroundTaskCommand === 'function'
-          ? handleBackgroundTaskCommand(text, 'voice', signal) : null;
-        if (control) return control;
+        var finishHandoffSubmission = window.SNFXNativeAgentModeEnabled === true && !historyClearing
+          ? beginHandoffChatSubmission() : function() {};
+        var control;
+        try {
+          control = typeof handleBackgroundTaskCommand === 'function'
+            ? handleBackgroundTaskCommand(text, 'voice', signal) : null;
+        } catch (error) {
+          finishHandoffSubmission();
+          throw error;
+        }
+        if (control) return Promise.resolve(control).finally(finishHandoffSubmission);
         var clearGeneration = historyClearGeneration;
         if (historyClearing) return Promise.resolve(null);
         if (window.SNFXNativeAgentModeEnabled === true) {
-          var finishHandoffSubmission = beginHandoffChatSubmission();
           return (async function() {
             var generation = browserConversationGeneration;
             var attachments = nativeComposer.prepare();
@@ -12451,11 +12470,18 @@
         if (isStreaming || historyClearing || sendMessage.mediaPreparing) return;
         var useBackgroundTasks = typeof backgroundTasksEnabled !== 'undefined'
           && backgroundTasksEnabled === true;
-        var backgroundControl = typeof handleBackgroundTaskCommand === 'function'
-          ? handleBackgroundTaskCommand(text, 'text') : null;
-        if (backgroundControl) return backgroundControl;
+        var finishHandoffSubmission = window.SNFXNativeAgentModeEnabled === true
+          ? beginHandoffChatSubmission() : function() {};
+        var backgroundControl;
+        try {
+          backgroundControl = typeof handleBackgroundTaskCommand === 'function'
+            ? handleBackgroundTaskCommand(text, 'text') : null;
+        } catch (error) {
+          finishHandoffSubmission();
+          throw error;
+        }
+        if (backgroundControl) return Promise.resolve(backgroundControl).finally(finishHandoffSubmission);
         if (window.SNFXNativeAgentModeEnabled === true) {
-          var finishHandoffSubmission = beginHandoffChatSubmission();
           return (async function() {
           var attachments;
           try {
