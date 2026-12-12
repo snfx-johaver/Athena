@@ -53,6 +53,92 @@ Source qualification is not native activation or proof of deployed SDK/approval
 enforcement. Keep private settings and stock runtime state out of source;
 package replacement and acceptance remain separately operator-authorized.
 
+### Optional HEARTH native Assist wrapper (source candidate)
+
+The publisher can register exactly one optional `hearth_assist` tool with
+`plugins.entries["snfx-board-publisher"].config.hearthAssist: true`.
+It uses stock context-version-2 preparation/finalization, current HEARTH session
+authority and a one-use tool-call binding. Other agents, stale invocations,
+parameter changes and replays fail before dispatch. The default remains off.
+The standalone publisher package includes `hearth-assist.mjs`, `package.json`
+and `package-lock.json`, locking official MCP SDK `1.32.2` and its dependency
+closure with integrity hashes. Registry URLs are intentionally omitted using
+npm's `--omit-lockfile-registry-resolved=true`: no private registry infrastructure
+is published, and `npm ci` uses the operator's approved registry without changing
+locked versions/integrities. The runtime must resolve this dependency through
+supported plugin installation, not core/dist imports.
+The existing source installer already uses this packager; no installer migration
+or new service is needed.
+
+For a versioned state-directory plugin outside `/app`, prepare a **new isolated
+directory** with `node integrations/openclaw/package-board-publisher.js <stage>`,
+then run `npm ci --omit=dev --ignore-scripts --no-audit --no-fund` inside `<stage>`.
+Retain the complete staged directory, including its lock and `node_modules`.
+Do not assume the stock `/app/node_modules` is reachable from an external state
+path. The fresh source installer instead mounts the publisher at
+`/app/athena-plugins/snfx-board-publisher`, beneath `/app/node_modules`; it never
+runs a dependency install. This ancestry is not proof of an actual installed
+import in a different configured location.
+
+From the repository, qualify a prepared directory outside repository ancestry
+with `node tests/openclaw-board-publisher.js --hearth-dependency-stage <stage>`.
+That probe uses native ESM imports from the exact stage, asserts both SDK client
+exports resolve inside its own `node_modules`, imports the wrapper module and
+compares installed SDK version against the packaged lock. The regular offline
+suite checks lock packaging, declaration consistency, integrity and platform/
+install-script flags; it does not perform network installs. Under the later
+configuration lease, repeat the imports from the actual configured plugin
+directory with the stock runtime, before activation.
+
+Prefer `npm ci` staging on Linux for a Linux host. The current locked dependencies
+have no OS/CPU/libc constraints or install scripts; shipping Windows-generated
+`node_modules/.bin` executable shims is unnecessary for these ESM imports.
+If transporting a locally prepared runtime closure, exclude those shims and
+verify the archive and actual destination imports. Never install into a running
+shared plugin mount, patch stock `/app`, or activate this candidate during another
+lane's lease.
+
+The only source is the existing resolved private
+`runtime.config.current().mcp.servers.haassist`: `transport: "streamable-http"`,
+`sslVerify: true`, URL pathname exactly `/api/mcp/assist`, and only one
+`Authorization` bearer header. Absent `enabled`/`auth` use the existing defaults;
+explicit disablement, OAuth/SecretRefs, process transports, URL credentials,
+query/fragment and extra headers are unsupported and fail closed. No values are
+copied into plugin configuration or model arguments. The existing
+`toolFilter.include` must contain exactly the nine operation names below.
+The source binding is rechecked before every HTTP request and after the result;
+redirects are refused, one invocation has a ten-second deadline, reconnect retries
+are disabled and at most one `tools/call` may be sent. Uncertain outcomes are
+errors and must not be automatically retried.
+
+Call shape: `{ operation: "<exact native name>", arguments: { ...nativeArgs } }`.
+The nine choices are `homeassistant__GetLiveContext`, `intent__HassTurnOn`,
+`intent__HassTurnOff`, `intent__HassSetPosition`, `intent__HassStopMoving`,
+`light__HassLightSet`, `climate__HassClimateSetTemperature`,
+`fan__HassFanSetSpeed` and `llm__GetDateTime`. Native argument types, required
+fields and ranges remain distinct; unknown arguments are refused, with defensive
+limits of 1,000 characters per string and 100 array entries. The endpoint's
+selected schema must still match before dispatch. TurnOn opens and TurnOff
+closes; cover `garage`/`gate`/`door` availability is retained, not actuated by
+source qualification. There is no service/HTTP/URL/header escape.
+
+Native conversation exposure remains the targeting boundary. Before any live
+activation, the operator must confirm that all locks, alarm control panels,
+scripts and scenes are unexposed. Explicit protected selectors are also refused
+locally; fuzzy names and area/floor resolution remain native, never broadened or
+resolved through direct services. Source fixture tests cannot establish live
+exposure or installed SDK approval enforcement.
+
+During a separately authorized configuration lease, retain the five baseline
+tools (`weather_inspect`, `presentation_present_widget`, `session_status`,
+`keeper_semantic_search`, `agent_handoff`), authorize `hearth_assist`, and remove
+the nine raw MCP tools from HEARTH's actual native authorization. Keep the fixed
+server and exact filter for the wrapper; do not merely defer/hide raw schemas or
+disable the source server. This is a six-tool candidate contract, not proof that
+a live inventory has changed. Verify actual authorized inventory is at most
+eight and execute only separately authorized live acceptance. Packaging and
+offline fixture qualification grant no config, device, release or deploy changes.
+
 Check the installed release's schema and bundled documentation before applying
 online examples. In particular, 2026.11.3 does not support the later Tool Search
 `include`/`exclude` selectors. Do not patch core to emulate them. Its documented

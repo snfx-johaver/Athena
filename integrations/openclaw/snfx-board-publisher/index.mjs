@@ -14,6 +14,7 @@ import { createKnowledgeSyncService, registerKnowledgeTools } from "./knowledge-
 import { registerPresentationTools } from "./presentation.mjs";
 import { registerBrowserDashboardBinding } from "./browser-dashboard.mjs";
 import { registerGridFindingTool, registerHandoffTool, registerTaskTools } from "./task-tools.mjs";
+import { registerHearthAssist } from "./hearth-assist.mjs";
 
 const require = createRequire(import.meta.url);
 const { collectCatalogue } = require("../safe-mcp-catalogue.js");
@@ -74,6 +75,7 @@ export default definePluginEntry({
     const actionToken = String(process.env.SNFX_FROST_ACTION_TOKEN || "").trim();
     registerTaskTools(api, { endpoint, token: actionToken, timeoutMs });
     registerHandoffTool(api, { endpoint, token: actionToken, timeoutMs });
+    if (config.hearthAssist === true) registerHearthAssist(api);
     registerGridFindingTool(api, {
       endpoint, token: actionToken, trustedDeviceId: config.trustedSNFXDeviceId, timeoutMs,
     });

@@ -136,13 +136,228 @@ async function testBoundedKnowledgeTools(moduleUrl) {
   } finally { global.fetch = originalFetch; }
 }
 
+async function testHearthAssist() {
+  const { registerHearthAssist, ASSIST_SCHEMAS } = await import(pathToFileURL(path.join(
+    __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'hearth-assist.mjs')).href);
+  const baseline = ['weather_inspect', 'presentation_present_widget', 'session_status',
+    'keeper_semantic_search', 'agent_handoff'];
+  const operations = ['homeassistant__GetLiveContext', 'intent__HassTurnOn', 'intent__HassTurnOff',
+    'intent__HassSetPosition', 'intent__HassStopMoving', 'light__HassLightSet',
+    'climate__HassClimateSetTemperature', 'fan__HassFanSetSpeed', 'llm__GetDateTime'];
+  assert.deepEqual(Object.keys(ASSIST_SCHEMAS), operations);
+  let definition, options, current = true, requests = [], mode = 'ok';
+  const config = {
+    plugins: { entries: { 'snfx-board-publisher': { enabled: true, config: { hearthAssist: true } } } },
+    mcp: { servers: { haassist: {
+      url: 'https://assist.invalid/api/mcp/assist', transport: 'streamable-http',
+      headers: { Authorization: 'Bearer SYNTHETIC_FIXTURE_ONLY' }, sslVerify: true,
+      toolFilter: { include: operations }, connectionTimeoutMs: 10000, requestTimeoutMs: 10000,
+    } } },
+  };
+  registerHearthAssist({
+    runtime: { config: { current: () => config } },
+    registerTool(value, opts) { definition = value; options = opts; },
+  }, {
+    fetchImpl: async (url, init) => {
+      assert.equal(String(url), 'https://assist.invalid/api/mcp/assist');
+      assert.equal(init.redirect, 'error');
+      assert.equal(new Headers(init.headers).get('authorization'), 'Bearer SYNTHETIC_FIXTURE_ONLY');
+      assert.ok(init.signal instanceof AbortSignal);
+      if (init.method === 'GET') return new Response('', { status: 405 });
+      const request = JSON.parse(init.body);
+      requests.push(request);
+      if (request.method === 'notifications/initialized') return new Response(null, { status: 202 });
+      if (mode === 'auth') return new Response('Denied', { status: 401 });
+      if (mode === 'redirect') throw new TypeError('redirect refused');
+      if (mode === 'malformed-json') return new Response('not json', { headers: { 'content-type': 'application/json' } });
+      if (mode === 'protocol-error') return new Response(JSON.stringify({
+        jsonrpc: '2.0', id: request.id, error: { code: -32600, message: 'Fixture protocol rejection' },
+      }), { headers: { 'content-type': 'application/json' } });
+      let result;
+      if (request.method === 'initialize') result = {
+        protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' },
+      };
+      else if (request.method === 'tools/list') {
+        result = { tools: Object.entries(ASSIST_SCHEMAS).map(([name, inputSchema]) => ({
+          name, inputSchema: structuredClone(inputSchema),
+        })) };
+        if (mode === 'schema-drift') result.tools.find(tool => tool.name === 'light__HassLightSet')
+          .inputSchema.properties.brightness.maximum = 255;
+        if (mode === 'stale-before-send') current = false;
+      } else if (request.method === 'tools/call') {
+        assert.ok(['light__HassLightSet', 'homeassistant__GetLiveContext'].includes(request.params.name),
+          'No garage or other fixture device actuation is sent');
+        result = mode === 'malformed-result' ? { content: [] }
+          : { content: [{ type: 'text', text: '{"fixture":"light observed"}' }],
+            ...(mode === 'native-error' ? { isError: true } : {}) };
+        if (mode === 'oversized-result') result.content[0].text = 'x'.repeat(65537);
+        if (mode === 'stale-after-send') current = false;
+      } else assert.fail(`Unexpected method ${request.method}`);
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }),
+        { headers: { 'content-type': 'application/json' } });
+    },
+  });
+  assert.equal(definition.contextVersion, 2);
+  assert.deepEqual(options, { optional: true, names: ['hearth_assist'] });
+  assert.equal(new Set([...baseline, ...options.names]).size, 6);
+  const context = { agentId: 'hearth', sessionId: 'fixture-session', sessionKey: 'agent:hearth:fixture',
+    assertInvocationCurrent() { if (!current) throw new Error('fixture stale authority'); } };
+  const hook = { ...context, runId: 'fixture-run' };
+  const tool = definition.create(context);
+  assert.equal(tool.catalogMode, 'direct-only');
+  assert.equal(tool.parameters.oneOf.length, 9);
+  for (const operation of ['intent__HassTurnOn', 'intent__HassTurnOff',
+    'intent__HassSetPosition', 'intent__HassStopMoving']) {
+    const schema = tool.parameters.oneOf.find(part => part.properties.operation.const === operation);
+    for (const device of ['garage', 'gate', 'door']) {
+      assert.ok(schema.properties.arguments.properties.device_class.items.enum.includes(device));
+    }
+  }
+  const light = { operation: 'light__HassLightSet', arguments: { name: 'Fixture lamp',
+    domain: ['light'], brightness: 50, color: 'red', temperature: 3000 } };
+  function prepare(params = light, hookContext = hook) {
+    return tool.prepareBeforeToolCallParams(params, { toolCallId: 'fixture-call', hookContext });
+  }
+  function finalize(params = light) {
+    const prepared = prepare(params);
+    return tool.finalizeBeforeToolCallParams(structuredClone(prepared), prepared);
+  }
+  async function invoke(params = light) {
+    return tool.execute('fixture-call', finalize(params));
+  }
+  assert.equal((await invoke()).isError, undefined);
+  const sent = requests.find(request => request.method === 'tools/call');
+  assert.deepEqual(sent.params, { name: light.operation, arguments: light.arguments });
+  await invoke({ operation: 'homeassistant__GetLiveContext', arguments: { domain: ['light'], area: 'Fixture' } });
+  for (const params of [
+    { operation: 'ha_call_service', arguments: {} },
+    { ...light, url: 'https://foreign.invalid' }, { ...light, headers: {} },
+    { ...light, arguments: { ...light.arguments, url: 'https://foreign.invalid' } },
+    { ...light, arguments: { ...light.arguments, headers: {} } },
+    { ...light, arguments: { brightness: 101 } },
+    { ...light, arguments: { brightness: 0.5 } },
+    { operation: 'intent__HassSetPosition', arguments: { position: -1 } },
+    { operation: 'intent__HassSetPosition', arguments: { position: 100.5 } },
+    { operation: 'climate__HassClimateSetTemperature', arguments: {} },
+    { operation: 'fan__HassFanSetSpeed', arguments: { percentage: 101 } },
+    ...['lock', 'alarm_control_panel', 'script', 'scene'].flatMap(domain => [
+      { operation: 'intent__HassTurnOn', arguments: { domain: [domain] } },
+      { operation: 'intent__HassTurnOff', arguments: { name: `${domain}.fixture` } },
+    ]),
+  ]) {
+    const before = requests.length;
+    assert.throws(() => prepare(params));
+    assert.equal(requests.length, before);
+  }
+  for (const args of [{ position: 0 }, { position: 100 }]) prepare({
+    operation: 'intent__HassSetPosition', arguments: args,
+  });
+  prepare({ operation: 'fan__HassFanSetSpeed', arguments: { percentage: 100 } });
+  prepare({ operation: 'climate__HassClimateSetTemperature', arguments: { temperature: 20.5 } });
+  for (const field of ['agentId', 'sessionId', 'sessionKey', 'runId']) {
+    assert.throws(() => prepare(light, { ...hook, [field]: field === 'runId' ? '' : 'foreign' }));
+  }
+  assert.throws(() => definition.create({ ...context, agentId: 'nexus' })
+    .prepareBeforeToolCallParams(light, { toolCallId: 'fixture-call', hookContext: hook }));
+  current = false;
+  assert.throws(() => prepare());
+  current = true;
+  let p = prepare();
+  assert.throws(() => tool.finalizeBeforeToolCallParams({ ...p, arguments: { brightness: 10 } }, p));
+  p = finalize();
+  await assert.rejects(() => tool.execute('foreign-call', p));
+  p = finalize();
+  await tool.execute('fixture-call', p);
+  await assert.rejects(() => tool.execute('fixture-call', p), /consumed/);
+  p = finalize();
+  p.arguments.brightness = 1;
+  await assert.rejects(() => tool.execute('fixture-call', p), /changed/);
+  p = finalize();
+  config.mcp.servers.haassist.headers.Authorization = 'Bearer CHANGED_FIXTURE';
+  await assert.rejects(() => tool.execute('fixture-call', p), /configured source changed/);
+  config.mcp.servers.haassist.headers.Authorization = 'Bearer SYNTHETIC_FIXTURE_ONLY';
+  const abort = new AbortController();
+  p = tool.prepareBeforeToolCallParams(light, { toolCallId: 'fixture-call', hookContext: hook, signal: abort.signal });
+  p = tool.finalizeBeforeToolCallParams(p, p);
+  abort.abort();
+  await assert.rejects(() => tool.execute('fixture-call', p));
+  for (mode of ['auth', 'redirect', 'malformed-json', 'schema-drift', 'stale-before-send',
+    'protocol-error', 'malformed-result', 'oversized-result', 'stale-after-send']) {
+    current = true;
+    const before = requests.filter(request => request.method === 'tools/call').length;
+    await assert.rejects(() => invoke(), undefined, mode);
+    const after = requests.filter(request => request.method === 'tools/call').length;
+    assert.equal(after - before, ['malformed-result', 'oversized-result', 'stale-after-send'].includes(mode) ? 1 : 0);
+  }
+  mode = 'native-error'; current = true;
+  assert.equal((await invoke()).isError, true, 'Native error stays an error');
+  config.mcp.servers.haassist.toolFilter.include = [...operations, 'ha_call_service'];
+  assert.throws(() => prepare(), /exact nine/);
+  config.mcp.servers.haassist.toolFilter.include = operations;
+  config.plugins.entries['snfx-board-publisher'].config.hearthAssist = false;
+  assert.throws(() => prepare(), /disabled/);
+  console.log('  ok  HEARTH Assist: real SDK fixture light/read; nine native schemas; six-tool candidate; negative controls; garage schema only');
+}
+
 async function main() {
+  await testHearthAssist();
+  const dependencyStageArg = process.argv.indexOf('--hearth-dependency-stage');
+  if (dependencyStageArg !== -1) {
+    const stage = path.resolve(process.argv[dependencyStageArg + 1] || '');
+    const repo = path.resolve(__dirname, '..');
+    assert.ok(stage !== repo && !stage.startsWith(repo + path.sep), 'Dependency stage must be outside repository ancestry');
+    assert.ok(!repo.startsWith(stage + path.sep), 'Dependency stage cannot be a repository ancestor');
+    const probe = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      import fs from 'node:fs';
+      import path from 'node:path';
+      import { pathToFileURL } from 'node:url';
+      const lock = JSON.parse(fs.readFileSync('package-lock.json'));
+      const sdk = lock.packages['node_modules/@modelcontextprotocol/sdk'];
+      assert.equal(sdk.version, '1.32.2');
+      const prefix = pathToFileURL(path.join(process.cwd(), 'node_modules') + path.sep).href;
+      for (const [specifier, exported] of [
+        ['@modelcontextprotocol/sdk/client/index.js', 'Client'],
+        ['@modelcontextprotocol/sdk/client/streamableHttp.js', 'StreamableHTTPClientTransport'],
+      ]) {
+        const resolved = import.meta.resolve(specifier);
+        assert.ok(resolved.startsWith(prefix), 'SDK must resolve from exact staged closure, not a parent');
+        assert.equal(typeof (await import(specifier))[exported], 'function');
+        console.log(specifier + ' => ' + resolved);
+      }
+      const installed = JSON.parse(fs.readFileSync('node_modules/@modelcontextprotocol/sdk/package.json'));
+      assert.equal(installed.version, sdk.version);
+      await import('./hearth-assist.mjs');
+    `], { cwd: stage, encoding: 'utf8', timeout: 30000 });
+    assert.ifError(probe.error);
+    assert.equal(probe.status, 0, probe.stderr);
+    console.log('  ok  Isolated installed dependency ESM imports, publisher module and locked SDK version\n' + probe.stdout);
+  }
   const packageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-package-'));
   try {
     const extension = path.join(packageRoot, 'snfx-board-publisher');
     const staged = packageBoardPublisher(extension);
     assert(staged.files.some(file => file.path === 'pulse-refresh.mjs'),
       'The standalone publisher must include its source-backed PULSE dependency');
+    assert(staged.files.some(file => file.path === 'hearth-assist.mjs'));
+    assert(staged.files.some(file => file.path === 'package-lock.json'),
+      'Delivery packaging must include the runtime lock, not only the dependency declaration');
+    const packagedManifest = JSON.parse(fs.readFileSync(path.join(extension, 'package.json')));
+    const packagedLockBytes = fs.readFileSync(path.join(extension, 'package-lock.json'));
+    assert.deepEqual(packagedLockBytes, fs.readFileSync(path.join(__dirname, '..', 'integrations',
+      'openclaw', 'snfx-board-publisher', 'package-lock.json')));
+    const packagedLock = JSON.parse(packagedLockBytes);
+    assert.deepEqual(packagedLock.packages[''].dependencies, packagedManifest.dependencies);
+    assert.equal(packagedLock.packages['node_modules/@modelcontextprotocol/sdk'].version,
+      packagedManifest.dependencies['@modelcontextprotocol/sdk']);
+    for (const [name, dependency] of Object.entries(packagedLock.packages)) {
+      if (!name) continue;
+      assert.match(dependency.integrity, /^sha(?:1|256|384|512)-/, `${name} must be integrity-locked`);
+      assert.ok(!dependency.os && !dependency.cpu && !dependency.libc && !dependency.hasInstallScript,
+        `${name} must not introduce platform-specific or install-script dependencies`);
+      if (dependency.resolved) assert.ok(dependency.resolved.startsWith('https://registry.npmjs.org/'),
+        `${name} must not retain private registry infrastructure`);
+    }
     for (const file of staged.files) {
       const bytes = fs.readFileSync(path.join(extension, file.path));
       assert.strictEqual(bytes.length, file.bytes);
@@ -191,7 +406,8 @@ async function main() {
         for (const nativePrimary of [false, true]) {
           const tools = [], services = [], hooks = [], methods = [];
           entry.default.register({
-            pluginConfig: { endpoint: 'https://snfx.invalid/api/frost/boards', nativePrimary },
+            pluginConfig: { endpoint: 'https://snfx.invalid/api/frost/boards', nativePrimary,
+              hearthAssist: nativePrimary },
             runtime: {},
             logger: { error() {}, info() {} },
             registerTool(definition, options) { tools.push(...(options?.names || [definition.name])); },
@@ -201,6 +417,7 @@ async function main() {
           });
           assert.ok(tools.includes('presentation_publish_board'));
           assert.ok(tools.includes('presentation_present_widget'));
+          assert.equal(tools.includes('hearth_assist'), nativePrimary);
           assert.equal(tools.includes('knowledge_search'), !nativePrimary);
           assert.equal(tools.includes('knowledge_get_document'), !nativePrimary);
           assert.equal(hooks.includes('agent_end'), false, 'Retired activity boards must not be recreated');
@@ -782,6 +999,7 @@ async function main() {
     'weather_inspect',
     'frost_tasks',
     'agent_handoff',
+    'hearth_assist',
     'grid_finding_submit',
   ]);
   const source = fs.readFileSync(pluginPath, 'utf8');
@@ -809,6 +1027,9 @@ async function main() {
     )).href))
     .replace('"./task-tools.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'task-tools.mjs'
+    )).href))
+    .replace('"./hearth-assist.mjs"', JSON.stringify(pathToFileURL(path.join(
+      path.dirname(pluginPath), 'hearth-assist.mjs'
     )).href))
     .replace('"./presentation.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'presentation.mjs'

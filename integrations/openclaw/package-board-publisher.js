@@ -6,6 +6,7 @@ const path = require('path');
 
 const PLUGIN_FILES = [
   'package.json',
+  'package-lock.json',
   'openclaw.plugin.json',
   'index.mjs',
   'action-consumer.mjs',
@@ -16,6 +17,7 @@ const PLUGIN_FILES = [
   'pulse-refresh.mjs',
   'browser-dashboard.mjs',
   'task-tools.mjs',
+  'hearth-assist.mjs',
   'knowledge-sync.mjs',
   'knowledge-manifest.json',
   'agent-execution-contracts.json',
