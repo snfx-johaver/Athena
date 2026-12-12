@@ -64,6 +64,12 @@ function createSpeechPipeline(options) {
     : DEFAULT_LOOKAHEAD;
   const onError = typeof opts.onError === 'function' ? opts.onError : () => {};
   const onSkip = typeof opts.onSkip === 'function' ? opts.onSkip : () => {};
+  const dispose = (handle) => {
+    if (!handle || typeof opts.dispose !== 'function') return;
+    try { opts.dispose(handle); } catch (error) {
+      try { onError(error); } catch (e) { /* listener's problem */ }
+    }
+  };
 
   // Each item: { text, promise } where promise resolves to the synthesised
   // handle, or to null if synthesis failed. It never rejects -- an unhandled
@@ -85,7 +91,11 @@ function createSpeechPipeline(options) {
     item.promise = Promise.resolve()
       .then(() => synthesize(item.text))
       .then(
-        (handle) => { inFlight -= 1; return handle; },
+        (handle) => {
+          inFlight -= 1;
+          if (stopped) { dispose(handle); return null; }
+          return handle;
+        },
         (err) => {
           inFlight -= 1;
           failed += 1;
@@ -125,7 +135,7 @@ function createSpeechPipeline(options) {
         // Re-check after every await: stop() may have been called while this
         // chunk was being synthesised, and playing it now would mean an
         // interruption that did not interrupt.
-        if (stopped) break;
+        if (stopped) { dispose(handle); break; }
         if (!handle) {
           onSkip(item.text);
           continue;
@@ -168,6 +178,9 @@ function createSpeechPipeline(options) {
     stop() {
       if (stopped) return;
       stopped = true;
+      for (const item of queue) {
+        if (item.promise) item.promise.then(dispose);
+      }
       queue.length = 0;
       if (!running) resolveDone({ spoken, failed, stopped });
     },

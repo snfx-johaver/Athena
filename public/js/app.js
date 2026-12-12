@@ -10656,6 +10656,21 @@
       document.addEventListener('visibilitychange', browserTaskPoller.visibilityChanged);
       var handoffChoiceViews = new Map();
       var handoffChoiceRequests = new Set();
+      var handoffRoutingInFlight = 0;
+      var handoffSubmissionGeneration = 0;
+      function beginHandoffChatSubmission() {
+        if (experience !== 'chat') return function() {};
+        handoffSubmissionGeneration += 1;
+        handoffRoutingInFlight += 1;
+        var voice = window.Frost && window.Frost.voiceController;
+        if (voice && typeof voice.interruptBackgroundSpeech === 'function') voice.interruptBackgroundSpeech();
+        var finished = false;
+        return function() {
+          if (finished) return;
+          finished = true;
+          handoffRoutingInFlight -= 1;
+        };
+      }
       var handoffReportPoller = window.SNFXAgentTaskRecovery.createHandoffReportPoller({
         storage: localStorage,
         getContext: function() {
@@ -10665,7 +10680,7 @@
             accountScope: mcpAccountScope,
             conversationId: currentConversationId,
             generation: browserConversationGeneration,
-            paused: !chatInFlight,
+            paused: !chatInFlight && handoffRoutingInFlight === 0,
           };
         },
         fetch: function(context, cursor) {
@@ -10687,14 +10702,16 @@
             ? String(report.resultSummary || 'The delegated task completed.')
             : 'The delegated task ' + report.status + (report.errorCode ? ': ' + report.errorCode : '.');
           var isCurrent = function() {
-            return nativeConversationMode && experience === 'chat' && !chatInFlight
+            return nativeConversationMode && experience === 'chat' && !chatInFlight && handoffRoutingInFlight === 0
               && !historyClearing && !experienceSwitching
               && context.accountScope === mcpAccountScope && context.conversationId === currentConversationId
               && context.generation === browserConversationGeneration;
           };
           var reportTurnGeneration = clientTurnGeneration;
+          var reportSubmissionGeneration = handoffSubmissionGeneration;
           var reportIsCurrent = function() {
-            return isCurrent() && reportTurnGeneration === clientTurnGeneration;
+            return isCurrent() && reportTurnGeneration === clientTurnGeneration
+              && reportSubmissionGeneration === handoffSubmissionGeneration;
           };
           if (!isCurrent()) return false;
           document.dispatchEvent(new CustomEvent('frost-response', {
@@ -12162,6 +12179,7 @@
         var clearGeneration = historyClearGeneration;
         if (historyClearing) return Promise.resolve(null);
         if (window.SNFXNativeAgentModeEnabled === true) {
+          var finishHandoffSubmission = beginHandoffChatSubmission();
           return (async function() {
             var generation = browserConversationGeneration;
             var attachments = nativeComposer.prepare();
@@ -12215,7 +12233,7 @@
               nativeInput, options?.voiceTiming);
             return nativeInput.backgroundTask
               ? acknowledgeBackgroundTask(nativeTask, text) : nativeTask;
-          })();
+          })().finally(finishHandoffSubmission);
         }
         if (isExplicitAgentDelegation(text)) {
           var lastDelegated = chatHistory[chatHistory.length - 1];
@@ -12435,6 +12453,7 @@
           ? handleBackgroundTaskCommand(text, 'text') : null;
         if (backgroundControl) return backgroundControl;
         if (window.SNFXNativeAgentModeEnabled === true) {
+          var finishHandoffSubmission = beginHandoffChatSubmission();
           return (async function() {
           var attachments;
           try {
@@ -12556,7 +12575,7 @@
               && !window.FrostPersona.simpleCommandKind(objective)) {
             isStreaming = true;
             sendBtn.disabled = true;
-            resolveMcpTurnRoute(objective).then(function(route) {
+            return resolveMcpTurnRoute(objective).then(function(route) {
               if (clearGeneration !== historyClearGeneration) return;
               isStreaming = false;
               sendBtn.disabled = false;
@@ -12589,11 +12608,10 @@
                 error: error && error.message || 'Chat routing failed. Nothing was executed.',
               });
             });
-            return;
           }
           doAgentTask(objective, 'text', 'openclaw', null, nativeInput);
           return;
-          })();
+          })().finally(finishHandoffSubmission);
         }
         if (!text) return;
         var publicSources = window.FrostSourcePolicy.sourceRequestPolicy(text);

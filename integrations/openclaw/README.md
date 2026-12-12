@@ -2630,6 +2630,9 @@ Starting another Chat turn interrupts and invalidates active report playback,
 even if that turn ends before playback settles. Interrupted reports remain
 unacknowledged for the next pause; delayed synthesis cannot replace or clear a
 newer foreground clip's playback ownership.
+Typed and voice submissions invalidate reports before asynchronous routing;
+routing is not a delivery pause. Stopped speech pipelines dispose prefetched
+and late synthesis handles rather than retaining unused audio blob URLs.
 Report reads use stable task-ID cursor pages of at most 100 tasks, with one
 page per paused poll and a fresh sweep after the last page. New tasks cannot
 push older pending choices or late results out of the scan; choice cleanup
