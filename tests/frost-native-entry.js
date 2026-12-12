@@ -758,7 +758,8 @@ async function voiceTransportControl(source, native) {
       const intentEnd = source.indexOf('\n      function isAgentInformationRequest(text)', intentStart);
       assert(intentStart > 0 && intentEnd > intentStart, 'Execute the shipped browser-intent classifier');
       vm.runInContext(source.slice(intentStart, intentEnd), context);
-      vm.runInContext(implementation, context);
+      vm.runInContext(source.match(/function beginHandoffChatSubmission\(\) \{[\s\S]*?\n      \}/)[0]
+        + '\n' + implementation, context);
       context.sendMessage();
       return { events, tasks, browserTasks, messages };
     }

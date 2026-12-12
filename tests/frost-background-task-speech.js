@@ -84,6 +84,7 @@ async function main() {
   const reportContext = vm.createContext({
     nativeConversationMode: true, experience: 'chat', chatInFlight: false,
     clientTurnGeneration: 0,
+    handoffRoutingInFlight: 0, handoffSubmissionGeneration: 0,
     historyClearing: false, experienceSwitching: false,
     mcpAccountScope: 'account', currentConversationId: 'chat', browserConversationGeneration: 1,
     window: { Frost: { voiceController: pausedSpeech.controller } },
@@ -134,6 +135,7 @@ async function main() {
     let requests = 0;
     let current = true;
     let releaseBackground;
+    const revoked = [];
     class Audio {
       constructor() {
         this.listeners = new Map();
@@ -160,7 +162,7 @@ async function main() {
         FrostSpeechPipeline: require('../public/js/frost/speechPipeline'),
       },
       Audio,
-      URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL() {} },
+      URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL(url) { revoked.push(url); } },
       TTS_TIMEOUT_MS: 30000,
     };
     vm.createContext(context);
@@ -176,7 +178,7 @@ async function main() {
         VOICE_ID: 'fixture', SPEECH_SPEED: 1 },
       _fetchWithRetry: async () => {
         requests++;
-        if (kind.includes('delayed-') && requests === 1) {
+        if ((kind.includes('delayed-') || kind === 'long-stopped-synthesis') && requests === 1) {
           await new Promise(resolve => { releaseBackground = resolve; });
           if (kind === 'delayed-failure') throw new Error('Delayed synthesis failed');
         }
@@ -197,7 +199,31 @@ async function main() {
       isCurrent: () => current, onComplete: status => completions.push(status),
     });
     await new Promise(resolve => setImmediate(resolve));
-    if (kind.includes('delayed-')) {
+    if (kind === 'long-stopped-synthesis') {
+      assert.equal(clips.length, 0);
+      target.interruptBackgroundSpeech();
+      releaseBackground();
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(clips.length, 0, 'interrupted streamed synthesis never plays');
+      assert.deepEqual(revoked, ['blob:fixture'], 'discarded synthesis revokes its blob URL exactly once');
+    } else if (kind.endsWith('routing-cycle')) {
+      const helper = appSource.match(/function beginHandoffChatSubmission\(\) \{[\s\S]*?\n      \}/);
+      assert(helper);
+      const routing = vm.createContext({
+        experience: 'chat', handoffRoutingInFlight: 0, handoffSubmissionGeneration: 0,
+        window: { Frost: { voiceController: target } },
+      });
+      vm.runInContext(helper[0], routing);
+      const finish = routing.beginHandoffChatSubmission();
+      assert.equal(clips[0].paused, true, 'submission interrupts playback before async routing');
+      assert.equal(routing.handoffRoutingInFlight, 1, 'routing is not a Chat pause');
+      await new Promise(resolve => setImmediate(resolve));
+      finish();
+      finish();
+      assert.equal(routing.handoffRoutingInFlight, 0, 'routing completion clears its pause hold once');
+      clips[0].end();
+    } else if (kind.includes('delayed-')) {
       assert.equal(clips.length, 0, 'background synthesis remains pending');
       current = false;
       const foreground = target.speak('A newer foreground reply.', { voiceInput: false });
@@ -274,12 +300,28 @@ async function main() {
     'a Chat turn starting and ending during a report permanently invalidates that playback');
   assert.deepEqual(await playbackCase('long-chat-cycle'), ['stale'],
     'Chat immediately interrupts a streamed background report too');
+  assert.deepEqual(await playbackCase('routing-cycle'), ['stale'],
+    'short playback cannot survive submission and settle as spoken during routing');
+  assert.deepEqual(await playbackCase('long-routing-cycle'), ['stale'],
+    'streamed playback cannot survive submission and settle as spoken during routing');
   assert.deepEqual(await playbackCase('delayed-success'), ['stale'],
     'delayed background success cannot clobber a newer foreground clip');
   assert.deepEqual(await playbackCase('delayed-failure'), ['stale'],
     'delayed background failure cannot clear a newer foreground clip');
   assert.deepEqual(await playbackCase('long-delayed-success'), ['stale'],
     'a delayed streaming chunk cannot replace newer foreground audio or clear its speaking state');
+  assert.deepEqual(await playbackCase('long-stopped-synthesis'), ['stale'],
+    'interruption disposes in-flight synthesized audio without a durable receipt');
+
+  for (const start of ['      function sendMessage() {', '      window._frostTryAgentTask = function(text, options) {']) {
+    const methodStart = appSource.indexOf(start);
+    const asyncStart = appSource.indexOf('return (async function()', methodStart);
+    const submissionStart = appSource.indexOf('beginHandoffChatSubmission()', methodStart);
+    assert(methodStart >= 0 && submissionStart > methodStart && submissionStart < asyncStart,
+      'typed and voice native submissions invalidate reports before any asynchronous routing');
+    assert.match(appSource.slice(asyncStart, appSource.indexOf('})().finally(finishHandoffSubmission)', asyncStart) + 44),
+      /\.finally\(finishHandoffSubmission\)/, 'routing holds are released on both success and failure');
+  }
   assert.deepEqual(await playbackCase('interrupted'), ['failed'], 'interrupted audio cannot acknowledge a report');
   assert.deepEqual(await playbackCase('muted-during-playback'), ['failed'],
     'muting any part of playback cannot acknowledge a report');

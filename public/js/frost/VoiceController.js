@@ -3517,6 +3517,7 @@ export class VoiceController {
       // and raising it reinstates the corruption. tests/tts-single-flight.js
       // fails in both directions.
       lookahead: 1,
+      dispose: (handle) => URL.revokeObjectURL(handle.url),
       synthesize: async (text) => {
         const chunk = ++latencyChunk;
         const latency = timing ? { turn: timing.id, chunk, ...(timing.nativeRun ? { nativeRun: timing.nativeRun } : {}) } : null;

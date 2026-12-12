@@ -186,7 +186,7 @@
       if (!Array.isArray(payload?.choices) || !Array.isArray(payload?.reports)) {
         throw new Error('Chat handoff report response is invalid');
       }
-      const nextCursor = payload.coverage?.nextCursor || null;
+      const nextCursor = payload.coverage?.nextCursor ?? null;
       if (nextCursor !== null && (typeof nextCursor !== 'string'
           || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(nextCursor)
           || cursor && nextCursor >= cursor)) {

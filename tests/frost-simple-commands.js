@@ -31,6 +31,7 @@ function client(query, mode, provider, source = app) {
   const context = {
     window, Promise,
     historyClearGeneration: 1, historyClearing: false,
+    handoffRoutingInFlight: 0, handoffSubmissionGeneration: 0,
     inputEl: { value: query, style: {} }, sendBtn: {},
     isStreaming: false, interactionMode: mode, currentProvider: provider,
     chatHistory: [], activeBrowserTask: null, isSearchEnabled: true, isMcpEnabled: true,
@@ -47,7 +48,7 @@ function client(query, mode, provider, source = app) {
     shouldUseWebSearch: () => false,
     isMcpRoutingFailure: () => false,
   };
-  vm.runInNewContext(clientFunction('sendMessage', source)
+  vm.runInNewContext(clientFunction('beginHandoffChatSubmission', source) + '\n' + clientFunction('sendMessage', source)
     + '\nthis.send = sendMessage;\n' + clientFunction('_frostTryAgentTask', source), context);
   return { context, calls, window };
 }
@@ -187,6 +188,31 @@ function serverContext() {
       FrostSourcePolicy: require('../public/js/frost/sourcePolicy') }, Promise };
     vm.runInNewContext(clientFunction('resolveMcpTurnRoute') + '\nthis.resolve = resolveMcpTurnRoute;', context);
     assert.equal(await context.resolve('Hey,Frost'), null);
+  });
+
+  await check('typed and voice native submissions hold the report pause throughout delayed routing', async () => {
+    for (const surface of ['text', 'voice']) {
+      const run = client('Say hello in two short sentences.', 'agent', 'openclaw');
+      let release;
+      let interruptions = 0;
+      run.window.SNFXNativeAgentModeEnabled = true;
+      run.window.Frost = { voiceController: { interruptBackgroundSpeech() { interruptions++; } } };
+      Object.assign(run.context, {
+        backgroundTasksEnabled: true, experience: 'chat', browserConversationGeneration: 1,
+        nativeComposer: { prepare: () => [] }, tryNativeBrowserNavigation: () => null,
+        queueNativeBrowserNavigation: () => null,
+        resolveMcpTurnRoute: () => new Promise(resolve => { release = resolve; }),
+        doAgentTask: () => Promise.resolve({ status: 'completed' }),
+      });
+      const pending = surface === 'text' ? run.context.send()
+        : run.window._frostTryAgentTask(run.context.inputEl.value);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(interruptions, 1, surface + ': playback stops before routing resolves');
+      assert.equal(run.context.handoffRoutingInFlight, 1, surface + ': delayed routing is not a report pause');
+      release({ route: 'agent' });
+      await pending;
+      assert.equal(run.context.handoffRoutingInFlight, 0, surface + ': routing completion clears its own hold');
+    }
   });
 
   await check('native Chat voice keeps conversation foreground and explicit work in background', async () => {
