@@ -113,7 +113,9 @@ export function registerHandoffTool(api, { endpoint, token, timeoutMs = 10000, f
       return {
         name: handoffName,
         description: "Hand long-running work from HEARTH Chat to one registered specialist lens. "
-          + "Use NEXUS when the best lens is unclear. Returns one durable task receipt; do not wait for completion or retry uncertain acceptance.",
+          + "Use NEXUS when the best lens is unclear. Give a self-contained objective with relevant prior constraints; "
+          + "only the original source request is attached, not earlier Chat history. "
+          + "Returns one durable task receipt; do not wait for completion or retry uncertain acceptance.",
         parameters: {
           type: "object", additionalProperties: false,
           properties: {
