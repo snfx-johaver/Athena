@@ -38,6 +38,54 @@ function flush() {
 }
 
 async function main() {
+  for (const stage of ['fetch', 'json', 'choices']) {
+    const stored = new Map();
+    const scheduled = [];
+    const offered = [];
+    let paused = true;
+    let release;
+    let delayed = true;
+    const wait = () => delayed ? new Promise(resolve => { release = resolve; }) : Promise.resolve();
+    const report = { taskId: 'pause-race', correlationId: 'pause-correlation', status: 'completed' };
+    const poller = createHandoffReportPoller({
+      storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+      getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused }),
+      fetch: async () => {
+        if (stage === 'fetch') await wait();
+        return { ok: true, json: async () => {
+          if (stage === 'json') await wait();
+          return { choices: [], reports: [report] };
+        } };
+      },
+      onChoices: async () => { if (stage === 'choices') await wait(); },
+      onReport: (_report, _context, complete) => { offered.push(complete); return true; },
+      schedule(fn) { scheduled.push(fn); return scheduled.length; },
+      cancelSchedule() {},
+      visibility: () => 'visible',
+    });
+    poller.start();
+    await flush();
+    paused = false;
+    delayed = false;
+    release();
+    await flush();
+    assert.equal(offered.length, 0, stage + ': a text turn starting during async work prevents delivery');
+    assert.equal(stored.size, 0);
+    paused = true;
+    scheduled.shift()();
+    await flush();
+    assert.equal(offered.length, 1, stage + ': the next real pause offers the report');
+    paused = false;
+    offered[0]('spoken');
+    assert.equal(stored.size, 0, 'activity at completion cannot persist a spoken receipt');
+    paused = true;
+    scheduled.shift()();
+    await flush();
+    assert.equal(offered.length, 2, 'temporary activity releases pending delivery for the next pause');
+    offered[1]('spoken');
+    assert.equal(JSON.parse([...stored.values()][0])[0], report.taskId);
+    poller.stop();
+  }
   {
     const stored = new Map();
     const scheduled = [];

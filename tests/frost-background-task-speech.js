@@ -73,6 +73,43 @@ async function main() {
   assert.deepEqual(staleSpeech, []);
   assert.deepEqual(staleResults, ['stale'], 'a report is discarded when its Chat binding is no longer current');
 
+  const appSource = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+  const reportStart = appSource.indexOf('        onReport: function(report, context, onComplete) {');
+  const reportEnd = appSource.indexOf('        onError: function(error) {', reportStart);
+  assert(reportStart >= 0 && reportEnd > reportStart);
+  const pausedSpeech = controllerWithTimers();
+  const pauseSpoken = [];
+  const pauseResults = [];
+  pausedSpeech.controller.speak = async text => { pauseSpoken.push(text); return true; };
+  const reportContext = vm.createContext({
+    nativeConversationMode: true, experience: 'chat', chatInFlight: false,
+    historyClearing: false, experienceSwitching: false,
+    mcpAccountScope: 'account', currentConversationId: 'chat', browserConversationGeneration: 1,
+    window: { Frost: { voiceController: pausedSpeech.controller } },
+    CustomEvent: class { constructor(_type, options) { this.detail = options.detail; } },
+    document: { dispatchEvent(event) {
+      pausedSpeech.controller.queueBackgroundSpeech(event.detail.text, event.detail);
+    } },
+  });
+  const onReport = vm.runInContext('({' + appSource.slice(reportStart, reportEnd) + '}).onReport', reportContext);
+  const binding = { accountScope: 'account', conversationId: 'chat', generation: 1 };
+  const report = { status: 'completed', targetAgentId: 'nexus', resultSummary: 'Done' };
+  pausedSpeech.controller.isRecording = true;
+  assert.equal(onReport(report, binding, status => pauseResults.push(status)), true);
+  reportContext.chatInFlight = true;
+  pausedSpeech.controller.isRecording = false;
+  pausedSpeech.timers.shift().fn();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(pauseSpoken, [], 'queued playback cannot start during a text Chat turn');
+  assert.deepEqual(pauseResults, ['stale'], 'temporary activity is not reported as spoken');
+  assert.equal(onReport(report, binding, status => pauseResults.push(status)), false,
+    'an active text turn cannot accept another report');
+  reportContext.chatInFlight = false;
+  assert.equal(onReport(report, binding, status => pauseResults.push(status)), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(pauseSpoken, ['NEXUS report: Done'], 'the next real pause plays the retained report once');
+  assert.deepEqual(pauseResults, ['stale', 'spoken']);
+
   const serialized = controllerWithTimers().controller;
   const sequence = [];
   let releaseFirst;
