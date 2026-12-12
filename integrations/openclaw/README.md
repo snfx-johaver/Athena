@@ -2618,6 +2618,10 @@ HEARTH source run, owned conversation, objective and target, and includes at
 most six recent user/assistant messages. The target task uses Agent experience,
 while its durable report remains tied to the source Chat and is spoken only
 when that same account, conversation and Chat experience are current at a pause.
+Starting another Chat turn interrupts and invalidates active report playback,
+even if that turn ends before playback settles. Interrupted reports remain
+unacknowledged for the next pause; delayed synthesis cannot replace or clear a
+newer foreground clip's playback ownership.
 The same ledger owns admission/state/execution. Redis dispatch is subordinate,
 not another authority. Retained legacy jobs keep their original receipts.
 
