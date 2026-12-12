@@ -27,7 +27,7 @@ import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=3
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=11';
-import { VoiceController } from './VoiceController.js?v=128';
+import { VoiceController } from './VoiceController.js?v=390';
 import { createEchoMonitor } from './echoMonitor.js?v=1';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=22';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
@@ -5634,6 +5634,7 @@ async function setupVoice() {
   let lastPreListenerState = null;
 
   function openWakePanel(profileId) {
+    const wakeGeneration = voiceController._wakeOpenGeneration = (voiceController._wakeOpenGeneration || 0) + 1;
     if (panel && orb) {
       panel.classList.add('open');
       orb.style.opacity = '0';
@@ -5675,7 +5676,7 @@ async function setupVoice() {
           const response = await fetch(requestUrl, options);
           return { ok: response.ok, data: response.ok ? await response.json() : null };
         }, url, { cache: 'no-store', credentials: 'same-origin' }, timeout);
-        const communication = wakeMode === 'briefing' && wantsBrief ? fetchJson('/api/instance/voice/communication-briefing', 60000)
+        const communication = wakeMode === 'briefing' && wantsBrief ? fetchJson('/api/instance/voice/communication-briefing', 25000)
           .then(response => {
             if (!response.ok || response.data?.source !== 'athena-wake-communication'
                 || typeof response.data.text !== 'string') throw new Error('Live communication brief could not be loaded');
@@ -5703,10 +5704,15 @@ async function setupVoice() {
           }) : '';
           greeting = [fallback, wakeMode === 'briefing' && wantsBrief ? 'GitHub unavailable.' : ''].filter(Boolean).join(' ');
         }
-        return window.FrostWakeProfiles.compactWakeSpeech(
+        const text = window.FrostWakeProfiles.compactWakeSpeech(
           wakeMode === 'briefing' ? 'briefing' : 'short',
           greeting,
           wakeMode === 'briefing' ? await communication : '');
+        if (text && panel && panel.classList.contains('open')
+            && voiceController._wakeOpenGeneration === wakeGeneration) {
+          appendMessageToChat(panel, 'assistant', text);
+        }
+        return text;
       } finally {
         await acknowledged;
       }
@@ -6166,6 +6172,7 @@ async function setupVoice() {
   // any call made below.
   if (closeBtn) {
     closeBtn.addEventListener('click', () => {
+      voiceController._wakeOpenGeneration = (voiceController._wakeOpenGeneration || 0) + 1;
       try {
         voiceController.dismiss();
       } catch (e) {
