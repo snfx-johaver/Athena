@@ -175,7 +175,9 @@ check('clearing the flag mid-turn lets the UI reach `thinking`', () => {
 // DEFECT B -- the boundary between chunks
 // ---------------------------------------------------------------------------
 
-const reveal = extractMethodBody('async _playSynthesized(handle, syncText, timing, onReveal) {');
+const revealSignature = src.match(/^  async _playSynthesized\([\s\S]*?\) \{/m);
+const reveal = revealSignature ? extractMethodBody(revealSignature[0])
+  : { ok: false, reason: '_playSynthesized signature not found' };
 const revealBody = reveal.ok ? reveal.body : null;
 const revealChunk = extractMethodBody('_revealSpeechChunk(text, onReveal) {');
 
@@ -224,18 +226,15 @@ async function runRevealSequence(chunks, { audioMs = 120, estimateMs = 120 } = {
   };
   ctx._revealSpeechChunk = new Function('text', 'onReveal', revealChunk.body);
 
-  const fn = new Function(
-    'handle', 'syncText', 'Audio', 'URL', 'setInterval', 'clearInterval', 'onReveal', 'timing',
-    'return (async () => {' + revealBody + '})();',
-  );
   const fakeURL = { revokeObjectURL: () => {} };
+  assert(reveal.ok && revealSignature, 'execute the actual playback signature and ownership defaults');
+  const fn = new Function('Audio', 'URL', 'setInterval', 'clearInterval',
+    'return ({' + revealSignature[0] + revealBody + '\n}})._playSynthesized;'
+  )(makeAudioClass(audioMs), fakeURL, setInterval, clearInterval);
   const handle = { url: 'blob:fake', blob: { size: (estimateMs / 1000) * 88000 } };
 
   for (const text of chunks) {
-    await fn.call(
-      ctx, handle, text,
-      makeAudioClass(audioMs), fakeURL, setInterval, clearInterval,
-    );
+    await fn.call(ctx, handle, text);
   }
 
   return { revealed, joined: revealed.join('') };
