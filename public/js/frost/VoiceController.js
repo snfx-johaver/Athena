@@ -687,17 +687,27 @@ export class VoiceController {
     const playback = { cancelled: false, owner: null };
     this._backgroundSpeechPlayback = playback;
     const isCurrent = () => !playback.cancelled && queued.isCurrent();
+    let settled = false;
+    playback.complete = (status) => {
+      if (settled) return;
+      settled = true;
+      if (this._backgroundSpeechPlayback === playback) {
+        this._backgroundSpeechPlayback = null;
+        this._backgroundSpeechActive = false;
+      }
+      try {
+        queued.onComplete(status);
+      } finally {
+        this._drainBackgroundSpeechQueue();
+      }
+    };
     Promise.resolve(this.speak(queued.text, {
       voiceInput: false, confirmPlayback: true, isCurrent,
     })).then((confirmed) => {
-      queued.onComplete(!isCurrent() ? 'stale' : confirmed === true ? 'spoken' : 'failed');
+      playback.complete(!isCurrent() ? 'stale' : confirmed === true ? 'spoken' : 'failed');
     }, (error) => {
-      queued.onComplete('failed');
+      playback.complete(!isCurrent() ? 'stale' : 'failed');
       console.error('[Frost] Background task speech failed:', error);
-    }).finally(() => {
-      if (this._backgroundSpeechPlayback === playback) this._backgroundSpeechPlayback = null;
-      this._backgroundSpeechActive = false;
-      this._drainBackgroundSpeechQueue();
     });
     playback.owner = this._speechOwner;
   }
@@ -706,16 +716,18 @@ export class VoiceController {
     const playback = this._backgroundSpeechPlayback;
     if (!playback) return;
     playback.cancelled = true;
-    if (!playback.owner || this._speechOwner !== playback.owner) return;
-    this._speechOwner = null;
-    if (this._activeSpeech) {
-      this._activeSpeech.stop();
-      this._activeSpeech = null;
+    if (playback.owner && this._speechOwner === playback.owner) {
+      this._speechOwner = null;
+      if (this._activeSpeech) {
+        this._activeSpeech.stop();
+        this._activeSpeech = null;
+      }
+      if (this.currentAudio) this.currentAudio.pause();
+      this._stopAudioPlayback();
+      this.currentAudio = null;
+      this._setState('isSpeaking', false);
     }
-    if (this.currentAudio) this.currentAudio.pause();
-    this._stopAudioPlayback();
-    this.currentAudio = null;
-    this._setState('isSpeaking', false);
+    playback.complete('stale');
   }
 
   /**
