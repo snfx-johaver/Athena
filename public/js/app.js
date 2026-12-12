@@ -2506,13 +2506,55 @@
         .map(error => '<p class="fcc-empty" role="alert">' + escapeHtml(error) + '</p>').join('') +
         (board ? frostBoardCard(board, view)
           : '<div class="fcc-empty"><h3>No infrastructure assessment published</h3>' +
-            '<p>The native GRID refresh has not supplied an Actions report or retained source boards. Source coverage is unknown.</p></div>');
+            '<p>The native GRID refresh has not supplied an Actions report or retained source boards. Source coverage is unknown.</p></div>') +
+        (view === 'executive' ? frostGridFindingsMarkup() : '');
       frostRestorePanelState(host, snapshot);
       const evidence = host.querySelector('[data-eb-live]');
       if (evidence) window.SNFXExecutiveBoards.mount(evidence,
         { board: board.sourceBoards[0], scope: frostState });
     });
     if (board && view === 'history') frostLoadPublicationHistory(board);
+  }
+
+  function frostGridFindingsMarkup() {
+    if (frostState.gridFindingsError) {
+      return '<section class="fcc-empty" role="alert">GRID findings unavailable: '
+        + escapeHtml(frostState.gridFindingsError)
+        + ' <button type="button" class="eb-button" data-architecture-retry>Retry</button></section>';
+    }
+    if (!Array.isArray(frostState.gridFindings)) return '';
+    const descriptions = {
+      'voice-latency': evidence => 'First text to first audio, ms: ' + evidence.latenciesMs.join(', '),
+      'playback-failure': evidence => 'Failed playback chunks: ' + evidence.failedChunks,
+      'voice-service-failure': evidence => 'Voice service HTTP status: ' + evidence.status,
+    };
+    const findings = frostState.gridFindings.map(finding =>
+      '<li><strong>' + escapeHtml(finding.kind) + '</strong> — '
+      + escapeHtml(descriptions[finding.kind](finding.evidence)) + ' ('
+      + escapeHtml(finding.created_at) + ')</li>').join('');
+    return '<section class="fcc-empty"><h3>Browser voice findings</h3>'
+      + '<p>Passive browser observations queued for review; not native ECHO execution or completed fixes.</p>'
+      + (findings ? '<ul>' + findings + '</ul>' : '<p>No browser voice findings recorded.</p>') + '</section>';
+  }
+
+  async function frostLoadGridFindings() {
+    const requestState = frostState;
+    try {
+      const response = await fetch('/api/frost/grid/findings', { cache: 'no-store', credentials: 'same-origin' });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const body = await response.json();
+      if (!Array.isArray(body.findings) || body.findings.some(finding =>
+        finding.source !== 'echo-browser-monitor'
+        || !['voice-latency', 'playback-failure', 'voice-service-failure'].includes(finding.kind)
+        || !finding.evidence || (finding.kind === 'voice-latency' && !Array.isArray(finding.evidence.latenciesMs)))) {
+        throw new Error('Invalid findings response');
+      }
+      if (requestState !== frostState) return;
+      frostState.gridFindings = body.findings;
+      delete frostState.gridFindingsError;
+    } catch (error) {
+      if (requestState === frostState) frostState.gridFindingsError = error.message;
+    }
   }
 
   window.mountArchitectureActions = async function (host, force = false) {
@@ -2527,6 +2569,8 @@
         '<button type="button" class="eb-button" data-architecture-retry>Retry</button>';
       return;
     }
+    await frostLoadGridFindings();
+    if (host.isConnected === false) return;
     frostPaintArchitectureActions();
   };
 
