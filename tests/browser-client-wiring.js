@@ -19,6 +19,8 @@ const widgetContextSource = fs.readFileSync(path.join(root, 'public/js/frost/wid
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const delegationHelpers = ['explicitAgentTaskIntent', 'explicitAgentTaskId', 'isExplicitAgentDelegation']
   .map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
+const handoffSubmission = app.match(/function beginHandoffChatSubmission\(\) \{[\s\S]*?\n      \}/);
+assert.ok(handoffSubmission, 'execute the actual shared handoff submission dependency');
 const persona = require('../public/js/frost/persona');
 const sourcePolicy = require('../public/js/frost/sourcePolicy');
 const personaPrelude = 'globalThis.window = globalThis.window || {}; '
@@ -26,6 +28,7 @@ const personaPrelude = 'globalThis.window = globalThis.window || {}; '
   + '\nwindow.FrostPersona = globalThis.FrostPersona;\n'
   + fs.readFileSync(path.join(root, 'public/js/frost/sourcePolicy.js'), 'utf8')
   + '\nwindow.FrostSourcePolicy = globalThis.FrostSourcePolicy;\n'
+  + handoffSubmission[0] + '\n'
   + 'window.dispatchEvent = window.dispatchEvent || function() {};\n'
   + 'function tryNativeBrowserNavigation() { return null; }\n'
   + 'var CustomEvent = globalThis.CustomEvent || function(type, init) { this.type = type; this.detail = init && init.detail; };\n';
@@ -631,7 +634,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
     historyClearGeneration: 0, historyClearing: false,
     browserConversationGeneration: 0, nativeComposer: { prepare: () => [] },
     window: { FrostPersona: persona },
-    interactionMode: 'agent',
+    interactionMode: 'agent', experience: 'agent',
     currentProvider: 'openclaw',
     chatHistory: [],
     isExplicitHomeAssistantControlRequest: () => false,
@@ -648,7 +651,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
       return Promise.resolve();
     },
   };
-  vm.runInNewContext(`${delegationHelpers}\n${detect}\n${information[0]}\n${agentStatus}\n${agentBridge[0]}`, agentContext);
+  vm.runInNewContext(`${delegationHelpers}\n${detect}\n${information[0]}\n${agentStatus}\n${handoffSubmission[0]}\n${agentBridge[0]}`, agentContext);
   assert.strictEqual(agentContext.window._frostTryAgentTask('Give me the latest agent status'), null);
   agentContext.isExplicitHomeAssistantControlRequest = () => true;
   assert.strictEqual(agentContext.window._frostTryAgentTask('Turn off the office lights'), null);

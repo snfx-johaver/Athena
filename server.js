@@ -345,6 +345,7 @@ const { createRuntimeAdapters, createNativeAgentAdmission } = require('./lib/age
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter, createNativeTaskRouter } = require('./lib/agentRouter');
+const { createGridFindingsRouter } = require('./lib/gridFindings');
 const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkflow');
 const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
 const { createNativeConversations } = require('./lib/nativeConversations');
@@ -390,6 +391,13 @@ const agentTaskLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many agent task requests, please slow down' },
+});
+const gridFindingsLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many GRID finding requests, please slow down' },
 });
 
 const agentFabricRepository = createAgentFabricRepository({
@@ -1815,6 +1823,11 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   }));
 }
 
+app.use('/api/frost/grid/findings', requireAuth, verifyCsrfUnsafe, createGridFindingsRouter({
+  pool: { query: (...args) => dal.getPool().query(...args) },
+  writeLimiter: gridFindingsLimiter,
+  logger,
+}));
 app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
   service: agentFabricService,
   repository: agentFabricRepository,
