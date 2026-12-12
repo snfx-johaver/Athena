@@ -89,6 +89,40 @@ async function main() {
     poller.stop();
   }
   {
+    let time = 100000;
+    const stored = new Map();
+    const scheduled = [];
+    const offered = [];
+    const context = { accountScope: 'account-a', conversationId: 'conversation-a',
+      generation: 1, paused: true };
+    const report = { taskId: 'task-retry', correlationId: 'corr-retry',
+      status: 'completed', targetAgentId: 'nexus', resultSummary: 'Done' };
+    const poller = createHandoffReportPoller({
+      storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+      getContext: () => context,
+      fetch: async () => ({ ok: true, json: async () => ({ choices: [], reports: [report] }) }),
+      onReport: (_report, _context, onComplete) => { offered.push(onComplete); return true; },
+      now: () => time,
+      schedule(fn) { scheduled.push(fn); return scheduled.length; },
+      cancelSchedule() {},
+      visibility: () => 'visible',
+    });
+    poller.start();
+    await flush();
+    offered[0]('failed');
+    assert.equal(stored.size, 0, 'failed playback never persists a spoken receipt');
+    scheduled.shift()();
+    await flush();
+    assert.equal(offered.length, 1, 'a failed report is not retried on every short poll');
+    time += 15000;
+    scheduled.shift()();
+    await flush();
+    assert.equal(offered.length, 2, 'a failed report can be offered again after the retry delay');
+    offered[1]('spoken');
+    assert.equal(JSON.parse([...stored.values()][0])[0], report.taskId);
+    poller.stop();
+  }
+  {
     const emitter = new EventEmitter();
     const history = { id: 'h', event_type: 'task.progress', metadata: { code: 'tool_started' } };
     const buffered = { id: 'b', event_type: 'task.progress', metadata: { code: 'tool_result_received' } };
