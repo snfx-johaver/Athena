@@ -2630,6 +2630,10 @@ Starting another Chat turn interrupts and invalidates active report playback,
 even if that turn ends before playback settles. Interrupted reports remain
 unacknowledged for the next pause; delayed synthesis cannot replace or clear a
 newer foreground clip's playback ownership.
+Report reads use stable task-ID cursor pages of at most 100 tasks, with one
+page per paused poll and a fresh sweep after the last page. New tasks cannot
+push older pending choices or late results out of the scan; choice cleanup
+applies only to tasks included in the current page.
 The same ledger owns admission/state/execution. Redis dispatch is subordinate,
 not another authority. Retained legacy jobs keep their original receipts.
 

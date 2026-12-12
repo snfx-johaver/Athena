@@ -80,7 +80,9 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
     async listTasks(owner, filters = {}) {
       return [...tasks.values()].filter(task => task.owner === owner
         && (!filters.chatHandoffConversationId
-          || task.repository_context?.nativeAgent?.chatHandoff?.conversationId === filters.chatHandoffConversationId));
+          || task.repository_context?.nativeAgent?.chatHandoff?.conversationId === filters.chatHandoffConversationId)
+        && (!filters.chatHandoffBeforeTaskId || task.id < filters.chatHandoffBeforeTaskId))
+        .sort((a, b) => b.id.localeCompare(a.id)).slice(0, filters.limit || 100);
     },
     async claimTaskMessage(taskId, owner, messageId, fingerprint) {
       const key = `${taskId}:${messageId}`;
@@ -228,7 +230,7 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
           error => reject(error || new Error('The task receipt route did not respond')));
       });
     },
-    handoffReports(id, owner = 'alice') {
+    handoffReports(id, owner = 'alice', cursor) {
       return new Promise((resolve, reject) => {
         const res = {
           statusCode: 200, set() { return this; },
@@ -236,7 +238,8 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
           json(payload) { resolve({ status: this.statusCode, ...payload }); },
         };
         router.handle({ method: 'GET', url: '/tasks/chat-handoff-reports?conversationId=' + id,
-          query: { conversationId: id }, session: { username: owner } }, res,
+          query: { conversationId: id, ...(cursor !== undefined ? { cursor } : {}) },
+          session: { username: owner } }, res,
         error => reject(error || new Error('Chat handoff report route did not respond')));
       });
     },
@@ -406,6 +409,39 @@ async function voiceTransportControl(source, native) {
 }
 
 (async () => {
+  await check('bounded handoff report pages reach old choices and revisit late results despite new arrivals', async () => {
+    const f = routeFixture({ handoffSource: true });
+    const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    for (let n = 1; n <= 205; n++) {
+      f.tasks.set(id(n), {
+        id: id(n), owner: 'alice', correlation_id: id(n), status: 'queued',
+        current_activity: 'Waiting for local model slot', repository_context: {
+          chatModel: 'ollama/fixture', nativeAgent: { modelChoice: 'pending',
+            envelope: { experience: 'agent' }, chatHandoff: {
+              sourceAgentId: 'hearth', sourceExperience: 'chat', conversationId, targetAgentId: 'nexus',
+            } },
+        },
+      });
+    }
+    const first = await f.handoffReports(conversationId);
+    assert.equal(first.choices.length, 100);
+    assert.equal(first.coverage.complete, false);
+    assert.equal(first.coverage.nextCursor, id(106));
+    f.tasks.set(id(206), { ...f.tasks.get(id(205)), id: id(206) });
+    const second = await f.handoffReports(conversationId, 'alice', first.coverage.nextCursor);
+    const third = await f.handoffReports(conversationId, 'alice', second.coverage.nextCursor);
+    assert.equal(second.choices.length, 100);
+    assert.deepEqual(third.choices.map(choice => choice.taskId), [5, 4, 3, 2, 1].map(id));
+    assert.equal(third.coverage.nextCursor, null);
+    assert.equal(third.coverage.complete, true);
+    f.tasks.get(id(1)).status = 'completed';
+    const restart = await f.handoffReports(conversationId);
+    const middle = await f.handoffReports(conversationId, 'alice', restart.coverage.nextCursor);
+    const last = await f.handoffReports(conversationId, 'alice', middle.coverage.nextCursor);
+    assert.equal(last.reports[0].taskId, id(1), 'the next sweep sees a late terminal result');
+    assert.equal((await f.handoffReports(conversationId, 'bob', first.coverage.nextCursor)).status, 404);
+    assert.equal((await f.handoffReports(conversationId, 'alice', 'invalid')).status, 400);
+  });
   await check('native task tool starts isolated durable work through the actual API and never routes UI intent', async () => {
     const { registerTaskTools } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');
     const f = routeFixture();

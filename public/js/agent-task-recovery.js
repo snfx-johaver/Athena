@@ -131,6 +131,7 @@
     const retryAfter = new Map();
     const deliveredByKey = new Map();
     const unavailableKeys = new Set();
+    const cursors = new Map();
     const storage = options.storage;
     const now = options.now || Date.now;
 
@@ -177,11 +178,19 @@
     async function poll() {
       const context = options.getContext();
       if (!context || context.paused !== true || !context.accountScope || !context.conversationId) return true;
-      const response = await options.fetch(context);
+      const pageKey = storageKey(context);
+      const cursor = cursors.get(pageKey) || null;
+      const response = await options.fetch(context, cursor);
       if (!response.ok) throw new Error('Chat handoff report read returned HTTP ' + response.status);
       const payload = await response.json();
       if (!Array.isArray(payload?.choices) || !Array.isArray(payload?.reports)) {
         throw new Error('Chat handoff report response is invalid');
+      }
+      const nextCursor = payload.coverage?.nextCursor || null;
+      if (nextCursor !== null && (typeof nextCursor !== 'string'
+          || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(nextCursor)
+          || cursor && nextCursor >= cursor)) {
+        throw new Error('Chat handoff report cursor did not advance');
       }
       if (payload.choices.some(choice => !choice || typeof choice.taskId !== 'string'
           || typeof choice.correlationId !== 'string' || !CHAT_HANDOFF_TARGETS.has(choice.targetAgentId)
@@ -223,6 +232,7 @@
         }
         if (!accepted) pending.delete(key);
       }
+      if (isPaused(context)) cursors.set(pageKey, nextCursor);
       return true;
     }
 

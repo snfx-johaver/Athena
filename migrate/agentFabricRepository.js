@@ -271,6 +271,10 @@ function createAgentFabricRepository(pool) {
           AND t.repository_context->'nativeAgent'->'chatHandoff'->>'sourceAgentId' = 'hearth'
           AND t.repository_context->'nativeAgent'->'chatHandoff'->>'sourceExperience' = 'chat'
           AND t.repository_context->'nativeAgent'->'chatHandoff'->>'conversationId' = $${params.length}`;
+        if (filters.chatHandoffBeforeTaskId) {
+          params.push(String(filters.chatHandoffBeforeTaskId));
+          where += ` AND t.id < $${params.length}::uuid`;
+        }
       }
       params.push(Math.min(Math.max(parseInt(filters.limit, 10) || 100, 1), 200));
       const { rows } = await pool.query(
@@ -344,7 +348,7 @@ function createAgentFabricRepository(pool) {
                         ORDER BY child.created_at ASC LIMIT 3) c
                 ), '[]'::jsonb) AS children
          FROM frost_agent_tasks t WHERE ${where}
-         ORDER BY t.created_at DESC LIMIT $${params.length}`,
+         ORDER BY ${filters.chatHandoffConversationId ? 't.id' : 't.created_at'} DESC LIMIT $${params.length}`,
         params
       );
       return rows;
