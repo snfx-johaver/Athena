@@ -144,5 +144,6 @@ test('native handoffs use concise templates promptly and retain the voice follow
   assert.match(app, /setTimeout\(promoteNativeTool, 650\)/);
   assert.match(app, /setTimeout\(function\(\) \{[\s\S]*?nativeAdmissionText = backgroundPhrase\(objective, 'handoff'\)[\s\S]*?\}, 650\)/);
   assert.match(voice, /if \(result\.spoken > 0 && !result\.stopped\) this\._afterSpeaking\(\)/);
-  assert.match(voice, /FOLLOW_UP_SECONDS \* 1000/);
+  assert.match(voice, /options\.followUpSeconds \?\? VOICE_CONFIG\.FOLLOW_UP_SECONDS/);
+  assert.match(voice, /followUpSeconds \* 1000/);
 });

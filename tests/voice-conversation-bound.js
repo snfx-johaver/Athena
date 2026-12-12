@@ -78,7 +78,7 @@ check('stripper keeps real code', function () {
 console.log('  --- there is exactly one place that can decide to stop ---');
 
 check('the gate exists', function () {
-  assert.ok(/_continueConversation\s*\(\s*delayMs\s*,\s*usable\s*\)/.test(code),
+  assert.ok(/_continueConversation\s*\(\s*delayMs\s*,\s*usable\s*,\s*followUpSeconds\s*\)/.test(code),
     'no _continueConversation(delayMs, usable) gate found');
 });
 
@@ -93,7 +93,7 @@ check('every re-arm goes through the gate', function () {
 });
 
 check('the single re-arm is inside the gate', function () {
-  const gateAt = code.indexOf('_continueConversation(delayMs, usable)');
+  const gateAt = code.indexOf('_continueConversation(delayMs, usable, followUpSeconds)');
   const rearmAt = code.search(/setTimeout\(\(\) =>\s*(?:\{[^}]*?)?this\.startRecording\(/);
   assert.ok(gateAt >= 0 && rearmAt > gateAt,
     'the surviving re-arm is not inside _continueConversation');
@@ -134,7 +134,7 @@ console.log('  --- the gate actually stops, run against a stub ---');
 // wired; only running it can prove it ever returns false. Brace-matched rather
 // than regex-sliced, because the body contains braces.
 function extractMethod(name) {
-  const start = code.indexOf(name + '(delayMs, usable) {');
+  const start = code.indexOf(name + '(delayMs, usable, followUpSeconds) {');
   assert.ok(start >= 0, 'could not locate ' + name);
   let i = code.indexOf('{', start);
   let depth = 0;
@@ -154,7 +154,7 @@ check('the extractor found a real body (control)', function () {
 
 // eslint-disable-next-line no-new-func
 const gate = new Function('MAX_UNUSABLE_TURNS', 'CONVERSATION_MAX_MS',
-  'return function (delayMs, usable) ' + body + ';')(
+  'return function (delayMs, usable, followUpSeconds) ' + body + ';')(
   Number(maxUnusable[1]), Number(idleMs[1]));
 
 check('a queued re-arm cannot restart a stopped or muted conversation', function () {
@@ -162,7 +162,7 @@ check('a queued re-arm cannot restart a stopped or muted conversation', function
   let started = 0;
   // eslint-disable-next-line no-new-func
   const controlled = new Function('MAX_UNUSABLE_TURNS', 'CONVERSATION_MAX_MS', 'setTimeout',
-    'return function (delayMs, usable) ' + body + ';')(
+    'return function (delayMs, usable, followUpSeconds) ' + body + ';')(
     Number(maxUnusable[1]), Number(idleMs[1]), callback => { scheduled = callback; });
   const stub = makeStub();
   stub.startRecording = () => { started++; };
