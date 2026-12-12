@@ -122,6 +122,8 @@ function runIngest(incoming, knownTabKeys, opts = {}) {
 
   const securityCalls = [];
   const auditCalls = [];
+  const upsertCalls = [];
+  const indexCalls = [];
   let body = null;
 
   const logger = { security: (...a) => securityCalls.push(a) };
@@ -129,10 +131,13 @@ function runIngest(incoming, knownTabKeys, opts = {}) {
     // Mirrors the real upsert's return shape (migrate/dal.js upsertBoard):
     // the saved row plus an `inserted` flag.
     frost: {
-      upsertBoard: async (b) => ({
-        slug: b.slug, agent_key: b.agentKey, visibility: b.visibility, inserted: true,
-        updated_at: new Date(),
-      }),
+      upsertBoard: async (b) => {
+        upsertCalls.push(b);
+        return {
+          slug: b.slug, agent_key: b.agentKey, visibility: b.visibility, inserted: true,
+          updated_at: new Date(),
+        };
+      },
     },
     audit: { log: (...a) => auditCalls.push(a) },
   };
@@ -142,7 +147,7 @@ function runIngest(incoming, knownTabKeys, opts = {}) {
   // eslint-disable-next-line no-new-func
   const fn = new Function(
     'incoming', 'knownTabKeys', 'normaliseFrostBoard', 'dal', 'logger', 'res', 'req',
-    'syncFrostBoardEmbedding', 'communicationModule', 'productModules', 'echoReceipts', 'boardContentHash',
+    'syncFrostBoardEmbedding', 'communicationModule', 'productModules', 'echoReceipts', 'boardContentHash', 'validateOnly',
     `return (async () => {\n${src}\n})();`,
   );
   return fn(
@@ -153,14 +158,39 @@ function runIngest(incoming, knownTabKeys, opts = {}) {
     logger,
     res,
     req,
-    async () => {},
+    async slug => { indexCalls.push(slug); },
     require('../lib/communicationModule'),
     { isEnabled: () => opts.communicationEnabled !== false },
     null,
     require('../lib/echoReceipt').boardContentHash,
+    opts.validateOnly === true,
   )
-    .then(() => ({ body, securityCalls, auditCalls }));
+    .then(() => ({ body, securityCalls, auditCalls, upsertCalls, indexCalls }));
 }
+
+check('validation uses the extracted ingest checks without publication, indexing or audit writes', async () => {
+  const valid = fixtureBoard('openclaw-nexus-presentation-daily-brief');
+  const receipt = await runIngest([valid, { slug: '###', title: '' }], knownTabKeys, { validateOnly: true });
+  assert.strictEqual(receipt.body.validated, 1);
+  assert.strictEqual(receipt.body.rejected, 1);
+  assert.strictEqual(receipt.body.success, false);
+  assert.strictEqual(receipt.body.accepted, 0);
+  assert.strictEqual(receipt.body.published, 0);
+  assert.strictEqual(receipt.body.results[0].action, 'validated');
+  for (const calls of [receipt.upsertCalls, receipt.indexCalls, receipt.auditCalls]) {
+    assert.strictEqual(calls.length, 0);
+  }
+  assert.strictEqual(receipt.securityCalls.length, 1);
+});
+
+check('MUST-FAIL CONTROL: a validation branch that writes is detected', async () => {
+  const receipt = await runIngest([fixtureBoard('openclaw-nexus-presentation-daily-brief')], knownTabKeys, {
+    validateOnly: true,
+    mutate: src => src.replace('if (validateOnly) {', 'if (false) {'),
+  });
+  assert.throws(() => assert.strictEqual(receipt.upsertCalls.length, 0), assert.AssertionError);
+  assert.strictEqual(receipt.indexCalls.length, 1);
+});
 
 // Loads lib/frostSynopsis.js from source so a mutant can be planted in it.
 function buildSynopsis(mutate) {
