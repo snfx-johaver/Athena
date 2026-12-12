@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.119.1](https://github.com/snfx-johaver/Athena/compare/v5.119.0...v5.119.1) (2026-12-12)
+
+
+### Fixed
+
+* **echo:** expose bounded native tools directly ([#735](https://github.com/snfx-johaver/Athena/issues/735)) ([3ce7939](https://github.com/snfx-johaver/Athena/commit/3ce793965e3d2dad25961b7abee90b23e4793f57))
+
 ## [5.119.0](https://github.com/snfx-johaver/Athena/compare/v5.118.2...v5.119.0) (2026-12-12)
 
 
