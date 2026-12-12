@@ -206,7 +206,7 @@ async function main() {
           assert.equal(hooks.includes('agent_end'), false, 'Retired activity boards must not be recreated');
           assert.equal(hooks.includes('before_tool_call'), true);
           assert.equal(services.length, nativePrimary ? 2 : 3);
-          assert.equal(methods.length, 1, 'site drafting adapter is retained');
+          assert.equal(methods.length, 2, 'site drafting and native ECHO proof verifier are retained');
           assert.equal(methods.some(method => method.name === 'snfx.forge.readiness'), false);
         }
         const expected = ${JSON.stringify(CATALOG.map(({ id, title }) => ({ id, title })))};
@@ -782,6 +782,7 @@ async function main() {
     'weather_inspect',
     'frost_tasks',
     'agent_handoff',
+    'grid_finding_submit',
   ]);
   const source = fs.readFileSync(pluginPath, 'utf8');
   const dependency = 'import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";';
@@ -829,9 +830,9 @@ async function main() {
     },
     registerService: (value) => { services.push(value); },
     registerGatewayMethod: (name, callback, options) => {
-      assert.equal(name, 'snfx.envoyDraft.prepare');
+      assert(['snfx.envoyDraft.prepare', 'snfx.echo.verifyFinding'].includes(name));
       assert.strictEqual(typeof callback, 'function');
-      assert.strictEqual(options.scope, 'operator.write');
+      assert.strictEqual(options.scope, name === 'snfx.echo.verifyFinding' ? 'operator.admin' : 'operator.write');
     },
     registerTool: (value) => { tools.push(value.create ? value.create({}) : value); },
     runtime: { subagent: { complete: async () => ({ text: '{}' }) } },
@@ -844,6 +845,7 @@ async function main() {
     'envoy_queue_inspect',
     'frost_health_inspect',
     'frost_tasks',
+    'grid_finding_submit',
     'infrastructure_inspect',
     'knowledge_get_document',
     'knowledge_search',

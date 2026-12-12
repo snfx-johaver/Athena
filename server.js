@@ -346,6 +346,7 @@ const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter, createNativeTaskRouter } = require('./lib/agentRouter');
 const { createGridFindingsRouter } = require('./lib/gridFindings');
+const { createGridServiceSessions } = require('./lib/gridServiceSession');
 const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkflow');
 const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
 const { createNativeConversations } = require('./lib/nativeConversations');
@@ -1212,6 +1213,23 @@ app.use(session({
   cookie: SESSION_COOKIE_OPTIONS,
 }));
 
+const gridServiceSessions = createGridServiceSessions({
+  users: dal.users,
+  readOwner: () => String(process.env.FROST_GRID_OWNER || '').trim(),
+  logger,
+  verifyProof: async proof => {
+    let gateway;
+    try {
+      gateway = await connectGateway({
+        env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version, admin: true,
+      });
+      return await gateway.request('snfx.echo.verifyFinding', { proof }, 10000);
+    } finally {
+      await gateway?.stop();
+    }
+  },
+});
+app.use(gridServiceSessions.scopeGuard);
 app.use(createAccountSessionGate(dal.users));
 
 function ensureSessionState(req) {
@@ -1823,7 +1841,10 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   }));
 }
 
-app.use('/api/frost/grid/findings', requireAuth, verifyCsrfUnsafe, createGridFindingsRouter({
+app.post('/api/frost/grid/session', frostIngestLimiter, requireFrostActionRuntime, gridServiceSessions.bootstrap);
+app.use('/api/frost/grid/findings', requireAuth, verifyCsrfUnsafe,
+  (req, res, next) => req.session?.gridFindingScope ? requireFrostActionRuntime(req, res, next) : next(),
+  gridServiceSessions.authorize, createGridFindingsRouter({
   pool: { query: (...args) => dal.getPool().query(...args) },
   writeLimiter: gridFindingsLimiter,
   logger,
