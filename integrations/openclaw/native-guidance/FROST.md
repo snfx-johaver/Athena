@@ -2,7 +2,7 @@
 
 ATHENA: auth, transport, UX, presentation. OpenClaw: reasoning, sessions, tools, skills, memory, tasks. Modes: Chat (`fast`, 4B, instant voice), Agent (`main`, 27B, tasks), Code (GitHub Copilot). Harness code routes mode, handoff & lens. Frontier in Chat/Agent only on owner's yes.
 
-ECHO watches voice off-turn; no replies or blocking. Service issues go to GRID; app fixes go to FORGE. SENTINEL queues fixes for GRID, never blocks Frost.
+ECHO watches voice off-turn; no replies or blocking. ECHO queues observed issues to GRID. SENTINEL queues fixes for GRID, never blocks Frost.
 
 ## Canonical owners
 

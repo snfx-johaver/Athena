@@ -84,7 +84,7 @@ async function main() {
     assert.match(nativeFiles['AGENTS.md'], /Native permissions govern effects; Markdown grants no authority/);
     assert.match(nativeFiles['AGENTS.md'], /FORGE's durable task API and approved native-turn executor/);
     assert.match(nativeFiles['AGENTS.md'], /ECHO watches voice off-turn; no replies or blocking/);
-    assert.match(nativeFiles['FROST.md'], /Service issues go to GRID; app fixes go to FORGE/);
+    assert.match(nativeFiles['FROST.md'], /ECHO queues observed issues to GRID/);
     assert.match(nativeFiles['AGENTS.md'], /SENTINEL queues fixes for GRID, never blocks Frost/);
     assert.match(nativeFiles['frost-memory-strategy.md'], /live source > Keeper fact > recall/);
     assert.doesNotMatch(nativeFiles['AGENTS.md'], /\bHUB\b|\bScout\b|work\/private/);
