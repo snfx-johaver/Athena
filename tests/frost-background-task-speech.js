@@ -274,7 +274,7 @@ async function main() {
     const target = Object.create(Controller.prototype);
     Object.assign(target, {
       _backgroundSpeechQueue: [], _backgroundSpeechTimer: null,
-      isRecording: false, isProcessing: false, isTranscribing: false,
+      isRecording: false, isProcessing: kind === 'queued-only-conversation-switch', isTranscribing: false,
       isStreaming: false, isSpeaking: false, outputMuted: kind === 'muted',
       _pendingModelTurn: null, config: { TTS_ENDPOINT: '/fixture', TTS_MODEL: 'fixture',
         VOICE_ID: 'fixture', SPEECH_SPEED: 1 },
@@ -356,21 +356,31 @@ async function main() {
       });
       vm.runInContext(appSource.slice(start, end) + '\n      }', chat);
       const oldAudio = clips[0];
-      assert.equal(oldAudio.paused, false);
+      if (oldAudio) assert.equal(oldAudio.paused, false);
+      else assert.equal(target._backgroundSpeechQueue.length, 1, 'busy Chat holds the first report pending');
+      target.queueBackgroundSpeech('Queued report without a caller currentness guard.', {
+        onComplete: status => completions.push(status),
+      });
+      const requestCount = requests;
       chat.openConversation('another-chat');
       current = false;
       assert.equal(chat.browserConversationGeneration, 2);
-      assert.equal(oldAudio.paused, true, 'switching Chat immediately pauses a playing report');
-      assert.deepEqual(completions, ['stale'], 'partial playback settles without a spoken receipt');
-      assert.equal(target._backgroundSpeechPlayback, null, 'context switch releases receipt-lock ownership');
-      oldAudio.end();
+      if (oldAudio) assert.equal(oldAudio.paused, true, 'switching Chat immediately pauses a playing report');
+      assert.deepEqual(completions, ['stale', 'stale'],
+        'context switch invalidates active and pending reports, including producers without isCurrent');
+      assert.equal(target._backgroundSpeechPlayback || null, null, 'context switch releases receipt-lock ownership');
+      assert.equal(target._backgroundSpeechQueue.length, 0, 'old-context queue is drained without starting speech');
+      assert.equal(target._backgroundSpeechTimer, null, 'pending-only context cancellation clears its retry timer');
+      if (oldAudio) oldAudio.end();
       await new Promise(resolve => setImmediate(resolve));
       await new Promise(resolve => setImmediate(resolve));
-      assert.deepEqual(completions, ['stale'], 'late ended event cannot acknowledge partial playback');
+      assert.equal(requests, requestCount, 'cancellation cannot synthesize a queued old-context report');
+      assert.deepEqual(completions, ['stale', 'stale'], 'late ended event cannot acknowledge partial playback');
       if (kind.startsWith('long-')) {
         assert(clips.every(audio => audio.paused), 'no remaining streamed chunks play in the wrong Chat');
       }
       current = true;
+      target.isProcessing = false;
       target.queueBackgroundSpeech('NEXUS report: retry at the source Chat pause.', {
         isCurrent: () => current, onComplete: status => completions.push(status),
       });
@@ -437,10 +447,12 @@ async function main() {
     'a Chat turn starting and ending during a report permanently invalidates that playback');
   assert.deepEqual(await playbackCase('long-chat-cycle'), ['stale'],
     'Chat immediately interrupts a streamed background report too');
-  assert.deepEqual(await playbackCase('conversation-switch'), ['stale', 'spoken'],
+  assert.deepEqual(await playbackCase('conversation-switch'), ['stale', 'stale', 'spoken'],
     'short report playback stops on conversation switch and only a later complete retry is acknowledged');
-  assert.deepEqual(await playbackCase('long-conversation-switch'), ['stale', 'spoken'],
+  assert.deepEqual(await playbackCase('long-conversation-switch'), ['stale', 'stale', 'spoken'],
     'streamed report playback stops on conversation switch and partial delivery remains unacknowledged');
+  assert.deepEqual(await playbackCase('queued-only-conversation-switch'), ['stale', 'stale', 'spoken'],
+    'switching a busy Chat cancels queued-only reports but permits new-context speech');
   assert.deepEqual(await playbackCase('routing-cycle'), ['stale'],
     'short playback cannot survive submission and settle as spoken during routing');
   assert.deepEqual(await playbackCase('long-routing-cycle'), ['stale'],

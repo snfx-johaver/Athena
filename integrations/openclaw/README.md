@@ -2688,6 +2688,8 @@ newer playback owner.
 Conversation switches use the native speech-stop path to interrupt background
 reports too. Partial playback is not acknowledged; a later pause in the source
 Chat may retry the report, never continue its audio in the newly selected Chat.
+The stop invalidates the controller-owned generation before completion can drain
+the queue, including pending producers without their own currentness callback.
 Report reads use stable task-ID cursor pages of at most 100 tasks, with one
 page per paused poll and a fresh sweep after the last page. New tasks cannot
 push older pending choices or late results out of the scan; choice cleanup

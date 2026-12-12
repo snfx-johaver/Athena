@@ -650,9 +650,11 @@ export class VoiceController {
 
   queueBackgroundSpeech(text, options = {}) {
     if (typeof text !== 'string' || !text.trim()) return false;
+    const generation = this._backgroundSpeechGeneration || 0;
+    const isCurrent = typeof options.isCurrent === 'function' ? options.isCurrent : () => true;
     this._backgroundSpeechQueue.push({
       text: text.trim(),
-      isCurrent: typeof options.isCurrent === 'function' ? options.isCurrent : () => true,
+      isCurrent: () => generation === (this._backgroundSpeechGeneration || 0) && isCurrent(),
       onComplete: typeof options.onComplete === 'function' ? options.onComplete : () => {},
     });
     this._drainBackgroundSpeechQueue();
@@ -3426,7 +3428,13 @@ export class VoiceController {
   }
 
   stopNativeSpeech() {
+    this._backgroundSpeechGeneration = (this._backgroundSpeechGeneration || 0) + 1;
+    if (this._backgroundSpeechTimer) {
+      clearTimeout(this._backgroundSpeechTimer);
+      this._backgroundSpeechTimer = null;
+    }
     this.interruptBackgroundSpeech();
+    this._drainBackgroundSpeechQueue();
     if (this._nativeSpeech) this._nativeSpeech.stop();
     this._nativeSpeech = null;
   }
