@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const { createOpenClawRuntimeAdapter, createNativeAgentAdmission } = require('../lib/agentRuntimeAdapters');
 const { METHODS, conversationAdmission, runConversation } = require('../lib/openclawConversation');
 const { nativeAgentContext, validNativeBinding, matchesNativeAgentRequest } = require('../lib/nativeAgentMode');
-const { readConversationOutcome } = require('../lib/nativeAgentProjection');
+const { readConversationOutcome, readSettledConversationOutcome } = require('../lib/nativeAgentProjection');
 const { sessionKeyFor } = require('../lib/openclawAgent');
 const { createAgentFabric } = require('../lib/agentFabric');
 const { cancellationDiagnostic } = require('../lib/nativeCancellationDiagnostic');
@@ -17,7 +17,7 @@ const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
   abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts,
   terminalOutcome, steerTarget, steerReceipt, agentId = 'main', providerStart = false, history, status,
-  spawnResult, toolResult } = {}) {
+  spawnResult, toolResult, mutateDescribe } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture', agentId),
@@ -37,8 +37,11 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
     async request(method, params) {
       calls.push({ method, params });
       if (failure === method) throw failureError || new Error('inert transport failure');
-      if (method === 'sessions.describe') return { session: useDefaultSession && session === undefined
-        ? { key: native.sessionKey, sessionId: 'physical-session' } : session };
+      if (method === 'sessions.describe') {
+        const value = { session: useDefaultSession && session === undefined
+          ? { key: native.sessionKey, sessionId: 'physical-session' } : session };
+        return mutateDescribe ? mutateDescribe(value) : value;
+      }
       if (method === 'sessions.create') {
         session = { key: params.key, sessionId: 'created-session' };
         return { ok: true, key: params.key, sessionId: session.sessionId, runStarted: false };
@@ -116,7 +119,8 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
         }
         return acceptance || { status: 'started', runId: native.runId };
       }
-      if (method === 'agent.wait') return terminalOutcome || { runId: native.runId, status: 'timeout' };
+      if (method === 'agent.wait') return typeof terminalOutcome === 'function'
+        ? terminalOutcome(params) : terminalOutcome || { runId: native.runId, status: 'timeout' };
       throw new Error(`Unexpected native RPC ${method}`);
     }
   }
@@ -180,7 +184,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
         spawnResult: { status: 'accepted', runId: 'child-run' } });
       const result = await f.run();
       assert.equal(result.ok, false, mutation);
-      assert.equal(result.code, 'native_empty_reply', mutation);
+      assert.equal(result.code, 'native_outcome_unavailable', mutation);
       assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1, mutation);
     }
   });
@@ -228,6 +232,27 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.equal(f.calls.some(call => call.method === 'chat.history'), false);
     }
   });
+  await check('background final publication is re-observed without replaying the admitted turn', async () => {
+    let waits = 0;
+    const text = 'Bound final reply, not the aggregate chat final.';
+    const f = fixture({
+      terminalOutcome() {
+        waits++;
+        return waits === 1 ? { runId: 'reserved-run', status: 'timeout' }
+          : { runId: 'reserved-run', status: 'ok',
+            terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
+            terminalReply: { disposition: 'visible', text } };
+      },
+    });
+    f.task.repository_context.nativeAgent.executionMode = 'background';
+    const result = await f.run();
+    assert.equal(result.ok, true);
+    assert.equal(result.text, text);
+    assert.equal(waits, 2);
+    assert.equal(result.nativeOutcome.observationAttempts, 2);
+    assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
+    assert.equal(f.calls.some(call => call.method === 'chat.history'), false);
+  });
   await check('background reports reject unbound or suppressed terminal replies instead of using aggregate text', async () => {
     for (const mutation of ['missing', 'hidden', 'foreign-run', 'foreign-session']) {
       const terminalOutcome = { runId: 'reserved-run', status: 'ok',
@@ -241,8 +266,65 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       f.task.repository_context.nativeAgent.executionMode = 'background';
       const result = await f.run();
       assert.equal(result.ok, false, mutation);
-      assert.equal(result.code, 'native_empty_reply', mutation);
+      assert.equal(result.code, 'native_outcome_unavailable', mutation);
       assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1, mutation);
+    }
+  });
+  await check('retained final observations remain bounded and pin every read to the admitted physical session', async () => {
+    const unbound = await readSettledConversationOutcome(async () => {
+      assert.fail('A missing admitted physical session must not issue even a read RPC');
+    }, { sessionKey: 'agent:main:fixture', agentId: 'main', runId: 'reserved-run' });
+    assert.equal(unbound.reason, 'session_binding_unavailable');
+    assert.equal(unbound.observationAttempts, 0);
+    for (const transition of ['physical-session', 'lifecycleRevision', 'sessionModelRevision']) {
+      for (const boundary of ['during-read', 'between-reads']) {
+        let waits = 0, afterWaitDescriptions = 0;
+        const f = fixture({
+          mutateDescribe(value) {
+            if (waits) afterWaitDescriptions++;
+            const changed = boundary === 'during-read' ? waits > 0 : afterWaitDescriptions >= 2;
+            return { session: { ...value.session,
+              ...(transition === 'physical-session' ? { sessionId: changed ? 'recreated-session' : 'physical-session' }
+                : { [transition]: changed ? 'changed-revision' : 'admitted-revision' }) } };
+          },
+          terminalOutcome() {
+            waits++;
+            if (boundary === 'between-reads' && waits === 1) return { runId: 'reserved-run', status: 'timeout' };
+            return { runId: 'reserved-run', status: 'ok',
+              terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
+              terminalReply: { disposition: 'visible', text: 'Do not accept an unbound reply.' } };
+          },
+        });
+        f.task.repository_context.nativeAgent.executionMode = 'background';
+        const result = await f.run();
+        assert.equal(result.ok, false, transition);
+        assert.equal(result.code, 'native_outcome_unavailable', transition);
+        assert.equal(result.nativeOutcome.reason, 'session_binding_changed', transition);
+        assert.equal(waits, boundary === 'during-read' ? 1 : 2, transition);
+        assert.equal(result.nativeOutcome.observationAttempts, waits, transition);
+        assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1, transition);
+        assert.equal(f.calls.some(call => call.method === 'chat.history'), false, transition);
+      }
+    }
+  });
+  await check('only a bound visible empty receipt is classified empty and unavailable diagnostics retain no reply text', async () => {
+    for (const kind of ['empty', 'suppressed', 'missing-receipt']) {
+      const terminalOutcome = { runId: 'reserved-run', status: 'ok',
+        terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
+        terminalReply: { disposition: kind === 'suppressed' ? 'suppressed' : 'visible',
+          text: kind === 'empty' ? '  \n' : 'private-reply-sentinel' } };
+      if (kind === 'missing-receipt') delete terminalOutcome.terminalReceipt;
+      const f = fixture({ terminalOutcome });
+      f.task.repository_context.nativeAgent.executionMode = 'background';
+      const result = await f.run();
+      assert.equal(result.ok, false, kind);
+      assert.equal(result.code, kind === 'empty' ? 'native_empty_reply' : 'native_outcome_unavailable', kind);
+      assert.equal(result.nativeOutcome.reason, { empty: 'terminal_reply_empty',
+        suppressed: 'terminal_reply_not_visible',
+        'missing-receipt': 'terminal_outcome_not_retained_or_pending' }[kind]);
+      assert.equal(result.nativeOutcome.observationAttempts, kind === 'missing-receipt' ? 3 : 1, kind);
+      assert.equal(JSON.stringify(result.nativeOutcome).includes('private-reply-sentinel'), false, kind);
+      assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1, kind);
     }
   });
   await check('background turns retain the authenticated source agent without accepting caller identity', async () => {

@@ -346,6 +346,17 @@ Gateway approval RPC before updating PostgreSQL. Parent-child handoffs are
 created from validated SNFX task relationships rather than inferred from
 unbound Gateway events.
 
+Background and delegated reports select only a visible terminal receipt bound
+to the admitted native run and physical session. After the chat final, ATHENA
+makes at most three read-only observations, separated by 25 ms, when terminal
+publication is pending. Every observation retains the before/after revision
+fences and pins both revisions across observations. Any physical-session or
+revision change, foreign receipt or suppressed reply fails closed without replaying
+`chat.send` or consulting chat history. Exhausted/unverifiable observations are
+`native_outcome_unavailable`, with the reason and observation count retained in
+`task.native_projection`. `native_empty_reply` requires an explicitly empty,
+visible reply on a correctly bound terminal receipt.
+
 ### Local Talk speech on the SNFX deployment
 
 The OpenClaw deployment can use its bundled `tts-local-cli` speech provider
