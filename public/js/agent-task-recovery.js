@@ -132,6 +132,7 @@
     const deliveredByKey = new Map();
     const unavailableKeys = new Set();
     const cursors = new Map();
+    const capacityWarnings = new Set();
     const storage = options.storage;
     const now = options.now || Date.now;
 
@@ -141,11 +142,11 @@
 
     function readDelivered(context) {
       const key = storageKey(context);
-      if (deliveredByKey.has(key)) return deliveredByKey.get(key);
       if (unavailableKeys.has(key)) return null;
+      if (deliveredByKey.has(key)) return deliveredByKey.get(key);
       try {
         const value = JSON.parse(storage.getItem(key) || '[]');
-        if (!Array.isArray(value) || value.some(id => typeof id !== 'string')) {
+        if (!Array.isArray(value) || value.length > 200 || value.some(id => typeof id !== 'string')) {
           throw new Error('Stored Chat handoff report receipts are invalid');
         }
         const ids = new Set(value);
@@ -159,11 +160,10 @@
     }
 
     function writeDelivered(context, ids) {
-      while (ids.size > 200) ids.delete(ids.values().next().value);
       const key = storageKey(context);
       deliveredByKey.set(key, ids);
       try {
-        storage.setItem(key, JSON.stringify(Array.from(ids).slice(-200)));
+        storage.setItem(key, JSON.stringify(Array.from(ids)));
       } catch (error) {
         unavailableKeys.add(key);
         if (typeof options.onError === 'function') options.onError(error);
@@ -174,6 +174,20 @@
       const current = options.getContext();
       return current?.paused === true && current.accountScope === context.accountScope
         && current.conversationId === context.conversationId && current.generation === context.generation;
+    }
+
+    async function acknowledgeStored(report, context, delivered, key) {
+      try {
+        await options.acknowledge(report, context);
+        delivered.delete(report.taskId);
+        writeDelivered(context, delivered);
+        retryAfter.delete(key);
+      } catch (error) {
+        retryAfter.set(key, now() + 15000);
+        if (typeof options.onError === 'function') options.onError(error);
+      } finally {
+        pending.delete(key);
+      }
     }
 
     async function poll() {
@@ -205,22 +219,46 @@
       if (!isPaused(context)) return true;
       const delivered = readDelivered(context);
       if (!delivered) return true;
+      const confirmed = payload.coverage?.deliveredTaskIds || [];
+      if (!Array.isArray(confirmed) || confirmed.some(id => typeof id !== 'string')) {
+        throw new Error('Chat handoff server delivery receipts are invalid');
+      }
+      let changed = false;
+      for (const id of confirmed) {
+        if (delivered.delete(id)) changed = true;
+      }
+      if (changed) writeDelivered(context, delivered);
       for (const report of payload.reports) {
         if (!report || typeof report.taskId !== 'string' || typeof report.correlationId !== 'string'
             || !TERMINAL_STATUSES.has(report.status)) {
           throw new Error('Chat handoff report receipt is invalid');
         }
         const key = storageKey(context) + ':' + report.taskId;
-        if (delivered.has(report.taskId) || pending.has(key) || (retryAfter.get(key) || 0) > now()) continue;
+        if (pending.has(key) || (retryAfter.get(key) || 0) > now()) continue;
+        if (delivered.has(report.taskId)) {
+          if (typeof options.acknowledge === 'function') {
+            pending.add(key);
+            acknowledgeStored(report, context, delivered, key);
+          }
+          continue;
+        }
+        if (delivered.size + pending.size >= 200) {
+          if (!capacityWarnings.has(pageKey)) {
+            capacityWarnings.add(pageKey);
+            if (typeof options.onError === 'function') {
+              options.onError(new Error('Chat handoff speech is paused until pending delivery receipts are confirmed'));
+            }
+          }
+          continue;
+        }
+        capacityWarnings.delete(pageKey);
         pending.add(key);
         const onComplete = async status => {
-          if (status === 'spoken' && isPaused(context) && typeof options.acknowledge === 'function') {
-            try {
-              await options.acknowledge(report, context);
-            } catch (error) {
-              pending.delete(key);
-              retryAfter.set(key, now() + 15000);
-              if (typeof options.onError === 'function') options.onError(error);
+          if (status === 'spoken' && isPaused(context)) {
+            delivered.add(report.taskId);
+            writeDelivered(context, delivered);
+            if (typeof options.acknowledge === 'function') {
+              await acknowledgeStored(report, context, delivered, key);
               return;
             }
           }
@@ -230,9 +268,6 @@
             return;
           }
           retryAfter.delete(key);
-          if (status !== 'spoken' || !isPaused(context)) return;
-          delivered.add(report.taskId);
-          writeDelivered(context, delivered);
         };
         let accepted;
         try {
