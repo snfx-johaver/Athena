@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { createHandoffReportPoller } = require('../public/js/agent-task-recovery');
 
 const root = path.join(__dirname, '..');
 const voicePath = path.join(root, 'public', 'js', 'frost', 'VoiceController.js');
@@ -40,6 +41,106 @@ function controllerWithTimers() {
 }
 
 async function main() {
+  for (const streamed of [false, true]) for (const synthesisFails of [false, true]) {
+    const clips = [];
+    const revoked = [];
+    let releaseSynthesis;
+    class Audio {
+      constructor() { this.listeners = new Map(); this.paused = true; clips.push(this); }
+      addEventListener(name, callback) { this.listeners.set(name, callback); }
+      play() { this.paused = false; this.listeners.get('playing')?.(); return Promise.resolve(); }
+      pause() { this.paused = true; }
+    }
+    const context = vm.createContext({
+      console: { error() {}, log() {}, warn() {} }, setTimeout, clearTimeout, Audio, TTS_TIMEOUT_MS: 30000,
+      window: { FrostSpeechChunker: require('../public/js/frost/speechChunker'),
+        FrostSpeechPipeline: require('../public/js/frost/speechPipeline') },
+      URL: { createObjectURL: () => 'blob:stalled', revokeObjectURL: url => revoked.push(url) },
+    });
+    const Controller = vm.runInContext(voiceSource.slice(voiceSource.indexOf('export class VoiceController'))
+      .replace('export class', 'class') + '\nVoiceController;', context);
+    const voice = Object.create(Controller.prototype);
+    Object.assign(voice, {
+      _backgroundSpeechQueue: [], outputMuted: false, config: {},
+      _setState(key, value) { this[key] = value; }, _noteTtsEngine() {}, onError() {},
+      _fetchWithRetry: () => new Promise((resolve, reject) => {
+        releaseSynthesis = () => synthesisFails ? reject(new Error('Late synthesis failure'))
+          : resolve({ ok: true, headers: { get: () => 'audio/wav' },
+            blob: async () => ({ size: 1, type: 'audio/wav' }) });
+      }),
+    });
+    const stored = new Map();
+    const server = new Set();
+    const offered = [];
+    const statuses = [];
+    let tail = Promise.resolve();
+    function tab(name) {
+      const scheduled = [];
+      const poller = createHandoffReportPoller({
+        storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+        withReceiptLock: (_context, run) => {
+          const next = tail.then(run); tail = next.catch(() => {}); return next;
+        },
+        getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused: true }),
+        fetch: async () => ({ ok: true, json: async () => ({
+          choices: [], reports: server.has('task') ? [] : [{
+            taskId: 'task', correlationId: 'correlation', status: 'completed',
+          }], coverage: { deliveredTaskIds: [...server] },
+        }) }),
+        acknowledge: async report => { server.add(report.taskId); },
+        onReport: (_report, _context, complete) => {
+          offered.push(name);
+          if (name === 'muted') {
+            voice.queueBackgroundSpeech(streamed ? 'Long report. '.repeat(30) : 'Short report.', {
+              onComplete: status => { statuses.push(status); return complete(status); },
+            });
+          } else complete('spoken');
+          return true;
+        },
+        schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+        visibility: () => 'visible',
+      });
+      return { poller, scheduled };
+    }
+    const muted = tab('muted');
+    const other = tab('other');
+    muted.poller.start();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof releaseSynthesis, 'function');
+    other.poller.start();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(offered, ['muted'], 'the first tab owns playback while synthesis is stalled');
+    voice.setOutputMuted(true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(statuses, ['stale'], 'mute completes cancellation without waiting for synthesis');
+    assert.deepEqual(offered, ['muted', 'other'], 'mute releases the Chat lock before stalled synthesis returns');
+    assert.deepEqual([...server], ['task'], 'only the other tab confirms delivery');
+    voice.setOutputMuted(false);
+    let finishNewSpeech;
+    voice.speak = () => {
+      voice._speechOwner = {};
+      voice.isSpeaking = true;
+      return new Promise(resolve => { finishNewSpeech = resolve; });
+    };
+    voice.queueBackgroundSpeech('New owned report.');
+    const newer = voice._backgroundSpeechPlayback;
+    releaseSynthesis();
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(clips.length, 0, 'stale synthesis never plays after cancellation');
+    assert.equal(voice._backgroundSpeechPlayback, newer, 'late completion cannot clear the new playback owner');
+    assert.equal(voice._backgroundSpeechActive, true);
+    assert.equal(voice.isSpeaking, true);
+    assert.deepEqual(statuses, ['stale'], 'late synthesis cannot acknowledge the cancelled report again');
+    if (streamed && !synthesisFails) assert.deepEqual(revoked, ['blob:stalled'], 'late streamed synthesis is disposed');
+    finishNewSpeech(true);
+    await new Promise(resolve => setImmediate(resolve));
+    muted.scheduled.shift()();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(offered, ['muted', 'other'], 'fresh server receipt prevents replay in the cancelled tab');
+    muted.poller.stop();
+    other.poller.stop();
+  }
   const { controller, timers } = controllerWithTimers();
   const spoken = [];
   const completed = [];

@@ -2629,6 +2629,10 @@ but still fetch and paginate read-only model choices. Muted or otherwise busy
 tabs also discover choices without acquiring the speech lock; readiness is
 rechecked on acquisition and dispatch. Muting active report playback interrupts
 it immediately so it cannot retain the lock while waiting for audible playback.
+Cancellation settles the background queue immediately even while synthesis is
+pending; it does not wait for the TTS response to release the Chat receipt lock.
+Late synthesis success or failure cannot complete that receipt twice or clear a
+newer playback owner.
 Report reads use stable task-ID cursor pages of at most 100 tasks, with one
 page per paused poll and a fresh sweep after the last page. New tasks cannot
 push older pending choices or late results out of the scan; choice cleanup
