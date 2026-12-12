@@ -161,7 +161,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
   ]) {
     api.registerTool({
       name, description, parameters: objectSchema({}),
-      ...(name === "repository_inspect" ? { catalogMode: "direct-only" } : {}),
+      ...(["repository_inspect", "frost_health_inspect"].includes(name) ? { catalogMode: "direct-only" } : {}),
       async execute(_id, params) {
         exactObject(params, []);
         return result(await inspect(domain));

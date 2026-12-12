@@ -127,6 +127,8 @@ async function gridToolHarness(options = {}) {
 
 async function testGridTool() {
   const h = await gridToolHarness();
+  assert.equal(h.tool.catalogMode, 'direct-only',
+    'ECHO must invoke GRID directly without authorizing discovery or a dispatcher');
   await assert.rejects(h.tool.execute('call', h.params), /not current/);
   assert.throws(() => h.definition.create({ ...h.context, agentId: 'main' })
     .prepareBeforeToolCallParams(h.params, { toolCallId: 'call', hookContext: h.hookContext }), /ECHO invocation/);
