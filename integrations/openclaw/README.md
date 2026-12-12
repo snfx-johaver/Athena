@@ -148,7 +148,9 @@ invocation handling unchanged. Large board publication tools remain deferred.
 The existing read-only `repository_inspect({})` schema is also exposed directly
 so GitHub briefings can read the configured repository without deferred discovery.
 This changes neither its native permission checks nor its saved repository and
-credential scope. Other source-inspection tools retain their discovery behavior.
+credential scope. ECHO's bounded `frost_health_inspect({})` read is also direct,
+so its two-tool policy does not need discovery or dispatcher authority.
+Other source-inspection tools retain their discovery behavior.
 The direct, read-only `weather_inspect({})` tool reads the same Admin-configured
 provider and cache as the Weather widget without opening it. It returns current
 conditions, five forecast days, up to five forecast hours and original freshness
@@ -2739,6 +2741,9 @@ remediation dispatch is parked with a visible notice until a GRID-only fix-queue
 binding exists. It does not create unrestricted GRID/Code execution tasks.
 Native ECHO may be registered separately with the stock per-agent allowlist
 `["frost_health_inspect", "grid_finding_submit"]` and no other tools.
+Both tools expose direct schemas using stock `catalogMode: "direct-only"`;
+their policy and invocation checks are unchanged. No global Tool Search
+override or additional discovery/dispatcher tool is required.
 `grid_finding_submit` wraps the unchanged authenticated/CSRF-protected
 `POST /api/frost/grid/findings`; it does not add a bearer-only endpoint or weaken
 browser authentication. Its short-lived service session uses the existing

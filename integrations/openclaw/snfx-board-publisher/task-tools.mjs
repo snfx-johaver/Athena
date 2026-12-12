@@ -232,6 +232,7 @@ export function registerGridFindingTool(api, {
       };
       return {
         name: toolName,
+        catalogMode: "direct-only",
         description: "Queue one bounded ECHO voice observation per native run to GRID only. "
           + "Use measured voice-latency (five latenciesMs), playback-failure (failedChunks), "
           + "or voice-service-failure (HTTP status). No remediation, messages, publication or task dispatch. "

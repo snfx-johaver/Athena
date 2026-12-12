@@ -987,9 +987,11 @@ async function main() {
   }
   assert.equal(registered.repository_inspect.catalogMode, 'direct-only',
     'The existing bounded repository read must expose its exact schema without deferred discovery');
-  for (const name of ['infrastructure_inspect', 'frost_health_inspect', 'nexus_brief_inspect']) {
+  assert.equal(registered.frost_health_inspect.catalogMode, 'direct-only',
+    'ECHO must read telemetry directly without authorizing discovery or a dispatcher');
+  for (const name of ['infrastructure_inspect', 'nexus_brief_inspect']) {
     assert.equal(registered[name].catalogMode, undefined,
-      'The GitHub briefing fix must not change unrelated tool discovery');
+      'Direct ECHO telemetry must not change unrelated tool discovery');
   }
   evidenceFixture = { schema_version: 1, checkedAt: 'invalid', sections: [], kpis: [] };
   await assert.rejects(registered.infrastructure_inspect.execute('fixture', {}), /invalid infrastructure evidence/);
