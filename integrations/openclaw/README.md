@@ -2614,8 +2614,16 @@ ECHO. Generic `frost_tasks` remains main-only and starts background work in
 distinct main sessions. HEARTH Chat uses the separate `agent_handoff` tool for
 long work, restricted to registered ATLAS, ENVOY, CURATOR or NEXUS agents;
 omitting the target selects NEXUS. The server binds each handoff to its active
-HEARTH source run, owned conversation, objective and target, and includes at
-most six recent user/assistant messages. The target task uses Agent experience,
+HEARTH source run, owned conversation, objective and target, and includes a
+bounded copy of that task's original user request rather than later, unscoped
+session history. Earlier Chat context is not copied because this path cannot
+prove a run-specific history cutoff; HEARTH must make the task objective
+self-contained. The complete original request is preserved, and a combined
+input that exceeds 8,000 characters is rejected before task creation rather
+than silently dropping constraints. The source must still be running under a row lock in the
+same repository statement that inserts the child. This is a repository-state
+guarantee, not a distributed transaction with native Gateway cancellation.
+The target task uses Agent experience,
 while its durable report remains tied to the source Chat and is spoken only
 when that same account, conversation and Chat experience are current at a pause.
 Starting another Chat turn interrupts and invalidates active report playback,

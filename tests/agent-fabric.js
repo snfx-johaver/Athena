@@ -3954,11 +3954,25 @@ function memoryRepository() {
         return repository.updateTask(row.id, { status });
       };
       const handoffConversationId = crypto.randomUUID();
+      const sourceProofs = {};
+      for (const owner of ['alice', 'bob']) {
+        const runId = crypto.randomUUID();
+        const source = await repository.createTask({
+          owner, title: 'Source Chat', objective: 'Original request', runtimeId: 'openclaw',
+          agentId: 'hearth', correlationId: crypto.randomUUID(),
+          capabilityProfiles: ['conversation-basic'], sensitivity: 'private',
+          repositoryContext: { nativeAgent: { origin: 'openclaw-native-v1', agentId: 'hearth',
+            conversationId: handoffConversationId, runId, envelope: { experience: 'chat' } } },
+        });
+        await repository.updateTask(source.id, { status: 'running' });
+        sourceProofs[owner] = { sourceTaskId: source.id, sourceRunId: runId };
+      }
       const handoffNative = {
         origin: 'openclaw-native-v1', conversationId: handoffConversationId,
-        executionMode: 'background', chatHandoff: {
+        executionMode: 'background', sessionKey: 'agent:nexus:scoped-report-fixture', chatHandoff: {
           sourceAgentId: 'hearth', sourceExperience: 'chat',
           conversationId: handoffConversationId, targetAgentId: 'nexus',
+          ...sourceProofs.alice,
         },
       };
       const handoffTask = await repository.createTask({
@@ -3971,7 +3985,9 @@ function memoryRepository() {
       const otherHandoff = await repository.createTask({
         owner: 'bob', title: 'Foreign HEARTH handoff', objective: 'Other account fixture',
         runtimeId: 'openclaw', agentId: 'nexus', correlationId: crypto.randomUUID(),
-        capabilityProfiles: ['conversation-basic'], repositoryContext: { nativeAgent: handoffNative },
+        capabilityProfiles: ['conversation-basic'], repositoryContext: { nativeAgent: {
+          ...handoffNative, chatHandoff: { ...handoffNative.chatHandoff, ...sourceProofs.bob },
+        } },
         sensitivity: 'private',
       });
       await repository.updateTask(otherHandoff.id, { status: 'running' });
@@ -4091,6 +4107,19 @@ function memoryRepository() {
       await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
       const repository = createAgentFabricRepository(db);
       const localModel = 'ollama/qwen3.8:27b-q4_K_M';
+      const sourceConversationId = crypto.randomUUID();
+      const sourceRunId = crypto.randomUUID();
+      const choiceSource = await repository.createTask({
+        owner: 'choice-owner', title: 'Source Chat', objective: 'Exact source Chat request',
+        runtimeId: 'openclaw', agentId: 'hearth', parentTaskId: null,
+        correlationId: crypto.randomUUID(), capabilityProfiles: ['conversation-basic'], sensitivity: 'private',
+        repositoryContext: { nativeAgent: { origin: 'openclaw-native-v1', agentId: 'hearth',
+          sessionKey: 'agent:hearth:choice-source', conversationId: sourceConversationId,
+          runId: sourceRunId, envelope: { experience: 'chat' } } },
+      });
+      await repository.updateTask(choiceSource.id, { status: 'running' });
+      const sourceProof = { sourceAgentId: 'hearth', sourceExperience: 'chat',
+        sourceTaskId: choiceSource.id, sourceRunId, conversationId: sourceConversationId };
       const heldBackground = await repository.createTask({
         owner: 'choice-owner', title: 'Held Agent task', objective: 'Read-only fixture',
         runtimeId: 'openclaw', agentId: 'atlas', parentTaskId: null,
@@ -4098,7 +4127,7 @@ function memoryRepository() {
         repositoryContext: { chatModel: localModel,
           nativeAgent: { origin: 'openclaw-native-v1', executionMode: 'background',
             sessionKey: 'agent:atlas:choice-task', conversationId: crypto.randomUUID(),
-            modelChoice: 'pending', envelope: { experience: 'agent' }, chatHandoff: { sourceExperience: 'chat' } } },
+            modelChoice: 'pending', envelope: { experience: 'agent' }, chatHandoff: sourceProof } },
       });
       const waiting = 'Waiting for local model slot';
       assert.equal((await repository.markNativeLocalModelQueued(heldBackground.id, waiting, localModel)).current_activity,
@@ -4112,6 +4141,36 @@ function memoryRepository() {
       assert.equal(await repository.updateQueuedNativeTaskModel(heldBackground.id, 'choice-owner',
         waiting, localModel, 'github-copilot/gpt-5.3-codex'), null,
       'PostgreSQL rejects a competing choice after the atomic state transition');
+      const handoffInput = {
+        owner: 'choice-owner', title: 'Source-guarded handoff', objective: 'Read-only fixture',
+        runtimeId: 'openclaw', agentId: 'atlas', parentTaskId: null,
+        correlationId: crypto.randomUUID(), capabilityProfiles: ['conversation-basic'], sensitivity: 'private',
+        repositoryContext: { nativeAgent: { origin: 'openclaw-native-v1', executionMode: 'background',
+          sessionKey: 'agent:atlas:guarded-task', conversationId: sourceConversationId,
+          envelope: { experience: 'agent' }, chatHandoff: sourceProof } },
+      };
+      assert.equal((await repository.getNativeSourceTask('agent:hearth:choice-source', sourceRunId)).objective,
+        'Exact source Chat request', 'the original source input is available only on the internal source query');
+      for (const status of ['completed', 'cancelled']) {
+        await repository.updateTask(choiceSource.id, { status: 'running' });
+        const prechecked = await repository.getNativeSourceTask('agent:hearth:choice-source', sourceRunId);
+        assert(prechecked);
+        const racingRepository = createAgentFabricRepository({ async query(sql, params) {
+          if (sql.includes('INSERT INTO frost_agent_tasks')) {
+            await repository.updateTask(choiceSource.id, { status });
+          }
+          return db.query(sql, params);
+        } });
+        assert.equal(await racingRepository.createTask({ ...handoffInput, correlationId: crypto.randomUUID() }), null,
+          `a source becoming ${status} at the actual INSERT boundary prevents persistence`);
+      }
+      await repository.updateTask(choiceSource.id, { status: 'running' });
+      const wrongRun = { ...handoffInput, repositoryContext: { nativeAgent: {
+        ...handoffInput.repositoryContext.nativeAgent, chatHandoff: { ...sourceProof, sourceRunId: crypto.randomUUID() },
+      } } };
+      assert.equal(await repository.createTask(wrongRun), null, 'a different source run cannot authorize persistence');
+      assert.equal(await repository.createTask({ ...handoffInput, owner: 'foreign-owner' }), null,
+        'source ownership remains part of the same SQL guard');
       const nativeInput = {
         owner: 'native-owner', title: 'Native turn', objective: 'Native input',
         runtimeId: 'openclaw', agentId: 'main', parentTaskId: null,

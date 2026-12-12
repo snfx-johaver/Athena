@@ -37,7 +37,8 @@ async function check(name, run) {
 }
 
 function routeFixture({ enabled = true, admitted = true, handoffSource = false, modelQueue = false,
-  defaultAgentId = 'main', targetPrimary = 'ollama/qwen3.8:27b-q4_K_M', holdTaskExecutions = false } = {}) {
+  defaultAgentId = 'main', targetPrimary = 'ollama/qwen3.8:27b-q4_K_M',
+  holdTaskExecutions = false, handoffContextGate } = {}) {
   const tasks = new Map();
   const queued = [];
   const inputs = new Map();
@@ -51,15 +52,16 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
   const sourceSessionId = `physical-${sourceAgentId}-session`;
   const env = { SNFX_NATIVE_AGENT_MODE_ENABLED: String(enabled) };
   const nativeConversations = {
-    async readHandoffContext(owner, id, targetAgentId) {
+    async readHandoffContext(owner, id, targetAgentId, source) {
       if (owner !== 'alice' || id !== conversationId
           || !['atlas', 'envoy', 'curator', 'nexus'].includes(targetAgentId)) {
         throw Object.assign(new Error('Handoff context unavailable'), { status: 409 });
       }
+      if (handoffContextGate) await handoffContextGate();
       return { conversationId: id, sessionKey: 'agent:hearth:fixture',
         sessionId: 'physical-hearth-session', sourceAgentId: 'hearth',
-        messages: [{ role: 'user', content: 'Please research this thoroughly' },
-          { role: 'assistant', content: 'I will delegate the detailed comparison.' }] };
+        sourceTaskId: source.taskId, sourceRunId: source.runId,
+        messages: [{ role: 'user', content: source.objective.trim() }] };
     },
   };
   const repository = {
@@ -108,6 +110,12 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
       return task;
     },
     async createTask(input) {
+      const handoff = input.repositoryContext?.nativeAgent?.chatHandoff;
+      if (handoff) {
+        const source = tasks.get(handoff.sourceTaskId);
+        if (!source || source.status !== 'running' || source.owner !== input.owner
+            || source.repository_context.nativeAgent.runId !== handoff.sourceRunId) return null;
+      }
       const task = {
         id: crypto.randomUUID(), owner: input.owner, objective: input.objective,
         agent_id: input.agentId, runtime_id: input.runtimeId, status: 'queued',
@@ -510,10 +518,9 @@ async function voiceTransportControl(source, native) {
       sourceTaskId: parent.id, sourceRunId: native.runId,
       conversationId, targetAgentId: 'nexus',
       objectiveHash: crypto.createHash('sha256').update(params.objective).digest('hex'),
-      contextTurns: 2,
+      contextTurns: 1,
     });
-    assert.match(task.objective, /HEARTH: I will delegate the detailed comparison/);
-    assert.match(task.objective, /User: Please research this thoroughly/);
+    assert.match(task.objective, /User: Keep the chat responsive/);
     assert.equal(first.details.task.correlationId, bodies[0].requestId);
     task.current_activity = 'Waiting for local model slot';
     task.repository_context.nativeAgent.modelChoice = 'pending';
@@ -596,6 +603,38 @@ async function voiceTransportControl(source, native) {
         }
       });
     }
+  }
+  await check('handoff rejects an original request that cannot fit completely instead of dropping its constraints', async () => {
+    const f = routeFixture({ handoffSource: true });
+    const original = 'Keep the original safety constraint. ' + 'x'.repeat(7900) + ' Keep the final constraint.';
+    const { task: parent } = await f.post(nativeInput(original));
+    f.tasks.get(parent.id).status = 'running';
+    const source = parent.repository_context.nativeAgent;
+    const response = await f.native({ operation: 'handoff', requestId: crypto.randomUUID(),
+      source: { sessionKey: source.sessionKey, runId: source.runId },
+      objective: 'Read-only research with a complete original request and all of its safety constraints.' });
+    assert.equal(response.status, 400);
+    assert.match(response.error, /input limit/);
+    assert.equal(f.tasks.size, 1, 'no shortened or constraint-losing task is created');
+  });
+  for (const status of ['completed', 'cancelled']) {
+    await check(`handoff context retrieval cannot admit after the source becomes ${status}`, async () => {
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      let entered;
+      const reading = new Promise(resolve => { entered = resolve; });
+      const f = routeFixture({ handoffSource: true, handoffContextGate: () => { entered(); return gate; } });
+      const { task: parent } = await f.post(nativeInput('This original source request'));
+      f.tasks.get(parent.id).status = 'running';
+      const source = parent.repository_context.nativeAgent;
+      const request = f.native({ operation: 'handoff', requestId: crypto.randomUUID(),
+        source: { sessionKey: source.sessionKey, runId: source.runId }, objective: 'Read-only research' });
+      await reading;
+      f.tasks.get(parent.id).status = status;
+      release();
+      assert.equal((await request).status, 409);
+      assert.equal(f.tasks.size, 1, 'no target task survives the source persistence guard');
+    });
   }
   for (const experience of ['agent', 'chat', 'code']) {
     await check(`frost_tasks start preserves trusted ${experience} origin and its model-choice behavior`, async () => {

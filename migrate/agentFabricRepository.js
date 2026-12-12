@@ -119,12 +119,27 @@ function createAgentFabricRepository(pool) {
              AND COALESCE((p.repository_context->>'handoffChildCount')::int, 0) < 3
              AND (SELECT count(*) FROM frost_agent_tasks c WHERE c.parent_task_id = p.id) < 3
            RETURNING p.id
+         ), handoff_source AS MATERIALIZED (
+           SELECT s.id FROM frost_agent_tasks s
+           WHERE s.id = ($9::jsonb->'nativeAgent'->'chatHandoff'->>'sourceTaskId')::uuid
+             AND s.owner = $1 AND s.runtime_id = 'openclaw' AND s.status = 'running'
+             AND s.parent_task_id IS NULL
+             AND s.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+             AND s.repository_context->'nativeAgent'->>'agentId' = 'hearth'
+             AND s.repository_context->'nativeAgent'->'envelope'->>'experience' = 'chat'
+             AND s.repository_context->'nativeAgent'->>'runId'
+               = $9::jsonb->'nativeAgent'->'chatHandoff'->>'sourceRunId'
+             AND s.repository_context->'nativeAgent'->>'conversationId'
+               = $9::jsonb->'nativeAgent'->'chatHandoff'->>'conversationId'
+           FOR UPDATE
          )
          INSERT INTO frost_agent_tasks
           (owner, title, objective, runtime_id, agent_id, parent_task_id,
            correlation_id, capability_profiles, repository_context, sensitivity)
          SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10
-         WHERE $6::uuid IS NULL OR EXISTS (SELECT 1 FROM parent)
+         WHERE ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM parent))
+           AND ($9::jsonb->'nativeAgent'->'chatHandoff' IS NULL
+             OR EXISTS (SELECT 1 FROM handoff_source))
          ${task.repositoryContext?.nativeAgent?.origin === 'openclaw-native-v1' ? 'ON CONFLICT DO NOTHING' : ''}
          RETURNING ${taskProjection('', true)}`,
         [
@@ -181,7 +196,7 @@ function createAgentFabricRepository(pool) {
 
     async getNativeSourceTask(sessionKey, runId) {
       const { rows } = await pool.query(
-        `SELECT ${taskProjection('t')} FROM frost_agent_tasks t
+        `SELECT ${taskProjection('t', true)} FROM frost_agent_tasks t
          WHERE t.runtime_id = 'openclaw' AND t.status = 'running'
            AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
            AND t.repository_context->'nativeAgent'->>'sessionKey' = $1

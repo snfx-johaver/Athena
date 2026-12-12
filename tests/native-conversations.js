@@ -224,9 +224,22 @@ async function backend() {
     const hearthConversation = await repository.bindNative('alice', {
       ...hearthRow, title: 'HEARTH Chat',
     });
-    const handoffHistory = await service.readHandoffContext('alice', hearthConversation.id, 'atlas');
-    assert.deepEqual(handoffHistory.messages.map(message => message.role), ['user', 'assistant']);
+    const source = { taskId: crypto.randomUUID(), runId, sessionKey: hearthRow.key,
+      sessionId: hearthRow.sessionId, objective: 'The exact original request for this source run' };
+    const historyReads = calls.filter(call => call.method === 'chat.history').length;
+    const handoffHistory = await service.readHandoffContext('alice', hearthConversation.id, 'atlas', source);
+    assert.deepEqual(handoffHistory.messages, [{ role: 'user', content: source.objective }]);
+    assert.equal(handoffHistory.sourceRunId, runId);
+    assert.equal(handoffHistory.sourceTaskId, source.taskId);
+    assert.equal(calls.filter(call => call.method === 'chat.history').length, historyReads,
+      'unscoped later Chat history is never copied into an earlier source handoff');
     assert.equal(handoffHistory.sourceAgentId, 'hearth');
+    const longRequest = 'Keep this first constraint. ' + 'x'.repeat(2000) + ' Keep this final constraint.';
+    const longContext = await service.readHandoffContext('alice', hearthConversation.id, 'atlas',
+      { ...source, objective: longRequest });
+    assert.equal(longContext.messages[0].content, longRequest, 'the entire accepted source request is preserved');
+    await assert.rejects(service.readHandoffContext('alice', hearthConversation.id, 'atlas',
+      { ...source, sessionId: 'subsequent-session' }), error => error.status === 409);
     await assert.rejects(service.readHandoffContext('alice', hearthConversation.id, 'main'),
       error => error.status === 400);
     await assert.rejects(service.readHandoffContext('alice', old.id, 'atlas'),
