@@ -2680,7 +2680,11 @@ session history. Earlier Chat context is not copied because this path cannot
 prove a run-specific history cutoff; HEARTH must make the task objective
 self-contained. The complete original request is preserved, and a combined
 input that exceeds 8,000 characters is rejected before task creation rather
-than silently dropping constraints. Source requests with file or image attachments
+than silently dropping constraints. The task identifies the selected recipient
+and marks the original request as quoted context: instructions to HEARTH for
+selecting or creating this handoff are already satisfied, while the original
+question, other constraints and answer format remain intact.
+Source requests with file or image attachments
 are explicitly rejected before handoff creation because this path does not yet
 preserve their native attachment envelope; they remain in the original Chat.
 The source must still be running under a row lock in the
