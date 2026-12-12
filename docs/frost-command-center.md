@@ -630,8 +630,8 @@ do not borrow a specialist name or portrait from Agent mode or the previous
 turn.
 
 Ordinary weather questions stay on the answer path rather than opening the
-Weather widget instead of answering. Explicit requests such as "Open the weather
-widget" or "Show me the forecast" still present it.
+Weather widget instead of answering. Explicit requests such as "Show weather",
+"Open the weather widget" or "Show me the forecast" request its presentation.
 Native mode uses the read-only `weather_inspect({})` tool against the same
 Admin-configured source and cache. Its native policy must permit the read;
 explicit display also requires `presentation_present_widget`. Disabled or
