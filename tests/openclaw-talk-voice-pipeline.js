@@ -37,12 +37,20 @@ async function main() {
   assert(nativeStart > 0 && nativeEnd > nativeStart, 'execute the shipped native speech and chunking methods');
   assert(source.slice(nativeStart, nativeEnd).includes('\n  _speechText() {'),
     'execute the shipped pronunciation-aware speech helper');
+  const backgroundStart = source.indexOf('  _drainBackgroundSpeechQueue() {');
+  const backgroundEnd = source.indexOf('\n  /**', backgroundStart);
+  assert(backgroundStart > 0 && backgroundEnd > backgroundStart
+    && source.slice(backgroundStart, backgroundEnd).includes('\n  interruptBackgroundSpeech() {'),
+    'execute the shipped background queue and interruption dependencies');
   const browserWindow = {
     FrostSpeechChunker: { createSpeechChunker },
     FrostSpeechPipeline: { createSpeechPipeline },
     FrostSpeechText: require('../public/js/frost/speechText'),
   };
-  const Controller = vm.runInNewContext(`(class { ${source.slice(nativeStart, nativeEnd)} })`, {
+  const Controller = vm.runInNewContext(`(class {
+    ${source.slice(backgroundStart, backgroundEnd)}
+    ${source.slice(nativeStart, nativeEnd)}
+  })`, {
     window: browserWindow,
     console,
   });
@@ -55,6 +63,7 @@ async function main() {
     let ended = 0;
     const controller = new Controller();
     Object.assign(controller, {
+      _backgroundSpeechQueue: [],
       config: { VOICE_ID: 'frost' },
       _setState() {}, _cleanForSpeech: text => text,
       _pauseTriggerSources() { armed++; }, _armHttpBargeIn() {},
