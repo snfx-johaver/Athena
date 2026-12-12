@@ -24,7 +24,9 @@ Use this skill for every Home Assistant read or action.
    in `PRIOR_RESOLVED_HOME_ASSISTANT_CONTEXT`; re-read those entities before an
    action and never expand the set by guessing.
 6. Before an action, verify that every target supports the exact requested
-   property or service. Mark unsupported targets explicitly.
+   property or service. Mark unsupported targets explicitly. Lock and alarm
+   actions require confirmation of the exact effect; confirmation never grants
+   access to an excluded entity or bypasses native permissions.
 7. Execute only the requested effect. Re-read every target afterward and verify
    the exact requested property. A successful transport response or accepted
    service call is not verification.

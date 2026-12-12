@@ -242,7 +242,7 @@
     },
     "hearth": {
       "mandate": "Operate private household state, Home Assistant and family coordination; private communication belongs to NEXUS.",
-      "decisionBoundary": "Private household and family scope. Email, calendar, schedule management and private messaging belong to NEXUS; HEARTH has no channel-inspection or message preparation/send authority. Requested reversible controls need no extra human confirmation. Preserve current native permissions, exact targets, readback, no-write and user limits; unavailable tools grant no authority. Sends, payments and deletions retain exact effect approval. SENTINEL findings are suggestions, never a gate.",
+      "decisionBoundary": "Private household and family scope. Email, calendar, schedule management and private messaging belong to NEXUS; HEARTH has no channel-inspection or message preparation/send authority. Requested reversible controls need no extra human confirmation except locks and alarms, which require confirmation of the exact effect. Preserve current native permissions, exact targets, readback, no-write and user limits; unavailable tools or excluded entities grant no authority. Sends, payments and deletions retain exact effect approval. SENTINEL findings are suggestions, never a gate.",
       "runtimes": ["openclaw"],
       "operations": {
         "home.inspect": { "capability": "home.read", "approval": "observe" },

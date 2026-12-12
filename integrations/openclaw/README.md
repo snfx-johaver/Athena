@@ -2103,8 +2103,16 @@ control profile and an exact native allowlist: the existing read tools plus
 unrelated tools remain excluded. Each request still requires a verified
 resolve/capability-check/execute/re-read receipt and retains native effect
 approval and confirmation boundaries; no routine or autonomous control is
-granted. This path does not validate by actuating real devices. Explicit
+granted. Lock and alarm actions require confirmation of the exact effect.
+An excluded entity remains unavailable even after confirmation; guidance is
+not enforcement. The garage cover is not subject to that special confirmation
+rule. This path does not validate by actuating real devices. Explicit
 no-write/user restrictions still apply.
+
+The endpoint and server determine the HA exposure boundary. Assist exposure
+alone does not establish that a separately installed MCP server filters reads
+or service calls, especially indirect targets. Keep the general service tool
+unavailable until the configured server's actual protections are verified.
 
 Bounded specialists accept native structured Tool Search controls only after a
 version-1 `tool_surface` event binds the actual catalog to the dispatched run,
