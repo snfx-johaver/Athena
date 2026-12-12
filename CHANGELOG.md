@@ -3,6 +3,19 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.117.2](https://github.com/snfx-johaver/Athena/compare/v5.117.1...v5.117.2) (2026-12-12)
+
+
+### Fixed
+
+* cap assembled wake briefing items ([4dbf102](https://github.com/snfx-johaver/Athena/commit/4dbf102bf3dfd082b3720cb903ed394c85700f7b))
+* correlate wake greeting and synthesis logs ([8c5794b](https://github.com/snfx-johaver/Athena/commit/8c5794b79ab5b2b3b493b9302b06b0e818de5baa))
+
+
+### Documentation
+
+* remove garage-specific guidance ([a275e55](https://github.com/snfx-johaver/Athena/commit/a275e55dcb70777cd310b51cdb94821b0502194e))
+
 ## [5.117.1](https://github.com/snfx-johaver/Athena/compare/v5.117.0...v5.117.1) (2026-12-12)
 
 
