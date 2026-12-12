@@ -3328,7 +3328,6 @@ function memoryRepository() {
     const dispatcher = context.module.exports.createAgentDispatcher({ nativeQueuePollMs: 5, service: {
       async recoverStaleTasks() {},
       async nativeForegroundQueueKey(id) { return id.startsWith('local-') ? 'ollama/qwen3.8:27b-q4_K_M' : null; },
-      async isNativeModelChoicePending(id) { return unanswered.has(id); },
       async isNativeForegroundTask(id) { return id.startsWith('local-') || id === 'frontier'; },
       async isNativeForegroundModelAvailable(id) { return available && !unanswered.has(id); },
       async canDispatchTask() { return true; },
@@ -3353,10 +3352,9 @@ function memoryRepository() {
     let waiting = 'local-envoy-session-two';
     assert.equal(dispatcher.queueState(waiting)?.kind, 'native-model',
       'a second lens remains queued behind the active local-model task');
-    await assert.rejects(dispatcher.enqueue('local-curator-session-three'),
-      error => error.code === 'native_model_queue_full');
+    assert.equal(await dispatcher.enqueue('local-curator-session-three'), true);
     assert.equal(dispatcher.queueState(waiting)?.model, 'ollama/qwen3.8:27b-q4_K_M',
-      'the single waiting slot remains reserved for its admitted task');
+      'accepting another waiting task preserves the earlier task and its model');
     finishes.get(started.find(id => id.startsWith('local-')))();
     finishes.get('frontier')();
     await new Promise(setImmediate);
@@ -3366,7 +3364,8 @@ function memoryRepository() {
     finishes.get(waiting)();
     await new Promise(setImmediate);
     await new Promise(setImmediate);
-    await dispatcher.enqueue('local-curator-session-three');
+    assert.equal(started.includes('local-curator-session-three'), true,
+      'additional accepted local work stays queued and starts in order');
     waiting = 'local-nexus-session-four';
     await dispatcher.enqueue(waiting);
     assert.equal(dispatcher.queueState(waiting)?.kind, 'native-model');
@@ -3388,7 +3387,7 @@ function memoryRepository() {
       'availability recovery dispatches the existing task without recreating it');
     finishes.get('local-unavailable')();
     for (const id of unanswered) {
-      assert.equal(started.includes(id), false, 'unanswered choices never execute or consume the selected waiting slot');
+      assert.equal(started.includes(id), false, 'unanswered choices never execute or block selected work');
       assert.equal(await dispatcher.cancel(id), true);
     }
     await dispatcher.close();
@@ -3629,13 +3628,109 @@ function memoryRepository() {
           assert.equal(dispatcher.queueState('same-task'), null, 'an active task cannot also occupy its waiting slot');
           await dispatcher.enqueue('other-task');
           assert.equal(dispatcher.queueState('other-task')?.kind, 'native-model',
-            'the genuine next task can still use the one waiting slot');
+            'the genuine next task can still wait behind active work');
         }
       } finally {
         for (const release of checks) release(true);
         await dispatcher.cancel('same-task');
         await dispatcher.cancel('other-task');
         for (const finish of finishes) finish();
+        await dispatcher.close();
+      }
+    });
+  }
+
+  await check('model selection invalidates old admissions without cancelling the replacement admission', async () => {
+    const { createAgentDispatcher } = require('../lib/jobs/agentDispatch');
+    const checks = [];
+    const started = [];
+    let checking;
+    const bothChecking = new Promise(resolve => { checking = resolve; });
+    let replacementChecking;
+    const replacementCheck = new Promise(resolve => { replacementChecking = resolve; });
+    let releaseReplacement;
+    let finish;
+    let frontier = false;
+    const dispatcher = createAgentDispatcher({ nativeQueuePollMs: 60_000, service: {
+      async recoverStaleTasks() {},
+      async nativeForegroundQueueKey() { return frontier ? null : 'ollama/shared-model'; },
+      async isNativeForegroundTask() { return true; },
+      async canDispatchTask() {
+        if (!frontier) return true;
+        replacementChecking();
+        return new Promise(resolve => { releaseReplacement = resolve; });
+      },
+      async isNativeForegroundModelAvailable() {
+        return new Promise(resolve => {
+          checks.push(resolve);
+          if (checks.length === 2) checking();
+        });
+      },
+      async executeTask() {
+        started.push(frontier ? 'frontier' : 'local');
+        await new Promise(resolve => { finish = resolve; });
+      },
+    } });
+    dispatcher.start();
+    const first = dispatcher.enqueue('same-task');
+    const duplicate = dispatcher.enqueue('same-task');
+    let replacement;
+    try {
+      await bothChecking;
+      checks[0](false);
+      await first;
+      assert.equal(await dispatcher.cancel('same-task'), true);
+      frontier = true;
+      replacement = dispatcher.enqueue('same-task');
+      await replacementCheck;
+      checks[1](false);
+      const staleResult = await duplicate;
+      releaseReplacement(true);
+      assert.equal(await replacement, true);
+      await new Promise(setImmediate);
+      assert.deepEqual(started, ['frontier'], 'the stale local admission cannot reclaim the selected frontier task');
+      assert.equal(staleResult, false, 'the cancelled admission cannot report renewed ownership');
+      assert.equal(dispatcher.queueState('same-task'), null);
+    } finally {
+      for (const release of checks) release(false);
+      releaseReplacement?.(true);
+      await Promise.allSettled([first, duplicate, replacement]);
+      finish?.();
+      await dispatcher.close();
+    }
+  });
+
+  for (const [kind, gate] of [['local', 'dispatch'], ['local', 'availability'],
+    ['foreground', 'dispatch'], ['background', 'dispatch']]) {
+    await check(`closing fences ${kind} enqueue awaiting ${gate}`, async () => {
+      const { createAgentDispatcher } = require('../lib/jobs/agentDispatch');
+      const started = [];
+      let release;
+      const deferred = new Promise(resolve => { release = resolve; });
+      let checking;
+      const checkStarted = new Promise(resolve => { checking = resolve; });
+      const wait = () => { checking(); return deferred; };
+      const dispatcher = createAgentDispatcher({ service: {
+        async recoverStaleTasks() {},
+        async nativeForegroundQueueKey() { return kind === 'local' ? 'ollama/shared-model' : null; },
+        async isNativeForegroundTask() { return kind !== 'background'; },
+        async canDispatchTask() { return gate === 'dispatch' ? wait() : true; },
+        async isNativeForegroundModelAvailable() { return wait(); },
+        async executeTask(id) { started.push(id); },
+      } });
+      dispatcher.start();
+      const admission = dispatcher.enqueue('late-task');
+      try {
+        await checkStarted;
+        await dispatcher.close();
+        release(true);
+        assert.equal(await admission, false, 'shutdown invalidates the unfinished admission');
+        await new Promise(setImmediate);
+        assert.deepEqual(started, [], 'no admission may execute after close has returned');
+        assert.equal(dispatcher.ownsTask('late-task'), false);
+      } finally {
+        release(true);
+        await admission;
         await dispatcher.close();
       }
     });

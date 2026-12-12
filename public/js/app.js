@@ -12186,11 +12186,9 @@
                 }
                 if (isMcpRoutingFailure(route)) throw new Error(mcpRoutingFailureMessage(route));
                 if (!route || route.route === 'agent') {
-                  var delegated = isExplicitAgentDelegation(text);
-                  var chatTask = doAgentTask(text, 'voice', 'openclaw', signal, {
-                    attachments: attachments, backgroundTask: delegated,
+                  return doAgentTask(text, 'voice', 'openclaw', signal, {
+                    attachments: attachments,
                   }, options?.voiceTiming);
-                  return delegated ? acknowledgeBackgroundTask(chatTask, text) : chatTask;
                 }
                 var routedLast = chatHistory[chatHistory.length - 1];
                 if (!routedLast || routedLast.role !== 'user' || routedLast.content !== text) {

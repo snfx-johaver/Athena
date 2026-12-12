@@ -647,9 +647,9 @@ is unchanged. These changes require deploying Athena and applying the reviewed
 native configuration/guidance; they do not modify a running Gateway by themselves.
 
 Agent local-model tasks wait for an explicit local/frontier answer even when
-the local model is available. Unanswered choice receipts do not consume the
-model's one waiting execution slot; selected local work still shares one active
-and one waiting slot across lenses and sessions. Foreground Auto preserves the
+the local model is available. Unanswered choices and selected local work stay
+queued without a one-waiter ceiling; only one task executes on the model across
+lenses and sessions. Foreground Auto preserves the
 owned Agent session's effective model. A model-less Chat handoff instead resolves
 the target specialist's configured local primary, never the source Chat model;
 if no canonical local primary resolves, creation fails explicitly rather than
@@ -2637,6 +2637,42 @@ SDK. Preserve private configuration, tokens, 0600 spool and ownership.
 prepare/finalize run identity binds the task facade.
 
 Athena app updates do not install native bundles or change OpenClaw.
+For an existing Gateway, activate this handoff capability separately:
+
+1. Package from the exact reviewed release revision into a new staging directory
+   using the command above and retain its JSON manifest privately. Check the
+   complete closure, including `index.mjs`, `task-tools.mjs`,
+   `openclaw.plugin.json` and packaged dependencies, against those hashes.
+   The plugin package version alone does not identify this source revision.
+2. Back up the installed extension, its private configuration and receipt spool.
+   Compare the installed file inventory and shared-file hashes before changing
+   anything. Extra dependencies or modified presentation/contracts require
+   provenance and compatibility review; do not force-install, delete extras,
+   or overwrite existing behavior with an unqualified closure.
+3. After that review, install the complete closure in a new persistent native
+   extension directory through the stock plugin lifecycle. Merge that path
+   into `plugins.load.paths`; preserve other paths and any explicit
+   `plugins.allow` entries. Enable `plugins.entries.snfx-board-publisher.enabled`,
+   preserve `nativePrimary` and existing hook permissions, and grant the exact
+   optional `agent_handoff` tool to HEARTH through its supported tool policy.
+   Do not grant the whole publisher or broaden other agents' tool groups.
+   Reuse the private board endpoint and OpenClaw-only action credential;
+   the board-ingest credential is not task authorization.
+4. Run `openclaw config validate`. The native lifecycle owner, not the Athena
+   app updater, then reloads/restarts the Gateway under the installation's normal
+   guarded procedure. Keep the prior directory and configuration available for
+   rollback; do not patch OpenClaw core or its internal databases.
+5. Read the actual HEARTH Chat session's `tools.effective` inventory and discover
+   `agent_handoff` with `tool_search`; inspect its returned schema before use.
+   It must require an objective of at most 2,000 characters, expose only ATLAS,
+   ENVOY, CURATOR and NEXUS targets, and default an omitted target to NEXUS.
+   Verify stock context-v2 prepare/finalize authority and exact session/run
+   binding; a manifest entry or plugin-load log is not effective-tool evidence.
+   Check non-HEARTH grants and rejection of non-Chat, stale, foreign and completed
+   source runs. Only after owner-authorized live acceptance, use harmless
+   read-only work to verify one correlated held task, explicit model selection
+   and pause-gated report-back; never use real device actions or publishing.
+
 Qualify optional `sessions.steerTarget`/`sessions.steerActive`, stock
 `gateway.sessionControl.steeringEnabled` and eligible personal-source session
 write authority; operator scopes alone are insufficient. Missing support

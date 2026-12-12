@@ -37,14 +37,18 @@ async function check(name, run) {
 }
 
 function routeFixture({ enabled = true, admitted = true, handoffSource = false, modelQueue = false,
-  defaultAgentId = 'main', targetPrimary = 'ollama/qwen3.8:27b-q4_K_M' } = {}) {
+  defaultAgentId = 'main', targetPrimary = 'ollama/qwen3.8:27b-q4_K_M', holdTaskExecutions = false } = {}) {
   const tasks = new Map();
   const queued = [];
   const inputs = new Map();
   const steering = [];
   const executedModels = [];
+  const finishes = new Map();
   const modelCalls = [];
   const localModel = 'ollama/qwen3.8:27b-q4_K_M';
+  const sourceAgentId = handoffSource ? 'hearth' : 'main';
+  const sourceSessionKey = `agent:${sourceAgentId}:fixture`;
+  const sourceSessionId = `physical-${sourceAgentId}-session`;
   const env = { SNFX_NATIVE_AGENT_MODE_ENABLED: String(enabled) };
   const nativeConversations = {
     async readHandoffContext(owner, id, targetAgentId) {
@@ -117,15 +121,15 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
   const modelConversations = createNativeConversations({
     repository: { async getMetadata(owner, id) {
       return owner === 'alice' && id === conversationId ? {
-        native_agent_id: 'hearth', native_session_key: 'agent:hearth:fixture',
-        native_session_id: 'physical-hearth-session',
+        native_agent_id: sourceAgentId, native_session_key: sourceSessionKey,
+        native_session_id: sourceSessionId,
       } : null;
     } },
     connect: async () => ({ methods: ['agents.list', 'sessions.describe', 'config.get'], stop() {},
       async request(method) {
         modelCalls.push(method);
         if (method === 'sessions.describe') return { session: {
-          agentId: 'hearth', key: 'agent:hearth:fixture', sessionId: 'physical-hearth-session',
+          agentId: sourceAgentId, key: sourceSessionKey, sessionId: sourceSessionId,
           modelProvider: 'ollama', model: 'source-chat:4b',
         } };
         if (method === 'agents.list') return { defaultId: defaultAgentId,
@@ -142,9 +146,9 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
   const service = createAgentFabric({
     repository, env,
     readConversation: async (owner, id) => owner === 'alice' && id === conversationId
-      ? handoffSource ? { mode: 'agent', provider: 'openclaw', native_agent_id: 'hearth',
-        native_session_key: 'agent:hearth:fixture',
-        native_session_id: 'physical-hearth-session' } : { mode: 'agent' } : null,
+      ? handoffSource || modelQueue ? { mode: 'agent', provider: 'openclaw', native_agent_id: sourceAgentId,
+        native_session_key: sourceSessionKey,
+        native_session_id: sourceSessionId } : { mode: 'agent' } : null,
     ...(modelQueue ? { resolveQuickModel: (owner, id, targetAgentId) => targetAgentId
       ? modelConversations.configuredAgentModel(owner, id, targetAgentId)
       : modelConversations.conversationModel(owner, id) } : {}),
@@ -177,6 +181,9 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
       const task = tasks.get(id);
       task.status = 'running';
       executedModels.push({ id, model: task.repository_context.chatModel });
+      if (holdTaskExecutions && task.repository_context.nativeAgent.executionMode === 'background') {
+        await new Promise(resolve => finishes.set(id, resolve));
+      }
     },
   } }) : { async enqueue(id) { queued.push(id); } };
   service.setDispatcher(dispatcher);
@@ -188,7 +195,7 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
     requireToken: runtimeAuth,
     writeLimiter(_req, _res, next) { next(); } });
   return {
-    tasks, queued, service, steering, dispatcher, executedModels, modelCalls, localModel,
+    tasks, queued, service, steering, dispatcher, executedModels, modelCalls, localModel, finishes,
     native(body, authenticated = true, token = nativeActionToken) {
       return new Promise((resolve, reject) => {
         const res = {
@@ -590,6 +597,84 @@ async function voiceTransportControl(source, native) {
       });
     }
   }
+  for (const experience of ['agent', 'chat', 'code']) {
+    await check(`frost_tasks start preserves trusted ${experience} origin and its model-choice behavior`, async () => {
+      const { registerTaskTools } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');
+      const f = routeFixture({ modelQueue: true });
+      try {
+        const { task: parent } = await f.post({ ...nativeInput('Keep the source turn responsive'),
+          experience, model: 'github-copilot/frontier-fixture',
+          ...(experience === 'code' ? { codeContext: { projectId: conversationId } } : {}) });
+        await new Promise(setImmediate);
+        const source = f.tasks.get(parent.id).repository_context.nativeAgent;
+        let factory;
+        registerTaskTools({ registerTool(value) { factory = value; } }, {
+          endpoint: 'https://fixture.invalid/api/frost/boards', token: nativeActionToken,
+          fetchImpl: async (_url, init) => {
+            const response = await f.native(JSON.parse(init.body), true, init.headers.authorization.slice(7));
+            return { ok: response.status < 400, json: async () => response };
+          },
+        });
+        const context = { agentId: 'main', sessionKey: source.sessionKey,
+          sessionId: 'physical-parent', assertInvocationCurrent() {} };
+        const tool = factory.create(context);
+        const params = { operation: 'start', objective: 'Read-only background research' };
+        const prepared = tool.prepareBeforeToolCallParams(params, {
+          toolCallId: 'start-child', hookContext: { ...context, runId: source.runId },
+        });
+        const result = (await tool.execute('start-child',
+          tool.finalizeBeforeToolCallParams(params, prepared))).details;
+        assert.equal(result.ok, true, JSON.stringify(result));
+        const child = f.tasks.get(result.task.id);
+        assert.equal(child.repository_context.nativeAgent.envelope.experience, experience);
+        if (experience === 'agent') {
+          assert.equal(child.repository_context.nativeAgent.modelChoice, 'pending');
+          assert.equal(child.repository_context.chatModel, 'ollama/source-chat:4b',
+            'a new Agent task asks independently instead of inheriting the parent frontier choice');
+          assert.equal(f.executedModels.some(entry => entry.id === child.id), false);
+        } else {
+          await new Promise(setImmediate);
+          assert.equal(child.repository_context.nativeAgent.modelChoice, undefined);
+          assert.equal(child.repository_context.chatModel, 'github-copilot/frontier-fixture');
+          assert.equal(f.executedModels.filter(entry => entry.id === child.id).length, 1);
+        }
+      } finally {
+        await f.dispatcher.close();
+      }
+    });
+  }
+  await check('three accepted handoffs can all choose local while only one task executes', async () => {
+    const f = routeFixture({ handoffSource: true, modelQueue: true, holdTaskExecutions: true });
+    try {
+      const { task: parent } = await f.post(nativeInput('Keep the source Chat open'));
+      f.tasks.get(parent.id).status = 'running';
+      const source = parent.repository_context.nativeAgent;
+      const children = [];
+      for (let index = 0; index < 3; index++) {
+        const result = await f.native({ operation: 'handoff', requestId: crypto.randomUUID(),
+          source: { sessionKey: source.sessionKey, runId: source.runId },
+          targetAgentId: 'nexus', objective: `Read-only research ${index}` });
+        assert.equal(result.status, 200);
+        children.push(result.task.id);
+      }
+      for (const id of children) {
+        const selected = await f.service.routeQueuedNativeTaskModel(id, 'local', 'alice');
+        assert.equal(selected.ok, true, 'waiting locally retains every accepted task rather than failing a later choice');
+      }
+      await new Promise(setImmediate);
+      assert.deepEqual(children.map(id => f.tasks.get(id).status), ['running', 'queued', 'queued']);
+      for (let index = 0; index < children.length; index++) {
+        assert.deepEqual(f.executedModels.filter(entry => children.includes(entry.id)).map(entry => entry.id),
+          children.slice(0, index + 1), 'selected local tasks execute one at a time in queue order');
+        f.finishes.get(children[index])();
+        await new Promise(setImmediate);
+        await new Promise(setImmediate);
+      }
+    } finally {
+      for (const finish of f.finishes.values()) finish();
+      await f.dispatcher.close();
+    }
+  });
   await check('non-default foreground Agent Auto retains its owned session model without the Quick default-agent guard', async () => {
     const f = routeFixture({ handoffSource: true, modelQueue: true, defaultAgentId: 'main' });
     try {
@@ -843,6 +928,51 @@ async function voiceTransportControl(source, native) {
       assert.equal(result.ok, true, JSON.stringify(result));
       assert.equal(f.calls.some(call => call.method === 'sessions.abort'), false);
       assert.equal(f.lifecycle.filter(event => event.presentation).length, 0);
+    }
+  });
+  await check('actual text and voice routing keep delegated Chat parents foreground with background enabled', async () => {
+    const source = read('public/js/app.js');
+    const voiceStart = source.indexOf('      window._frostTryAgentTask = function(text, options) {');
+    const voiceEnd = source.indexOf('\n      function openNativeBrowser(', voiceStart);
+    const textStart = source.indexOf('      function sendMessage() {');
+    const textEnd = source.indexOf("\n      sendBtn.addEventListener('click', sendMessage);", textStart);
+    assert(voiceStart > 0 && voiceEnd > voiceStart && textStart > 0 && textEnd > textStart);
+    for (const surface of ['text', 'voice']) {
+      for (const [experience, delegated, route] of [['chat', true, 'agent'], ['chat', false, 'agent'],
+        ['chat', false, 'conversation'], ['agent', true, 'agent']]) {
+        const tasks = [];
+        let acknowledgements = 0;
+        const text = delegated ? 'Ask ATLAS to research the topic' : 'Read-only research question';
+        const context = vm.createContext({
+          window: { SNFXNativeAgentModeEnabled: true, FrostPersona: { simpleCommandKind: () => null } },
+          experience, forgeCodePath: 'quick', backgroundTasksEnabled: true,
+          historyClearGeneration: 0, browserConversationGeneration: 0,
+          isStreaming: false, historyClearing: false, inputEl: { value: text, style: {} },
+          sendBtn: {}, chatHistory: [], nativeComposer: { prepare: () => [] },
+          handleBackgroundTaskCommand: () => null, isExplicitAgentDelegation: () => delegated,
+          queueNativeBrowserNavigation: () => null, tryNativeBrowserNavigation: () => null,
+          isExplicitBrowserTask: () => false, appendMessage() {}, persistDurableMessage() {},
+          resolveMcpTurnRoute: async () => ({ route }), isMcpRoutingFailure: () => false,
+          currentProvider: 'openclaw', publishRequestPath() {}, doChat: async () => {},
+          doAgentTask: (...args) => { tasks.push(args); return Promise.resolve({ status: 'done' }); },
+          acknowledgeBackgroundTask: task => { acknowledgements++; return task; },
+        });
+        vm.runInContext(source.slice(surface === 'voice' ? voiceStart : textStart,
+          surface === 'voice' ? voiceEnd : textEnd), context);
+        if (surface === 'voice') await context.window._frostTryAgentTask(text, {});
+        else {
+          context.sendMessage();
+          await new Promise(setImmediate);
+        }
+        if (experience === 'chat' && route === 'conversation') assert.equal(tasks.length, 0);
+        else {
+          assert.equal(tasks.length, 1, `${surface}/${experience}/${delegated} submits once`);
+          assert.equal(tasks[0][4]?.backgroundTask === true, experience === 'agent',
+            `${surface}/${experience}/${delegated} preserves the correct parent lifetime`);
+        }
+        assert.equal(acknowledgements, surface === 'voice' && experience === 'agent' ? 1 : 0,
+          'Chat parents cannot emit generic background acknowledgements alongside child reporting');
+      }
     }
   });
   await check('native text submits the original request once without independently opening widgets', () => {
