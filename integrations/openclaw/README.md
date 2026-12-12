@@ -71,6 +71,12 @@ overrides; disabled weather and failed source reads remain errors, not empty
 forecasts. Native tool policy must allow this read for ordinary weather answers
 and `presentation_present_widget` for explicit display requests.
 
+The small `agent_handoff` schema is also direct-only so HEARTH Chat can hand
+long-running work to a specialist without a deferred search/describe/dispatch
+loop. It remains optional and subject to native tool policy; current HEARTH
+source authority, bounded context, idempotency and target validation are unchanged.
+This does not expose specialist or device tools more broadly.
+
 `presentation_catalog` returns complete widget IDs, titles and enabled states by
 default, without duplicating layout/image/description metadata in model context.
 Request `detail: "full"` explicitly when that metadata is needed. The

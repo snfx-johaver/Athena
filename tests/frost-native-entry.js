@@ -583,6 +583,12 @@ async function voiceTransportControl(source, native) {
       const final = tool.finalizeBeforeToolCallParams(params, prepared);
       return tool.execute(toolCallId, final);
     }
+    assert.equal(tool.catalogMode, 'direct-only',
+      'HEARTH must see the handoff schema without a deferred search/describe/dispatch loop');
+    const foreign = factory.create({ ...context, agentId: 'nexus' });
+    assert.throws(() => foreign.prepareBeforeToolCallParams(
+      { objective: 'Attempt a handoff outside HEARTH' }, { toolCallId: 'foreign', hookContext },
+    ), /current native HEARTH invocation authority/);
     const params = { objective: 'Compare the options and report the recommendation' };
     const first = await invoke(params, 'handoff-call');
     assert.equal(first.details.ok, true, JSON.stringify(first.details));

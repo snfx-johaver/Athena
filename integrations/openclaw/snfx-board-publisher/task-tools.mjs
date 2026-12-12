@@ -112,6 +112,7 @@ export function registerHandoffTool(api, { endpoint, token, timeoutMs = 10000, f
       };
       return {
         name: handoffName,
+        catalogMode: "direct-only",
         description: "Hand long-running work from HEARTH Chat to one registered specialist lens. "
           + "Use NEXUS when the best lens is unclear. Give a self-contained objective with relevant prior constraints; "
           + "only the original source request is attached, not earlier Chat history. "
