@@ -3,6 +3,24 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.118.0](https://github.com/snfx-johaver/Athena/compare/v5.117.2...v5.118.0) (2026-12-12)
+
+
+### Added
+
+* **echo:** bind GRID-only session to native invocation [skip release] ([8181a32](https://github.com/snfx-johaver/Athena/commit/8181a32d4b0aaea25ca84b68dc8c78648868f4f7))
+* **publisher:** add native validation-only board checks ([#727](https://github.com/snfx-johaver/Athena/issues/727)) ([e5f84aa](https://github.com/snfx-johaver/Athena/commit/e5f84aaef6db8d7f65eb1f5643dc5dc8b77d5bde))
+
+
+### Fixed
+
+* **release:** support guarded deferred release recovery ([#730](https://github.com/snfx-johaver/Athena/issues/730)) ([8a45bdd](https://github.com/snfx-johaver/Athena/commit/8a45bdd34980e7a76dd97aefe183dfa177f6d9a9))
+
+
+### Documentation
+
+* **echo:** document GRID service-session module ([6f00cb4](https://github.com/snfx-johaver/Athena/commit/6f00cb4a12813b825ccbd7459d7cb58f70bcc05c))
+
 ## [5.117.2](https://github.com/snfx-johaver/Athena/compare/v5.117.1...v5.117.2) (2026-12-12)
 
 
