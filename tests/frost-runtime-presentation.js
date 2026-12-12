@@ -912,6 +912,7 @@ async function main() {
   assert.deepEqual(Object.keys(guidance), ['appendContext'],
     'Authorized prompt-build hooks accept turn context, not appendSystemContext');
   assert.match(guidance.appendContext, /presentation_present_widget/);
+  assert.match(guidance.appendContext, /'show weather' or 'show the weather'.*open the weather widget/);
   assert.match(guidance.appendContext, /directly available tool.*never through dispatch_action/);
   assert.match(guidance.appendContext, /not an account inventory/);
   assert.match(guidance.appendContext, /single-sentence acknowledgement/);
@@ -932,6 +933,7 @@ async function main() {
     allows: name => ['presentation_present_widget', 'weather_inspect'].includes(name), assertActive() {},
   } });
   assert.match(weatherGuidance.appendContext, /weather_inspect with \{\}/);
+  assert.match(weatherGuidance.appendContext, /weather questions without a display request/);
   assert.match(weatherGuidance.appendContext, /without opening a view unless explicitly asked/);
   assert.throws(() => promptHook(privateTripwire, { toolAuthority: {
     allows: () => true, assertActive() { throw Error('revoked'); },
@@ -1075,6 +1077,17 @@ async function main() {
       'The final acknowledgement must describe the requested view, not assert source freshness or offer more work');
   }
   await assert.rejects(invoke('presentation_present_widget', { widgetId: 'weather', behavior: ['open'] }), /disabled/);
+  assert.match(registered.presentation_present_widget.description, /'Show weather' means open the weather widget/);
+  fixture = { ...catalog, catalog: catalog.catalog.map(widget =>
+    widget.id === 'weather' ? { ...widget, enabled: true } : widget) };
+  const beforeWeatherPresentation = requests.length;
+  const shownWeather = await invoke('presentation_present_widget', { widgetId: 'weather', behavior: ['open'] });
+  assert.equal(shownWeather.details.presentation.widgetId, 'weather');
+  assert.equal(shownWeather.details.status, 'requested');
+  assert.equal(shownWeather.details.acknowledgement, 'Opening the Weather view.');
+  assert.deepEqual(requests.slice(beforeWeatherPresentation).map(request => new URL(request.url).pathname),
+    ['/api/frost/presentation/catalog'], 'Showing weather must not read or invent weather data');
+  fixture = catalog;
   await assert.rejects(invoke('presentation_present_widget', { widgetId: 'invented', behavior: ['open'] }), /Unknown/);
   await assert.rejects(invoke('presentation_present_widget', { widgetId: 'clock', behavior: ['delete'] }), /not allowed/);
   await assert.rejects(invoke('presentation_present_widget', { widgetId: 'clock', behavior: ['open'], html: '<b>x</b>' }), /Invalid/);
