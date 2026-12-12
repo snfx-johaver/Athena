@@ -11,6 +11,14 @@ merge commit message. This skips only the Release job, not CI or regression.
 It does not change the installed app; delivery still requires a later signed
 release and the normal update procedure.
 
+To release deferred source without another source change, manually run the
+Release workflow on `main` (`gh workflow run release.yml --ref main`). Manual
+dispatch intentionally overrides the push-only skip marker, but cannot publish
+from another ref. It retains full Regression, exact-revision checkout, serialized
+execution, signed packaging and the fresh-main/atomic-push guards. Inspect existing
+runs first: a normal merge already starts a release, so do not also dispatch one
+for that same delivery.
+
 PR and push CI run `npm run ci:fast`, which includes the build. Signed releases
 retain the complete Regression workflow on the exact source revision, including
 unit, security integration, dependency audit and offline secrets scan.

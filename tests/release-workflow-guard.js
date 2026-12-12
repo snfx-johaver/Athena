@@ -120,10 +120,16 @@ ok(on && on.push && Array.isArray(on.push.branches) && on.push.branches.includes
 ok(on && on.push && on.push.paths === undefined && on.push['paths-ignore'] === undefined,
   'the release trigger has no path filter that could silently skip a required release',
   JSON.stringify(on && on.push));
+ok(on && Object.prototype.hasOwnProperty.call(on, 'workflow_dispatch'),
+  'an operator can explicitly release deferred source through manual dispatch');
 
-function shouldRelease(message) {
+function shouldRelease(message, { ref = 'refs/heads/main', eventName = 'push' } = {}) {
   return vm.runInNewContext(doc.jobs.release.if, {
-    github: { event: { head_commit: { message } } },
+    github: {
+      ref,
+      event_name: eventName,
+      event: eventName === 'workflow_dispatch' ? {} : { head_commit: { message } },
+    },
     startsWith: (text, prefix) => text.toLowerCase().startsWith(prefix.toLowerCase()),
     contains: (text, fragment) => text.toLowerCase().includes(fragment.toLowerCase()),
     always: () => true,
@@ -141,6 +147,13 @@ ok(shouldRelease('feat(web): update music catalogue [SKIP RELEASE]') === false,
   'the marker follows GitHub expression case-insensitive matching');
 ok(shouldRelease('feat(web): update music catalogue [skip releases]') === true,
   'similar text is not an explicit skip-release marker');
+ok(shouldRelease(undefined, { eventName: 'workflow_dispatch' }) === true,
+  'manual main dispatch releases deferred source without requiring a push payload');
+ok(shouldRelease('feat: deferred [skip release]', {
+  eventName: 'workflow_dispatch', ref: 'refs/heads/recovery',
+}) === false, 'manual dispatch cannot publish from a non-main ref');
+ok(shouldRelease('feat: recovery', { ref: 'refs/heads/recovery' }) === false,
+  'the release job itself refuses non-main push refs');
 
 // --- the claim ---------------------------------------------------------------
 const v = serialisationVerdict(doc);

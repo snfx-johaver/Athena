@@ -8,6 +8,7 @@ on:
     # Do not add paths/paths-ignore here. Any merge to main can change the
     # release inputs (including package metadata or changelog state), and
     # filtering it would silently skip a required release run.
+  workflow_dispatch:
 
 # SERIALISED. This workflow is not idempotent and not commutative: it bumps
 # package.json, writes CHANGELOG.md, creates an annotated tag and then runs
@@ -70,8 +71,10 @@ jobs:
     needs: regression
     # Release commits prevent loops; an explicit merge marker skips only release.
     if: >-
-      !startsWith(github.event.head_commit.message, 'chore(release):') &&
-      !contains(github.event.head_commit.message, '[skip release]')
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (!startsWith(github.event.head_commit.message, 'chore(release):') &&
+      !contains(github.event.head_commit.message, '[skip release]')))
     runs-on: ubuntu-latest
     # Packaging now includes two image builds and compressed signed archives.
     # The 60-minute ceiling covers this work; the figures below describe the
