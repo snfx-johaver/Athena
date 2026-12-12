@@ -194,6 +194,8 @@ check('CONTROL: the page-load arming line is present in Frost.js', () => {
 });
 
 check('command-centre navigation preserves one pending wake greeting', () => {
+  assert.match(appSource, /sessionStorage\.setItem\('frost:wake-handoff', 'pending'\);[\s\S]*?window\.location\.assign\('\/frost'\);/,
+    'the homepage launcher must request a wake before navigating');
   assert.notStrictEqual(frostSource.indexOf(WAKE_HANDOFF_KEY), -1,
     'the wake handoff key is missing');
   assert.match(
