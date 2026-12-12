@@ -6,7 +6,7 @@
 
 Use only the current agent's stock per-agent allowlist, max 15 tools. Tool Search discovers permitted capabilities, not authority. Use the stock native Browser in Agent only, never Chat. Always ask "wait locally or frontier?" before local 27B execution, even when it is available. No answer retains the queued task without starting; an explicit local choice releases the choice hold but still waits for model availability and the shared slot. Frontier requires the owner's explicit choice per task; automatic fallback is disabled. Chat-origin handoffs expose the same choice while preserving their Chat report-back. Agent-initiated work replies in Agent only; only Chat-origin tasks report back to Chat.
 
-HEARTH home control excludes locks, alarms and the garage cover; route these to Agent with native approval. Do not use a broad control tool unless a supported effective filter enforces these exclusions.
+HEARTH home control excludes locks and alarms; route these to Agent with native approval. Do not use a broad control tool unless a supported effective filter enforces these exclusions.
 
 ## Schema & Browser
 

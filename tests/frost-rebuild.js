@@ -148,26 +148,24 @@ check('personas compose context without tool authority or worker claims', () => 
   assert.equal(result.grantsAuthority, false);
   assert.deepEqual(result.personas.map(persona => persona.name), ['HEARTH', 'GRID']);
   assert.equal(PERSONAS.length, 12);
-  assert.match(PERSONAS.find(persona => persona.id === 'hearth').method, /NEXUS lens/);
-  assert.doesNotMatch(PERSONAS.find(persona => persona.id === 'hearth').method, /Coordinate with NEXUS/);
+  assert.match(PERSONAS.find(persona => persona.id === 'hearth').method, /Route mail, calendar, commitments and private communication to NEXUS/);
   assert(Object.isFrozen(result.personas[0]));
   assert.throws(() => personaContext(['grid', 'grid']), /distinct/);
   assert.throws(() => personaContext(['invented']), /Unknown/);
   assert.throws(() => personaContext([]), /distinct/);
 });
 check('Frost policy is goal-led and preserves the native authority boundary', () => {
-  assert.match(FROST_GUIDANCE, /primary agent/);
+  assert.match(FROST_GUIDANCE, /HEARTH is the Chat agent/);
   assert.match(FROST_GUIDANCE, /SNFX\/Athena owns the experience and presentation/);
   assert.match(FROST_GUIDANCE, /credentials and effect authority stay at native tool and source boundaries/);
   assert.match(FROST_GUIDANCE, /ACT > OBSERVE > ADAPT/);
   assert.match(FROST_GUIDANCE, /dynamically compose relevant permitted tools and skills/);
-  assert.match(FROST_GUIDANCE, /Ask only before external send, pay or delete through native approval controls/);
+  assert.match(FROST_GUIDANCE, /Ask before external send, pay, delete and sensitive home controls through native approval controls/);
   assert.match(FROST_GUIDANCE, /Workers are isolated execution contexts/);
   assert.match(FROST_GUIDANCE, /main's private memory/);
   assert.match(FROST_GUIDANCE, /Microsoft 365 means the family tenant: Mail, Calendar, OneDrive and To Do, not Teams/);
-  assert.match(FROST_GUIDANCE, /SENTINEL queues fixes for GRID and never blocks Frost/);
-  assert.match(FROST_GUIDANCE, /NEXUS chooses a fast answer or a task/);
-  assert.match(FROST_GUIDANCE, /ECHO is a passive voice-latency and playback-quality monitor outside conversation turns/);
+  assert.match(FROST_GUIDANCE, /SENTINEL and ECHO are passive agents outside conversation turns: they never reply or block Frost, and write only to the GRID queue/);
+  assert.match(FROST_GUIDANCE, /NEXUS, ATLAS, ENVOY, CURATOR, AUREUS and PULSE are Agent personas/);
   assert.match(FROST_GUIDANCE, /Live source > Keeper fact > recall/);
   assert.doesNotMatch(FROST_GUIDANCE, /\bHUB\b|\bScout\b/);
   for (const guidance of [FROST_GUIDANCE, FROST_CONTEXT_SKILL, CAPABILITY_COMPOSITION_SKILL]) {
@@ -578,7 +576,7 @@ check('no production credentials appear in active staging files', () => {
   assert.equal(stage.config.gateway.bind, 'loopback');
   assert.notEqual(stage.config.gateway.port, fixture.gateway.port);
 });
-check('all agents use one verified identity and voice, not legacy specialist prompts', () => {
+check('rehearsal projects persona-agent guidance and a verified shared voice', () => {
   for (const id of stage.manifest.retainedAgents) {
     const guidance = stage.files[`workspaces/${id}/AGENTS.md`];
     const canonical = stage.files[`workspaces/${id}/FROST.md`];
@@ -586,9 +584,10 @@ check('all agents use one verified identity and voice, not legacy specialist pro
       'Full canonical working guidance remains available on demand');
     assert.match(guidance, /## Operating contract/);
     assert.doesNotMatch(guidance, /### Direct before delegated|## One native reasoning loop/);
-    assert.match(canonical, /identity and working style of OpenClaw's primary agent/);
-    assert.match(canonical, /not another agent layer, router or orchestrator above OpenClaw/);
-    assert.match(canonical, /A lens changes expertise, not tool credentials/);
+    assert.match(canonical, /Frost is one experience, not another agent layer or orchestrator above OpenClaw/);
+    assert.match(canonical, /Each agent has its own stock per-agent tool allowlist/);
+    assert.match(guidance, /HEARTH Chat uses local 4B and at most 8 tools/);
+    assert.match(guidance, /SENTINEL and ECHO are passive and write only to the GRID queue/);
     assert.match(guidance, /cognitive partner and virtual Council lead/);
     assert.match(guidance, /clear, neutral language/);
     assert.doesNotMatch(guidance, /Joris|Haverkort|English butler|Best, Joris|Microsoft-aligned|The Loop/);
@@ -836,7 +835,7 @@ check('complete native target preserves connections but replaces active guidance
     const method = target.files[`workspaces/${id}/skills/capability-composition/SKILL.md`];
     assert.match(method, /Tool Search discovers tools, not skills/);
     assert.match(method, /A skill is a method, never a/);
-    assert.match(method, /Do not delegate merely to cross a/);
+    assert.match(method, /Persona\s+agents have their own native tool allowlists/);
     assert.equal(method, target.files['workspaces/main/skills/capability-composition/SKILL.md']);
   }
   assert.deepEqual(target.config.agents.entries.main.memory, source.agents.entries.main.memory);

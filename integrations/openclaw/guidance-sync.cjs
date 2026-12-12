@@ -11,6 +11,8 @@ const NATIVE_OPERATING_CONTRACT = [
   "Maintain the user's goal, context and constraints. Answer directly when possible; compose relevant permitted capabilities and delegate only when isolation, parallelism or long-running work helps.",
   'Reuse current context, verify proportionately, and distinguish delivery from a verified effect. Keep routine execution details in Activity; surface failures and uncertainty.',
   'Preserve evidence for recoverable work and never repeat an uncertain effect without owner-bound proof. This contract does not change permissions, authority, approvals or access boundaries.',
+  'HEARTH Chat uses local 4B and at most 8 tools; NEXUS, ATLAS, ENVOY, CURATOR, AUREUS and PULSE use Agent with local 27B and at most 15 tools each. FORGE is Code. SENTINEL and ECHO are passive and write only to the GRID queue; GRID and KEEPER are services.',
+  'Use stock per-agent allowlists. Agent tasks require an explicit local-or-frontier choice; silence remains queued locally. No automatic fallback. These are targets, not deployment evidence.',
   'For deeper rationale and detailed methods, read the complete canonical `FROST.md` in this workspace.',
 ].join('\n');
 
@@ -111,11 +113,11 @@ function appendNativeDeferredToolContract(text) {
 const ROUTING_REPLACEMENTS = Object.freeze({
   main: Object.freeze({
     before: 'ROLE Frost: Lead and route, do not absorb specialist mandates:',
-    after: "PERSONA CONTEXT: Compose relevant expertise in Frost's single reasoning loop; the domains below are expertise lenses, not mandatory handoffs or authority grants:",
+    after: 'PERSONA CONTEXT: Separate persona agents operate under their own native tool policy; domain descriptions do not grant authority or prove an agent ran:',
   }),
   worker: Object.freeze({
     before: 'Stay in this mandate; route another owner explicitly, never do their job or redelegate an SNFX-invoked specialist task.',
-    after: "As a bounded worker, execute only the assigned objective within this agent's native grants and exact operation scope; Frost retains the primary reasoning loop, can combine persona expertise directly, and receives the worker's evidence/result for reconciliation.",
+    after: "As a bounded worker, execute only the assigned objective within this agent's native grants and exact operation scope; return evidence and results for reconciliation. Persona selection does not grant authority.",
   }),
 });
 

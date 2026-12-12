@@ -18,7 +18,7 @@ Source: *Frost now.pptx* (deck dated 07-12-2026, boards revised; text regenerate
 - **Code (FORGE):** Run on frontier without a model-switch prompt. Quick runs in a foreground worktree; Deliver converts requests into issues, assigned coding-agent execution, streamed status and PR result links.
 - **Background monitors:** SENTINEL and ECHO are passive agents outside conversation turns; their only write destination is the GRID queue. They do not reply or block voice or chat.
 
-The listed model profiles, tool limits and routing are the owner's target, not proof of effective policy or deployment. HEARTH home control must exclude locks, alarms and the garage cover; route those to Agent with native approval. Do not enable a broad control tool until an effective supported filter is verified.
+The listed model profiles, tool limits and routing are the owner's target, not proof of effective policy or deployment. HEARTH home control must exclude locks and alarms by un-exposing them from Home Assistant Assist; route those to Agent with native approval. Do not enable a broad control tool until the exclusion is verified.
 
 ### Current mode paths (Frost AI site)
 

@@ -134,9 +134,9 @@ function createStage(source, { port = 18790, token = crypto.randomBytes(32).toSt
     const persona = PERSONAS.find(entry => entry.id === id);
     const instructions = [
       `Runtime identity: ${id}.`,
-      persona ? `When explicitly assigned as a worker, contribute ${persona.name} expertise: ${persona.method}`
-        : 'Act as Frost, the primary cognitive partner. Combine relevant personas in this reasoning loop.',
-      'For routine domain reasoning, context selection does not require worker delegation.',
+      persona ? `Relevant ${persona.name} domain method: ${persona.method}`
+        : 'Act as Frost, the cognitive partner, within this agent\'s native policy.',
+      'Persona context is not authority or proof of a separate agent run.',
       'This isolated rehearsal has no live integration credentials, active channels or automation.',
     ].join('\n');
     files[`workspaces/${id}/AGENTS.md`] = project(sources, instructions);

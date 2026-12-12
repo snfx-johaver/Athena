@@ -65,7 +65,8 @@ async function main() {
     assert.match(nativeFiles['FROST.md'], /NEXUS, ATLAS, ENVOY, CURATOR, AUREUS and PULSE are Agent; FORGE is Code/);
     assert.match(nativeFiles['frost-toolsuse.md'], /current agent's stock per-agent allowlist, max 15 tools/);
     assert.match(nativeFiles['frost-toolsuse.md'], /Tool Search discovers permitted capabilities, not authority/);
-    assert.match(nativeFiles['frost-toolsuse.md'], /home control excludes locks, alarms and the garage cover; route these to Agent with native approval/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /home control excludes locks and alarms; route these to Agent with native approval/);
+    assert.doesNotMatch(nativeFiles['frost-toolsuse.md'], /garage/i);
     assert.match(nativeFiles['frost-toolsuse.md'], /Use the stock native Browser/);
     assert.match(nativeFiles['frost-toolsuse.md'], /Always ask "wait locally or frontier\?" before local 27B execution, even when it is available/);
     assert.match(nativeFiles['frost-toolsuse.md'], /No answer retains the queued task without starting/);
@@ -219,7 +220,7 @@ async function main() {
   const mainPolicy = 'ROLE Frost: Lead and route, do not absorb specialist mandates: NEXUS mail; GRID infrastructure.\nAct only within the owned operation and applicable authorization.';
   const mainPatch = sync.patchRoutingGuidance(mainPolicy, 'main');
   check(() => {
-    assert(mainPatch.content.includes("PERSONA CONTEXT: Compose relevant expertise in Frost's single reasoning loop"));
+    assert(mainPatch.content.includes('PERSONA CONTEXT: Separate persona agents operate under their own native tool policy'));
     assert(mainPatch.content.endsWith('Act only within the owned operation and applicable authorization.'));
     assert.equal(mainPatch.beforeHash, sync.digest(mainPolicy));
     assert.equal(mainPatch.afterHash, sync.digest(mainPatch.content));

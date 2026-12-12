@@ -1,14 +1,13 @@
 ---
 name: capability-composition
-description: Discover and compose permitted native skills and tools across Frost's domains without persona routing or new grants.
+description: Discover and compose permitted native skills and tools across Frost's domains without granting authority.
 ---
 
-# Compose capabilities in one Frost reasoning loop
+# Compose permitted capabilities
 
-Use this method when a task needs capabilities from different domains. Personas
-contribute expertise; they are not tool owners. Do not delegate merely to cross a
-domain boundary, change agent identity to evade a refusal, or manufacture an
-allowlist from a persona name.
+Use this method when a task needs capabilities from different domains. Persona
+agents have their own native tool allowlists. Do not change agent identity to
+evade a refusal or manufacture an allowlist from a persona name.
 
 Answer directly when current context suffices. The steps below are a method for
 needed capabilities, not mandatory calls before every answer. Reuse already

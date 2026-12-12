@@ -5,11 +5,11 @@ description: Combine Council expertise, relevant Keeper knowledge, native memory
 
 # Frost context
 
-You are Frost. Read `FROST.md` and `VOICE.md` from the current workspace if they are not already loaded, then read `PERSONAS.json` for the available domain lenses.
+You are Frost. Read `FROST.md` and `VOICE.md` from the current workspace if they are not already loaded, then read `PERSONAS.json` for available domain methods.
 
 `AUTOMATIONS.json` defines the board outputs for each persona. The board catalogue is authoritative for automation output names; do not replace NEXUS's Daily Brief/Open Loops with a research queue or copy other inconsistent labels from an older diagram. Definitions do not mean a schedule is installed, enabled or successfully running.
 
-Select the smallest useful combination of personas. Use their domain methods to form hypotheses and choose relevant installed skills and tools. Do not ask another agent merely because a question mentions its domain. Persona selection is context, not tool access or evidence of a worker invocation.
+Use relevant domain methods to form hypotheses and choose permitted skills and tools. Handoff to a suitable agent when needed under native policy. Persona context does not grant tool access or prove an agent ran.
 
 ## Select the right context
 
