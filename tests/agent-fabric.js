@@ -1372,58 +1372,114 @@ function memoryRepository() {
     assert.equal(result.task.current_activity, 'Local model queue is full');
   });
 
-  await check('an unavailable local 27B selection stays durably queued for the frontier question', async () => {
-    const crypto = require('node:crypto');
-    const localModel = 'ollama/qwen3.8:27b-q4_K_M';
-    const conversationId = crypto.randomUUID();
-    const taskId = crypto.randomUUID();
-    let task;
-    const events = [];
-    const repository = {
-      async getTaskByCorrelation() { return null; },
-      async getActiveNativeConversationTask() { return null; },
-      async createTask(input) {
-        task = { id: taskId, owner: input.owner, title: input.title, status: 'queued',
-          runtime_id: input.runtimeId, agent_id: input.agentId, parent_task_id: input.parentTaskId,
-          correlation_id: input.correlationId, repository_context: input.repositoryContext,
-          capability_profiles: input.capabilityProfiles, current_activity: 'Task queued for dispatch' };
-        return task;
-      },
-      async getTask(id, owner) { return id === taskId && (!owner || owner === task.owner) ? task : null; },
-      async addEvent(event) { events.push(event); return event; },
-      async markNativeLocalModelQueued(id, activity, model) {
-        assert.equal(id, taskId);
-        assert.equal(model, localModel);
-        task.current_activity = activity;
-        return task;
-      },
-    };
-    const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
-      readConversation: async (owner, id) => owner === 'alice' && id === conversationId
-        ? { mode: 'agent', provider: 'openclaw' } : null,
-      validateModel: async model => model === localModel
-        ? { ok: false, status: 422, reason: 'model_unavailable', error: 'Local model unavailable' }
-        : { ok: true },
-      adapters: new Map([['openclaw', {
-        capabilities: { supportsConversation: true },
-        async admitNativeTurn() { return { ok: true }; },
-      }]]),
+  const modelChoiceScenarios = [true, false].flatMap(available =>
+    ['local', 'github-copilot/gpt-5.3-codex'].flatMap(choice =>
+      [false, true].map(chatOrigin => ({ available, choice, chatOrigin }))));
+  for (const { available, choice, chatOrigin } of modelChoiceScenarios) {
+    await check(`local 27B available=${available} chatOrigin=${chatOrigin} waits for explicit ${choice} choice`, async () => {
+      const crypto = require('node:crypto');
+      const localModel = 'ollama/qwen3.8:27b-q4_K_M';
+      const conversationId = crypto.randomUUID();
+      const taskId = crypto.randomUUID();
+      let task;
+      const events = [];
+      const repository = {
+        async getTaskByCorrelation() { return null; },
+        async getActiveNativeConversationTask() { return null; },
+        async createTask(input) {
+          if (chatOrigin) input.repositoryContext.chatHandoff = { sourceExperience: 'chat' };
+          task = { id: taskId, owner: input.owner, title: input.title, status: 'queued',
+            runtime_id: input.runtimeId, agent_id: input.agentId, parent_task_id: input.parentTaskId,
+            correlation_id: input.correlationId, repository_context: input.repositoryContext,
+            capability_profiles: input.capabilityProfiles, current_activity: 'Task queued for dispatch' };
+          return task;
+        },
+        async getTask(id, owner) { return id === taskId && (!owner || owner === task.owner) ? task : null; },
+        async addEvent(event) { events.push(event); return event; },
+        async markNativeLocalModelQueued(id, activity, model) {
+          assert.equal(id, taskId);
+          assert.equal(model, localModel);
+          task.current_activity = activity;
+          return task;
+        },
+        async updateQueuedNativeTaskModel(id, owner, activity, expectedModel, model) {
+          if (id !== taskId || owner !== task.owner || task.status !== 'queued'
+              || task.current_activity !== activity || task.repository_context.chatModel !== expectedModel) return null;
+          task.repository_context.chatModel = model;
+          task.repository_context.nativeAgent.modelChoice = 'selected';
+          task.current_activity = 'Model selected; waiting for dispatch';
+          return task;
+        },
+      };
+      const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
+        readConversation: async (owner, id) => owner === 'alice' && id === conversationId
+          ? { mode: 'agent', provider: 'openclaw', native_agent_id: 'atlas',
+            native_session_key: 'agent:atlas:selected-session', native_session_id: 'atlas-session' } : null,
+        resolveQuickModel: async () => localModel,
+        validateModel: async model => model === localModel && !available
+          ? { ok: false, status: 422, reason: 'model_unavailable', error: 'Local model unavailable' }
+          : { ok: true },
+        adapters: new Map([['openclaw', {
+          capabilities: { supportsConversation: true },
+          async admitNativeTurn() { return { ok: true }; },
+        }]]),
+      });
+      const executedModels = [];
+      const { createAgentDispatcher } = require('../lib/jobs/agentDispatch');
+      const dispatcher = createAgentDispatcher({ nativeQueuePollMs: 5, service: {
+        ...service,
+        async recoverStaleTasks() {},
+        async canDispatchTask() { return task?.status === 'queued'; },
+        async executeTask() {
+          task.status = 'running';
+          executedModels.push(task.repository_context.chatModel);
+        },
+      } });
+      service.setDispatcher(dispatcher);
+      dispatcher.start();
+      try {
+        const result = await service.createTask({
+          mode: chatOrigin ? 'native-task' : 'native-agent', runtimeId: 'openclaw', conversationId,
+          turnId: crypto.randomUUID(), experience: 'agent', objective: 'Answer using the local model.',
+          model: chatOrigin ? '' : localModel,
+        }, 'alice');
+        assert.equal(result.ok, true, result.error);
+        assert.equal(result.task.id, taskId);
+        assert.equal(result.task.agent_id, 'atlas');
+        assert.equal(result.task.current_activity, 'Waiting for local model slot');
+        assert.equal(result.task.repository_context.chatModel, localModel);
+        assert.equal(result.task.repository_context.nativeAgent.modelChoice, 'pending');
+        assert.equal(result.task.repository_context.nativeAgent.envelope.experience, 'agent');
+        if (chatOrigin) {
+          assert.equal(result.task.repository_context.nativeAgent.executionMode, 'background');
+          assert.equal(result.task.repository_context.chatHandoff.sourceExperience, 'chat');
+        }
+        assert.equal(events.some(event => event.metadata?.code === 'native_model_queued'), true);
+        await new Promise(resolve => setTimeout(resolve, 25));
+        assert.deepEqual(executedModels, [], 'an available model must not start a task with no answer');
+        assert.equal(task.status, 'queued');
+        assert.equal((await service.routeQueuedNativeTaskModel(taskId, choice, 'other-owner')).status, 404);
+        const competingChoice = available && choice === 'local';
+        const responses = await Promise.all([
+          service.routeQueuedNativeTaskModel(taskId, choice, 'alice'),
+          ...(competingChoice ? [service.routeQueuedNativeTaskModel(taskId, 'github-copilot/gpt-5.3-codex', 'alice')] : []),
+        ]);
+        const routed = responses[0];
+        assert.equal(routed.ok, true, routed.error);
+        if (competingChoice) {
+          assert.equal(responses[1].status, 409, 'competing frontier selection cannot race local execution');
+        }
+        await new Promise(resolve => setTimeout(resolve, 25));
+        assert.equal(task.repository_context.nativeAgent.modelChoice, 'selected');
+        const shouldRun = available || choice !== 'local';
+        assert.deepEqual(executedModels, shouldRun ? [choice === 'local' ? localModel : choice] : []);
+        assert.equal((await service.routeQueuedNativeTaskModel(taskId, choice, 'alice')).status, 409,
+          'a repeated answer cannot dispatch or reroute the task a second time');
+      } finally {
+        await dispatcher.close();
+      }
     });
-    service.setDispatcher({
-      async enqueue(id) { assert.equal(id, taskId); return true; },
-      queueState(id) { return id === taskId ? { kind: 'native-model', model: localModel } : null; },
-    });
-    const result = await service.createTask({
-      mode: 'native-agent', runtimeId: 'openclaw', agentId: 'main', conversationId,
-      turnId: crypto.randomUUID(), experience: 'agent', objective: 'Answer using the local model.',
-      model: localModel,
-    }, 'alice');
-    assert.equal(result.ok, true, result.error);
-    assert.equal(result.task.id, taskId);
-    assert.equal(result.task.current_activity, 'Waiting for local model slot');
-    assert.equal(result.task.repository_context.chatModel, localModel);
-    assert.equal(events.some(event => event.metadata?.code === 'native_model_queued'), true);
-  });
+  }
 
   await check('canonical Frost roots default to shared turn resolution without overriding explicit or child execution', async () => {
     const repository = memoryRepository();
@@ -3822,6 +3878,28 @@ function memoryRepository() {
     try {
       await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
       const repository = createAgentFabricRepository(db);
+      const localModel = 'ollama/qwen3.8:27b-q4_K_M';
+      const heldBackground = await repository.createTask({
+        owner: 'choice-owner', title: 'Held Agent task', objective: 'Read-only fixture',
+        runtimeId: 'openclaw', agentId: 'atlas', parentTaskId: null,
+        correlationId: crypto.randomUUID(), capabilityProfiles: ['conversation-basic'], sensitivity: 'private',
+        repositoryContext: { chatModel: localModel, chatHandoff: { sourceExperience: 'chat' },
+          nativeAgent: { origin: 'openclaw-native-v1', executionMode: 'background',
+            sessionKey: 'agent:atlas:choice-task', conversationId: crypto.randomUUID(),
+            modelChoice: 'pending', envelope: { experience: 'agent' } } },
+      });
+      const waiting = 'Waiting for local model slot';
+      assert.equal((await repository.markNativeLocalModelQueued(heldBackground.id, waiting, localModel)).current_activity,
+        waiting, 'background Agent tasks expose the same durable choice state');
+      assert.equal(await repository.updateQueuedNativeTaskModel(heldBackground.id, 'foreign-owner',
+        waiting, localModel, localModel), null);
+      const selectedBackground = await repository.updateQueuedNativeTaskModel(heldBackground.id, 'choice-owner',
+        waiting, localModel, localModel);
+      assert.equal(selectedBackground.repository_context.nativeAgent.modelChoice, 'selected');
+      assert.equal(selectedBackground.repository_context.chatHandoff.sourceExperience, 'chat');
+      assert.equal(await repository.updateQueuedNativeTaskModel(heldBackground.id, 'choice-owner',
+        waiting, localModel, 'github-copilot/gpt-5.3-codex'), null,
+      'PostgreSQL rejects a competing choice after the atomic state transition');
       const nativeInput = {
         owner: 'native-owner', title: 'Native turn', objective: 'Native input',
         runtimeId: 'openclaw', agentId: 'main', parentTaskId: null,

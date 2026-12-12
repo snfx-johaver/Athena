@@ -908,7 +908,7 @@ async function main() {
       nativeModelChoiceSubmitted: false,
       openclawModelEntries: context.openclawModelEntries,
       document: { createElement: tag => new Element(tag) },
-      window: { snfxCsrfFetch: () => { throw new Error('keeping local must not submit a request'); } },
+      window: context.window,
       taskRecovery: { reconcile() {} },
       console, encodeURIComponent,
     });
@@ -916,8 +916,19 @@ async function main() {
     keepContext.renderNativeModelChoice(waiting);
     const keepChoice = keepContext.taskMessage.children[0];
     keepChoice.children[3].click();
+    await flush();
+    assert.deepEqual(JSON.parse(requests[1].options.body), { model: 'local' },
+      'an explicit local choice releases the durable choice hold through the same endpoint');
     keepContext.renderNativeModelChoice(waiting);
     assert.equal(keepContext.taskMessage.children.length, 0, 'an explicit local choice dismisses the one question');
+    keepContext.nativeModelChoiceDismissed = false;
+    keepContext.renderNativeModelChoice({ ...waiting, repository_context: { nativeAgent: { modelChoice: 'selected' } } });
+    assert.equal(keepContext.taskMessage.children.length, 0, 'a persisted choice is not asked again on refresh');
+    keepContext.openclawModelEntries = [];
+    keepContext.renderNativeModelChoice(waiting);
+    const localOnlyChoice = keepContext.taskMessage.children[0];
+    assert.equal(localOnlyChoice.children[2].textContent, 'Wait locally',
+      'the local answer remains available when the frontier catalog is empty');
   }
   console.log('Agent task recovery: error recovery, healthy-stream watchdog and terminal races passed');
 }

@@ -60,14 +60,15 @@ async function main() {
     assert.match(nativeFiles['AGENTS.md'], /Chat: instant voice & home control, max 8 tools/);
     assert.match(nativeFiles['AGENTS.md'], /Agent task via existing task API with last 6 turns; ack, keep talking; result spoken in Chat at next pause/);
     assert.match(nativeFiles['AGENTS.md'], /Agent: one lens tool group \(max 15\) via Tool Search; one local 27B task/);
-    assert.match(nativeFiles['AGENTS.md'], /busy -> ask owner: wait or frontier; no answer = local queue/);
+    assert.match(nativeFiles['AGENTS.md'], /always ask owner: wait locally or frontier; no answer = queued without starting, even when local is available/);
     assert.match(nativeFiles['AGENTS.md'], /Reply in Agent only\. Code: issue -> Copilot -> PR link; reply in Code only/);
     assert.match(nativeFiles['frost-toolsuse.md'], /Compose one relevant lens group from the execution contracts through Tool Search/);
     assert.match(nativeFiles['frost-toolsuse.md'], /Use the stock native Browser/);
-    assert.match(nativeFiles['frost-toolsuse.md'], /retain one local queue entry; ask exactly one frontier question and default to local queue if it receives no response/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /Always ask "wait locally or frontier\?" before local 27B execution, even when it is available/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /No answer retains the queued task without starting/);
     assert.match(nativeFiles['frost-toolsuse.md'], /Agent-initiated work replies in Agent only; only Chat-origin tasks report back to Chat/);
     assert.match(nativeFiles['frost-toolsuse.md'], /Browser in Agent only, never Chat/);
-    assert.match(nativeFiles['frost-toolsuse.md'], /Frontier requires the owner's yes/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /Frontier requires the owner's explicit choice/);
     assert.doesNotMatch(nativeFiles['AGENTS.md'], /snapshot refs|action `act`|English butler/);
     assert.match(nativeFiles['frost-toolsuse.md'], /current snapshot refs/);
     assert.match(nativeFiles['frost-toolsuse.md'], /does not gate Browser/);

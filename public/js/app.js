@@ -13018,6 +13018,7 @@
           function renderNativeModelChoice(latest) {
             var waiting = nativeTurn
               && task.repository_context?.nativeAgent?.envelope?.experience === 'agent'
+              && latest?.repository_context?.nativeAgent?.modelChoice !== 'selected'
               && latest?.status === 'queued'
               && latest.current_activity === 'Waiting for local model slot';
             if (!waiting) {
@@ -13032,8 +13033,47 @@
               nativeModelChoice = document.createElement('div');
               nativeModelChoice.className = 'native-model-queue-choice';
               var question = document.createElement('p');
-              question.textContent = 'The local 27B model is busy or unavailable. Wait locally or run this task on a frontier model? If you do not choose, it will stay queued locally.';
+              question.textContent = 'Wait locally or run this task on a frontier model? If you do not choose, it will stay queued locally without starting.';
               nativeModelChoice.appendChild(question);
+              var keepLocal = document.createElement('button');
+              keepLocal.type = 'button';
+              keepLocal.textContent = 'Wait locally';
+              var status = document.createElement('p');
+              status.setAttribute('role', 'status');
+              var selector = null;
+              var useFrontier = null;
+              function saveNativeModelChoice(model) {
+                if (nativeModelChoiceSubmitted) return;
+                nativeModelChoiceSubmitted = true;
+                nativeModelChoiceDismissed = true;
+                if (selector) selector.disabled = true;
+                if (useFrontier) useFrontier.disabled = true;
+                keepLocal.disabled = true;
+                status.textContent = 'Saving the model choice…';
+                window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(task.id) + '/model', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+                  },
+                  body: JSON.stringify({ model: model }),
+                }).then(function(response) {
+                  return response.json().catch(function() { return {}; }).then(function(payload) {
+                    if (!response.ok) throw new Error(payload.error || 'HTTP ' + response.status);
+                    if (!payload.task || payload.task.id !== task.id) {
+                      throw new Error('The task model change was not confirmed');
+                    }
+                    nativeModelChoice?.remove();
+                    nativeModelChoice = null;
+                    taskRecovery?.reconcile();
+                  });
+                }).catch(function(error) {
+                  status.textContent = 'The model choice could not be confirmed (' + error.message
+                    + '). Checking this task without resending the choice.';
+                  taskRecovery?.reconcile();
+                });
+              }
+              keepLocal.addEventListener('click', function() { saveNativeModelChoice('local'); });
               var frontierModels = Array.isArray(openclawModelEntries)
                 ? openclawModelEntries.filter(function(entry) {
                   var provider = String(entry.owned_by || String(entry.id || '').split('/')[0]).toLowerCase();
@@ -13044,7 +13084,7 @@
                 unavailable.textContent = 'No frontier model is currently available. The task remains queued locally.';
                 nativeModelChoice.appendChild(unavailable);
               } else {
-                var selector = document.createElement('select');
+                selector = document.createElement('select');
                 selector.setAttribute('aria-label', 'Frontier model');
                 frontierModels.forEach(function(entry) {
                   var option = document.createElement('option');
@@ -13052,52 +13092,15 @@
                   option.textContent = (entry.name || entry.id) + ' (' + entry.owned_by + ')';
                   selector.appendChild(option);
                 });
-                var useFrontier = document.createElement('button');
+                useFrontier = document.createElement('button');
                 useFrontier.type = 'button';
                 useFrontier.textContent = 'Use frontier model';
-                var keepLocal = document.createElement('button');
-                keepLocal.type = 'button';
-                keepLocal.textContent = 'Keep waiting locally';
-                var status = document.createElement('p');
-                status.setAttribute('role', 'status');
                 useFrontier.addEventListener('click', function() {
-                  if (nativeModelChoiceSubmitted) return;
-                  nativeModelChoiceSubmitted = true;
-                  nativeModelChoiceDismissed = true;
-                  selector.disabled = true;
-                  useFrontier.disabled = true;
-                  keepLocal.disabled = true;
-                  status.textContent = 'Saving the model choice…';
-                  window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(task.id) + '/model', {
-                    method: 'POST',
-                    headers: {
-                      'Content-Type': 'application/json',
-                      'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
-                    },
-                    body: JSON.stringify({ model: selector.value }),
-                  }).then(function(response) {
-                    return response.json().catch(function() { return {}; }).then(function(payload) {
-                      if (!response.ok) throw new Error(payload.error || 'HTTP ' + response.status);
-                      if (!payload.task || payload.task.id !== task.id) {
-                        throw new Error('The task model change was not confirmed');
-                      }
-                      nativeModelChoice?.remove();
-                      nativeModelChoice = null;
-                      taskRecovery?.reconcile();
-                    });
-                  }).catch(function(error) {
-                    status.textContent = 'The frontier choice could not be confirmed (' + error.message
-                      + '). Checking this task without resending the choice.';
-                    taskRecovery?.reconcile();
-                  });
+                  saveNativeModelChoice(selector.value);
                 });
-                keepLocal.addEventListener('click', function() {
-                  nativeModelChoiceDismissed = true;
-                  nativeModelChoice?.remove();
-                  nativeModelChoice = null;
-                });
-                nativeModelChoice.append(selector, useFrontier, keepLocal, status);
+                nativeModelChoice.append(selector, useFrontier);
               }
+              nativeModelChoice.append(keepLocal, status);
             }
             if (nativeModelChoice.parentNode !== taskMessage) taskMessage.appendChild(nativeModelChoice);
           }

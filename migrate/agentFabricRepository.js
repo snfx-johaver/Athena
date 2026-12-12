@@ -393,7 +393,6 @@ function createAgentFabricRepository(pool) {
            AND t.current_activity IS DISTINCT FROM $2
            AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
            AND t.repository_context->'nativeAgent'->'envelope'->>'experience' = 'agent'
-           AND t.repository_context->'nativeAgent'->>'executionMode' IS DISTINCT FROM 'background'
            AND COALESCE(t.repository_context->>'chatModel', $3) = $3
            AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
          RETURNING ${taskProjection('t')}`,
@@ -410,7 +409,6 @@ function createAgentFabricRepository(pool) {
            AND t.parent_task_id IS NULL
            AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
            AND t.repository_context->'nativeAgent'->'envelope'->>'experience' = 'agent'
-           AND t.repository_context->'nativeAgent'->>'executionMode' IS DISTINCT FROM 'background'
            AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
          RETURNING ${taskProjection('t')}`,
         [taskId, owner, activity, errorCode],
@@ -421,13 +419,14 @@ function createAgentFabricRepository(pool) {
     async updateQueuedNativeTaskModel(taskId, owner, activity, expectedModel, model) {
       const { rows } = await pool.query(
         `UPDATE frost_agent_tasks t
-         SET repository_context = jsonb_set(t.repository_context, '{chatModel}', to_jsonb($5::text), true),
-             current_activity = 'Frontier model selected; waiting for dispatch', updated_at = NOW()
+         SET repository_context = jsonb_set(
+               jsonb_set(t.repository_context, '{chatModel}', to_jsonb($5::text), true),
+               '{nativeAgent,modelChoice}', '"selected"'::jsonb, true),
+             current_activity = 'Model selected; waiting for dispatch', updated_at = NOW()
          WHERE t.id = $1 AND t.owner = $2 AND t.status = 'queued' AND t.runtime_id = 'openclaw'
            AND t.parent_task_id IS NULL AND t.current_activity = $3
            AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
            AND t.repository_context->'nativeAgent'->'envelope'->>'experience' = 'agent'
-           AND t.repository_context->'nativeAgent'->>'executionMode' IS DISTINCT FROM 'background'
            AND COALESCE(t.repository_context->>'chatModel', '') = COALESCE($4::text, '')
            AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
          RETURNING ${taskProjection('t')}`,
