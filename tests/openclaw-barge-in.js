@@ -1339,7 +1339,7 @@ try {
       'if (voiceInput) this._armHttpBargeIn();', 'wake greeting must not record its own speaker output'],
     ['standalone monitor', 'this._httpBargeInDetected = false;\n      if (voiceInput && allowBargeIn) this._armHttpBargeIn();',
       'this._httpBargeInDetected = false;', 'standalone speech must also support HTTP barge-in'],
-    ['turn ownership', 'if (this._activeSpeech !== pipeline) return;',
+    ['turn ownership', 'if (this._activeSpeech !== pipeline || this._speechOwner !== speechOwner) return;',
       '/* ownership guard removed */', 'a cancelled old response must not clear'],
     ['visible speech failure',
       "if (result.failed > 0) this.onError('Voice response could not be fully played. Please try again.');",
