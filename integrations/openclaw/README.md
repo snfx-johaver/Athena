@@ -2105,8 +2105,7 @@ resolve/capability-check/execute/re-read receipt and retains native effect
 approval and confirmation boundaries; no routine or autonomous control is
 granted. Lock and alarm actions require confirmation of the exact effect.
 An excluded entity remains unavailable even after confirmation; guidance is
-not enforcement. The garage cover is not subject to that special confirmation
-rule. This path does not validate by actuating real devices. Explicit
+not enforcement. This path does not validate by actuating real devices. Explicit
 no-write/user restrictions still apply.
 
 The endpoint and server determine the HA exposure boundary. Assist exposure
