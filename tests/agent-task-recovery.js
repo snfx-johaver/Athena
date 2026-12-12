@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { EventEmitter } = require('events');
-const { create } = require('../public/js/agent-task-recovery');
+const { create, createHandoffReportPoller, createAgentModelChoicePoller } = require('../public/js/agent-task-recovery');
 const { createAgentRouter } = require('../lib/agentRouter');
 
 class FakeEventSource {
@@ -38,6 +38,551 @@ function flush() {
 }
 
 async function main() {
+  {
+    let context = { accountScope: 'owner', conversationId: 'agent-chat', generation: 1, experience: 'agent' };
+    const choice = { taskId: 'child', correlationId: 'turn', targetAgentId: '7research', localModel: 'ollama/local' };
+    const cursor = '00000000-0000-4000-8000-000000000001';
+    function fixture(beforeResponse = async () => {}) {
+      const offered = [], scheduled = [], reads = [];
+      const poller = createAgentModelChoicePoller({
+        getContext: () => context,
+        fetch: async (_context, after) => {
+          reads.push(after);
+          await beforeResponse();
+          return { ok: true, json: async () => ({ choices: [choice],
+            coverage: { taskIds: [choice.taskId], nextCursor: after ? null : cursor } }) };
+        },
+        onChoices: values => offered.push(...values),
+        schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+      });
+      poller.start();
+      return { poller, offered, scheduled, reads };
+    }
+    const first = fixture();
+    await flush();
+    assert.equal(first.offered.length, 1, 'read-only discovery must surface a pending Agent choice');
+    assert.equal(first.offered[0].taskId, 'child', 'Agent children including main receive discoverable choices');
+    first.scheduled.shift()();
+    await flush();
+    assert.deepEqual(first.reads, [null, cursor], 'choice discovery traverses bounded pages');
+    first.poller.stop();
+    const reloaded = fixture();
+    await flush();
+    assert.equal(reloaded.offered[0].taskId, 'child', 'reload discovers durable choices without local snapshots');
+    reloaded.poller.stop();
+    let release;
+    const stale = fixture(() => new Promise(resolve => { release = resolve; }));
+    await flush();
+    context = { ...context, generation: 2 };
+    release();
+    await flush();
+    assert.equal(stale.offered.length, 0, 'a late discovery response cannot render into a different turn');
+    stale.poller.stop();
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const start = app.indexOf('      var agentModelChoicePoller = ');
+    const end = app.indexOf('      function handoffChoiceKey(', start);
+    let config;
+    const scope = vm.createContext({ window: { SNFXAgentTaskRecovery: {
+      createAgentModelChoicePoller(value) { config = value; return { start() {}, visibilityChanged() {} }; },
+    } }, document: { addEventListener() {} }, nativeConversationMode: true, experience: 'agent',
+    currentConversationId: 'agent-chat', mcpAccountScope: 'owner', browserConversationGeneration: 1,
+    historyClearing: false, experienceSwitching: false });
+    vm.runInContext(app.slice(start, end), scope);
+    assert.equal(config.getContext().experience, 'agent');
+    scope.experience = 'code';
+    assert.equal(config.getContext(), null, 'the shipped poller never activates for Code');
+    scope.experience = 'chat';
+    assert.equal(config.getContext(), null, 'Chat keeps its separate discovery path');
+    context = null;
+  }
+  for (const full of [false, true]) {
+    const storageKey = 'snfx-chat-handoff-reports:account:chat';
+    const legacy = full ? Array.from({ length: 199 }, (_, n) => 'legacy-' + n) : ['legacy'];
+    const stored = new Map([[storageKey, JSON.stringify(legacy)]]);
+    let tail = Promise.resolve();
+    const withReceiptLock = (_context, run) => {
+      const next = tail.then(run);
+      tail = next.catch(() => {});
+      return next;
+    };
+    function tab(reports = [], fail = true) {
+      const offered = [];
+      const scheduled = [];
+      const errors = [];
+      const callbacks = [];
+      let values = reports;
+      const poller = createHandoffReportPoller({
+        storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+        withReceiptLock,
+        getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused: true }),
+        fetch: async () => ({ ok: true, json: async () => ({ choices: [], reports: values }) }),
+        acknowledge: async () => { if (fail) throw new Error('Unconfirmed receipt POST'); },
+        onReport: (report, _context, complete) => { offered.push(report.taskId); callbacks.push(complete); return true; },
+        onError: error => errors.push(error.message),
+        schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+        visibility: () => 'visible',
+      });
+      return { poller, offered, scheduled, callbacks, errors, setReports(reports) { values = reports; } };
+    }
+    const report = taskId => ({ taskId, correlationId: taskId, status: 'completed' });
+    const a = tab([report('tab-a')]);
+    const b = tab();
+    b.poller.start();
+    await flush();
+    b.setReports([report('tab-b')]);
+    a.poller.start();
+    await flush();
+    assert.deepEqual(a.offered, ['tab-a']);
+    b.scheduled.shift()();
+    await flush();
+    assert.equal(b.offered.length, 0, 'another tab cannot mutate receipts while playback owns the lock');
+    await a.callbacks[0]('spoken');
+    await flush();
+    if (full) {
+      assert.equal(b.offered.length, 0, 'a concurrent tab sees the filled capacity before it can speak');
+      assert.equal(b.errors.length, 1, 'full shared receipt capacity is reported rather than evicting');
+    } else {
+      assert.deepEqual(b.offered, ['tab-b']);
+      await b.callbacks[0]('spoken');
+      await flush();
+    }
+    const receipts = JSON.parse(stored.get(storageKey));
+    assert.deepEqual(receipts, [...legacy, 'tab-a', ...(full ? [] : ['tab-b'])],
+      'two-tab interleaving preserves legacy and every unconfirmed spoken receipt without stale-array overwrite');
+    assert(receipts.length <= 200);
+    a.poller.stop();
+    b.poller.stop();
+    const reload = tab(receipts.map(report), false);
+    reload.poller.start();
+    await flush();
+    assert.equal(reload.offered.length, 0, 'reload migrates all shared receipts without repeating either tab playback');
+    assert.deepEqual(JSON.parse(stored.get(storageKey)), [], 'confirmed migrations release shared bounded capacity');
+    reload.poller.stop();
+  }
+  {
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const start = app.indexOf('        withReceiptLock: function(context, run) {');
+    const end = app.indexOf('        getContext: function()', start);
+    assert(start >= 0 && end > start);
+    const warnings = [];
+    const unavailable = vm.runInNewContext('({' + app.slice(start, end) + '}).withReceiptLock', {
+      navigator: {}, handoffLockWarningShown: false, console: { error: message => warnings.push(message) },
+    });
+    const choices = [];
+    const scheduled = [];
+    const cursors = [];
+    const nextCursor = '00000000-0000-4000-8000-000000000100';
+    const poller = createHandoffReportPoller({
+      withReceiptLock: unavailable,
+      storage: { getItem() { throw new Error('Read-only discovery must not access receipts'); },
+        setItem() { throw new Error('Read-only discovery must not write receipts'); } },
+      getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused: true }),
+      fetch: async (_context, cursor) => {
+        cursors.push(cursor);
+        return { ok: true, json: async () => ({
+          choices: [{ taskId: cursor ? 'old-choice' : 'new-choice', correlationId: 'correlation',
+            targetAgentId: 'nexus', localModel: 'ollama/fixture' }],
+          reports: [{ taskId: 'report', correlationId: 'report', status: 'completed' }],
+          coverage: { nextCursor: cursor ? null : nextCursor },
+        }) };
+      },
+      onChoices: values => choices.push(values[0].taskId),
+      onReport() { throw new Error('Unlocked speech must never be dispatched'); },
+      schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+      visibility: () => 'visible',
+    });
+    poller.start();
+    await flush();
+    scheduled.shift()();
+    await flush();
+    assert.deepEqual(choices, ['new-choice', 'old-choice'], 'no Web Locks still discovers paginated model choices');
+    assert.deepEqual(cursors, [null, nextCursor]);
+    assert.equal(warnings.length, 1, 'unsafe speech remains explicitly parked without hiding choices');
+    poller.stop();
+  }
+  {
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const start = app.indexOf('        withReceiptLock: function(context, run) {');
+    const end = app.indexOf('        getContext: function()', start);
+    let tail = Promise.resolve();
+    let requests = 0;
+    const locks = { request(_key, _options, run) {
+      requests++;
+      const next = tail.then(run);
+      tail = next.catch(() => {});
+      return next;
+    } };
+    function tab(ready, fetch) {
+      const choices = [];
+      const callbacks = [];
+      const withReceiptLock = vm.runInNewContext('({' + app.slice(start, end) + '}).withReceiptLock', {
+        navigator: { locks }, handoffSpeechReady: () => ready, handoffLockWarningShown: false,
+      });
+      const poller = createHandoffReportPoller({
+        withReceiptLock, canSpeak: () => ready,
+        storage: { getItem: () => null, setItem() {} },
+        getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused: true }),
+        fetch,
+        onChoices: values => choices.push(values),
+        onReport: (_report, _context, complete) => { callbacks.push(complete); return true; },
+        schedule: () => 1, cancelSchedule() {}, visibility: () => 'visible',
+      });
+      return { poller, choices, callbacks, setReady(value) { ready = value; } };
+    }
+    const payload = { choices: [{ taskId: 'choice', correlationId: 'correlation',
+      targetAgentId: 'nexus', localModel: 'ollama/fixture' }],
+      reports: [{ taskId: 'report', correlationId: 'report', status: 'completed' }] };
+    let releaseMutedFetch;
+    const muted = tab(false, () => new Promise(resolve => { releaseMutedFetch = resolve; }));
+    const audible = tab(true, async () => ({ ok: true, json: async () => payload }));
+    muted.poller.start();
+    await flush();
+    audible.poller.start();
+    await flush();
+    assert.equal(requests, 1, 'muted discovery never acquires or holds the speech lock');
+    assert.equal(audible.choices.length, 1, 'another tab discovers choices without waiting for the muted tab');
+    assert.equal(audible.callbacks.length, 1, 'another tab can play reports while the muted fetch is pending');
+    releaseMutedFetch({ ok: true, json: async () => payload });
+    await flush();
+    assert.equal(muted.choices.length, 1, 'the muted tab still discovers its choices');
+    assert.equal(muted.callbacks.length, 0, 'muted discovery never queues playback under a lock');
+    await audible.callbacks[0]('spoken');
+    await flush();
+    muted.poller.stop();
+    audible.poller.stop();
+    const blocking = tab(true, async () => ({ ok: true, json: async () => payload }));
+    let releaseWaitingFetch;
+    const waiting = tab(true, () => new Promise(resolve => { releaseWaitingFetch = resolve; }));
+    blocking.poller.start();
+    await flush();
+    waiting.poller.start();
+    await flush();
+    waiting.setReady(false);
+    await blocking.callbacks[0]('failed');
+    await flush();
+    const third = tab(true, async () => ({ ok: true, json: async () => payload }));
+    third.poller.start();
+    await flush();
+    assert.equal(third.choices.length, 1, 'a tab muted while awaiting its lock releases it before read-only fetching');
+    assert.equal(third.callbacks.length, 1, 'a waiting muted tab cannot block another tab playback');
+    releaseWaitingFetch({ ok: true, json: async () => payload });
+    await flush();
+    assert.equal(waiting.callbacks.length, 0);
+    await third.callbacks[0]('failed');
+    await flush();
+    blocking.poller.stop();
+    waiting.poller.stop();
+    third.poller.stop();
+  }
+  for (const kind of ['legacy', 'failed-post', 'uncertain-post']) {
+    const stored = new Map();
+    const scheduled = [];
+    const offered = [];
+    const errors = [];
+    const report = { taskId: 'spoken-task', correlationId: 'spoken-correlation', status: 'completed' };
+    const key = 'snfx-chat-handoff-reports:account:chat';
+    if (kind === 'legacy') stored.set(key, JSON.stringify([report.taskId]));
+    let acknowledgments = 0;
+    let serverDelivered = false;
+    let time = 1000;
+    const poller = createHandoffReportPoller({
+      storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+      getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused: true }),
+      fetch: async () => ({ ok: true, json: async () => ({
+        choices: [], reports: serverDelivered ? [] : [report],
+        coverage: { deliveredTaskIds: serverDelivered ? [report.taskId] : [] },
+      }) }),
+      acknowledge: async () => {
+        acknowledgments++;
+        if (acknowledgments === 1 && kind !== 'legacy') {
+          if (kind === 'uncertain-post') serverDelivered = true;
+          throw new Error('Receipt response unavailable');
+        }
+        serverDelivered = true;
+      },
+      onReport: (value, _context, complete) => { offered.push(value); complete('spoken'); return true; },
+      onError: error => errors.push(error.message), now: () => time,
+      schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+      visibility: () => 'visible',
+    });
+    poller.start();
+    await flush();
+    assert.equal(offered.length, kind === 'legacy' ? 0 : 1, 'legacy receipts migrate without playback');
+    assert.equal(acknowledgments, 1);
+    if (kind !== 'legacy') {
+      assert.deepEqual(JSON.parse(stored.get(key)), [report.taskId], 'spoken receipt persists before the failed POST');
+      assert.equal(errors.length, 1, 'receipt failures are surfaced');
+    }
+    time += 15000;
+    scheduled.shift()();
+    await flush();
+    assert.equal(offered.length, kind === 'legacy' ? 0 : 1, 'fresh reads retry only receipts, never spoken audio');
+    assert.equal(acknowledgments, kind === 'failed-post' ? 2 : 1,
+      'a saved-but-uncertain receipt is reconciled without repeating the POST');
+    assert.deepEqual(JSON.parse(stored.get(key)), [], 'confirmed server receipts free bounded local capacity');
+    poller.stop();
+  }
+  {
+    const stored = new Map([['snfx-chat-handoff-reports:account:chat',
+      JSON.stringify(Array.from({ length: 200 }, (_, n) => 'legacy-' + n))]]);
+    const scheduled = [];
+    const offered = [];
+    const report = { taskId: 'new-task', correlationId: 'new-correlation', status: 'completed' };
+    const poller = createHandoffReportPoller({
+      storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+      getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused: true }),
+      fetch: async () => ({ ok: true, json: async () => ({
+        choices: [], reports: [report], coverage: { deliveredTaskIds: [] },
+      }) }),
+      acknowledge: async () => { throw new Error('No migration was offered'); },
+      onReport: report => { offered.push(report); return true; },
+      schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+      visibility: () => 'visible',
+    });
+    poller.start();
+    await flush();
+    assert.equal(offered.length, 0, 'full unconfirmed storage parks new speech instead of evicting old receipts');
+    assert.equal(JSON.parse([...stored.values()][0]).length, 200);
+    poller.stop();
+  }
+  {
+    const stored = new Map();
+    const delivered = new Set();
+    const ids = Array.from({ length: 205 }, (_, n) =>
+      `00000000-0000-4000-8000-${String(205 - n).padStart(12, '0')}`);
+    function fixture() {
+      const scheduled = [];
+      const offered = [];
+      const poller = createHandoffReportPoller({
+        storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+        getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused: true }),
+        fetch: async (_context, cursor) => {
+          const rest = ids.filter(id => !cursor || id < cursor);
+          const page = rest.slice(0, 100);
+          return { ok: true, json: async () => ({
+            choices: [], reports: page.filter(id => !delivered.has(id))
+              .map(taskId => ({ taskId, correlationId: taskId, status: 'completed' })),
+            coverage: { nextCursor: rest.length > 100 ? page.at(-1) : null },
+          }) };
+        },
+        acknowledge: async report => { delivered.add(report.taskId); },
+        onReport: (report, _context, complete) => { offered.push(report.taskId); complete('spoken'); return true; },
+        schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+        visibility: () => 'visible',
+      });
+      return { poller, scheduled, offered };
+    }
+    const first = fixture();
+    first.poller.start();
+    await flush();
+    for (let n = 0; n < 2; n++) { first.scheduled.shift()(); await flush(); }
+    assert.equal(delivered.size, 205, 'all paged spoken reports have server receipts');
+    assert.equal(JSON.parse([...stored.values()][0]).length, 0, 'server confirmation frees the bounded client cache');
+    first.poller.stop();
+    const reloaded = fixture();
+    reloaded.poller.start();
+    await flush();
+    for (let n = 0; n < 2; n++) { reloaded.scheduled.shift()(); await flush(); }
+    assert.equal(reloaded.offered.length, 0, 'reload cannot replay old reports evicted from the bounded cache');
+    reloaded.poller.stop();
+  }
+  {
+    const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
+    const queries = [];
+    const repository = createAgentFabricRepository({ query: async (sql, params) => {
+      queries.push({ sql, params });
+      return { rows: [] };
+    } });
+    const cursor = '00000000-0000-4000-8000-000000000100';
+    await repository.listTasks('owner', {
+      chatHandoffConversationId: 'chat', chatHandoffBeforeTaskId: cursor, limit: 101,
+    });
+    assert.equal(queries.length, 1, 'each handoff page requires only one bounded repository read');
+    assert.match(queries[0].sql, /t\.owner = \$1/);
+    assert.match(queries[0].sql, /t\.id < \$3::uuid/);
+    assert.match(queries[0].sql, /ORDER BY t\.id DESC LIMIT \$4/);
+    assert.deepEqual(queries[0].params, ['owner', 'chat', cursor, 101]);
+    await repository.acknowledgeChatHandoffReport('owner', cursor, cursor, cursor);
+    assert.match(queries[1].sql, /owner = \$1 AND id = \$2 AND correlation_id = \$4/);
+    assert.match(queries[1].sql, /status IN \('completed', 'failed', 'cancelled'\)/);
+    assert.match(queries[1].sql, /jsonb_set\(repository_context, '\{chatHandoffReportReceipt\}'/);
+    assert.deepEqual(queries[1].params, ['owner', cursor, cursor, cursor]);
+  }
+  {
+    const scheduled = [];
+    const cursors = [];
+    const stored = new Map();
+    const oldCursor = '00000000-0000-4000-8000-000000000100';
+    let late = false;
+    let paused = true;
+    const received = [];
+    const poller = createHandoffReportPoller({
+      storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+      getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused }),
+      fetch: async (_context, cursor) => {
+        cursors.push(cursor);
+        return { ok: true, json: async () => ({
+          choices: [], reports: cursor && late ? [{
+            taskId: 'old-task', correlationId: 'old-correlation', status: 'completed',
+          }] : [], coverage: { nextCursor: cursor ? null : oldCursor },
+        }) };
+      },
+      onReport: (report, _context, complete) => { received.push(report); complete('spoken'); return true; },
+      schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+      visibility: () => 'visible',
+    });
+    poller.start();
+    await flush();
+    paused = false;
+    scheduled.shift()();
+    await flush();
+    assert.deepEqual(cursors, [null], 'active Chat does not advance pagination');
+    paused = true;
+    scheduled.shift()();
+    await flush();
+    late = true;
+    scheduled.shift()();
+    await flush();
+    scheduled.shift()();
+    await flush();
+    assert.deepEqual(cursors, [null, oldCursor, null, oldCursor],
+      'one page per pause poll completes and restarts sweeps instead of rereading only the newest page');
+    assert.equal(received[0].taskId, 'old-task', 'a later sweep discovers an old late result');
+    assert.equal(JSON.parse([...stored.values()][0])[0], 'old-task');
+    poller.stop();
+  }
+  for (const stage of ['fetch', 'json', 'choices']) {
+    const stored = new Map();
+    const scheduled = [];
+    const offered = [];
+    let paused = true;
+    let release;
+    let delayed = true;
+    const wait = () => delayed ? new Promise(resolve => { release = resolve; }) : Promise.resolve();
+    const report = { taskId: 'pause-race', correlationId: 'pause-correlation', status: 'completed' };
+    const poller = createHandoffReportPoller({
+      storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+      getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused }),
+      fetch: async () => {
+        if (stage === 'fetch') await wait();
+        return { ok: true, json: async () => {
+          if (stage === 'json') await wait();
+          return { choices: [], reports: [report] };
+        } };
+      },
+      onChoices: async () => { if (stage === 'choices') await wait(); },
+      onReport: (_report, _context, complete) => { offered.push(complete); return true; },
+      schedule(fn) { scheduled.push(fn); return scheduled.length; },
+      cancelSchedule() {},
+      visibility: () => 'visible',
+    });
+    poller.start();
+    await flush();
+    paused = false;
+    delayed = false;
+    release();
+    await flush();
+    assert.equal(offered.length, 0, stage + ': a text turn starting during async work prevents delivery');
+    assert.equal(stored.size, 0);
+    paused = true;
+    scheduled.shift()();
+    await flush();
+    assert.equal(offered.length, 1, stage + ': the next real pause offers the report');
+    paused = false;
+    offered[0]('spoken');
+    assert.equal(stored.size, 0, 'activity at completion cannot persist a spoken receipt');
+    paused = true;
+    scheduled.shift()();
+    await flush();
+    assert.equal(offered.length, 2, 'temporary activity releases pending delivery for the next pause');
+    offered[1]('spoken');
+    assert.equal(JSON.parse([...stored.values()][0])[0], report.taskId);
+    poller.stop();
+  }
+  {
+    const stored = new Map();
+    const scheduled = [];
+    const callbacks = [];
+    const context = { accountScope: 'account-a', conversationId: 'conversation-a',
+      generation: 1, paused: true };
+    const choice = { taskId: 'choice-task', correlationId: 'choice-correlation',
+      targetAgentId: 'nexus', localModel: 'ollama/qwen3.8:27b-q4_K_M' };
+    const report = { taskId: 'task-a', correlationId: 'correlation-a',
+      status: 'completed', targetAgentId: 'nexus', resultSummary: 'Done' };
+    let reads = 0;
+    const choiceSnapshots = [];
+    const poller = createHandoffReportPoller({
+      storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+      getContext: () => context,
+      fetch: async () => {
+        reads++;
+        return { ok: true, json: async () => ({ choices: [choice], reports: [report] }) };
+      },
+      onChoices: (values, receivedContext, coverage) => {
+        choiceSnapshots.push({ values, receivedContext, coverage });
+      },
+      onReport: (value, receivedContext, onComplete) => {
+        callbacks.push({ value, receivedContext, onComplete });
+        return true;
+      },
+      schedule(fn, delay) { scheduled.push({ fn, delay }); return scheduled.length; },
+      cancelSchedule() {},
+      visibility: () => 'visible',
+      activeDelayMs: 1500,
+    });
+    poller.start();
+    await flush();
+    assert.equal(choiceSnapshots.length, 1, 'pending model choices are surfaced at a Chat pause');
+    assert.equal(choiceSnapshots[0].values[0].taskId, choice.taskId);
+    assert.equal(choiceSnapshots[0].receivedContext, context);
+    assert.equal(callbacks.length, 1, 'a terminal report is offered once while the same Chat is paused');
+    assert.equal(callbacks[0].value.correlationId, report.correlationId);
+    callbacks[0].onComplete('spoken');
+    scheduled.shift().fn();
+    await flush();
+    assert.equal(reads, 2);
+    assert.equal(choiceSnapshots.length, 2, 'pending model choices are refreshed on later polls');
+    assert.equal(callbacks.length, 1, 'spoken report receipts survive later polls');
+    context.paused = false;
+    scheduled.shift().fn();
+    await flush();
+    assert.equal(reads, 2, 'reports are not fetched during a Chat turn');
+    poller.stop();
+  }
+  {
+    let time = 100000;
+    const stored = new Map();
+    const scheduled = [];
+    const offered = [];
+    const context = { accountScope: 'account-a', conversationId: 'conversation-a',
+      generation: 1, paused: true };
+    const report = { taskId: 'task-retry', correlationId: 'corr-retry',
+      status: 'completed', targetAgentId: 'nexus', resultSummary: 'Done' };
+    const poller = createHandoffReportPoller({
+      storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+      getContext: () => context,
+      fetch: async () => ({ ok: true, json: async () => ({ choices: [], reports: [report] }) }),
+      onReport: (_report, _context, onComplete) => { offered.push(onComplete); return true; },
+      now: () => time,
+      schedule(fn) { scheduled.push(fn); return scheduled.length; },
+      cancelSchedule() {},
+      visibility: () => 'visible',
+    });
+    poller.start();
+    await flush();
+    offered[0]('failed');
+    assert.equal(stored.size, 0, 'failed playback never persists a spoken receipt');
+    scheduled.shift()();
+    await flush();
+    assert.equal(offered.length, 1, 'a failed report is not retried on every short poll');
+    time += 15000;
+    scheduled.shift()();
+    await flush();
+    assert.equal(offered.length, 2, 'a failed report can be offered again after the retry delay');
+    offered[1]('spoken');
+    assert.equal(JSON.parse([...stored.values()][0])[0], report.taskId);
+    poller.stop();
+  }
   {
     const emitter = new EventEmitter();
     const history = { id: 'h', event_type: 'task.progress', metadata: { code: 'tool_started' } };
@@ -882,7 +1427,7 @@ async function main() {
     const waiting = { status: 'queued', current_activity: 'Waiting for local model slot' };
     context.renderNativeModelChoice(waiting);
     const choice = context.taskMessage.children[0];
-    assert.match(choice.children[0].textContent, /Run this task on a frontier model instead/);
+    assert.match(choice.children[0].textContent, /Wait locally or run this task on a frontier model\?/);
     const selector = choice.children[1];
     assert.equal(selector.children.length, 1, 'local models are excluded from frontier choices');
     assert.equal(selector.value, 'github-copilot/gpt-5.3-codex');
@@ -908,7 +1453,7 @@ async function main() {
       nativeModelChoiceSubmitted: false,
       openclawModelEntries: context.openclawModelEntries,
       document: { createElement: tag => new Element(tag) },
-      window: { snfxCsrfFetch: () => { throw new Error('keeping local must not submit a request'); } },
+      window: context.window,
       taskRecovery: { reconcile() {} },
       console, encodeURIComponent,
     });
@@ -916,8 +1461,189 @@ async function main() {
     keepContext.renderNativeModelChoice(waiting);
     const keepChoice = keepContext.taskMessage.children[0];
     keepChoice.children[3].click();
+    await flush();
+    assert.deepEqual(JSON.parse(requests[1].options.body), { model: 'local' },
+      'an explicit local choice releases the durable choice hold through the same endpoint');
     keepContext.renderNativeModelChoice(waiting);
     assert.equal(keepContext.taskMessage.children.length, 0, 'an explicit local choice dismisses the one question');
+    keepContext.nativeModelChoiceDismissed = false;
+    keepContext.renderNativeModelChoice({ ...waiting, repository_context: { nativeAgent: { modelChoice: 'selected' } } });
+    assert.equal(keepContext.taskMessage.children.length, 0, 'a persisted choice is not asked again on refresh');
+    keepContext.openclawModelEntries = [];
+    keepContext.renderNativeModelChoice(waiting);
+    const localOnlyChoice = keepContext.taskMessage.children[0];
+    assert.equal(localOnlyChoice.children[2].textContent, 'Wait locally',
+      'the local answer remains available when the frontier catalog is empty');
+    let failedRequests = 0;
+    let readback;
+    keepContext.window = { snfxCsrfFetch(_url, options) {
+      if (options?.method === 'POST') {
+        failedRequests += 1;
+        return Promise.reject(new Error('Unconfirmed transport'));
+      }
+      return new Promise(resolve => { readback = resolve; });
+    } };
+    localOnlyChoice.children[2].click();
+    await flush();
+    keepContext.renderNativeModelChoice(waiting);
+    assert.equal(localOnlyChoice.children[2].disabled, true,
+      'an uncertain POST cannot enable retry without persisted pending readback');
+    assert.equal(failedRequests, 1, 'reconciliation does not automatically retry the uncertain POST');
+    const confirmedPending = { ...waiting, id: keepContext.task.id,
+      repository_context: { nativeAgent: { modelChoice: 'pending' } } };
+    keepContext.renderNativeModelChoice(confirmedPending);
+    assert.equal(localOnlyChoice.children[2].disabled, true, 'an older stream snapshot cannot confirm the failed POST');
+    readback({ ok: true, json: async () => ({ task: confirmedPending }) });
+    await flush();
+    const retryChoice = keepContext.taskMessage.children[0];
+    assert.notEqual(retryChoice, localOnlyChoice);
+    assert.equal(retryChoice.children[2].disabled, false,
+      'confirmed pending state enables an explicit manual retry');
+    assert.equal(failedRequests, 1);
+    retryChoice.children[2].click();
+    await flush();
+    assert.equal(failedRequests, 2, 'only a new owner click retries the choice');
+    readback({ ok: false, status: 503 });
+    await flush();
+    assert.equal(retryChoice.children[2].disabled, true, 'failed readback leaves the uncertain choice disabled');
+  }
+  for (const [choiceExperience, postStatus, choiceRoute, nativeAgentId] of [
+    ['chat', 200, 'local'], ['agent', 200, 'local', '7research'],
+    ['agent', 200, 'github-copilot/gpt-5.3-codex', 'A'.repeat(80)],
+    ['agent', 409, 'github-copilot/gpt-5.3-codex'],
+  ]) {
+    class Element {
+      constructor(tagName) {
+        this.tagName = tagName;
+        this.children = [];
+        this.listeners = new Map();
+        this.attributes = {};
+        this.parentNode = null;
+        this.disabled = false;
+        this.value = '';
+        this.textContent = '';
+      }
+      appendChild(child) {
+        if (child.parentNode) child.remove();
+        this.children.push(child);
+        child.parentNode = this;
+        if (this.tagName === 'select' && !this.value) this.value = child.value;
+        return child;
+      }
+      append(...children) { children.forEach(child => this.appendChild(child)); }
+      remove() {
+        if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this);
+        this.parentNode = null;
+      }
+      setAttribute(name, value) { this.attributes[name] = value; }
+      getAttribute(name) { return this.attributes[name]; }
+      addEventListener(name, handler) { this.listeners.set(name, handler); }
+      click() { if (!this.disabled) return this.listeners.get('click')?.(); }
+    }
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const start = app.indexOf('      function handoffChoiceKey(context, taskId) {');
+    const end = app.indexOf('      function invalidateBrowserTaskSnapshots()', start);
+    assert(start >= 0 && end > start, 'Read the actual Chat handoff choice UI');
+    const source = app.slice(start, end);
+    const context = { accountScope: 'account-a', conversationId: 'conversation-a', generation: 5,
+      ...(choiceExperience === 'agent' ? { experience: 'agent' } : {}) };
+    const requests = [];
+    const selectedTask = {
+      id: 'handoff-task', status: 'queued', current_activity: 'Waiting for local model slot',
+      repository_context: { nativeAgent: { modelChoice: 'selected' } },
+    };
+    const vmContext = vm.createContext({
+      handoffChoiceViews: new Map(),
+      handoffChoiceRequests: new Set(),
+      nativeConversationMode: true,
+      experience: choiceExperience,
+      historyClearing: false,
+      experienceSwitching: false,
+      mcpAccountScope: context.accountScope,
+      currentConversationId: context.conversationId,
+      browserConversationGeneration: context.generation,
+      messagesEl: new Element('messages'),
+      openclawModelEntries: [
+        { id: 'ollama/qwen3.8:27b-q4_K_M', owned_by: 'ollama', runtime: 'openclaw', name: 'Local 27B' },
+        { id: 'github-copilot/gpt-5.3-codex', owned_by: 'github-copilot', runtime: 'openclaw', name: 'Frontier' },
+      ],
+      openclawModelError: '',
+      document: { createElement: tag => new Element(tag) },
+      window: { snfxCsrfFetch: async (url, options) => {
+        requests.push({ url, options });
+        if (options.method === 'POST') {
+          return { ok: postStatus === 200, status: postStatus, json: async () => ({ task: selectedTask }) };
+        }
+        return { ok: true, json: async () => ({ task: selectedTask }) };
+      } },
+      console, encodeURIComponent,
+    });
+    vm.runInContext(`${source}\nrenderChatHandoffChoices`, vmContext);
+    const choice = { taskId: selectedTask.id, correlationId: 'corr-1',
+      targetAgentId: choiceExperience === 'agent' ? nativeAgentId || 'main' : 'nexus',
+      taskSummary: 'Read <script>literal text</script> safely', localModel: 'ollama/qwen3.8:27b-q4_K_M' };
+    vmContext.renderChatHandoffChoices([choice], context, { complete: true });
+    let card = vmContext.messagesEl.children[0];
+    assert(card.children[0].textContent.includes(choice.targetAgentId.toUpperCase() + ' task is waiting'));
+    if (choiceExperience === 'agent') {
+      const sibling = { ...choice, taskId: 'another-child', taskSummary: 'A different research task' };
+      vmContext.renderChatHandoffChoices([choice, sibling], context, { complete: true });
+      assert.equal(vmContext.messagesEl.children.length, 2);
+      assert.notEqual(card.children[0].textContent, vmContext.messagesEl.children[1].children[0].textContent);
+      assert(card.children[0].textContent.includes(choice.taskSummary));
+      assert(card.children[0].textContent.includes('[' + choice.taskId + ']'));
+      assert.equal(card.children[0].children.length, 0, 'task summaries remain literal text, never HTML');
+      vmContext.renderChatHandoffChoices([choice], context, { complete: true });
+    }
+    if (choiceExperience === 'agent' && choiceRoute === 'local') {
+      const models = vmContext.openclawModelEntries;
+      vmContext.openclawModelEntries = [];
+      let catalogueReads = 0, config;
+      vmContext.fetch = async () => ++catalogueReads === 1 ? { ok: false }
+        : { ok: true, json: async () => ({ data: models }) };
+      vmContext.renderChatModelOptions = () => {};
+      vmContext.document.addEventListener = () => {};
+      vmContext.window.SNFXAgentTaskRecovery = { createAgentModelChoicePoller(value) {
+        config = value; return { start() {}, visibilityChanged() {} };
+      } };
+      const loaderStart = app.indexOf('      function loadOpenclawModelOptions() {');
+      const loaderEnd = app.indexOf('      // Load configured default chat model', loaderStart);
+      vm.runInContext(app.slice(loaderStart, loaderEnd), vmContext);
+      const pollerStart = app.indexOf('      var agentModelChoicePoller = ');
+      vm.runInContext(app.slice(pollerStart, app.indexOf('      function handoffChoiceKey(', pollerStart)), vmContext);
+      await config.onChoices([choice], context, { complete: true });
+      assert.equal(catalogueReads, 1);
+      const failedCard = vmContext.messagesEl.children[0];
+      assert.equal(failedCard.children[1].children.some(element => element.textContent === 'Use frontier model'), false);
+      await config.onChoices([choice], context, { complete: true });
+      assert.equal(catalogueReads, 2, 'the shipped poller retries a failed catalogue');
+      card = vmContext.messagesEl.children[0];
+      assert.notEqual(card, failedCard, 'an existing card refreshes after catalogue recovery');
+      assert(card.children[1].children.some(element => element.textContent === 'Use frontier model'));
+      assert.equal(requests.length, 0, 'catalogue recovery never submits a model choice');
+    }
+    const controls = card.children[1];
+    assert.equal(controls.children[0].textContent, 'Use local model',
+      'a local route is offered even when it must wait for a model slot');
+    assert.equal(controls.children[1].children.length, 1,
+      'local models are excluded from frontier choices');
+    assert.equal(requests.length, 0, 'no answer leaves the task queued without a POST');
+    card.getAttribute = name => card.attributes[name];
+    vmContext.renderChatHandoffChoices([], context, { complete: true, taskIds: ['other-task'] });
+    assert.equal(vmContext.messagesEl.children.length, 1,
+      'the final page cannot remove an unanswered choice from another page');
+    const choiceButton = controls.children[choiceRoute === 'local' ? 0 : 2];
+    await Promise.all([choiceButton.click(), choiceButton.click()]);
+    await flush();
+    assert.equal(requests.filter(request => request.options.method === 'POST').length, 1);
+    assert.deepEqual(JSON.parse(requests[0].options.body), { model: choiceRoute });
+    assert.equal(requests.some(request => request.options.method === 'GET'),
+      true, 'a successful route choice is reconciled with a task read');
+    assert.equal(vmContext.messagesEl.children.length, 0,
+      'the choice is removed only after the selected state is read back');
+    await choiceButton.click();
+    assert.equal(requests.filter(request => request.options.method === 'POST').length, 1,
+      'a resolved handoff cannot submit a second choice');
   }
   console.log('Agent task recovery: error recovery, healthy-stream watchdog and terminal races passed');
 }

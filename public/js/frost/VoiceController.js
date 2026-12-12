@@ -578,6 +578,8 @@ export class VoiceController {
 
   setOutputMuted(muted) {
     this.outputMuted = Boolean(muted);
+    if (this.outputMuted) this._outputMuteGeneration = (this._outputMuteGeneration || 0) + 1;
+    if (this.outputMuted) this.interruptBackgroundSpeech();
     if (this.currentAudio) this.currentAudio.muted = this.outputMuted;
     if (this._realtimeOutputGain) {
       this._realtimeOutputGain.gain.value = this.outputMuted ? 0 : 1;
@@ -646,16 +648,35 @@ export class VoiceController {
     });
   }
 
-  queueBackgroundSpeech(text) {
-    if (typeof text !== 'string' || !text.trim()) return;
-    this._backgroundSpeechQueue.push(text.trim());
+  queueBackgroundSpeech(text, options = {}) {
+    if (typeof text !== 'string' || !text.trim()) return false;
+    const generation = this._backgroundSpeechGeneration || 0;
+    const isCurrent = typeof options.isCurrent === 'function' ? options.isCurrent : () => true;
+    this._backgroundSpeechQueue.push({
+      text: text.trim(),
+      isCurrent: () => generation === (this._backgroundSpeechGeneration || 0) && isCurrent(),
+      onComplete: typeof options.onComplete === 'function' ? options.onComplete : () => {},
+    });
     this._drainBackgroundSpeechQueue();
+    return true;
+  }
+
+  canPlayBackgroundSpeech() {
+    return !(this.isRecording || this.isProcessing || this.isTranscribing
+      || this.isStreaming || this.isSpeaking || this._pendingModelTurn || this.outputMuted
+      || this._backgroundSpeechActive);
   }
 
   _drainBackgroundSpeechQueue() {
     if (!this._backgroundSpeechQueue.length || this._backgroundSpeechTimer || this._backgroundSpeechActive) return;
-    const userBusy = this.isRecording || this.isProcessing || this.isTranscribing
-      || this.isStreaming || this.isSpeaking || this._pendingModelTurn;
+    const queued = this._backgroundSpeechQueue[0];
+    if (!queued.isCurrent()) {
+      this._backgroundSpeechQueue.shift();
+      queued.onComplete('stale');
+      this._drainBackgroundSpeechQueue();
+      return;
+    }
+    const userBusy = !this.canPlayBackgroundSpeech();
     if (userBusy) {
       this._backgroundSpeechTimer = setTimeout(() => {
         this._backgroundSpeechTimer = null;
@@ -663,14 +684,52 @@ export class VoiceController {
       }, 250);
       return;
     }
-    const text = this._backgroundSpeechQueue.shift();
+    this._backgroundSpeechQueue.shift();
     this._backgroundSpeechActive = true;
-    Promise.resolve(this.speak(text, { voiceInput: false })).catch((error) => {
+    const playback = { cancelled: false, owner: null };
+    this._backgroundSpeechPlayback = playback;
+    const isCurrent = () => !playback.cancelled && queued.isCurrent();
+    let settled = false;
+    playback.complete = (status) => {
+      if (settled) return;
+      settled = true;
+      if (this._backgroundSpeechPlayback === playback) {
+        this._backgroundSpeechPlayback = null;
+        this._backgroundSpeechActive = false;
+      }
+      try {
+        queued.onComplete(status);
+      } finally {
+        this._drainBackgroundSpeechQueue();
+      }
+    };
+    Promise.resolve(this.speak(queued.text, {
+      voiceInput: false, confirmPlayback: true, isCurrent,
+    })).then((confirmed) => {
+      playback.complete(!isCurrent() ? 'stale' : confirmed === true ? 'spoken' : 'failed');
+    }, (error) => {
+      playback.complete(!isCurrent() ? 'stale' : 'failed');
       console.error('[Frost] Background task speech failed:', error);
-    }).finally(() => {
-      this._backgroundSpeechActive = false;
-      this._drainBackgroundSpeechQueue();
     });
+    playback.owner = this._speechOwner;
+  }
+
+  interruptBackgroundSpeech() {
+    const playback = this._backgroundSpeechPlayback;
+    if (!playback) return;
+    playback.cancelled = true;
+    if (playback.owner && this._speechOwner === playback.owner) {
+      this._speechOwner = null;
+      if (this._activeSpeech) {
+        this._activeSpeech.stop();
+        this._activeSpeech = null;
+      }
+      if (this.currentAudio) this.currentAudio.pause();
+      this._stopAudioPlayback();
+      this.currentAudio = null;
+      this._setState('isSpeaking', false);
+    }
+    playback.complete('stale');
   }
 
   /**
@@ -3369,6 +3428,13 @@ export class VoiceController {
   }
 
   stopNativeSpeech() {
+    this._backgroundSpeechGeneration = (this._backgroundSpeechGeneration || 0) + 1;
+    if (this._backgroundSpeechTimer) {
+      clearTimeout(this._backgroundSpeechTimer);
+      this._backgroundSpeechTimer = null;
+    }
+    this.interruptBackgroundSpeech();
+    this._drainBackgroundSpeechQueue();
     if (this._nativeSpeech) this._nativeSpeech.stop();
     this._nativeSpeech = null;
   }
@@ -3380,7 +3446,8 @@ export class VoiceController {
   // globals are unavailable -- they are loaded as classic scripts, and if that
   // ever fails, Frost must still talk rather than going silent. Slower is
   // acceptable; mute is not.
-  _createStreamingSpeech({ syncText, voiceInput = true, timing = null, onReveal = null } = {}) {
+  _createStreamingSpeech({ syncText, voiceInput = true, timing = null, onReveal = null,
+    confirmPlayback = false, isCurrent = () => true } = {}) {
     const chunkerApi = typeof window !== 'undefined' ? window.FrostSpeechChunker : null;
     const pipelineApi = typeof window !== 'undefined' ? window.FrostSpeechPipeline : null;
 
@@ -3422,6 +3489,8 @@ export class VoiceController {
       };
     }
 
+    const speechOwner = {};
+    this._speechOwner = speechOwner;
     // Voice turns speak complete sentences as they arrive. Keep provider-sized
     // splits for unusually long sentences.
     const speechText = this._speechText();
@@ -3475,6 +3544,7 @@ export class VoiceController {
       // and raising it reinstates the corruption. tests/tts-single-flight.js
       // fails in both directions.
       lookahead: 1,
+      dispose: (handle) => URL.revokeObjectURL(handle.url),
       synthesize: async (text) => {
         const chunk = ++latencyChunk;
         const latency = timing ? { turn: timing.id, chunk, ...(timing.nativeRun ? { nativeRun: timing.nativeRun } : {}) } : null;
@@ -3483,7 +3553,8 @@ export class VoiceController {
         if (handle && latency) handle.latency = latency;
         return handle;
       },
-      play: (handle, text) => this._playSynthesized(handle, (syncText || onReveal) ? text : null, timing, onReveal),
+      play: (handle, text) => this._playSynthesized(handle, (syncText || onReveal) ? text : null,
+        timing, onReveal, { confirmPlayback, isCurrent, speechOwner }),
       onSkip: (text) => {
         if (syncText || onReveal) this._revealSpeechChunk(text, onReveal);
       },
@@ -3520,7 +3591,7 @@ export class VoiceController {
         for (const chunk of chunker.flush()) enqueue(chunk);
         pipeline.end();
         const result = await pipeline.done;
-        if (this._activeSpeech !== pipeline) return;
+        if (this._activeSpeech !== pipeline || this._speechOwner !== speechOwner) return;
         this._activeSpeech = null;
         if (timing && result.failed > 0) {
           this._markVoiceTiming(timing, 'tts_playback_incomplete', { failedChunks: result.failed });
@@ -3532,11 +3603,12 @@ export class VoiceController {
           if (result.spoken > 0 && !result.stopped) this._afterSpeaking();
           else this._endConversation();
         }
+        if (confirmPlayback) return result.spoken > 0 && result.failed === 0 && !result.stopped && isCurrent();
       },
       stop: () => {
         chunker.reset();
         pipeline.stop();
-        if (this._activeSpeech === pipeline) {
+        if (this._activeSpeech === pipeline && this._speechOwner === speechOwner) {
           this._activeSpeech = null;
           if (this.currentAudio) this.currentAudio.pause();
           this._stopAudioPlayback();
@@ -3738,16 +3810,26 @@ export class VoiceController {
   }
 
   // Playback only. Resolves when the clip finishes.
-  async _playSynthesized(handle, syncText, timing, onReveal) {
+  async _playSynthesized(handle, syncText, timing, onReveal, {
+    confirmPlayback = false, isCurrent = () => true, speechOwner = this._speechOwner,
+  } = {}) {
+    if (this._speechOwner !== speechOwner || confirmPlayback && !isCurrent()) {
+      URL.revokeObjectURL(handle.url);
+      throw new Error('Speech playback no longer owns the current turn');
+    }
     const generation = this._speechGeneration || 0;
+    const muteGeneration = this._outputMuteGeneration || 0;
     const audio = new Audio(handle.url);
     audio.volume = 1.0;
     audio.muted = this.outputMuted;
     this.currentAudio = audio;
     let revealed = false;
+    let started = false;
+    let ended = false;
     audio.addEventListener('playing', () => {
       if (this.currentAudio !== audio || audio.paused
           || generation !== (this._speechGeneration || 0)) return;
+      if (!audio.muted && audio.volume > 0 && isCurrent()) started = true;
       if (timing) this._markVoiceTiming(timing, 'first_audio_played', handle.latency ? { chunk: handle.latency.chunk } : undefined);
       if (syncText && !revealed) {
         revealed = true;
@@ -3757,12 +3839,18 @@ export class VoiceController {
 
     let playbackFailed = false;
     try {
+      if (confirmPlayback && (audio.muted || !isCurrent())) throw new Error('Background speech is not audible or current');
       await new Promise((resolve, reject) => {
         this._resolveCurrentAudio = resolve;
-        audio.onended = resolve;
+        audio.onended = () => { ended = true; resolve(); };
         audio.onerror = () => reject(new Error('Audio playback error'));
         audio.play().catch(reject);
       });
+      if (confirmPlayback && (!started || !ended || audio.muted || this.outputMuted
+          || muteGeneration !== (this._outputMuteGeneration || 0)
+          || generation !== (this._speechGeneration || 0) || !isCurrent())) {
+        throw new Error('Background speech playback was not completed audibly');
+      }
     } catch (error) {
       playbackFailed = true;
       throw error;
@@ -3779,10 +3867,12 @@ export class VoiceController {
   }
 
   async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null,
-    maxPlaybackMs = 0, followUpSeconds } = {}) {
+    maxPlaybackMs = 0, followUpSeconds, confirmPlayback = false, isCurrent = () => true } = {}) {
     if (!text) return;
     const generation = this._speechGeneration || 0;
+    const muteGeneration = this._outputMuteGeneration || 0;
     let revealed = false;
+    let audioUrl = null;
 
     // Emoji are removed for SPEECH ONLY. `syncText` -- the transcript copy --
     // is deliberately left alone below, so the owner still SEES the 🎉 he
@@ -3807,12 +3897,16 @@ export class VoiceController {
     // phrase without waiting for the complete long recording to synthesize.
     if (!voiceInput && !syncText && text.length > 220
         && typeof window !== 'undefined' && window.FrostSpeechChunker && window.FrostSpeechPipeline) {
-      const handle = this._createStreamingSpeech({ voiceInput: false });
+      const handle = this._createStreamingSpeech({ voiceInput: false, confirmPlayback, isCurrent });
       handle.feed(text);
-      await handle.finish();
+      const completed = await handle.finish();
+      if (confirmPlayback) return completed === true && generation === (this._speechGeneration || 0)
+        && muteGeneration === (this._outputMuteGeneration || 0) && !this.outputMuted && isCurrent();
       return;
     }
 
+    const speechOwner = {};
+    this._speechOwner = speechOwner;
     try {
       this._ttsProviderPin = '';
       this._ttsReportedDegradation = false;
@@ -3850,14 +3944,21 @@ export class VoiceController {
       }
 
       const audioBlob = await res.blob();
-      if (generation !== (this._speechGeneration || 0)) return;
+      if (generation !== (this._speechGeneration || 0) || this._speechOwner !== speechOwner) return;
+      if (confirmPlayback && !isCurrent()) throw new Error('Background speech is no longer current');
       console.log('[Frost] TTS audio received:', audioBlob.size, 'bytes, type:', audioBlob.type);
-      const audioUrl = URL.createObjectURL(audioBlob);
+      audioUrl = URL.createObjectURL(audioBlob);
       const audio = new Audio(audioUrl);
       audio.volume = 1.0;
       audio.muted = this.outputMuted;
       this.currentAudio = audio;
+      let playbackStarted = false;
+      let playbackEnded = false;
       audio.addEventListener('playing', () => {
+        if (this.currentAudio === audio && !audio.paused && !audio.muted
+            && audio.volume > 0 && generation === (this._speechGeneration || 0) && isCurrent()) {
+          playbackStarted = true;
+        }
         if (timing && this.currentAudio === audio && !audio.paused
             && generation === (this._speechGeneration || 0)) {
           this._markVoiceTiming(timing, 'first_audio_played');
@@ -3876,6 +3977,9 @@ export class VoiceController {
 
       let playbackTimer;
       try {
+        if (confirmPlayback && (audio.muted || !isCurrent())) {
+          throw new Error('Background speech is not audible or current');
+        }
         await new Promise((resolve, reject) => {
           this._resolveCurrentAudio = resolve;
           if (maxPlaybackMs > 0) {
@@ -3885,6 +3989,7 @@ export class VoiceController {
             }, { once: true });
           }
           audio.onended = () => {
+            playbackEnded = true;
             resolve();
           };
           audio.onerror = (e) => {
@@ -3904,7 +4009,8 @@ export class VoiceController {
 
       if (syncText && !revealed && generation === (this._speechGeneration || 0)) (onReveal || this.onResponse)(syncText);
       URL.revokeObjectURL(audioUrl);
-      if (generation !== (this._speechGeneration || 0)) return;
+      audioUrl = null;
+      if (generation !== (this._speechGeneration || 0) || this._speechOwner !== speechOwner) return;
       this.currentAudio = null;
       this._resolveCurrentAudio = null;
       if (this._httpBargeInDetected) return;
@@ -3913,8 +4019,11 @@ export class VoiceController {
 
       // After speaking, resume listening for next turn
       if (voiceInput) this._afterSpeaking(followUpSeconds);
+      if (confirmPlayback) return playbackStarted && playbackEnded && !audio.muted && !this.outputMuted
+        && muteGeneration === (this._outputMuteGeneration || 0) && isCurrent();
     } catch (err) {
-      if (generation !== (this._speechGeneration || 0)) return;
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+      if (generation !== (this._speechGeneration || 0) || this._speechOwner !== speechOwner) return;
       if (syncText && !revealed) (onReveal || this.onResponse)(syncText);
       console.error('[Frost] TTS error:', err.message);
       this.currentAudio = null;

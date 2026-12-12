@@ -1177,6 +1177,7 @@ test('shipped native text and voice route simple URLs, browser tasks and attachm
     doAgentTask: (...args) => { modelTurns.push(args); return Promise.resolve({ status: 'completed' }); },
   });
   vm.runInContext(browserIntent[0] + '\n' + browserTask[0] + '\n'
+    + source.match(/function beginHandoffChatSubmission\(\) \{[\s\S]*?\n      \}/)[0] + '\n'
     + source.slice(voiceStart, voiceEnd) + source.slice(textStart, textEnd) + '\n}', context);
   context.inputEl.value = 'Open a browser to example.com.';
   await context.sendMessage();

@@ -416,7 +416,9 @@ const agentFabricService = createAgentFabric({
   forgePrWatchTimeoutMs: 600000,
   forgePrWatchPollMs: 10000,
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
-  resolveQuickModel: (owner, id) => nativeConversations.quickEffectiveModel(owner, id),
+  resolveQuickModel: (owner, id, targetAgentId) => targetAgentId
+    ? nativeConversations.configuredAgentModel(owner, id, targetAgentId)
+    : nativeConversations.conversationModel(owner, id),
   persistNativeAnswers: (owner, id) => createChatHistoryRepository(dal.getPool()).recoverNativeAnswers(owner, id),
   validateModel: validateOpenclawModel,
   downloadMedia: (raw, options) => downloadReplyMedia(raw, getGatewayEnv().OPENCLAW_GATEWAY_URL, options),
@@ -1758,7 +1760,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     }),
   });
   app.use('/api/frost/native-tasks', createNativeTaskRouter({
-    service: agentFabricService, repository: agentFabricRepository,
+    service: agentFabricService, repository: agentFabricRepository, nativeConversations,
     requireToken: requireFrostActionRuntime, writeLimiter: frostIngestLimiter,
     audit: (...args) => dal.audit.log(...args),
   }));
@@ -1816,6 +1818,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
 app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
   service: agentFabricService,
   repository: agentFabricRepository,
+  readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
   writeLimiter: agentTaskLimiter,
   readIntegrations: () => {
     const settings = readJSON('settings.json');

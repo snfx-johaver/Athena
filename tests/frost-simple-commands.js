@@ -31,6 +31,7 @@ function client(query, mode, provider, source = app) {
   const context = {
     window, Promise,
     historyClearGeneration: 1, historyClearing: false,
+    handoffRoutingInFlight: 0, handoffSubmissionGeneration: 0,
     inputEl: { value: query, style: {} }, sendBtn: {},
     isStreaming: false, interactionMode: mode, currentProvider: provider,
     chatHistory: [], activeBrowserTask: null, isSearchEnabled: true, isMcpEnabled: true,
@@ -47,7 +48,7 @@ function client(query, mode, provider, source = app) {
     shouldUseWebSearch: () => false,
     isMcpRoutingFailure: () => false,
   };
-  vm.runInNewContext(clientFunction('sendMessage', source)
+  vm.runInNewContext(clientFunction('beginHandoffChatSubmission', source) + '\n' + clientFunction('sendMessage', source)
     + '\nthis.send = sendMessage;\n' + clientFunction('_frostTryAgentTask', source), context);
   return { context, calls, window };
 }
@@ -189,7 +190,57 @@ function serverContext() {
     assert.equal(await context.resolve('Hey,Frost'), null);
   });
 
-  await check('native Chat voice keeps conversation foreground and explicit work in background', async () => {
+  await check('typed and voice native submissions hold the report pause throughout delayed routing', async () => {
+    for (const surface of ['text', 'voice']) {
+      const run = client('Say hello in two short sentences.', 'agent', 'openclaw');
+      let release;
+      let interruptions = 0;
+      run.window.SNFXNativeAgentModeEnabled = true;
+      run.window.Frost = { voiceController: { interruptBackgroundSpeech() { interruptions++; } } };
+      Object.assign(run.context, {
+        backgroundTasksEnabled: true, experience: 'chat', browserConversationGeneration: 1,
+        nativeComposer: { prepare: () => [] }, tryNativeBrowserNavigation: () => null,
+        queueNativeBrowserNavigation: () => null,
+        resolveMcpTurnRoute: () => new Promise(resolve => { release = resolve; }),
+        doAgentTask: () => Promise.resolve({ status: 'completed' }),
+      });
+
+      const pending = surface === 'text' ? run.context.send()
+        : run.window._frostTryAgentTask(run.context.inputEl.value);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(interruptions, 1, surface + ': playback stops before routing resolves');
+      assert.equal(run.context.handoffRoutingInFlight, 1, surface + ': delayed routing is not a report pause');
+      release({ route: 'agent' });
+      await pending;
+      assert.equal(run.context.handoffRoutingInFlight, 0, surface + ': routing completion clears its own hold');
+    }
+  });
+
+  await check('background status commands interrupt reports before typed or voice command handling', async () => {
+    for (const surface of ['text', 'voice']) {
+      const run = client('What is the status of my background tasks?', 'agent', 'openclaw');
+      let interrupted = false;
+      let release;
+      run.window.SNFXNativeAgentModeEnabled = true;
+      run.window.Frost = { voiceController: { interruptBackgroundSpeech() { interrupted = true; } } };
+      Object.assign(run.context, {
+        experience: 'chat',
+        handleBackgroundTaskCommand: () => {
+          assert.equal(interrupted, true, 'report playback stops before the early-return command path');
+          return new Promise(resolve => { release = resolve; });
+        },
+      });
+      const pending = surface === 'text' ? run.context.send()
+        : run.window._frostTryAgentTask(run.context.inputEl.value);
+      assert.equal(run.context.handoffRoutingInFlight, 1, 'status command is not a report pause');
+      release({ status: 'completed' });
+      await pending;
+      assert.equal(run.context.handoffRoutingInFlight, 0);
+      assert.equal(run.calls.some(call => call[0] === 'task'), false, 'a status command does not create work');
+    }
+  });
+
+  await check('native Chat voice keeps its parent foreground, including explicit delegation', async () => {
     async function runVoice(query, route) {
       const run = client('', 'agent', 'openclaw');
       run.window.SNFXNativeAgentModeEnabled = true;
@@ -206,13 +257,14 @@ function serverContext() {
       return run.calls;
     }
     const conversation = await runVoice('Say hello in two short sentences.', { route: 'agent' });
-    assert.equal(conversation.find(call => call[0] === 'native-task')[5].backgroundTask, false);
+    assert.equal(conversation.find(call => call[0] === 'native-task')[5].backgroundTask, undefined);
     assert(!conversation.some(call => call[0] === 'background'));
     const simple = await runVoice('Hey,Frost', null);
     assert.equal(simple.find(call => call[0] === 'native-task')[5].backgroundTask, undefined);
     const delegated = await runVoice('Ask GRID to tell me the time', { route: 'agent' });
-    assert.equal(delegated.find(call => call[0] === 'native-task')[5].backgroundTask, true);
-    assert(delegated.some(call => call[0] === 'background'));
+    assert.equal(delegated.find(call => call[0] === 'native-task')[5].backgroundTask, undefined);
+    assert(!delegated.some(call => call[0] === 'background'),
+      'HEARTH must authorize specialist handoff rather than detaching the Chat parent');
     const direct = await runVoice('A normal question', { route: 'conversation' });
     assert.equal(direct.find(call => call[0] === 'direct-chat')[2].voiceInput, true);
   });

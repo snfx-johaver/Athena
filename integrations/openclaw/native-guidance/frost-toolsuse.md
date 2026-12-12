@@ -4,7 +4,7 @@
 
 ## Agent mode
 
-Compose one relevant lens group from the execution contracts through Tool Search, max 15 tools. Use the stock native Browser in Agent only, never Chat. If 27B is busy, retain one local queue entry; ask exactly one frontier question and default to local queue if it receives no response. Frontier requires the owner's yes. Agent-initiated work replies in Agent only; only Chat-origin tasks report back to Chat.
+Compose one relevant lens group from the execution contracts through Tool Search, max 15 tools. Use the stock native Browser in Agent only, never Chat. Always ask "wait locally or frontier?" before local 27B execution, even when it is available. No answer retains the queued task without starting; an explicit local choice releases the choice hold but still waits for model availability and the shared slot. Frontier requires the owner's explicit choice. Chat-origin handoffs expose the same choice while preserving their Chat report-back. Agent-initiated work replies in Agent only; only Chat-origin tasks report back to Chat.
 
 ## Schema & Browser
 

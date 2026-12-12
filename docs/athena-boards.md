@@ -374,7 +374,9 @@ is unavailable through this board-scoped credential, not an empty task list.
 `frost_health_inspect {}` reuses real infrastructure observations; voice latency,
 nightly evals and currency cost stay unavailable without measured sources.
 The ECHO widget also reads authenticated native task states and recorded task
-durations, never presenting those durations as first-audio latency. SENTINEL
+durations, and shows up to five identifiable sampled task records. These are
+task-ledger observations, not ECHO executions or voice-quality results; task
+durations are never presented as first-audio latency. SENTINEL
 queues suggested GRID fixes without becoming a blocking gate.
 
 Consolidated native publications carry `metadata.board_structure_version: 2`.

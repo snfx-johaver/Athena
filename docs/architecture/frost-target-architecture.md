@@ -14,9 +14,9 @@ Source: *Frost now.pptx* (deck dated 07-12-2026, boards revised; text regenerate
 ### Frost modes (binding target behavior)
 
 - **Chat:** Use the fast profile (local 4B, 16k context), with a narrow deterministic tool set. Code-enforced widget display verbs present widgets; weather questions receive spoken answers. Hand off multi-step, research, irreversible or low-confidence work to Agent via the standard task flow with immediate spoken acknowledgment. Keep follow-up listening open for about eight seconds after speech, extending while speech is detected. Frontier is manual outside Code mode.
-- **Agent:** Use the main profile (local 27B, 32k context), with one active lens tool group loaded by native `tool_search` from `agent-execution-contracts.json`. Browser capability is enabled here, never in Chat. If 27B is unavailable or busy, ask once whether to wait locally or run that task on frontier; do not persist that answer as a preference. Return responses in Agent context, without unsolicited report-back into Chat.
+- **Agent:** Use the main profile (local 27B, 32k context), with one active lens tool group loaded by native `tool_search` from `agent-execution-contracts.json`. Browser capability is enabled here, never in Chat. Always ask whether to wait locally or run that task on frontier, even when local is available. No answer retains the task in the local queue without starting; an explicit local choice still respects availability and the shared model slot. Persist the choice only on that task, not as a preference. Background handoffs resolve the target agent's configured primary model, never the source Chat session's model. Return responses in Agent context; only Chat-origin tasks report back to Chat.
 - **Code:** Run on frontier without a model-switch prompt. Convert requests into issues, assigned coding-agent execution, streamed status and PR result links; parallel requests become parallel issue lanes.
-- **Background monitors:** SENTINEL and ECHO run passively outside conversation turns, queuing fix tasks into GRID/FORGE lanes without blocking voice or chat.
+- **Background monitors:** SENTINEL and ECHO run passively outside conversation turns, queuing fix tasks into GRID without blocking voice or chat.
 
 ### Current mode paths (Frost AI site)
 

@@ -10,7 +10,9 @@ const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
 const { createChatHistoryRepository } = require('../migrate/chatHistoryRepository');
 const { createChatHistoryRouter } = require('../lib/chatHistoryRouter');
 const { createNativeConversations } = require('../lib/nativeConversations');
-const { nativeAgentContext, nativeConversationBinding, validNativeBinding, ORIGIN } = require('../lib/nativeAgentMode');
+const {
+  nativeAgentContext, nativeConversationBinding, validNativeBinding, ORIGIN,
+} = require('../lib/nativeAgentMode');
 const { sessionKeyFor } = require('../lib/openclawAgent');
 const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
 const { METHODS } = require('../lib/openclawConversation');
@@ -67,7 +69,10 @@ async function backend() {
     const request = async (method, params) => {
       calls.push({ method, params });
       if (method === 'agents.list') return { defaultId: 'main',
-        agents: [{ id: 'main', name: 'Frost', identity: { avatarUrl: 'PRIVATE_BLOB' } }, { id: 'forge', name: 'Forge' }] };
+        agents: [{ id: 'main', name: 'Frost', identity: { avatarUrl: 'PRIVATE_BLOB' } },
+          { id: 'forge', name: 'Forge' }, { id: 'hearth', name: 'HEARTH' },
+          { id: 'atlas', name: 'ATLAS' }, { id: 'envoy', name: 'ENVOY' },
+          { id: 'curator', name: 'CURATOR' }, { id: 'nexus', name: 'NEXUS' }] };
       if (method === 'projects.list') return { projects: [{ id: 'workspace:fixture-main',
         displayName: 'Fixture repository', source: 'workspace', repoRoot: '/PRIVATE_PROJECT_ROOT' }] };
       if (method === 'projects.checkoutOptions') {
@@ -185,6 +190,10 @@ async function backend() {
     assert.deepEqual(calls.slice(lookupStart).map(call => call.method), ['sessions.describe', 'agents.list']);
     await assert.rejects(service.quickEffectiveModel('alice', list.conversations[0].id),
       error => error.status === 409);
+    assert.equal(await service.conversationModel('alice', list.conversations[0].id),
+      'forge-provider/different-default', 'non-default Agent Auto reads its own bound session model');
+    await assert.rejects(service.conversationModel('bob', list.conversations[0].id),
+      error => error.status === 404);
     await assert.rejects(service.quickEffectiveModel('bob', old.id), error => error.status === 404);
     delete rows[0].model;
     await assert.rejects(service.quickEffectiveModel('alice', old.id), error => error.status === 503);
@@ -210,6 +219,31 @@ async function backend() {
     assert.equal((await service.get('alice', old.id, { offset: 3 })).hasMore, false);
     assert.equal((await service.trace('alice', old.id, runId)).status, 'available');
     assert.equal((await service.trace('alice', old.id, crypto.randomUUID())).status, 'unavailable');
+    const hearthRow = row('hearth', 'agent:hearth:fixture');
+    rows.push(hearthRow);
+    const hearthConversation = await repository.bindNative('alice', {
+      ...hearthRow, title: 'HEARTH Chat',
+    });
+    const source = { taskId: crypto.randomUUID(), runId, sessionKey: hearthRow.key,
+      sessionId: hearthRow.sessionId, objective: 'The exact original request for this source run' };
+    const historyReads = calls.filter(call => call.method === 'chat.history').length;
+    const handoffHistory = await service.readHandoffContext('alice', hearthConversation.id, 'atlas', source);
+    assert.deepEqual(handoffHistory.messages, [{ role: 'user', content: source.objective }]);
+    assert.equal(handoffHistory.sourceRunId, runId);
+    assert.equal(handoffHistory.sourceTaskId, source.taskId);
+    assert.equal(calls.filter(call => call.method === 'chat.history').length, historyReads,
+      'unscoped later Chat history is never copied into an earlier source handoff');
+    assert.equal(handoffHistory.sourceAgentId, 'hearth');
+    const longRequest = 'Keep this first constraint. ' + 'x'.repeat(2000) + ' Keep this final constraint.';
+    const longContext = await service.readHandoffContext('alice', hearthConversation.id, 'atlas',
+      { ...source, objective: longRequest });
+    assert.equal(longContext.messages[0].content, longRequest, 'the entire accepted source request is preserved');
+    await assert.rejects(service.readHandoffContext('alice', hearthConversation.id, 'atlas',
+      { ...source, sessionId: 'subsequent-session' }), error => error.status === 409);
+    await assert.rejects(service.readHandoffContext('alice', hearthConversation.id, 'main'),
+      error => error.status === 400);
+    await assert.rejects(service.readHandoffContext('alice', old.id, 'atlas'),
+      error => error.status === 409);
     assert.equal(await repository.append('alice', old.id, { role: 'user', content: 'Do not mirror this locally' }), null);
     assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_chat_messages')).rows[0].count, 0,
       'Reading native history never mirrors transcripts into local messages');

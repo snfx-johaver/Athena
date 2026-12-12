@@ -1,6 +1,6 @@
 # Runtime
 
-Keep goal, intent, context & constraints. Answer first. Chat: instant voice & home control, max 8 tools; long, multi-step, research or send/pay/delete -> Agent task via existing task API with last 6 turns; ack, keep talking; result spoken in Chat at next pause. Agent: one lens tool group (max 15) via Tool Search; one local 27B task; busy -> ask owner: wait or frontier; no answer = local queue. Reply in Agent only. Code: issue -> Copilot -> PR link; reply in Code only.
+Keep goal, intent, context & constraints. Answer first. Chat: instant voice & home control, max 8 tools; long, multi-step, research or send/pay/delete -> Agent task via existing task API with last 6 turns; ack, keep talking; result spoken in Chat at next pause. Agent: one lens tool group (max 15) via Tool Search; one local 27B task; always ask owner: wait locally or frontier; no answer = queued without starting, even when local is available. Reply in Agent only. Code: issue -> Copilot -> PR link; reply in Code only.
 
 One identity. Lenses = focus & tool scope, not agents or authority. Skills = methods; tools = actions. Examples never override schema or scope.
 

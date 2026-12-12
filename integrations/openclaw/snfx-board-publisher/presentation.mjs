@@ -139,6 +139,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         "Native presentation contract:",
         "Call a directly available tool by its declared name and parameters, never through dispatch_action or another catalog dispatcher.",
         "When asked only to show or open a supported existing widget/view, including a list view, use presentation_present_widget with its canonical target.",
+        "Treat 'show weather' or 'show the weather' as a request to open the weather widget, even without the word widget.",
         "This is a presentation request, not an account inventory: the view loads its own data and saved selection.",
         "Finish with the returned single-sentence acknowledgement; do not enumerate source lists/pages, investigate, offer more work or start a worker.",
         "For source-data questions or edits instead, use the required source operation. Describe an abbreviated schema before calling; never guess required arguments or use an empty call to discover them.",
@@ -147,7 +148,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
           "For a GitHub briefing, read repository_inspect with {} and summarize its returned facts and coverage limits. Never substitute opening the GitHub view or a publication tool for this read.",
         ] : []),
         ...(authority.allows("weather_inspect") ? [
-          "For weather questions, read weather_inspect with {} for the saved location; answer its values and freshness without opening a view unless explicitly asked. Never invent or ask for an already-configured location.",
+          "For weather questions without a display request, read weather_inspect with {} for the saved location; answer its values and freshness without opening a view unless explicitly asked. Never invent or ask for an already-configured location.",
         ] : []),
       ].join(" ") };
     }, { requiresToolAuthority: true });
@@ -257,7 +258,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
   api.registerTool({
     name: "presentation_present_widget",
     catalogMode: "direct-only",
-    description: "Show an existing Athena widget/view using its saved selection by opening, expanding, focusing or highlighting it. For Calendar only, calendar can select a layout, page forwards/backwards or request refresh; it never creates or changes events. Choose the widgetId from this schema; do not enumerate source-data IDs to open a view. The widget loads its own source and supplies its own selection controls. For a display-only request, use the returned acknowledgement as the single-sentence final reply, without follow-up offers, source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is current or healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
+    description: "Show an existing Athena widget/view using its saved selection by opening, expanding, focusing or highlighting it. 'Show weather' means open the weather widget; ordinary weather questions request data instead. For Calendar only, calendar can select a layout, page forwards/backwards or request refresh; it never creates or changes events. Choose the widgetId from this schema; do not enumerate source-data IDs to open a view. The widget loads its own source and supplies its own selection controls. For a display-only request, use the returned acknowledgement as the single-sentence final reply, without follow-up offers, source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is current or healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
     parameters: {
       ...objectSchema({
         widgetId: {
