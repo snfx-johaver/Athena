@@ -349,7 +349,9 @@ async function nativeDispatchControls(app, surfaces = ['text', 'voice']) {
   const navigation = app.match(/      function tryNativeBrowserNavigation\(text, signal\) \{[\s\S]*?\n      \}/);
   const browserIntent = app.match(/      function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/);
   const browserTask = app.match(/      function startNativeBrowserTask\(text, surface, signal\) \{[\s\S]*?\n      \}/);
-  assert.ok(send && voice && navigation && browserIntent && browserTask, 'actual shared dispatch functions are extractable');
+  const handoffSubmission = app.match(/      function beginHandoffChatSubmission\(\) \{[\s\S]*?\n      \}/);
+  assert.ok(send && voice && navigation && browserIntent && browserTask && handoffSubmission,
+    'actual shared dispatch functions and their handoff submission dependency are extractable');
   for (const surface of surfaces) {
     for (const text of ['Hello Frost', 'What time is it?', 'Show the weather widget',
       'Open https://example.com in the browser', 'How are my agents doing?',
@@ -382,7 +384,7 @@ async function nativeDispatchControls(app, surfaces = ['text', 'voice']) {
         doChat() { throw new Error('Direct model called'); },
       };
       vm.createContext(context);
-      vm.runInContext([send[0], voice[0], navigation[0], browserIntent[0], browserTask[0]].join('\n'), context);
+      vm.runInContext([send[0], voice[0], navigation[0], browserIntent[0], browserTask[0], handoffSubmission[0]].join('\n'), context);
       if (surface === 'text') await context.sendMessage();
       else await context.window._frostTryAgentTask(text, {});
       assert.equal(calls.length, 1, surface + ': native turn dispatched once');
