@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.118.2](https://github.com/snfx-johaver/Athena/compare/v5.118.1...v5.118.2) (2026-12-12)
+
+
+### Fixed
+
+* **wake:** leave playback scheduler margin ([#733](https://github.com/snfx-johaver/Athena/issues/733)) ([465135a](https://github.com/snfx-johaver/Athena/commit/465135a2648559fb41e77147e39b4a1d9f0917aa))
+
 ## [5.118.1](https://github.com/snfx-johaver/Athena/compare/v5.118.0...v5.118.1) (2026-12-12)
 
 
