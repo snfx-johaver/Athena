@@ -60,11 +60,43 @@ The publisher can register exactly one optional `hearth_assist` tool with
 It uses stock context-version-2 preparation/finalization, current HEARTH session
 authority and a one-use tool-call binding. Other agents, stale invocations,
 parameter changes and replays fail before dispatch. The default remains off.
-The standalone publisher package includes `hearth-assist.mjs` and declares
-the official MCP SDK dependency `1.32.2`; the stock runtime must resolve that
-dependency through supported plugin installation, not core/dist imports.
+The standalone publisher package includes `hearth-assist.mjs`, `package.json`
+and `package-lock.json`, locking official MCP SDK `1.32.2` and its dependency
+closure with integrity hashes. Registry URLs are intentionally omitted using
+npm's `--omit-lockfile-registry-resolved=true`: no private registry infrastructure
+is published, and `npm ci` uses the operator's approved registry without changing
+locked versions/integrities. The runtime must resolve this dependency through
+supported plugin installation, not core/dist imports.
 The existing source installer already uses this packager; no installer migration
 or new service is needed.
+
+For a versioned state-directory plugin outside `/app`, prepare a **new isolated
+directory** with `node integrations/openclaw/package-board-publisher.js <stage>`,
+then run `npm ci --omit=dev --ignore-scripts --no-audit --no-fund` inside `<stage>`.
+Retain the complete staged directory, including its lock and `node_modules`.
+Do not assume the stock `/app/node_modules` is reachable from an external state
+path. The fresh source installer instead mounts the publisher at
+`/app/athena-plugins/snfx-board-publisher`, beneath `/app/node_modules`; it never
+runs a dependency install. This ancestry is not proof of an actual installed
+import in a different configured location.
+
+From the repository, qualify a prepared directory outside repository ancestry
+with `node tests/openclaw-board-publisher.js --hearth-dependency-stage <stage>`.
+That probe uses native ESM imports from the exact stage, asserts both SDK client
+exports resolve inside its own `node_modules`, imports the wrapper module and
+compares installed SDK version against the packaged lock. The regular offline
+suite checks lock packaging, declaration consistency, integrity and platform/
+install-script flags; it does not perform network installs. Under the later
+configuration lease, repeat the imports from the actual configured plugin
+directory with the stock runtime, before activation.
+
+Prefer `npm ci` staging on Linux for a Linux host. The current locked dependencies
+have no OS/CPU/libc constraints or install scripts; shipping Windows-generated
+`node_modules/.bin` executable shims is unnecessary for these ESM imports.
+If transporting a locally prepared runtime closure, exclude those shims and
+verify the archive and actual destination imports. Never install into a running
+shared plugin mount, patch stock `/app`, or activate this candidate during another
+lane's lease.
 
 The only source is the existing resolved private
 `runtime.config.current().mcp.servers.haassist`: `transport: "streamable-http"`,

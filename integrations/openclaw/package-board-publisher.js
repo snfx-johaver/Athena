@@ -6,6 +6,7 @@ const path = require('path');
 
 const PLUGIN_FILES = [
   'package.json',
+  'package-lock.json',
   'openclaw.plugin.json',
   'index.mjs',
   'action-consumer.mjs',

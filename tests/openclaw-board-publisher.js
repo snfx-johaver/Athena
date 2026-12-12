@@ -301,6 +301,38 @@ async function testHearthAssist() {
 
 async function main() {
   await testHearthAssist();
+  const dependencyStageArg = process.argv.indexOf('--hearth-dependency-stage');
+  if (dependencyStageArg !== -1) {
+    const stage = path.resolve(process.argv[dependencyStageArg + 1] || '');
+    const repo = path.resolve(__dirname, '..');
+    assert.ok(stage !== repo && !stage.startsWith(repo + path.sep), 'Dependency stage must be outside repository ancestry');
+    assert.ok(!repo.startsWith(stage + path.sep), 'Dependency stage cannot be a repository ancestor');
+    const probe = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      import fs from 'node:fs';
+      import path from 'node:path';
+      import { pathToFileURL } from 'node:url';
+      const lock = JSON.parse(fs.readFileSync('package-lock.json'));
+      const sdk = lock.packages['node_modules/@modelcontextprotocol/sdk'];
+      assert.equal(sdk.version, '1.32.2');
+      const prefix = pathToFileURL(path.join(process.cwd(), 'node_modules') + path.sep).href;
+      for (const [specifier, exported] of [
+        ['@modelcontextprotocol/sdk/client/index.js', 'Client'],
+        ['@modelcontextprotocol/sdk/client/streamableHttp.js', 'StreamableHTTPClientTransport'],
+      ]) {
+        const resolved = import.meta.resolve(specifier);
+        assert.ok(resolved.startsWith(prefix), 'SDK must resolve from exact staged closure, not a parent');
+        assert.equal(typeof (await import(specifier))[exported], 'function');
+        console.log(specifier + ' => ' + resolved);
+      }
+      const installed = JSON.parse(fs.readFileSync('node_modules/@modelcontextprotocol/sdk/package.json'));
+      assert.equal(installed.version, sdk.version);
+      await import('./hearth-assist.mjs');
+    `], { cwd: stage, encoding: 'utf8', timeout: 30000 });
+    assert.ifError(probe.error);
+    assert.equal(probe.status, 0, probe.stderr);
+    console.log('  ok  Isolated installed dependency ESM imports, publisher module and locked SDK version\n' + probe.stdout);
+  }
   const packageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-package-'));
   try {
     const extension = path.join(packageRoot, 'snfx-board-publisher');
@@ -308,6 +340,24 @@ async function main() {
     assert(staged.files.some(file => file.path === 'pulse-refresh.mjs'),
       'The standalone publisher must include its source-backed PULSE dependency');
     assert(staged.files.some(file => file.path === 'hearth-assist.mjs'));
+    assert(staged.files.some(file => file.path === 'package-lock.json'),
+      'Delivery packaging must include the runtime lock, not only the dependency declaration');
+    const packagedManifest = JSON.parse(fs.readFileSync(path.join(extension, 'package.json')));
+    const packagedLockBytes = fs.readFileSync(path.join(extension, 'package-lock.json'));
+    assert.deepEqual(packagedLockBytes, fs.readFileSync(path.join(__dirname, '..', 'integrations',
+      'openclaw', 'snfx-board-publisher', 'package-lock.json')));
+    const packagedLock = JSON.parse(packagedLockBytes);
+    assert.deepEqual(packagedLock.packages[''].dependencies, packagedManifest.dependencies);
+    assert.equal(packagedLock.packages['node_modules/@modelcontextprotocol/sdk'].version,
+      packagedManifest.dependencies['@modelcontextprotocol/sdk']);
+    for (const [name, dependency] of Object.entries(packagedLock.packages)) {
+      if (!name) continue;
+      assert.match(dependency.integrity, /^sha(?:1|256|384|512)-/, `${name} must be integrity-locked`);
+      assert.ok(!dependency.os && !dependency.cpu && !dependency.libc && !dependency.hasInstallScript,
+        `${name} must not introduce platform-specific or install-script dependencies`);
+      if (dependency.resolved) assert.ok(dependency.resolved.startsWith('https://registry.npmjs.org/'),
+        `${name} must not retain private registry infrastructure`);
+    }
     for (const file of staged.files) {
       const bytes = fs.readFileSync(path.join(extension, file.path));
       assert.strictEqual(bytes.length, file.bytes);
