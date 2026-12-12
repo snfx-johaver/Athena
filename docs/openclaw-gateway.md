@@ -384,6 +384,16 @@ second producer for the four existing `*-life` keys. It publishes on the typed
 OpenClaw `agent_end` hook and treats anything other than one confirmed upsert as
 a visible failure.
 
+For a no-publication native check, call `presentation_publish_board` with its
+normal canonical board and executive fields plus `validate_only: true`.
+The existing token-authenticated `POST /api/frost/boards` accepts the same
+boolean on the `{ boards: [...] }` envelope. Both paths perform the normal
+pre-publication checks, including ECHO receipt preparation when supplied, then
+return `validated` results with `accepted: 0` and `published: 0`. They do not
+upsert boards, index content, finish ECHO receipts or persist publication audit
+records. A validation log line is emitted; success does not claim that a later
+write or indexing operation will succeed. Omit the flag for ordinary publication.
+
 ### Fail-safe contract
 
 The site must behave exactly as it does today when the NAS is unreachable —

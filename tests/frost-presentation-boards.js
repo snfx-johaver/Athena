@@ -50,7 +50,9 @@ function mountActualRoutes(app, store, keys, token, requireAuth) {
     () => token, crypto, logger);
   const staticTabs = new Function(extract(/const FROST_STATIC_TABS = \[[\s\S]*?\n\];/)
     + '\nreturn FROST_STATIC_TABS;')();
-  const dal = { frost: store, audit: { log() {} } };
+  const dal = { frost: store, audit: { log() {
+    if (store.validationOnly) assert.fail('Validation must not persist an audit receipt');
+  } } };
   const normaliseFrostBoard = actualNormalizer();
   const echoReceipts = createEchoReceiptService({
     getBoard: slug => store.getBoard(slug, { presentation: false }),
@@ -70,7 +72,9 @@ function mountActualRoutes(app, store, keys, token, requireAuth) {
     'COUNCIL_PERSONA_KEYS', 'normaliseFrostBoard', 'syncFrostBoardEmbedding', 'logger', 'communicationModule', 'productModules',
     'echoReceipts', 'boardContentHash',
     serverSource.slice(begin, end))(
-    app, writeLimiter, requirePublisher, dal, staticTabs, keys, normaliseFrostBoard, async () => {}, logger,
+    app, writeLimiter, requirePublisher, dal, staticTabs, keys, normaliseFrostBoard, async () => {
+      assert(!store.validationOnly, 'Validation must not index content');
+    }, logger,
     require('../lib/communicationModule'), { isEnabled: () => true }, echoReceipts, boardContentHash);
   const getBegin = serverSource.indexOf("app.get('/api/frost/boards',");
   const getEnd = serverSource.indexOf('\nfunction frostActionOwner', getBegin);
@@ -118,6 +122,14 @@ async function main() {
       'integrations', 'openclaw', 'snfx-board-publisher', 'presentation.mjs')).href);
     const tools = {}, receipts = [];
     let posts = 0, corruptCount = false;
+    let validationOnly = false;
+    for (const name of ['upsertBoard', 'publications']) {
+      const original = store[name];
+      store[name] = function (...args) {
+        assert(!validationOnly, `Validation must not call ${name}`);
+        return original.apply(this, args);
+      };
+    }
     // Factory-context unit fixture only; real Gateway authority is qualified separately.
     const actor = { agentId: 'main', sessionKey: 'agent:main:offline-board-contract', assertInvocationCurrent() {} };
     registerPresentationTools({ registerTool(registration) {
@@ -144,6 +156,40 @@ async function main() {
     const publish = id => tools.presentation_publish_board.execute('offline-tool-call', args(id));
     const slug = ([persona, id]) => `openclaw-${persona}-presentation-${id}`;
 
+    const snapshot = async () => (await db.query('SELECT * FROM frost_boards ORDER BY slug')).rows;
+    const beforeValidation = await snapshot();
+    validationOnly = store.validationOnly = true;
+    const validated = await tools.presentation_publish_board.execute('offline-validation', {
+      ...args(canonical), validate_only: true,
+    });
+    assert.equal(validated.details.status, 'validated');
+    assert.equal(validated.details.published, 0);
+    assert.equal(receipts.at(-1).accepted, 0);
+    assert.equal(receipts.at(-1).validated, 1);
+    assert.equal(receipts.at(-1).results[0].action, 'validated');
+    assert.deepEqual(await snapshot(), beforeValidation);
+    await assert.rejects(tools.presentation_publish_board.execute('offline-invalid-validation', {
+      ...args(canonical), validate_only: true,
+      body_md: 'Invalid receipt\n<!-- athena:echo-receipt:v1\n{}\n-->',
+    }), /did not confirm validation-only/);
+    assert.equal(receipts.at(-1).rejected, 1);
+    assert.deepEqual(await snapshot(), beforeValidation);
+    const validationRequest = body => fetch(origin + '/api/frost/boards', {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    assert.equal((await validationRequest({ validate_only: 'true', boards: [] })).status, 400);
+    assert.equal((await fetch(origin + '/api/frost/boards', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ validate_only: true, boards: [] }),
+    })).status, 401);
+    corruptCount = true;
+    await assert.rejects(tools.presentation_publish_board.execute('offline-corrupt-validation', {
+      ...args(canonical), validate_only: true,
+    }), /did not confirm validation-only/);
+    corruptCount = false;
+    validationOnly = store.validationOnly = false;
+
     for (const retired of [['keeper', 'knowledge-browser'], ['pulse', 'quiet-weekly-review']]) {
       await db.query(`INSERT INTO frost_boards (slug, agent_key, title, body_md, checksum, metadata)
         VALUES ($1, $2, 'Historical fixture', 'Retained source evidence', $3, $4)`,
@@ -164,6 +210,12 @@ async function main() {
     assert.match(contentHash, /^[a-f0-9]{64}$/);
     assert.equal(contentHash, boardContentHash(savedCanonical));
     assert.equal(receipts.at(-1).accepted, 1); assert.equal(receipts.at(-1).rejected, 0);
+    validationOnly = store.validationOnly = true;
+    await tools.presentation_publish_board.execute('offline-existing-validation', {
+      ...args(canonical), summary: 'Validation must not replace the saved board.', validate_only: true,
+    });
+    assert.deepEqual(await store.getBoard(slug(canonical), { presentation: false }), savedCanonical);
+    validationOnly = store.validationOnly = false;
     await assert.rejects(tools.presentation_publish_board.execute('offline-invalid-receipt', {
       ...args(canonical),
       body_md: args(canonical).body_md + '\n<!-- athena:echo-receipt:v1\n{}\n-->',

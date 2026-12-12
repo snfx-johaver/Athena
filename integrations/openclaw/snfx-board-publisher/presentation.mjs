@@ -343,7 +343,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
 
   const boardPublisher = (context, sourceBoundPulse = false) => ({
       name: "presentation_publish_board",
-      description: "Persist a canonical private Council board with executive metadata. Use the exact persona/boardId pair from the board product catalogue, never a slug, source path or persona name as boardId. PULSE requires pulse_boards_refresh instead. No work/Scout or standalone CURATOR boards. ENVOY draft-queue may propose strict public-safe preview actions.",
+      description: "Persist a canonical private Council board with executive metadata, or set validate_only true to run the same pre-publication checks without storing, indexing or publishing anything. Use the exact persona/boardId pair from the board product catalogue, never a slug, source path or persona name as boardId. PULSE requires pulse_boards_refresh instead. No work/Scout or standalone CURATOR boards. ENVOY draft-queue may propose strict public-safe preview actions.",
       parameters: {
         ...objectSchema({
           persona: { ...text(40), enum: [...products].filter(([persona, ids]) => ids.length
@@ -352,6 +352,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
             targets.map(target => target.id)))] },
           title: text(200), summary: text(500), body_md: text(20000),
           executive: executiveSchema,
+          validate_only: { type: "boolean", description: "Validate only; no board upsert, indexing, publication or persistent receipt." },
           draft_previews: { type: "array", maxItems: 5, minItems: 1,
             description: "Only ENVOY draft-queue: public-safe preview candidates. Each is the exact eight-field ENVOY public preview object; this proposes a button, never queues/saves a draft.",
             items: { ...objectSchema({
@@ -374,7 +375,10 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
           context.assertInvocationCurrent();
         };
         assertCurrent();
-        exactObject(params, ["persona", "boardId", "title", "summary", "body_md", "executive", "draft_previews"]);
+        exactObject(params, ["persona", "boardId", "title", "summary", "body_md", "executive", "draft_previews", "validate_only"]);
+        if (params.validate_only !== undefined && typeof params.validate_only !== "boolean") {
+          throw new Error("validate_only must be a boolean");
+        }
         if (params.persona === "pulse" && !sourceBoundPulse) {
           throw new Error("PULSE requires pulse_boards_refresh; model-authored wellbeing facts are not accepted");
         }
@@ -426,7 +430,8 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         }
         const title = target.title;
         const slug = `openclaw-${params.persona}-presentation-${params.boardId}`;
-        const receipt = await request("/boards", { boards: [{
+        const receipt = await request("/boards", {
+          ...(params.validate_only === true ? { validate_only: true } : {}), boards: [{
           slug, agent_key: params.persona, title, summary, body_md: body,
           visibility: "private", source_path: `openclaw:presentation:${params.persona}:${params.boardId}`,
           category: "Boards",
@@ -438,6 +443,16 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
             ...(draftActions.length ? { action_items: draftActions } : {}),
             ...(normalized.executive ? { executive: normalized.executive } : {}) },
         }] }, assertCurrent);
+        if (params.validate_only === true) {
+          if (receipt?.success !== true || receipt.validate_only !== true || receipt.accepted !== 0
+              || receipt.published !== 0 || receipt.validated !== 1 || receipt.rejected !== 0
+              || receipt.results?.length !== 1 || receipt.results[0].slug !== slug
+              || receipt.results[0].agent_key !== params.persona || receipt.results[0].visibility !== "private"
+              || receipt.results[0].action !== "validated") {
+            throw new Error("Athena did not confirm validation-only execution with zero publications; do not retry automatically.");
+          }
+          return result({ status: "validated", validate_only: true, published: 0, ...receipt.results[0] });
+        }
         if (slug === "openclaw-echo-presentation-frost-health"
             && receipt?.success === true && receipt.accepted === 0 && receipt.rejected === 1
             && Array.isArray(receipt.results) && receipt.results.length === 0
