@@ -38,6 +38,77 @@ function flush() {
 }
 
 async function main() {
+  for (const kind of ['legacy', 'failed-post', 'uncertain-post']) {
+    const stored = new Map();
+    const scheduled = [];
+    const offered = [];
+    const errors = [];
+    const report = { taskId: 'spoken-task', correlationId: 'spoken-correlation', status: 'completed' };
+    const key = 'snfx-chat-handoff-reports:account:chat';
+    if (kind === 'legacy') stored.set(key, JSON.stringify([report.taskId]));
+    let acknowledgments = 0;
+    let serverDelivered = false;
+    let time = 1000;
+    const poller = createHandoffReportPoller({
+      storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+      getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused: true }),
+      fetch: async () => ({ ok: true, json: async () => ({
+        choices: [], reports: serverDelivered ? [] : [report],
+        coverage: { deliveredTaskIds: serverDelivered ? [report.taskId] : [] },
+      }) }),
+      acknowledge: async () => {
+        acknowledgments++;
+        if (acknowledgments === 1 && kind !== 'legacy') {
+          if (kind === 'uncertain-post') serverDelivered = true;
+          throw new Error('Receipt response unavailable');
+        }
+        serverDelivered = true;
+      },
+      onReport: (value, _context, complete) => { offered.push(value); complete('spoken'); return true; },
+      onError: error => errors.push(error.message), now: () => time,
+      schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+      visibility: () => 'visible',
+    });
+    poller.start();
+    await flush();
+    assert.equal(offered.length, kind === 'legacy' ? 0 : 1, 'legacy receipts migrate without playback');
+    assert.equal(acknowledgments, 1);
+    if (kind !== 'legacy') {
+      assert.deepEqual(JSON.parse(stored.get(key)), [report.taskId], 'spoken receipt persists before the failed POST');
+      assert.equal(errors.length, 1, 'receipt failures are surfaced');
+    }
+    time += 15000;
+    scheduled.shift()();
+    await flush();
+    assert.equal(offered.length, kind === 'legacy' ? 0 : 1, 'fresh reads retry only receipts, never spoken audio');
+    assert.equal(acknowledgments, kind === 'failed-post' ? 2 : 1,
+      'a saved-but-uncertain receipt is reconciled without repeating the POST');
+    assert.deepEqual(JSON.parse(stored.get(key)), [], 'confirmed server receipts free bounded local capacity');
+    poller.stop();
+  }
+  {
+    const stored = new Map([['snfx-chat-handoff-reports:account:chat',
+      JSON.stringify(Array.from({ length: 200 }, (_, n) => 'legacy-' + n))]]);
+    const scheduled = [];
+    const offered = [];
+    const report = { taskId: 'new-task', correlationId: 'new-correlation', status: 'completed' };
+    const poller = createHandoffReportPoller({
+      storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+      getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused: true }),
+      fetch: async () => ({ ok: true, json: async () => ({
+        choices: [], reports: [report], coverage: { deliveredTaskIds: [] },
+      }) }),
+      acknowledge: async () => { throw new Error('No migration was offered'); },
+      onReport: report => { offered.push(report); return true; },
+      schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+      visibility: () => 'visible',
+    });
+    poller.start();
+    await flush();
+    assert.equal(offered.length, 0, 'full unconfirmed storage parks new speech instead of evicting old receipts');
+    assert.equal(JSON.parse([...stored.values()][0]).length, 200);
+    poller.stop();
+  }
   {
     const stored = new Map();
     const delivered = new Set();
@@ -70,7 +141,7 @@ async function main() {
     await flush();
     for (let n = 0; n < 2; n++) { first.scheduled.shift()(); await flush(); }
     assert.equal(delivered.size, 205, 'all paged spoken reports have server receipts');
-    assert.equal(JSON.parse([...stored.values()][0]).length, 200, 'client receipt storage remains bounded');
+    assert.equal(JSON.parse([...stored.values()][0]).length, 0, 'server confirmation frees the bounded client cache');
     first.poller.stop();
     const reloaded = fixture();
     reloaded.poller.start();
