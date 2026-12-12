@@ -13032,7 +13032,7 @@
               nativeModelChoice = document.createElement('div');
               nativeModelChoice.className = 'native-model-queue-choice';
               var question = document.createElement('p');
-              question.textContent = 'The configured local model is busy or unavailable. Run this task on a frontier model instead? If you do not choose, it will stay queued locally.';
+              question.textContent = 'The local 27B model is busy or unavailable. Wait locally or run this task on a frontier model? If you do not choose, it will stay queued locally.';
               nativeModelChoice.appendChild(question);
               var frontierModels = Array.isArray(openclawModelEntries)
                 ? openclawModelEntries.filter(function(entry) {

@@ -882,7 +882,7 @@ async function main() {
     const waiting = { status: 'queued', current_activity: 'Waiting for local model slot' };
     context.renderNativeModelChoice(waiting);
     const choice = context.taskMessage.children[0];
-    assert.match(choice.children[0].textContent, /Run this task on a frontier model instead/);
+    assert.match(choice.children[0].textContent, /Wait locally or run this task on a frontier model\?/);
     const selector = choice.children[1];
     assert.equal(selector.children.length, 1, 'local models are excluded from frontier choices');
     assert.equal(selector.value, 'github-copilot/gpt-5.3-codex');
