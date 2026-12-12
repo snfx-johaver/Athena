@@ -6206,8 +6206,13 @@ async function setupVoice() {
       voiceTriggered = false;
       const clean = voiceController._cleanForSpeech(e.detail.text);
       if (clean) {
-        if (e.detail.backgroundTask === true && voiceController.queueBackgroundSpeech) {
-          voiceController.queueBackgroundSpeech(clean);
+        if (e.detail.backgroundTask === true) {
+          if (voiceController.queueBackgroundSpeech) {
+            voiceController.queueBackgroundSpeech(clean, {
+              isCurrent: e.detail.isCurrent,
+              onComplete: e.detail.onComplete,
+            });
+          }
         } else {
           voiceController.speak(clean, { voiceInput: false });
         }

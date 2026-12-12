@@ -1758,7 +1758,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     }),
   });
   app.use('/api/frost/native-tasks', createNativeTaskRouter({
-    service: agentFabricService, repository: agentFabricRepository,
+    service: agentFabricService, repository: agentFabricRepository, nativeConversations,
     requireToken: requireFrostActionRuntime, writeLimiter: frostIngestLimiter,
     audit: (...args) => dal.audit.log(...args),
   }));
@@ -1816,6 +1816,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
 app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
   service: agentFabricService,
   repository: agentFabricRepository,
+  readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
   writeLimiter: agentTaskLimiter,
   readIntegrations: () => {
     const settings = readJSON('settings.json');

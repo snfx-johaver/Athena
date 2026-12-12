@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { EventEmitter } = require('events');
-const { create } = require('../public/js/agent-task-recovery');
+const { create, createHandoffReportPoller } = require('../public/js/agent-task-recovery');
 const { createAgentRouter } = require('../lib/agentRouter');
 
 class FakeEventSource {
@@ -38,6 +38,56 @@ function flush() {
 }
 
 async function main() {
+  {
+    const stored = new Map();
+    const scheduled = [];
+    const callbacks = [];
+    const context = { accountScope: 'account-a', conversationId: 'conversation-a',
+      generation: 1, paused: true };
+    const choice = { taskId: 'choice-task', correlationId: 'choice-correlation',
+      targetAgentId: 'nexus', localModel: 'ollama/qwen3.8:27b-q4_K_M' };
+    const report = { taskId: 'task-a', correlationId: 'correlation-a',
+      status: 'completed', targetAgentId: 'nexus', resultSummary: 'Done' };
+    let reads = 0;
+    const choiceSnapshots = [];
+    const poller = createHandoffReportPoller({
+      storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+      getContext: () => context,
+      fetch: async () => {
+        reads++;
+        return { ok: true, json: async () => ({ choices: [choice], reports: [report] }) };
+      },
+      onChoices: (values, receivedContext, coverage) => {
+        choiceSnapshots.push({ values, receivedContext, coverage });
+      },
+      onReport: (value, receivedContext, onComplete) => {
+        callbacks.push({ value, receivedContext, onComplete });
+        return true;
+      },
+      schedule(fn, delay) { scheduled.push({ fn, delay }); return scheduled.length; },
+      cancelSchedule() {},
+      visibility: () => 'visible',
+      activeDelayMs: 1500,
+    });
+    poller.start();
+    await flush();
+    assert.equal(choiceSnapshots.length, 1, 'pending model choices are surfaced at a Chat pause');
+    assert.equal(choiceSnapshots[0].values[0].taskId, choice.taskId);
+    assert.equal(choiceSnapshots[0].receivedContext, context);
+    assert.equal(callbacks.length, 1, 'a terminal report is offered once while the same Chat is paused');
+    assert.equal(callbacks[0].value.correlationId, report.correlationId);
+    callbacks[0].onComplete('spoken');
+    scheduled.shift().fn();
+    await flush();
+    assert.equal(reads, 2);
+    assert.equal(choiceSnapshots.length, 2, 'pending model choices are refreshed on later polls');
+    assert.equal(callbacks.length, 1, 'spoken report receipts survive later polls');
+    context.paused = false;
+    scheduled.shift().fn();
+    await flush();
+    assert.equal(reads, 2, 'reports are not fetched during a Chat turn');
+    poller.stop();
+  }
   {
     const emitter = new EventEmitter();
     const history = { id: 'h', event_type: 'task.progress', metadata: { code: 'tool_started' } };
@@ -918,6 +968,95 @@ async function main() {
     keepChoice.children[3].click();
     keepContext.renderNativeModelChoice(waiting);
     assert.equal(keepContext.taskMessage.children.length, 0, 'an explicit local choice dismisses the one question');
+  }
+  {
+    class Element {
+      constructor(tagName) {
+        this.tagName = tagName;
+        this.children = [];
+        this.listeners = new Map();
+        this.attributes = {};
+        this.parentNode = null;
+        this.disabled = false;
+        this.value = '';
+        this.textContent = '';
+      }
+      appendChild(child) {
+        if (child.parentNode) child.remove();
+        this.children.push(child);
+        child.parentNode = this;
+        if (this.tagName === 'select' && !this.value) this.value = child.value;
+        return child;
+      }
+      append(...children) { children.forEach(child => this.appendChild(child)); }
+      remove() {
+        if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this);
+        this.parentNode = null;
+      }
+      setAttribute(name, value) { this.attributes[name] = value; }
+      addEventListener(name, handler) { this.listeners.set(name, handler); }
+      click() { if (!this.disabled) return this.listeners.get('click')?.(); }
+    }
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const start = app.indexOf('      function handoffChoiceKey(context, taskId) {');
+    const end = app.indexOf('      function invalidateBrowserTaskSnapshots()', start);
+    assert(start >= 0 && end > start, 'Read the actual Chat handoff choice UI');
+    const source = app.slice(start, end);
+    const context = { accountScope: 'account-a', conversationId: 'conversation-a', generation: 5 };
+    const requests = [];
+    const selectedTask = {
+      id: 'handoff-task', status: 'queued', current_activity: 'Waiting for local model slot',
+      repository_context: { nativeAgent: { modelChoice: 'selected' } },
+    };
+    const vmContext = vm.createContext({
+      handoffChoiceViews: new Map(),
+      handoffChoiceRequests: new Set(),
+      nativeConversationMode: true,
+      experience: 'chat',
+      historyClearing: false,
+      experienceSwitching: false,
+      mcpAccountScope: context.accountScope,
+      currentConversationId: context.conversationId,
+      browserConversationGeneration: context.generation,
+      messagesEl: new Element('messages'),
+      openclawModelEntries: [
+        { id: 'ollama/qwen3.8:27b-q4_K_M', owned_by: 'ollama', runtime: 'openclaw', name: 'Local 27B' },
+        { id: 'github-copilot/gpt-5.3-codex', owned_by: 'github-copilot', runtime: 'openclaw', name: 'Frontier' },
+      ],
+      document: { createElement: tag => new Element(tag) },
+      window: { snfxCsrfFetch: async (url, options) => {
+        requests.push({ url, options });
+        if (options.method === 'POST') {
+          return { ok: true, json: async () => ({ task: selectedTask }) };
+        }
+        return { ok: true, json: async () => ({ task: selectedTask }) };
+      } },
+      console, encodeURIComponent,
+    });
+    vm.runInContext(`${source}\nrenderChatHandoffChoices`, vmContext);
+    const choice = { taskId: selectedTask.id, correlationId: 'corr-1',
+      targetAgentId: 'nexus', localModel: 'ollama/qwen3.8:27b-q4_K_M' };
+    vmContext.renderChatHandoffChoices([choice], context, { complete: true });
+    const card = vmContext.messagesEl.children[0];
+    assert.match(card.children[0].textContent, /NEXUS task is waiting for local model ollama/);
+    const controls = card.children[1];
+    assert.equal(controls.children[0].textContent, 'Use local model',
+      'a local route is offered even when it must wait for a model slot');
+    assert.equal(controls.children[1].children.length, 1,
+      'local models are excluded from frontier choices');
+    assert.equal(requests.length, 0, 'no answer leaves the task queued without a POST');
+    const localButton = controls.children[0];
+    await localButton.click();
+    await flush();
+    assert.equal(requests.filter(request => request.options.method === 'POST').length, 1);
+    assert.deepEqual(JSON.parse(requests[0].options.body), { model: 'local' });
+    assert.equal(requests.some(request => request.options.method === 'GET'),
+      true, 'a successful route choice is reconciled with a task read');
+    assert.equal(vmContext.messagesEl.children.length, 0,
+      'the choice is removed only after the selected state is read back');
+    await localButton.click();
+    assert.equal(requests.filter(request => request.options.method === 'POST').length, 1,
+      'a resolved handoff cannot submit a second choice');
   }
   console.log('Agent task recovery: error recovery, healthy-stream watchdog and terminal races passed');
 }

@@ -224,7 +224,7 @@ function createAgentFabricRepository(pool) {
     },
 
     async listTasks(owner, filters = {}) {
-      await expireApprovals(owner);
+      if (!filters.chatHandoffConversationId) await expireApprovals(owner);
       const params = [owner];
       let where = 't.owner = $1';
       if (filters.activity === true) {
@@ -248,6 +248,14 @@ function createAgentFabricRepository(pool) {
         where += ` AND t.agent_id = 'forge'
           AND t.repository_context->'forge'->>'conversationId' = $${params.length}
           AND t.repository_context->'execution'->>'operation' IN ('implementation.plan', 'github.write')`;
+      }
+      if (filters.chatHandoffConversationId) {
+        params.push(String(filters.chatHandoffConversationId));
+        where += ` AND t.runtime_id = 'openclaw'
+          AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+          AND t.repository_context->'nativeAgent'->'chatHandoff'->>'sourceAgentId' = 'hearth'
+          AND t.repository_context->'nativeAgent'->'chatHandoff'->>'sourceExperience' = 'chat'
+          AND t.repository_context->'nativeAgent'->'chatHandoff'->>'conversationId' = $${params.length}`;
       }
       params.push(Math.min(Math.max(parseInt(filters.limit, 10) || 100, 1), 200));
       const { rows } = await pool.query(

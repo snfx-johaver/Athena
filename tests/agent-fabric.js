@@ -3490,6 +3490,32 @@ function memoryRepository() {
           capabilityProfiles: ['conversation-basic'], repositoryContext: {}, sensitivity: 'private' });
         return repository.updateTask(row.id, { status });
       };
+      const handoffConversationId = crypto.randomUUID();
+      const handoffNative = {
+        origin: 'openclaw-native-v1', conversationId: handoffConversationId,
+        executionMode: 'background', chatHandoff: {
+          sourceAgentId: 'hearth', sourceExperience: 'chat',
+          conversationId: handoffConversationId, targetAgentId: 'nexus',
+        },
+      };
+      const handoffTask = await repository.createTask({
+        owner: 'alice', title: 'HEARTH handoff', objective: 'Scoped report fixture',
+        runtimeId: 'openclaw', agentId: 'nexus', correlationId: crypto.randomUUID(),
+        capabilityProfiles: ['conversation-basic'], repositoryContext: { nativeAgent: handoffNative },
+        sensitivity: 'private',
+      });
+      await repository.updateTask(handoffTask.id, { status: 'running' });
+      const otherHandoff = await repository.createTask({
+        owner: 'bob', title: 'Foreign HEARTH handoff', objective: 'Other account fixture',
+        runtimeId: 'openclaw', agentId: 'nexus', correlationId: crypto.randomUUID(),
+        capabilityProfiles: ['conversation-basic'], repositoryContext: { nativeAgent: handoffNative },
+        sensitivity: 'private',
+      });
+      await repository.updateTask(otherHandoff.id, { status: 'running' });
+      assert.deepEqual((await repository.listTasks('alice', {
+        chatHandoffConversationId: handoffConversationId, limit: 200,
+      })).map(task => task.id), [handoffTask.id],
+      'Chat handoff report query is constrained by both owner and source conversation');
       const parent = await create('Active parent', 'running');
       const child = await create('Completed child', 'completed', 'alice', parent.id);
       const completedParent = await create('Finished parent', 'running');
