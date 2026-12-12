@@ -36,8 +36,10 @@ console.log('frost-streaming-speech-wiring');
 
 test('long text readouts reuse the bounded pipeline without rewriting visible text', () => {
   assert.match(src, /!voiceInput && !syncText && text\.length > 220/);
-  assert.match(src, /const handle = this\._createStreamingSpeech\(\{ voiceInput: false \}\)/);
-  assert.match(src, /handle\.feed\(text\);\s*await handle\.finish\(\);\s*return;/);
+  assert.match(src, /const handle = this\._createStreamingSpeech\(\{ voiceInput: false, confirmPlayback, isCurrent \}\)/);
+  assert.match(src, /handle\.feed\(text\);\s*const completed = await handle\.finish\(\);/);
+  assert.match(src, /if \(confirmPlayback\) return completed === true/,
+    'confirmed readouts must retain the measured playback result');
   const frost = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js'), 'utf8');
   assert.match(frost, /const clean = voiceController\._cleanForSpeech\(e\.detail\.text\)/,
     'text readouts must reuse the same numeric-comparison-safe markup cleaner');
@@ -99,6 +101,7 @@ asyncTest('voice timing records actual playback and native deltas once without r
   const Controller = vm.runInContext(raw.slice(raw.indexOf('export class VoiceController'))
     .replace('export class', 'class') + '\nVoiceController;', context);
   const controller = Object.create(Controller.prototype);
+  controller._backgroundSpeechQueue = [];
   const timing = { id: 'turn-1', start: 100, events: new Set() };
   controller._markVoiceTiming(timing, 'recording_ended');
   controller._markVoiceTiming(timing, 'transcript_ready');
@@ -152,6 +155,7 @@ asyncTest('native speech correlates eligible chunks and TTS requests without cha
   const Controller = vm.runInContext(raw.slice(raw.indexOf('export class VoiceController'))
     .replace('export class', 'class') + '\nVoiceController;', context);
   const controller = Object.create(Controller.prototype);
+  controller._backgroundSpeechQueue = [];
   controller.config = { VOICE_ID: 'frost' };
   for (const name of ['_setState', '_pauseTriggerSources', '_armHttpBargeIn', '_cancelHttpBargeInMonitor', '_afterSpeaking']) {
     controller[name] = () => {};
@@ -330,7 +334,7 @@ test('THERE IS A FALLBACK IF THE MODULES FAIL TO LOAD', () => {
   assert.match(src, /window\.FrostSpeechPipeline/);
   // Anchored on the definition, not the call site in _doChat, which appears
   // earlier in the file.
-  const start = src.indexOf('_createStreamingSpeech({ syncText, voiceInput = true, timing = null, onReveal = null } = {}) {');
+  const start = src.search(/^  _createStreamingSpeech\(/m);
   assert.ok(start !== -1, 'could not find the _createStreamingSpeech definition');
   const body = src.slice(start, start + 2000);
   assert.match(body, /if \(!chunkerApi \|\| !pipelineApi\)/,
