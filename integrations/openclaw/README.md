@@ -98,8 +98,10 @@ Briefings, summaries and status questions are source-data requests, not merely
 requests to open a view. When the current tool authority also permits
 `repository_inspect`, the guide directs GitHub briefings to that read and its
 reported coverage limits, never to widget-opening or publication as a substitute.
-When `weather_inspect` is also authorized, the guide directs weather questions to
-the saved-location source and preserves answer-first behavior and freshness.
+When `weather_inspect` is also authorized, the guide directs weather questions
+without a display request to the saved-location source and preserves answer-first
+behavior and freshness. "Show weather" is a display request for the Weather view
+even without the word "widget"; availability still follows the enabled catalogue.
 The optional catalogue `persona` field enumerates Council board selectors.
 Omit it for general widget lookup; it is not a user/account or calling-agent
 identity. Unsupported selectors fail schema validation rather than being
@@ -643,6 +645,23 @@ so unavailable media APIs do not turn ordinary chat into attachment errors.
 Existing attachments remain readable, and Athena's application voice playback
 is unchanged. These changes require deploying Athena and applying the reviewed
 native configuration/guidance; they do not modify a running Gateway by themselves.
+
+Agent local-model tasks wait for an explicit local/frontier answer even when
+the local model is available. Unanswered choices and selected local work stay
+queued without a one-waiter ceiling; only one task executes on the model across
+lenses and sessions. Foreground Auto preserves the
+owned Agent session's effective model. A model-less Chat handoff instead resolves
+the target specialist's configured local primary, never the source Chat model;
+if no canonical local primary resolves, creation fails explicitly rather than
+authorizing a configured frontier route. Typed and voice Chat parents remain
+foreground so only authorized handoff children use correlated report-back.
+An uncertain choice POST is never resent automatically; confirmed pending
+readback re-enables a manual choice.
+Within one fabric instance, task admission, model-choice cancellation/storage/requeue
+and restart recovery serialize per task. Recovery rechecks durable unclaimed state
+inside that section, so it cannot reclaim the old local queue while a selected
+frontier route is being saved. Storage failures remain explicit and release the
+section for a later retry rather than silently accepting a new model.
 
 Downloads use owner-bound native conversation handles and `artifacts.download`.
 Gateway-signed HTTP tickets remain server-side; Athena accepts only the configured
@@ -2594,12 +2613,49 @@ pairing, login or send operations.
 ## SNFX Command Centre publishing
 
 `snfx-board-publisher/` supplies private presentation/boards and optional
-native `frost_tasks` control. Native-primary retires automatic `agent_end`
-boards; Work/Scout/HUB publication is rejected, never relabelled as ECHO.
-NEXUS answers directly or starts long work through the existing task API.
-Background tasks use main in distinct sessions; the same ledger owns
-admission/state/execution. Redis dispatch is subordinate, not another
-authority. Retained legacy jobs keep their original receipts.
+native `frost_tasks` and `agent_handoff` tools. Native-primary retires automatic
+`agent_end` boards; Work/Scout/HUB publication is rejected, never relabelled as
+ECHO. Generic `frost_tasks` remains main-only and starts background work in
+distinct main sessions. HEARTH Chat uses the separate `agent_handoff` tool for
+long work, restricted to registered ATLAS, ENVOY, CURATOR or NEXUS agents;
+omitting the target selects NEXUS. The server binds each handoff to its active
+HEARTH source run, owned conversation, objective and target, and includes a
+bounded copy of that task's original user request rather than later, unscoped
+session history. Earlier Chat context is not copied because this path cannot
+prove a run-specific history cutoff; HEARTH must make the task objective
+self-contained. The complete original request is preserved, and a combined
+input that exceeds 8,000 characters is rejected before task creation rather
+than silently dropping constraints. Source requests with file or image attachments
+are explicitly rejected before handoff creation because this path does not yet
+preserve their native attachment envelope; they remain in the original Chat.
+The source must still be running under a row lock in the
+same repository statement that inserts the child. This is a repository-state
+guarantee, not a distributed transaction with native Gateway cancellation.
+The target task uses Agent experience,
+while its durable report remains tied to the source Chat and is spoken only
+when that same account, conversation and Chat experience are current at a pause.
+Starting another Chat turn interrupts and invalidates active report playback,
+even if that turn ends before playback settles. Interrupted reports remain
+unacknowledged for the next pause; delayed synthesis cannot replace or clear a
+newer foreground clip's playback ownership.
+Typed and voice submissions invalidate reports before asynchronous routing;
+routing is not a delivery pause. Stopped speech pipelines dispose prefetched
+and late synthesis handles rather than retaining unused audio blob URLs.
+Confirmed playback is acknowledged on the owner-bound terminal task with its
+exact Chat conversation and correlation. Report reads suppress these durable
+receipts, so confirmed IDs can leave the bounded 200-entry browser cache without
+replaying after reload. Locally spoken receipts are retained until server
+confirmation, including migration of older browser receipts. Failed or uncertain
+receipt writes are reconciled by a fresh page read and retry only the receipt,
+never playback. If 200 unconfirmed receipts fill the cache, new speech pauses
+instead of evicting them. Background status commands also invalidate active
+report playback before their early-return command path.
+Report reads use stable task-ID cursor pages of at most 100 tasks, with one
+page per paused poll and a fresh sweep after the last page. New tasks cannot
+push older pending choices or late results out of the scan; choice cleanup
+applies only to tasks included in the current page.
+The same ledger owns admission/state/execution. Redis dispatch is subordinate,
+not another authority. Retained legacy jobs keep their original receipts.
 
 Install in persistent native extensions, enable the optional tool, preserve
 hook permissions and supply private deployment values:
@@ -2617,6 +2673,42 @@ SDK. Preserve private configuration, tokens, 0600 spool and ownership.
 prepare/finalize run identity binds the task facade.
 
 Athena app updates do not install native bundles or change OpenClaw.
+For an existing Gateway, activate this handoff capability separately:
+
+1. Package from the exact reviewed release revision into a new staging directory
+   using the command above and retain its JSON manifest privately. Check the
+   complete closure, including `index.mjs`, `task-tools.mjs`,
+   `openclaw.plugin.json` and packaged dependencies, against those hashes.
+   The plugin package version alone does not identify this source revision.
+2. Back up the installed extension, its private configuration and receipt spool.
+   Compare the installed file inventory and shared-file hashes before changing
+   anything. Extra dependencies or modified presentation/contracts require
+   provenance and compatibility review; do not force-install, delete extras,
+   or overwrite existing behavior with an unqualified closure.
+3. After that review, install the complete closure in a new persistent native
+   extension directory through the stock plugin lifecycle. Merge that path
+   into `plugins.load.paths`; preserve other paths and any explicit
+   `plugins.allow` entries. Enable `plugins.entries.snfx-board-publisher.enabled`,
+   preserve `nativePrimary` and existing hook permissions, and grant the exact
+   optional `agent_handoff` tool to HEARTH through its supported tool policy.
+   Do not grant the whole publisher or broaden other agents' tool groups.
+   Reuse the private board endpoint and OpenClaw-only action credential;
+   the board-ingest credential is not task authorization.
+4. Run `openclaw config validate`. The native lifecycle owner, not the Athena
+   app updater, then reloads/restarts the Gateway under the installation's normal
+   guarded procedure. Keep the prior directory and configuration available for
+   rollback; do not patch OpenClaw core or its internal databases.
+5. Read the actual HEARTH Chat session's `tools.effective` inventory and discover
+   `agent_handoff` with `tool_search`; inspect its returned schema before use.
+   It must require an objective of at most 2,000 characters, expose only ATLAS,
+   ENVOY, CURATOR and NEXUS targets, and default an omitted target to NEXUS.
+   Verify stock context-v2 prepare/finalize authority and exact session/run
+   binding; a manifest entry or plugin-load log is not effective-tool evidence.
+   Check non-HEARTH grants and rejection of non-Chat, stale, foreign and completed
+   source runs. Only after owner-authorized live acceptance, use harmless
+   read-only work to verify one correlated held task, explicit model selection
+   and pause-gated report-back; never use real device actions or publishing.
+
 Qualify optional `sessions.steerTarget`/`sessions.steerActive`, stock
 `gateway.sessionControl.steeringEnabled` and eligible personal-source session
 write authority; operator scopes alone are insufficient. Missing support

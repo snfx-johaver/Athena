@@ -7,6 +7,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { createAgentRouter, createNativeTaskRouter } = require('../lib/agentRouter');
 const { createAgentFabric } = require('../lib/agentFabric');
+const { createNativeConversations } = require('../lib/nativeConversations');
+const { createAgentDispatcher } = require('../lib/jobs/agentDispatch');
 const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
 const { nativeAgentContext, nativeAgentModeEnabled, ORIGIN } = require('../lib/nativeAgentMode');
 const { bindNativePresentation } = require('../lib/nativeAgentPresentation');
@@ -34,12 +36,34 @@ async function check(name, run) {
   passed++;
 }
 
-function routeFixture({ enabled = true, admitted = true } = {}) {
+function routeFixture({ enabled = true, admitted = true, handoffSource = false, modelQueue = false,
+  defaultAgentId = 'main', targetPrimary = 'ollama/qwen3.8:27b-q4_K_M',
+  holdTaskExecutions = false, handoffContextGate } = {}) {
   const tasks = new Map();
   const queued = [];
   const inputs = new Map();
   const steering = [];
+  const executedModels = [];
+  const finishes = new Map();
+  const modelCalls = [];
+  const localModel = 'ollama/qwen3.8:27b-q4_K_M';
+  const sourceAgentId = handoffSource ? 'hearth' : 'main';
+  const sourceSessionKey = `agent:${sourceAgentId}:fixture`;
+  const sourceSessionId = `physical-${sourceAgentId}-session`;
   const env = { SNFX_NATIVE_AGENT_MODE_ENABLED: String(enabled) };
+  const nativeConversations = {
+    async readHandoffContext(owner, id, targetAgentId, source) {
+      if (owner !== 'alice' || id !== conversationId
+          || !['atlas', 'envoy', 'curator', 'nexus'].includes(targetAgentId)) {
+        throw Object.assign(new Error('Handoff context unavailable'), { status: 409 });
+      }
+      if (handoffContextGate) await handoffContextGate();
+      return { conversationId: id, sessionKey: 'agent:hearth:fixture',
+        sessionId: 'physical-hearth-session', sourceAgentId: 'hearth',
+        sourceTaskId: source.taskId, sourceRunId: source.runId,
+        messages: [{ role: 'user', content: source.objective.trim() }] };
+    },
+  };
   const repository = {
     async getTaskByCorrelation(owner, correlation) {
       return [...tasks.values()].find(task => task.owner === owner && task.correlation_id === correlation);
@@ -53,7 +77,21 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
         && task.repository_context.nativeAgent.sessionKey === sessionKey
         && task.repository_context.nativeAgent.runId === runId);
     },
-    async listTasks(owner) { return [...tasks.values()].filter(task => task.owner === owner); },
+    async listTasks(owner, filters = {}) {
+      return [...tasks.values()].filter(task => task.owner === owner
+        && (!filters.chatHandoffConversationId
+          || task.repository_context?.nativeAgent?.chatHandoff?.conversationId === filters.chatHandoffConversationId)
+        && (!filters.chatHandoffBeforeTaskId || task.id < filters.chatHandoffBeforeTaskId))
+        .sort((a, b) => b.id.localeCompare(a.id)).slice(0, filters.limit || 100);
+    },
+    async acknowledgeChatHandoffReport(owner, taskId, id, correlationId) {
+      const task = tasks.get(taskId);
+      if (!task || task.owner !== owner || task.correlation_id !== correlationId
+          || task.repository_context.nativeAgent.chatHandoff.conversationId !== id
+          || !['completed', 'failed', 'cancelled'].includes(task.status)) return false;
+      task.repository_context.chatHandoffReportReceipt ||= { conversationId: id, correlationId };
+      return true;
+    },
     async claimTaskMessage(taskId, owner, messageId, fingerprint) {
       const key = `${taskId}:${messageId}`;
       if (inputs.has(key)) return { ...inputs.get(key), created: false };
@@ -66,7 +104,28 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
       inputs.get(`${taskId}:${messageId}`).result = result;
     },
     async addEvent(input) { return input; },
+    async markNativeLocalModelQueued(id, activity) {
+      const task = tasks.get(id);
+      if (task?.status !== 'queued') return null;
+      task.current_activity = activity;
+      return task;
+    },
+    async updateQueuedNativeTaskModel(id, owner, activity, expectedModel, model) {
+      const task = tasks.get(id);
+      if (task?.owner !== owner || task.status !== 'queued' || task.current_activity !== activity
+          || task.repository_context.chatModel !== expectedModel) return null;
+      task.repository_context.chatModel = model;
+      task.repository_context.nativeAgent.modelChoice = 'selected';
+      task.current_activity = 'Model selected; waiting for dispatch';
+      return task;
+    },
     async createTask(input) {
+      const handoff = input.repositoryContext?.nativeAgent?.chatHandoff;
+      if (handoff) {
+        const source = tasks.get(handoff.sourceTaskId);
+        if (!source || source.status !== 'running' || source.owner !== input.owner
+            || source.repository_context.nativeAgent.runId !== handoff.sourceRunId) return null;
+      }
       const task = {
         id: crypto.randomUUID(), owner: input.owner, objective: input.objective,
         agent_id: input.agentId, runtime_id: input.runtimeId, status: 'queued',
@@ -77,10 +136,43 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
       return task;
     },
   };
+  const modelConversations = createNativeConversations({
+    repository: { async getMetadata(owner, id) {
+      return owner === 'alice' && id === conversationId ? {
+        native_agent_id: sourceAgentId, native_session_key: sourceSessionKey,
+        native_session_id: sourceSessionId,
+      } : null;
+    } },
+    connect: async () => ({ methods: ['agents.list', 'sessions.describe', 'config.get'], stop() {},
+      async request(method) {
+        modelCalls.push(method);
+        if (method === 'sessions.describe') return { session: {
+          agentId: sourceAgentId, key: sourceSessionKey, sessionId: sourceSessionId,
+          modelProvider: 'ollama', model: 'source-chat:4b',
+        } };
+        if (method === 'agents.list') return { defaultId: defaultAgentId,
+          agents: [{ id: 'main' }, { id: 'hearth' }, { id: 'nexus' }, { id: 'atlas' }] };
+        if (method === 'config.get') return { valid: true, config: { agents: {
+          defaults: { model: 'ollama/source-chat:4b' },
+          list: [{ id: 'hearth', model: 'ollama/source-chat:4b' },
+            { id: 'nexus', model: { primary: targetPrimary } }, { id: 'atlas', model: localModel }],
+        } } };
+        throw new Error('Unexpected model resolver method');
+      },
+    }),
+  });
   const service = createAgentFabric({
     repository, env,
-    readConversation: async (owner, id) => owner === 'alice' && id === conversationId ? { mode: 'agent' } : null,
-    validateModel: async model => ({ ok: model === 'fixture-model', status: 400, error: 'Invalid model' }),
+    readConversation: async (owner, id) => owner === 'alice' && id === conversationId
+      ? handoffSource || modelQueue ? { mode: 'agent', provider: 'openclaw', native_agent_id: sourceAgentId,
+        native_session_key: sourceSessionKey,
+        native_session_id: sourceSessionId } : { mode: 'agent' } : null,
+    ...(modelQueue ? { resolveQuickModel: (owner, id, targetAgentId) => targetAgentId
+      ? modelConversations.configuredAgentModel(owner, id, targetAgentId)
+      : modelConversations.conversationModel(owner, id) } : {}),
+    validateModel: async model => ({ ok: model === 'fixture-model'
+      || modelQueue && [localModel, 'ollama/source-chat:4b', 'github-copilot/frontier-fixture'].includes(model),
+    status: 400, error: 'Invalid model' }),
     adapters: new Map([['openclaw', {
       capabilities: { supportsConversation: true },
       async sendMessage(task, message, messageId) {
@@ -99,13 +191,29 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
       },
     }]]),
   });
-  service.setDispatcher({ async enqueue(id) { queued.push(id); } });
-  const router = createAgentRouter({ service, repository, audit() {} });
-  const nativeRouter = createNativeTaskRouter({ service, repository, audit() {},
+  const dispatcher = modelQueue ? createAgentDispatcher({ nativeQueuePollMs: 5, service: {
+    ...service,
+    async recoverStaleTasks() {},
+    async canDispatchTask(id) { return tasks.get(id)?.status === 'queued'; },
+    async executeTask(id) {
+      const task = tasks.get(id);
+      task.status = 'running';
+      executedModels.push({ id, model: task.repository_context.chatModel });
+      if (holdTaskExecutions && task.repository_context.nativeAgent.executionMode === 'background') {
+        await new Promise(resolve => finishes.set(id, resolve));
+      }
+    },
+  } }) : { async enqueue(id) { queued.push(id); } };
+  service.setDispatcher(dispatcher);
+  if (modelQueue) dispatcher.start();
+  const readConversation = (owner, id) => owner === 'alice' && id === conversationId
+    ? handoffSource ? { mode: 'agent', provider: 'openclaw', native_agent_id: 'hearth' } : { mode: 'agent' } : null;
+  const router = createAgentRouter({ service, repository, readConversation, audit() {} });
+  const nativeRouter = createNativeTaskRouter({ service, repository, nativeConversations, audit() {},
     requireToken: runtimeAuth,
     writeLimiter(_req, _res, next) { next(); } });
   return {
-    tasks, queued, service, steering,
+    tasks, queued, service, steering, dispatcher, executedModels, modelCalls, localModel, finishes,
     native(body, authenticated = true, token = nativeActionToken) {
       return new Promise((resolve, reject) => {
         const res = {
@@ -128,6 +236,28 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
         };
         router.handle({ method: 'GET', url: '/tasks/' + id, query, session: { username: owner } }, res,
           error => reject(error || new Error('The task receipt route did not respond')));
+      });
+    },
+    handoffReports(id, owner = 'alice', cursor) {
+      return new Promise((resolve, reject) => {
+        const res = {
+          statusCode: 200, set() { return this; },
+          status(code) { this.statusCode = code; return this; },
+          json(payload) { resolve({ status: this.statusCode, ...payload }); },
+        };
+        router.handle({ method: 'GET', url: '/tasks/chat-handoff-reports?conversationId=' + id,
+          query: { conversationId: id, ...(cursor !== undefined ? { cursor } : {}) },
+          session: { username: owner } }, res,
+        error => reject(error || new Error('Chat handoff report route did not respond')));
+      });
+    },
+    acknowledgeReport(taskId, correlationId, owner = 'alice') {
+      return new Promise((resolve, reject) => {
+        const res = { statusCode: 200, status(code) { this.statusCode = code; return this; },
+          json(payload) { resolve({ status: this.statusCode, ...payload }); } };
+        router.handle({ method: 'POST', url: '/tasks/' + taskId + '/chat-report-receipt',
+          body: { conversationId, correlationId }, session: { username: owner } }, res,
+        error => reject(error || new Error('Report receipt route did not respond')));
       });
     },
     post(body, owner = 'alice') {
@@ -296,6 +426,46 @@ async function voiceTransportControl(source, native) {
 }
 
 (async () => {
+  await check('bounded handoff report pages reach old choices and revisit late results despite new arrivals', async () => {
+    const f = routeFixture({ handoffSource: true });
+    const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    for (let n = 1; n <= 205; n++) {
+      f.tasks.set(id(n), {
+        id: id(n), owner: 'alice', correlation_id: id(n), status: 'queued',
+        current_activity: 'Waiting for local model slot', repository_context: {
+          chatModel: 'ollama/fixture', nativeAgent: { modelChoice: 'pending',
+            envelope: { experience: 'agent' }, chatHandoff: {
+              sourceAgentId: 'hearth', sourceExperience: 'chat', conversationId, targetAgentId: 'nexus',
+            } },
+        },
+      });
+    }
+    const first = await f.handoffReports(conversationId);
+    assert.equal(first.choices.length, 100);
+    assert.equal(first.coverage.complete, false);
+    assert.equal(first.coverage.nextCursor, id(106));
+    f.tasks.set(id(206), { ...f.tasks.get(id(205)), id: id(206) });
+    const second = await f.handoffReports(conversationId, 'alice', first.coverage.nextCursor);
+    const third = await f.handoffReports(conversationId, 'alice', second.coverage.nextCursor);
+    assert.equal(second.choices.length, 100);
+    assert.deepEqual(third.choices.map(choice => choice.taskId), [5, 4, 3, 2, 1].map(id));
+    assert.equal(third.coverage.nextCursor, null);
+    assert.equal(third.coverage.complete, true);
+    f.tasks.get(id(1)).status = 'completed';
+    const restart = await f.handoffReports(conversationId);
+    const middle = await f.handoffReports(conversationId, 'alice', restart.coverage.nextCursor);
+    const last = await f.handoffReports(conversationId, 'alice', middle.coverage.nextCursor);
+    assert.equal(last.reports[0].taskId, id(1), 'the next sweep sees a late terminal result');
+    assert.equal((await f.acknowledgeReport(id(1), id(1), 'bob')).status, 404);
+    assert.equal((await f.acknowledgeReport(id(1), id(2))).status, 404);
+    assert.equal((await f.acknowledgeReport(id(2), id(2))).status, 404, 'queued work cannot be acknowledged');
+    assert.equal((await f.acknowledgeReport(id(1), id(1))).delivered, true);
+    assert.equal((await f.acknowledgeReport(id(1), id(1))).delivered, true, 'exact receipt retries are idempotent');
+    const acknowledged = await f.handoffReports(conversationId, 'alice', middle.coverage.nextCursor);
+    assert.deepEqual(acknowledged.reports, [], 'server delivery survives client receipt eviction or reload');
+    assert.equal((await f.handoffReports(conversationId, 'bob', first.coverage.nextCursor)).status, 404);
+    assert.equal((await f.handoffReports(conversationId, 'alice', 'invalid')).status, 400);
+  });
   await check('native task tool starts isolated durable work through the actual API and never routes UI intent', async () => {
     const { registerTaskTools } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');
     const f = routeFixture();
@@ -366,6 +536,300 @@ async function voiceTransportControl(source, native) {
     await assert.rejects(tool.execute('unprepared', params), /not current/);
     f.tasks.get(parent.id).status = 'completed';
     assert.equal((await f.native(bodies[0])).status, 403, 'completed sources cannot retain task authority');
+  });
+  await check('HEARTH handoff creates one target-bound task with bounded Chat context and rejects stale or invalid authority', async () => {
+    const { registerHandoffTool } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');
+    const f = routeFixture({ handoffSource: true });
+    const parent = (await f.post({ ...nativeInput('Keep the chat responsive'), agentId: 'hearth' })).task;
+    f.tasks.get(parent.id).status = 'running';
+    const native = parent.repository_context.nativeAgent;
+    let current = true;
+    const context = { agentId: 'hearth', sessionKey: native.sessionKey, sessionId: native.sessionId,
+      assertInvocationCurrent() { if (!current) throw new Error('Revoked'); } };
+    const hookContext = { ...context, runId: native.runId };
+    let factory;
+    const bodies = [];
+    registerHandoffTool({ registerTool(value) { factory = value; } }, {
+      endpoint: 'https://fixture.invalid/api/frost/boards', token: nativeActionToken,
+      fetchImpl: async (url, init) => {
+        assert.equal(url.pathname, '/api/frost/native-tasks');
+        const body = JSON.parse(init.body);
+        bodies.push(body);
+        const response = await f.native(body, true, init.headers.authorization.slice(7));
+        return { ok: response.status < 400, json: async () => response };
+      },
+    });
+    const tool = factory.create(context);
+    async function invoke(params, toolCallId) {
+      const prepared = tool.prepareBeforeToolCallParams(params, { toolCallId, hookContext });
+      const final = tool.finalizeBeforeToolCallParams(params, prepared);
+      return tool.execute(toolCallId, final);
+    }
+    const params = { objective: 'Compare the options and report the recommendation' };
+    const first = await invoke(params, 'handoff-call');
+    assert.equal(first.details.ok, true, JSON.stringify(first.details));
+    const task = f.tasks.get(first.details.task.id);
+    assert.equal(task.agent_id, 'nexus', 'an omitted lens defaults to NEXUS');
+    assert.equal(task.repository_context.nativeAgent.agentId, 'nexus');
+    assert.equal(task.repository_context.nativeAgent.envelope.experience, 'agent',
+      'the specialist task uses the Agent experience and enters its model-routing lane');
+    assert.deepEqual(task.repository_context.nativeAgent.chatHandoff, {
+      sourceAgentId: 'hearth', sourceExperience: 'chat',
+      sourceTaskId: parent.id, sourceRunId: native.runId,
+      conversationId, targetAgentId: 'nexus',
+      objectiveHash: crypto.createHash('sha256').update(params.objective).digest('hex'),
+      contextTurns: 1,
+    });
+    assert.match(task.objective, /User: Keep the chat responsive/);
+    assert.equal(first.details.task.correlationId, bodies[0].requestId);
+    task.current_activity = 'Waiting for local model slot';
+    task.repository_context.nativeAgent.modelChoice = 'pending';
+    task.repository_context.chatModel = 'ollama/qwen3.8:27b-q4_K_M';
+    const queued = await f.handoffReports(conversationId);
+    assert.deepEqual(queued.choices.map(choice => ({
+      taskId: choice.taskId, correlationId: choice.correlationId,
+      targetAgentId: choice.targetAgentId, localModel: choice.localModel,
+    })), [{
+      taskId: task.id, correlationId: bodies[0].requestId,
+      targetAgentId: 'nexus', localModel: 'ollama/qwen3.8:27b-q4_K_M',
+    }], 'the Chat report route exposes only its pending Agent model-choice task');
+    const retry = await invoke(params, 'handoff-call');
+    assert.equal(retry.details.task.id, task.id, 'an identical retry returns the same durable task');
+    assert.equal(f.queued.filter(id => id === task.id).length, 1, 'a retry never dispatches a duplicate task');
+    assert.equal((await invoke({ ...params, targetAgentId: 'atlas' }, 'handoff-call')).isError, true,
+      'the same request receipt cannot be rebound to a different specialist');
+    task.status = 'completed';
+    task.result_summary = 'Recommendation: choose the first option.';
+    const reports = await f.handoffReports(conversationId);
+    assert.equal(reports.status, 200);
+    assert.deepEqual(reports.choices, [], 'a terminal task is no longer offered a model choice');
+    assert.deepEqual(reports.reports.map(report => [report.taskId, report.correlationId]),
+      [[task.id, bodies[0].requestId]], 'the source Chat receives one correlated terminal report');
+    const requestCount = bodies.length;
+    await assert.rejects(invoke({ ...params, targetAgentId: 'main' }, 'invalid-target'), /supported specialist/);
+    assert.equal(bodies.length, requestCount, 'invalid targets are rejected before transport');
+    current = false;
+    assert.throws(() => tool.prepareBeforeToolCallParams(params, {
+      toolCallId: 'stale-call', hookContext,
+    }), /Revoked/);
+    current = true;
+    f.tasks.get(parent.id).status = 'completed';
+    assert.equal((await f.native(bodies[0])).status, 403, 'completed Chat runs cannot replay their handoff authority');
+  });
+  for (const defaultAgentId of ['main', 'hearth']) {
+    for (const choice of ['local', 'github-copilot/frontier-fixture']) {
+      await check(`real handoff route resolves specialist 27B, not source 4B (default=${defaultAgentId}, choice=${choice})`, async () => {
+        const f = routeFixture({ handoffSource: true, modelQueue: true, defaultAgentId });
+        try {
+          const createdParent = await f.post({ ...nativeInput('Keep the chat responsive'), agentId: 'hearth' });
+          assert.equal(createdParent.status, 202);
+          const parent = createdParent.task;
+          f.tasks.get(parent.id).status = 'running';
+          const sourceNative = parent.repository_context.nativeAgent;
+          const body = { operation: 'handoff', requestId: crypto.randomUUID(),
+            source: { sessionKey: sourceNative.sessionKey, runId: sourceNative.runId },
+            targetAgentId: 'nexus', objective: 'Research the options without changing anything' };
+          const result = await f.native(body);
+          assert.equal(result.status, 200, JSON.stringify(result));
+          const task = f.tasks.get(result.task.id);
+          assert.equal(task.repository_context.nativeAgent.chatHandoff.sourceExperience, 'chat');
+          assert.equal(task.repository_context.nativeAgent.envelope.experience, 'agent');
+          assert.equal(task.repository_context.chatModel, f.localModel,
+            'the actual route persists the target configured model despite retaining HEARTH conversationId');
+          assert.equal(await f.service.nativeForegroundQueueKey(task.id), f.localModel);
+          assert.equal(f.dispatcher.queueState(task.id)?.model, f.localModel);
+          assert(f.modelCalls.includes('config.get'), 'model identity comes from stock target-agent configuration');
+          const choices = await f.handoffReports(conversationId);
+          assert.equal(choices.choices[0].taskId, task.id, 'the same held task is owner-visible in Chat');
+          const second = await f.native({ ...body, requestId: crypto.randomUUID() });
+          assert.equal(second.status, 200, 'a second unanswered task is admitted independently of model-slot capacity');
+          const secondTask = f.tasks.get(second.task.id);
+          assert.equal(secondTask.repository_context.nativeAgent.modelChoice, 'pending');
+          assert.equal((await f.handoffReports(conversationId)).choices.length, 2,
+            'each unanswered task exposes its own owner-visible choice');
+          await new Promise(resolve => setTimeout(resolve, 25));
+          assert.equal(f.executedModels.some(entry => entry.id === task.id), false,
+            'no answer cannot execute the target even when its model is available');
+          const routed = await f.service.routeQueuedNativeTaskModel(task.id, choice, 'alice');
+          assert.equal(routed.ok, true, routed.error);
+          await new Promise(setImmediate);
+          assert.deepEqual(f.executedModels.filter(entry => entry.id === task.id),
+            [{ id: task.id, model: choice === 'local' ? f.localModel : choice }],
+            'explicit selection executes exactly once on the selected target route');
+          assert.equal(f.executedModels.some(entry => entry.id === secondTask.id), false,
+            'releasing one task does not release another task without its own answer');
+        } finally {
+          await f.dispatcher.close();
+        }
+      });
+    }
+  }
+  for (const type of ['file', 'image']) {
+    await check(`handoff explicitly rejects an accepted source ${type} instead of silently losing its attachment`, async () => {
+      const f = routeFixture({ handoffSource: true });
+      const attachment = { type, origin: 'file', fileName: type === 'image' ? 'pixel.png' : 'brief.txt',
+        mimeType: type === 'image' ? 'image/png' : 'text/plain',
+        content: type === 'image'
+          ? 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII='
+          : Buffer.from('Keep all constraints from this file.').toString('base64') };
+      const accepted = await f.post({ ...nativeInput('Research the attached material'), attachments: [attachment] });
+      assert.equal(accepted.status, 202, JSON.stringify(accepted));
+      const parent = f.tasks.get(accepted.task.id);
+      assert.equal(parent.repository_context.nativeAgent.attachments[0].content, attachment.content);
+      parent.status = 'running';
+      const source = parent.repository_context.nativeAgent;
+      const response = await f.native({ operation: 'handoff', requestId: crypto.randomUUID(),
+        source: { sessionKey: source.sessionKey, runId: source.runId }, objective: 'Research this material' });
+      assert.equal(response.status, 409);
+      assert.match(response.error, /attachments.*not supported/i);
+      assert.equal(f.tasks.size, 1, 'no attachment-losing specialist task is persisted');
+      assert.deepEqual(f.queued, [parent.id], 'only the original Chat request is dispatched');
+    });
+  }
+  await check('handoff rejects an original request that cannot fit completely instead of dropping its constraints', async () => {
+    const f = routeFixture({ handoffSource: true });
+    const original = 'Keep the original safety constraint. ' + 'x'.repeat(7900) + ' Keep the final constraint.';
+    const { task: parent } = await f.post(nativeInput(original));
+    f.tasks.get(parent.id).status = 'running';
+    const source = parent.repository_context.nativeAgent;
+    const response = await f.native({ operation: 'handoff', requestId: crypto.randomUUID(),
+      source: { sessionKey: source.sessionKey, runId: source.runId },
+      objective: 'Read-only research with a complete original request and all of its safety constraints.' });
+    assert.equal(response.status, 400);
+    assert.match(response.error, /input limit/);
+    assert.equal(f.tasks.size, 1, 'no shortened or constraint-losing task is created');
+  });
+  for (const status of ['completed', 'cancelled']) {
+    await check(`handoff context retrieval cannot admit after the source becomes ${status}`, async () => {
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      let entered;
+      const reading = new Promise(resolve => { entered = resolve; });
+      const f = routeFixture({ handoffSource: true, handoffContextGate: () => { entered(); return gate; } });
+      const { task: parent } = await f.post(nativeInput('This original source request'));
+      f.tasks.get(parent.id).status = 'running';
+      const source = parent.repository_context.nativeAgent;
+      const request = f.native({ operation: 'handoff', requestId: crypto.randomUUID(),
+        source: { sessionKey: source.sessionKey, runId: source.runId }, objective: 'Read-only research' });
+      await reading;
+      f.tasks.get(parent.id).status = status;
+      release();
+      assert.equal((await request).status, 409);
+      assert.equal(f.tasks.size, 1, 'no target task survives the source persistence guard');
+    });
+  }
+  for (const experience of ['agent', 'chat', 'code']) {
+    await check(`frost_tasks start preserves trusted ${experience} origin and its model-choice behavior`, async () => {
+      const { registerTaskTools } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');
+      const f = routeFixture({ modelQueue: true });
+      try {
+        const { task: parent } = await f.post({ ...nativeInput('Keep the source turn responsive'),
+          experience, model: 'github-copilot/frontier-fixture',
+          ...(experience === 'code' ? { codeContext: { projectId: conversationId } } : {}) });
+        await new Promise(setImmediate);
+        const source = f.tasks.get(parent.id).repository_context.nativeAgent;
+        let factory;
+        registerTaskTools({ registerTool(value) { factory = value; } }, {
+          endpoint: 'https://fixture.invalid/api/frost/boards', token: nativeActionToken,
+          fetchImpl: async (_url, init) => {
+            const response = await f.native(JSON.parse(init.body), true, init.headers.authorization.slice(7));
+            return { ok: response.status < 400, json: async () => response };
+          },
+        });
+        const context = { agentId: 'main', sessionKey: source.sessionKey,
+          sessionId: 'physical-parent', assertInvocationCurrent() {} };
+        const tool = factory.create(context);
+        const params = { operation: 'start', objective: 'Read-only background research' };
+        const prepared = tool.prepareBeforeToolCallParams(params, {
+          toolCallId: 'start-child', hookContext: { ...context, runId: source.runId },
+        });
+        const result = (await tool.execute('start-child',
+          tool.finalizeBeforeToolCallParams(params, prepared))).details;
+        assert.equal(result.ok, true, JSON.stringify(result));
+        const child = f.tasks.get(result.task.id);
+        assert.equal(child.repository_context.nativeAgent.envelope.experience, experience);
+        if (experience === 'agent') {
+          assert.equal(child.repository_context.nativeAgent.modelChoice, 'pending');
+          assert.equal(child.repository_context.chatModel, 'ollama/source-chat:4b',
+            'a new Agent task asks independently instead of inheriting the parent frontier choice');
+          assert.equal(f.executedModels.some(entry => entry.id === child.id), false);
+        } else {
+          await new Promise(setImmediate);
+          assert.equal(child.repository_context.nativeAgent.modelChoice, undefined);
+          assert.equal(child.repository_context.chatModel, 'github-copilot/frontier-fixture');
+          assert.equal(f.executedModels.filter(entry => entry.id === child.id).length, 1);
+        }
+      } finally {
+        await f.dispatcher.close();
+      }
+    });
+  }
+  await check('three accepted handoffs can all choose local while only one task executes', async () => {
+    const f = routeFixture({ handoffSource: true, modelQueue: true, holdTaskExecutions: true });
+    try {
+      const { task: parent } = await f.post(nativeInput('Keep the source Chat open'));
+      f.tasks.get(parent.id).status = 'running';
+      const source = parent.repository_context.nativeAgent;
+      const children = [];
+      for (let index = 0; index < 3; index++) {
+        const result = await f.native({ operation: 'handoff', requestId: crypto.randomUUID(),
+          source: { sessionKey: source.sessionKey, runId: source.runId },
+          targetAgentId: 'nexus', objective: `Read-only research ${index}` });
+        assert.equal(result.status, 200);
+        children.push(result.task.id);
+      }
+      for (const id of children) {
+        const selected = await f.service.routeQueuedNativeTaskModel(id, 'local', 'alice');
+        assert.equal(selected.ok, true, 'waiting locally retains every accepted task rather than failing a later choice');
+      }
+      await new Promise(setImmediate);
+      assert.deepEqual(children.map(id => f.tasks.get(id).status), ['running', 'queued', 'queued']);
+      for (let index = 0; index < children.length; index++) {
+        assert.deepEqual(f.executedModels.filter(entry => children.includes(entry.id)).map(entry => entry.id),
+          children.slice(0, index + 1), 'selected local tasks execute one at a time in queue order');
+        f.finishes.get(children[index])();
+        await new Promise(setImmediate);
+        await new Promise(setImmediate);
+      }
+    } finally {
+      for (const finish of f.finishes.values()) finish();
+      await f.dispatcher.close();
+    }
+  });
+  await check('non-default foreground Agent Auto retains its owned session model without the Quick default-agent guard', async () => {
+    const f = routeFixture({ handoffSource: true, modelQueue: true, defaultAgentId: 'main' });
+    try {
+      const result = await f.post({ ...nativeInput('Use my Agent conversation override'),
+        agentId: 'hearth', experience: 'agent', model: undefined });
+      assert.equal(result.status, 202);
+      const task = f.tasks.get(result.task.id);
+      assert.equal(task.repository_context.chatModel, 'ollama/source-chat:4b');
+      assert.equal(task.repository_context.nativeAgent.modelChoice, 'pending');
+      assert.notEqual(task.repository_context.nativeAgent.executionMode, 'background');
+      assert.equal(f.executedModels.length, 0);
+      assert.equal((await f.service.routeQueuedNativeTaskModel(task.id, 'local', 'alice')).ok, true);
+      await new Promise(setImmediate);
+      assert.deepEqual(f.executedModels, [{ id: task.id, model: 'ollama/source-chat:4b' }]);
+    } finally {
+      await f.dispatcher.close();
+    }
+  });
+  await check('model-less handoff rejects a configured frontier primary instead of silently authorizing frontier', async () => {
+    const f = routeFixture({ handoffSource: true, modelQueue: true,
+      targetPrimary: 'github-copilot/frontier-fixture' });
+    try {
+      const { task: parent } = await f.post({ ...nativeInput('Keep the chat responsive'), agentId: 'hearth' });
+      f.tasks.get(parent.id).status = 'running';
+      const source = parent.repository_context.nativeAgent;
+      const result = await f.native({ operation: 'handoff', requestId: crypto.randomUUID(),
+        source: { sessionKey: source.sessionKey, runId: source.runId },
+        targetAgentId: 'nexus', objective: 'Read-only research' });
+      assert.equal(result.status, 409);
+      assert.match(result.error, /configured local primary/);
+      assert.equal(f.tasks.size, 1, 'no target task is persisted or dispatched');
+    } finally {
+      await f.dispatcher.close();
+    }
   });
   await check('background tasks bind deterministic isolated sessions without replacing the owned conversation', async () => {
     const readConversation = async (owner, id) => owner === 'alice' && id === conversationId
@@ -587,6 +1051,53 @@ async function voiceTransportControl(source, native) {
       assert.equal(f.lifecycle.filter(event => event.presentation).length, 0);
     }
   });
+  await check('actual text and voice routing keep delegated Chat parents foreground with background enabled', async () => {
+    const source = read('public/js/app.js');
+    const voiceStart = source.indexOf('      window._frostTryAgentTask = function(text, options) {');
+    const voiceEnd = source.indexOf('\n      function openNativeBrowser(', voiceStart);
+    const textStart = source.indexOf('      function sendMessage() {');
+    const textEnd = source.indexOf("\n      sendBtn.addEventListener('click', sendMessage);", textStart);
+    assert(voiceStart > 0 && voiceEnd > voiceStart && textStart > 0 && textEnd > textStart);
+    for (const surface of ['text', 'voice']) {
+      for (const [experience, delegated, route] of [['chat', true, 'agent'], ['chat', false, 'agent'],
+        ['chat', false, 'conversation'], ['agent', true, 'agent']]) {
+        const tasks = [];
+        let acknowledgements = 0;
+        const text = delegated ? 'Ask ATLAS to research the topic' : 'Read-only research question';
+        const context = vm.createContext({
+          window: { SNFXNativeAgentModeEnabled: true, FrostPersona: { simpleCommandKind: () => null } },
+          experience, forgeCodePath: 'quick', backgroundTasksEnabled: true,
+          handoffSubmissionGeneration: 0, handoffRoutingInFlight: 0,
+          historyClearGeneration: 0, browserConversationGeneration: 0,
+          isStreaming: false, historyClearing: false, inputEl: { value: text, style: {} },
+          sendBtn: {}, chatHistory: [], nativeComposer: { prepare: () => [] },
+          handleBackgroundTaskCommand: () => null, isExplicitAgentDelegation: () => delegated,
+          queueNativeBrowserNavigation: () => null, tryNativeBrowserNavigation: () => null,
+          isExplicitBrowserTask: () => false, appendMessage() {}, persistDurableMessage() {},
+          resolveMcpTurnRoute: async () => ({ route }), isMcpRoutingFailure: () => false,
+          currentProvider: 'openclaw', publishRequestPath() {}, doChat: async () => {},
+          doAgentTask: (...args) => { tasks.push(args); return Promise.resolve({ status: 'done' }); },
+          acknowledgeBackgroundTask: task => { acknowledgements++; return task; },
+        });
+        vm.runInContext(source.match(/function beginHandoffChatSubmission\(\) \{[\s\S]*?\n      \}/)[0]
+          + '\n' + source.slice(surface === 'voice' ? voiceStart : textStart,
+          surface === 'voice' ? voiceEnd : textEnd), context);
+        if (surface === 'voice') await context.window._frostTryAgentTask(text, {});
+        else {
+          context.sendMessage();
+          await new Promise(setImmediate);
+        }
+        if (experience === 'chat' && route === 'conversation') assert.equal(tasks.length, 0);
+        else {
+          assert.equal(tasks.length, 1, `${surface}/${experience}/${delegated} submits once`);
+          assert.equal(tasks[0][4]?.backgroundTask === true, experience === 'agent',
+            `${surface}/${experience}/${delegated} preserves the correct parent lifetime`);
+        }
+        assert.equal(acknowledgements, surface === 'voice' && experience === 'agent' ? 1 : 0,
+          'Chat parents cannot emit generic background acknowledgements alongside child reporting');
+      }
+    }
+  });
   await check('native text submits the original request once without independently opening widgets', () => {
     const source = read('public/js/app.js');
     const start = source.indexOf('      function sendMessage() {');
@@ -609,7 +1120,8 @@ async function voiceTransportControl(source, native) {
       const intentEnd = source.indexOf('\n      function isAgentInformationRequest(text)', intentStart);
       assert(intentStart > 0 && intentEnd > intentStart, 'Execute the shipped browser-intent classifier');
       vm.runInContext(source.slice(intentStart, intentEnd), context);
-      vm.runInContext(implementation, context);
+      vm.runInContext(source.match(/function beginHandoffChatSubmission\(\) \{[\s\S]*?\n      \}/)[0]
+        + '\n' + implementation, context);
       context.sendMessage();
       return { events, tasks, browserTasks, messages };
     }

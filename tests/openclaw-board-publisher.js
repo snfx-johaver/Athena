@@ -781,6 +781,7 @@ async function main() {
     'nexus_brief_inspect',
     'weather_inspect',
     'frost_tasks',
+    'agent_handoff',
   ]);
   const source = fs.readFileSync(pluginPath, 'utf8');
   const dependency = 'import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";';
@@ -839,6 +840,7 @@ async function main() {
   assert(services.some(service => service.id === 'snfx-board-action-consumer'));
   assert(services.some(service => service.id === 'snfx-knowledge-sync'));
   assert.deepStrictEqual(tools.map(tool => tool.name).sort(), [
+    'agent_handoff',
     'envoy_queue_inspect',
     'frost_health_inspect',
     'frost_tasks',

@@ -28,27 +28,25 @@ export function createEchoMonitor({
   const turns = new Map();
   const queued = new Set();
 
-  function queueFix(target, issue, turn, objective) {
-    const key = `${target}:${issue}`;
-    if (queued.has(key)) return;
-    queued.add(key);
+  function queueFix(issue, turn, objective) {
+    if (queued.has(issue)) return;
+    queued.add(issue);
     if (queued.size > MAX_TRACKED_TURNS * 2) queued.delete(queued.values().next().value);
     defer(() => {
       void (async () => {
         const token = await csrfToken(fetchImpl);
-        const operation = target === 'grid' ? 'infrastructure.inspect' : 'implementation.plan';
         const response = await fetchImpl('/api/frost/tasks', {
           method: 'POST',
           cache: 'no-store',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
           body: JSON.stringify({
-            title: `ECHO: ${target === 'grid' ? 'Inspect voice service health' : 'Review voice output regression'}`,
+            title: 'ECHO: Inspect voice output health',
             objective,
             runtimeId: 'openclaw',
-            agentId: target,
+            agentId: 'grid',
             sensitivity: 'private',
-            execution: { operation, approvalMode: 'observe' },
+            execution: { operation: 'infrastructure.inspect', approvalMode: 'observe' },
           }),
         });
         const result = await response.json();
@@ -56,7 +54,7 @@ export function createEchoMonitor({
           throw new Error(`Task queue rejected or returned no task receipt (${response.status})`);
         }
         logger?.log?.('[Frost] ECHO fix task queued', {
-          target, taskId: result.task.id, turn,
+          target: 'grid', taskId: result.task.id, turn,
         });
       })().catch(error => {
         logger?.warn?.('[Frost] ECHO fix task queue failed:', error?.message || 'request failed');
@@ -89,24 +87,24 @@ export function createEchoMonitor({
         .filter(Number.isFinite).slice(-LATENCY_WINDOW_SIZE);
       if (latencyWindow.length === LATENCY_WINDOW_SIZE
           && latencyWindow.filter(sample => sample > FIRST_AUDIO_TARGET_MS).length >= LATENCY_ALERT_COUNT) {
-        queueFix('forge', 'voice-latency', record.turn,
+        queueFix('voice-latency', record.turn,
           `ECHO measured first-answer-text to first-audio latencies of ${latencyWindow.join(', ')} ms `
           + `over ${LATENCY_WINDOW_SIZE} voice turns; ${latencyWindow.filter(sample => sample > FIRST_AUDIO_TARGET_MS).length} `
           + `exceeded ${FIRST_AUDIO_TARGET_MS} ms. Values use the same browser clock per turn. `
-          + 'Inspect the voice streaming and TTS application path, identify a source-backed cause, '
-          + 'and propose a tracked implementation fix. Do not infer the cause or change production.');
+          + 'Inspect the voice streaming and TTS application path and record an evidence-backed '
+          + 'suggested remediation. Do not infer the cause or change production.');
       }
     }
     if (record.event === 'tts_playback_incomplete'
         && Number.isSafeInteger(record.failedChunks) && record.failedChunks > 0) {
-      queueFix('forge', 'playback-failure', record.turn,
+      queueFix('playback-failure', record.turn,
         `ECHO observed ${record.failedChunks} failed voice playback chunk(s) in turn ${record.turn}; `
-        + 'inspect the application voice playback and synthesis path, and propose a tracked fix '
+        + 'inspect the application voice playback and synthesis path, and suggest a remediation '
         + 'using current evidence. No transcript or answer content was retained.');
     }
     if (record.event === 'voice_service_unavailable'
         && Number.isInteger(record.status) && (record.status === 424 || (record.status >= 500 && record.status <= 599))) {
-      queueFix('grid', 'voice-service-failure', record.turn,
+      queueFix('voice-service-failure', record.turn,
         `ECHO observed voice service HTTP ${record.status} in turn ${record.turn}; inspect current `
         + 'authorized voice-provider and infrastructure health, then report an evidence-backed '
         + 'remediation task. Do not change or restart services.');

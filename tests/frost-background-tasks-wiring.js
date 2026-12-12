@@ -42,14 +42,14 @@ test('both Frost entrypoints load local phrases before their consumers', () => {
   }
 });
 
-test('ordinary typed Chat retains foreground audio while explicit work can run in background', () => {
+test('typed and voice Chat parents stay foreground so only authorized handoff children report back', () => {
   const start = app.indexOf('var nativeInput = { attachments: attachments, draftText: inputEl.value };');
   const end = app.indexOf("if (useBackgroundTasks && experience === 'chat'", start);
   assert.ok(start >= 0 && end > start);
   const admission = new Function('useBackgroundTasks', 'experience', 'isExplicitAgentDelegation',
     'objective', 'attachments', 'inputEl', app.slice(start, end) + 'return nativeInput;');
   for (const [enabled, experience, delegated, expected] of [
-    [true, 'chat', false, false], [true, 'chat', true, true],
+    [true, 'chat', false, false], [true, 'chat', true, false],
     [true, 'agent', false, true], [true, 'code', false, true],
     [false, 'chat', true, false], [false, 'agent', false, false],
   ]) {
@@ -57,6 +57,15 @@ test('ordinary typed Chat retains foreground audio while explicit work can run i
     assert.equal(input.backgroundTask === true, expected,
       `${experience}, enabled=${enabled}, delegated=${delegated}`);
   }
+  const voiceStart = app.indexOf('var nativeInput = { attachments: attachments };');
+  const voiceEnd = app.indexOf('var nativeTask = doAgentTask(', voiceStart);
+  assert.ok(voiceStart >= 0 && voiceEnd > voiceStart);
+  const voiceAdmission = new Function('backgroundTasksOn', 'experience', 'attachments',
+    app.slice(voiceStart, voiceEnd) + 'return nativeInput;');
+  assert.equal(voiceAdmission(true, 'chat', []).backgroundTask, undefined,
+    'explicit voice delegation cannot detach the HEARTH parent for generic background speech');
+  assert.equal(voiceAdmission(true, 'agent', []).backgroundTask, true,
+    'Agent-mode background behavior remains unchanged');
 });
 
 test('voice and chat controls recognize status, safe single-task cancel, and explicit targets', () => {
@@ -124,9 +133,10 @@ test('flag-off paths retain legacy routing and FORGE still uses its existing end
 test('voice acknowledgements and completions defer to existing voice activity', () => {
   assert.match(voice, /agentResult\?\.backgroundPending[\s\S]*?this\.speak\(agentResult\.acknowledgement, \{ voiceInput: true \}\)/);
   assert.match(voice, /agentResult\?\.backgroundControl[\s\S]*?result_summary/);
-  assert.match(voice, /queueBackgroundSpeech\(text\)/);
+  assert.match(voice, /queueBackgroundSpeech\(text, options = \{\}\)/);
+  assert.match(voice, /queued\.isCurrent\(\)[\s\S]*?queued\.onComplete\('stale'\)/);
   assert.match(voice, /this\.isRecording \|\| this\.isProcessing \|\| this\.isTranscribing[\s\S]*?this\._pendingModelTurn/);
-  assert.match(frost, /e\.detail\.backgroundTask === true[\s\S]*?queueBackgroundSpeech\(clean\)/);
+  assert.match(frost, /e\.detail\.backgroundTask === true[\s\S]*?queueBackgroundSpeech\(clean, \{[\s\S]*?e\.detail\.isCurrent[\s\S]*?e\.detail\.onComplete/);
 });
 
 test('native handoffs use concise templates promptly and retain the voice follow-up window', () => {

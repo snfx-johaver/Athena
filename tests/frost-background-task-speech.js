@@ -14,7 +14,7 @@ const frostSource = fs.readFileSync(frostPath, 'utf8');
 function controllerWithTimers() {
   const timers = [];
   const context = {
-    console: { error() {} },
+    console: { error() {}, log() {}, warn() {} },
     setTimeout(fn, delay) {
       timers.push({ fn, delay });
       return timers.length;
@@ -42,11 +42,15 @@ function controllerWithTimers() {
 async function main() {
   const { controller, timers } = controllerWithTimers();
   const spoken = [];
+  const completed = [];
   controller.speak = async (text, options) => {
     spoken.push({ text, options });
+    return true;
   };
   controller.isRecording = true;
-  controller.queueBackgroundSpeech('A background task completed.');
+  controller.queueBackgroundSpeech('A background task completed.', {
+    onComplete: status => completed.push(status),
+  });
   assert.deepEqual(spoken, [], 'queued completion must not speak while recording');
   assert.equal(timers.length, 1);
   assert.equal(timers[0].delay, 250);
@@ -56,6 +60,57 @@ async function main() {
   assert.equal(spoken.length, 1, 'completion must be spoken after recording stops');
   assert.equal(spoken[0].text, 'A background task completed.');
   assert.equal(spoken[0].options.voiceInput, false);
+  assert.equal(spoken[0].options.confirmPlayback, true);
+  assert.deepEqual(completed, ['spoken']);
+
+  const stale = controllerWithTimers().controller;
+  const staleSpeech = [];
+  const staleResults = [];
+  stale.speak = text => staleSpeech.push(text);
+  stale.queueBackgroundSpeech('Do not leak this report.', {
+    isCurrent: () => false, onComplete: status => staleResults.push(status),
+  });
+  assert.deepEqual(staleSpeech, []);
+  assert.deepEqual(staleResults, ['stale'], 'a report is discarded when its Chat binding is no longer current');
+
+  const appSource = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+  const reportStart = appSource.indexOf('        onReport: function(report, context, onComplete) {');
+  const reportEnd = appSource.indexOf('        onError: function(error) {', reportStart);
+  assert(reportStart >= 0 && reportEnd > reportStart);
+  const pausedSpeech = controllerWithTimers();
+  const pauseSpoken = [];
+  const pauseResults = [];
+  pausedSpeech.controller.speak = async text => { pauseSpoken.push(text); return true; };
+  const reportContext = vm.createContext({
+    nativeConversationMode: true, experience: 'chat', chatInFlight: false,
+    clientTurnGeneration: 0,
+    handoffRoutingInFlight: 0, handoffSubmissionGeneration: 0,
+    historyClearing: false, experienceSwitching: false,
+    mcpAccountScope: 'account', currentConversationId: 'chat', browserConversationGeneration: 1,
+    window: { Frost: { voiceController: pausedSpeech.controller } },
+    CustomEvent: class { constructor(_type, options) { this.detail = options.detail; } },
+    document: { dispatchEvent(event) {
+      pausedSpeech.controller.queueBackgroundSpeech(event.detail.text, event.detail);
+    } },
+  });
+  const onReport = vm.runInContext('({' + appSource.slice(reportStart, reportEnd) + '}).onReport', reportContext);
+  const binding = { accountScope: 'account', conversationId: 'chat', generation: 1 };
+  const report = { status: 'completed', targetAgentId: 'nexus', resultSummary: 'Done' };
+  pausedSpeech.controller.isRecording = true;
+  assert.equal(onReport(report, binding, status => pauseResults.push(status)), true);
+  reportContext.chatInFlight = true;
+  pausedSpeech.controller.isRecording = false;
+  pausedSpeech.timers.shift().fn();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(pauseSpoken, [], 'queued playback cannot start during a text Chat turn');
+  assert.deepEqual(pauseResults, ['stale'], 'temporary activity is not reported as spoken');
+  assert.equal(onReport(report, binding, status => pauseResults.push(status)), false,
+    'an active text turn cannot accept another report');
+  reportContext.chatInFlight = false;
+  assert.equal(onReport(report, binding, status => pauseResults.push(status)), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(pauseSpoken, ['NEXUS report: Done'], 'the next real pause plays the retained report once');
+  assert.deepEqual(pauseResults, ['stale', 'spoken']);
 
   const serialized = controllerWithTimers().controller;
   const sequence = [];
@@ -73,7 +128,212 @@ async function main() {
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(sequence, ['first', 'second']);
 
-  assert.match(frostSource, /e\.detail\.backgroundTask === true[\s\S]{0,180}?queueBackgroundSpeech\(clean\)/,
+  async function playbackCase(kind) {
+    const timers = [];
+    const clips = [];
+    const completions = [];
+    let requests = 0;
+    let current = true;
+    let releaseBackground;
+    const revoked = [];
+    class Audio {
+      constructor() {
+        this.listeners = new Map();
+        this.paused = true;
+        this.muted = false;
+        this.volume = 1;
+        clips.push(this);
+      }
+      addEventListener(event, callback) { this.listeners.set(event, callback); }
+      play() {
+        this.paused = false;
+        this.listeners.get('playing')?.();
+        return Promise.resolve();
+      }
+      pause() { this.paused = true; }
+      end() { this.onended?.(); }
+    }
+    const context = {
+      console: { error() {}, log() {}, warn() {} },
+      setTimeout(fn, delay) { timers.push({ fn, delay }); return timers.length; },
+      clearTimeout() {},
+      window: {
+        FrostSpeechChunker: require('../public/js/frost/speechChunker'),
+        FrostSpeechPipeline: require('../public/js/frost/speechPipeline'),
+      },
+      Audio,
+      URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL(url) { revoked.push(url); } },
+      TTS_TIMEOUT_MS: 30000,
+    };
+    vm.createContext(context);
+    const classSource = voiceSource.slice(voiceSource.indexOf('export class VoiceController'))
+      .replace('export class', 'class') + '\nVoiceController;';
+    const Controller = vm.runInContext(classSource, context);
+    const target = Object.create(Controller.prototype);
+    Object.assign(target, {
+      _backgroundSpeechQueue: [], _backgroundSpeechTimer: null,
+      isRecording: false, isProcessing: false, isTranscribing: false,
+      isStreaming: false, isSpeaking: false, outputMuted: kind === 'muted',
+      _pendingModelTurn: null, config: { TTS_ENDPOINT: '/fixture', TTS_MODEL: 'fixture',
+        VOICE_ID: 'fixture', SPEECH_SPEED: 1 },
+      _fetchWithRetry: async () => {
+        requests++;
+        if ((kind.includes('delayed-') || kind === 'long-stopped-synthesis') && requests === 1) {
+          await new Promise(resolve => { releaseBackground = resolve; });
+          if (kind === 'delayed-failure') throw new Error('Delayed synthesis failed');
+        }
+        if (kind === 'failure' || kind === 'long-partial' && requests > 1) {
+          return { ok: false, status: 503, text: async () => 'unavailable' };
+        }
+        return { ok: true, headers: { get: () => 'audio/wav' },
+          blob: async () => ({ size: 1, type: 'audio/wav' }) };
+      },
+      _noteTtsEngine() {},
+      _setState(key, value) { this[key] = value; },
+      onError() {},
+    });
+    const text = kind.startsWith('long-')
+      ? 'NEXUS report: ' + 'The delegated work is complete and verified. '.repeat(8)
+      : 'NEXUS report: completed.';
+    target.queueBackgroundSpeech(text, {
+      isCurrent: () => current, onComplete: status => completions.push(status),
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    if (kind === 'long-stopped-synthesis') {
+      assert.equal(clips.length, 0);
+      target.interruptBackgroundSpeech();
+      releaseBackground();
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(clips.length, 0, 'interrupted streamed synthesis never plays');
+      assert.deepEqual(revoked, ['blob:fixture'], 'discarded synthesis revokes its blob URL exactly once');
+    } else if (kind.endsWith('routing-cycle')) {
+      const helper = appSource.match(/function beginHandoffChatSubmission\(\) \{[\s\S]*?\n      \}/);
+      assert(helper);
+      const routing = vm.createContext({
+        experience: 'chat', handoffRoutingInFlight: 0, handoffSubmissionGeneration: 0,
+        window: { Frost: { voiceController: target } },
+      });
+      vm.runInContext(helper[0], routing);
+      const finish = routing.beginHandoffChatSubmission();
+      assert.equal(clips[0].paused, true, 'submission interrupts playback before async routing');
+      assert.equal(routing.handoffRoutingInFlight, 1, 'routing is not a Chat pause');
+      await new Promise(resolve => setImmediate(resolve));
+      finish();
+      finish();
+      assert.equal(routing.handoffRoutingInFlight, 0, 'routing completion clears its pause hold once');
+      clips[0].end();
+    } else if (kind.includes('delayed-')) {
+      assert.equal(clips.length, 0, 'background synthesis remains pending');
+      current = false;
+      const foreground = target.speak('A newer foreground reply.', { voiceInput: false });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(clips.length, 1);
+      const foregroundAudio = clips[0];
+      const foregroundResolve = target._resolveCurrentAudio;
+      releaseBackground();
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(clips.length, 1, 'stale synthesis never creates or plays another audio handle');
+      assert.equal(target.currentAudio, foregroundAudio, 'stale synthesis cannot replace or clear foreground audio');
+      assert.equal(target._resolveCurrentAudio, foregroundResolve, 'foreground interruption remains attached');
+      assert.equal(target.isSpeaking, true, 'stale synthesis cannot clear newer speaking state');
+      target.interruptBackgroundSpeech();
+      assert.equal(foregroundAudio.paused, false, 'background cancellation cannot stop a newer foreground clip');
+      foregroundAudio.end();
+      await foreground;
+    } else if (kind.endsWith('chat-cycle')) {
+      const begin = appSource.match(/function beginClientTurn\(cancel, signal, voiceInput\) \{[\s\S]*?\n      \}/);
+      const end = appSource.match(/function endChatTurn\(turn, keepMonitor\) \{[\s\S]*?\n      \}/);
+      assert(begin && end);
+      const chat = vm.createContext({
+        activeClientTurn: null, chatInFlight: true, clientTurnGeneration: 0,
+        isStreaming: true, sendBtn: { disabled: true }, syncStopResponseControl() {},
+        window: { Frost: { voiceController: target } },
+      });
+      target.beginPendingModelTurn = () => ({ finish() {} });
+      vm.runInContext(begin[0] + '\n' + end[0], chat);
+      const turn = chat.beginClientTurn(() => {}, null, false);
+      assert.equal(clips[0].paused, true, 'starting text Chat immediately interrupts report playback');
+      chat.endChatTurn(turn);
+      clips[0].end();
+      assert.equal(chat.chatInFlight, false, 'Chat can finish before the old report settles');
+    } else if (kind === 'muted') {
+      assert.equal(requests, 0, 'muted output does not start synthesis or consume the report');
+      assert.deepEqual(completions, []);
+      target.setOutputMuted(false);
+      timers.shift().fn();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(clips.length, 1, 'unmuting makes the queued report eligible');
+      clips[0].end();
+    } else if (kind === 'interrupted') {
+      assert.equal(clips.length, 1);
+      target._speechGeneration = (target._speechGeneration || 0) + 1;
+      clips[0].pause();
+      target._stopAudioPlayback();
+    } else if (kind === 'muted-during-playback') {
+      assert.equal(clips.length, 1);
+      target.setOutputMuted(true);
+      target.setOutputMuted(false);
+      clips[0].end();
+    } else if (kind === 'stale') {
+      assert.equal(clips.length, 1);
+      current = false;
+      clips[0].end();
+    } else if (kind === 'success' || kind === 'long-partial') {
+      assert.equal(clips.length, 1);
+      assert.deepEqual(completions, [], 'playing alone cannot acknowledge before the ended event');
+      clips[0].end();
+    } else if (kind === 'long-success') {
+      for (let index = 0; index < 10 && !completions.length; index++) {
+        await new Promise(resolve => setImmediate(resolve));
+        if (clips[index]) clips[index].end();
+      }
+      assert(clips.length > 1, 'long report exercises real streamed chunks');
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    return completions;
+  }
+  assert.deepEqual(await playbackCase('failure'), ['failed'], 'TTS failure cannot acknowledge a report');
+  assert.deepEqual(await playbackCase('chat-cycle'), ['stale'],
+    'a Chat turn starting and ending during a report permanently invalidates that playback');
+  assert.deepEqual(await playbackCase('long-chat-cycle'), ['stale'],
+    'Chat immediately interrupts a streamed background report too');
+  assert.deepEqual(await playbackCase('routing-cycle'), ['stale'],
+    'short playback cannot survive submission and settle as spoken during routing');
+  assert.deepEqual(await playbackCase('long-routing-cycle'), ['stale'],
+    'streamed playback cannot survive submission and settle as spoken during routing');
+  assert.deepEqual(await playbackCase('delayed-success'), ['stale'],
+    'delayed background success cannot clobber a newer foreground clip');
+  assert.deepEqual(await playbackCase('delayed-failure'), ['stale'],
+    'delayed background failure cannot clear a newer foreground clip');
+  assert.deepEqual(await playbackCase('long-delayed-success'), ['stale'],
+    'a delayed streaming chunk cannot replace newer foreground audio or clear its speaking state');
+  assert.deepEqual(await playbackCase('long-stopped-synthesis'), ['stale'],
+    'interruption disposes in-flight synthesized audio without a durable receipt');
+
+  for (const start of ['      function sendMessage() {', '      window._frostTryAgentTask = function(text, options) {']) {
+    const methodStart = appSource.indexOf(start);
+    const asyncStart = appSource.indexOf('return (async function()', methodStart);
+    const submissionStart = appSource.indexOf('beginHandoffChatSubmission()', methodStart);
+    assert(methodStart >= 0 && submissionStart > methodStart && submissionStart < asyncStart,
+      'typed and voice native submissions invalidate reports before any asynchronous routing');
+    assert.match(appSource.slice(asyncStart, appSource.indexOf('})().finally(finishHandoffSubmission)', asyncStart) + 44),
+      /\.finally\(finishHandoffSubmission\)/, 'routing holds are released on both success and failure');
+  }
+  assert.deepEqual(await playbackCase('interrupted'), ['failed'], 'interrupted audio cannot acknowledge a report');
+  assert.deepEqual(await playbackCase('muted-during-playback'), ['failed'],
+    'muting any part of playback cannot acknowledge a report');
+  assert.deepEqual(await playbackCase('stale'), ['stale'], 'an outdated Chat cannot acknowledge a report');
+  assert.deepEqual(await playbackCase('muted'), ['spoken'], 'muted reports remain queued until audible playback');
+  assert.deepEqual(await playbackCase('success'), ['spoken'], 'completed unmuted playback acknowledges the report');
+  assert.deepEqual(await playbackCase('long-partial'), ['failed'],
+    'a missing streaming chunk cannot acknowledge an otherwise audible report');
+  assert.deepEqual(await playbackCase('long-success'), ['spoken'],
+    'every streamed chunk must finish before the report is acknowledged');
+
+  assert.match(frostSource, /e\.detail\.backgroundTask === true[\s\S]{0,260}?queueBackgroundSpeech\(clean, \{/,
     'background completion events must use the idle-aware speech queue');
   const fastCompletion = voiceSource.match(/if \(agentResult\?\.backgroundTask\) \{([\s\S]*?)\n        \}/);
   assert.ok(fastCompletion, 'fast background completions must not enter the ordinary result speech path');
@@ -94,7 +354,7 @@ async function main() {
   assert.equal(ackSpeech.length, 1, 'the selected acknowledgement must be spoken exactly once');
   assert.equal(ackSpeech[0].text, 'Ik pak het op.');
   assert.equal(ackSpeech[0].options.voiceInput, true);
-  console.log('frost-background-task-speech: 5 checks passed');
+  console.log('frost-background-task-speech: 6 checks passed');
 }
 
 main().catch(error => {

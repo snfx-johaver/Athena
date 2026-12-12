@@ -119,12 +119,27 @@ function createAgentFabricRepository(pool) {
              AND COALESCE((p.repository_context->>'handoffChildCount')::int, 0) < 3
              AND (SELECT count(*) FROM frost_agent_tasks c WHERE c.parent_task_id = p.id) < 3
            RETURNING p.id
+         ), handoff_source AS MATERIALIZED (
+           SELECT s.id FROM frost_agent_tasks s
+           WHERE s.id = ($9::jsonb->'nativeAgent'->'chatHandoff'->>'sourceTaskId')::uuid
+             AND s.owner = $1 AND s.runtime_id = 'openclaw' AND s.status = 'running'
+             AND s.parent_task_id IS NULL
+             AND s.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+             AND s.repository_context->'nativeAgent'->>'agentId' = 'hearth'
+             AND s.repository_context->'nativeAgent'->'envelope'->>'experience' = 'chat'
+             AND s.repository_context->'nativeAgent'->>'runId'
+               = $9::jsonb->'nativeAgent'->'chatHandoff'->>'sourceRunId'
+             AND s.repository_context->'nativeAgent'->>'conversationId'
+               = $9::jsonb->'nativeAgent'->'chatHandoff'->>'conversationId'
+           FOR UPDATE
          )
          INSERT INTO frost_agent_tasks
           (owner, title, objective, runtime_id, agent_id, parent_task_id,
            correlation_id, capability_profiles, repository_context, sensitivity)
          SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10
-         WHERE $6::uuid IS NULL OR EXISTS (SELECT 1 FROM parent)
+         WHERE ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM parent))
+           AND ($9::jsonb->'nativeAgent'->'chatHandoff' IS NULL
+             OR EXISTS (SELECT 1 FROM handoff_source))
          ${task.repositoryContext?.nativeAgent?.origin === 'openclaw-native-v1' ? 'ON CONFLICT DO NOTHING' : ''}
          RETURNING ${taskProjection('', true)}`,
         [
@@ -181,7 +196,7 @@ function createAgentFabricRepository(pool) {
 
     async getNativeSourceTask(sessionKey, runId) {
       const { rows } = await pool.query(
-        `SELECT ${taskProjection('t')} FROM frost_agent_tasks t
+        `SELECT ${taskProjection('t', true)} FROM frost_agent_tasks t
          WHERE t.runtime_id = 'openclaw' AND t.status = 'running'
            AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
            AND t.repository_context->'nativeAgent'->>'sessionKey' = $1
@@ -224,7 +239,7 @@ function createAgentFabricRepository(pool) {
     },
 
     async listTasks(owner, filters = {}) {
-      await expireApprovals(owner);
+      if (!filters.chatHandoffConversationId) await expireApprovals(owner);
       const params = [owner];
       let where = 't.owner = $1';
       if (filters.activity === true) {
@@ -248,6 +263,18 @@ function createAgentFabricRepository(pool) {
         where += ` AND t.agent_id = 'forge'
           AND t.repository_context->'forge'->>'conversationId' = $${params.length}
           AND t.repository_context->'execution'->>'operation' IN ('implementation.plan', 'github.write')`;
+      }
+      if (filters.chatHandoffConversationId) {
+        params.push(String(filters.chatHandoffConversationId));
+        where += ` AND t.runtime_id = 'openclaw'
+          AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+          AND t.repository_context->'nativeAgent'->'chatHandoff'->>'sourceAgentId' = 'hearth'
+          AND t.repository_context->'nativeAgent'->'chatHandoff'->>'sourceExperience' = 'chat'
+          AND t.repository_context->'nativeAgent'->'chatHandoff'->>'conversationId' = $${params.length}`;
+        if (filters.chatHandoffBeforeTaskId) {
+          params.push(String(filters.chatHandoffBeforeTaskId));
+          where += ` AND t.id < $${params.length}::uuid`;
+        }
       }
       params.push(Math.min(Math.max(parseInt(filters.limit, 10) || 100, 1), 200));
       const { rows } = await pool.query(
@@ -321,7 +348,7 @@ function createAgentFabricRepository(pool) {
                         ORDER BY child.created_at ASC LIMIT 3) c
                 ), '[]'::jsonb) AS children
          FROM frost_agent_tasks t WHERE ${where}
-         ORDER BY t.created_at DESC LIMIT $${params.length}`,
+         ORDER BY ${filters.chatHandoffConversationId ? 't.id' : 't.created_at'} DESC LIMIT $${params.length}`,
         params
       );
       return rows;
@@ -343,6 +370,26 @@ function createAgentFabricRepository(pool) {
         [owner, statuses],
       );
       return rows[0].cleared;
+    },
+
+    async acknowledgeChatHandoffReport(owner, taskId, conversationId, correlationId) {
+      const { rowCount } = await pool.query(
+        `UPDATE frost_agent_tasks
+         SET repository_context = jsonb_set(repository_context, '{chatHandoffReportReceipt}',
+           COALESCE(repository_context->'chatHandoffReportReceipt',
+             jsonb_build_object('conversationId', $3::text, 'correlationId', $4::text, 'deliveredAt', NOW())))
+         WHERE owner = $1 AND id = $2 AND correlation_id = $4
+           AND status IN ('completed', 'failed', 'cancelled')
+           AND runtime_id = 'openclaw'
+           AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND repository_context->'nativeAgent'->'chatHandoff'->>'sourceAgentId' = 'hearth'
+           AND repository_context->'nativeAgent'->'chatHandoff'->>'sourceExperience' = 'chat'
+           AND repository_context->'nativeAgent'->'chatHandoff'->>'conversationId' = $3
+           AND repository_context->'nativeAgent'->'chatHandoff'->>'targetAgentId'
+             IN ('atlas', 'envoy', 'curator', 'nexus')`,
+        [owner, taskId, conversationId, correlationId],
+      );
+      return rowCount === 1;
     },
 
     async updateTask(taskId, patch) {
@@ -393,7 +440,6 @@ function createAgentFabricRepository(pool) {
            AND t.current_activity IS DISTINCT FROM $2
            AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
            AND t.repository_context->'nativeAgent'->'envelope'->>'experience' = 'agent'
-           AND t.repository_context->'nativeAgent'->>'executionMode' IS DISTINCT FROM 'background'
            AND COALESCE(t.repository_context->>'chatModel', $3) = $3
            AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
          RETURNING ${taskProjection('t')}`,
@@ -410,7 +456,6 @@ function createAgentFabricRepository(pool) {
            AND t.parent_task_id IS NULL
            AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
            AND t.repository_context->'nativeAgent'->'envelope'->>'experience' = 'agent'
-           AND t.repository_context->'nativeAgent'->>'executionMode' IS DISTINCT FROM 'background'
            AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
          RETURNING ${taskProjection('t')}`,
         [taskId, owner, activity, errorCode],
@@ -421,13 +466,14 @@ function createAgentFabricRepository(pool) {
     async updateQueuedNativeTaskModel(taskId, owner, activity, expectedModel, model) {
       const { rows } = await pool.query(
         `UPDATE frost_agent_tasks t
-         SET repository_context = jsonb_set(t.repository_context, '{chatModel}', to_jsonb($5::text), true),
-             current_activity = 'Frontier model selected; waiting for dispatch', updated_at = NOW()
+         SET repository_context = jsonb_set(
+               jsonb_set(t.repository_context, '{chatModel}', to_jsonb($5::text), true),
+               '{nativeAgent,modelChoice}', '"selected"'::jsonb, true),
+             current_activity = 'Model selected; waiting for dispatch', updated_at = NOW()
          WHERE t.id = $1 AND t.owner = $2 AND t.status = 'queued' AND t.runtime_id = 'openclaw'
            AND t.parent_task_id IS NULL AND t.current_activity = $3
            AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
            AND t.repository_context->'nativeAgent'->'envelope'->>'experience' = 'agent'
-           AND t.repository_context->'nativeAgent'->>'executionMode' IS DISTINCT FROM 'background'
            AND COALESCE(t.repository_context->>'chatModel', '') = COALESCE($4::text, '')
            AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
          RETURNING ${taskProjection('t')}`,

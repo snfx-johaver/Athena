@@ -61,6 +61,28 @@ function playOrder(events) {
 }
 
 async function main() {
+  await test('stop disposes both prefetched and still-synthesizing handles exactly once', async () => {
+    const disposed = [];
+    let finishPlayback;
+    let finishSynthesis;
+    const pipeline = createSpeechPipeline({
+      lookahead: 2,
+      synthesize: text => text === 'pending'
+        ? new Promise(resolve => { finishSynthesis = () => resolve(text); }) : Promise.resolve(text),
+      play: () => new Promise(resolve => { finishPlayback = resolve; }),
+      dispose: handle => disposed.push(handle),
+    });
+    pipeline.enqueue('playing');
+    pipeline.enqueue('prefetched');
+    pipeline.enqueue('pending');
+    await wait(0);
+    pipeline.stop();
+    finishPlayback();
+    finishSynthesis();
+    await pipeline.done;
+    await wait(0);
+    assert.deepEqual(disposed.sort(), ['pending', 'prefetched']);
+  });
   console.log('speech-pipeline');
 
   await test('requires synthesize and play', () => {
