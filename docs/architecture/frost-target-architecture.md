@@ -16,7 +16,7 @@ Source: *Frost now.pptx* (deck dated 07-12-2026, boards revised; text regenerate
 - **Chat:** Use the fast profile (local 4B, 16k context), with a narrow deterministic tool set. Code-enforced widget display verbs present widgets; weather questions receive spoken answers. Hand off multi-step, research, irreversible or low-confidence work to Agent via the standard task flow with immediate spoken acknowledgment. Keep follow-up listening open for about eight seconds after speech, extending while speech is detected. Frontier is manual outside Code mode.
 - **Agent:** Use the main profile (local 27B, 32k context), with one active lens tool group loaded by native `tool_search` from `agent-execution-contracts.json`. Browser capability is enabled here, never in Chat. If 27B is unavailable or busy, ask once whether to wait locally or run that task on frontier; do not persist that answer as a preference. Return responses in Agent context, without unsolicited report-back into Chat.
 - **Code:** Run on frontier without a model-switch prompt. Convert requests into issues, assigned coding-agent execution, streamed status and PR result links; parallel requests become parallel issue lanes.
-- **Background monitors:** SENTINEL and ECHO run passively outside conversation turns, queuing fix tasks into GRID/FORGE lanes without blocking voice or chat.
+- **Background monitors:** SENTINEL and ECHO run passively outside conversation turns, queuing fix tasks into GRID without blocking voice or chat.
 
 ### Current mode paths (Frost AI site)
 

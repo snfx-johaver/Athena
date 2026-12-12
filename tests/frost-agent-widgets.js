@@ -59,7 +59,7 @@ const context = vm.createContext({
 vm.runInContext(read('public/js/frost/boardProducts.js'), context);
 vm.runInContext(read('public/js/executive-boards.js'), context);
 vm.runInContext(read('public/js/frost/agentWidgets.js').replace(/^import .*;\r?$/gm, '').replace(/^export /gm, ''), context);
-const { agentRows, agentBoardSummary, systemMapSummary, createAgentWidgets, openAgentDestination, metricPresentation, agentImage, statusTone, echoReceiptView } = context;
+const { agentRows, agentBoardSummary, systemMapSummary, createAgentWidgets, openAgentDestination, metricPresentation, agentImage, statusTone, echoReceiptView, echoTaskSample } = context;
 const rows = (key, data) => Object.fromEntries(agentRows(key, data));
 const now = Date.now();
 const products = require('../public/js/frost/boardProducts');
@@ -573,7 +573,8 @@ const snapshot = {
   });
   await check('ECHO reads actual native task observations without relabeling people records or inventing evals', async () => {
     const tasks = [
-      { agent_id: 'grid', runtime_id: 'openclaw', status: 'completed',
+      { id: '12345678-1234-4234-8234-123456789abc', agent_id: 'grid', runtime_id: 'openclaw', status: 'completed',
+        title: 'Private task objective',
         started_at: '2026-01-01T10:00:00Z', completed_at: '2026-01-01T10:00:02Z' },
       { agent_id: 'forge', runtime_id: 'openclaw', status: 'running' },
       { agent_id: 'hub', runtime_id: 'scout', status: 'failed' },
@@ -588,6 +589,13 @@ const snapshot = {
     assert.match(value['First audio / ack / barge-in'], /^Unavailable/);
     assert.match(value['Task currency cost'], /^Unavailable/);
     assert.equal(rows('echo', {})['Failed tasks'], 'Unavailable');
+    assert.equal(echoTaskSample(undefined), null);
+    assert.deepEqual(JSON.parse(JSON.stringify(echoTaskSample({ tasks }))), [
+      { id: '12345678-1234-4234-8234-123456789abc', agent: 'grid', status: 'completed' },
+    ]);
+    assert.deepEqual(JSON.parse(JSON.stringify(echoTaskSample({ tasks: [{
+      id: 'invalid', agent_id: 'grid', runtime_id: 'openclaw', status: 'completed',
+    }] }))), []);
     for (const [started_at, completed_at] of [
       ['invalid', '2026-01-01T10:00:02Z'],
       ['2026-01-01T10:00:02Z', '2026-01-01T10:00:00Z'],
@@ -612,6 +620,9 @@ const snapshot = {
       assert(requests.includes('/api/frost/tasks?limit=100'));
       assert(requests.includes('/api/frost/gateway/status'));
       assert.match(panels.get('agent-echo').text, /Protocol reachable/);
+      assert.match(panels.get('agent-echo').text, /12345678-1234-4234-8234-123456789abc \/ grid \/ completed/);
+      assert.match(panels.get('agent-echo').text, /not ECHO executions or voice-quality results/);
+      assert.doesNotMatch(panels.get('agent-echo').text, /Private task objective/);
       assert.equal(CATALOG.some(item => item.agentKey === 'hub'), false);
     } finally { widgets.stop(); }
   });

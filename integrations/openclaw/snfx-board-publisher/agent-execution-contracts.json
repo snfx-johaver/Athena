@@ -103,7 +103,7 @@
     },
     "echo": {
       "mandate": "ECHO is a passive monitor for measured voice latency and playback failures; it never participates in conversation turns.",
-      "decisionBoundary": "Consume bounded voice timing and playback-quality observations asynchronously, outside the turn path. Never answer, gate or delay a turn, infer a root cause, or claim semantic quality without an evaluation. Queue observed provider/infrastructure failures to GRID and measured application regressions to FORGE as evidence-backed tasks.",
+      "decisionBoundary": "Consume bounded voice timing and playback-quality observations asynchronously, outside the turn path. Never answer, gate or delay a turn, infer a root cause, or claim semantic quality without an evaluation. Queue observed voice-service failures and measured application regressions to GRID as evidence-backed tasks.",
       "runtimes": [],
       "operations": {},
       "tools": {},
@@ -111,8 +111,7 @@
         "openclaw": ["execution-contract"]
       },
       "handoffs": [
-        { "to": "grid", "when": "a measured voice-provider or infrastructure failure needs an evidence-backed diagnostic task; do not change services" },
-        { "to": "forge", "when": "measured first-audio latency or incomplete playback needs an application investigation and tracked fix" }
+        { "to": "grid", "when": "a measured voice-service failure, first-audio latency or incomplete playback needs an evidence-backed diagnostic task; do not change services" }
       ]
     },
     "atlas": {

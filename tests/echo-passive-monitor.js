@@ -41,7 +41,7 @@ async function main() {
   assert.deepEqual(Object.keys(contracts.agents.echo.operations), []);
   assert.equal(contracts.agents.frost.handoffs.some(item => item.to === 'echo'), false);
   assert.equal(contracts.agents.nexus.handoffs.some(item => item.to === 'echo'), false);
-  assert.deepEqual(contracts.agents.echo.handoffs.map(item => item.to).sort(), ['forge', 'grid']);
+  assert.deepEqual(contracts.agents.echo.handoffs.map(item => item.to), ['grid']);
   assert.equal(operationFor('grid', 'openclaw', 'infrastructure.inspect').policy.approval, 'observe');
   assert.equal(operationFor('forge', 'openclaw', 'implementation.plan').policy.approval, 'observe');
   assert.match(personas.PERSONAS.find(item => item.id === 'echo').method, /Never speak, answer, gate, or delay/);
@@ -76,8 +76,8 @@ async function main() {
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, '/api/frost/tasks');
   const latencyTask = JSON.parse(requests[0].options.body);
-  assert.equal(latencyTask.agentId, 'forge');
-  assert.deepEqual(latencyTask.execution, { operation: 'implementation.plan', approvalMode: 'observe' });
+  assert.equal(latencyTask.agentId, 'grid');
+  assert.deepEqual(latencyTask.execution, { operation: 'infrastructure.inspect', approvalMode: 'observe' });
   assert.match(latencyTask.objective, /600, 600, 300, 600, 300 ms/);
   assert.doesNotMatch(JSON.stringify(latencyTask), /transcript|answer text:|private response/i);
   assert.equal(monitor.observe({ turn: 'turn-5', clock: 'browser', event: 'first_answer_text', elapsedMs: 100 }), true);
@@ -126,7 +126,9 @@ async function main() {
   });
   incompleteDeferred.splice(0).forEach(callback => callback());
   await drain();
-  assert.equal(JSON.parse(incompleteRequests[0].options.body).agentId, 'forge');
+  const incompleteTask = JSON.parse(incompleteRequests[0].options.body);
+  assert.equal(incompleteTask.agentId, 'grid');
+  assert.deepEqual(incompleteTask.execution, { operation: 'infrastructure.inspect', approvalMode: 'observe' });
 
   const neverResolves = harness(() => new Promise(() => {}), callback => callback());
   assert.equal(neverResolves.observe({

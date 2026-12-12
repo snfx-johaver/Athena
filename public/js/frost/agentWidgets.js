@@ -29,6 +29,22 @@ const OPENCLAW_AGENTS = new Set([
   'nexus', 'echo', 'atlas', 'sentinel', 'forge', 'keeper', 'curator', 'grid', 'hearth',
   'aureus', 'pulse', 'envoy',
 ]);
+const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const TASK_STATES = new Set(['queued', 'running', 'delegated', 'waiting_for_approval',
+  'cancellation_requested', 'cancelled', 'completed', 'failed']);
+
+function nativeTaskRecords(value) {
+  return records(value?.tasks, 'agent_id')
+    ? value.tasks.filter(task => task.runtime_id === 'openclaw'
+      && !globalThis.SNFXBoardProducts.retiredRoles.includes(task.agent_id.replace(/-life$/, ''))) : null;
+}
+
+export function echoTaskSample(value) {
+  const tasks = nativeTaskRecords(value);
+  return tasks && tasks.filter(task => TASK_ID.test(task.id || '')
+    && /^[a-z0-9-]{1,40}$/i.test(task.agent_id) && TASK_STATES.has(task.status))
+    .slice(0, 5).map(({ id, agent_id, status }) => ({ id, agent: agent_id, status }));
+}
 
 export function echoReceiptView(value, now = Date.now()) {
   const unavailable = { state: 'error', label: 'Receipt unavailable', boards: [] };
@@ -161,9 +177,7 @@ function badge(home, id) {
 
 export function agentRows(key, data) {
   const rows = [];
-  const nativeTasks = records(data.tasks?.tasks, 'agent_id')
-    ? data.tasks.tasks.filter(task => task.runtime_id === 'openclaw'
-      && !globalThis.SNFXBoardProducts.retiredRoles.includes(task.agent_id.replace(/-life$/, ''))) : null;
+  const nativeTasks = nativeTaskRecords(data.tasks);
   if (key === 'echo') {
     const finished = nativeTasks?.filter(task => {
       const start = Date.parse(task.started_at), end = Date.parse(task.completed_at);
@@ -747,6 +761,22 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     }
     if (key === 'echo') {
       const receipt = echoReceiptView(current.echoReceipt);
+      const sample = echoTaskSample(current.tasks);
+      const observation = document.createElement('section');
+      observation.className = 'frost-cc-agent-product';
+      observation.append(text('h3', 'frost-cc-agent-product-title', 'Sampled native tasks'));
+      observation.append(text('p', 'frost-cc-agent-note',
+        'Latest visible task records, not ECHO executions or voice-quality results.'));
+      if (sample === null) {
+        observation.append(text('p', 'frost-cc-agent-note', 'Task sample unavailable.'));
+      } else if (!sample.length) {
+        observation.append(text('p', 'frost-cc-agent-note', 'No identifiable native tasks in the sample.'));
+      } else {
+        for (const task of sample) {
+          observation.append(text('p', 'frost-cc-agent-note', `${task.id} / ${task.agent} / ${task.status}`));
+        }
+      }
+      problems.append(observation);
       const section = document.createElement('section');
       section.className = 'frost-cc-agent-product';
       section.dataset.state = receipt.state;
