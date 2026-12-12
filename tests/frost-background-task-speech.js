@@ -344,6 +344,40 @@ async function main() {
       assert.equal(foregroundAudio.paused, false, 'background cancellation cannot stop a newer foreground clip');
       foregroundAudio.end();
       await foreground;
+    } else if (kind.endsWith('conversation-switch')) {
+      const start = appSource.indexOf('      function openConversation(id) {');
+      const end = appSource.indexOf('        return fetch(', start);
+      assert(start >= 0 && end > start, 'execute the real context invalidation before the conversation read');
+      const chat = vm.createContext({
+        historyClearing: false, visionPreviousModel: null, experience: 'chat',
+        nativeConversationMode: true, nativeConversationReadOnly: false,
+        historyClearGeneration: 1, nativeBrowserView: null, browserConversationGeneration: 1,
+        historyStatus: {}, window: { Frost: { voiceController: target } },
+      });
+      vm.runInContext(appSource.slice(start, end) + '\n      }', chat);
+      const oldAudio = clips[0];
+      assert.equal(oldAudio.paused, false);
+      chat.openConversation('another-chat');
+      current = false;
+      assert.equal(chat.browserConversationGeneration, 2);
+      assert.equal(oldAudio.paused, true, 'switching Chat immediately pauses a playing report');
+      assert.deepEqual(completions, ['stale'], 'partial playback settles without a spoken receipt');
+      assert.equal(target._backgroundSpeechPlayback, null, 'context switch releases receipt-lock ownership');
+      oldAudio.end();
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(completions, ['stale'], 'late ended event cannot acknowledge partial playback');
+      if (kind.startsWith('long-')) {
+        assert(clips.every(audio => audio.paused), 'no remaining streamed chunks play in the wrong Chat');
+      }
+      current = true;
+      target.queueBackgroundSpeech('NEXUS report: retry at the source Chat pause.', {
+        isCurrent: () => current, onComplete: status => completions.push(status),
+      });
+      await new Promise(resolve => setImmediate(resolve));
+      const retry = clips.at(-1);
+      assert.notEqual(retry, oldAudio, 'returning to the source pause offers an unacknowledged report again');
+      retry.end();
     } else if (kind.endsWith('chat-cycle')) {
       const begin = appSource.match(/function beginClientTurn\(cancel, signal, voiceInput\) \{[\s\S]*?\n      \}/);
       const end = appSource.match(/function endChatTurn\(turn, keepMonitor\) \{[\s\S]*?\n      \}/);
@@ -403,6 +437,10 @@ async function main() {
     'a Chat turn starting and ending during a report permanently invalidates that playback');
   assert.deepEqual(await playbackCase('long-chat-cycle'), ['stale'],
     'Chat immediately interrupts a streamed background report too');
+  assert.deepEqual(await playbackCase('conversation-switch'), ['stale', 'spoken'],
+    'short report playback stops on conversation switch and only a later complete retry is acknowledged');
+  assert.deepEqual(await playbackCase('long-conversation-switch'), ['stale', 'spoken'],
+    'streamed report playback stops on conversation switch and partial delivery remains unacknowledged');
   assert.deepEqual(await playbackCase('routing-cycle'), ['stale'],
     'short playback cannot survive submission and settle as spoken during routing');
   assert.deepEqual(await playbackCase('long-routing-cycle'), ['stale'],

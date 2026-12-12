@@ -3426,6 +3426,7 @@ export class VoiceController {
   }
 
   stopNativeSpeech() {
+    this.interruptBackgroundSpeech();
     if (this._nativeSpeech) this._nativeSpeech.stop();
     this._nativeSpeech = null;
   }
