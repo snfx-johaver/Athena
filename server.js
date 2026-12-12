@@ -2413,6 +2413,10 @@ app.use('/api/boards', require('./lib/boardFrameworkRouter').createBoardFramewor
 app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req, res) => {
   try {
     const payload = req.body || {};
+    if (Object.hasOwn(payload, 'validate_only') && typeof payload.validate_only !== 'boolean') {
+      return res.status(400).json({ error: 'validate_only must be a boolean' });
+    }
+    const validateOnly = payload.validate_only === true;
     const incoming = Array.isArray(payload) ? payload
       : Array.isArray(payload.boards) ? payload.boards
       : [payload];
@@ -2446,6 +2450,11 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
         errors.push({ slug: board.slug, error: receiptError.message });
         continue;
       }
+      if (validateOnly) {
+        results.push({ slug: board.slug, agent_key: board.agentKey, visibility: board.visibility,
+          content_hash: boardContentHash(board), action: 'validated' });
+        continue;
+      }
       const saved = await dal.frost.upsertBoard(board);
       const echoReceipt = receiptPlan ? await echoReceipts.finish(receiptPlan, saved) : null;
       try {
@@ -2462,6 +2471,14 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
         ...(echoReceipt ? { echo_receipt: echoReceipt } : {}),
         action: saved.inserted ? 'created' : 'updated',
       });
+    }
+
+    if (validateOnly) {
+      logger.security('info', `Frost ingest validation: ${results.length} board(s) validated; zero publications`, {
+        slugs: results.map(r => r.slug), rejected: errors,
+      }, req.ip);
+      return res.json({ success: errors.length === 0, validate_only: true, accepted: 0,
+        published: 0, validated: results.length, rejected: errors.length, results, errors });
     }
 
     // Audit every push so an unexpected write is traceable.
