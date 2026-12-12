@@ -215,7 +215,7 @@ function serverContext() {
     }
   });
 
-  await check('native Chat voice keeps conversation foreground and explicit work in background', async () => {
+  await check('native Chat voice keeps its parent foreground, including explicit delegation', async () => {
     async function runVoice(query, route) {
       const run = client('', 'agent', 'openclaw');
       run.window.SNFXNativeAgentModeEnabled = true;
@@ -232,13 +232,14 @@ function serverContext() {
       return run.calls;
     }
     const conversation = await runVoice('Say hello in two short sentences.', { route: 'agent' });
-    assert.equal(conversation.find(call => call[0] === 'native-task')[5].backgroundTask, false);
+    assert.equal(conversation.find(call => call[0] === 'native-task')[5].backgroundTask, undefined);
     assert(!conversation.some(call => call[0] === 'background'));
     const simple = await runVoice('Hey,Frost', null);
     assert.equal(simple.find(call => call[0] === 'native-task')[5].backgroundTask, undefined);
     const delegated = await runVoice('Ask GRID to tell me the time', { route: 'agent' });
-    assert.equal(delegated.find(call => call[0] === 'native-task')[5].backgroundTask, true);
-    assert(delegated.some(call => call[0] === 'background'));
+    assert.equal(delegated.find(call => call[0] === 'native-task')[5].backgroundTask, undefined);
+    assert(!delegated.some(call => call[0] === 'background'),
+      'HEARTH must authorize specialist handoff rather than detaching the Chat parent');
     const direct = await runVoice('A normal question', { route: 'conversation' });
     assert.equal(direct.find(call => call[0] === 'direct-chat')[2].voiceInput, true);
   });

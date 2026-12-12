@@ -640,6 +640,28 @@ async function voiceTransportControl(source, native) {
       });
     }
   }
+  for (const type of ['file', 'image']) {
+    await check(`handoff explicitly rejects an accepted source ${type} instead of silently losing its attachment`, async () => {
+      const f = routeFixture({ handoffSource: true });
+      const attachment = { type, origin: 'file', fileName: type === 'image' ? 'pixel.png' : 'brief.txt',
+        mimeType: type === 'image' ? 'image/png' : 'text/plain',
+        content: type === 'image'
+          ? 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII='
+          : Buffer.from('Keep all constraints from this file.').toString('base64') };
+      const accepted = await f.post({ ...nativeInput('Research the attached material'), attachments: [attachment] });
+      assert.equal(accepted.status, 202, JSON.stringify(accepted));
+      const parent = f.tasks.get(accepted.task.id);
+      assert.equal(parent.repository_context.nativeAgent.attachments[0].content, attachment.content);
+      parent.status = 'running';
+      const source = parent.repository_context.nativeAgent;
+      const response = await f.native({ operation: 'handoff', requestId: crypto.randomUUID(),
+        source: { sessionKey: source.sessionKey, runId: source.runId }, objective: 'Research this material' });
+      assert.equal(response.status, 409);
+      assert.match(response.error, /attachments.*not supported/i);
+      assert.equal(f.tasks.size, 1, 'no attachment-losing specialist task is persisted');
+      assert.deepEqual(f.queued, [parent.id], 'only the original Chat request is dispatched');
+    });
+  }
   await check('handoff rejects an original request that cannot fit completely instead of dropping its constraints', async () => {
     const f = routeFixture({ handoffSource: true });
     const original = 'Keep the original safety constraint. ' + 'x'.repeat(7900) + ' Keep the final constraint.';
@@ -1021,6 +1043,7 @@ async function voiceTransportControl(source, native) {
         const context = vm.createContext({
           window: { SNFXNativeAgentModeEnabled: true, FrostPersona: { simpleCommandKind: () => null } },
           experience, forgeCodePath: 'quick', backgroundTasksEnabled: true,
+          handoffSubmissionGeneration: 0, handoffRoutingInFlight: 0,
           historyClearGeneration: 0, browserConversationGeneration: 0,
           isStreaming: false, historyClearing: false, inputEl: { value: text, style: {} },
           sendBtn: {}, chatHistory: [], nativeComposer: { prepare: () => [] },
@@ -1032,7 +1055,8 @@ async function voiceTransportControl(source, native) {
           doAgentTask: (...args) => { tasks.push(args); return Promise.resolve({ status: 'done' }); },
           acknowledgeBackgroundTask: task => { acknowledgements++; return task; },
         });
-        vm.runInContext(source.slice(surface === 'voice' ? voiceStart : textStart,
+        vm.runInContext(source.match(/function beginHandoffChatSubmission\(\) \{[\s\S]*?\n      \}/)[0]
+          + '\n' + source.slice(surface === 'voice' ? voiceStart : textStart,
           surface === 'voice' ? voiceEnd : textEnd), context);
         if (surface === 'voice') await context.window._frostTryAgentTask(text, {});
         else {

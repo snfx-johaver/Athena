@@ -2620,7 +2620,10 @@ session history. Earlier Chat context is not copied because this path cannot
 prove a run-specific history cutoff; HEARTH must make the task objective
 self-contained. The complete original request is preserved, and a combined
 input that exceeds 8,000 characters is rejected before task creation rather
-than silently dropping constraints. The source must still be running under a row lock in the
+than silently dropping constraints. Source requests with file or image attachments
+are explicitly rejected before handoff creation because this path does not yet
+preserve their native attachment envelope; they remain in the original Chat.
+The source must still be running under a row lock in the
 same repository statement that inserts the child. This is a repository-state
 guarantee, not a distributed transaction with native Gateway cancellation.
 The target task uses Agent experience,
