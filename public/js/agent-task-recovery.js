@@ -128,9 +128,11 @@
 
   function createHandoffReportPoller(options) {
     const pending = new Set();
+    const retryAfter = new Map();
     const deliveredByKey = new Map();
     const unavailableKeys = new Set();
     const storage = options.storage;
+    const now = options.now || Date.now;
 
     function storageKey(context) {
       return 'snfx-chat-handoff-reports:' + context.accountScope + ':' + context.conversationId;
@@ -191,10 +193,15 @@
           throw new Error('Chat handoff report receipt is invalid');
         }
         const key = storageKey(context) + ':' + report.taskId;
-        if (delivered.has(report.taskId) || pending.has(key)) continue;
+        if (delivered.has(report.taskId) || pending.has(key) || (retryAfter.get(key) || 0) > now()) continue;
         pending.add(key);
         const onComplete = status => {
           pending.delete(key);
+          if (status === 'failed') {
+            retryAfter.set(key, now() + 15000);
+            return;
+          }
+          retryAfter.delete(key);
           if (status !== 'spoken') return;
           delivered.add(report.taskId);
           writeDelivered(context, delivered);
