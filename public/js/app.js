@@ -10686,7 +10686,8 @@
             ? String(report.resultSummary || 'The delegated task completed.')
             : 'The delegated task ' + report.status + (report.errorCode ? ': ' + report.errorCode : '.');
           var isCurrent = function() {
-            return nativeConversationMode && experience === 'chat' && !historyClearing && !experienceSwitching
+            return nativeConversationMode && experience === 'chat' && !chatInFlight
+              && !historyClearing && !experienceSwitching
               && context.accountScope === mcpAccountScope && context.conversationId === currentConversationId
               && context.generation === browserConversationGeneration;
           };

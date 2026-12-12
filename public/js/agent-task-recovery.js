@@ -168,6 +168,12 @@
       }
     }
 
+    function isPaused(context) {
+      const current = options.getContext();
+      return current?.paused === true && current.accountScope === context.accountScope
+        && current.conversationId === context.conversationId && current.generation === context.generation;
+    }
+
     async function poll() {
       const context = options.getContext();
       if (!context || context.paused !== true || !context.accountScope || !context.conversationId) return true;
@@ -182,9 +188,11 @@
           || typeof choice.localModel !== 'string')) {
         throw new Error('Chat handoff model-choice receipt is invalid');
       }
+      if (!isPaused(context)) return true;
       if (typeof options.onChoices === 'function') {
         await options.onChoices(payload.choices, context, payload.coverage || {});
       }
+      if (!isPaused(context)) return true;
       const delivered = readDelivered(context);
       if (!delivered) return true;
       for (const report of payload.reports) {
@@ -202,7 +210,7 @@
             return;
           }
           retryAfter.delete(key);
-          if (status !== 'spoken') return;
+          if (status !== 'spoken' || !isPaused(context)) return;
           delivered.add(report.taskId);
           writeDelivered(context, delivered);
         };
