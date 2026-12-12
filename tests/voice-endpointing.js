@@ -97,14 +97,18 @@ check('the flag is set when sound crosses the threshold',
   'set in the same branch that refreshes lastSoundTime, or the two disagree');
 const windowSelection = code.match(/const window\s*=\s*(heardSound[\s\S]*?);/);
 check('the silence window selection is extractable', Boolean(windowSelection));
+check('follow-up duration falls back to the configured value',
+  /const followUpSeconds\s*=\s*options\.followUpSeconds\s*\?\?\s*VOICE_CONFIG\.FOLLOW_UP_SECONDS/.test(code));
 if (windowSelection) {
-  const selectWindow = new Function('heardSound', 'followUp', 'afterSpeechMs', 'VOICE_CONFIG',
+  const selectWindow = new Function('heardSound', 'followUp', 'afterSpeechMs', 'followUpSeconds',
     'SILENCE_BEFORE_SPEECH_MS', `return ${windowSelection[1]};`);
   for (const heardSound of [false, true]) {
     for (const followUp of [false, true]) {
-      check(`sound=${heardSound}, follow-up=${followUp} selects its own silence window`,
-        selectWindow(heardSound, followUp, 1200, { FOLLOW_UP_SECONDS: 8 }, 2500)
-          === (heardSound ? 1200 : followUp ? 8000 : 2500));
+      for (const followUpSeconds of [5, 8]) {
+        check(`sound=${heardSound}, follow-up=${followUp}, duration=${followUpSeconds} selects its own silence window`,
+          selectWindow(heardSound, followUp, 1200, followUpSeconds, 2500)
+            === (heardSound ? 1200 : followUp ? followUpSeconds * 1000 : 2500));
+      }
     }
   }
 }
