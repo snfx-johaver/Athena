@@ -277,15 +277,19 @@ check('realtime follow-up waits for the last actual audio end, not the scheduled
 });
 
 const muteBody = bodyAfter(src, 'setOutputMuted(muted) {');
+const interruptBody = bodyAfter(src, 'interruptBackgroundSpeech() {');
 extractionCheck('CONTROL: setOutputMuted body was located', () => {
   assert.ok(muteBody !== null && muteBody.length > 40, 'mute method missing or suspiciously short');
+  assert.ok(interruptBody !== null && interruptBody.length > 40, 'actual background interruption dependency missing');
 });
 
 check('output mute immediately affects active HTTP audio and realtime gain', () => {
   const setOutputMuted = new Function('return function (muted) {' + muteBody + '\n};')();
+  const interruptBackgroundSpeech = new Function('return function () {' + interruptBody + '\n};')();
   const currentAudio = { muted: false };
   const realtimeOutputGain = { gain: { value: 1 } };
-  const fakeThis = { currentAudio, _realtimeOutputGain: realtimeOutputGain, outputMuted: false };
+  const fakeThis = { currentAudio, _realtimeOutputGain: realtimeOutputGain, outputMuted: false,
+    interruptBackgroundSpeech };
 
   assert.strictEqual(setOutputMuted.call(fakeThis, true), true);
   assert.strictEqual(currentAudio.muted, true, 'active HTML audio must mute immediately');
