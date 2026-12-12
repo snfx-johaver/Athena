@@ -51,6 +51,15 @@ function runGuard() {
 
 // [label, RegExp anchor, replacement]. The anchor must match exactly once.
 const MUTATIONS = [
+  ['manual deferred-release recovery is removed',
+    /\r?\n  workflow_dispatch:/,
+    ''],
+  ['manual dispatch can release a non-main ref',
+    /github\.ref == 'refs\/heads\/main'/,
+    'true'],
+  ['manual dispatch no longer recovers deferred source',
+    /github\.event_name == 'workflow_dispatch'/,
+    'false'],
   ['the required Regression dependency is removed',
     /\r?\n    needs: regression/,
     ''],
