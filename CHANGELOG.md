@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.119.2](https://github.com/snfx-johaver/Athena/compare/v5.119.1...v5.119.2) (2026-12-12)
+
+
+### Fixed
+
+* **chat:** reconcile bound native terminal observations ([c51d542](https://github.com/snfx-johaver/Athena/commit/c51d542c1963afb0e3fa4356b59fd1c6677871f6))
+
 ## [5.119.1](https://github.com/snfx-johaver/Athena/compare/v5.119.0...v5.119.1) (2026-12-12)
 
 
