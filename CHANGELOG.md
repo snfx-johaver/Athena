@@ -3,6 +3,15 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.116.4](https://github.com/snfx-johaver/Athena/compare/v5.116.3...v5.116.4) (2026-12-12)
+
+
+### Fixed
+
+* **frost:** deliver bounded wake briefings without speech ([#713](https://github.com/snfx-johaver/Athena/issues/713)) ([57c97dd](https://github.com/snfx-johaver/Athena/commit/57c97dd459131f81f83eb01f89ceb1907d8d95b3))
+* **test:** correct Wake release fixtures ([#715](https://github.com/snfx-johaver/Athena/issues/715)) ([581aa2c](https://github.com/snfx-johaver/Athena/commit/581aa2c2d36789806cc3a488a962e8dc32a2b5a5))
+* **test:** preserve wake generation in metric guard ([#714](https://github.com/snfx-johaver/Athena/issues/714)) ([b42cc5a](https://github.com/snfx-johaver/Athena/commit/b42cc5a38acacdfec5e18407ea359e2e1ed30181))
+
 ## [5.116.3](https://github.com/snfx-johaver/Athena/compare/v5.116.2...v5.116.3) (2026-12-12)
 
 
