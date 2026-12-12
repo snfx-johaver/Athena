@@ -68,6 +68,15 @@ test('paired connector verifies actual hello scopes, refuses new identity and us
   await assert.rejects(connectGateway(config, {
     ...dependencies, createStore: () => ({ loadOrCreateDeviceIdentity() { throw new Error('Pairing absent'); } }),
   }), /Pairing absent/);
+  const priorClient = client;
+  await assert.rejects(connectGateway({ ...config, expectedDeviceId: 'a'.repeat(64) }, dependencies),
+    /paired Gateway device changed/);
+  assert.equal(client, priorClient, 'device mismatch must fail before opening an administrative connection');
+  hello = { auth: { scopes: ['operator.read'] }, features: { methods } };
+  const sameDevice = await connectGateway({ ...config, admin: false, expectedDeviceId: 'a'.repeat(64) }, {
+    ...dependencies, createStore: () => ({ loadOrCreateDeviceIdentity: () => ({ deviceId: 'a'.repeat(64) }) }),
+  });
+  await sameDevice.stop();
 });
 function fixture(overrides = {}, options = {}) {
   const calls = [];

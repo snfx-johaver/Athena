@@ -676,8 +676,27 @@ or unverifiable owned effective-tool inventory refuses the turn, rather than
 falling back to unrestricted execution. The exact seven-tool cap also includes
 weather and the four widget display verbs; search, execution, memory/discovery
 and Browser tools are excluded. Existing stricter session restrictions remain
-in force. The stock policy and effective inventory are checked again after model
+in force. An already matching owned cap is reread/verified without another
+administrative connection or policy write, including after an uncertain prior
+policy outcome. When narrowing is needed, preparation uses a separate, short-lived backend `connectGateway`
+connection with `operator.read`, `operator.write` and `operator.admin`. It uses
+the same existing paired device and binds the exact idle session, lifecycle,
+category and prior policy; foreign ownership or changed/stricter policy is not
+overwritten. The administrative sender can only describe/patch that session and
+read its effective tools, and closes before model preparation. The model-turn
+connection requests only `operator.read`, `operator.write` and
+`operator.approvals`; an admin-bearing model hello is rejected. That non-admin
+connection verifies the policy and effective inventory again after model
 preparation and immediately before submission.
+
+**Native prerequisite:** installed Gateway policy administration and its
+`allowedTools`/`expectedToolOverrides`/`toolRestrictionOwner` contract still need
+qualification. These fields are not established by the pinned 2026.8.1 protocol
+schema or mocked receipts. The installed 2026.12.5 Gateway rejected policy
+mutation through the product's three non-admin scopes; using a separate
+administrator fixes that sender choice, not proof of the remaining native
+contract. Do not activate this fail-closed Chat path without that qualification:
+unsupported policy administration blocks normal Chat, not just extra tools.
 
 `agent_handoff` accepts only an objective. Trusted native v2 invocation hooks
 bind source session/run and deterministic correlation; the server reads only
@@ -685,8 +704,11 @@ that owned active session's last six user-started turns, marks text truncation,
 and creates local-main Agent work through the existing durable task API.
 Transcript text cannot select the model, tools or target. Effects still use the
 native task's existing approvals, not the handoff's acknowledgement. The
-Chat-origin task shares the existing local-model queue; there is no automatic
-frontier selection. Task results are polled with exact owner/conversation
+Chat-origin task shares the existing local-model queue and does not request
+Athena's frontier route. A local primary does **not** disable native nonlocal
+model fallbacks. Deployment must remove or otherwise enforceably guard such
+fallbacks through supported configuration before claiming local-only/no-frontier
+execution; this change does not modify that configuration. Task results are polled with exact owner/conversation
 filtering and paged recovery. Delivery renders the result and queues a bounded
 spoken excerpt only while the original Chat/account remains selected; it never
 replays the task or its tools. Same-tab receipts are not a cross-device audio

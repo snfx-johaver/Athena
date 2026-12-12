@@ -2,13 +2,15 @@
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { CHAT_TOOLS, applyChatToolPolicy, handoffContext, handoffObjective } = require('../lib/frostChatRuntime');
+const { CHAT_TOOLS, applyChatToolPolicy, prepareChatToolPolicy,
+  handoffContext, handoffObjective } = require('../lib/frostChatRuntime');
 const { createNativeConversations } = require('../lib/nativeConversations');
 const { createChatReports } = require('../public/js/agent-task-recovery');
 
 const deviceId = 'a'.repeat(64);
 function policyFixture(prior) {
-  const session = { key: 'agent:main:fixture', sessionId: 'physical', lifecycleRevision: 'revision',
+  const session = { key: 'agent:main:fixture', agentId: 'main', hasActiveRun: false,
+    sessionId: 'physical', lifecycleRevision: 'revision',
     toolRestrictionOwner: { deviceId, sessionId: 'physical', lifecycleRevision: 'revision' },
     ...(prior ? { toolOverrides: prior } : {}) };
   const calls = [];
@@ -20,7 +22,8 @@ function policyFixture(prior) {
     assert.equal(method, 'tools.effective');
     return { agentId: 'main', groups: [{ tools: state.tools.map(id => ({ id })) }] };
   };
-  return { session, calls, state, run: () => applyChatToolPolicy(request, session, { agentId: 'main', deviceId }) };
+  return { session, calls, state, request,
+    run: () => applyChatToolPolicy(request, session, { agentId: 'main', deviceId }) };
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -77,7 +80,40 @@ async function main() {
   empty.state.tools = [];
   await assert.rejects(empty.run(), /handoff/);
   assert.deepEqual(empty.calls[0].params.toolOverrides.allowedTools, []);
+  const retained = policyFixture({ allowedTools: ['agent_handoff'], webSearch: false });
+  retained.state.tools = ['agent_handoff'];
+  await retained.run();
+  assert.deepEqual(retained.calls.map(call => call.method), ['tools.effective'],
+    'a matching prior receipt must reconcile without replaying the policy mutation');
   console.log('ok native Chat policy enforces exact inventory, ownership, CAS and stricter prior caps');
+
+  for (const mutate of [
+    value => value,
+    value => ({ ...value, sessionId: 'changed' }),
+    value => ({ ...value, lifecycleRevision: 'changed' }),
+    value => ({ ...value, agentId: 'foreign' }),
+    value => ({ ...value, hasActiveRun: true }),
+    value => ({ ...value, archived: true }),
+    value => ({ ...value, toolOverrides: { allowedTools: ['agent_handoff'] } }),
+    value => ({ ...value, toolRestrictionOwner: { ...value.toolRestrictionOwner, deviceId: 'b'.repeat(64) } }),
+  ]) {
+    const f = policyFixture();
+    Object.assign(f.session, { agentId: 'main', hasActiveRun: false });
+    const current = mutate(structuredClone(f.session));
+    let stops = 0;
+    const prepare = () => prepareChatToolPolicy(async () => ({
+      methods: ['sessions.describe', 'sessions.patch', 'tools.effective'], scopes: ['operator.read', 'operator.admin'],
+      request: (method, params) => method === 'sessions.describe' ? { session: current } : f.request(method, params),
+      stop() { stops++; },
+    }), f.session, { agentId: 'main', deviceId });
+    if (JSON.stringify(current) === JSON.stringify(f.session)) await prepare();
+    else {
+      await assert.rejects(prepare(), /changed|owner/);
+      assert.equal(f.calls.length, 0, 'identity/policy changes must not reach administrative mutation');
+    }
+    assert.equal(stops, 1, 'administrative connection must close on success and all failures');
+  }
+  console.log('ok administrative preparation binds current idle identity and closes without changing foreign or changed policy');
 
   const messages = Array.from({ length: 10 }, (_, index) => [
     { role: 'user', content: `user-${index}` }, { role: 'tool', content: 'must not be carried' },
