@@ -10752,7 +10752,7 @@
             { cache: 'no-store', credentials: 'same-origin' });
         },
         onChoices: async function(choices, context, coverage) {
-          if (choices.length && !openclawModelEntries.length && !openclawModelError) {
+          if (choices.length && (!openclawModelEntries.length || openclawModelError)) {
             await loadOpenclawModelOptions();
           }
           renderChatHandoffChoices(choices, context, coverage);
@@ -10862,16 +10862,22 @@
 
       function renderChatHandoffChoices(choices, context, coverage) {
         if (!handoffChoiceIsCurrent(context)) return;
+        var catalogueKey = context.experience === 'agent'
+          ? JSON.stringify([openclawModelEntries, openclawModelError || null]) : null;
         var present = new Set();
         choices.forEach(function(choice) {
           if (!choice || typeof choice.taskId !== 'string' || typeof choice.correlationId !== 'string'
               || !(context.experience === 'agent'
-                ? /^[a-z][a-z0-9_-]{0,63}$/.test(choice.targetAgentId)
+                ? typeof choice.targetAgentId === 'string' && /^[a-z0-9_-]{1,80}$/i.test(choice.targetAgentId)
                 : ['atlas', 'envoy', 'curator', 'nexus'].includes(choice.targetAgentId))
               || typeof choice.localModel !== 'string') return;
           var key = handoffChoiceKey(context, choice.taskId);
           present.add(key);
           var view = handoffChoiceViews.get(key);
+          if (view && context.experience === 'agent' && !view.inFlight && view.catalogueKey !== catalogueKey) {
+            removeHandoffChoiceView(key, view);
+            view = null;
+          }
           if (!view) {
             var card = document.createElement('div');
             card.className = 'frost-msg frost-msg-assistant frost-handoff-model-choice';
@@ -10881,6 +10887,10 @@
             prompt.textContent = 'The ' + lens + ' task is waiting for local model'
               + (choice.localModel ? ' ' + choice.localModel : '')
               + '. Choose a route; no choice leaves it queued.';
+            if (context.experience === 'agent') {
+              prompt.textContent += ' Task: ' + String(choice.taskSummary || '').slice(0, 240)
+                + ' [' + choice.taskId + ']';
+            }
             card.appendChild(prompt);
             var controls = document.createElement('div');
             var localButton = document.createElement('button');
@@ -10921,7 +10931,7 @@
             controls.appendChild(status);
             card.appendChild(controls);
             view = {
-              card, context, status, controls: [localButton, selector, frontierButton].filter(Boolean),
+              card, context, status, catalogueKey, controls: [localButton, selector, frontierButton].filter(Boolean),
               inFlight: false,
               setDisabled: function(disabled) {
                 this.controls.forEach(function(control) { control.disabled = disabled; });

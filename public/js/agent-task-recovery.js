@@ -141,7 +141,8 @@
         if (!Array.isArray(payload?.choices) || !Array.isArray(payload.coverage?.taskIds)
             || payload.choices.some(choice => typeof choice?.taskId !== 'string'
               || typeof choice.correlationId !== 'string' || typeof choice.localModel !== 'string'
-              || !/^[a-z][a-z0-9_-]{0,63}$/.test(choice.targetAgentId))) {
+              || typeof choice.targetAgentId !== 'string'
+              || !/^[a-z0-9_-]{1,80}$/i.test(choice.targetAgentId))) {
           throw new Error('Agent model-choice response is invalid');
         }
         const nextCursor = payload.coverage.nextCursor ?? null;

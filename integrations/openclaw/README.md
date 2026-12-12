@@ -665,6 +665,10 @@ excludes Chat, Code, other agents/conversations and Chat-handoff children.
 Concurrent child selections use a pending-only database update; a stale tab
 reconciles the selected task by GET rather than repeating its POST. This path
 does not depend on speech playback, report receipts or browser Web Locks.
+Cards identify each child with a bounded plain-text objective and task ID.
+Native Agent IDs follow the server's 1–80 character alphanumeric/underscore/hyphen
+contract, including digit-leading IDs. Failed model catalogue reads retry on
+subsequent choice polls; recovered catalogues refresh idle cards' frontier controls.
 Within one fabric instance, task admission, model-choice cancellation/storage/requeue
 and restart recovery serialize per task. Recovery rechecks durable unclaimed state
 inside that section, so it cannot reclaim the old local queue while a selected

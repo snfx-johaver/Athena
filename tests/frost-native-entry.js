@@ -777,6 +777,7 @@ async function voiceTransportControl(source, native) {
           const choices = await discover();
           assert.equal(choices.status, 200);
           assert.deepEqual(choices.choices.map(choice => choice.taskId), [child.id]);
+          assert.equal(choices.choices[0].taskSummary, child.objective);
           assert.equal((await discover()).choices[0].taskId, child.id,
             'a fresh owner read rediscovers the durable child choice after reload');
           assert.equal((await f.get('agent-model-choices', { conversationId }, 'bob')).status, 404);

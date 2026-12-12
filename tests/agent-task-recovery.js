@@ -40,7 +40,7 @@ function flush() {
 async function main() {
   {
     let context = { accountScope: 'owner', conversationId: 'agent-chat', generation: 1, experience: 'agent' };
-    const choice = { taskId: 'child', correlationId: 'turn', targetAgentId: 'main', localModel: 'ollama/local' };
+    const choice = { taskId: 'child', correlationId: 'turn', targetAgentId: '7research', localModel: 'ollama/local' };
     const cursor = '00000000-0000-4000-8000-000000000001';
     function fixture(beforeResponse = async () => {}) {
       const offered = [], scheduled = [], reads = [];
@@ -1328,9 +1328,10 @@ async function main() {
     await flush();
     assert.equal(retryChoice.children[2].disabled, true, 'failed readback leaves the uncertain choice disabled');
   }
-  for (const [choiceExperience, postStatus, choiceRoute] of [
-    ['chat', 200, 'local'], ['agent', 200, 'local'],
-    ['agent', 200, 'github-copilot/gpt-5.3-codex'], ['agent', 409, 'github-copilot/gpt-5.3-codex'],
+  for (const [choiceExperience, postStatus, choiceRoute, nativeAgentId] of [
+    ['chat', 200, 'local'], ['agent', 200, 'local', '7research'],
+    ['agent', 200, 'github-copilot/gpt-5.3-codex', 'A'.repeat(80)],
+    ['agent', 409, 'github-copilot/gpt-5.3-codex'],
   ]) {
     class Element {
       constructor(tagName) {
@@ -1356,6 +1357,7 @@ async function main() {
         this.parentNode = null;
       }
       setAttribute(name, value) { this.attributes[name] = value; }
+      getAttribute(name) { return this.attributes[name]; }
       addEventListener(name, handler) { this.listeners.set(name, handler); }
       click() { if (!this.disabled) return this.listeners.get('click')?.(); }
     }
@@ -1386,6 +1388,7 @@ async function main() {
         { id: 'ollama/qwen3.8:27b-q4_K_M', owned_by: 'ollama', runtime: 'openclaw', name: 'Local 27B' },
         { id: 'github-copilot/gpt-5.3-codex', owned_by: 'github-copilot', runtime: 'openclaw', name: 'Frontier' },
       ],
+      openclawModelError: '',
       document: { createElement: tag => new Element(tag) },
       window: { snfxCsrfFetch: async (url, options) => {
         requests.push({ url, options });
@@ -1398,10 +1401,48 @@ async function main() {
     });
     vm.runInContext(`${source}\nrenderChatHandoffChoices`, vmContext);
     const choice = { taskId: selectedTask.id, correlationId: 'corr-1',
-      targetAgentId: choiceExperience === 'agent' ? 'main' : 'nexus', localModel: 'ollama/qwen3.8:27b-q4_K_M' };
+      targetAgentId: choiceExperience === 'agent' ? nativeAgentId || 'main' : 'nexus',
+      taskSummary: 'Read <script>literal text</script> safely', localModel: 'ollama/qwen3.8:27b-q4_K_M' };
     vmContext.renderChatHandoffChoices([choice], context, { complete: true });
-    const card = vmContext.messagesEl.children[0];
-    assert.match(card.children[0].textContent, /(?:NEXUS|MAIN) task is waiting for local model ollama/);
+    let card = vmContext.messagesEl.children[0];
+    assert(card.children[0].textContent.includes(choice.targetAgentId.toUpperCase() + ' task is waiting'));
+    if (choiceExperience === 'agent') {
+      const sibling = { ...choice, taskId: 'another-child', taskSummary: 'A different research task' };
+      vmContext.renderChatHandoffChoices([choice, sibling], context, { complete: true });
+      assert.equal(vmContext.messagesEl.children.length, 2);
+      assert.notEqual(card.children[0].textContent, vmContext.messagesEl.children[1].children[0].textContent);
+      assert(card.children[0].textContent.includes(choice.taskSummary));
+      assert(card.children[0].textContent.includes('[' + choice.taskId + ']'));
+      assert.equal(card.children[0].children.length, 0, 'task summaries remain literal text, never HTML');
+      vmContext.renderChatHandoffChoices([choice], context, { complete: true });
+    }
+    if (choiceExperience === 'agent' && choiceRoute === 'local') {
+      const models = vmContext.openclawModelEntries;
+      vmContext.openclawModelEntries = [];
+      let catalogueReads = 0, config;
+      vmContext.fetch = async () => ++catalogueReads === 1 ? { ok: false }
+        : { ok: true, json: async () => ({ data: models }) };
+      vmContext.renderChatModelOptions = () => {};
+      vmContext.document.addEventListener = () => {};
+      vmContext.window.SNFXAgentTaskRecovery = { createAgentModelChoicePoller(value) {
+        config = value; return { start() {}, visibilityChanged() {} };
+      } };
+      const loaderStart = app.indexOf('      function loadOpenclawModelOptions() {');
+      const loaderEnd = app.indexOf('      // Load configured default chat model', loaderStart);
+      vm.runInContext(app.slice(loaderStart, loaderEnd), vmContext);
+      const pollerStart = app.indexOf('      var agentModelChoicePoller = ');
+      vm.runInContext(app.slice(pollerStart, app.indexOf('      function handoffChoiceKey(', pollerStart)), vmContext);
+      await config.onChoices([choice], context, { complete: true });
+      assert.equal(catalogueReads, 1);
+      const failedCard = vmContext.messagesEl.children[0];
+      assert.equal(failedCard.children[1].children.some(element => element.textContent === 'Use frontier model'), false);
+      await config.onChoices([choice], context, { complete: true });
+      assert.equal(catalogueReads, 2, 'the shipped poller retries a failed catalogue');
+      card = vmContext.messagesEl.children[0];
+      assert.notEqual(card, failedCard, 'an existing card refreshes after catalogue recovery');
+      assert(card.children[1].children.some(element => element.textContent === 'Use frontier model'));
+      assert.equal(requests.length, 0, 'catalogue recovery never submits a model choice');
+    }
     const controls = card.children[1];
     assert.equal(controls.children[0].textContent, 'Use local model',
       'a local route is offered even when it must wait for a model slot');
