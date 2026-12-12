@@ -3995,6 +3995,23 @@ function memoryRepository() {
         chatHandoffConversationId: handoffConversationId, limit: 200,
       })).map(task => task.id), [handoffTask.id],
       'Chat handoff report query is constrained by both owner and source conversation');
+      const acknowledge = (owner = 'alice', conversation = handoffConversationId,
+        correlation = handoffTask.correlation_id) =>
+        repository.acknowledgeChatHandoffReport(owner, handoffTask.id, conversation, correlation);
+      assert.equal(await acknowledge(), false, 'running work cannot receive a delivered report receipt');
+      await repository.updateTask(handoffTask.id, { status: 'completed' });
+      assert.equal(await acknowledge('bob'), false);
+      assert.equal(await acknowledge('alice', crypto.randomUUID()), false);
+      assert.equal(await acknowledge('alice', handoffConversationId, crypto.randomUUID()), false);
+      assert.equal(await acknowledge(), true);
+      const delivered = (await repository.getTask(handoffTask.id, 'alice')).repository_context.chatHandoffReportReceipt;
+      assert.equal(delivered.conversationId, handoffConversationId);
+      assert.equal(delivered.correlationId, handoffTask.correlation_id);
+      assert(delivered.deliveredAt);
+      assert.equal(await acknowledge(), true, 'matching receipt retries are idempotent');
+      assert.deepEqual((await repository.getTask(handoffTask.id, 'alice')).repository_context.chatHandoffReportReceipt,
+        delivered, 'an idempotent retry preserves the original delivery time');
+      await repository.updateTask(handoffTask.id, { status: 'running' });
       const parent = await create('Active parent', 'running');
       const child = await create('Completed child', 'completed', 'alice', parent.id);
       const completedParent = await create('Finished parent', 'running');
