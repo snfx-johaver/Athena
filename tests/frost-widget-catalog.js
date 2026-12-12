@@ -34,6 +34,11 @@ function check(label, fn) {
   console.log(`  ok  ${label}`);
 }
 
+function assertNoInventedZeroes(source) {
+  const withoutWakeGeneration = source.replaceAll('(voiceController._wakeOpenGeneration || 0) + 1', '');
+  assert.doesNotMatch(withoutWakeGeneration, /\|\|\s*0\b/);
+}
+
 console.log('\nfrost widget catalogue');
 
 check('shared typography is loaded after every component variant on both Frost entry pages', () => {
@@ -988,7 +993,14 @@ check('widget data uses authenticated aggregate and Home Assistant refresh endpo
   assert.match(frost, /data\.sections/);
   assert.match(frost, /valueOrUnavailable/);
   assert.match(frost, /data\.checkedAt/);
-  assert.doesNotMatch(frost, /\|\| 0/);
+  assertNoInventedZeroes(frost);
+  for (const expression of ['data.openIssues', 'item.value']) {
+    const mutated = frost.replace(expression, `${expression} || 0`);
+    assert.notEqual(mutated, frost, `${expression} mutation must apply`);
+    assert.throws(() => assertNoInventedZeroes(mutated), assert.AssertionError);
+  }
+  assertNoInventedZeroes('(voiceController._wakeOpenGeneration || 0) + 1');
+  assert.throws(() => assertNoInventedZeroes('anotherCounter || 0'), assert.AssertionError);
 });
 
 check('section metrics are reusable truthful navigation cards', () => {
