@@ -4258,6 +4258,48 @@ function memoryRepository() {
       assert.equal(await repository.updateQueuedNativeTaskModel(heldBackground.id, 'choice-owner',
         waiting, localModel, 'github-copilot/gpt-5.3-codex'), null,
       'PostgreSQL rejects a competing choice after the atomic state transition');
+      const childConversationId = crypto.randomUUID();
+      const childInput = {
+        owner: 'choice-owner', title: 'Agent child choice', objective: 'Read-only fixture',
+        runtimeId: 'openclaw', agentId: 'main', parentTaskId: null,
+        correlationId: crypto.randomUUID(), capabilityProfiles: ['conversation-basic'], sensitivity: 'private',
+        repositoryContext: { chatModel: localModel, nativeAgent: {
+          origin: 'openclaw-native-v1', executionMode: 'background', modelChoice: 'pending',
+          conversationId: childConversationId, sessionKey: 'agent:main:child-choice',
+          envelope: { experience: 'agent' },
+        } },
+      };
+      const agentChild = await repository.createTask(childInput);
+      const choiceFixtures = [agentChild];
+      for (const [key, owner, agentId, changes] of [
+        ['foreign', 'foreign-owner', 'main', {}],
+        ['other-agent', 'choice-owner', 'atlas', {}],
+        ['other-conversation', 'choice-owner', 'main', { conversationId: crypto.randomUUID() }],
+        ['chat', 'choice-owner', 'main', { envelope: { experience: 'chat' } }],
+        ['code', 'choice-owner', 'main', { envelope: { experience: 'code' } }],
+        ['handoff', 'choice-owner', 'main', { chatHandoff: sourceProof }],
+      ]) {
+        const scopedChild = await repository.createTask({ ...childInput, owner, agentId, correlationId: crypto.randomUUID(),
+          repositoryContext: { chatModel: localModel, nativeAgent: {
+            ...childInput.repositoryContext.nativeAgent, ...changes, sessionKey: 'choice-' + key,
+          } } });
+        assert(scopedChild);
+        choiceFixtures.push(scopedChild);
+      }
+      const choiceScope = { agentChoiceConversationId: childConversationId, agentChoiceAgentId: 'main' };
+      assert.deepEqual((await repository.listTasks('choice-owner', choiceScope)).map(task => task.id),
+        [agentChild.id], 'PostgreSQL discovery binds owner, Agent experience, agent, conversation and non-handoff origin');
+      assert.deepEqual(await repository.listTasks('choice-owner', {
+        ...choiceScope, agentChoiceBeforeTaskId: agentChild.id,
+      }), [], 'PostgreSQL choice pagination uses the strict UUID cursor');
+      await repository.markNativeLocalModelQueued(agentChild.id, waiting, localModel);
+      assert(await repository.updateQueuedNativeTaskModel(agentChild.id, 'choice-owner',
+        waiting, localModel, localModel, true));
+      await repository.markNativeLocalModelQueued(agentChild.id, waiting, localModel);
+      assert.equal(await repository.updateQueuedNativeTaskModel(agentChild.id, 'choice-owner',
+        waiting, localModel, 'github-copilot/gpt-5.3-codex', true), null,
+      'a selected local child remains immune to a stale concurrent frontier choice after queue recovery');
+      await Promise.all(choiceFixtures.map(task => repository.updateTask(task.id, { status: 'completed' })));
       const handoffInput = {
         owner: 'choice-owner', title: 'Source-guarded handoff', objective: 'Read-only fixture',
         runtimeId: 'openclaw', agentId: 'atlas', parentTaskId: null,

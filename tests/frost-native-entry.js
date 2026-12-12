@@ -82,6 +82,13 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
         && (!filters.chatHandoffConversationId
           || task.repository_context?.nativeAgent?.chatHandoff?.conversationId === filters.chatHandoffConversationId)
         && (!filters.chatHandoffBeforeTaskId || task.id < filters.chatHandoffBeforeTaskId))
+        .filter(task => !filters.agentChoiceConversationId
+          || task.repository_context?.nativeAgent?.conversationId === filters.agentChoiceConversationId
+            && task.agent_id === filters.agentChoiceAgentId
+            && task.repository_context.nativeAgent.executionMode === 'background'
+            && task.repository_context.nativeAgent.envelope?.experience === 'agent'
+            && !task.repository_context.nativeAgent.chatHandoff
+            && (!filters.agentChoiceBeforeTaskId || task.id < filters.agentChoiceBeforeTaskId))
         .sort((a, b) => b.id.localeCompare(a.id)).slice(0, filters.limit || 100);
     },
     async acknowledgeChatHandoffReport(owner, taskId, id, correlationId) {
@@ -110,10 +117,11 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
       task.current_activity = activity;
       return task;
     },
-    async updateQueuedNativeTaskModel(id, owner, activity, expectedModel, model) {
+    async updateQueuedNativeTaskModel(id, owner, activity, expectedModel, model, pendingOnly = false) {
       const task = tasks.get(id);
       if (task?.owner !== owner || task.status !== 'queued' || task.current_activity !== activity
-          || task.repository_context.chatModel !== expectedModel) return null;
+          || task.repository_context.chatModel !== expectedModel
+          || pendingOnly && task.repository_context.nativeAgent.modelChoice !== 'pending') return null;
       task.repository_context.chatModel = model;
       task.repository_context.nativeAgent.modelChoice = 'selected';
       task.current_activity = 'Model selected; waiting for dispatch';
@@ -207,7 +215,8 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
   service.setDispatcher(dispatcher);
   if (modelQueue) dispatcher.start();
   const readConversation = (owner, id) => owner === 'alice' && id === conversationId
-    ? handoffSource ? { mode: 'agent', provider: 'openclaw', native_agent_id: 'hearth' } : { mode: 'agent' } : null;
+    ? handoffSource || modelQueue
+      ? { mode: 'agent', provider: 'openclaw', native_agent_id: sourceAgentId } : { mode: 'agent' } : null;
   const router = createAgentRouter({ service, repository, readConversation, audit() {} });
   const nativeRouter = createNativeTaskRouter({ service, repository, nativeConversations, audit() {},
     requireToken: runtimeAuth,
@@ -258,6 +267,15 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
         router.handle({ method: 'POST', url: '/tasks/' + taskId + '/chat-report-receipt',
           body: { conversationId, correlationId }, session: { username: owner } }, res,
         error => reject(error || new Error('Report receipt route did not respond')));
+      });
+    },
+    selectModel(taskId, model, owner = 'alice') {
+      return new Promise((resolve, reject) => {
+        const res = { statusCode: 200, status(code) { this.statusCode = code; return this; },
+          json(payload) { resolve({ status: this.statusCode, ...payload }); } };
+        router.handle({ method: 'POST', url: '/tasks/' + taskId + '/model',
+          body: { model }, session: { username: owner } }, res,
+        error => reject(error || new Error('Model choice route did not respond')));
       });
     },
     post(body, owner = 'alice') {
@@ -718,8 +736,10 @@ async function voiceTransportControl(source, native) {
       assert.equal(f.tasks.size, 1, 'no target task survives the source persistence guard');
     });
   }
-  for (const experience of ['agent', 'chat', 'code']) {
-    await check(`frost_tasks start preserves trusted ${experience} origin and its model-choice behavior`, async () => {
+  for (const [experience, chosenModel] of [
+    ['agent', 'local'], ['agent', 'github-copilot/frontier-fixture'], ['chat', null], ['code', null],
+  ]) {
+    await check(`frost_tasks start preserves trusted ${experience} origin and ${chosenModel || 'inherited'} routing`, async () => {
       const { registerTaskTools } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');
       const f = routeFixture({ modelQueue: true });
       try {
@@ -753,11 +773,47 @@ async function voiceTransportControl(source, native) {
           assert.equal(child.repository_context.chatModel, 'ollama/source-chat:4b',
             'a new Agent task asks independently instead of inheriting the parent frontier choice');
           assert.equal(f.executedModels.some(entry => entry.id === child.id), false);
+          const discover = () => f.get('agent-model-choices', { conversationId });
+          const choices = await discover();
+          assert.equal(choices.status, 200);
+          assert.deepEqual(choices.choices.map(choice => choice.taskId), [child.id]);
+          assert.equal((await discover()).choices[0].taskId, child.id,
+            'a fresh owner read rediscovers the durable child choice after reload');
+          assert.equal((await f.get('agent-model-choices', { conversationId }, 'bob')).status, 404);
+          assert.equal((await f.get('agent-model-choices', { conversationId, cursor: 'bad' })).status, 400);
+          const historyIds = Array.from({ length: 101 }, (_, index) =>
+            '00000000-0000-4000-8000-' + String(index + 1).padStart(12, '0'));
+          historyIds.forEach(id => f.tasks.set(id, { ...child, id, status: 'completed' }));
+          const firstPage = await discover();
+          assert.equal(firstPage.coverage.complete, false);
+          assert.equal(firstPage.coverage.taskIds.length, 100);
+          f.tasks.get(historyIds[0]).status = 'queued';
+          const lastPage = await f.get('agent-model-choices', {
+            conversationId, cursor: firstPage.coverage.nextCursor,
+          });
+          assert.equal(lastPage.coverage.complete, true);
+          assert.equal(lastPage.choices[0].taskId, historyIds[0],
+            'a late pending child beyond the first history page stays discoverable');
+          assert.equal(new Set([...firstPage.coverage.taskIds, ...lastPage.coverage.taskIds]).size, 102);
+          historyIds.forEach(id => f.tasks.delete(id));
+          const selections = await Promise.all([
+            f.selectModel(child.id, chosenModel),
+            f.selectModel(child.id, chosenModel === 'local' ? 'github-copilot/frontier-fixture' : 'local'),
+          ]);
+          assert.equal(selections.filter(selection => selection.status === 200).length, 1,
+            'concurrent owner choices cannot dispatch the child twice');
+          assert.equal(selections.filter(selection => selection.status === 409).length, 1);
+          assert.deepEqual((await discover()).choices, []);
+          assert.equal(f.executedModels.filter(entry => entry.id === child.id).length, 1);
+          assert.equal(f.executedModels.find(entry => entry.id === child.id).model,
+            chosenModel === 'local' ? 'ollama/source-chat:4b' : chosenModel);
         } else {
           await new Promise(setImmediate);
           assert.equal(child.repository_context.nativeAgent.modelChoice, undefined);
           assert.equal(child.repository_context.chatModel, 'github-copilot/frontier-fixture');
           assert.equal(f.executedModels.filter(entry => entry.id === child.id).length, 1);
+          assert.deepEqual((await f.get('agent-model-choices', { conversationId })).choices, [],
+            'Chat/Code children never acquire an Agent choice UI');
         }
       } finally {
         await f.dispatcher.close();

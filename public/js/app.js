@@ -10738,12 +10738,37 @@
       handoffReportPoller.start();
       document.addEventListener('visibilitychange', handoffReportPoller.visibilityChanged);
 
+      var agentModelChoicePoller = window.SNFXAgentTaskRecovery.createAgentModelChoicePoller({
+        visibility: function() { return document.hidden ? 'hidden' : 'visible'; },
+        getContext: function() {
+          if (!nativeConversationMode || experience !== 'agent' || !currentConversationId
+              || !mcpAccountScope || historyClearing || experienceSwitching) return null;
+          return { accountScope: mcpAccountScope, conversationId: currentConversationId,
+            generation: browserConversationGeneration, experience: 'agent' };
+        },
+        fetch: function(context, cursor) {
+          return fetch('/api/frost/tasks/agent-model-choices?conversationId='
+            + encodeURIComponent(context.conversationId) + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
+            { cache: 'no-store', credentials: 'same-origin' });
+        },
+        onChoices: async function(choices, context, coverage) {
+          if (choices.length && !openclawModelEntries.length && !openclawModelError) {
+            await loadOpenclawModelOptions();
+          }
+          renderChatHandoffChoices(choices, context, coverage);
+        },
+        onError: function(error) { console.error('[Frost] Agent task choices unavailable:', error); },
+      });
+      agentModelChoicePoller.start();
+      document.addEventListener('visibilitychange', agentModelChoicePoller.visibilityChanged);
+
       function handoffChoiceKey(context, taskId) {
-        return context.accountScope + ':' + context.conversationId + ':' + taskId;
+        return (context.experience || 'chat') + ':' + context.accountScope + ':' + context.conversationId + ':' + taskId;
       }
 
       function handoffChoiceIsCurrent(context) {
-        return nativeConversationMode && experience === 'chat' && !historyClearing && !experienceSwitching
+        return nativeConversationMode && experience === (context.experience || 'chat')
+          && ['chat', 'agent'].includes(experience) && !historyClearing && !experienceSwitching
           && context.accountScope === mcpAccountScope && context.conversationId === currentConversationId
           && context.generation === browserConversationGeneration;
       }
@@ -10836,10 +10861,13 @@
       }
 
       function renderChatHandoffChoices(choices, context, coverage) {
+        if (!handoffChoiceIsCurrent(context)) return;
         var present = new Set();
         choices.forEach(function(choice) {
           if (!choice || typeof choice.taskId !== 'string' || typeof choice.correlationId !== 'string'
-              || !['atlas', 'envoy', 'curator', 'nexus'].includes(choice.targetAgentId)
+              || !(context.experience === 'agent'
+                ? /^[a-z][a-z0-9_-]{0,63}$/.test(choice.targetAgentId)
+                : ['atlas', 'envoy', 'curator', 'nexus'].includes(choice.targetAgentId))
               || typeof choice.localModel !== 'string') return;
           var key = handoffChoiceKey(context, choice.taskId);
           present.add(key);

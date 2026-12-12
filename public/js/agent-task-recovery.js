@@ -126,6 +126,38 @@
     return { start, stop, visibilityChanged };
   }
 
+  function createAgentModelChoicePoller(options) {
+    const cursors = new Map();
+    return createPoller({
+      ...options,
+      async poll() {
+        const context = options.getContext();
+        if (!context) return true;
+        const key = context.accountScope + ':' + context.conversationId;
+        const cursor = cursors.get(key) || null;
+        const response = await options.fetch(context, cursor);
+        if (!response.ok) throw new Error('Agent model choices returned HTTP ' + response.status);
+        const payload = await response.json();
+        if (!Array.isArray(payload?.choices) || !Array.isArray(payload.coverage?.taskIds)
+            || payload.choices.some(choice => typeof choice?.taskId !== 'string'
+              || typeof choice.correlationId !== 'string' || typeof choice.localModel !== 'string'
+              || !/^[a-z][a-z0-9_-]{0,63}$/.test(choice.targetAgentId))) {
+          throw new Error('Agent model-choice response is invalid');
+        }
+        const nextCursor = payload.coverage.nextCursor ?? null;
+        if (nextCursor !== null && (typeof nextCursor !== 'string'
+            || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(nextCursor)
+            || cursor && nextCursor >= cursor)) throw new Error('Agent choice cursor did not advance');
+        const current = options.getContext();
+        if (!current || current.accountScope !== context.accountScope
+            || current.conversationId !== context.conversationId || current.generation !== context.generation) return true;
+        await options.onChoices(payload.choices, context, payload.coverage);
+        cursors.set(key, nextCursor);
+        return true;
+      },
+    });
+  }
+
   function createHandoffReportPoller(options) {
     const pending = new Set();
     const retryAfter = new Map();
@@ -486,6 +518,7 @@
   return {
     create,
     createPoller,
+    createAgentModelChoicePoller,
     createHandoffReportPoller,
     retryAfterMs,
     TERMINAL_STATUSES,

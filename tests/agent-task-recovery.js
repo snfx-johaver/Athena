@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { EventEmitter } = require('events');
-const { create, createHandoffReportPoller } = require('../public/js/agent-task-recovery');
+const { create, createHandoffReportPoller, createAgentModelChoicePoller } = require('../public/js/agent-task-recovery');
 const { createAgentRouter } = require('../lib/agentRouter');
 
 class FakeEventSource {
@@ -38,6 +38,63 @@ function flush() {
 }
 
 async function main() {
+  {
+    let context = { accountScope: 'owner', conversationId: 'agent-chat', generation: 1, experience: 'agent' };
+    const choice = { taskId: 'child', correlationId: 'turn', targetAgentId: 'main', localModel: 'ollama/local' };
+    const cursor = '00000000-0000-4000-8000-000000000001';
+    function fixture(beforeResponse = async () => {}) {
+      const offered = [], scheduled = [], reads = [];
+      const poller = createAgentModelChoicePoller({
+        getContext: () => context,
+        fetch: async (_context, after) => {
+          reads.push(after);
+          await beforeResponse();
+          return { ok: true, json: async () => ({ choices: [choice],
+            coverage: { taskIds: [choice.taskId], nextCursor: after ? null : cursor } }) };
+        },
+        onChoices: values => offered.push(...values),
+        schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+      });
+      poller.start();
+      return { poller, offered, scheduled, reads };
+    }
+    const first = fixture();
+    await flush();
+    assert.equal(first.offered.length, 1, 'read-only discovery must surface a pending Agent choice');
+    assert.equal(first.offered[0].taskId, 'child', 'Agent children including main receive discoverable choices');
+    first.scheduled.shift()();
+    await flush();
+    assert.deepEqual(first.reads, [null, cursor], 'choice discovery traverses bounded pages');
+    first.poller.stop();
+    const reloaded = fixture();
+    await flush();
+    assert.equal(reloaded.offered[0].taskId, 'child', 'reload discovers durable choices without local snapshots');
+    reloaded.poller.stop();
+    let release;
+    const stale = fixture(() => new Promise(resolve => { release = resolve; }));
+    await flush();
+    context = { ...context, generation: 2 };
+    release();
+    await flush();
+    assert.equal(stale.offered.length, 0, 'a late discovery response cannot render into a different turn');
+    stale.poller.stop();
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const start = app.indexOf('      var agentModelChoicePoller = ');
+    const end = app.indexOf('      function handoffChoiceKey(', start);
+    let config;
+    const scope = vm.createContext({ window: { SNFXAgentTaskRecovery: {
+      createAgentModelChoicePoller(value) { config = value; return { start() {}, visibilityChanged() {} }; },
+    } }, document: { addEventListener() {} }, nativeConversationMode: true, experience: 'agent',
+    currentConversationId: 'agent-chat', mcpAccountScope: 'owner', browserConversationGeneration: 1,
+    historyClearing: false, experienceSwitching: false });
+    vm.runInContext(app.slice(start, end), scope);
+    assert.equal(config.getContext().experience, 'agent');
+    scope.experience = 'code';
+    assert.equal(config.getContext(), null, 'the shipped poller never activates for Code');
+    scope.experience = 'chat';
+    assert.equal(config.getContext(), null, 'Chat keeps its separate discovery path');
+    context = null;
+  }
   for (const kind of ['legacy', 'failed-post', 'uncertain-post']) {
     const stored = new Map();
     const scheduled = [];
@@ -1271,7 +1328,10 @@ async function main() {
     await flush();
     assert.equal(retryChoice.children[2].disabled, true, 'failed readback leaves the uncertain choice disabled');
   }
-  {
+  for (const [choiceExperience, postStatus, choiceRoute] of [
+    ['chat', 200, 'local'], ['agent', 200, 'local'],
+    ['agent', 200, 'github-copilot/gpt-5.3-codex'], ['agent', 409, 'github-copilot/gpt-5.3-codex'],
+  ]) {
     class Element {
       constructor(tagName) {
         this.tagName = tagName;
@@ -1304,7 +1364,8 @@ async function main() {
     const end = app.indexOf('      function invalidateBrowserTaskSnapshots()', start);
     assert(start >= 0 && end > start, 'Read the actual Chat handoff choice UI');
     const source = app.slice(start, end);
-    const context = { accountScope: 'account-a', conversationId: 'conversation-a', generation: 5 };
+    const context = { accountScope: 'account-a', conversationId: 'conversation-a', generation: 5,
+      ...(choiceExperience === 'agent' ? { experience: 'agent' } : {}) };
     const requests = [];
     const selectedTask = {
       id: 'handoff-task', status: 'queued', current_activity: 'Waiting for local model slot',
@@ -1314,7 +1375,7 @@ async function main() {
       handoffChoiceViews: new Map(),
       handoffChoiceRequests: new Set(),
       nativeConversationMode: true,
-      experience: 'chat',
+      experience: choiceExperience,
       historyClearing: false,
       experienceSwitching: false,
       mcpAccountScope: context.accountScope,
@@ -1329,7 +1390,7 @@ async function main() {
       window: { snfxCsrfFetch: async (url, options) => {
         requests.push({ url, options });
         if (options.method === 'POST') {
-          return { ok: true, json: async () => ({ task: selectedTask }) };
+          return { ok: postStatus === 200, status: postStatus, json: async () => ({ task: selectedTask }) };
         }
         return { ok: true, json: async () => ({ task: selectedTask }) };
       } },
@@ -1337,10 +1398,10 @@ async function main() {
     });
     vm.runInContext(`${source}\nrenderChatHandoffChoices`, vmContext);
     const choice = { taskId: selectedTask.id, correlationId: 'corr-1',
-      targetAgentId: 'nexus', localModel: 'ollama/qwen3.8:27b-q4_K_M' };
+      targetAgentId: choiceExperience === 'agent' ? 'main' : 'nexus', localModel: 'ollama/qwen3.8:27b-q4_K_M' };
     vmContext.renderChatHandoffChoices([choice], context, { complete: true });
     const card = vmContext.messagesEl.children[0];
-    assert.match(card.children[0].textContent, /NEXUS task is waiting for local model ollama/);
+    assert.match(card.children[0].textContent, /(?:NEXUS|MAIN) task is waiting for local model ollama/);
     const controls = card.children[1];
     assert.equal(controls.children[0].textContent, 'Use local model',
       'a local route is offered even when it must wait for a model slot');
@@ -1351,16 +1412,16 @@ async function main() {
     vmContext.renderChatHandoffChoices([], context, { complete: true, taskIds: ['other-task'] });
     assert.equal(vmContext.messagesEl.children.length, 1,
       'the final page cannot remove an unanswered choice from another page');
-    const localButton = controls.children[0];
-    await localButton.click();
+    const choiceButton = controls.children[choiceRoute === 'local' ? 0 : 2];
+    await Promise.all([choiceButton.click(), choiceButton.click()]);
     await flush();
     assert.equal(requests.filter(request => request.options.method === 'POST').length, 1);
-    assert.deepEqual(JSON.parse(requests[0].options.body), { model: 'local' });
+    assert.deepEqual(JSON.parse(requests[0].options.body), { model: choiceRoute });
     assert.equal(requests.some(request => request.options.method === 'GET'),
       true, 'a successful route choice is reconciled with a task read');
     assert.equal(vmContext.messagesEl.children.length, 0,
       'the choice is removed only after the selected state is read back');
-    await localButton.click();
+    await choiceButton.click();
     assert.equal(requests.filter(request => request.options.method === 'POST').length, 1,
       'a resolved handoff cannot submit a second choice');
   }

@@ -239,7 +239,7 @@ function createAgentFabricRepository(pool) {
     },
 
     async listTasks(owner, filters = {}) {
-      if (!filters.chatHandoffConversationId) await expireApprovals(owner);
+      if (!filters.chatHandoffConversationId && !filters.agentChoiceConversationId) await expireApprovals(owner);
       const params = [owner];
       let where = 't.owner = $1';
       if (filters.activity === true) {
@@ -273,6 +273,19 @@ function createAgentFabricRepository(pool) {
           AND t.repository_context->'nativeAgent'->'chatHandoff'->>'conversationId' = $${params.length}`;
         if (filters.chatHandoffBeforeTaskId) {
           params.push(String(filters.chatHandoffBeforeTaskId));
+          where += ` AND t.id < $${params.length}::uuid`;
+        }
+      }
+      if (filters.agentChoiceConversationId) {
+        params.push(String(filters.agentChoiceConversationId), String(filters.agentChoiceAgentId));
+        where += ` AND t.runtime_id = 'openclaw' AND t.agent_id = $${params.length}
+          AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+          AND t.repository_context->'nativeAgent'->>'executionMode' = 'background'
+          AND t.repository_context->'nativeAgent'->'envelope'->>'experience' = 'agent'
+          AND t.repository_context->'nativeAgent'->'chatHandoff' IS NULL
+          AND t.repository_context->'nativeAgent'->>'conversationId' = $${params.length - 1}`;
+        if (filters.agentChoiceBeforeTaskId) {
+          params.push(String(filters.agentChoiceBeforeTaskId));
           where += ` AND t.id < $${params.length}::uuid`;
         }
       }
@@ -348,7 +361,7 @@ function createAgentFabricRepository(pool) {
                         ORDER BY child.created_at ASC LIMIT 3) c
                 ), '[]'::jsonb) AS children
          FROM frost_agent_tasks t WHERE ${where}
-         ORDER BY ${filters.chatHandoffConversationId ? 't.id' : 't.created_at'} DESC LIMIT $${params.length}`,
+         ORDER BY ${filters.chatHandoffConversationId || filters.agentChoiceConversationId ? 't.id' : 't.created_at'} DESC LIMIT $${params.length}`,
         params
       );
       return rows;
@@ -463,7 +476,7 @@ function createAgentFabricRepository(pool) {
       return rows[0] || null;
     },
 
-    async updateQueuedNativeTaskModel(taskId, owner, activity, expectedModel, model) {
+    async updateQueuedNativeTaskModel(taskId, owner, activity, expectedModel, model, pendingOnly = false) {
       const { rows } = await pool.query(
         `UPDATE frost_agent_tasks t
          SET repository_context = jsonb_set(
@@ -475,9 +488,10 @@ function createAgentFabricRepository(pool) {
            AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
            AND t.repository_context->'nativeAgent'->'envelope'->>'experience' = 'agent'
            AND COALESCE(t.repository_context->>'chatModel', '') = COALESCE($4::text, '')
+           AND (NOT $6::boolean OR t.repository_context->'nativeAgent'->>'modelChoice' = 'pending')
            AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
          RETURNING ${taskProjection('t')}`,
-        [taskId, owner, activity, expectedModel, model],
+        [taskId, owner, activity, expectedModel, model, pendingOnly],
       );
       return rows[0] || null;
     },
