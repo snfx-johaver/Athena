@@ -42,11 +42,14 @@ function controllerWithTimers() {
 async function main() {
   const { controller, timers } = controllerWithTimers();
   const spoken = [];
+  const completed = [];
   controller.speak = async (text, options) => {
     spoken.push({ text, options });
   };
   controller.isRecording = true;
-  controller.queueBackgroundSpeech('A background task completed.');
+  controller.queueBackgroundSpeech('A background task completed.', {
+    onComplete: status => completed.push(status),
+  });
   assert.deepEqual(spoken, [], 'queued completion must not speak while recording');
   assert.equal(timers.length, 1);
   assert.equal(timers[0].delay, 250);
@@ -56,6 +59,17 @@ async function main() {
   assert.equal(spoken.length, 1, 'completion must be spoken after recording stops');
   assert.equal(spoken[0].text, 'A background task completed.');
   assert.equal(spoken[0].options.voiceInput, false);
+  assert.deepEqual(completed, ['spoken']);
+
+  const stale = controllerWithTimers().controller;
+  const staleSpeech = [];
+  const staleResults = [];
+  stale.speak = text => staleSpeech.push(text);
+  stale.queueBackgroundSpeech('Do not leak this report.', {
+    isCurrent: () => false, onComplete: status => staleResults.push(status),
+  });
+  assert.deepEqual(staleSpeech, []);
+  assert.deepEqual(staleResults, ['stale'], 'a report is discarded when its Chat binding is no longer current');
 
   const serialized = controllerWithTimers().controller;
   const sequence = [];
@@ -73,7 +87,7 @@ async function main() {
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(sequence, ['first', 'second']);
 
-  assert.match(frostSource, /e\.detail\.backgroundTask === true[\s\S]{0,180}?queueBackgroundSpeech\(clean\)/,
+  assert.match(frostSource, /e\.detail\.backgroundTask === true[\s\S]{0,260}?queueBackgroundSpeech\(clean, \{/,
     'background completion events must use the idle-aware speech queue');
   const fastCompletion = voiceSource.match(/if \(agentResult\?\.backgroundTask\) \{([\s\S]*?)\n        \}/);
   assert.ok(fastCompletion, 'fast background completions must not enter the ordinary result speech path');
@@ -94,7 +108,7 @@ async function main() {
   assert.equal(ackSpeech.length, 1, 'the selected acknowledgement must be spoken exactly once');
   assert.equal(ackSpeech[0].text, 'Ik pak het op.');
   assert.equal(ackSpeech[0].options.voiceInput, true);
-  console.log('frost-background-task-speech: 5 checks passed');
+  console.log('frost-background-task-speech: 6 checks passed');
 }
 
 main().catch(error => {

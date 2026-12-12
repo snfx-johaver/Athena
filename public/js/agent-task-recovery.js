@@ -9,6 +9,7 @@
   'use strict';
 
   const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled']);
+  const CHAT_HANDOFF_TARGETS = new Set(['atlas', 'envoy', 'curator', 'nexus']);
   const PROGRESS_EVENTS = [
     'task.created',
     'task.queued',
@@ -123,6 +124,102 @@
     }
 
     return { start, stop, visibilityChanged };
+  }
+
+  function createHandoffReportPoller(options) {
+    const pending = new Set();
+    const deliveredByKey = new Map();
+    const unavailableKeys = new Set();
+    const storage = options.storage;
+
+    function storageKey(context) {
+      return 'snfx-chat-handoff-reports:' + context.accountScope + ':' + context.conversationId;
+    }
+
+    function readDelivered(context) {
+      const key = storageKey(context);
+      if (deliveredByKey.has(key)) return deliveredByKey.get(key);
+      if (unavailableKeys.has(key)) return null;
+      try {
+        const value = JSON.parse(storage.getItem(key) || '[]');
+        if (!Array.isArray(value) || value.some(id => typeof id !== 'string')) {
+          throw new Error('Stored Chat handoff report receipts are invalid');
+        }
+        const ids = new Set(value);
+        deliveredByKey.set(key, ids);
+        return ids;
+      } catch (error) {
+        unavailableKeys.add(key);
+        if (typeof options.onError === 'function') options.onError(error);
+        return null;
+      }
+    }
+
+    function writeDelivered(context, ids) {
+      const key = storageKey(context);
+      deliveredByKey.set(key, ids);
+      try {
+        storage.setItem(key, JSON.stringify(Array.from(ids).slice(-200)));
+      } catch (error) {
+        unavailableKeys.add(key);
+        if (typeof options.onError === 'function') options.onError(error);
+      }
+    }
+
+    async function poll() {
+      const context = options.getContext();
+      if (!context || context.paused !== true || !context.accountScope || !context.conversationId) return true;
+      const response = await options.fetch(context);
+      if (!response.ok) throw new Error('Chat handoff report read returned HTTP ' + response.status);
+      const payload = await response.json();
+      if (!Array.isArray(payload?.choices) || !Array.isArray(payload?.reports)) {
+        throw new Error('Chat handoff report response is invalid');
+      }
+      if (payload.choices.some(choice => !choice || typeof choice.taskId !== 'string'
+          || typeof choice.correlationId !== 'string' || !CHAT_HANDOFF_TARGETS.has(choice.targetAgentId)
+          || typeof choice.localModel !== 'string')) {
+        throw new Error('Chat handoff model-choice receipt is invalid');
+      }
+      if (typeof options.onChoices === 'function') {
+        await options.onChoices(payload.choices, context, payload.coverage || {});
+      }
+      const delivered = readDelivered(context);
+      if (!delivered) return true;
+      for (const report of payload.reports) {
+        if (!report || typeof report.taskId !== 'string' || typeof report.correlationId !== 'string'
+            || !TERMINAL_STATUSES.has(report.status)) {
+          throw new Error('Chat handoff report receipt is invalid');
+        }
+        const key = storageKey(context) + ':' + report.taskId;
+        if (delivered.has(report.taskId) || pending.has(key)) continue;
+        pending.add(key);
+        const onComplete = status => {
+          pending.delete(key);
+          if (status !== 'spoken') return;
+          delivered.add(report.taskId);
+          writeDelivered(context, delivered);
+        };
+        let accepted;
+        try {
+          accepted = options.onReport(report, context, onComplete) === true;
+        } catch (error) {
+          pending.delete(key);
+          throw error;
+        }
+        if (!accepted) pending.delete(key);
+      }
+      return true;
+    }
+
+    return createPoller({
+      poll,
+      schedule: options.schedule,
+      cancelSchedule: options.cancelSchedule,
+      visibility: options.visibility,
+      activeDelayMs: options.activeDelayMs,
+      backgroundDelayMs: options.backgroundDelayMs,
+      onError: options.onError,
+    });
   }
 
   function create(options) {
@@ -318,6 +415,7 @@
   return {
     create,
     createPoller,
+    createHandoffReportPoller,
     retryAfterMs,
     TERMINAL_STATUSES,
     PROGRESS_EVENTS,

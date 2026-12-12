@@ -10654,6 +10654,240 @@
         },
       });
       document.addEventListener('visibilitychange', browserTaskPoller.visibilityChanged);
+      var handoffChoiceViews = new Map();
+      var handoffChoiceRequests = new Set();
+      var handoffReportPoller = window.SNFXAgentTaskRecovery.createHandoffReportPoller({
+        storage: localStorage,
+        getContext: function() {
+          if (!nativeConversationMode || experience !== 'chat' || !currentConversationId
+              || !mcpAccountScope || historyClearing || experienceSwitching) return null;
+          return {
+            accountScope: mcpAccountScope,
+            conversationId: currentConversationId,
+            generation: browserConversationGeneration,
+            paused: !chatInFlight,
+          };
+        },
+        fetch: function(context) {
+          return fetch('/api/frost/tasks/chat-handoff-reports?conversationId='
+            + encodeURIComponent(context.conversationId), { cache: 'no-store', credentials: 'same-origin' });
+        },
+        onChoices: async function(choices, context, coverage) {
+          if (choices.length && !openclawModelEntries.length && !openclawModelError) {
+            await loadOpenclawModelOptions();
+          }
+          renderChatHandoffChoices(choices, context, coverage);
+        },
+        onReport: function(report, context, onComplete) {
+          var voice = window.Frost && window.Frost.voiceController;
+          if (!voice || typeof voice.queueBackgroundSpeech !== 'function') return false;
+          var lens = String(report.targetAgentId || 'specialist').toUpperCase();
+          var summary = report.status === 'completed'
+            ? String(report.resultSummary || 'The delegated task completed.')
+            : 'The delegated task ' + report.status + (report.errorCode ? ': ' + report.errorCode : '.');
+          var isCurrent = function() {
+            return nativeConversationMode && experience === 'chat' && !historyClearing && !experienceSwitching
+              && context.accountScope === mcpAccountScope && context.conversationId === currentConversationId
+              && context.generation === browserConversationGeneration;
+          };
+          if (!isCurrent()) return false;
+          document.dispatchEvent(new CustomEvent('frost-response', {
+            detail: { text: lens + ' report: ' + summary, backgroundTask: true, isCurrent, onComplete },
+          }));
+          return true;
+        },
+        onError: function(error) {
+          console.error('[Frost] Chat handoff report unavailable:', error);
+        },
+      });
+      handoffReportPoller.start();
+      document.addEventListener('visibilitychange', handoffReportPoller.visibilityChanged);
+
+      function handoffChoiceKey(context, taskId) {
+        return context.accountScope + ':' + context.conversationId + ':' + taskId;
+      }
+
+      function handoffChoiceIsCurrent(context) {
+        return nativeConversationMode && experience === 'chat' && !historyClearing && !experienceSwitching
+          && context.accountScope === mcpAccountScope && context.conversationId === currentConversationId
+          && context.generation === browserConversationGeneration;
+      }
+
+      function handoffTaskModelChoice(task) {
+        return task && task.repository_context && task.repository_context.nativeAgent
+          && task.repository_context.nativeAgent.modelChoice;
+      }
+
+      function removeHandoffChoiceView(key, view) {
+        view.card.remove();
+        view.resolved = true;
+        if (handoffChoiceViews.get(key) === view) handoffChoiceViews.delete(key);
+      }
+
+      async function readHandoffTask(taskId) {
+        var fetchImpl = window.snfxCsrfFetch || fetch;
+        var response = await fetchImpl('/api/frost/tasks/' + encodeURIComponent(taskId), {
+          method: 'GET', cache: 'no-store', credentials: 'same-origin',
+        });
+        var payload = await response.json().catch(function() { return {}; });
+        if (!response.ok) throw new Error(payload.error || 'HTTP ' + response.status);
+        if (!payload.task || payload.task.id !== taskId) {
+          throw new Error('The task state could not be matched to this handoff');
+        }
+        return payload.task;
+      }
+
+      async function submitHandoffModelChoice(view, choice, model) {
+        var key = handoffChoiceKey(view.context, choice.taskId);
+        if (view.resolved || handoffChoiceRequests.has(key) || !handoffChoiceIsCurrent(view.context)) return;
+        handoffChoiceRequests.add(key);
+        view.inFlight = true;
+        view.setDisabled(true);
+        view.status.textContent = 'Saving the model choice…';
+        var postTask = null;
+        var postError = null;
+        try {
+          var fetchImpl = window.snfxCsrfFetch || fetch;
+          var response = await fetchImpl('/api/frost/tasks/' + encodeURIComponent(choice.taskId) + '/model', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+            },
+            body: JSON.stringify({ model }),
+          });
+          var payload = await response.json().catch(function() { return {}; });
+          if (!response.ok) {
+            postError = response.status === 409
+              ? 'The task choice changed before it could be saved'
+              : (payload.error || 'HTTP ' + response.status);
+          } else if (!payload.task || payload.task.id !== choice.taskId) {
+            postError = 'The model choice response did not match this task';
+          } else if (handoffTaskModelChoice(payload.task) !== 'selected') {
+            postError = 'The task did not confirm the selected model';
+          }
+          if (!postError) postTask = await readHandoffTask(choice.taskId);
+          if (postTask && handoffTaskModelChoice(postTask) === 'selected') {
+            removeHandoffChoiceView(key, view);
+            handoffChoiceRequests.delete(key);
+            view.inFlight = false;
+            return;
+          }
+          if (!postError) postError = 'The saved model choice could not be confirmed';
+        } catch (error) {
+          postError = error.message || 'The model choice could not be confirmed';
+        }
+        try {
+          var latest = postTask || await readHandoffTask(choice.taskId);
+          if (handoffTaskModelChoice(latest) === 'selected') {
+            removeHandoffChoiceView(key, view);
+          } else if (latest.status === 'queued'
+              && latest.current_activity === 'Waiting for local model slot'
+              && handoffTaskModelChoice(latest) === 'pending') {
+            view.status.textContent = postError + '. The task is still waiting; choose again only if you want to retry.';
+            view.setDisabled(false);
+          } else {
+            view.status.textContent = postError + '. The task state changed; it will be checked again.';
+            view.setDisabled(true);
+          }
+        } catch (readError) {
+          view.status.textContent = postError + '. The result is uncertain; no request was resent.';
+          view.setDisabled(true);
+          console.error('[Frost] Chat handoff model choice could not be reconciled:', readError);
+        } finally {
+          handoffChoiceRequests.delete(key);
+          view.inFlight = false;
+        }
+      }
+
+      function renderChatHandoffChoices(choices, context, coverage) {
+        var present = new Set();
+        choices.forEach(function(choice) {
+          if (!choice || typeof choice.taskId !== 'string' || typeof choice.correlationId !== 'string'
+              || !['atlas', 'envoy', 'curator', 'nexus'].includes(choice.targetAgentId)
+              || typeof choice.localModel !== 'string') return;
+          var key = handoffChoiceKey(context, choice.taskId);
+          present.add(key);
+          var view = handoffChoiceViews.get(key);
+          if (!view) {
+            var card = document.createElement('div');
+            card.className = 'frost-msg frost-msg-assistant frost-handoff-model-choice';
+            card.setAttribute('data-task-id', choice.taskId);
+            var prompt = document.createElement('p');
+            var lens = choice.targetAgentId.toUpperCase();
+            prompt.textContent = 'The ' + lens + ' task is waiting for local model'
+              + (choice.localModel ? ' ' + choice.localModel : '')
+              + '. Choose a route; no choice leaves it queued.';
+            card.appendChild(prompt);
+            var controls = document.createElement('div');
+            var localButton = document.createElement('button');
+            localButton.type = 'button';
+            localButton.textContent = 'Use local model';
+            var frontierModels = Array.isArray(openclawModelEntries)
+              ? openclawModelEntries.filter(function(entry) {
+                var provider = String(entry.owned_by || String(entry.id || '').split('/')[0]).toLowerCase();
+                return entry.runtime === 'openclaw' && !['ollama', 'vllm'].includes(provider);
+              }) : [];
+            var selector = null;
+            var frontierButton = null;
+            if (frontierModels.length) {
+              selector = document.createElement('select');
+              selector.setAttribute('aria-label', 'Frontier model for delegated task');
+              frontierModels.forEach(function(entry) {
+                var option = document.createElement('option');
+                option.value = entry.id;
+                option.textContent = (entry.name || entry.id) + ' ('
+                  + String(entry.owned_by || String(entry.id || '').split('/')[0]) + ')';
+                selector.appendChild(option);
+              });
+              frontierButton = document.createElement('button');
+              frontierButton.type = 'button';
+              frontierButton.textContent = 'Use frontier model';
+            } else {
+              var unavailable = document.createElement('span');
+              unavailable.textContent = openclawModelError
+                ? 'Frontier choices are unavailable; the task remains queued locally.'
+                : 'No frontier model is currently available.';
+              controls.appendChild(unavailable);
+            }
+            var status = document.createElement('p');
+            status.setAttribute('role', 'status');
+            controls.appendChild(localButton);
+            if (selector) controls.appendChild(selector);
+            if (frontierButton) controls.appendChild(frontierButton);
+            controls.appendChild(status);
+            card.appendChild(controls);
+            view = {
+              card, context, status, controls: [localButton, selector, frontierButton].filter(Boolean),
+              inFlight: false,
+              setDisabled: function(disabled) {
+                this.controls.forEach(function(control) { control.disabled = disabled; });
+              },
+            };
+            localButton.addEventListener('click', function() {
+              submitHandoffModelChoice(view, choice, 'local');
+            });
+            if (frontierButton) {
+              frontierButton.addEventListener('click', function() {
+                submitHandoffModelChoice(view, choice, selector.value);
+              });
+            }
+            handoffChoiceViews.set(key, view);
+          }
+          view.context = context;
+          if (!view.card.parentNode) messagesEl.appendChild(view.card);
+          if (!view.inFlight) view.setDisabled(false);
+        });
+        if (coverage && coverage.complete === true) {
+          handoffChoiceViews.forEach(function(view, key) {
+            if (view.context.accountScope === context.accountScope
+                && view.context.conversationId === context.conversationId
+                && !present.has(key) && !view.inFlight) {
+              removeHandoffChoiceView(key, view);
+            }
+          });
+        }
+      }
 
       function invalidateBrowserTaskSnapshots() {
         browserTaskSnapshotGeneration += 1;

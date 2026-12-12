@@ -10,7 +10,9 @@ const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
 const { createChatHistoryRepository } = require('../migrate/chatHistoryRepository');
 const { createChatHistoryRouter } = require('../lib/chatHistoryRouter');
 const { createNativeConversations } = require('../lib/nativeConversations');
-const { nativeAgentContext, nativeConversationBinding, validNativeBinding, ORIGIN } = require('../lib/nativeAgentMode');
+const {
+  nativeAgentContext, nativeConversationBinding, validNativeBinding, ORIGIN,
+} = require('../lib/nativeAgentMode');
 const { sessionKeyFor } = require('../lib/openclawAgent');
 const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
 const { METHODS } = require('../lib/openclawConversation');
@@ -67,7 +69,10 @@ async function backend() {
     const request = async (method, params) => {
       calls.push({ method, params });
       if (method === 'agents.list') return { defaultId: 'main',
-        agents: [{ id: 'main', name: 'Frost', identity: { avatarUrl: 'PRIVATE_BLOB' } }, { id: 'forge', name: 'Forge' }] };
+        agents: [{ id: 'main', name: 'Frost', identity: { avatarUrl: 'PRIVATE_BLOB' } },
+          { id: 'forge', name: 'Forge' }, { id: 'hearth', name: 'HEARTH' },
+          { id: 'atlas', name: 'ATLAS' }, { id: 'envoy', name: 'ENVOY' },
+          { id: 'curator', name: 'CURATOR' }, { id: 'nexus', name: 'NEXUS' }] };
       if (method === 'projects.list') return { projects: [{ id: 'workspace:fixture-main',
         displayName: 'Fixture repository', source: 'workspace', repoRoot: '/PRIVATE_PROJECT_ROOT' }] };
       if (method === 'projects.checkoutOptions') {
@@ -210,6 +215,18 @@ async function backend() {
     assert.equal((await service.get('alice', old.id, { offset: 3 })).hasMore, false);
     assert.equal((await service.trace('alice', old.id, runId)).status, 'available');
     assert.equal((await service.trace('alice', old.id, crypto.randomUUID())).status, 'unavailable');
+    const hearthRow = row('hearth', 'agent:hearth:fixture');
+    rows.push(hearthRow);
+    const hearthConversation = await repository.bindNative('alice', {
+      ...hearthRow, title: 'HEARTH Chat',
+    });
+    const handoffHistory = await service.readHandoffContext('alice', hearthConversation.id, 'atlas');
+    assert.deepEqual(handoffHistory.messages.map(message => message.role), ['user', 'assistant']);
+    assert.equal(handoffHistory.sourceAgentId, 'hearth');
+    await assert.rejects(service.readHandoffContext('alice', hearthConversation.id, 'main'),
+      error => error.status === 400);
+    await assert.rejects(service.readHandoffContext('alice', old.id, 'atlas'),
+      error => error.status === 409);
     assert.equal(await repository.append('alice', old.id, { role: 'user', content: 'Do not mirror this locally' }), null);
     assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_chat_messages')).rows[0].count, 0,
       'Reading native history never mirrors transcripts into local messages');

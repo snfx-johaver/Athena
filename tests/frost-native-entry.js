@@ -34,12 +34,24 @@ async function check(name, run) {
   passed++;
 }
 
-function routeFixture({ enabled = true, admitted = true } = {}) {
+function routeFixture({ enabled = true, admitted = true, handoffSource = false } = {}) {
   const tasks = new Map();
   const queued = [];
   const inputs = new Map();
   const steering = [];
   const env = { SNFX_NATIVE_AGENT_MODE_ENABLED: String(enabled) };
+  const nativeConversations = {
+    async readHandoffContext(owner, id, targetAgentId) {
+      if (owner !== 'alice' || id !== conversationId
+          || !['atlas', 'envoy', 'curator', 'nexus'].includes(targetAgentId)) {
+        throw Object.assign(new Error('Handoff context unavailable'), { status: 409 });
+      }
+      return { conversationId: id, sessionKey: 'agent:hearth:fixture',
+        sessionId: 'physical-hearth-session', sourceAgentId: 'hearth',
+        messages: [{ role: 'user', content: 'Please research this thoroughly' },
+          { role: 'assistant', content: 'I will delegate the detailed comparison.' }] };
+    },
+  };
   const repository = {
     async getTaskByCorrelation(owner, correlation) {
       return [...tasks.values()].find(task => task.owner === owner && task.correlation_id === correlation);
@@ -53,7 +65,11 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
         && task.repository_context.nativeAgent.sessionKey === sessionKey
         && task.repository_context.nativeAgent.runId === runId);
     },
-    async listTasks(owner) { return [...tasks.values()].filter(task => task.owner === owner); },
+    async listTasks(owner, filters = {}) {
+      return [...tasks.values()].filter(task => task.owner === owner
+        && (!filters.chatHandoffConversationId
+          || task.repository_context?.nativeAgent?.chatHandoff?.conversationId === filters.chatHandoffConversationId));
+    },
     async claimTaskMessage(taskId, owner, messageId, fingerprint) {
       const key = `${taskId}:${messageId}`;
       if (inputs.has(key)) return { ...inputs.get(key), created: false };
@@ -79,7 +95,10 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
   };
   const service = createAgentFabric({
     repository, env,
-    readConversation: async (owner, id) => owner === 'alice' && id === conversationId ? { mode: 'agent' } : null,
+    readConversation: async (owner, id) => owner === 'alice' && id === conversationId
+      ? handoffSource ? { mode: 'agent', provider: 'openclaw', native_agent_id: 'hearth',
+        native_session_key: 'agent:hearth:fixture',
+        native_session_id: 'physical-hearth-session' } : { mode: 'agent' } : null,
     validateModel: async model => ({ ok: model === 'fixture-model', status: 400, error: 'Invalid model' }),
     adapters: new Map([['openclaw', {
       capabilities: { supportsConversation: true },
@@ -100,8 +119,10 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
     }]]),
   });
   service.setDispatcher({ async enqueue(id) { queued.push(id); } });
-  const router = createAgentRouter({ service, repository, audit() {} });
-  const nativeRouter = createNativeTaskRouter({ service, repository, audit() {},
+  const readConversation = (owner, id) => owner === 'alice' && id === conversationId
+    ? handoffSource ? { mode: 'agent', provider: 'openclaw', native_agent_id: 'hearth' } : { mode: 'agent' } : null;
+  const router = createAgentRouter({ service, repository, readConversation, audit() {} });
+  const nativeRouter = createNativeTaskRouter({ service, repository, nativeConversations, audit() {},
     requireToken: runtimeAuth,
     writeLimiter(_req, _res, next) { next(); } });
   return {
@@ -128,6 +149,18 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
         };
         router.handle({ method: 'GET', url: '/tasks/' + id, query, session: { username: owner } }, res,
           error => reject(error || new Error('The task receipt route did not respond')));
+      });
+    },
+    handoffReports(id, owner = 'alice') {
+      return new Promise((resolve, reject) => {
+        const res = {
+          statusCode: 200, set() { return this; },
+          status(code) { this.statusCode = code; return this; },
+          json(payload) { resolve({ status: this.statusCode, ...payload }); },
+        };
+        router.handle({ method: 'GET', url: '/tasks/chat-handoff-reports?conversationId=' + id,
+          query: { conversationId: id }, session: { username: owner } }, res,
+        error => reject(error || new Error('Chat handoff report route did not respond')));
       });
     },
     post(body, owner = 'alice') {
@@ -366,6 +399,86 @@ async function voiceTransportControl(source, native) {
     await assert.rejects(tool.execute('unprepared', params), /not current/);
     f.tasks.get(parent.id).status = 'completed';
     assert.equal((await f.native(bodies[0])).status, 403, 'completed sources cannot retain task authority');
+  });
+  await check('HEARTH handoff creates one target-bound task with bounded Chat context and rejects stale or invalid authority', async () => {
+    const { registerHandoffTool } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');
+    const f = routeFixture({ handoffSource: true });
+    const parent = (await f.post({ ...nativeInput('Keep the chat responsive'), agentId: 'hearth' })).task;
+    f.tasks.get(parent.id).status = 'running';
+    const native = parent.repository_context.nativeAgent;
+    let current = true;
+    const context = { agentId: 'hearth', sessionKey: native.sessionKey, sessionId: native.sessionId,
+      assertInvocationCurrent() { if (!current) throw new Error('Revoked'); } };
+    const hookContext = { ...context, runId: native.runId };
+    let factory;
+    const bodies = [];
+    registerHandoffTool({ registerTool(value) { factory = value; } }, {
+      endpoint: 'https://fixture.invalid/api/frost/boards', token: nativeActionToken,
+      fetchImpl: async (url, init) => {
+        assert.equal(url.pathname, '/api/frost/native-tasks');
+        const body = JSON.parse(init.body);
+        bodies.push(body);
+        const response = await f.native(body, true, init.headers.authorization.slice(7));
+        return { ok: response.status < 400, json: async () => response };
+      },
+    });
+    const tool = factory.create(context);
+    async function invoke(params, toolCallId) {
+      const prepared = tool.prepareBeforeToolCallParams(params, { toolCallId, hookContext });
+      const final = tool.finalizeBeforeToolCallParams(params, prepared);
+      return tool.execute(toolCallId, final);
+    }
+    const params = { objective: 'Compare the options and report the recommendation' };
+    const first = await invoke(params, 'handoff-call');
+    assert.equal(first.details.ok, true, JSON.stringify(first.details));
+    const task = f.tasks.get(first.details.task.id);
+    assert.equal(task.agent_id, 'nexus', 'an omitted lens defaults to NEXUS');
+    assert.equal(task.repository_context.nativeAgent.agentId, 'nexus');
+    assert.equal(task.repository_context.nativeAgent.envelope.experience, 'agent',
+      'the specialist task uses the Agent experience and enters its model-routing lane');
+    assert.deepEqual(task.repository_context.nativeAgent.chatHandoff, {
+      sourceAgentId: 'hearth', sourceExperience: 'chat',
+      sourceTaskId: parent.id, sourceRunId: native.runId,
+      conversationId, targetAgentId: 'nexus',
+      objectiveHash: crypto.createHash('sha256').update(params.objective).digest('hex'),
+      contextTurns: 2,
+    });
+    assert.match(task.objective, /HEARTH: I will delegate the detailed comparison/);
+    assert.match(task.objective, /User: Please research this thoroughly/);
+    assert.equal(first.details.task.correlationId, bodies[0].requestId);
+    task.current_activity = 'Waiting for local model slot';
+    task.repository_context.nativeAgent.modelChoice = 'pending';
+    task.repository_context.chatModel = 'ollama/qwen3.8:27b-q4_K_M';
+    const queued = await f.handoffReports(conversationId);
+    assert.deepEqual(queued.choices.map(choice => ({
+      taskId: choice.taskId, correlationId: choice.correlationId,
+      targetAgentId: choice.targetAgentId, localModel: choice.localModel,
+    })), [{
+      taskId: task.id, correlationId: bodies[0].requestId,
+      targetAgentId: 'nexus', localModel: 'ollama/qwen3.8:27b-q4_K_M',
+    }], 'the Chat report route exposes only its pending Agent model-choice task');
+    const retry = await invoke(params, 'handoff-call');
+    assert.equal(retry.details.task.id, task.id, 'an identical retry returns the same durable task');
+    assert.equal(f.queued.filter(id => id === task.id).length, 1, 'a retry never dispatches a duplicate task');
+    assert.equal((await invoke({ ...params, targetAgentId: 'atlas' }, 'handoff-call')).isError, true,
+      'the same request receipt cannot be rebound to a different specialist');
+    task.status = 'completed';
+    task.result_summary = 'Recommendation: choose the first option.';
+    const reports = await f.handoffReports(conversationId);
+    assert.equal(reports.status, 200);
+    assert.deepEqual(reports.choices, [], 'a terminal task is no longer offered a model choice');
+    assert.deepEqual(reports.reports.map(report => [report.taskId, report.correlationId]),
+      [[task.id, bodies[0].requestId]], 'the source Chat receives one correlated terminal report');
+    const requestCount = bodies.length;
+    await assert.rejects(invoke({ ...params, targetAgentId: 'main' }, 'invalid-target'), /supported specialist/);
+    assert.equal(bodies.length, requestCount, 'invalid targets are rejected before transport');
+    current = false;
+    assert.throws(() => tool.prepareBeforeToolCallParams(params, {
+      toolCallId: 'stale-call', hookContext,
+    }), /Revoked/);
+    current = true;
+    f.tasks.get(parent.id).status = 'completed';
+    assert.equal((await f.native(bodies[0])).status, 403, 'completed Chat runs cannot replay their handoff authority');
   });
   await check('background tasks bind deterministic isolated sessions without replacing the owned conversation', async () => {
     const readConversation = async (owner, id) => owner === 'alice' && id === conversationId

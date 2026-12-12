@@ -646,14 +646,26 @@ export class VoiceController {
     });
   }
 
-  queueBackgroundSpeech(text) {
-    if (typeof text !== 'string' || !text.trim()) return;
-    this._backgroundSpeechQueue.push(text.trim());
+  queueBackgroundSpeech(text, options = {}) {
+    if (typeof text !== 'string' || !text.trim()) return false;
+    this._backgroundSpeechQueue.push({
+      text: text.trim(),
+      isCurrent: typeof options.isCurrent === 'function' ? options.isCurrent : () => true,
+      onComplete: typeof options.onComplete === 'function' ? options.onComplete : () => {},
+    });
     this._drainBackgroundSpeechQueue();
+    return true;
   }
 
   _drainBackgroundSpeechQueue() {
     if (!this._backgroundSpeechQueue.length || this._backgroundSpeechTimer || this._backgroundSpeechActive) return;
+    const queued = this._backgroundSpeechQueue[0];
+    if (!queued.isCurrent()) {
+      this._backgroundSpeechQueue.shift();
+      queued.onComplete('stale');
+      this._drainBackgroundSpeechQueue();
+      return;
+    }
     const userBusy = this.isRecording || this.isProcessing || this.isTranscribing
       || this.isStreaming || this.isSpeaking || this._pendingModelTurn;
     if (userBusy) {
@@ -663,9 +675,12 @@ export class VoiceController {
       }, 250);
       return;
     }
-    const text = this._backgroundSpeechQueue.shift();
+    this._backgroundSpeechQueue.shift();
     this._backgroundSpeechActive = true;
-    Promise.resolve(this.speak(text, { voiceInput: false })).catch((error) => {
+    Promise.resolve(this.speak(queued.text, { voiceInput: false })).then(() => {
+      queued.onComplete('spoken');
+    }, (error) => {
+      queued.onComplete('failed');
       console.error('[Frost] Background task speech failed:', error);
     }).finally(() => {
       this._backgroundSpeechActive = false;

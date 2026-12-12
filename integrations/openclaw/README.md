@@ -2594,12 +2594,18 @@ pairing, login or send operations.
 ## SNFX Command Centre publishing
 
 `snfx-board-publisher/` supplies private presentation/boards and optional
-native `frost_tasks` control. Native-primary retires automatic `agent_end`
-boards; Work/Scout/HUB publication is rejected, never relabelled as ECHO.
-NEXUS answers directly or starts long work through the existing task API.
-Background tasks use main in distinct sessions; the same ledger owns
-admission/state/execution. Redis dispatch is subordinate, not another
-authority. Retained legacy jobs keep their original receipts.
+native `frost_tasks` and `agent_handoff` tools. Native-primary retires automatic
+`agent_end` boards; Work/Scout/HUB publication is rejected, never relabelled as
+ECHO. Generic `frost_tasks` remains main-only and starts background work in
+distinct main sessions. HEARTH Chat uses the separate `agent_handoff` tool for
+long work, restricted to registered ATLAS, ENVOY, CURATOR or NEXUS agents;
+omitting the target selects NEXUS. The server binds each handoff to its active
+HEARTH source run, owned conversation, objective and target, and includes at
+most six recent user/assistant messages. The target task uses Agent experience,
+while its durable report remains tied to the source Chat and is spoken only
+when that same account, conversation and Chat experience are current at a pause.
+The same ledger owns admission/state/execution. Redis dispatch is subordinate,
+not another authority. Retained legacy jobs keep their original receipts.
 
 Install in persistent native extensions, enable the optional tool, preserve
 hook permissions and supply private deployment values:
