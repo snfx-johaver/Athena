@@ -190,6 +190,10 @@ async function backend() {
     assert.deepEqual(calls.slice(lookupStart).map(call => call.method), ['sessions.describe', 'agents.list']);
     await assert.rejects(service.quickEffectiveModel('alice', list.conversations[0].id),
       error => error.status === 409);
+    assert.equal(await service.conversationModel('alice', list.conversations[0].id),
+      'forge-provider/different-default', 'non-default Agent Auto reads its own bound session model');
+    await assert.rejects(service.conversationModel('bob', list.conversations[0].id),
+      error => error.status === 404);
     await assert.rejects(service.quickEffectiveModel('bob', old.id), error => error.status === 404);
     delete rows[0].model;
     await assert.rejects(service.quickEffectiveModel('alice', old.id), error => error.status === 503);

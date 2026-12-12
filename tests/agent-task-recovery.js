@@ -979,6 +979,38 @@ async function main() {
     const localOnlyChoice = keepContext.taskMessage.children[0];
     assert.equal(localOnlyChoice.children[2].textContent, 'Wait locally',
       'the local answer remains available when the frontier catalog is empty');
+    let failedRequests = 0;
+    let readback;
+    keepContext.window = { snfxCsrfFetch(_url, options) {
+      if (options?.method === 'POST') {
+        failedRequests += 1;
+        return Promise.reject(new Error('Unconfirmed transport'));
+      }
+      return new Promise(resolve => { readback = resolve; });
+    } };
+    localOnlyChoice.children[2].click();
+    await flush();
+    keepContext.renderNativeModelChoice(waiting);
+    assert.equal(localOnlyChoice.children[2].disabled, true,
+      'an uncertain POST cannot enable retry without persisted pending readback');
+    assert.equal(failedRequests, 1, 'reconciliation does not automatically retry the uncertain POST');
+    const confirmedPending = { ...waiting, id: keepContext.task.id,
+      repository_context: { nativeAgent: { modelChoice: 'pending' } } };
+    keepContext.renderNativeModelChoice(confirmedPending);
+    assert.equal(localOnlyChoice.children[2].disabled, true, 'an older stream snapshot cannot confirm the failed POST');
+    readback({ ok: true, json: async () => ({ task: confirmedPending }) });
+    await flush();
+    const retryChoice = keepContext.taskMessage.children[0];
+    assert.notEqual(retryChoice, localOnlyChoice);
+    assert.equal(retryChoice.children[2].disabled, false,
+      'confirmed pending state enables an explicit manual retry');
+    assert.equal(failedRequests, 1);
+    retryChoice.children[2].click();
+    await flush();
+    assert.equal(failedRequests, 2, 'only a new owner click retries the choice');
+    readback({ ok: false, status: 503 });
+    await flush();
+    assert.equal(retryChoice.children[2].disabled, true, 'failed readback leaves the uncertain choice disabled');
   }
   {
     class Element {

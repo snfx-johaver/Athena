@@ -646,6 +646,18 @@ Existing attachments remain readable, and Athena's application voice playback
 is unchanged. These changes require deploying Athena and applying the reviewed
 native configuration/guidance; they do not modify a running Gateway by themselves.
 
+Agent local-model tasks wait for an explicit local/frontier answer even when
+the local model is available. Unanswered choice receipts do not consume the
+model's one waiting execution slot; selected local work still shares one active
+and one waiting slot across lenses and sessions. Foreground Auto preserves the
+owned Agent session's effective model. A model-less Chat handoff instead resolves
+the target specialist's configured local primary, never the source Chat model;
+if no canonical local primary resolves, creation fails explicitly rather than
+authorizing a configured frontier route. Typed and voice Chat parents remain
+foreground so only authorized handoff children use correlated report-back.
+An uncertain choice POST is never resent automatically; confirmed pending
+readback re-enables a manual choice.
+
 Downloads use owner-bound native conversation handles and `artifacts.download`.
 Gateway-signed HTTP tickets remain server-side; Athena accepts only the configured
 Gateway's native media routes for proxying, rejects upstream redirects, and bounds

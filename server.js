@@ -418,7 +418,7 @@ const agentFabricService = createAgentFabric({
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
   resolveQuickModel: (owner, id, targetAgentId) => targetAgentId
     ? nativeConversations.configuredAgentModel(owner, id, targetAgentId)
-    : nativeConversations.quickEffectiveModel(owner, id),
+    : nativeConversations.conversationModel(owner, id),
   persistNativeAnswers: (owner, id) => createChatHistoryRepository(dal.getPool()).recoverNativeAnswers(owner, id),
   validateModel: validateOpenclawModel,
   downloadMedia: (raw, options) => downloadReplyMedia(raw, getGatewayEnv().OPENCLAW_GATEWAY_URL, options),

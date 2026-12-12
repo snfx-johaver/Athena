@@ -3319,6 +3319,7 @@ function memoryRepository() {
     let activeLocal = 0;
     let maxLocal = 0;
     let available = true;
+    const unanswered = new Set(['local-choice-atlas', 'local-choice-envoy']);
     const context = {
       module: { exports: {} }, require(name) { throw new Error(`unexpected dependency: ${name}`); },
       console, setInterval, clearInterval, queueMicrotask,
@@ -3327,8 +3328,9 @@ function memoryRepository() {
     const dispatcher = context.module.exports.createAgentDispatcher({ nativeQueuePollMs: 5, service: {
       async recoverStaleTasks() {},
       async nativeForegroundQueueKey(id) { return id.startsWith('local-') ? 'ollama/qwen3.8:27b-q4_K_M' : null; },
+      async isNativeModelChoicePending(id) { return unanswered.has(id); },
       async isNativeForegroundTask(id) { return id.startsWith('local-') || id === 'frontier'; },
-      async isNativeForegroundModelAvailable() { return available; },
+      async isNativeForegroundModelAvailable(id) { return available && !unanswered.has(id); },
       async canDispatchTask() { return true; },
       async executeTask(id) {
         started.push(id);
@@ -3342,6 +3344,7 @@ function memoryRepository() {
       },
     } });
     dispatcher.start();
+    await Promise.all([...unanswered].map(id => dispatcher.enqueue(id)));
     await Promise.all(['local-atlas-session-one', 'frontier'].map(id => dispatcher.enqueue(id)));
     await new Promise(setImmediate);
     assert.equal(started.filter(id => id.startsWith('local-')).length, 1);
@@ -3384,6 +3387,10 @@ function memoryRepository() {
     assert.equal(started.includes('local-unavailable'), true,
       'availability recovery dispatches the existing task without recreating it');
     finishes.get('local-unavailable')();
+    for (const id of unanswered) {
+      assert.equal(started.includes(id), false, 'unanswered choices never execute or consume the selected waiting slot');
+      assert.equal(await dispatcher.cancel(id), true);
+    }
     await dispatcher.close();
   });
 

@@ -12202,7 +12202,7 @@
               });
             }
             var nativeInput = { attachments: attachments };
-            if (backgroundTasksOn && (experience !== 'chat' || isExplicitAgentDelegation(text))) {
+            if (backgroundTasksOn && experience !== 'chat') {
               nativeInput.backgroundTask = true;
             }
             var nativeTask = doAgentTask(text, 'voice', 'openclaw', signal,
@@ -12543,7 +12543,7 @@
           chatHistory.push(nativeUserEntry);
           persistDurableMessage('user', displayed, { mode: 'agent', provider: 'openclaw' });
           var nativeInput = { attachments: attachments, draftText: inputEl.value };
-          if (useBackgroundTasks && (experience !== 'chat' || isExplicitAgentDelegation(objective))) {
+          if (useBackgroundTasks && experience !== 'chat') {
             nativeInput.backgroundTask = true;
           }
           if (useBackgroundTasks && experience === 'chat' && !attachments.length
@@ -13304,7 +13304,24 @@
                 }).catch(function(error) {
                   status.textContent = 'The model choice could not be confirmed (' + error.message
                     + '). Checking this task without resending the choice.';
-                  taskRecovery?.reconcile();
+                  window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(task.id)).then(function(response) {
+                    if (!response.ok) throw new Error('HTTP ' + response.status);
+                    return response.json();
+                  }).then(function(payload) {
+                    if (payload.task?.id !== task.id) throw new Error('Task readback did not match');
+                    if (payload.task.repository_context?.nativeAgent?.modelChoice === 'pending') {
+                      nativeModelChoice?.remove();
+                      nativeModelChoice = null;
+                      nativeModelChoiceDismissed = false;
+                      nativeModelChoiceSubmitted = false;
+                    }
+                    renderNativeModelChoice(payload.task);
+                    taskRecovery?.reconcile();
+                  }).catch(function(readError) {
+                    status.textContent = 'Task state is still unconfirmed (' + readError.message
+                      + '). The model choice has not been resent.';
+                    taskRecovery?.reconcile();
+                  });
                 });
               }
               keepLocal.addEventListener('click', function() { saveNativeModelChoice('local'); });

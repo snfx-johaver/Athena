@@ -37,7 +37,7 @@ async function check(name, run) {
 }
 
 function routeFixture({ enabled = true, admitted = true, handoffSource = false, modelQueue = false,
-  defaultAgentId = 'main' } = {}) {
+  defaultAgentId = 'main', targetPrimary = 'ollama/qwen3.8:27b-q4_K_M' } = {}) {
   const tasks = new Map();
   const queued = [];
   const inputs = new Map();
@@ -133,7 +133,7 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
         if (method === 'config.get') return { valid: true, config: { agents: {
           defaults: { model: 'ollama/source-chat:4b' },
           list: [{ id: 'hearth', model: 'ollama/source-chat:4b' },
-            { id: 'nexus', model: { primary: localModel } }, { id: 'atlas', model: localModel }],
+            { id: 'nexus', model: { primary: targetPrimary } }, { id: 'atlas', model: localModel }],
         } } };
         throw new Error('Unexpected model resolver method');
       },
@@ -147,9 +147,9 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
         native_session_id: 'physical-hearth-session' } : { mode: 'agent' } : null,
     ...(modelQueue ? { resolveQuickModel: (owner, id, targetAgentId) => targetAgentId
       ? modelConversations.configuredAgentModel(owner, id, targetAgentId)
-      : modelConversations.quickEffectiveModel(owner, id) } : {}),
+      : modelConversations.conversationModel(owner, id) } : {}),
     validateModel: async model => ({ ok: model === 'fixture-model'
-      || modelQueue && [localModel, 'github-copilot/frontier-fixture'].includes(model),
+      || modelQueue && [localModel, 'ollama/source-chat:4b', 'github-copilot/frontier-fixture'].includes(model),
     status: 400, error: 'Invalid model' }),
     adapters: new Map([['openclaw', {
       capabilities: { supportsConversation: true },
@@ -567,6 +567,12 @@ async function voiceTransportControl(source, native) {
           assert(f.modelCalls.includes('config.get'), 'model identity comes from stock target-agent configuration');
           const choices = await f.handoffReports(conversationId);
           assert.equal(choices.choices[0].taskId, task.id, 'the same held task is owner-visible in Chat');
+          const second = await f.native({ ...body, requestId: crypto.randomUUID() });
+          assert.equal(second.status, 200, 'a second unanswered task is admitted independently of model-slot capacity');
+          const secondTask = f.tasks.get(second.task.id);
+          assert.equal(secondTask.repository_context.nativeAgent.modelChoice, 'pending');
+          assert.equal((await f.handoffReports(conversationId)).choices.length, 2,
+            'each unanswered task exposes its own owner-visible choice');
           await new Promise(resolve => setTimeout(resolve, 25));
           assert.equal(f.executedModels.some(entry => entry.id === task.id), false,
             'no answer cannot execute the target even when its model is available');
@@ -576,12 +582,49 @@ async function voiceTransportControl(source, native) {
           assert.deepEqual(f.executedModels.filter(entry => entry.id === task.id),
             [{ id: task.id, model: choice === 'local' ? f.localModel : choice }],
             'explicit selection executes exactly once on the selected target route');
+          assert.equal(f.executedModels.some(entry => entry.id === secondTask.id), false,
+            'releasing one task does not release another task without its own answer');
         } finally {
           await f.dispatcher.close();
         }
       });
     }
   }
+  await check('non-default foreground Agent Auto retains its owned session model without the Quick default-agent guard', async () => {
+    const f = routeFixture({ handoffSource: true, modelQueue: true, defaultAgentId: 'main' });
+    try {
+      const result = await f.post({ ...nativeInput('Use my Agent conversation override'),
+        agentId: 'hearth', experience: 'agent', model: undefined });
+      assert.equal(result.status, 202);
+      const task = f.tasks.get(result.task.id);
+      assert.equal(task.repository_context.chatModel, 'ollama/source-chat:4b');
+      assert.equal(task.repository_context.nativeAgent.modelChoice, 'pending');
+      assert.notEqual(task.repository_context.nativeAgent.executionMode, 'background');
+      assert.equal(f.executedModels.length, 0);
+      assert.equal((await f.service.routeQueuedNativeTaskModel(task.id, 'local', 'alice')).ok, true);
+      await new Promise(setImmediate);
+      assert.deepEqual(f.executedModels, [{ id: task.id, model: 'ollama/source-chat:4b' }]);
+    } finally {
+      await f.dispatcher.close();
+    }
+  });
+  await check('model-less handoff rejects a configured frontier primary instead of silently authorizing frontier', async () => {
+    const f = routeFixture({ handoffSource: true, modelQueue: true,
+      targetPrimary: 'github-copilot/frontier-fixture' });
+    try {
+      const { task: parent } = await f.post({ ...nativeInput('Keep the chat responsive'), agentId: 'hearth' });
+      f.tasks.get(parent.id).status = 'running';
+      const source = parent.repository_context.nativeAgent;
+      const result = await f.native({ operation: 'handoff', requestId: crypto.randomUUID(),
+        source: { sessionKey: source.sessionKey, runId: source.runId },
+        targetAgentId: 'nexus', objective: 'Read-only research' });
+      assert.equal(result.status, 409);
+      assert.match(result.error, /configured local primary/);
+      assert.equal(f.tasks.size, 1, 'no target task is persisted or dispatched');
+    } finally {
+      await f.dispatcher.close();
+    }
+  });
   await check('background tasks bind deterministic isolated sessions without replacing the owned conversation', async () => {
     const readConversation = async (owner, id) => owner === 'alice' && id === conversationId
       ? { mode: 'agent', native_agent_id: 'main', native_session_key: 'agent:main:existing',
