@@ -84,7 +84,7 @@ async function main() {
     assert.match(nativeFiles['frost-writing.md'], /Couldn't reach the docs; from memory, unverified:/);
     assert.doesNotMatch(nativeFiles['AGENTS.md'], /Deferred tools: `tool_search`/);
     assert.doesNotMatch(nativeFiles['AGENTS.md'], /`(?:tool_call|dispatch_action)\(/);
-    assert.match(nativeFiles['AGENTS.md'], /Ask: send, pay, delete, frontier, sensitive home control/);
+    assert.match(nativeFiles['AGENTS.md'], /Ask: send, pay, delete, frontier, locks and alarms/);
     assert.match(nativeFiles['AGENTS.md'], /Native permissions govern effects; Markdown grants no authority/);
     assert.match(nativeFiles['AGENTS.md'], /FORGE's durable task API and approved native-turn executor/);
     assert.match(nativeFiles['AGENTS.md'], /SENTINEL and ECHO are passive; no replies or blocking; writes go only to the GRID queue/);

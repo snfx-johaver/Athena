@@ -160,7 +160,7 @@ check('Frost policy is goal-led and preserves the native authority boundary', ()
   assert.match(FROST_GUIDANCE, /credentials and effect authority stay at native tool and source boundaries/);
   assert.match(FROST_GUIDANCE, /ACT > OBSERVE > ADAPT/);
   assert.match(FROST_GUIDANCE, /dynamically compose relevant permitted tools and skills/);
-  assert.match(FROST_GUIDANCE, /Ask before external send, pay, delete and sensitive home controls through native approval controls/);
+  assert.match(FROST_GUIDANCE, /Ask before external send, pay, delete and control of locks and alarms through native approval controls/);
   assert.match(FROST_GUIDANCE, /Workers are isolated execution contexts/);
   assert.match(FROST_GUIDANCE, /main's private memory/);
   assert.match(FROST_GUIDANCE, /Microsoft 365 means the family tenant: Mail, Calendar, OneDrive and To Do, not Teams/);

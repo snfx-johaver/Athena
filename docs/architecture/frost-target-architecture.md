@@ -5,8 +5,8 @@ Source: *Frost now.pptx* (deck dated 07-12-2026, boards revised; text regenerate
 ## 1. Operating model
 
 - **One Frost experience.** Conversational personas are separate OpenClaw agents with their own native tool allowlists; GRID and KEEPER are services.
-- **Approvals by risk tier.** Reversible actions normally run on their own. External **send, pay, delete** need the operator; sensitive home controls follow the separate native-approval boundary below.
-- **Operator:** physical council lead. Sets priorities and approves send, pay, delete and the sensitive home controls identified below.
+- **Approvals by risk tier.** Reversible actions normally run on their own. External **send, pay, delete** and control of **locks and alarms** need the operator.
+- **Operator:** physical council lead. Sets priorities and approves send, pay, delete and control of locks and alarms.
 - **Frost:** virtual council lead.
 - **"Send" includes any external write:** publishing, messaging, payments, deletions and creating a GitHub issue from a FORGE draft.
 - **Owner closeout authority:** When an owner explicitly requests full autonomous closeout, FORGE may merge, release, deploy, restart and roll back for that run, subject to the current session's instructions and permission model. Request platform-native approvals through their tool flow and continue independent work. Work around or reassign non-physical blockers. Report lane state, next action and evidence in the issue ledger.
@@ -254,7 +254,7 @@ Instant ack, background tasks you can steer or cancel, and voice that speaks in 
 | 3 | Tasks are first-class | Every task is visible, steerable and cancellable by chat or voice, and survives restarts. |
 | 4 | Voice fast path | Streaming STT, local ack, streaming TTS and barge-in. Depth follows behind the first words. |
 | 5 | Route by role and choice | HEARTH uses the fast local model; Agent personas use their local primary or explicitly chosen frontier. FORGE uses Code. |
-| 6 | Act freely, ask rarely | Ask for send, pay, delete and sensitive home controls requiring native approval. |
+| 6 | Act freely, ask rarely | Ask for send, pay, delete and control of locks and alarms. |
 | 7 | ATHENA owns experience | ATHENA owns UX and site controls, not Frost reasoning. |
 | 8 | Workers do the long work | Parallel, own session; stream progress and results back. |
 | 9 | One memory rule | Live source > Keeper fact > recall. Consolidate in the background. |
@@ -335,7 +335,7 @@ Components: agent runtime | sessions | task supervisor | background queue | tool
 **Skill and capability runtime**
 - Tool / MCP discovery and catalogue; on-demand discovery; bounded tool results
 - Compose permitted capabilities across domains
-- Native allow / deny; ask for send, pay, delete and sensitive home controls
+- Native allow / deny; ask for send, pay, delete and control of locks and alarms
 - Workers expose bounded capabilities
 - Infrastructure probes
 
@@ -356,7 +356,7 @@ One Frost experience coordinates separate persona agents using stock OpenClaw ca
 - Credentials remain bounded per tool
 - Reuse existing authorisation without repeated approval
 - Prefer autonomous, reversible action
-- Ask before send, pay, delete or a sensitive home control requiring native approval
+- Ask before send, pay, delete or control of locks and alarms
 
 **Native memory: private recall ("what I remember")**
 - Prior interactions, preferences, decisions, conversational context
