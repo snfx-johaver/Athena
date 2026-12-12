@@ -86,6 +86,22 @@ test('wake speech uses a capped full briefing and a shorter subsequent greeting'
     ['Greeting.', 'Mail update.', 'GitHub update one.', 'Calendar update.', 'GitHub update two.']);
 });
 
+test('assembled wake brief caps actual mixed-source items without parsing their punctuation', () => {
+  const github = ['Fix failing PRs.', 'Review requests.', 'Open pull requests.'];
+  const communication = ['Email: Dr. Smith replied.', 'Calendar: 9 a.m. meeting.', 'Review open tasks.'];
+  const result = profiles.assembleWakeBrief('Good morning.', github, communication);
+  assert.equal(result.itemCount, 5);
+  assert.equal(result.text, 'Good morning. Email: Dr. Smith replied. Fix failing PRs. Calendar: 9 a.m. meeting. Review requests. Review open tasks.');
+  assert.doesNotMatch(result.text, /Open pull requests/);
+  assert.deepEqual(profiles.assembleWakeBrief('Hello.', [], []), { text: 'Hello.', itemCount: 0 });
+  assert.deepEqual(profiles.assembleWakeBrief('', [], github), {
+    text: github.join(' '), itemCount: 3,
+  });
+  const bounded = profiles.assembleWakeBrief('Hello.', ['x '.repeat(100), 'Fits.'], []);
+  assert.equal(bounded.itemCount, 1);
+  assert.equal(bounded.text, 'Hello. Fits.');
+});
+
 test('time and verified important updates select replies without fabricating a zero count', () => {
   const profile = { responses: [
     { text: 'fallback', period: 'any', condition: 'always' },
@@ -261,6 +277,8 @@ test('live wake sources count all task lists, sample mail honestly and read ever
   assert.match(result.text, /Review the recent email: Subject one/);
   assert.match(result.text, /Next calendar item: two/);
   assert.match(result.text, /Review 7 open tasks/);
+  assert.equal(result.items.length, 3);
+  assert.equal(result.text, result.items.join(' '));
   assert.ok(calls.every(input => ['calendars', 'events', 'lists', 'snapshot'].includes(input.operation)));
   assert.equal(calls.find(input => input.operation === 'events').end, '2026-01-09T00:00:00.000Z');
 });
@@ -281,6 +299,7 @@ test('wake sources distinguish an empty calendar from failed mail and incomplete
   assert.equal(result.sources.calendar.eventCount, 0);
   assert.deepEqual(result.sources.openLoops, { available: false });
   assert.equal(result.text, '');
+  assert.deepEqual(result.items, []);
   assert.equal(errors.length, 2);
   assert.doesNotMatch(JSON.stringify({ result, errors }), /PRIVATE_PROVIDER_DETAIL/);
 });
@@ -678,7 +697,9 @@ test('first wake gives the live briefing, then the next open gives a short greet
       readCommunicationBrief: ['live', 'communication-failed'].includes(mode) ? async signal => {
         assert.ok(signal);
         if (mode === 'communication-failed') throw new Error('Fixture source failure');
-        return { source: 'athena-wake-communication', text: personal };
+        return { source: 'athena-wake-communication', text: personal,
+          items: ['Mail: fixture subject.', 'Calendar: fixture appointment.',
+            'Open loops: 9 incomplete Microsoft ToDo tasks across 2 lists.'] };
       } : undefined,
       readGithubCredentials: () => ({ token: 'fixture', repository: 'owner/repo' }),
       fetchImpl: async url => {
@@ -753,8 +774,11 @@ test('first wake gives the live briefing, then the next open gives a short greet
     assert.notEqual(greetingIds[0], greetingIds[1]);
     assert.deepEqual(wakeTraces.map(trace => trace.mode), ['briefing', 'short']);
     assert.ok(wakeTraces.every(trace => trace.kind === 'briefing'));
-    assert.equal(openLogs.length, 2);
-    assert.ok(openLogs.every(row => row[0] === '[WAKE] open' && !JSON.stringify(row).includes(personal)));
+    assert.equal(openLogs.filter(row => row[0] === '[WAKE] open').length, 2);
+    const assembled = openLogs.find(row => row[0] === '[WAKE] assembled');
+    assert.ok(assembled);
+    if (mode === 'live') assert.equal(JSON.parse(assembled[1]).itemCount, 5);
+    assert.ok(openLogs.every(row => !JSON.stringify(row).includes('fixture subject')));
     assert.equal(communicationReads, 1, 'Only the first open reads Communication briefing data');
     assert.equal(spoken.length, 2, 'Each open must produce one greeting');
     assert.match(spoken[0], /(?:Good evening|Evening), Reader/i);

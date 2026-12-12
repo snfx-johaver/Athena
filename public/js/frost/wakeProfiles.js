@@ -231,6 +231,33 @@
     return chosen.join(' ').slice(0, 500);
   }
 
+  function assembleWakeBrief(greeting, githubItems, communicationItems) {
+    const intro = String(greeting || '').replace(/\s+/g, ' ').trim().split(/\s+/)
+      .slice(0, FULL_WAKE_MAX_WORDS).join(' ').slice(0, 500);
+    const sources = [communicationItems, githubItems];
+    const positions = [0, 0];
+    const chosen = [];
+    const seen = new Set();
+    let words = intro ? intro.split(/\s+/).length : 0;
+    let length = intro.length, sourceIndex = 0, idle = 0;
+    while (chosen.length < FULL_WAKE_MAX_ITEMS && idle < sources.length) {
+      const item = sources[sourceIndex][positions[sourceIndex]++];
+      sourceIndex = (sourceIndex + 1) % sources.length;
+      if (item === undefined) { idle++; continue; }
+      idle = 0;
+      const text = item.replace(/\s+/g, ' ').trim();
+      const normalized = text.toLocaleLowerCase();
+      const count = text ? text.split(/\s+/).length : 0;
+      if (!text || seen.has(normalized) || words + count > FULL_WAKE_MAX_WORDS
+          || length + (length ? 1 : 0) + text.length > 500) continue;
+      chosen.push(text);
+      seen.add(normalized);
+      words += count;
+      length += (length ? 1 : 0) + text.length;
+    }
+    return { text: [intro, ...chosen].filter(Boolean).join(' '), itemCount: chosen.length };
+  }
+
   function invitation(config, mode, assistant) {
     if (mode === 'off') return '';
     if (mode === 'wake-word-model') return config.modelId === 'builtin' ? 'Hey Frost' : config.modelPhrase;
@@ -240,5 +267,5 @@
 
   return { PERIODS, TOKENS, FULL_WAKE_MAX_ITEMS, FULL_WAKE_MAX_WORDS, SHORT_WAKE_MAX_WORDS,
     defaults, normalize, repositoryName, period, matchProfile, selectResponse, render, nexusBriefText,
-    compactWakeSpeech, invitation, load };
+    compactWakeSpeech, assembleWakeBrief, invitation, load };
 }));

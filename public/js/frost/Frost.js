@@ -5687,12 +5687,12 @@ async function setupVoice() {
           .then(response => {
             if (!response.ok || response.data?.source !== 'athena-wake-communication'
                 || typeof response.data.text !== 'string') throw new Error('Live communication brief could not be loaded');
-            return response.data.text;
+            return response.data;
           }).catch(error => {
             console.warn('[Frost] Communication wake brief unavailable:', error.message);
-            return '';
-          }) : Promise.resolve('');
-        let greeting;
+            return { text: '', items: [] };
+          }) : Promise.resolve({ text: '', items: [] });
+        let greeting, greetingData;
         try {
           const query = new URLSearchParams({ profile: selected, hour: String(hour),
             mode: wakeMode === 'short' ? 'short' : 'briefing',
@@ -5702,6 +5702,7 @@ async function setupVoice() {
           const data = response.data;
           if (typeof data?.text !== 'string') throw new Error('Wake greeting could not be loaded');
           if (data.warning) console.warn('[Frost] Wake briefing:', data.warning);
+          greetingData = data;
           greeting = data.text;
         } catch (error) {
           console.warn('[Frost] Using local wake replies; briefing request failed:', error.message);
@@ -5712,10 +5713,21 @@ async function setupVoice() {
           }) : '';
           greeting = [fallback, wakeMode === 'briefing' && wantsBrief ? 'GitHub unavailable.' : ''].filter(Boolean).join(' ');
         }
-        const text = window.FrostWakeProfiles.compactWakeSpeech(
-          wakeMode === 'briefing' ? 'briefing' : 'short',
-          greeting,
-          wakeMode === 'briefing' ? await communication : '');
+        const communicationData = await communication;
+        const validItems = items => Array.isArray(items) && items.every(item => typeof item === 'string');
+        let text;
+        if (wakeMode === 'briefing' && typeof greetingData?.greeting === 'string'
+            && validItems(greetingData.items) && validItems(communicationData.items)) {
+          const intro = [greetingData.greeting, greetingData.warning].filter(Boolean).join(' ');
+          const result = window.FrostWakeProfiles.assembleWakeBrief(intro, greetingData.items, communicationData.items);
+          text = result.text;
+          if (wakeTrace.runId) console.info('[WAKE] assembled', JSON.stringify({
+            ...wakeTrace, itemCount: result.itemCount,
+          }));
+        } else {
+          text = window.FrostWakeProfiles.compactWakeSpeech(
+            wakeMode === 'briefing' ? 'briefing' : 'short', greeting, communicationData.text);
+        }
         if (text && panel && panel.classList.contains('open')
             && voiceController._wakeOpenGeneration === wakeGeneration) {
           appendMessageToChat(panel, 'assistant', text);
