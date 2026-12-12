@@ -37,6 +37,12 @@ legacy publication histories. New private GRID publications use only board ID
 `actions` (`openclaw-grid-presentation-actions`); retained legacy reports are
 readable evidence, not additional publication targets.
 
+GRID Actions also lists the latest 100 authenticated owner's browser voice
+findings. These append-only records contain only bounded numeric observations;
+they are browser-reported, not proof of a native ECHO run or a completed fix.
+The endpoint accepts no destination, free text, task, messaging or speech action.
+Retries use the same owner-scoped idempotency key and frozen evidence.
+
 Executive findings contain their source-bound controls directly, once per action
 identity. Unbound commands appear as available controls in the same overview,
 not invented outstanding obligations or KPI counts. Pending requests, errors,

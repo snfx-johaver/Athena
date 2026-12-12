@@ -292,6 +292,19 @@ CREATE INDEX IF NOT EXISTS idx_frost_boards_visibility ON frost_boards(visibilit
 CREATE INDEX IF NOT EXISTS idx_frost_boards_order
   ON frost_boards(agent_key, pinned DESC, sort_order ASC, published_at DESC);
 
+CREATE TABLE IF NOT EXISTS frost_grid_findings (
+  id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  requested_by    VARCHAR(320) NOT NULL,
+  idempotency_key UUID NOT NULL,
+  source          VARCHAR(40) NOT NULL CHECK (source = 'echo-browser-monitor'),
+  kind            VARCHAR(40) NOT NULL CHECK (kind IN ('voice-latency', 'playback-failure', 'voice-service-failure')),
+  evidence        JSONB NOT NULL,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (requested_by, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS idx_frost_grid_findings_owner
+  ON frost_grid_findings(requested_by, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS frost_board_actions (
   id                 UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   board_slug         VARCHAR(120) NOT NULL REFERENCES frost_boards(slug) ON DELETE CASCADE,
