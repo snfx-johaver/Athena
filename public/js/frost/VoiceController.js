@@ -1857,7 +1857,8 @@ export class VoiceController {
       const text = await resolveGreeting();
       if (generation !== (this._speechGeneration || 0) || !this.conversationActive) return;
       this._setState('isProcessing', false);
-      if (text) await this.speak(text, { allowBargeIn: false, maxPlaybackMs: 30000, followUpSeconds: 8 });
+      if (text) await this.speak(text, { allowBargeIn: false, maxPlaybackMs: 30000, followUpSeconds: 8,
+        ...(resolveGreeting.wakeTrace ? { wakeTrace: { ...resolveGreeting.wakeTrace, kind: 'briefing' } } : {}) });
       else this._endConversation();
     } catch (error) {
       if (generation === (this._speechGeneration || 0) && this.conversationActive) this._endConversation();
@@ -3866,7 +3867,7 @@ export class VoiceController {
     }
   }
 
-  async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null,
+  async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null, wakeTrace = null,
     maxPlaybackMs = 0, followUpSeconds, confirmPlayback = false, isCurrent = () => true } = {}) {
     if (!text) return;
     const generation = this._speechGeneration || 0;
@@ -3895,7 +3896,7 @@ export class VoiceController {
 
     // Read-aloud completions already have their transcript. Start the first
     // phrase without waiting for the complete long recording to synthesize.
-    if (!voiceInput && !syncText && text.length > 220
+    if (!wakeTrace && !voiceInput && !syncText && text.length > 220
         && typeof window !== 'undefined' && window.FrostSpeechChunker && window.FrostSpeechPipeline) {
       const handle = this._createStreamingSpeech({ voiceInput: false, confirmPlayback, isCurrent });
       handle.feed(text);
@@ -3915,7 +3916,8 @@ export class VoiceController {
       // drift apart.
       if (voiceInput) this._pauseTriggerSources();
       this._setState('isSpeaking', true);
-      console.log('[Frost] TTS speaking:', spoken.slice(0, 80) + (spoken.length > 80 ? '...' : ''));
+      console.log('[Frost] TTS speaking:', wakeTrace ? '[wake response redacted]'
+        : spoken.slice(0, 80) + (spoken.length > 80 ? '...' : ''));
       console.log('[Frost] TTS fetch starting →', this.config.TTS_ENDPOINT);
 
       const res = await this._fetchWithRetry(this.config.TTS_ENDPOINT, {
@@ -3926,6 +3928,7 @@ export class VoiceController {
           input: spoken,
           voice: this.config.VOICE_ID,
           speed: this.config.SPEECH_SPEED,
+          ...(wakeTrace ? { wakeTrace } : {}),
         }),
       }, { timeoutMs: TTS_TIMEOUT_MS, maxRetries: 2, retryOnTimeout: false });
 

@@ -27,7 +27,7 @@ import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=4
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=11';
-import { VoiceController } from './VoiceController.js?v=396';
+import { VoiceController } from './VoiceController.js?v=397';
 import { createEchoMonitor } from './echoMonitor.js?v=410';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=22';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
@@ -5652,7 +5652,9 @@ async function setupVoice() {
     const acknowledgement = selectedProfile?.responses.length && window.SNFXAcknowledgements
       ? window.SNFXAcknowledgements.select({ language, phase: 'ack', kind: 'generic',
         name: window.FrostPersona?.userName() }) : '';
-    void voiceController.greet(async () => {
+    const wakeTrace = { runId: typeof window.crypto?.randomUUID === 'function'
+      ? window.crypto.randomUUID() : null, mode: '' };
+    const resolveWakeGreeting = async () => {
       if (!config) throw new Error('Wake reply settings are unavailable');
       if (!selected) return '';
       let wakeMode = 'briefing';
@@ -5664,8 +5666,13 @@ async function setupVoice() {
       } catch {
         wakeMode = 'briefing';
       }
+      wakeTrace.mode = wakeMode;
+      if (wakeTrace.runId) {
+        console.info('[WAKE] open', JSON.stringify(wakeTrace));
+      }
       const acknowledged = acknowledgement && !voiceController.outputMuted
-        ? voiceController.speak(acknowledgement, { voiceInput: false, allowBargeIn: false })
+        ? voiceController.speak(acknowledgement, { voiceInput: false, allowBargeIn: false,
+          ...(wakeTrace ? { wakeTrace: { ...wakeTrace, kind: 'ack' } } : {}) })
         : Promise.resolve();
       try {
         const hour = new Date().getHours();
@@ -5688,7 +5695,8 @@ async function setupVoice() {
         let greeting;
         try {
           const query = new URLSearchParams({ profile: selected, hour: String(hour),
-            mode: wakeMode === 'short' ? 'short' : 'briefing' });
+            mode: wakeMode === 'short' ? 'short' : 'briefing',
+            ...(wakeTrace.runId ? { wakeRunId: wakeTrace.runId } : {}) });
           const response = await fetchJson('/api/instance/voice/greeting?' + query);
           if (!response.ok) throw new Error('Wake greeting could not be loaded');
           const data = response.data;
@@ -5716,7 +5724,9 @@ async function setupVoice() {
       } finally {
         await acknowledged;
       }
-    }).catch(error => {
+    };
+    resolveWakeGreeting.wakeTrace = wakeTrace;
+    void voiceController.greet(resolveWakeGreeting).catch(error => {
       console.error('[Frost] Wake greeting failed:', error.message);
       setStatus('Wake greeting unavailable');
     });

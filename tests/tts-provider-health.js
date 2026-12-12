@@ -406,19 +406,23 @@ function fakeXtts({ up = true } = {}) {
     xtts = 'up',
     ttsRoute = 'coqui',
     providerPin = '',
+    wakeTrace,
   }) {
     const fetched = [];
     const headers = {};
     const chunks = [];
     let statusCode = 200;
     let jsonBody = null;
+    const logs = [];
+    const finishCallbacks = [];
+    const finish = () => { finishCallbacks.forEach(callback => callback()); finished(); };
     let finished;
     const done = new Promise((r) => { finished = r; });
 
     const settings = { integrations: Object.assign({ coquiTtsUrl: COQUI_BASE, kokoroTtsUrl: KOKORO_BASE }, integrations) };
 
     const sandbox = {
-      console: { log() {}, warn() {}, error() {} },
+      console: { log(...args) { logs.push(args); }, warn() {}, error() {} },
       performance, speechLatencyMetadata,
       Buffer,
       URL,
@@ -463,15 +467,18 @@ function fakeXtts({ up = true } = {}) {
         return upstream({ contentType: null, payload: 'ID3MP3' });
       },
       req: {
-        body: { input: 'hello', voice, providerPin },
+        body: { input: 'hello', voice, providerPin, ...(wakeTrace ? { wakeTrace } : {}) },
         on() {},
       },
       res: {
         setHeader: (k, v) => { headers[k] = v; },
+        getHeader: k => headers[Object.keys(headers).find(name => name.toLowerCase() === k.toLowerCase())],
+        get statusCode() { return statusCode; },
+        once: (event, callback) => { if (event === 'finish') finishCallbacks.push(callback); },
         status: (c) => { statusCode = c; return sandbox.res; },
-        json: (b) => { jsonBody = b; finished(); return sandbox.res; },
+        json: (b) => { jsonBody = b; finish(); return sandbox.res; },
         write: (c) => { chunks.push(c); },
-        end: () => { finished(); },
+        end: () => { finish(); },
       },
     };
 
@@ -488,11 +495,36 @@ function fakeXtts({ up = true } = {}) {
       jsonBody,
       body: Buffer.concat(chunks.map(Buffer.from)).toString(),
       fetched,
+      logs,
       urls: fetched.map(f => f.url),
     };
   }
 
   if (HANDLER_SRC && GETTER_SRC.every(Boolean)) {
+    {
+      const runId = '00000000-0000-4000-8000-000000000001';
+      const r = await invokeTts({ voice: 'private-tripwire', xtts: 'up',
+        wakeTrace: { runId, mode: 'briefing', kind: 'briefing', text: 'private-tripwire' } });
+      const wake = r.logs.filter(row => row[0].startsWith('[WAKE]'));
+      eq(wake.length, 2, 'wake synthesis records request and response');
+      ok(wake.some(row => row[0] === '[WAKE] synthesis requested'
+        && JSON.parse(row[1]).runId === runId), 'wake synthesis request is correlated');
+      ok(wake.some(row => row[0] === '[WAKE] synthesis response'
+        && JSON.parse(row[1]).status === 200 && JSON.parse(row[1]).audio === true),
+      'wake synthesis response records status and audio');
+      ok(!JSON.stringify(r.logs).includes('private-tripwire') && !JSON.stringify(r.logs).includes('hello'),
+        'wake synthesis logs omit input and untrusted metadata');
+      const invalid = await invokeTts({ voice: 'frost', xtts: 'up',
+        wakeTrace: { runId: 'private-tripwire', mode: 'briefing', kind: 'briefing' } });
+      ok(!invalid.logs.some(row => row[0].startsWith('[WAKE]'))
+        && !JSON.stringify(invalid.logs).includes('private-tripwire')
+        && !JSON.stringify(invalid.logs).includes('hello'), 'invalid wake metadata is not logged');
+      const failed = await invokeTts({ voice: 'frost', xtts: 'down', providerPin: 'xtts',
+        wakeTrace: { runId, mode: 'short', kind: 'briefing' } });
+      ok(failed.logs.some(row => row[0] === '[WAKE] synthesis response'
+        && JSON.parse(row[1]).status === 502 && JSON.parse(row[1]).audio === false),
+      'failed wake synthesis is not reported as audio success');
+    }
     // ---- (a) XTTS healthy -> XTTS is used for `frost` ----
     {
       const r = await invokeTts({ voice: 'frost', xtts: 'up' });

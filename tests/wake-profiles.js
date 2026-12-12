@@ -201,6 +201,28 @@ async function fixture(t, options = {}) {
   return { request, save, values, directory, app, origin };
 }
 
+test('wake greeting logs only validated correlation and response status', async t => {
+  const f = await fixture(t);
+  const lines = [];
+  const original = console.log;
+  console.log = (...args) => { if (String(args[0]).startsWith('[WAKE]')) lines.push(args); };
+  try {
+    const id = '00000000-0000-4000-8000-000000000001';
+    const response = await f.request(`/greeting?profile=briefing&hour=14&mode=briefing&wakeRunId=${id}`);
+    assert.equal(response.status, 200);
+    assert.equal(lines.length, 2);
+    assert.equal(lines[0][0], '[WAKE] greeting requested');
+    assert.deepEqual(JSON.parse(lines[0][1]), { runId: id, mode: 'briefing' });
+    assert.deepEqual(JSON.parse(lines[1][1]), { runId: id, mode: 'briefing', status: 200 });
+    assert.doesNotMatch(JSON.stringify(lines), /Reader|Nova|fixture/);
+    lines.length = 0;
+    await f.request('/greeting?profile=briefing&hour=14&mode=briefing&wakeRunId=private-tripwire');
+    assert.equal(lines.length, 0);
+    await f.request(`/greeting?profile=briefing&hour=14&mode=private-tripwire&wakeRunId=${id}`);
+    assert.equal(lines.length, 0);
+  } finally { console.log = original; }
+});
+
 test('live wake sources count all task lists, sample mail honestly and read every connected calendar', async () => {
   const calls = [];
   const read = createWakeCommunicationBrief({
@@ -676,7 +698,10 @@ test('first wake gives the live briefing, then the next open gives a short greet
     await f.save(config);
     const selected = profiles.matchProfile('Hey Nova', config.profiles, 'Nova').profileId;
     const spoken = [];
+    const wakeTraces = [];
+    const openLogs = [];
     const greetingModes = [];
+    const greetingIds = [];
     const session = new Map();
     let communicationReads = 0;
     let greetingText;
@@ -684,12 +709,14 @@ test('first wake gives the live briefing, then the next open gives a short greet
     const controller = {
       beginConversation() { this.conversationActive = true; },
       _pauseTriggerSources() {}, _setState() {},
-      speak(text) { spoken.push(text); },
+      speak(text, options) { spoken.push(text); wakeTraces.push(options?.wakeTrace); },
       greet(resolve) { task = greetImpl.call(this, resolve); return task; },
     };
     const context = {
-      panel: null, orb: null, URLSearchParams, console, setStatus() {},
-      window: { FrostWakeProfiles: profiles, sessionStorage: {
+      panel: null, orb: null, URLSearchParams,
+      console: { ...console, info(...args) { openLogs.push(args); } }, setStatus() {},
+      window: { FrostWakeProfiles: profiles, crypto: { randomUUID: () =>
+        `00000000-0000-4000-8000-${String(session.size + 1).padStart(12, '0')}` }, sessionStorage: {
         getItem(key) { return session.get(key) || null; },
         setItem(key, value) { session.set(key, String(value)); },
       } }, VOICE_CONFIG: { WAKE_PROFILES: config },
@@ -701,7 +728,11 @@ test('first wake gives the live briefing, then the next open gives a short greet
         assert.ok(options.signal, 'Both requests must use the actual deadline helper');
         assert.ok(!url.startsWith('/api/boards/'), 'Do not read an unverified NEXUS headline as a live count');
         if (url.includes('/communication-briefing')) communicationReads++;
-        if (url.includes('/greeting?')) greetingModes.push(new URL(url, 'http://frost.test').searchParams.get('mode'));
+        if (url.includes('/greeting?')) {
+          const query = new URL(url, 'http://frost.test').searchParams;
+          greetingModes.push(query.get('mode'));
+          greetingIds.push(query.get('wakeRunId'));
+        }
         const result = await f.request(url.replace('/api/instance/voice', ''));
         if (url.includes('/greeting?')) greetingText = result.data.text;
         return { ok: result.status === 200, status: result.status, json: async () => result.data };
@@ -718,6 +749,12 @@ test('first wake gives the live briefing, then the next open gives a short greet
     openWakePanel(selected);
     await task;
     assert.deepEqual(greetingModes, ['briefing', 'short']);
+    assert.deepEqual(greetingIds, wakeTraces.map(trace => trace.runId));
+    assert.notEqual(greetingIds[0], greetingIds[1]);
+    assert.deepEqual(wakeTraces.map(trace => trace.mode), ['briefing', 'short']);
+    assert.ok(wakeTraces.every(trace => trace.kind === 'briefing'));
+    assert.equal(openLogs.length, 2);
+    assert.ok(openLogs.every(row => row[0] === '[WAKE] open' && !JSON.stringify(row).includes(personal)));
     assert.equal(communicationReads, 1, 'Only the first open reads Communication briefing data');
     assert.equal(spoken.length, 2, 'Each open must produce one greeting');
     assert.match(spoken[0], /(?:Good evening|Evening), Reader/i);
@@ -852,8 +889,8 @@ test('wake starts acknowledgement TTS while briefing loads and serializes playba
   const speak = voice.match(/^  async speak\(text, \{ syncText,[\s\S]*?^  \}/m)[0];
   const phrases = require('../public/js/frost/acknowledgements');
   const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
-  async function scenario(source, language, muted = false, close = false) {
-    const calls = [], audio = [], chosen = [];
+  async function scenario(source, language, muted = false, close = false, longAck = false) {
+    const calls = [], audio = [], chosen = [], traces = [];
     let releaseLookup, task;
     const lookup = new Promise(resolve => { releaseLookup = resolve; });
     const config = profiles.defaults();
@@ -864,6 +901,7 @@ test('wake starts acknowledgement TTS while briefing loads and serializes playba
     }
     const methods = vm.runInNewContext(`({${greet},${speak}})`, {
       console: { log() {}, error() {} }, TTS_TIMEOUT_MS: 10000,
+      window: { FrostSpeechChunker: {}, FrostSpeechPipeline: {} },
       setTimeout, clearTimeout,
       URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL() {} }, Audio: FakeAudio,
     });
@@ -875,8 +913,11 @@ test('wake starts acknowledgement TTS while briefing loads and serializes playba
       _setState() {}, _noteTtsEngine() {}, _cancelHttpBargeInMonitor() {},
       _afterSpeaking() { calls.push('follow-up'); }, _endConversation() { calls.push('end'); },
       _speechText() { return { sanitizeForSpeech: text => text, hasSpeakableText: text => !!text }; },
+      _createStreamingSpeech() { throw new Error('wake speech must retain its trace'); },
       _fetchWithRetry(_url, options) {
-        calls.push(JSON.parse(options.body).input);
+        const body = JSON.parse(options.body);
+        calls.push(body.input);
+        traces.push(body.wakeTrace);
         return Promise.resolve({ ok: true, headers: { get: () => 'audio/wav' },
           blob: async () => ({ size: 1, type: 'audio/wav' }) });
       },
@@ -888,7 +929,7 @@ test('wake starts acknowledgement TTS while briefing loads and serializes playba
       window: { FrostWakeProfiles: profiles, FrostPersona: { userName: () => 'Reader' },
         SNFXAcknowledgements: { select(options) {
           assert.equal(options.language, language);
-          const phrase = phrases.select(options);
+          const phrase = longAck ? 'Private acknowledgement. '.repeat(12) : phrases.select(options);
           chosen.push(phrase);
           return phrase;
         } } },
@@ -925,6 +966,10 @@ test('wake starts acknowledgement TTS while briefing loads and serializes playba
     }
     const briefing = 'Complete GitHub briefing. Live communication briefing.';
     assert.ok(calls.includes(briefing), 'the entire briefing must reach TTS');
+    assert.ok(traces.every(trace => trace && trace.runId === null),
+      'wake speech stays private when randomUUID is unavailable');
+    if (!muted) assert.equal(traces[0].kind, 'ack');
+    assert.equal(traces.at(-1).kind, 'briefing');
     assert.equal(audio.at(-1).muted, muted);
     audio.at(-1).onended();
     await task;
@@ -934,7 +979,9 @@ test('wake starts acknowledgement TTS while briefing loads and serializes playba
   await scenario(wake, 'nl');
   await scenario(wake, 'en', true);
   await scenario(wake, 'en', false, true);
-  const needle = 'voiceController.speak(acknowledgement, { voiceInput: false, allowBargeIn: false })';
+  await scenario(wake, 'en', false, false, true);
+  const needle = `voiceController.speak(acknowledgement, { voiceInput: false, allowBargeIn: false,
+          ...(wakeTrace ? { wakeTrace: { ...wakeTrace, kind: 'ack' } } : {}) })`;
   assert.ok(wake.includes(needle));
   await assert.rejects(scenario(wake.replace(needle, 'Promise.resolve()'), 'en'), /ack TTS/);
 });
@@ -943,7 +990,8 @@ test('wake playback stops at thirty seconds and schedules an eight-second follow
   const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
   const greet = voice.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m)[0];
   const speak = voice.match(/^  async speak\(text, \{ syncText,[\s\S]*?^  \}/m)[0];
-  let audio, timer, timerMs, followUp;
+  let audio, timer, timerMs, followUp, ttsBody;
+  const speechLogs = [];
   class FakeAudio {
     constructor() { audio = this; this.paused = false; this.listeners = {}; }
     addEventListener(event, callback) { this.listeners[event] = callback; }
@@ -951,7 +999,7 @@ test('wake playback stops at thirty seconds and schedules an eight-second follow
     pause() { this.paused = true; }
   }
   const methods = vm.runInNewContext(`({${greet},${speak}})`, {
-    console: { log() {}, error() {} }, TTS_TIMEOUT_MS: 10000, Audio: FakeAudio,
+    console: { log(...args) { speechLogs.push(args); }, error() {} }, TTS_TIMEOUT_MS: 10000, Audio: FakeAudio,
     URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL() {} },
     setTimeout(fn, ms) { timer = fn; timerMs = ms; return 1; }, clearTimeout() {},
   });
@@ -960,12 +1008,19 @@ test('wake playback stops at thirty seconds and schedules an eight-second follow
     _pauseTriggerSources() {}, _setState() {}, _noteTtsEngine() {}, _cancelHttpBargeInMonitor() {},
     _afterSpeaking(seconds) { followUp = seconds; },
     _speechText() { return { sanitizeForSpeech: text => text, hasSpeakableText: () => true }; },
-    _fetchWithRetry: async () => ({ ok: true, headers: { get: () => 'audio/wav' },
-      blob: async () => ({ size: 1, type: 'audio/wav' }) }),
+    _fetchWithRetry: async (_url, options) => {
+      ttsBody = JSON.parse(options.body);
+      return { ok: true, headers: { get: () => 'audio/wav' },
+        blob: async () => ({ size: 1, type: 'audio/wav' }) };
+    },
   };
-  const task = controller.greet(async () => 'Fixture briefing.');
+  const greeting = async () => 'Private fixture briefing.';
+  greeting.wakeTrace = { runId: '00000000-0000-4000-8000-000000000001', mode: 'briefing' };
+  const task = controller.greet(greeting);
   for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(timerMs, 30000);
+  assert.deepEqual(ttsBody.wakeTrace, { ...greeting.wakeTrace, kind: 'briefing' });
+  assert.doesNotMatch(JSON.stringify(speechLogs), /Private fixture briefing/);
   assert.equal(audio.paused, false);
   timer();
   await task;

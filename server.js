@@ -10784,6 +10784,25 @@ app.post('/api/ai/wake-word-report', aiLimiter, requireAuth, (req, res) => {
 // Text-to-speech — self-hosted voices, OpenAI or ElevenLabs
 app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   const { model, input, voice, speed } = req.body;
+  const rawWakeTrace = req.body.wakeTrace;
+  const wakeTrace = rawWakeTrace && typeof rawWakeTrace === 'object'
+    && typeof rawWakeTrace.runId === 'string'
+    && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(rawWakeTrace.runId)
+    && ['briefing', 'short'].includes(rawWakeTrace.mode) && ['ack', 'briefing'].includes(rawWakeTrace.kind)
+    ? { runId: rawWakeTrace.runId, mode: rawWakeTrace.mode, kind: rawWakeTrace.kind } : null;
+  if (wakeTrace) {
+    console.log('[WAKE] synthesis requested', JSON.stringify(wakeTrace));
+    let responseFinished = false;
+    res.once('finish', () => {
+      responseFinished = true;
+      console.log('[WAKE] synthesis response', JSON.stringify({
+        ...wakeTrace, status: res.statusCode, audio: String(res.getHeader('content-type') || '').startsWith('audio/'),
+      }));
+    });
+    res.once('close', () => {
+      if (!responseFinished) console.log('[WAKE] synthesis interrupted', JSON.stringify(wakeTrace));
+    });
+  }
   const latency = speechLatencyMetadata(req.body.latency);
   const latencyStartedAt = performance.now();
   const logLatency = (event, details = {}) => {
@@ -10804,9 +10823,9 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   // 5.4.24, but whether XTTS itself duplicates or truncates across chunk
   // boundaries is only answerable from the chunk CONTENTS. `previewText` keeps
   // both ends for exactly that reason -- see lib/logPreview.js.
-  console.log('[TTS] Request received:', {
-    voice, inputLen: input?.length, model, text: previewText(input),
-  });
+  console.log('[TTS] Request received:', rawWakeTrace
+    ? { inputLen: input?.length, text: '[wake response redacted]' }
+    : { voice, inputLen: input?.length, model, text: previewText(input) });
   if (!input) return res.status(400).json({ error: 'Missing input text' });
   let debugEndpoint = '';
   try {
