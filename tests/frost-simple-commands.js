@@ -204,6 +204,7 @@ function serverContext() {
         resolveMcpTurnRoute: () => new Promise(resolve => { release = resolve; }),
         doAgentTask: () => Promise.resolve({ status: 'completed' }),
       });
+
       const pending = surface === 'text' ? run.context.send()
         : run.window._frostTryAgentTask(run.context.inputEl.value);
       await new Promise(resolve => setImmediate(resolve));
@@ -212,6 +213,30 @@ function serverContext() {
       release({ route: 'agent' });
       await pending;
       assert.equal(run.context.handoffRoutingInFlight, 0, surface + ': routing completion clears its own hold');
+    }
+  });
+
+  await check('background status commands interrupt reports before typed or voice command handling', async () => {
+    for (const surface of ['text', 'voice']) {
+      const run = client('What is the status of my background tasks?', 'agent', 'openclaw');
+      let interrupted = false;
+      let release;
+      run.window.SNFXNativeAgentModeEnabled = true;
+      run.window.Frost = { voiceController: { interruptBackgroundSpeech() { interrupted = true; } } };
+      Object.assign(run.context, {
+        experience: 'chat',
+        handleBackgroundTaskCommand: () => {
+          assert.equal(interrupted, true, 'report playback stops before the early-return command path');
+          return new Promise(resolve => { release = resolve; });
+        },
+      });
+      const pending = surface === 'text' ? run.context.send()
+        : run.window._frostTryAgentTask(run.context.inputEl.value);
+      assert.equal(run.context.handoffRoutingInFlight, 1, 'status command is not a report pause');
+      release({ status: 'completed' });
+      await pending;
+      assert.equal(run.context.handoffRoutingInFlight, 0);
+      assert.equal(run.calls.some(call => call[0] === 'task'), false, 'a status command does not create work');
     }
   });
 

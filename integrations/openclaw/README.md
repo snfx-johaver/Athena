@@ -2636,6 +2636,11 @@ newer foreground clip's playback ownership.
 Typed and voice submissions invalidate reports before asynchronous routing;
 routing is not a delivery pause. Stopped speech pipelines dispose prefetched
 and late synthesis handles rather than retaining unused audio blob URLs.
+Confirmed playback is acknowledged on the owner-bound terminal task with its
+exact Chat conversation and correlation. Report reads suppress these durable
+receipts, so the bounded 200-entry browser cache can evict older IDs without
+replaying them after reload. Background status commands also invalidate active
+report playback before their early-return command path.
 Report reads use stable task-ID cursor pages of at most 100 tasks, with one
 page per paused poll and a fresh sweep after the last page. New tasks cannot
 push older pending choices or late results out of the scan; choice cleanup

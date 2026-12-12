@@ -39,6 +39,47 @@ function flush() {
 
 async function main() {
   {
+    const stored = new Map();
+    const delivered = new Set();
+    const ids = Array.from({ length: 205 }, (_, n) =>
+      `00000000-0000-4000-8000-${String(205 - n).padStart(12, '0')}`);
+    function fixture() {
+      const scheduled = [];
+      const offered = [];
+      const poller = createHandoffReportPoller({
+        storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+        getContext: () => ({ accountScope: 'account', conversationId: 'chat', generation: 1, paused: true }),
+        fetch: async (_context, cursor) => {
+          const rest = ids.filter(id => !cursor || id < cursor);
+          const page = rest.slice(0, 100);
+          return { ok: true, json: async () => ({
+            choices: [], reports: page.filter(id => !delivered.has(id))
+              .map(taskId => ({ taskId, correlationId: taskId, status: 'completed' })),
+            coverage: { nextCursor: rest.length > 100 ? page.at(-1) : null },
+          }) };
+        },
+        acknowledge: async report => { delivered.add(report.taskId); },
+        onReport: (report, _context, complete) => { offered.push(report.taskId); complete('spoken'); return true; },
+        schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+        visibility: () => 'visible',
+      });
+      return { poller, scheduled, offered };
+    }
+    const first = fixture();
+    first.poller.start();
+    await flush();
+    for (let n = 0; n < 2; n++) { first.scheduled.shift()(); await flush(); }
+    assert.equal(delivered.size, 205, 'all paged spoken reports have server receipts');
+    assert.equal(JSON.parse([...stored.values()][0]).length, 200, 'client receipt storage remains bounded');
+    first.poller.stop();
+    const reloaded = fixture();
+    reloaded.poller.start();
+    await flush();
+    for (let n = 0; n < 2; n++) { reloaded.scheduled.shift()(); await flush(); }
+    assert.equal(reloaded.offered.length, 0, 'reload cannot replay old reports evicted from the bounded cache');
+    reloaded.poller.stop();
+  }
+  {
     const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
     const queries = [];
     const repository = createAgentFabricRepository({ query: async (sql, params) => {
@@ -54,6 +95,11 @@ async function main() {
     assert.match(queries[0].sql, /t\.id < \$3::uuid/);
     assert.match(queries[0].sql, /ORDER BY t\.id DESC LIMIT \$4/);
     assert.deepEqual(queries[0].params, ['owner', 'chat', cursor, 101]);
+    await repository.acknowledgeChatHandoffReport('owner', cursor, cursor, cursor);
+    assert.match(queries[1].sql, /owner = \$1 AND id = \$2 AND correlation_id = \$4/);
+    assert.match(queries[1].sql, /status IN \('completed', 'failed', 'cancelled'\)/);
+    assert.match(queries[1].sql, /jsonb_set\(repository_context, '\{chatHandoffReportReceipt\}'/);
+    assert.deepEqual(queries[1].params, ['owner', cursor, cursor, cursor]);
   }
   {
     const scheduled = [];

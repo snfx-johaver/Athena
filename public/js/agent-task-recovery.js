@@ -159,6 +159,7 @@
     }
 
     function writeDelivered(context, ids) {
+      while (ids.size > 200) ids.delete(ids.values().next().value);
       const key = storageKey(context);
       deliveredByKey.set(key, ids);
       try {
@@ -212,7 +213,17 @@
         const key = storageKey(context) + ':' + report.taskId;
         if (delivered.has(report.taskId) || pending.has(key) || (retryAfter.get(key) || 0) > now()) continue;
         pending.add(key);
-        const onComplete = status => {
+        const onComplete = async status => {
+          if (status === 'spoken' && isPaused(context) && typeof options.acknowledge === 'function') {
+            try {
+              await options.acknowledge(report, context);
+            } catch (error) {
+              pending.delete(key);
+              retryAfter.set(key, now() + 15000);
+              if (typeof options.onError === 'function') options.onError(error);
+              return;
+            }
+          }
           pending.delete(key);
           if (status === 'failed') {
             retryAfter.set(key, now() + 15000);
