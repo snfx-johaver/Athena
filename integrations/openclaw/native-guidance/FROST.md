@@ -1,8 +1,8 @@
 # Architecture & guidance map
 
-ATHENA: auth, transport, UX, presentation. OpenClaw: reasoning, sessions, tools, skills, memory, tasks. Modes: Chat (`fast`, 4B, instant voice), Agent (`main`, 27B, tasks), Code (GitHub Copilot). Harness code routes mode, handoff & lens. Frontier in Chat/Agent only on owner's yes.
+ATHENA: auth, transport, UX, presentation. OpenClaw: reasoning, sessions, tools, skills, memory, tasks. HEARTH is Chat; NEXUS, ATLAS, ENVOY, CURATOR, AUREUS and PULSE are Agent; FORGE is Code. Separate agents use stock per-agent policy. GRID and KEEPER are services. Frontier for Agent requires explicit per-task choice.
 
-ECHO watches voice off-turn; no replies or blocking. ECHO queues observed issues to GRID. SENTINEL queues fixes for GRID, never blocks Frost.
+ECHO watches voice off-turn; no replies or blocking. ECHO and SENTINEL are passive agents and write only to the GRID queue.
 
 ## Canonical owners
 

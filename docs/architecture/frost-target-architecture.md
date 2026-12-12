@@ -1,22 +1,24 @@
 # Frost: Target Architecture
 
-Source: *Frost now.pptx* (deck dated 07-12-2026, boards revised; text regenerated 08-12-2026). Private (Home) system. This file is the text version of the deck; the deck remains the visual reference. It describes the target design, not a claim that every capability is deployed. Hostnames, addresses, accounts and credentials belong in private runtime configuration, not here.
+Source: *Frost now.pptx* (deck dated 07-12-2026, boards revised; text regenerated 08-12-2026), superseded where necessary by the owner's 12-12-2026 persona-agent decision in [#624](https://github.com/snfx-johaver/Athena/issues/624). The deck remains a visual reference, not authority for the superseded lens-only model. This file describes the target design, not a claim that every capability is deployed. Hostnames, addresses, accounts and credentials belong in private runtime configuration, not here.
 
 ## 1. Operating model
 
-- **One Frost identity.** Personas are lenses, not agents.
-- **Approvals by risk tier.** Reversible actions run on their own. Only external **send, pay, delete** need the operator.
-- **Operator:** physical council lead. Sets priorities and approves only irreversible actions: send, pay, delete.
+- **One Frost experience.** Conversational personas are separate OpenClaw agents with their own native tool allowlists; GRID and KEEPER are services.
+- **Approvals by risk tier.** Reversible actions normally run on their own. External **send, pay, delete** need the operator; sensitive home controls follow the separate native-approval boundary below.
+- **Operator:** physical council lead. Sets priorities and approves send, pay, delete and the sensitive home controls identified below.
 - **Frost:** virtual council lead.
 - **"Send" includes any external write:** publishing, messaging, payments, deletions and creating a GitHub issue from a FORGE draft.
 - **Owner closeout authority:** When an owner explicitly requests full autonomous closeout, FORGE may merge, release, deploy, restart and roll back for that run, subject to the current session's instructions and permission model. Request platform-native approvals through their tool flow and continue independent work. Work around or reassign non-physical blockers. Report lane state, next action and evidence in the issue ledger.
 
 ### Frost modes (binding target behavior)
 
-- **Chat:** Use the fast profile (local 4B, 16k context), with a narrow deterministic tool set. Code-enforced widget display verbs present widgets; weather questions receive spoken answers. Hand off multi-step, research, irreversible or low-confidence work to Agent via the standard task flow with immediate spoken acknowledgment. Keep follow-up listening open for about eight seconds after speech, extending while speech is detected. Frontier is manual outside Code mode.
-- **Agent:** Use the main profile (local 27B, 32k context), with one active lens tool group loaded by native `tool_search` from `agent-execution-contracts.json`. Browser capability is enabled here, never in Chat. Always ask whether to wait locally or run that task on frontier, even when local is available. No answer retains the task in the local queue without starting; an explicit local choice still respects availability and the shared model slot. Persist the choice only on that task, not as a preference. Background handoffs resolve the target agent's configured primary model, never the source Chat session's model. Return responses in Agent context; only Chat-origin tasks report back to Chat.
-- **Code:** Run on frontier without a model-switch prompt. Convert requests into issues, assigned coding-agent execution, streamed status and PR result links; parallel requests become parallel issue lanes.
-- **Background monitors:** SENTINEL and ECHO run passively outside conversation turns, queuing fix tasks into GRID without blocking voice or chat.
+- **Chat (HEARTH):** Use the fast profile (local 4B, 16k context), with at most 8 tools. Code-enforced widget display verbs present widgets; weather questions receive spoken answers. Hand off multi-step, research, irreversible or low-confidence work to Agent via the standard task flow with immediate spoken acknowledgment. Keep follow-up listening open for about eight seconds after speech, extending while speech is detected. Frontier is manual outside Code mode.
+- **Agent (NEXUS, ATLAS, ENVOY, CURATOR, AUREUS, PULSE):** Each agent has its own stock per-agent allowlist of at most 15 tools and a local 27B primary (32k context), with no automatic fallbacks. Tool Search may discover only permitted capabilities. Browser capability is enabled here, never in Chat. Always ask whether to wait locally or run that task on frontier, even when local is available. No answer retains the task in the local queue without starting; an explicit local choice still respects availability and the shared model slot. Permit frontier only on the owner's explicit per-task choice, never as an automatic fallback or preference. Background handoffs resolve the target agent's configured primary model, never the source Chat session's model. Return responses in Agent context; only Chat-origin tasks report back to Chat.
+- **Code (FORGE):** Run on frontier without a model-switch prompt. Quick runs in a foreground worktree; Deliver converts requests into issues, assigned coding-agent execution, streamed status and PR result links.
+- **Background monitors:** SENTINEL and ECHO are passive agents outside conversation turns; their only write destination is the GRID queue. They do not reply or block voice or chat.
+
+The listed model profiles, tool limits and routing are the owner's target, not proof of effective policy or deployment. HEARTH home control must exclude locks, alarms and the garage cover; route those to Agent with native approval. Do not enable a broad control tool until an effective supported filter is verified.
 
 ### Current mode paths (Frost AI site)
 
@@ -39,18 +41,18 @@ The handoff releases the foreground presentation while retaining the existing du
 
 | Persona | Domain | Where it lives |
 |---|---|---|
-| SENTINEL | Security: guardian of systems & secrets | Background (watch) |
-| CURATOR | Home, Media & Entertainment | Instant + background |
-| GRID | Infrastructure & Home Lab | Instant + background |
-| HEARTH | Family & Personal Life | Instant |
-| ATLAS | Research | Background |
-| NEXUS | Executive Ops, Front Door & Tasks | Instant (dispatcher) |
-| ECHO | Voice, Performance & Quality | Instant (fast path) |
-| FORGE | Design, Creation & Innovation | Background |
-| KEEPER | Memory & Knowledge | Background |
-| AUREUS | Wealth, Capital & Opportunity | Instant + background |
-| PULSE | Health, Performance & Longevity | Background (daily) |
-| ENVOY | Network, Brand & Influence | Background (drafts) |
+| SENTINEL | Security: guardian of systems & secrets | Passive agent; GRID queue only |
+| CURATOR | Home, Media & Entertainment | Agent |
+| GRID | Infrastructure & Home Lab | Service |
+| HEARTH | Family & Personal Life | Chat agent |
+| ATLAS | Research | Agent |
+| NEXUS | Executive Ops, Front Door & Tasks | Agent |
+| ECHO | Voice, Performance & Quality | Passive agent; GRID queue only |
+| FORGE | Design, Creation & Innovation | Code agent |
+| KEEPER | Memory & Knowledge | Service |
+| AUREUS | Wealth, Capital & Opportunity | Agent |
+| PULSE | Health, Performance & Longevity | Agent |
+| ENVOY | Network, Brand & Influence | Agent |
 
 ### Athena boards
 
@@ -159,13 +161,13 @@ A board lives either under **Boards** (listed by persona) or in the persona's ow
 
 **Goal:** ECHO owns how Frost sounds & performs: fast, natural, measured.
 
-**What Frost does:** Runs the voice fast path (streaming STT, local ack, streaming TTS, barge-in) & traces every turn & task for latency, errors & cost. Nightly evals gate upgrades.
+**What Frost does:** The voice runtime provides the fast path (streaming STT, local ack, streaming TTS, barge-in). ECHO observes latency, errors and cost passively and queues findings only to GRID. Nightly evals gate upgrades.
 
 **Used when:** Any spoken turn, slow reply, stuck task, model change, quality complaint or weekly review
 
 **KPIs & targets:** First audio < 500 ms; Ack any command < 1 s; Barge-in stop < 200 ms; Chat never blocked by a task; Nightly eval pass ≥ 90%; Cost per task ↓
 
-**Tools** (R/W/D = read/write/delete): Streaming STT & TTS (RW); Small local model (R); HA voice satellites (RW); Latency & task ledger (R); Eval harness (RW)
+**Tools:** Read voice, latency and task telemetry; write findings only to the GRID queue. The voice runtime and eval harness are separate capabilities, not ECHO write destinations.
 
 **Boards (Boards section):** AI Health: voice latency, task queue, evals & cost
 
@@ -247,12 +249,12 @@ Instant ack, background tasks you can steer or cancel, and voice that speaks in 
 
 | # | Principle | Rule |
 |---|---|---|
-| 1 | One Frost | One identity, one thin main loop. Personas are lenses, not agents. |
+| 1 | One Frost | One experience, with separate persona agents and shared services under native policy. |
 | 2 | Never block the conversation | Ack in < 1 s; anything long becomes a background task. |
 | 3 | Tasks are first-class | Every task is visible, steerable and cancellable by chat or voice, and survives restarts. |
 | 4 | Voice fast path | Streaming STT, local ack, streaming TTS and barge-in. Depth follows behind the first words. |
-| 5 | Route by speed, not persona | The model router picks the fast, deep or frontier lane per step. |
-| 6 | Act freely, ask rarely | Everything runs except irreversible acts: send, pay, delete. |
+| 5 | Route by role and choice | HEARTH uses the fast local model; Agent personas use their local primary or explicitly chosen frontier. FORGE uses Code. |
+| 6 | Act freely, ask rarely | Ask for send, pay, delete and sensitive home controls requiring native approval. |
 | 7 | ATHENA owns experience | ATHENA owns UX and site controls, not Frost reasoning. |
 | 8 | Workers do the long work | Parallel, own session; stream progress and results back. |
 | 9 | One memory rule | Live source > Keeper fact > recall. Consolidate in the background. |
@@ -322,25 +324,24 @@ Components: agent runtime | sessions | task supervisor | background queue | tool
 - Streaming TTS: first sentence
 - Local fast model acks; depth follows
 
-**Model router**
+**Model routing**
 - Fast lane: small local model (voice)
 - Deep lane: Qwen 27B local (32k context, chosen for voice latency)
 - Frontier: deep background tasks
-- Router picks the lane per step
+- Each persona uses its configured primary; frontier for Agent tasks requires explicit owner choice
 - Warm models pinned in GPU
-- Fallback: local ↔ frontier
+- Agent personas have no automatic model fallback
 
 **Skill and capability runtime**
 - Tool / MCP discovery and catalogue; on-demand discovery; bounded tool results
 - Compose permitted capabilities across domains
-- Native allow / deny; ask only for send, pay, delete
+- Native allow / deny; ask for send, pay, delete and sensitive home controls
 - Workers expose bounded capabilities
 - Infrastructure probes
 
-### Layer 4: Frost core (OpenClaw agent)
+### Layer 4: Frost core (OpenClaw agents and services)
 
-One thin reasoning loop: answers fast, hands long work to tasks.
-**FROST, primary reasoning agent:** one identity • thin main loop • work runs as tasks.
+One Frost experience coordinates separate persona agents using stock OpenClaw capabilities. HEARTH answers fast and hands long work to the appropriate agent; work runs as tasks.
 
 **Reasoning loop (act → observe → adapt)**
 - Classify: answer now or spawn a task
@@ -351,11 +352,11 @@ One thin reasoning loop: answers fast, hands long work to tasks.
 - Recover when needed; verify proportionately and complete
 - Resolve target; stop when sufficient evidence is obtained
 
-**Native tools / permissions (ask if irreversible)**
+**Native tools / permissions**
 - Credentials remain bounded per tool
 - Reuse existing authorisation without repeated approval
 - Prefer autonomous, reversible action
-- Ask only before send, pay or delete
+- Ask before send, pay, delete or a sensitive home control requiring native approval
 
 **Native memory: private recall ("what I remember")**
 - Prior interactions, preferences, decisions, conversational context
@@ -364,7 +365,7 @@ One thin reasoning loop: answers fast, hands long work to tasks.
 - Consolidates in background; recall is not live state
 - Dreaming enabled
 
-**Persona registry:** dynamic contextual lenses, not separate agents. SENTINEL / CURATOR / GRID / HEARTH / ATLAS / NEXUS / ECHO / FORGE / AUREUS / PULSE / ENVOY + KEEPER.
+**Persona registry:** HEARTH, NEXUS, ATLAS, ENVOY, CURATOR, AUREUS, PULSE, FORGE, SENTINEL and ECHO are separate agents, each governed by a stock per-agent tool allowlist. GRID and KEEPER are services, not agents.
 
 **Skills workshop ("how I learn reusable methods")**
 - Explicit learning: /learn creates, refines and versions skills in the skills registry
@@ -386,9 +387,9 @@ One thin reasoning loop: answers fast, hands long work to tasks.
 
 **Durable tasks:** durable tasks survive restarts, sessions and UI reloads; tasks run in parallel; progress and results land in chat, voice, Activity and boards. Workers receive Keeper evidence, relevant recall and reusable methods.
 
-### Layer 5: Personas and optional workers
+### Layer 5: Persona agents, services and optional workers
 
-Personas are lenses. Workers take a bounded objective and context, run in parallel and stream progress and results back. Talk to Frost while it works.
+Each persona agent has its own scope and native policy; GRID and KEEPER provide services. Passive SENTINEL and ECHO write only to GRID's queue. Workers take a bounded objective and context, run in parallel and stream progress and results back. Talk to Frost while it works.
 
 | Persona | Focus | Scope | Boards |
 |---|---|---|---|
@@ -412,7 +413,7 @@ Personas are lenses. Workers take a bounded objective and context, run in parall
 2. **Ack + spawn:** ack < 1 s; the analysis runs as a task.
 3. **Parallel:** lights dim now; the task pulls Home Assistant and AUREUS data.
 4. **Report:** result spoken when you are free.
-5. **Close and measure:** task closes; ECHO logs latency.
+5. **Close and measure:** task closes; ECHO observes latency and queues findings to GRID.
 
 ### Layer 6: Integration, knowledge plane and digital estate
 
@@ -464,7 +465,6 @@ canonical where noted. Migration and release order are tracked in the
 |---|---|
 | Frost tasks are dispatched through BullMQ/Redis; PostgreSQL remains the durable ledger. | [42 — Migrate BullMQ Frost dispatch](ghapp://sessions/b2921a4e-067b-40b4-85c6-b91ef01a4f67) |
 | The browser worker executes outside native OpenClaw tasks. | [41 — Migrate the browser worker](ghapp://sessions/b2921a4e-067b-40b4-85c6-b91ef01a4f67) |
-| Personas still execute as separate identities instead of contextual lenses. | [43 — Migrate persona identities to lenses](ghapp://sessions/a5a51554-ff7b-4edd-8c68-f01b61982a7c) |
 
 ## Sources (deck notes)
 

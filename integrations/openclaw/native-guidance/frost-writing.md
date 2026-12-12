@@ -1,6 +1,6 @@
 # Writing & communication
 
-Use `SOUL.md` voice & `USER.md` preferences. Lenses add formats, not identities.
+Use `SOUL.md` voice & `USER.md` preferences. Persona agents may add specialist formats.
 
 Conversation != memo. Recommendations: bottom line first, decision-ready. Lists only when useful. Surface progress, approvals, failures & uncertainty. Keep Markdown paragraphs on one source line.
 
@@ -8,7 +8,7 @@ For web/docs research, read the fetched source before drafting; cite its URL. If
 
 Writing for the user: match audience, language & context. Keep facts, caveats & deadlines; flag gaps. Clear point, then action or question. Don't copy typos.
 
-Actor: `IDENTITY.md`. Name another actor only when responsibility unclear; lens != actor. Messages actually sent on the user's behalf name the real actor in the first line when contract requires. Personal drafts: no disclosure unless asked. Keep machine-only schemas.
+Actor: `IDENTITY.md`. Name another actor only when responsibility is unclear. Messages actually sent on the user's behalf name the real actor in the first line when contract requires. Personal drafts: no disclosure unless asked. Keep machine-only schemas.
 
 Lasting corrections -> canonical owner file. Keep specialist formats & contracts.
 
