@@ -2689,6 +2689,10 @@ guarantee, not a distributed transaction with native Gateway cancellation.
 The target task uses Agent experience,
 while its durable report remains tied to the source Chat and is spoken only
 when that same account, conversation and Chat experience are current at a pause.
+Background task reports select the exact run/session-bound native terminal reply,
+not aggregate Chat-final text that can include earlier tool-turn narration.
+Missing, foreign or suppressed terminal receipts fail instead of persisting that
+aggregate as a successful report; the native final text is retained verbatim.
 Starting another Chat turn interrupts and invalidates active report playback,
 even if that turn ends before playback settles. Interrupted reports remain
 unacknowledged for the next pause; delayed synthesis cannot replace or clear a
