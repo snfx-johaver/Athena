@@ -1010,46 +1010,94 @@ test('wake starts acknowledgement TTS while briefing loads and serializes playba
   await assert.rejects(scenario(wake.replace(needle, 'Promise.resolve()'), 'en'), /ack TTS/);
 });
 
-test('wake playback stops at thirty seconds and schedules an eight-second follow-up', async () => {
+test('wake playback stays within thirty seconds with bounded timer delay and keeps the eight-second follow-up', async () => {
   const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
   const greet = voice.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m)[0];
   const speak = voice.match(/^  async speak\(text, \{ syncText,[\s\S]*?^  \}/m)[0];
-  let audio, timer, timerMs, followUp, ttsBody;
-  const speechLogs = [];
-  class FakeAudio {
-    constructor() { audio = this; this.paused = false; this.listeners = {}; }
-    addEventListener(event, callback) { this.listeners[event] = callback; }
-    play() { this.listeners.playing(); return Promise.resolve(); }
-    pause() { this.paused = true; }
+  async function scenario(greetSource, { duration = 49.017324, delayMs = 0, muted = false,
+    speakOptions } = {}) {
+    let audio, timer, timerMs, followUp, ttsBody, timerCleared = false;
+    const speechLogs = [];
+    class FakeAudio {
+      constructor() { audio = this; this.paused = true; this.currentTime = 0; this.listeners = {}; }
+      addEventListener(event, callback) { (this.listeners[event] ||= []).push(callback); }
+      play() {
+        this.paused = false;
+        for (const callback of this.listeners.playing || []) callback();
+        return Promise.resolve();
+      }
+      pause() { this.paused = true; }
+    }
+    const methods = vm.runInNewContext(`({${greetSource},${speak}})`, {
+      console: { log(...args) { speechLogs.push(args); }, error() {} }, TTS_TIMEOUT_MS: 10000, Audio: FakeAudio,
+      URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL() {} },
+      setTimeout(fn, ms) { timer = fn; timerMs = ms; return 1; },
+      clearTimeout(id) { if (id === 1) timerCleared = true; },
+    });
+    const controller = {
+      ...methods, config: {}, outputMuted: muted, beginConversation() { this.conversationActive = true; },
+      _pauseTriggerSources() {}, _setState() {}, _noteTtsEngine() {}, _cancelHttpBargeInMonitor() {},
+      _armHttpBargeIn() {},
+      onError(message) { assert.fail(message); },
+      _afterSpeaking(seconds) { followUp = seconds; },
+      _speechText() { return { sanitizeForSpeech: text => text, hasSpeakableText: () => true }; },
+      _fetchWithRetry: async (_url, options) => {
+        ttsBody = JSON.parse(options.body);
+        return { ok: true, headers: { get: () => 'audio/wav' },
+          blob: async () => ({ size: 1, type: 'audio/wav' }) };
+      },
+    };
+    const greeting = async () => 'Private fixture briefing.';
+    greeting.wakeTrace = { runId: '00000000-0000-4000-8000-000000000001', mode: 'briefing' };
+    const task = speakOptions ? controller.speak('Private fixture briefing.', speakOptions)
+      : controller.greet(greeting);
+    for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
+    if (!speakOptions) {
+      assert.deepEqual(ttsBody.wakeTrace, { ...greeting.wakeTrace, kind: 'briefing' });
+      assert.doesNotMatch(JSON.stringify(speechLogs), /Private fixture briefing/);
+      assert.equal(followUp, undefined, 'follow-up must wait for playback completion');
+    }
+    assert.equal(audio.paused, false);
+    assert.equal(audio.currentTime, 0);
+    assert.equal(audio.muted, muted);
+    const dispatchTime = timer ? (timerMs + delayMs) / 1000 : Infinity;
+    const endedNaturally = duration <= dispatchTime;
+    audio.currentTime = Math.min(duration, dispatchTime);
+    if (endedNaturally) {
+      audio.paused = true;
+      audio.onended();
+    } else timer();
+    await task;
+    assert.equal(audio.paused, true);
+    if (timer) assert.equal(timerCleared, true, 'completed playback must clear its cap timer');
+    if (!speakOptions) assert.equal(followUp, 8);
+    return { playedSeconds: audio.currentTime, endedNaturally, timerMs };
   }
-  const methods = vm.runInNewContext(`({${greet},${speak}})`, {
-    console: { log(...args) { speechLogs.push(args); }, error() {} }, TTS_TIMEOUT_MS: 10000, Audio: FakeAudio,
-    URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL() {} },
-    setTimeout(fn, ms) { timer = fn; timerMs = ms; return 1; }, clearTimeout() {},
-  });
-  const controller = {
-    ...methods, config: {}, beginConversation() { this.conversationActive = true; },
-    _pauseTriggerSources() {}, _setState() {}, _noteTtsEngine() {}, _cancelHttpBargeInMonitor() {},
-    _afterSpeaking(seconds) { followUp = seconds; },
-    _speechText() { return { sanitizeForSpeech: text => text, hasSpeakableText: () => true }; },
-    _fetchWithRetry: async (_url, options) => {
-      ttsBody = JSON.parse(options.body);
-      return { ok: true, headers: { get: () => 'audio/wav' },
-        blob: async () => ({ size: 1, type: 'audio/wav' }) };
-    },
-  };
-  const greeting = async () => 'Private fixture briefing.';
-  greeting.wakeTrace = { runId: '00000000-0000-4000-8000-000000000001', mode: 'briefing' };
-  const task = controller.greet(greeting);
-  for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
-  assert.equal(timerMs, 30000);
-  assert.deepEqual(ttsBody.wakeTrace, { ...greeting.wakeTrace, kind: 'briefing' });
-  assert.doesNotMatch(JSON.stringify(speechLogs), /Private fixture briefing/);
-  assert.equal(audio.paused, false);
-  timer();
-  await task;
-  assert.equal(audio.paused, true);
-  assert.equal(followUp, 8);
+  async function assertBoundedPlayback(greetSource, delayMs, muted) {
+    const result = await scenario(greetSource, { delayMs, muted });
+    assert.equal(result.endedNaturally, false, 'long audio must stop before its natural ending');
+    assert.ok(result.playedSeconds <= 30,
+      `Wake played ${result.playedSeconds}s with ${delayMs}ms timer delay`);
+    return result;
+  }
+  for (const muted of [false, true]) {
+    for (const delayMs of [0, 136, 1000]) await assertBoundedPlayback(greet, delayMs, muted);
+    for (const duration of [25.867029, 1.311927]) {
+      const result = await scenario(greet, { duration, delayMs: 136, muted });
+      assert.equal(result.endedNaturally, true);
+      assert.equal(result.playedSeconds, duration, 'short first/later greetings must finish unchanged');
+    }
+  }
+  const oldGreet = greet.replace('maxPlaybackMs: 29000', 'maxPlaybackMs: 30000');
+  assert.notEqual(oldGreet, greet, 'the contrary control must restore the old Wake budget');
+  await assert.rejects(assertBoundedPlayback(oldGreet, 136, true), /Wake played 30\.136s/);
+  await assert.rejects(assertBoundedPlayback(greet, 1500, true), /Wake played 30\.5s/);
+  const uncapped = await scenario(greet, { speakOptions: {} });
+  assert.equal(uncapped.timerMs, undefined, 'general speech must remain uncapped by default');
+  assert.equal(uncapped.playedSeconds, 49.017324);
+  const explicitCap = await scenario(greet, { speakOptions: { maxPlaybackMs: 5000 }, delayMs: 136 });
+  assert.equal(explicitCap.timerMs, 5000, 'general speech must preserve caller-supplied budgets');
+  assert.equal(explicitCap.playedSeconds, 5.136);
 });
 
 test('briefing editor adds and removes individual repositories, normalizes pasted URLs and reports access errors inline', async () => {
@@ -1174,7 +1222,7 @@ test('wake acknowledgement pauses capture before lookup and suppresses late repl
   const active = controller();
   await greet.call(active, async () => 'Good morning');
   assert.deepEqual(active.calls.find(call => call[0] === 'speak'),
-    ['speak', 'Good morning', { allowBargeIn: false, maxPlaybackMs: 30000, followUpSeconds: 8 }]);
+    ['speak', 'Good morning', { allowBargeIn: false, maxPlaybackMs: 29000, followUpSeconds: 8 }]);
   const silent = controller();
   await greet.call(silent, async () => '');
   assertEnded(silent);

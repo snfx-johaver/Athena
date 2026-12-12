@@ -270,8 +270,11 @@ tasks, not a number inferred from a NEXUS headline. A failed or incomplete sourc
 is spoken as unavailable, never as zero; current source results replace the older
 NEXUS headline. The homepage launcher starts the first briefing, which is also
 shown in chat even if speech fails. Later opens in the same browser session use
-short greetings. Briefing speech is limited to five items and 30 seconds; its
-Communication read has a 25-second deadline. GitHub counts include only selected
+short greetings. Briefing speech is limited to five items and targets at most
+30 seconds of playback. Wake greetings use a 29-second playback timer to leave
+one second of scheduler/media margin; arbitrary browser delays can still exceed
+the target, so this is not a hard-real-time guarantee. The Communication read
+has a 25-second deadline. GitHub counts include only selected
 repositories with open issues or pull requests. After a successful wake greeting,
 the follow-up listening window is eight seconds. These reads do not send mail or
 change events or tasks.
