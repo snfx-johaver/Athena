@@ -403,7 +403,7 @@ test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count p
     if (parsed.pathname.startsWith('/repos/')) {
       assert.match(parsed.pathname, /^\/repos\/owner\/(?:first|second)\/issues$/);
       assert.equal(parsed.searchParams.get('per_page'), '1');
-      return { ok: true, json: async () => [] };
+      return { ok: true, json: async () => [{ number: 1 }] };
     }
     if (parsed.pathname === '/user') return { ok: true, json: async () => ({ login: 'reader' }) };
     const query = parsed.searchParams.get('q');
@@ -451,12 +451,42 @@ test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count p
   assert.equal((await f.request('/greeting?profile=welcome&hour=24')).status, 400);
 });
 
+test('GitHub briefing excludes empty repositories and never sends an unscoped search', async t => {
+  for (const active of [true, false]) {
+    const calls = [];
+    const f = await fixture(t, { fetchImpl: async (url, options) => {
+      const parsed = new URL(url);
+      calls.push(parsed);
+      if (parsed.pathname === '/repos/owner/active/issues') {
+        return { ok: true, json: async () => active ? [{ number: 1 }] : [] };
+      }
+      if (parsed.pathname === '/repos/owner/empty/issues') return { ok: true, json: async () => [] };
+      if (parsed.pathname === '/user') return { ok: true, json: async () => ({ login: 'reader' }) };
+      if (parsed.pathname === '/graphql') {
+        assert.equal(JSON.parse(options.body).variables.name, 'active');
+        return { ok: true, json: async () => ciResponse(['SUCCESS']) };
+      }
+      assert.equal(parsed.pathname, '/search/issues');
+      assert.match(parsed.searchParams.get('q'), /^repo:owner\/active /);
+      assert.doesNotMatch(parsed.searchParams.get('q'), /owner\/empty/);
+      return { ok: true, json: async () => ({ total_count: 1, incomplete_results: false }) };
+    } });
+    const config = profiles.defaults();
+    config.github = { enabled: true, repositories: ['owner/active', 'owner/empty'], hours: 24 };
+    await f.save(config);
+    const result = await f.request('/greeting?profile=briefing&hour=9');
+    assert.deepEqual(result.data.github.repositories, active ? ['owner/active'] : []);
+    assert.equal(result.data.github.issueCount, active ? 1 : 0);
+    if (!active) assert.equal(calls.length, 2, 'Only repository access checks run when both are empty');
+  }
+});
+
 test('a failed assigned issue or pull-request count never produces a partial assignment total', async t => {
   for (const failedKind of ['issue', 'pr']) {
     const f = await fixture(t, { fetchImpl: async url => {
       const parsed = new URL(url);
       if (parsed.pathname === '/graphql') return { ok: true, json: async () => ciResponse(['SUCCESS']) };
-      if (parsed.pathname.startsWith('/repos/')) return { ok: true, json: async () => [] };
+      if (parsed.pathname.startsWith('/repos/')) return { ok: true, json: async () => [{ number: 1 }] };
       if (parsed.pathname === '/user') return { ok: true, json: async () => ({ login: 'reader' }) };
       const query = parsed.searchParams.get('q');
       if (query.includes('assignee:') && query.includes(`is:${failedKind} `)) return { ok: false, status: 403 };
@@ -483,7 +513,7 @@ test('public repositories work without credentials and Admin checks validate uns
       const parsed = new URL(url);
       if (parsed.pathname === '/graphql') return { ok: false, status: 403 };
       assert.equal(options.body, undefined);
-      if (parsed.pathname === '/repos/owner/public/issues') return { ok: true, json: async () => [] };
+      if (parsed.pathname === '/repos/owner/public/issues') return { ok: true, json: async () => [{ number: 1 }] };
       assert.equal(parsed.pathname, '/search/issues');
       assert.match(parsed.searchParams.get('q'), /^repo:owner\/public /);
       return { ok: true, json: async () => ({ total_count: 2, incomplete_results: false }) };
@@ -551,7 +581,7 @@ test('CI read is bounded and partial failures do not suppress PRs, reviews or th
     const f = await fixture(t, { fetchImpl: async url => {
       const parsed = new URL(url);
       if (parsed.pathname === '/graphql') return response;
-      if (parsed.pathname.startsWith('/repos/')) return { ok: true, json: async () => [] };
+      if (parsed.pathname.startsWith('/repos/')) return { ok: true, json: async () => [{ number: 1 }] };
       if (parsed.pathname === '/user') return { ok: true, json: async () => ({ login: 'reader' }) };
       const query = parsed.searchParams.get('q');
       if (query.includes('status:failure')) return { ok: false, status: 403 };
@@ -592,7 +622,7 @@ test('a failed or incomplete important-update check is spoken as unavailable, ne
   for (const fetchImpl of [
     async () => { throw new Error('Fixture unavailable'); },
     async url => ({ ok: true, json: async () => new URL(url).pathname.startsWith('/repos/')
-      ? [] : { total_count: 0, incomplete_results: true } }),
+      ? [{ number: 1 }] : { total_count: 0, incomplete_results: true } }),
   ]) {
     const f = await fixture(t, { fetchImpl });
     const config = profiles.defaults();
@@ -633,7 +663,7 @@ test('first wake gives the live briefing, then the next open gives a short greet
         if (fail) throw new Error('GitHub unavailable fixture');
         const parsed = new URL(url);
         if (parsed.pathname === '/graphql') return { ok: true, json: async () => ciResponse(['FAILURE', 'SUCCESS', 'SUCCESS', 'PENDING']) };
-        if (parsed.pathname.startsWith('/repos/')) return { ok: true, json: async () => [] };
+        if (parsed.pathname.startsWith('/repos/')) return { ok: true, json: async () => [{ number: 1 }] };
         if (parsed.pathname === '/user') return { ok: true, json: async () => ({ login: 'reader' }) };
         const query = parsed.searchParams.get('q');
         const total = query.includes('status:failure') ? 1 : query.includes('review-requested:') ? 2
@@ -708,6 +738,52 @@ test('first wake gives the live briefing, then the next open gives a short greet
   assert.equal(profiles.nexusBriefText({ ...board, visibility: 'public' }, now), 'NEXUS daily brief unavailable.');
 });
 
+test('wake briefing remains visible after TTS failure and drops closed or superseded results', async () => {
+  const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
+  const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
+  const wake = frost.match(/  function openWakePanel\(profileId\) \{[\s\S]*?\n  \}/)[0];
+  const greet = voice.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m)[0];
+  const greetImpl = vm.runInNewContext(`({${greet}}).greet`);
+  for (const ending of ['failure', 'closed', 'superseded']) {
+    let open = false, finishCommunication;
+    const displayed = [], tasks = [];
+    const session = new Map();
+    const panel = { classList: { add() { open = true; }, contains() { return open; } } };
+    const controller = {
+      beginConversation() { this.conversationActive = true; },
+      _pauseTriggerSources() {}, _setState() {}, _endConversation() { this.conversationActive = false; },
+      async speak() { this.conversationActive = false; },
+      greet(resolve) { const task = greetImpl.call(this, resolve); tasks.push(task); return task; },
+    };
+    const context = {
+      panel, orb: { style: {} }, voiceController: controller, URLSearchParams, console, setStatus() {},
+      appendMessageToChat(_panel, role, text) { displayed.push({ role, text }); },
+      VOICE_CONFIG: { WAKE_PROFILES: profiles.defaults() },
+      window: { FrostWakeProfiles: profiles, SNFXAcknowledgements: { select: () => 'Acknowledged.' },
+        sessionStorage: { getItem: key => session.get(key), setItem: (key, value) => session.set(key, value) } },
+      sharedFetchWithDeadline: async (_fn, url) => url.includes('/communication-briefing')
+        ? new Promise(resolve => { finishCommunication = resolve; })
+        : { ok: true, data: { text: 'Fixture briefing.' } },
+    };
+    const openWakePanel = vm.runInNewContext(wake + '\nopenWakePanel;', context);
+    openWakePanel('welcome');
+    await new Promise(resolve => setImmediate(resolve));
+    if (ending === 'closed') open = false;
+    if (ending === 'superseded') { openWakePanel('welcome'); await tasks[1]; }
+    finishCommunication({ ok: true, data: { source: 'athena-wake-communication', text: 'Fixture mail.' } });
+    await tasks[0];
+    if (ending === 'failure') {
+      assert.equal(displayed.length, 1);
+      assert.equal(displayed[0].role, 'assistant');
+      assert.match(displayed[0].text, /Fixture briefing.*Fixture mail/);
+    } else if (ending === 'closed') assert.equal(displayed.length, 0);
+    else {
+      assert.equal(displayed.length, 1);
+      assert.doesNotMatch(displayed[0].text, /Fixture mail/);
+    }
+  }
+});
+
 test('wake briefing deadline includes stalled response bodies', async () => {
   const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
   const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
@@ -717,7 +793,7 @@ test('wake briefing deadline includes stalled response bodies', async () => {
   const greetImpl = vm.runInNewContext(`({${greet}}).greet`);
   const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
   for (const stalled of ['greeting', 'communication']) {
-    const deadline = stalled === 'communication' ? 60000 : 4500;
+    const deadline = stalled === 'communication' ? 25000 : 4500;
     let now = 0, next = 0, task, settled = false;
     const timers = new Map(), spoken = [];
     const fetchWithDeadline = vm.runInNewContext(
@@ -773,7 +849,7 @@ test('wake starts acknowledgement TTS while briefing loads and serializes playba
   const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
   const wake = frost.match(/  function openWakePanel\(profileId\) \{[\s\S]*?\n  \}/)[0];
   const greet = voice.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m)[0];
-  const speak = voice.match(/^  async speak\(text, \{ syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null \} = \{\}\) \{[\s\S]*?^  \}/m)[0];
+  const speak = voice.match(/^  async speak\(text, \{ syncText,[\s\S]*?^  \}/m)[0];
   const phrases = require('../public/js/frost/acknowledgements');
   const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
   async function scenario(source, language, muted = false, close = false) {
@@ -788,6 +864,7 @@ test('wake starts acknowledgement TTS while briefing loads and serializes playba
     }
     const methods = vm.runInNewContext(`({${greet},${speak}})`, {
       console: { log() {}, error() {} }, TTS_TIMEOUT_MS: 10000,
+      setTimeout, clearTimeout,
       URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL() {} }, Audio: FakeAudio,
     });
     const controller = {
@@ -860,6 +937,40 @@ test('wake starts acknowledgement TTS while briefing loads and serializes playba
   const needle = 'voiceController.speak(acknowledgement, { voiceInput: false, allowBargeIn: false })';
   assert.ok(wake.includes(needle));
   await assert.rejects(scenario(wake.replace(needle, 'Promise.resolve()'), 'en'), /ack TTS/);
+});
+
+test('wake playback stops at thirty seconds and schedules an eight-second follow-up', async () => {
+  const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
+  const greet = voice.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m)[0];
+  const speak = voice.match(/^  async speak\(text, \{ syncText,[\s\S]*?^  \}/m)[0];
+  let audio, timer, timerMs, followUp;
+  class FakeAudio {
+    constructor() { audio = this; this.paused = false; this.listeners = {}; }
+    addEventListener(event, callback) { this.listeners[event] = callback; }
+    play() { this.listeners.playing(); return Promise.resolve(); }
+    pause() { this.paused = true; }
+  }
+  const methods = vm.runInNewContext(`({${greet},${speak}})`, {
+    console: { log() {}, error() {} }, TTS_TIMEOUT_MS: 10000, Audio: FakeAudio,
+    URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL() {} },
+    setTimeout(fn, ms) { timer = fn; timerMs = ms; return 1; }, clearTimeout() {},
+  });
+  const controller = {
+    ...methods, config: {}, beginConversation() { this.conversationActive = true; },
+    _pauseTriggerSources() {}, _setState() {}, _noteTtsEngine() {}, _cancelHttpBargeInMonitor() {},
+    _afterSpeaking(seconds) { followUp = seconds; },
+    _speechText() { return { sanitizeForSpeech: text => text, hasSpeakableText: () => true }; },
+    _fetchWithRetry: async () => ({ ok: true, headers: { get: () => 'audio/wav' },
+      blob: async () => ({ size: 1, type: 'audio/wav' }) }),
+  };
+  const task = controller.greet(async () => 'Fixture briefing.');
+  for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(timerMs, 30000);
+  assert.equal(audio.paused, false);
+  timer();
+  await task;
+  assert.equal(audio.paused, true);
+  assert.equal(followUp, 8);
 });
 
 test('briefing editor adds and removes individual repositories, normalizes pasted URLs and reports access errors inline', async () => {
@@ -983,7 +1094,8 @@ test('wake acknowledgement pauses capture before lookup and suppresses late repl
   assert.equal(c.calls.includes('resume'), false);
   const active = controller();
   await greet.call(active, async () => 'Good morning');
-  assert.deepEqual(active.calls.find(call => call[0] === 'speak'), ['speak', 'Good morning', { allowBargeIn: false }]);
+  assert.deepEqual(active.calls.find(call => call[0] === 'speak'),
+    ['speak', 'Good morning', { allowBargeIn: false, maxPlaybackMs: 30000, followUpSeconds: 8 }]);
   const silent = controller();
   await greet.call(silent, async () => '');
   assertEnded(silent);

@@ -3,6 +3,27 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.116.3](https://github.com/snfx-johaver/Athena/compare/v5.116.2...v5.116.3) (2026-12-12)
+
+
+### Documentation
+
+* clarify FORGE Deliver PR tracking ([#712](https://github.com/snfx-johaver/Athena/issues/712)) ([aed9de0](https://github.com/snfx-johaver/Athena/commit/aed9de0fbf3f3e418f4c7b3ddf0c1e1f4fd6f665))
+
+## [5.116.2](https://github.com/snfx-johaver/Athena/compare/v5.116.1...v5.116.2) (2026-12-11)
+
+
+### Documentation
+
+* **frost:** align native guidance with mode boundaries ([0966949](https://github.com/snfx-johaver/Athena/commit/09669492b109322e40133f5f40124d8fdbde5755)), closes [#624](https://github.com/snfx-johaver/Athena/issues/624)
+
+## [5.116.1](https://github.com/snfx-johaver/Athena/compare/v5.116.0...v5.116.1) (2026-12-11)
+
+
+### Fixed
+
+* **frost:** integrate wake and queued model fixes ([6c2382d](https://github.com/snfx-johaver/Athena/commit/6c2382d8898f06acc074e97cf0dad37fdc283200))
+
 ## [5.116.0](https://github.com/snfx-johaver/Athena/compare/v5.115.0...v5.116.0) (2026-12-11)
 
 

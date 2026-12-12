@@ -10331,6 +10331,12 @@
       // rendered underneath an application-sized overlay.
       orb.addEventListener('click', function() {
         if (!frostStandalonePage && window.SNFXFrostCommandCenterEnabled) {
+          try {
+            window.sessionStorage.removeItem('frost:wake-handoff:profile');
+            window.sessionStorage.setItem('frost:wake-handoff', 'pending');
+          } catch {
+            console.warn('[Frost] Could not preserve opening greeting across navigation');
+          }
           window.location.assign('/frost');
           return;
         }

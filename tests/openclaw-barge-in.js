@@ -21,6 +21,7 @@ try {
   fs.writeFileSync(path.join(tempDir, 'run.mjs'), `
     import assert from 'node:assert';
     import { VoiceController } from './VoiceController.js';
+    import { VOICE_CONFIG } from './config.js';
     import { isMeasuredRoomFloor } from './voiceTranscript.js';
     import './sourcePolicy.js';
 
@@ -569,6 +570,8 @@ try {
       assert.equal(shortAnswers, 1, 'A genuine short answer while listening still reaches STT');
 
       const followStates = [];
+      const originalFollowUpSeconds = VOICE_CONFIG.FOLLOW_UP_SECONDS;
+      VOICE_CONFIG.FOLLOW_UP_SECONDS = 2;
       const follow = new VoiceController({}, { onStateChange: state => followStates.push(state) });
       follow.beginConversation();
       follow.resumeListening = () => {};
@@ -577,7 +580,7 @@ try {
       follow._fetchWithRetry = async () => { throw new Error('measured silence must not reach STT'); };
       now = 100000;
       amplitude = 0;
-      await follow.startRecording({ followUp: true });
+      await follow.startRecording({ followUp: true, followUpSeconds: 8 });
       follow.mediaRecorder.ondataavailable({ data: new Blob(['silence']) });
       for (let index = 0; index < 79; index++) { now += 100; poll(); }
       assert.equal(follow.isRecording, true, 'the follow-up remains open through 7.9 seconds');
@@ -598,7 +601,7 @@ try {
       quietFollow._doChat = async () => { quietFollowTurns++; };
       now = 200000;
       amplitude = 8;
-      await quietFollow.startRecording({ followUp: true });
+      await quietFollow.startRecording({ followUp: true, followUpSeconds: 8 });
       quietFollow.mediaRecorder.ondataavailable({ data: new Blob(['quiet speech']) });
       for (let index = 0; index < 81; index++) { now += 100; poll(); }
       await stoppedRecording;
@@ -612,8 +615,12 @@ try {
       gatedFollow.resumeListening = () => {};
       gatedFollow._httpBargeInMonitor = true;
       let followStarts = 0;
-      gatedFollow.startRecording = options => { assert.equal(options.followUp, true); followStarts++; };
-      gatedFollow._afterSpeaking();
+      gatedFollow.startRecording = options => {
+        assert.equal(options.followUp, true);
+        assert.equal(options.followUpSeconds, 8);
+        followStarts++;
+      };
+      gatedFollow._afterSpeaking(8);
       assert.equal(followStarts, 0, 'follow-up cannot begin synchronously with playback completion');
       queuedFollow();
       assert.equal(followStarts, 0, 'follow-up waits for a stopping barge-in recorder');
@@ -656,11 +663,12 @@ try {
       realtimeFollow.beginConversation();
       realtimeFollow.resumeListening = () => {};
       realtimeFollow.realtimeWs = { close() {}, onclose() { throw new Error('intentional close must not fall back'); } };
-      realtimeFollow._armRealtimeFollowUp();
-      assert.equal(realtimeDelay, 8000, 'realtime follow-up uses the configured default window');
+      realtimeFollow._armRealtimeFollowUp(8);
+      assert.equal(realtimeDelay, 8000, 'wake follow-up overrides the configured window');
       assert.equal(realtimeFollow.isRecording, true);
       queuedFollow();
       assert.equal(realtimeFollow.conversationActive, false, 'realtime silence returns to wake mode');
+      VOICE_CONFIG.FOLLOW_UP_SECONDS = originalFollowUpSeconds;
       globalThis.setTimeout = realFakeTimeout;
 
       amplitude = 0;
@@ -1314,8 +1322,8 @@ try {
       'if (false)', 'silence returns to wake-word mode'],
     ['typed microphone boundary', 'const armed = voiceInput && !this.muted',
       'const armed = !this.muted', 'typed turn must not acquire voice ownership'],
-    ['typed speech rearm', 'if (voiceInput) this._afterSpeaking();',
-      'this._afterSpeaking();', 'typed speech continued the voice conversation'],
+    ['typed speech rearm', 'if (voiceInput) this._afterSpeaking(followUpSeconds);',
+      'this._afterSpeaking(followUpSeconds);', 'typed speech continued the voice conversation'],
     ['typed speech failure rearm', 'if (voiceInput) this._endConversation();\n    }\n  }\n\n  getVisualAudioSources',
       'this._endConversation();\n    }\n  }\n\n  getVisualAudioSources', 'typed terminal paths must never resume microphone listening'],
     ['typed emoji rearm', 'if (syncText) (onReveal || this.onResponse)(syncText);\n      if (voiceInput) this._endConversation();',

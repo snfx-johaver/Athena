@@ -80,6 +80,10 @@ as unverified. A lost or ambiguous response is unknown, never automatically
 retried; check GitHub before taking further action. A process restart also
 prevents dispatch of an old queued delivery. Once confirmed, delivery cannot be
 cancelled while its write may start or be in flight. FORGE does not execute it.
+After issue creation, Deliver reports that Copilot is working and watches for
+a linked pull request, reporting the PR link when found. If the bounded wait
+expires, it reports that the existing issue remains pending with Copilot and
+the PR link is not available yet; it does not retry issue creation.
 Reload restores pending drafts, their approval state and confirmed task results
 as separate **FORGE task artifacts** in the originating owned conversation.
 These are Athena records, not manufactured native transcript messages. Reading

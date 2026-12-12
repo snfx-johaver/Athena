@@ -1217,13 +1217,13 @@ export class VoiceController {
   // being ported to the realtime path first. The order matters -- move the
   // instruments, then the pipeline. Never the pipeline alone.
 
-  async startRealtimeSession({ followUp = false } = {}) {
+  async startRealtimeSession({ followUp = false, followUpSeconds } = {}) {
     if (this.muted) return;
     if (typeof window !== 'undefined' && window.SNFXNativeAgentModeEnabled === true
         && window.SNFXFrostChatRouteSelection?.mode === 'agent'
         && window.SNFXFrostChatRouteSelection?.provider === 'openclaw') {
       if (this.realtimeWs) this._cleanupRealtime();
-      return this.startRecording({ followUp });
+      return this.startRecording({ followUp, followUpSeconds });
     }
     if (this.realtimeWs) return;
 
@@ -1255,7 +1255,7 @@ export class VoiceController {
         }));
 
         // Start streaming mic audio
-        this._startRealtimeMic({ followUp });
+        this._startRealtimeMic({ followUp, followUpSeconds });
       };
 
       ws.onmessage = (event) => {
@@ -1280,7 +1280,7 @@ export class VoiceController {
     }
   }
 
-  async _startRealtimeMic({ followUp = false } = {}) {
+  async _startRealtimeMic({ followUp = false, followUpSeconds } = {}) {
     try {
       // Same microphone as everything else; only the context's sample rate
       // differs, because the realtime protocol wants 24kHz PCM.
@@ -1374,7 +1374,7 @@ export class VoiceController {
       processor.connect(this.realtimeAudioCtx.destination);
 
       this._setState('isRecording', true);
-      if (followUp) this._armRealtimeFollowUp();
+      if (followUp) this._armRealtimeFollowUp(followUpSeconds);
       console.log('[Frost] Realtime mic streaming started');
     } catch (err) {
       console.error('[Frost] Realtime mic error:', err.message);
@@ -1490,7 +1490,7 @@ export class VoiceController {
     if (shouldContinue) this.startRecording();
   }
 
-  _armRealtimeFollowUp() {
+  _armRealtimeFollowUp(followUpSeconds = VOICE_CONFIG.FOLLOW_UP_SECONDS) {
     clearTimeout(this._realtimeFollowUpTimer);
     this._realtimeFollowUpTimer = null;
     if (!this.conversationActive || this.muted) return;
@@ -1507,7 +1507,7 @@ export class VoiceController {
       if (this.realtimeWs !== ws || this._realtimeHeardSound || !this.conversationActive) return;
       if (ws) ws.onclose = ws.onerror = null;
       this.endRealtimeSession();
-    }, VOICE_CONFIG.FOLLOW_UP_SECONDS * 1000);
+    }, followUpSeconds * 1000);
   }
 
   async _playAudioQueue() {
@@ -1723,7 +1723,7 @@ export class VoiceController {
    * system could act on. It is the caller's judgement, not a measurement made
    * here.
    */
-  _continueConversation(delayMs, usable) {
+  _continueConversation(delayMs, usable, followUpSeconds) {
     if (!this.conversationActive) return false;
 
     const now = Date.now();
@@ -1754,10 +1754,11 @@ export class VoiceController {
     const responseStopGeneration = this._responseStopGeneration || 0;
     const followUp = this._followUpPending === true;
     this._followUpPending = false;
+    const options = followUpSeconds === undefined ? { followUp } : { followUp, followUpSeconds };
     if (this.config && this.config.OPENCLAW_BROWSER_TALK) {
       if (!this.realtimeWs) setTimeout(() => {
         if (responseStopGeneration === (this._responseStopGeneration || 0) &&
-            this.conversationActive && !this.muted) this.startRealtimeSession({ followUp });
+            this.conversationActive && !this.muted) this.startRealtimeSession(options);
       }, delayMs);
     } else {
       setTimeout(() => {
@@ -1765,7 +1766,7 @@ export class VoiceController {
             || !this.conversationActive || this.muted) return;
         const start = () => {
           if (responseStopGeneration === (this._responseStopGeneration || 0)
-              && this.conversationActive && !this.muted) this.startRecording({ followUp });
+              && this.conversationActive && !this.muted) this.startRecording(options);
         };
         if (followUp && (this._httpBargeInMonitor || this._httpBargeInStarting)
             && !this._httpBargeInDetected) {
@@ -1797,7 +1798,7 @@ export class VoiceController {
       const text = await resolveGreeting();
       if (generation !== (this._speechGeneration || 0) || !this.conversationActive) return;
       this._setState('isProcessing', false);
-      if (text) await this.speak(text, { allowBargeIn: false });
+      if (text) await this.speak(text, { allowBargeIn: false, maxPlaybackMs: 30000, followUpSeconds: 8 });
       else this._endConversation();
     } catch (error) {
       if (generation === (this._speechGeneration || 0) && this.conversationActive) this._endConversation();
@@ -1986,6 +1987,7 @@ export class VoiceController {
     const responseStopGeneration = this._responseStopGeneration || 0;
     const bargeInMode = options.bargeIn === true;
     const followUp = options.followUp === true;
+    const followUpSeconds = options.followUpSeconds ?? VOICE_CONFIG.FOLLOW_UP_SECONDS;
     let acquiringMicrophone = false;
 
     try {
@@ -2348,7 +2350,7 @@ export class VoiceController {
         // the default and make the setting inert.
         const afterSpeechMs = VOICE_CONFIG.SILENCE_AFTER_SPEECH_MS;
         const window = heardSound ? afterSpeechMs
-          : followUp ? VOICE_CONFIG.FOLLOW_UP_SECONDS * 1000 : SILENCE_BEFORE_SPEECH_MS;
+          : followUp ? followUpSeconds * 1000 : SILENCE_BEFORE_SPEECH_MS;
         const silentFor = Date.now() - lastSoundTime;
         if (silentFor > window) {
           // Two reasons, not one. Both are "the silence window expired", but
@@ -2366,7 +2368,7 @@ export class VoiceController {
 
       this.maxTimer = setTimeout(
         () => this._stopRecorder(bargeInMode ? 'bargeMonitorTimeout' : 'maxTimer'),
-        bargeInMode ? 120000 : followUp ? VOICE_CONFIG.FOLLOW_UP_SECONDS * 1000 + 30000 : 30000
+        bargeInMode ? 120000 : followUp ? followUpSeconds * 1000 + 30000 : 30000
       );
       await this._startHttpBargeInDetector(claim, mediaRecorder, () =>
         !this.muted && ((bargeInMode && !bargeInDetected
@@ -3590,13 +3592,13 @@ export class VoiceController {
   // Where the voice loop goes once Frost has finished talking. Extracted so the
   // streaming and buffered paths cannot drift apart -- if only one of them
   // resumed listening, that path would end the conversation dead.
-  _afterSpeaking() {
+  _afterSpeaking(followUpSeconds) {
     if (VOICE_CONFIG.FOLLOW_UP_ENABLED === false) {
       this._endConversation();
       return;
     }
     this._followUpPending = true;
-    if (!this._continueConversation(0, true)) this.resumeListening();
+    if (!this._continueConversation(0, true, followUpSeconds)) this.resumeListening();
   }
 
   // Report which engine actually spoke, and why it was not the one asked for.
@@ -3776,7 +3778,8 @@ export class VoiceController {
     }
   }
 
-  async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null } = {}) {
+  async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null,
+    maxPlaybackMs = 0, followUpSeconds } = {}) {
     if (!text) return;
     const generation = this._speechGeneration || 0;
     let revealed = false;
@@ -3871,22 +3874,33 @@ export class VoiceController {
         }, { once: true });
       }
 
-      await new Promise((resolve, reject) => {
-        this._resolveCurrentAudio = resolve;
-        audio.onended = () => {
-          resolve();
-        };
-        audio.onerror = (e) => {
-          console.error('[Frost] Audio error event:', e);
-          reject(new Error('Audio playback error'));
-        };
-        audio.play().then(() => {
-          console.log('[Frost] Audio playing successfully');
-        }).catch((playErr) => {
-          console.error('[Frost] audio.play() failed:', playErr.message);
-          reject(playErr);
+      let playbackTimer;
+      try {
+        await new Promise((resolve, reject) => {
+          this._resolveCurrentAudio = resolve;
+          if (maxPlaybackMs > 0) {
+            audio.addEventListener('playing', () => {
+              if (this.currentAudio !== audio || audio.paused || generation !== (this._speechGeneration || 0)) return;
+              playbackTimer = setTimeout(() => { audio.pause(); resolve(); }, maxPlaybackMs);
+            }, { once: true });
+          }
+          audio.onended = () => {
+            resolve();
+          };
+          audio.onerror = (e) => {
+            console.error('[Frost] Audio error event:', e);
+            reject(new Error('Audio playback error'));
+          };
+          audio.play().then(() => {
+            console.log('[Frost] Audio playing successfully');
+          }).catch((playErr) => {
+            console.error('[Frost] audio.play() failed:', playErr.message);
+            reject(playErr);
+          });
         });
-      });
+      } finally {
+        clearTimeout(playbackTimer);
+      }
 
       if (syncText && !revealed && generation === (this._speechGeneration || 0)) (onReveal || this.onResponse)(syncText);
       URL.revokeObjectURL(audioUrl);
@@ -3898,7 +3912,7 @@ export class VoiceController {
       this._setState('isSpeaking', false);
 
       // After speaking, resume listening for next turn
-      if (voiceInput) this._afterSpeaking();
+      if (voiceInput) this._afterSpeaking(followUpSeconds);
     } catch (err) {
       if (generation !== (this._speechGeneration || 0)) return;
       if (syncText && !revealed) (onReveal || this.onResponse)(syncText);

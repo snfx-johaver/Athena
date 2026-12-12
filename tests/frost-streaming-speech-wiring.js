@@ -343,7 +343,7 @@ test('both speech paths return to listening', () => {
   // If only one path resumed listening, that path would end the conversation
   // dead and the user would have to reload.
   assert.match(src, /_afterSpeaking\(\)/, 'the resume logic must be shared');
-  const start = src.indexOf('_afterSpeaking() {');
+  const start = src.indexOf('_afterSpeaking(followUpSeconds) {');
   const body = src.slice(start, start + 500);
 
   // This used to assert `this.startRecording()` literally in the body. That was
@@ -360,7 +360,7 @@ test('both speech paths return to listening', () => {
   // Without this, the check above would pass against a gate that does nothing.
   const gate = src.indexOf('_continueConversation(');
   const gateBody = src.slice(gate, src.indexOf('\n  }', gate));
-  assert.match(gateBody, /this\.startRecording\(\{ followUp \}\)/,
+  assert.match(gateBody, /this\.startRecording\(options\)/,
     'the gate must be where the re-arm actually happens');
 });
 

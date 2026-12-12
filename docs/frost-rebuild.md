@@ -268,7 +268,13 @@ mail sample, every connected calendar's next seven days, and incomplete Microsof
 To Do tasks across every connected task list. The open-loop count means those
 tasks, not a number inferred from a NEXUS headline. A failed or incomplete source
 is spoken as unavailable, never as zero; current source results replace the older
-NEXUS headline. These bounded reads do not send mail or change events or tasks.
+NEXUS headline. The homepage launcher starts the first briefing, which is also
+shown in chat even if speech fails. Later opens in the same browser session use
+short greetings. Briefing speech is limited to five items and 30 seconds; its
+Communication read has a 25-second deadline. GitHub counts include only selected
+repositories with open issues or pull requests. After a successful wake greeting,
+the follow-up listening window is eight seconds. These reads do not send mail or
+change events or tasks.
 
 Completed typed Direct and native Agent replies also play aloud without arming
 microphone capture; voice turns retain their own playback to avoid duplicates.
