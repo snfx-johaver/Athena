@@ -2645,6 +2645,26 @@ claimed/uncertain runs are neither replayed nor rewritten by that guard.
 Browser ECHO retains read-only timing telemetry and sampled task views, but automatic
 remediation dispatch is parked with a visible notice until a GRID-only fix-queue
 binding exists. It does not create unrestricted GRID/Code execution tasks.
+Native ECHO may be registered separately with the stock per-agent allowlist
+`["frost_health_inspect", "grid_finding_submit"]` and no other tools.
+`grid_finding_submit` wraps the unchanged authenticated/CSRF-protected
+`POST /api/frost/grid/findings`; it does not add a bearer-only endpoint or weaken
+browser authentication. Its short-lived service session uses the existing
+OpenClaw action-runtime credential plus a native-invocation-bound proof.
+The existing paired Athena device verifies that proof over the stock plugin
+RPC `snfx.echo.verifyFinding`; a shared bearer alone cannot mint a session.
+Set the private app environment `FROST_GRID_OWNER` to the intended existing
+local account, and retain the publisher's paired `trustedSNFXDeviceId`.
+No owner browser cookie or new long-lived secret is exported.
+Service cookies and CSRF tokens stay in the tool's transport memory and never
+enter tool output. The session admits only the exact finding POST, expires
+within 60 seconds, and rechecks native authority and the service credential
+before storage. Other HTTP routes and WebSocket upgrades reject it.
+The tool binds the native ECHO run ID as the existing idempotency key, allowing
+one observation per run. Owner-scoped queue reads and write receipts include
+that stored key; app and plugin logs correlate the key/run with the finding ID.
+The retained `echo-browser-monitor` source describes the authenticated transport,
+not independent proof of native provenance. Correlate it with the native run log.
 HEARTH Chat uses the separate `agent_handoff` tool for long work,
 restricted to registered ATLAS, ENVOY, CURATOR or NEXUS agents;
 omitting the target selects NEXUS. The server binds each handoff to its active

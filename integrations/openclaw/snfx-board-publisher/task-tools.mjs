@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 const name = "frost_tasks";
 const handoffName = "agent_handoff";
@@ -187,4 +187,162 @@ export function registerHandoffTool(api, { endpoint, token, timeoutMs = 10000, f
       };
     },
   }, { optional: true, names: [handoffName] });
+}
+
+export function registerGridFindingTool(api, {
+  endpoint, token, trustedDeviceId, timeoutMs = 10000, fetchImpl = fetch,
+}) {
+  const toolName = "grid_finding_submit";
+  const pending = new Map();
+  api.registerGatewayMethod("snfx.echo.verifyFinding", ({
+    params, client, signal, hasCurrentClientAuthority, respond,
+  }) => {
+    try {
+      signal?.throwIfAborted();
+      if (!/^[a-f0-9]{64}$/.test(trustedDeviceId || "")
+          || client?.connect?.role !== "operator" || client.connect.device?.id !== trustedDeviceId
+          || typeof hasCurrentClientAuthority !== "function" || hasCurrentClientAuthority() !== true
+          || api.runtime.config.current()?.plugins?.entries?.["snfx-board-publisher"]?.config?.trustedSNFXDeviceId !== trustedDeviceId
+          || !params || Object.keys(params).join(",") !== "proof"
+          || !/^[a-f0-9]{64}$/.test(params.proof || "")) {
+        throw new Error("Trusted ECHO verifier identity is unavailable");
+      }
+      const binding = pending.get(params.proof);
+      if (!binding || binding.expiresAt <= Date.now()) throw new Error("ECHO authority expired");
+      binding.assertCurrent();
+      respond(true, { agentId: "echo", sessionKey: binding.sessionKey,
+        runId: binding.runId, bodyHash: binding.bodyHash, expiresAt: binding.expiresAt });
+    } catch {
+      respond(false, undefined, { code: "UNAVAILABLE", message: "Current native ECHO finding authority is unavailable" });
+    }
+  }, { scope: "operator.admin" });
+  api.registerTool({
+    contextVersion: 2,
+    create: context => {
+      const prepared = new WeakMap(), finalized = new WeakMap();
+      const assertCurrent = signal => {
+        signal?.throwIfAborted();
+        if (context?.agentId !== "echo" || !context.sessionId
+            || !context.sessionKey?.startsWith("agent:echo:")
+            || typeof context.assertInvocationCurrent !== "function") {
+          throw new Error("GRID findings require current native ECHO invocation authority");
+        }
+        context.assertInvocationCurrent();
+      };
+      return {
+        name: toolName,
+        description: "Queue one bounded ECHO voice observation per native run to GRID only. "
+          + "Use measured voice-latency (five latenciesMs), playback-failure (failedChunks), "
+          + "or voice-service-failure (HTTP status). No remediation, messages, publication or task dispatch. "
+          + "The native run ID is the idempotency key; do not retry an uncertain submission with a new run.",
+        parameters: {
+          type: "object", additionalProperties: false,
+          properties: {
+            kind: { type: "string", enum: ["voice-latency", "playback-failure", "voice-service-failure"] },
+            evidence: {
+              type: "object", additionalProperties: false,
+              properties: {
+                latenciesMs: { type: "array", minItems: 5, maxItems: 5,
+                  items: { type: "integer", minimum: 0, maximum: 600000 } },
+                failedChunks: { type: "integer", minimum: 1, maximum: 1000 },
+                status: { type: "integer", enum: [424, ...Array.from({ length: 100 }, (_, i) => 500 + i)] },
+              },
+            },
+          },
+          required: ["kind", "evidence"],
+        },
+        prepareBeforeToolCallParams(params, { toolCallId, hookContext, signal } = {}) {
+          assertCurrent(signal);
+          if (!toolCallId || hookContext?.agentId !== "echo"
+              || hookContext.sessionKey !== context.sessionKey || hookContext.sessionId !== context.sessionId
+              || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(hookContext.runId || "")
+              || !params || Object.keys(params).sort().join(",") !== "evidence,kind") {
+            throw new Error("ECHO finding source or parameters are invalid");
+          }
+          const value = JSON.parse(JSON.stringify(params));
+          prepared.set(value, { params: JSON.stringify(value), toolCallId, signal,
+            runId: hookContext.runId.toLowerCase() });
+          return value;
+        },
+        finalizeBeforeToolCallParams(params, original) {
+          const binding = prepared.get(original);
+          prepared.delete(original);
+          if (!binding || JSON.stringify(params) !== binding.params) {
+            throw new Error("ECHO finding changed after native preparation");
+          }
+          assertCurrent(binding.signal);
+          const value = JSON.parse(binding.params);
+          finalized.set(value, binding);
+          return value;
+        },
+        async execute(toolCallId, params, signal) {
+          const binding = finalized.get(params);
+          finalized.delete(params);
+          if (!binding || binding.toolCallId !== toolCallId || JSON.stringify(params) !== binding.params) {
+            throw new Error("ECHO finding invocation is not current");
+          }
+          assertCurrent(signal);
+          assertCurrent(binding.signal);
+          if (!endpoint || typeof token !== "string" || token.length < 32) {
+            throw new Error("ECHO authenticated service transport is not configured");
+          }
+          const url = new URL(endpoint);
+          if (!["http:", "https:"].includes(url.protocol) || url.username || url.password
+              || url.search || url.hash || !/\/api\/frost\/boards\/?$/.test(url.pathname)) {
+            throw new Error("ECHO requires the canonical instance endpoint");
+          }
+          const current = () => { assertCurrent(signal); assertCurrent(binding.signal); };
+          for (const [key, value] of pending) {
+            if (value.expiresAt <= Date.now()) pending.delete(key);
+          }
+          if (pending.size >= 32) throw new Error("ECHO GRID transport is busy");
+          const proof = randomBytes(32).toString("hex");
+          const body = JSON.stringify({ ...JSON.parse(binding.params), idempotencyKey: binding.runId });
+          pending.set(proof, { ...binding, sessionKey: context.sessionKey,
+            bodyHash: createHash("sha256").update(body).digest("hex"),
+            expiresAt: Date.now() + 60000, assertCurrent: current });
+          try {
+            const sessionUrl = new URL(url);
+            sessionUrl.pathname = sessionUrl.pathname.replace(/\/boards\/?$/, "/grid/session");
+            const response = await fetchImpl(sessionUrl, {
+              method: "POST", redirect: "error",
+              signal: AbortSignal.any([signal, binding.signal, AbortSignal.timeout(timeoutMs)].filter(Boolean)),
+              headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+              body: JSON.stringify({ proof }),
+            });
+            if (!response.ok) throw new Error(`ECHO service session rejected: HTTP ${response.status}`);
+            const session = await response.json();
+            const cookies = response.headers.getSetCookie();
+            const cookie = cookies.find(value => value.startsWith("__snfx_sid="))?.split(";")[0];
+            if (!cookie || typeof session.csrfToken !== "string" || !session.csrfToken
+                || session.runId !== binding.runId || /[\r\n]/.test(session.csrfToken)) {
+              throw new Error("ECHO service session was not confirmed");
+            }
+            current();
+            url.pathname = url.pathname.replace(/\/boards\/?$/, "/grid/findings");
+            const submitted = await fetchImpl(url, {
+              method: "POST", redirect: "error",
+              signal: AbortSignal.any([signal, binding.signal, AbortSignal.timeout(timeoutMs)].filter(Boolean)),
+              headers: { cookie, "x-csrf-token": session.csrfToken,
+                authorization: `Bearer ${token}`, "content-type": "application/json" },
+              body,
+            });
+            if (!submitted.ok) throw new Error(`ECHO GRID submission failed: HTTP ${submitted.status}`);
+            const details = await submitted.json();
+            current();
+            if (details?.finding?.idempotency_key !== binding.runId
+                || details.finding.source !== "echo-browser-monitor"
+                || details.finding.kind !== params.kind
+                || typeof details.finding.id !== "string") {
+              throw new Error("ECHO GRID response did not confirm the run-correlated finding");
+            }
+            api.logger.info(`ECHO GRID finding confirmed runId=${binding.runId} findingId=${details.finding.id}`);
+            return { content: [{ type: "text", text: JSON.stringify(details) }], details };
+          } finally {
+            pending.delete(proof);
+          }
+        },
+      };
+    },
+  }, { optional: true, names: [toolName] });
 }
