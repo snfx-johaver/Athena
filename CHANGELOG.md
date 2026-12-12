@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.118.1](https://github.com/snfx-johaver/Athena/compare/v5.118.0...v5.118.1) (2026-12-12)
+
+
+### Fixed
+
+* **chat:** bind native handoff and final reports ([#732](https://github.com/snfx-johaver/Athena/issues/732)) ([8b4ec14](https://github.com/snfx-johaver/Athena/commit/8b4ec14d40ee1a98ff2701776ff503233a986c57))
+
 ## [5.118.0](https://github.com/snfx-johaver/Athena/compare/v5.117.2...v5.118.0) (2026-12-12)
 
 
