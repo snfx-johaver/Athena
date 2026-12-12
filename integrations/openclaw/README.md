@@ -2631,8 +2631,11 @@ ECHO. Generic `frost_tasks` remains main-only and starts background work in
 distinct main sessions. Code-origin background tasks are explicitly unavailable (HTTP 409
 before persistence/dispatch): stock managed-worktree handoff does not yet
 preserve the parent's source/dirty workspace. Continue in the owning foreground
-Code conversation; its admission and frontier policy are unchanged. Browser
-ECHO retains read-only timing telemetry and sampled task views, but automatic
+Code conversation; its admission and frontier policy are unchanged.
+Queued pre-existing Code background tasks are also failed explicitly at the
+execution boundary before a run claim or native session preparation; already
+claimed/uncertain runs are neither replayed nor rewritten by that guard.
+Browser ECHO retains read-only timing telemetry and sampled task views, but automatic
 remediation dispatch is parked with a visible notice until a GRID-only fix-queue
 binding exists. It does not create unrestricted GRID/Code execution tasks.
 HEARTH Chat uses the separate `agent_handoff` tool for long work,

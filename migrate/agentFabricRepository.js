@@ -461,6 +461,22 @@ function createAgentFabricRepository(pool) {
       return rows[0] || null;
     },
 
+    async failQueuedNativeCodeBackgroundTask(taskId, owner) {
+      const { rows } = await pool.query(
+        `UPDATE frost_agent_tasks t
+         SET status = 'failed', error_code = 'native_code_background_unavailable',
+             current_activity = 'Code background tasks are unavailable; continue in the owning Code conversation.',
+             completed_at = NOW(), updated_at = NOW()
+         WHERE t.id = $1 AND t.owner = $2 AND t.status = 'queued' AND t.runtime_id = 'openclaw'
+           AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND t.repository_context->'nativeAgent'->>'executionMode' = 'background'
+           AND t.repository_context->'nativeAgent'->'envelope'->>'experience' = 'code'
+           AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
+         RETURNING ${taskProjection('t')}`, [taskId, owner],
+      );
+      return rows[0] || null;
+    },
+
     async failQueuedNativeLocalTask(taskId, owner, activity, errorCode) {
       const { rows } = await pool.query(
         `UPDATE frost_agent_tasks t

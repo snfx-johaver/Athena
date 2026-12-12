@@ -84,6 +84,16 @@ function memoryRepository() {
       });
       return { ...tasks.get(id) };
     },
+    async failQueuedNativeCodeBackgroundTask(id, owner) {
+      const task = tasks.get(id);
+      if (!task || task.owner !== owner || task.status !== 'queued' || task.runtime_id !== 'openclaw'
+          || task.repository_context?.nativeAgent?.origin !== 'openclaw-native-v1'
+          || task.repository_context.nativeAgent.executionMode !== 'background'
+          || task.repository_context.nativeAgent.envelope?.experience !== 'code'
+          || [...runs.values()].some(run => run.task_id === id)) return null;
+      return this.updateTask(id, { status: 'failed', errorCode: 'native_code_background_unavailable',
+        currentActivity: 'Code background tasks are unavailable; continue in the owning Code conversation.' });
+    },
     async failQueuedNativeLocalTask(id, owner, activity, errorCode) {
       const task = tasks.get(id);
       if (!task || task.owner !== owner || task.status !== 'queued' || task.runtime_id !== 'openclaw'
@@ -521,6 +531,40 @@ function memoryRepository() {
     await disabled.executeTask(next.task.id);
     assert.equal((await repository.getTask(next.task.id, 'alice')).error_code, 'native_mode_disabled');
     assert.equal(legacyCalls, 0, 'queued native tasks cannot fall back to the legacy planner');
+  });
+
+  await check('recovered Code background tasks fail before claim while foreground and uncertain runs are preserved', async () => {
+    const repository = memoryRepository();
+    const make = async (experience, background) => repository.createTask({
+      owner: 'alice', title: 'Persisted fixture', objective: 'Read only', runtimeId: 'openclaw', agentId: 'main',
+      repositoryContext: { nativeAgent: { origin: 'openclaw-native-v1',
+        ...(background ? { executionMode: 'background' } : {}), envelope: { experience } } },
+    });
+    const background = await make('code', true);
+    const foreground = await make('code', false);
+    const claimed = await make('code', true);
+    await repository.claimRun(claimed.id, 'openclaw');
+    await repository.updateTask(claimed.id, { status: 'queued', errorCode: 'native_submission_unknown' });
+    let runtimeCalls = 0;
+    repository.listUnclaimedDispatchTasks = async () => [background, foreground];
+    repository.recoverStaleTasks = async () => [];
+    const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
+      adapters: new Map([['openclaw', { capabilities: {},
+        async startNativeTurn(task) { runtimeCalls++; assert.equal(task.id, foreground.id); return { ok: true, summary: 'Done' }; },
+      }]]) });
+    service.setDispatcher({ async enqueue(id) { await service.executeTask(id); } });
+    await service.recoverStaleTasks();
+    assert.equal((await repository.getTask(background.id)).error_code, 'native_code_background_unavailable',
+      'pre-existing queued Code background work must fail explicitly on recovery');
+    assert.equal((await repository.getTask(background.id)).status, 'failed');
+    assert.equal([...repository.runs.values()].some(run => run.task_id === background.id), false);
+    assert.equal(runtimeCalls, 1, 'only foreground Code may reach the native adapter');
+    await service.executeTask(claimed.id);
+    assert.equal((await repository.getTask(claimed.id)).error_code, 'native_submission_unknown');
+    assert.equal((await repository.getTask(claimed.id)).status, 'queued', 'uncertain claimed work is not rewritten or replayed');
+    assert.equal(runtimeCalls, 1);
+    assert(repository.events.some(event => event.task_id === background.id
+      && event.event_type === 'task.failed' && event.metadata.reason === 'native_code_background_unavailable'));
   });
 
   await check('native image turns validate fresh model requirements before admission or queueing', async () => {
@@ -4299,6 +4343,16 @@ function memoryRepository() {
       assert.equal(await repository.updateQueuedNativeTaskModel(agentChild.id, 'choice-owner',
         waiting, localModel, 'github-copilot/gpt-5.3-codex', true), null,
       'a selected local child remains immune to a stale concurrent frontier choice after queue recovery');
+      const persistedCode = choiceFixtures.find(task => task.repository_context.nativeAgent.envelope.experience === 'code');
+      assert.equal(await repository.failQueuedNativeCodeBackgroundTask(persistedCode.id, 'foreign-owner'), null);
+      assert.equal((await repository.failQueuedNativeCodeBackgroundTask(persistedCode.id, 'choice-owner')).error_code,
+        'native_code_background_unavailable', 'real PostgreSQL atomically fails only owned unclaimed Code background work');
+      await repository.updateTask(persistedCode.id, { status: 'queued' });
+      assert(await repository.claimRun(persistedCode.id, 'openclaw'));
+      await repository.updateTask(persistedCode.id, { status: 'queued' });
+      assert.equal(await repository.failQueuedNativeCodeBackgroundTask(persistedCode.id, 'choice-owner'), null,
+        'an existing run claim prevents terminal rewriting of an uncertain native outcome');
+      assert.equal(await repository.failQueuedNativeCodeBackgroundTask(agentChild.id, 'choice-owner'), null);
       await Promise.all(choiceFixtures.map(task => repository.updateTask(task.id, { status: 'completed' })));
       const handoffInput = {
         owner: 'choice-owner', title: 'Source-guarded handoff', objective: 'Read-only fixture',
