@@ -291,6 +291,19 @@ function shortenForSpeech(text) {
   return words.length > 60 ? words.slice(0, 60).join(' ').replace(/[,;:]$/, '') + '...' : sentences;
 }
 
+function limitSentencesForSpeech(text, maximumSentences) {
+  if (!Number.isInteger(maximumSentences) || maximumSentences < 1) {
+    throw new RangeError('maximumSentences must be a positive integer');
+  }
+  const clean = sanitizeForSpeech(text).replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
+  const sentences = Array.from(new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(clean),
+    entry => entry.segment);
+  const shortened = sentences.slice(0, maximumSentences).join('').trim();
+  return sentences.length > maximumSentences
+    ? shortened.replace(/[.!?…]+$/, '') + '...'
+    : shortened;
+}
+
 /**
  * Is there anything left worth sending to a synthesiser?
  *
@@ -313,6 +326,7 @@ function hasSpeakableText(text) {
 const api = {
   sanitizeForSpeech,
   shortenForSpeech,
+  limitSentencesForSpeech,
   normalizePronunciation,
   stripEmoji,
   normalizeSpeechWhitespace,

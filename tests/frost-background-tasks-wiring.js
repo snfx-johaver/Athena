@@ -102,24 +102,37 @@ test('background detaches only after durable task creation and recovery starts',
 test('completed background runs speak their final answer instead of an Activity completion phrase', () => {
   const speech = require('../public/js/frost/speechText');
   const resultSpeech = new Function('window',
-    `return function backgroundResultSpeech(resultSummary) {${extractFunction(app, 'backgroundResultSpeech')}}`)({
+    `return function backgroundResultSpeech(latest) {${extractFunction(app, 'backgroundResultSpeech')}}`)({
     FrostSpeechText: speech,
     Frost: { voiceController: {
       _cleanForSpeech: text => text.replace(/```[\s\S]*?```/g, ''),
     } },
   });
-  const result = 'The brief found three useful updates. '
-    + 'The next calendar item is tomorrow morning. '
-    + 'More details are available in Activity.';
-  assert.equal(resultSpeech(result), 'The brief found three useful updates. The next calendar item is tomorrow morning.');
-  assert.equal(resultSpeech(''), '');
-  assert.equal(resultSpeech('```json\n{"ok":true}\n```'), '');
+  const threeSentenceBrief = 'The brief found three useful updates. '
+    + 'The next calendar item is tomorrow morning. The task list has two open items.';
+  assert.equal(resultSpeech({ status: 'completed', result_summary: threeSentenceBrief }), threeSentenceBrief);
+  const fiveSentenceBrief = Array.from({ length: 5 }, (_, index) =>
+    `Finding ${index + 1} preserves enough detail to keep the complete final answer rather than cutting it short.`)
+    .join(' ');
+  assert(fiveSentenceBrief.split(/\s+/).length > 60);
+  assert.equal(resultSpeech({ status: 'completed', result_summary: fiveSentenceBrief }), fiveSentenceBrief,
+    'a five-sentence answer remains complete even when it exceeds sixty words');
+  const longerBrief = 'One finding. Two findings. Three findings. Four findings. Five findings. Six findings.';
+  assert.equal(resultSpeech({ status: 'completed', result_summary: longerBrief }),
+    'One finding. Two findings. Three findings. Four findings. Five findings...',
+    'only content beyond the five-sentence limit is shortened');
+  assert.equal(resultSpeech({ status: 'running', result_summary: threeSentenceBrief }), '',
+    'nonterminal task text cannot be presented as a final answer');
+  assert.equal(resultSpeech({ status: 'failed', result_summary: threeSentenceBrief }), '',
+    'failed task text cannot be presented as a final answer');
+  assert.equal(resultSpeech({ status: 'completed', result_summary: '' }), '');
+  assert.equal(resultSpeech({ status: 'completed', result_summary: '```json\n{"ok":true}\n```' }), '');
 
   const completionStart = app.indexOf('if (backgroundMode || unconfirmedOutcomeReported) {',
     app.indexOf('function doAgentTask('));
   const completionEnd = app.indexOf("document.dispatchEvent(new CustomEvent('frost-response'", completionStart);
   const completion = app.slice(completionStart, completionEnd);
-  assert.match(completion, /latest\.status === 'completed' && latest\.result_summary[\s\S]*?backgroundResultSpeech\(latest\.result_summary\)/);
+  assert.match(completion, /backgroundResultSpeech\(latest\)/);
   assert.doesNotMatch(completion, /nativeTurn && latest\.result_summary/,
     'background completion speech must not be restricted to native turns');
 });

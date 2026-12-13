@@ -12233,14 +12233,15 @@
         });
       }
 
-      function backgroundResultSpeech(resultSummary) {
-        if (typeof resultSummary !== 'string' || !resultSummary.trim()) return '';
+      function backgroundResultSpeech(latest) {
+        if (!latest || latest.status !== 'completed'
+            || typeof latest.result_summary !== 'string' || !latest.result_summary.trim()) return '';
         var speechText = window.FrostSpeechText;
-        if (!speechText || typeof speechText.shortenForSpeech !== 'function'
+        if (!speechText || typeof speechText.limitSentencesForSpeech !== 'function'
             || typeof speechText.hasSpeakableText !== 'function') {
           throw new Error('Frost speech text helpers are unavailable');
         }
-        var cleanResult = window.Frost?.voiceController?._cleanForSpeech?.(resultSummary.trim()) || '';
+        var cleanResult = window.Frost?.voiceController?._cleanForSpeech?.(latest.result_summary.trim()) || '';
         if (!cleanResult) return '';
         if (/^[{[]/.test(cleanResult)) {
           try {
@@ -12250,7 +12251,7 @@
             if (!(error instanceof SyntaxError)) throw error;
           }
         }
-        var shortened = speechText.shortenForSpeech(cleanResult);
+        var shortened = speechText.limitSentencesForSpeech(cleanResult, 5);
         return speechText.hasSpeakableText(shortened) ? shortened : '';
       }
 
@@ -14088,9 +14089,8 @@
                   var completionText = latest.status === 'completed'
                     ? backgroundPhrase(objective, latest.result_summary ? 'generic' : 'noResult', 'complete')
                     : backgroundPhrase(objective, 'generic', latest.status === 'cancelled' ? 'cancelled' : 'failed');
-                  if (latest.status === 'completed' && latest.result_summary) {
-                    completionText = backgroundResultSpeech(latest.result_summary) || completionText;
-                  }
+                  var resultSpeech = backgroundResultSpeech(latest);
+                  if (resultSpeech) completionText = resultSpeech;
                   document.dispatchEvent(new CustomEvent('frost-response', {
                     detail: { text: completionText, backgroundTask: true },
                   }));
