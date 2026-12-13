@@ -76,10 +76,16 @@ async function run() {
   let configReads = 0;
   let closed = 0;
   let configError;
+  let gatewayConfig = nativeConfig();
+  const warmerEnv = {
+    ATHENA_OLLAMA_WARMER_BASE_URL: 'http://localhost:10000/v1',
+    ATHENA_OLLAMA_WARMER_API_KEY: 'fixture-private-key',
+  };
   const loggedReports = [];
   const definition = vm.runInNewContext(initializer + '\nmodelWarmer;', {
     createModelWarmer: options => options,
     loadOpenclawWarmupTarget,
+    process: { env: warmerEnv },
     // The old initializer must reach the projection failure, not a missing VM binding.
     resolveOpenclawWarmupTarget,
     getGatewayEnv: () => ({}), DATA_DIR: 'fixture-directory', pkg: { version: 'fixture' },
@@ -92,7 +98,7 @@ async function run() {
           assert.equal(JSON.stringify(params), '{}');
           configReads++;
           if (configError) throw configError;
-          if (options.scopes.includes('operator.admin')) return nativeConfig();
+          if (options.scopes.includes('operator.admin')) return gatewayConfig;
           // Stock config-public-projection omits provider endpoints/models and load parameters.
           return { valid: true, config: {
             agents: { defaults: { model: { primary: target.modelRef } } },
@@ -134,6 +140,10 @@ async function run() {
   assert.equal(loggedReports.length, 2);
   assert.doesNotMatch(JSON.stringify([denied, deniedDiscovery.getStatus(), loggedReports]),
     /fixture-private-auth-error/);
+  gatewayConfig = nativeConfig();
+  gatewayConfig.config.models.providers.ollama.apiKey = '__OPENCLAW_REDACTED__';
+  assert.equal((await resolveTarget()).apiKey, warmerEnv.ATHENA_OLLAMA_WARMER_API_KEY,
+    'startup wiring supplies the explicitly configured private warmer credential');
   assert.deepEqual(buildWarmupBody(target), {
     model: target.model,
     messages: [{ role: 'user', content: 'ping' }],
@@ -229,6 +239,51 @@ async function run() {
     assert.doesNotMatch(JSON.stringify([report, unavailable.getStatus()]),
       /OLLAMA_API_KEY|REDACTED|localhost:10000/);
   }
+
+  const redactedConfig = nativeConfig();
+  redactedConfig.config.models.providers.ollama.apiKey = '__OPENCLAW_REDACTED__';
+  const privateCredential = { baseUrl: 'http://localhost:10000/v1', apiKey: 'fixture-private-key' };
+  for (const credential of [
+    { ...privateCredential, baseUrl: 'http://localhost:10001' },
+    { ...privateCredential, baseUrl: 'http://localhost:10000/other' },
+  ]) {
+    assert.throws(() => resolveOpenclawWarmupTarget(redactedConfig, credential),
+      /ollama_credential_endpoint_mismatch/);
+  }
+  assert.throws(() => resolveOpenclawWarmupTarget(redactedConfig, {
+    ...privateCredential, baseUrl: 'http://user:password@localhost:10000',
+  }), /ollama_credential_endpoint_invalid/);
+  assert.throws(() => resolveOpenclawWarmupTarget(redactedConfig, {
+    ...privateCredential, apiKey: '${OLLAMA_API_KEY}',
+  }), /ollama_api_key_unavailable/);
+  const privateRequests = [];
+  let privateReport;
+  const privateWarmer = createModelWarmer({
+    resolveTarget: () => loadOpenclawWarmupTarget(async () => ({
+      request: async () => redactedConfig, stop: () => {},
+    }), privateCredential),
+    fetchImpl: async (url, init) => {
+      privateRequests.push({ url, init });
+      if (init.method === 'POST') return response(200, { model: target.model, done: true });
+      return response(200, { models: privateRequests.length > 1 ? [{ name: target.model }] : [] });
+    },
+    onResult: result => { privateReport = result; },
+  });
+  assert.equal((await privateWarmer.warmOnce('startup')).outcome, 'warmed');
+  assert.deepEqual(privateRequests.map(({ init }) => init.method), ['GET', 'POST', 'GET']);
+  for (const { init } of privateRequests) {
+    assert.equal(init.headers.Authorization, 'Bearer fixture-private-key');
+    assert.equal(init.redirect, 'error');
+  }
+  assert.doesNotMatch(JSON.stringify([privateReport, privateWarmer.getStatus()]),
+    /fixture-private-key|localhost:10000/);
+  const mismatchWarmer = createModelWarmer({
+    resolveTarget: async () => resolveOpenclawWarmupTarget(redactedConfig, {
+      ...privateCredential, baseUrl: 'http://different-provider',
+    }),
+    fetchImpl: async () => { assert.fail('endpoint mismatch must not send credentials'); },
+  });
+  assert.equal((await mismatchWarmer.warmOnce()).failureReason, 'ollama_credential_endpoint_mismatch');
 
   let requestCount = 0;
   const noTarget = createModelWarmer({

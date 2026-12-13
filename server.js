@@ -8163,7 +8163,10 @@ const modelWarmer = createModelWarmer({
     env: getGatewayEnv(),
     dataDir: DATA_DIR,
     clientVersion: pkg.version,
-  })),
+  }), {
+    baseUrl: process.env.ATHENA_OLLAMA_WARMER_BASE_URL,
+    apiKey: process.env.ATHENA_OLLAMA_WARMER_API_KEY,
+  }),
   onResult: (r) => {
     const report = {
       purpose: r.purpose,

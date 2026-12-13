@@ -87,9 +87,16 @@ with `operator.admin`: stock `operator.read` configuration and `models.list`
 intentionally omit the provider endpoint and native load parameters. It requires
 an existing cached admin grant and verifies the server's granted scope; it does
 not create an identity or change pairing/grants. Other Gateway clients retain
-their own scopes. Missing authorization, unresolved settings or redacted
-credentials fail closed before any Ollama request. Config snapshots and
-credentials are never included in warmer logs or status.
+their own scopes. Missing authorization or unresolved settings fail closed before any Ollama request.
+When the provider credential is redacted by `config.get`, an operator may
+privately configure `ATHENA_OLLAMA_WARMER_API_KEY` and
+`ATHENA_OLLAMA_WARMER_BASE_URL` in the Athena environment. The URL must match
+the configured Ollama provider URL (an optional trailing `/v1` is equivalent);
+otherwise the warmer fails closed. Use a credential authorized for that
+provider and protect it as a secret. The warmer sends it to the matched
+provider for residency checks and warm-up, without following redirects.
+Without that private credential, redacted credentials still fail closed.
+Config snapshots and credentials are never included in warmer logs or status.
 
 For an explicitly selected fast/depth arrangement, configure the stock
 `agents.entries.main.model.primary` as the fast model and
