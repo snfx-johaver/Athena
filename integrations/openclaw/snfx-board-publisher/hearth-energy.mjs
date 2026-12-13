@@ -183,13 +183,16 @@ export async function readHearthEnergy({ fixed, period, signal, check,
     const currency = typeof config.currency === "string" && config.currency ? config.currency : null;
     const costFor = id => {
       const costMeta = meta(id);
-      if (!id || !costMeta?.has_sum || !currency || costMeta.unit_of_measurement !== currency) return null;
+      if (!id || !costMeta?.has_sum || !currency || costMeta.statistics_unit_of_measurement !== currency) return null;
       const cost = summarize(stats[id], range);
       return { amount: cost.value, currency, complete: cost.complete, recorded_through: cost.recorded_through };
     };
     const values = meters.map(meter => {
       const energyMeta = meta(meter.statistic_id);
-      if (!energyMeta?.has_sum || !energyUnits.has(energyMeta.unit_of_measurement)) fail("energy statistic unit unavailable");
+      if (!energyMeta) fail("energy statistic metadata missing");
+      if (!energyMeta.has_sum) fail("energy statistic sum unavailable");
+      if (energyMeta.statistics_unit_of_measurement == null) fail("energy statistic unit missing");
+      if (!energyUnits.has(energyMeta.statistics_unit_of_measurement)) fail("energy statistic unit unsupported");
       const energy = summarize(stats[meter.statistic_id], range);
       return { kind: meter.kind, statistic_id: meter.statistic_id,
         kwh: energy.value, complete: energy.complete, recorded_through: energy.recorded_through,
