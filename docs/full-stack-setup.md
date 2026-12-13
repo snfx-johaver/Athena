@@ -82,6 +82,14 @@ requires explicit numeric context and batch settings; it skips with a warning
 if those cannot be resolved, rather than loading at Ollama's environment
 defaults or the model's advertised context window. Only its output bound is
 reduced to one token. Its bounded attempt runs independently of server startup.
+The warmer's short-lived paired Gateway connection reads only `config.get`
+with `operator.admin`: stock `operator.read` configuration and `models.list`
+intentionally omit the provider endpoint and native load parameters. It requires
+an existing cached admin grant and verifies the server's granted scope; it does
+not create an identity or change pairing/grants. Other Gateway clients retain
+their own scopes. Missing authorization, unresolved settings or redacted
+credentials fail closed before any Ollama request. Config snapshots and
+credentials are never included in warmer logs or status.
 
 For an explicitly selected fast/depth arrangement, configure the stock
 `agents.entries.main.model.primary` as the fast model and
