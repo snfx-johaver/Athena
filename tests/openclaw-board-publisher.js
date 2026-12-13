@@ -236,12 +236,15 @@ async function testHearthAssist() {
         'gas-standing': 'sensor.must_not_read_gas_cost',
       } } : {}) };
       else if (request.type === 'recorder/get_statistics_metadata') result = [
-        { statistic_id: 'sensor.fixture_energy', has_sum: true,
-          unit_of_measurement: energyMode === 'wrong-unit' ? 'm3' : 'Wh' },
+        ...(energyMode === 'missing-metadata' ? [] : [{
+          statistic_id: 'sensor.fixture_energy', has_sum: energyMode !== 'not-sum',
+          ...(energyMode === 'legacy-unit' ? { unit_of_measurement: 'Wh' }
+            : { statistics_unit_of_measurement: energyMode === 'wrong-unit' ? 'm3' : 'Wh' }),
+        }]),
         { statistic_id: 'sensor.fixture_cost', has_sum: true,
-          unit_of_measurement: energyMode === 'foreign-currency' ? 'USD' : 'EUR' },
+          statistics_unit_of_measurement: energyMode === 'foreign-currency' ? 'USD' : 'EUR' },
         ...(fixedSensor ? [{ statistic_id: 'sensor.fixture_fixed_cost', has_sum: true,
-          unit_of_measurement: energyMode === 'fixed-foreign' ? 'USD' : 'EUR' }] : []),
+          statistics_unit_of_measurement: energyMode === 'fixed-foreign' ? 'USD' : 'EUR' }] : []),
       ];
       else if (request.type === 'recorder/statistics_during_period') {
         const ids = ['sensor.fixture_energy', 'sensor.fixture_cost',
@@ -473,7 +476,16 @@ async function testHearthAssist() {
   energyResult = await readEnergy();
   assert.equal(energyResult.meters[0].kwh, 1.5);
   assert.equal(energyResult.meters[0].complete, false);
-  for (energyMode of ['auth', 'denied', 'wrong-unit', 'overlap', 'malformed', 'stale', 'disabled']) {
+  for (const [fixture, expected] of [
+    ['wrong-unit', /energy statistic unit unsupported/],
+    ['missing-metadata', /energy statistic metadata missing/],
+    ['not-sum', /energy statistic sum unavailable/],
+    ['legacy-unit', /energy statistic unit missing/],
+  ]) {
+    energyMode = fixture;
+    await assert.rejects(() => readEnergy(), expected);
+  }
+  for (energyMode of ['auth', 'denied', 'overlap', 'malformed', 'stale', 'disabled']) {
     await assert.rejects(() => readEnergy(), /HEARTH/);
     current = true;
     config.plugins.entries['snfx-board-publisher'].config.hearthEnergy = true;
