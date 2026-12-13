@@ -144,29 +144,28 @@ The only source is the existing resolved private
 explicit disablement, OAuth/SecretRefs, process transports, URL credentials,
 query/fragment and extra headers are unsupported and fail closed. No values are
 copied into plugin configuration or model arguments. The existing
-`toolFilter.include` must contain exactly the nine operation names below.
+`toolFilter.include` must retain the nine native operation names:
+`homeassistant__GetLiveContext`, `intent__HassTurnOn`, `intent__HassTurnOff`,
+`intent__HassSetPosition`, `intent__HassStopMoving`, `light__HassLightSet`,
+`climate__HassClimateSetTemperature`, `fan__HassFanSetSpeed` and
+`llm__GetDateTime`. This source filter is not the HEARTH tool allowlist.
 The source binding is rechecked before every HTTP request and after the result;
 redirects are refused, one invocation has a ten-second deadline, reconnect retries
 are disabled and at most one `tools/call` may be sent. Uncertain outcomes are
 errors and must not be automatically retried.
 
 Call shape: `{ operation: "<exact native name>", arguments: { ...nativeArgs } }`.
-The nine choices are `homeassistant__GetLiveContext`, `intent__HassTurnOn`,
-`intent__HassTurnOff`, `intent__HassSetPosition`, `intent__HassStopMoving`,
-`light__HassLightSet`, `climate__HassClimateSetTemperature`,
-`fan__HassFanSetSpeed` and `llm__GetDateTime`. Native argument types, required
-fields and ranges remain distinct; unknown arguments are refused, with defensive
-limits of 1,000 characters per string and 100 array entries. The endpoint's
-selected schema must still match before dispatch. TurnOn opens and TurnOff
-closes; cover `garage`/`gate`/`door` availability is retained, not actuated by
-source qualification. There is no service/HTTP/URL/header escape.
+HEARTH can invoke only `homeassistant__GetLiveContext`, `llm__GetDateTime`
+and the separately authorized `energy_statistics`; control operations are
+rejected before dispatch. Unknown arguments are refused, with defensive limits
+of 1,000 characters per string and 100 array entries. The endpoint's selected
+schema must still match before dispatch. There is no service/HTTP/URL/header
+escape. This restriction applies only to the HEARTH wrapper, not other personas.
 
-Native conversation exposure remains the targeting boundary. Before any live
-activation, the operator must confirm that all locks, alarm control panels,
-scripts and scenes are unexposed. Explicit protected selectors are also refused
-locally; fuzzy names and area/floor resolution remain native, never broadened or
-resolved through direct services. Source fixture tests cannot establish live
-exposure or installed SDK approval enforcement.
+Separate native HA MCP tools require effective per-HEARTH denial and live
+inventory verification; this wrapper restriction does not enforce that policy.
+Before enabling any separate direct-control path, verify that HA Assist excludes
+locks, alarms, doors and garages. Source fixtures cannot establish live exposure.
 
 During a separately authorized configuration lease, prepare exactly eight
 HEARTH tools: `weather_inspect`, `presentation_present_widget`, `session_status`,

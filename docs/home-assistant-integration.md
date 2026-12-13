@@ -263,6 +263,19 @@ the existing general MCP configuration. The HA browser/deep-link URL is not the
 MCP endpoint. Clearing a dedicated endpoint can permit the general MCP fallback;
 it is not a global native-access kill switch.
 
+HEARTH voice control is disabled unless the app process has
+`ATHENA_HEARTH_ASSIST_CONTROL_QUALIFIED=true`. Set that private operator flag
+only after verifying the selected HA Assist account exposes no actuable domains
+other than lights and switches, and HEARTH's effective native tools cannot
+mutate HA. Recheck after any exposure, policy, account or deployment change.
+The flag records operator qualification; it does not inspect HA exposure.
+The app requires a dedicated MCP endpoint and bearer on the same origin as the
+configured HA URL. The bearer must also be authorized for HA's
+`/api/conversation/process`; MCP access alone does not establish that. Missing
+qualification, connection or authorization fails closed. Control requests
+are sent once; an uncertain outcome requires checking the device, not retrying.
+Native conversation history does not currently persist these direct turns.
+
 Legacy mapped reads use fixed bounded entity reads/templates, not browser
 templates. The separate `/api/frost/widgets/data` aggregate reader retains its
 existing broader discovery behavior; the mapped reader's only-configured-IDs

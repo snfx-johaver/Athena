@@ -20,7 +20,7 @@
       },
       "hearthAssist": {
         "type": "boolean",
-        "description": "Opt-in HEARTH-only wrapper for nine native Assist operations and separately authorized read-only energy statistics using fixed mcp.servers.haassist configuration; does not grant tools or migrate policy."
+        "description": "Opt-in HEARTH-only read-only Assist state and time wrapper with separately authorized energy statistics using fixed mcp.servers.haassist configuration; does not grant tools or migrate policy."
       },
       "hearthEnergy": {
         "type": "boolean",

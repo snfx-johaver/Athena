@@ -3821,6 +3821,24 @@ app.use('/api/frost/home-automation', requireAuth, verifyCsrfUnsafe,
     onError: details => logger.warn('app', 'Home Automation widget request failed', details),
     audit: (req, operation) => dal.audit.log(req.session.username, 'home-automation.' + operation, {}, req.ip),
   }));
+const voiceHomeControl = require('./lib/voiceHomeControl').createVoiceHomeControl({
+  readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
+  resolveConnection: () => resolveHomeAssistantTelemetryConfig({
+    settings: normalizeSettingsStore(readJSON('settings.json')).settings,
+    env: process.env, decrypt, resolveMcpServers,
+  }),
+  enabled: () => productModules.isEnabled('home-automation'),
+  qualified: () => process.env.ATHENA_HEARTH_ASSIST_CONTROL_QUALIFIED === 'true',
+});
+app.post('/api/frost/home-automation/voice-control', requireAuth, verifyCsrfUnsafe, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    res.json(await voiceHomeControl.execute(req.session.username, req.body));
+  } catch (error) {
+    logger.warn('app', 'HEARTH voice home control failed', { code: error.code || 'unavailable' });
+    res.status(error.status || 503).json({ error: error.code || 'home-voice-control-unavailable' });
+  }
+});
 let moduleServer = null;
 let moduleSessionParser = null;
 const communicationError = details => logger.warn('app', 'Communication operation failed', details);

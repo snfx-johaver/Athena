@@ -296,12 +296,12 @@ async function testHearthAssist() {
         result = { tools: Object.entries(ASSIST_SCHEMAS).map(([name, inputSchema]) => ({
           name, inputSchema: structuredClone(inputSchema),
         })) };
-        if (mode === 'schema-drift') result.tools.find(tool => tool.name === 'light__HassLightSet')
-          .inputSchema.properties.brightness.maximum = 255;
+        if (mode === 'schema-drift') result.tools.find(tool => tool.name === 'homeassistant__GetLiveContext')
+          .inputSchema.properties.name.type = 'number';
         if (mode === 'stale-before-send') current = false;
       } else if (request.method === 'tools/call') {
-        assert.ok(['light__HassLightSet', 'homeassistant__GetLiveContext'].includes(request.params.name),
-          'No garage or other fixture device actuation is sent');
+        assert.equal(request.params.name, 'homeassistant__GetLiveContext',
+          'No fixture device actuation is sent');
         result = mode === 'malformed-result' ? { content: [] }
           : { content: [{ type: 'text', text: '{"fixture":"light observed"}' }],
             ...(mode === 'native-error' ? { isError: true } : {}) };
@@ -320,41 +320,34 @@ async function testHearthAssist() {
   const hook = { ...context, runId: 'fixture-run' };
   const tool = definition.create(context);
   assert.equal(tool.catalogMode, 'direct-only');
-  assert.equal(tool.parameters.oneOf.length, 10);
-  for (const operation of ['intent__HassTurnOn', 'intent__HassTurnOff',
-    'intent__HassSetPosition', 'intent__HassStopMoving']) {
-    const schema = tool.parameters.oneOf.find(part => part.properties.operation.const === operation);
-    for (const device of ['garage', 'gate', 'door']) {
-      assert.ok(schema.properties.arguments.properties.device_class.items.enum.includes(device));
-    }
-  }
-  const light = { operation: 'light__HassLightSet', arguments: { name: 'Fixture lamp',
-    domain: ['light'], brightness: 50, color: 'red', temperature: 3000 } };
-  function prepare(params = light, hookContext = hook) {
+  assert.deepEqual(tool.parameters.properties.operation.enum,
+    ['homeassistant__GetLiveContext', 'llm__GetDateTime', 'energy_statistics']);
+  const read = { operation: 'homeassistant__GetLiveContext', arguments: { domain: ['light'], area: 'Fixture' } };
+  function prepare(params = read, hookContext = hook) {
     return tool.prepareBeforeToolCallParams(params, { toolCallId: 'fixture-call', hookContext });
   }
-  function finalize(params = light) {
+  function finalize(params = read) {
     const prepared = prepare(params);
     return tool.finalizeBeforeToolCallParams(structuredClone(prepared), prepared);
   }
-  async function invoke(params = light) {
+  async function invoke(params = read) {
     return tool.execute('fixture-call', finalize(params));
   }
   assert.equal((await invoke()).isError, undefined);
   const sent = requests.find(request => request.method === 'tools/call');
-  assert.deepEqual(sent.params, { name: light.operation, arguments: light.arguments });
-  await invoke({ operation: 'homeassistant__GetLiveContext', arguments: { domain: ['light'], area: 'Fixture' } });
+  assert.deepEqual(sent.params, { name: read.operation, arguments: read.arguments });
   for (const params of [
     { operation: 'ha_call_service', arguments: {} },
-    { ...light, url: 'https://foreign.invalid' }, { ...light, headers: {} },
-    { ...light, arguments: { ...light.arguments, url: 'https://foreign.invalid' } },
-    { ...light, arguments: { ...light.arguments, headers: {} } },
-    { ...light, arguments: { brightness: 101 } },
-    { ...light, arguments: { brightness: 0.5 } },
-    { operation: 'intent__HassSetPosition', arguments: { position: -1 } },
-    { operation: 'intent__HassSetPosition', arguments: { position: 100.5 } },
+    { ...read, url: 'https://foreign.invalid' }, { ...read, headers: {} },
+    { ...read, arguments: { ...read.arguments, url: 'https://foreign.invalid' } },
+    { ...read, arguments: { ...read.arguments, headers: {} } },
+    { operation: 'intent__HassTurnOn', arguments: { name: 'Fixture lamp' } },
+    { operation: 'intent__HassTurnOff', arguments: { name: 'Fixture lamp' } },
+    { operation: 'intent__HassSetPosition', arguments: { position: 50 } },
+    { operation: 'intent__HassStopMoving', arguments: {} },
+    { operation: 'light__HassLightSet', arguments: { brightness: 50 } },
     { operation: 'climate__HassClimateSetTemperature', arguments: {} },
-    { operation: 'fan__HassFanSetSpeed', arguments: { percentage: 101 } },
+    { operation: 'fan__HassFanSetSpeed', arguments: { percentage: 50 } },
     ...['lock', 'alarm_control_panel', 'script', 'scene'].flatMap(domain => [
       { operation: 'intent__HassTurnOn', arguments: { domain: [domain] } },
       { operation: 'intent__HassTurnOff', arguments: { name: `${domain}.fixture` } },
@@ -364,16 +357,11 @@ async function testHearthAssist() {
     assert.throws(() => prepare(params));
     assert.equal(requests.length, before);
   }
-  for (const args of [{ position: 0 }, { position: 100 }]) prepare({
-    operation: 'intent__HassSetPosition', arguments: args,
-  });
-  prepare({ operation: 'fan__HassFanSetSpeed', arguments: { percentage: 100 } });
-  prepare({ operation: 'climate__HassClimateSetTemperature', arguments: { temperature: 20.5 } });
   for (const field of ['agentId', 'sessionId', 'sessionKey', 'runId']) {
-    assert.throws(() => prepare(light, { ...hook, [field]: field === 'runId' ? '' : 'foreign' }));
+    assert.throws(() => prepare(read, { ...hook, [field]: field === 'runId' ? '' : 'foreign' }));
   }
   assert.throws(() => definition.create({ ...context, agentId: 'nexus' })
-    .prepareBeforeToolCallParams(light, { toolCallId: 'fixture-call', hookContext: hook }));
+    .prepareBeforeToolCallParams(read, { toolCallId: 'fixture-call', hookContext: hook }));
   current = false;
   assert.throws(() => prepare());
   current = true;
@@ -385,14 +373,14 @@ async function testHearthAssist() {
   await tool.execute('fixture-call', p);
   await assert.rejects(() => tool.execute('fixture-call', p), /consumed/);
   p = finalize();
-  p.arguments.brightness = 1;
+  p.arguments.area = 'other fixture';
   await assert.rejects(() => tool.execute('fixture-call', p), /changed/);
   p = finalize();
   config.mcp.servers.haassist.headers.Authorization = 'Bearer CHANGED_FIXTURE';
   await assert.rejects(() => tool.execute('fixture-call', p), /configured source changed/);
   config.mcp.servers.haassist.headers.Authorization = 'Bearer SYNTHETIC_FIXTURE_ONLY';
   const abort = new AbortController();
-  p = tool.prepareBeforeToolCallParams(light, { toolCallId: 'fixture-call', hookContext: hook, signal: abort.signal });
+  p = tool.prepareBeforeToolCallParams(read, { toolCallId: 'fixture-call', hookContext: hook, signal: abort.signal });
   p = tool.finalizeBeforeToolCallParams(p, p);
   abort.abort();
   await assert.rejects(() => tool.execute('fixture-call', p));
@@ -480,7 +468,7 @@ async function testHearthAssist() {
   config.mcp.servers.haassist.toolFilter.include = operations;
   config.plugins.entries['snfx-board-publisher'].config.hearthAssist = false;
   assert.throws(() => prepare(), /disabled/);
-  console.log('  ok  HEARTH Assist: native SDK light/read; energy kWh/cost, timezone/DST, unavailable/partial data, opt-in and stale-authority fixtures');
+  console.log('  ok  HEARTH Assist: read only; energy kWh/cost, timezone/DST, unavailable/partial data, opt-in and stale-authority fixtures');
 }
 
 async function main() {

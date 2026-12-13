@@ -33,8 +33,11 @@ export const ASSIST_SCHEMAS = {
 const toolName = "hearth_assist";
 const energyOperation = "energy_statistics";
 const energySchema = object({ period: { type: "string", enum: ["today", "this_week", "last_week"] } }, ["period"]);
-const operationSchemas = { ...ASSIST_SCHEMAS, [energyOperation]: energySchema };
-const protectedTarget = /(?:^|[^a-z0-9_])(lock|alarm_control_panel|script|scene)(?:[._]|$|[^a-z0-9_])/i;
+const operationSchemas = {
+  homeassistant__GetLiveContext: ASSIST_SCHEMAS.homeassistant__GetLiveContext,
+  llm__GetDateTime: ASSIST_SCHEMAS.llm__GetDateTime,
+  [energyOperation]: energySchema,
+};
 const fail = message => { throw new Error(`HEARTH Assist: ${message}`); };
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const canonical = value => JSON.stringify(value, (_key, item) => record(item)
@@ -64,11 +67,6 @@ function validate(params) {
   if (!record(params) || Object.keys(params).sort().join(",") !== "arguments,operation"
       || !Object.hasOwn(operationSchemas, params.operation)
       || !valid(params.arguments, operationSchemas[params.operation])) fail("invalid native operation or arguments");
-  if (!["homeassistant__GetLiveContext", "llm__GetDateTime"].includes(params.operation)
-      && ["name", "area", "floor", "domain"].some(key => {
-        const values = Array.isArray(params.arguments[key]) ? params.arguments[key] : [params.arguments[key]];
-        return values.some(value => typeof value === "string" && protectedTarget.test(value));
-      })) fail("protected-device control is forbidden");
 }
 
 function source(api) {
@@ -119,10 +117,7 @@ export function registerHearthAssist(api, {
       return {
         name: toolName,
         catalogMode: "direct-only",
-        description: "Use only native Home Assistant Assist operations on exposed devices. "
-          + "TurnOn opens, TurnOff closes; garage/gate/door remain native cover targets. "
-          + "Position, stop, light dimming/color, temperature and fan speed are distinct operations. "
-          + "Locks, alarms, scripts and scenes cannot be controlled. Native exposure decides targets. "
+        description: "Read Home Assistant state or date/time; device control is unavailable through this tool. "
           + "For energy questions use energy_statistics with today, this_week or last_week and answer directly, no handoff. "
           + "Read-only Home Assistant long-term electricity kWh and recorded costs, when enabled; weeks start Monday in HA timezone. "
           + "Report partial/unavailable data, never invent zero or confuse grid import with whole-home consumption. "

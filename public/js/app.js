@@ -12324,6 +12324,35 @@
             if (generation !== browserConversationGeneration || signal?.aborted) {
               throw new Error('Conversation changed before the voice question was submitted.');
             }
+            if (experience === 'chat' && currentNativeAgentId === 'hearth' && !attachments.length
+                && window.FrostVoiceHomeControl.classify(text)) {
+              var homeConversationId = currentConversationId;
+              var csrf = window.snfxCsrfToken() || await window.snfxRefreshCsrfToken();
+              if (!csrf || generation !== browserConversationGeneration || signal?.aborted
+                  || homeConversationId !== currentConversationId || !homeConversationId) {
+                throw new Error('Home control was not started because the conversation changed.');
+              }
+              var homeResponse = await fetch('/api/frost/home-automation/voice-control', {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+                body: JSON.stringify({ conversationId: homeConversationId, turnId: createNativeTurnId(), text: text }),
+                signal: signal,
+              });
+              var homeResult = await homeResponse.json();
+              if (!homeResponse.ok || homeResult.status !== 'completed' || !homeResult.result_summary) {
+                throw new Error('Home control failed or its outcome is unknown. Check the device before retrying.');
+              }
+              if (generation !== browserConversationGeneration || homeConversationId !== currentConversationId) {
+                throw new Error('The conversation changed while the home control was running.');
+              }
+              var lastHomeMessage = chatHistory[chatHistory.length - 1];
+              if (!lastHomeMessage || lastHomeMessage.role !== 'user' || lastHomeMessage.content !== text) {
+                chatHistory.push({ role: 'user', content: text, channel: 'agent' });
+              }
+              appendMessage('assistant', homeResult.result_summary);
+              chatHistory.push({ role: 'assistant', content: homeResult.result_summary, channel: 'agent' });
+              return homeResult;
+            }
             var navigation = !attachments.length && backgroundTasksOn
               && !window.SNFXNativeBrowser?.isCloseCommand(text)
               ? queueNativeBrowserNavigation(text, 'voice')

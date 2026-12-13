@@ -27,13 +27,14 @@ function clientFunction(name, source = app) {
 
 function client(query, mode, provider, source = app) {
   const calls = [];
-  const window = { FrostPersona: persona, FrostSourcePolicy: require('../public/js/frost/sourcePolicy') };
+  const window = { FrostPersona: persona, FrostSourcePolicy: require('../public/js/frost/sourcePolicy'),
+    FrostVoiceHomeControl: require('../public/js/frost/voiceHomeControl') };
   const context = {
     window, Promise,
     historyClearGeneration: 1, historyClearing: false,
     handoffRoutingInFlight: 0, handoffSubmissionGeneration: 0,
     inputEl: { value: query, style: {} }, sendBtn: {},
-    isStreaming: false, interactionMode: mode, currentProvider: provider,
+    isStreaming: false, interactionMode: mode, currentProvider: provider, currentNativeAgentId: 'hearth',
     chatHistory: [], activeBrowserTask: null, isSearchEnabled: true, isMcpEnabled: true,
     appendMessage: (...args) => calls.push(['message', ...args]),
     persistDurableMessage() {}, boundSearchContext() {},
@@ -214,6 +215,32 @@ function serverContext() {
       await pending;
       assert.equal(run.context.handoffRoutingInFlight, 0, surface + ': routing completion clears its own hold');
     }
+  });
+
+  await check('voice home controls bypass native model routing and non-controls stay on it', async () => {
+    const run = client('', 'agent', 'openclaw');
+    run.window.SNFXNativeAgentModeEnabled = true;
+    run.window.snfxCsrfToken = () => 'fixture-csrf';
+    Object.assign(run.context, {
+      experience: 'chat', browserConversationGeneration: 1, currentConversationId: 'fixture-conversation',
+      nativeComposer: { prepare: () => [] }, createNativeTurnId: () => 'fixture-turn',
+      tryNativeBrowserNavigation: () => null,
+      doAgentTask: () => { run.calls.push(['task']); return { status: 'completed' }; },
+      fetch: async (url, options) => {
+        run.calls.push(['home', url, JSON.parse(options.body)]);
+        return { ok: true, json: async () => ({ status: 'completed', result_summary: 'Done.' }) };
+      },
+    });
+    const result = await run.window._frostTryAgentTask('office alex on');
+    assert.equal(result.result_summary, 'Done.');
+    assert.equal(run.calls.filter(call => call[0] === 'task').length, 0);
+    assert.deepEqual(run.calls.find(call => call[0] === 'home').slice(1), [
+      '/api/frost/home-automation/voice-control',
+      { conversationId: 'fixture-conversation', turnId: 'fixture-turn', text: 'office alex on' },
+    ]);
+    await run.window._frostTryAgentTask('how much energy did we use this week');
+    assert.equal(run.calls.filter(call => call[0] === 'home').length, 1);
+    assert.equal(run.calls.filter(call => call[0] === 'task').length, 1);
   });
 
   await check('background status commands interrupt reports before typed or voice command handling', async () => {

@@ -1263,7 +1263,8 @@ async function voiceTransportControl(source, native) {
         let acknowledgements = 0;
         const text = delegated ? 'Ask ATLAS to research the topic' : 'Read-only research question';
         const context = vm.createContext({
-          window: { SNFXNativeAgentModeEnabled: true, FrostPersona: { simpleCommandKind: () => null } },
+          window: { SNFXNativeAgentModeEnabled: true, FrostPersona: { simpleCommandKind: () => null },
+            FrostVoiceHomeControl: require('../public/js/frost/voiceHomeControl') },
           experience, forgeCodePath: 'quick', backgroundTasksEnabled: true,
           handoffSubmissionGeneration: 0, handoffRoutingInFlight: 0,
           historyClearGeneration: 0, browserConversationGeneration: 0,
@@ -1273,7 +1274,7 @@ async function voiceTransportControl(source, native) {
           queueNativeBrowserNavigation: () => null, tryNativeBrowserNavigation: () => null,
           isExplicitBrowserTask: () => false, appendMessage() {}, persistDurableMessage() {},
           resolveMcpTurnRoute: async () => ({ route }), isMcpRoutingFailure: () => false,
-          currentProvider: 'openclaw', publishRequestPath() {}, doChat: async () => {},
+          currentProvider: 'openclaw', currentNativeAgentId: 'hearth', publishRequestPath() {}, doChat: async () => {},
           doAgentTask: (...args) => { tasks.push(args); return Promise.resolve({ status: 'done' }); },
           acknowledgeBackgroundTask: task => { acknowledgements++; return task; },
         });
