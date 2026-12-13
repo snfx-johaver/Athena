@@ -1393,7 +1393,7 @@ async function assertWakeGreeting() {
   const greeting = controllerSource.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m);
   assert(wakePanel && greeting, 'actual wake greeting entry and capture arbitration must exist');
   const greet = vm.runInNewContext(`({${greeting[0]}}).greet`);
-  let greetingOptions, greetingTask, paused = false;
+  let greetingOptions, greetingTask, paused = false, wakeSessions = 0;
   const controller = {
     beginConversation() { this.conversationActive = true; },
     _pauseTriggerSources() { paused = true; },
@@ -1402,13 +1402,18 @@ async function assertWakeGreeting() {
     greet(resolveGreeting) { greetingTask = greet.call(this, resolveGreeting); return greetingTask; },
   };
   vm.runInNewContext(wakePanel[0] + '\nopenWakePanel();', {
-    panel: null, orb: null, window: { FrostWakeProfiles: require('../public/js/frost/wakeProfiles') }, setStatus() {}, URLSearchParams, fetch,
+    panel: null, orb: null, window: {
+      FrostWakeProfiles: require('../public/js/frost/wakeProfiles'),
+      async _frostStartWakeConversation() { wakeSessions++; return () => true; },
+    }, setStatus() {}, URLSearchParams, fetch,
     VOICE_CONFIG: { WAKE_PROFILES: require('../public/js/frost/wakeProfiles').defaults() },
-    sharedFetchWithDeadline: async () => ({ ok: true, data: { text: 'Hello, Reader.' } }),
+    sharedFetchWithDeadline: async () => ({ ok: true,
+      data: { source: 'athena-wake-communication', items: ['One upcoming appointment.'] } }),
     voiceController: controller,
   });
   assert(paused, 'wake capture must pause before asynchronous greeting resolution');
   await greetingTask;
+  assert.equal(wakeSessions, 1, 'wake entry must open exactly one fresh conversation before greeting');
   assert.equal(greetingOptions.allowBargeIn, false, 'wake entry must disable greeting self-capture');
 }
 const cleanMethod = controllerSource.match(/^  _cleanForSpeech\(text\) \{[\s\S]*?^  \}/m);
@@ -1518,6 +1523,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
       snfxCsrfToken: () => '',
       _frostSetSpeaking() {}, _frostSetAudioLevel() {},
       FrostChatStream: require('../public/js/frost/chatStream'),
+      FrostSpeechText: require('../public/js/frost/speechText'),
     },
     document: { createElement: element },
     EventSource: function() {},
@@ -1573,7 +1579,8 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
     return sandbox.fetch(url, options);
   };
   vm.createContext(sandbox);
-  const visibility = ['agentTaskVisibility', 'delegatedAgentLabel', 'syncStopResponseControl', 'stripAssistantStatusBlocks'].map(name => {
+  const visibility = ['agentTaskVisibility', 'delegatedAgentLabel', 'syncStopResponseControl',
+    'stripAssistantStatusBlocks', 'backgroundResultSpeech'].map(name => {
     const fn = source.match(new RegExp(`      function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n      \\}`));
     assert(fn, `${name} must be extracted from the actual app`);
     return fn[0];
@@ -1998,15 +2005,16 @@ async function appPendingControls(source) {
       ['A complete short answer.', 'A complete short answer.'],
       [Array(60).fill('word').join(' '), Array(60).fill('word').join(' ')],
       [Array(61).fill('word').join(' '),
-        Array(35).fill('word').join(' ') + '... Done. Details are in Activity.'],
+        Array(61).fill('word').join(' ')],
       ['One clear sentence. ' + Array(65).fill('detail').join(' '),
-        'One clear sentence. Done. Details are in Activity.'],
+        'One clear sentence. ' + Array(65).fill('detail').join(' ')],
+      ['One. Two. Three. Four. Five. Six.', 'One. Two. Three. Four. Five...'],
       ['The command returned data.\n```json\n' + 'x'.repeat(100) + '\n```',
-        'The command returned data. Done. Details are in Activity.'],
+        'The command returned data.'],
       ['```json\n' + 'x'.repeat(100) + '\n```',
-        'The task returned detailed tool output. Done. Details are in Activity.'],
+        'Done. Details are in Activity.'],
       [JSON.stringify({ records: [1, 2, 3] }),
-        'The task returned detailed tool output. Done. Details are in Activity.'],
+        'Done. Details are in Activity.'],
     ]) {
       const native = appHarness(source, false, true);
       const started = native.sandbox.doAgentTask('A question.', surface, 'openclaw');
@@ -2024,7 +2032,7 @@ async function appPendingControls(source) {
         repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
       await started;
       assert.equal(native.events.filter(event => event.type === 'frost-response').at(-1).detail.text, expected,
-        'detached native completion must speak the answer or a bounded summary');
+        'detached native completion must preserve the answer through five sentences, without reading tool data');
       assert(native.messages[0].children.some(child => child.tagName === 'br'),
         'native activity must start on its own line');
     }
