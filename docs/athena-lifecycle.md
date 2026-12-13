@@ -299,6 +299,10 @@ archive SHA-256 and exact compressed byte counts, uploads all assets to a draft,
 and only then publishes the release. Failed packaging does not publish an
 incomplete "latest" release. Keep the signing key away from the app and instance.
 
+Production JavaScript is cached as immutable for seven days. When changing a
+client module, bump its versioned import and the importing entrypoint references
+in both HTML pages so existing browsers actually load the released behavior.
+
 The former Linux-only exception for **GHSA-ghv9-86vm-4v8m expired on
 2026-12-03 00:00 UTC** and has not been extended. The application now pins
 `cross-spawn` 7.1.2 to upstream commit
