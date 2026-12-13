@@ -243,8 +243,10 @@ conversation-access or prompt-injection permissions remain disabled.
 The optional publisher setting `hearthClock: true` adds a HEARTH-only local
 date and time snapshot after the turn's prompt via `appendContext`, keeping
 the clock out of its prefix and system context. It uses
-`agents.defaults.userTimezone`, or the host timezone when unset, and requires
-the publisher's existing conversation and prompt-modification permissions.
+`agents.defaults.userTimezone`, or the host timezone when unset, and includes
+the local timezone name and current UTC offset. Configure `Europe/Amsterdam`
+for Amsterdam local time. It requires the publisher's existing conversation
+and prompt-modification permissions.
 It is a prompt-preparation snapshot, not a continuously updated clock. Plugin
 installation, hook permissions and live model delivery must be verified
 separately; the setting is off by default.

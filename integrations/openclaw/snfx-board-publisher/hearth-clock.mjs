@@ -11,10 +11,15 @@ export function registerHearthClock(api, { now = () => new Date() } = {}) {
     const timeZone = configuredZone === undefined
       ? Intl.DateTimeFormat().resolvedOptions().timeZone : configuredZone;
     if (typeof timeZone !== "string" || !timeZone) throw new Error("HEARTH clock timezone unavailable");
+    const instant = now();
     const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
-      timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+      timeZone, weekday: "long", year: "numeric", month: "long", day: "numeric",
       hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-    }).formatToParts(now()).map(part => [part.type, part.value]));
-    return { appendContext: `At this turn's prompt preparation, the local date and time is ${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second} (${timeZone}). This is a snapshot, not a live clock.` };
+      timeZoneName: "short",
+    }).formatToParts(instant).map(part => [part.type, part.value]));
+    const offset = new Intl.DateTimeFormat("en-GB", {
+      timeZone, timeZoneName: "shortOffset",
+    }).formatToParts(instant).find(part => part.type === "timeZoneName").value.replace(/^GMT/, "UTC");
+    return { appendContext: `At this turn's prompt preparation, the local date and time is ${parts.weekday} ${parts.day} ${parts.month} ${parts.year}, ${parts.hour}:${parts.minute}:${parts.second} ${parts.timeZoneName} (${offset}) [${timeZone}]. This is a snapshot, not a live clock.` };
   });
 }

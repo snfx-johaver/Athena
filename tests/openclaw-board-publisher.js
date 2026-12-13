@@ -29,13 +29,19 @@ async function testHearthClock() {
     assert.deepEqual(Object.keys(result), ['appendContext'], 'Clock must not alter the prompt prefix or system context');
     return result.appendContext;
   };
-  assert.match(clock(), /2026-03-29 01:59:59 \(Europe\/Amsterdam\)/);
+  assert.match(clock(), /Sunday 29 March 2026, 01:59:59 CET \(UTC\+1\) \[Europe\/Amsterdam\]/);
   instant = '2026-03-29T01:00:00Z';
-  assert.match(clock(), /2026-03-29 03:00:00 \(Europe\/Amsterdam\)/, 'DST must be resolved at each turn');
+  assert.match(clock(), /Sunday 29 March 2026, 03:00:00 CEST \(UTC\+2\) \[Europe\/Amsterdam\]/, 'DST must be resolved at each turn');
+  instant = '2026-10-25T00:00:00Z';
+  assert.match(clock(), /Sunday 25 October 2026, 02:00:00 CEST \(UTC\+2\)/);
   instant = '2026-10-25T01:00:00Z';
-  assert.match(clock(), /2026-10-25 02:00:00 \(Europe\/Amsterdam\)/, 'DST fall-back must use the current offset');
+  assert.match(clock(), /Sunday 25 October 2026, 02:00:00 CET \(UTC\+1\)/, 'DST fall-back must use the current offset');
   instant = '2026-12-31T23:00:00Z';
-  assert.match(clock(), /2027-01-01 00:00:00 \(Europe\/Amsterdam\)/, 'Local date must roll over');
+  assert.match(clock(), /Friday 1 January 2027, 00:00:00 CET \(UTC\+1\)/, 'Local date must roll over');
+  config.agents.defaults.userTimezone = 'Asia/Kathmandu';
+  instant = '2026-12-13T21:05:00Z';
+  assert.match(clock(), /Monday 14 December 2026, 02:50:00 GMT\+5:45 \(UTC\+5:45\) \[Asia\/Kathmandu\]/);
+  config.agents.defaults.userTimezone = 'Europe/Amsterdam';
   assert.equal(hook(event, { agentId: 'nexus', sessionKey: 'agent:nexus:main' }), undefined);
   assert.equal(hook(event, { agentId: 'hearth', sessionKey: 'agent:nexus:main' }), undefined);
   assert.equal(hook(event, { agentId: 'hearth' }), undefined);
@@ -625,7 +631,7 @@ async function main() {
           on(name, handler) { if (name === 'before_prompt_build') clockHooks.push(handler); },
         });
         assert.ok(clockHooks.some(hook => hook({}, { agentId: 'hearth',
-          sessionKey: 'agent:hearth:main' })?.appendContext?.includes('(UTC)')),
+          sessionKey: 'agent:hearth:main' })?.appendContext?.includes('[UTC]')),
         'The packaged entry must register the enabled HEARTH clock hook');
         const expected = ${JSON.stringify(CATALOG.map(({ id, title }) => ({ id, title })))};
         const catalog = {
