@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.120.1](https://github.com/snfx-johaver/Athena/compare/v5.120.0...v5.120.1) (2026-12-13)
+
+
+### Fixed
+
+* **updates:** support separate restore database role ([#741](https://github.com/snfx-johaver/Athena/issues/741)) ([312c194](https://github.com/snfx-johaver/Athena/commit/312c1942f4cc409ddef7986b0b9314d6ace5da5c))
+
 ## [5.120.0](https://github.com/snfx-johaver/Athena/compare/v5.119.3...v5.120.0) (2026-12-13)
 
 
