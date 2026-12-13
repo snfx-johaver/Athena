@@ -117,7 +117,7 @@ function registerTaskTool(api, { endpoint, token, timeoutMs, fetchImpl }, readOn
   }, { optional: true, names: [toolName] });
 }
 
-export function registerHandoffTool(api, { endpoint, token, timeoutMs = 10000, fetchImpl = fetch }) {
+export function registerHandoffTool(api, { endpoint, token, timeoutMs = 10000, fetchImpl = fetch, controlAuthority = null }) {
   api.registerTool({
     contextVersion: 2,
     create: context => {
@@ -153,6 +153,7 @@ export function registerHandoffTool(api, { endpoint, token, timeoutMs = 10000, f
               || typeof hookContext.runId !== "string" || !hookContext.runId) {
             throw new Error("HEARTH Chat source identity is unavailable");
           }
+          controlAuthority?.assertHandoff(context, hookContext.runId);
           const targetAgentId = params.targetAgentId === undefined ? "nexus" : params.targetAgentId;
           if (!handoffTargets.includes(targetAgentId) || typeof params.objective !== "string"
               || !params.objective.trim() || params.objective.length > 2000) {
@@ -174,6 +175,7 @@ export function registerHandoffTool(api, { endpoint, token, timeoutMs = 10000, f
             throw new Error("Agent handoff parameters changed after native preparation");
           }
           assertCurrent(binding.signal);
+          controlAuthority?.assertHandoff(context, binding.source.runId);
           const value = Object.freeze(JSON.parse(binding.params));
           finalized.set(value, binding);
           return value;
@@ -184,6 +186,7 @@ export function registerHandoffTool(api, { endpoint, token, timeoutMs = 10000, f
           if (!binding || binding.toolCallId !== toolCallId) throw new Error("Agent handoff invocation is not current");
           assertCurrent(signal);
           assertCurrent(binding.signal);
+          controlAuthority?.assertHandoff(context, binding.source.runId);
           if (!endpoint || typeof token !== "string" || token.length < 32) {
             throw new Error("Athena handoff transport is not configured");
           }

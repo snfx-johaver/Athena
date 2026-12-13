@@ -64,12 +64,23 @@ Device control additionally requires the native prompt hook to supply an
 external-user current message, its admission ID, and the same session and run
 identity as the tool call. It never uses reconstructed prompt or prior history.
 Without that stock-runtime evidence, control fails closed. The current conservative
-guard permits only explicit on/off requests naming an exact light, lamp, switch or
-fan and matching the tool's name and domain; other control operations remain
-unavailable. Assist resolves names rather than entity IDs, so operators must
-separately establish that a name uniquely resolves to the intended exposed
-entity. Read-only operations are unaffected. Verify prompt-hook permissions and
-native field availability before deployment; hook registration alone is not
+guard permits only explicit on/off requests and matching light, switch or fan
+targets; other control operations remain unavailable. Optional private
+`hearthControlTargets` entries each contain an `entityId` and `aliases` array.
+An exact configured utterance alias and matching tool target are rewritten to
+that entity ID in Assist's `name` field. Conflicting aliases fail closed;
+configuration is rechecked before dispatch. Do not copy instance values into
+source. Verify that the installed HA version accepts exact entity IDs in that
+field and that the entity is exposed; upstream source alone is not live proof.
+Unmapped controls still require uniquely resolving names. Read-only operations
+are unaffected.
+
+The same authority blocks native HEARTH handoffs for control requests and when
+current-turn identity is unavailable. This means unrelated handoffs are also
+blocked if the runtime does not provide the required fields. The examined stock
+embedded hook does not expose those fields, so **this candidate is not ready for
+deployment**: both device controls and handoffs can fail closed. Verify installed
+hook fields and permissions before deployment; hook registration alone is not
 proof that the runtime emits them.
 The standalone publisher package includes `hearth-assist.mjs`, `package.json`
 and `package-lock.json`, locking official MCP SDK `1.32.2` and its dependency

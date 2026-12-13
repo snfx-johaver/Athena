@@ -15,6 +15,7 @@ import { registerPresentationTools } from "./presentation.mjs";
 import { registerBrowserDashboardBinding } from "./browser-dashboard.mjs";
 import { registerGridFindingTool, registerHandoffTool, registerTaskReadTool, registerTaskTools } from "./task-tools.mjs";
 import { registerHearthAssist } from "./hearth-assist.mjs";
+import { registerHearthControlAuthority } from "./hearth-control.mjs";
 import { registerHearthClock } from "./hearth-clock.mjs";
 
 const require = createRequire(import.meta.url);
@@ -76,8 +77,9 @@ export default definePluginEntry({
     const actionToken = String(process.env.SNFX_FROST_ACTION_TOKEN || "").trim();
     registerTaskTools(api, { endpoint, token: actionToken, timeoutMs });
     registerTaskReadTool(api, { endpoint, token: actionToken, timeoutMs });
-    registerHandoffTool(api, { endpoint, token: actionToken, timeoutMs });
-    if (config.hearthAssist === true) registerHearthAssist(api);
+    const controlAuthority = config.hearthAssist === true ? registerHearthControlAuthority(api) : null;
+    registerHandoffTool(api, { endpoint, token: actionToken, timeoutMs, controlAuthority });
+    if (controlAuthority) registerHearthAssist(api, { controlAuthority });
     if (config.hearthClock === true) registerHearthClock(api);
     registerGridFindingTool(api, {
       endpoint, token: actionToken, trustedDeviceId: config.trustedSNFXDeviceId, timeoutMs,

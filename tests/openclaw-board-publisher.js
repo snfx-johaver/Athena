@@ -379,7 +379,7 @@ async function testHearthAssist() {
     { ...light, arguments: { ...light.arguments, area: 'Other room' } },
   ]) assert.throws(() => prepare(params), /current-turn control authority/);
   for (const [index, utterance] of [
-    'how much energy did we use this week', 'what time is it', 'what is the weather',
+    'Analyze my energy use this week', 'how much energy did we use this week', 'what time is it', 'what is the weather',
     'is the fixture lamp on', 'do not turn on the fixture lamp', 'tell me about the fixture lamp',
   ].entries()) {
     const runId = `non-control-${index}`;
@@ -388,6 +388,87 @@ async function testHearthAssist() {
     assert.throws(() => prepare(light, { ...hook, runId }), /current-turn control authority/);
     assert.equal(requests.length, before, utterance);
   }
+  const pluginConfig = config.plugins.entries['snfx-board-publisher'].config;
+  pluginConfig.hearthControlTargets = [{ entityId: 'light.fixture_room',
+    aliases: ['fixture light', 'my fixture light', 'fixture lights', 'lights in my fixture',
+      'my fixture', 'fixture room'] }];
+  const mapped = { operation: 'intent__HassTurnOn',
+    arguments: { name: 'fixture room', domain: ['light'] } };
+  for (const [index, phrase] of ['fixture light', 'my fixture light', 'fixture lights',
+    'lights in my fixture', 'my fixture', 'fixture room'].entries()) {
+    const runId = `mapped-${index}`;
+    userTurn(`turn on the ${phrase}`, runId);
+    const prepared = prepare(mapped, { ...hook, runId });
+    assert.deepEqual(prepared.arguments, { name: 'light.fixture_room', domain: ['light'] });
+    tool.finalizeBeforeToolCallParams(structuredClone(prepared), prepared);
+    assert.throws(() => prepare({ ...mapped, arguments: { name: 'another light', domain: ['light'] } },
+      { ...hook, runId }), /current-turn control authority/);
+    assert.throws(() => prepare({ ...mapped, operation: 'intent__HassTurnOff' },
+      { ...hook, runId }), /current-turn control authority/);
+  }
+  userTurn('can you turn the fixture lights off?', 'mapped-off');
+  const mappedOff = prepare({ ...mapped, operation: 'intent__HassTurnOff' },
+    { ...hook, runId: 'mapped-off' });
+  assert.deepEqual(mappedOff.arguments, { name: 'light.fixture_room', domain: ['light'] });
+  userTurn('can you turn on the lights in my fixture?', 'mapped-send');
+  const mappedPrepared = prepare({ ...mapped, arguments: { name: 'lights', area: 'my fixture' } },
+    { ...hook, runId: 'mapped-send' });
+  const mappedFinal = tool.finalizeBeforeToolCallParams(mappedPrepared, mappedPrepared);
+  await tool.execute('fixture-call', mappedFinal);
+  assert.deepEqual(requests.filter(request => request.method === 'tools/call').at(-1).params,
+    { name: 'intent__HassTurnOn', arguments: { name: 'light.fixture_room', domain: ['light'] } });
+  userTurn('turn on the fixture light', 'mapping-change');
+  const priorMapping = prepare(mapped, { ...hook, runId: 'mapping-change' });
+  pluginConfig.hearthControlTargets[0].entityId = 'light.other_room';
+  assert.throws(() => tool.finalizeBeforeToolCallParams(priorMapping, priorMapping), /control authority|target changed/);
+  pluginConfig.hearthControlTargets[0].entityId = 'light.fixture_room';
+  const beforeDispatch = prepare(mapped, { ...hook, runId: 'mapping-change' });
+  const finalizedMapping = tool.finalizeBeforeToolCallParams(beforeDispatch, beforeDispatch);
+  pluginConfig.hearthControlTargets[0].entityId = 'light.other_room';
+  const callsBeforeChange = requests.length;
+  await assert.rejects(() => tool.execute('fixture-call', finalizedMapping), /control authority|target changed/);
+  assert.equal(requests.length, callsBeforeChange);
+  pluginConfig.hearthControlTargets[0].entityId = 'light.fixture_room';
+  pluginConfig.hearthControlTargets.push({ entityId: 'light.other_room', aliases: ['fixture light'] });
+  assert.throws(() => prepare(mapped, { ...hook, runId: 'mapping-change' }), /ambiguous/);
+  pluginConfig.hearthControlTargets.pop();
+  const handoffHook = controlHooks.get('before_tool_call');
+  for (const toolName of ['agent_handoff', 'sessions_spawn', 'sessions_send', 'subagents']) {
+    assert.equal(handoffHook({ toolName }, { ...hook, runId: 'mapping-change' }).block, true);
+  }
+  assert.equal(handoffHook({ toolName: 'agent_handoff' }, { ...hook, runId: 'newer-run' }).block, true);
+  userTurn('how much energy did we use this week', 'safe-handoff');
+  assert.equal(handoffHook({ toolName: 'agent_handoff' }, { ...hook, runId: 'safe-handoff' }), undefined);
+  assert.equal(handoffHook({ toolName: 'agent_handoff' }, { ...hook, runId: 'missing-run' }).block, true);
+  userTurn('turn off the hallway', 'unmapped-control');
+  assert.equal(handoffHook({ toolName: 'agent_handoff' }, { ...hook, runId: 'unmapped-control' }).block, true);
+  const { registerHandoffTool } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');
+  const { registerHearthControlAuthority } = await import('../integrations/openclaw/snfx-board-publisher/hearth-control.mjs');
+  const sharedHooks = new Map();
+  let handoffDefinition;
+  const sharedApi = { runtime: { config: { current: () => config } },
+    on(name, handler) { sharedHooks.set(name, handler); },
+    registerTool(value) { handoffDefinition = value; } };
+  const authority = registerHearthControlAuthority(sharedApi);
+  registerHandoffTool(sharedApi, { endpoint: 'https://fixture.invalid/api/frost/boards',
+    token: 'SYNTHETIC_TOKEN_VALUE_FOR_OFFLINE_FIXTURE', controlAuthority: authority });
+  const handoff = handoffDefinition.create(context);
+  const handoffParams = { objective: 'Research the request' };
+  const handoffContext = { ...hook, runId: 'shared-run' };
+  const recordShared = text => sharedHooks.get('before_prompt_build')(
+    { currentUserMessage: text, currentUserMessageId: 'shared-message' },
+    { ...handoffContext, inputProvenance: { kind: 'external_user' } });
+  recordShared('turn off the fixture light');
+  assert.throws(() => handoff.prepareBeforeToolCallParams(handoffParams,
+    { toolCallId: 'shared-call', hookContext: handoffContext }), /remains foreground/);
+  sharedHooks.get('agent_end')({}, handoffContext);
+  recordShared('research a question');
+  const handoffPrepared = handoff.prepareBeforeToolCallParams(handoffParams,
+    { toolCallId: 'shared-call', hookContext: handoffContext });
+  sharedHooks.get('agent_end')({}, handoffContext);
+  assert.throws(() => handoff.finalizeBeforeToolCallParams(handoffPrepared, handoffPrepared),
+    /current-turn identity unavailable/);
+  delete pluginConfig.hearthControlTargets;
   userTurn('turn on the fixture lamp', 'older-run');
   userTurn('how much energy did we use this week', 'newer-run');
   assert.throws(() => prepare(light, { ...hook, runId: 'newer-run' }), /current-turn control authority/);
@@ -1274,6 +1355,9 @@ async function main() {
     )).href))
     .replace('"./hearth-assist.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'hearth-assist.mjs'
+    )).href))
+    .replace('"./hearth-control.mjs"', JSON.stringify(pathToFileURL(path.join(
+      path.dirname(pluginPath), 'hearth-control.mjs'
     )).href))
     .replace('"./hearth-clock.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'hearth-clock.mjs'

@@ -101,12 +101,13 @@ export function registerHearthAssist(api, {
   fetchImpl = globalThis.fetch,
   WebSocketImpl = globalThis.WebSocket,
   now = () => new Date(),
+  controlAuthority = registerHearthControlAuthority(api),
   loadMcp = async () => ({
     ...(await import("@modelcontextprotocol/sdk/client/index.js")),
     ...(await import("@modelcontextprotocol/sdk/client/streamableHttp.js")),
   }),
 } = {}) {
-  const authorizeControl = registerHearthControlAuthority(api);
+  const { authorizeControl } = controlAuthority;
   api.registerTool({
     contextVersion: 2,
     create: context => {
@@ -145,12 +146,12 @@ export function registerHearthAssist(api, {
               || hookContext.sessionId !== context.sessionId || hookContext.sessionKey !== context.sessionKey
               || typeof hookContext.runId !== "string" || !hookContext.runId) fail("foreign native invocation");
           validate(params);
-          authorizeControl(params, context, hookContext.runId);
+          const authorized = authorizeControl(params, context, hookContext.runId);
           if (params.operation === energyOperation
               && api.runtime.config.current()?.plugins?.entries?.["snfx-board-publisher"]?.config?.hearthEnergy !== true) {
             fail("energy statistics not authorized");
           }
-          const snapshot = canonical(params), fixed = source(api);
+          const snapshot = canonical(authorized), fixed = source(api);
           const value = Object.freeze(JSON.parse(snapshot));
           prepared.set(value, { snapshot, fixed, toolCallId, signal, runId: hookContext.runId });
           return value;
@@ -160,7 +161,9 @@ export function registerHearthAssist(api, {
           prepared.delete(original);
           if (!binding || canonical(params) !== binding.snapshot) fail("parameters changed after preparation");
           current(binding.signal);
-          authorizeControl(params, context, binding.runId);
+          if (canonical(authorizeControl(params, context, binding.runId)) !== binding.snapshot) {
+            fail("control target changed after preparation");
+          }
           const value = Object.freeze(JSON.parse(binding.snapshot));
           finalized.set(value, binding);
           return value;
@@ -173,7 +176,9 @@ export function registerHearthAssist(api, {
           const deadline = AbortSignal.any([signal, binding.signal, AbortSignal.timeout(10000)].filter(Boolean));
           const check = () => {
             current(deadline);
-            authorizeControl(params, context, binding.runId);
+            if (canonical(authorizeControl(params, context, binding.runId)) !== binding.snapshot) {
+              fail("control target changed before dispatch");
+            }
             if (canonical(source(api)) !== canonical(binding.fixed)) fail("configured source changed");
             if (params.operation === energyOperation
                 && api.runtime.config.current()?.plugins?.entries?.["snfx-board-publisher"]?.config?.hearthEnergy !== true) {

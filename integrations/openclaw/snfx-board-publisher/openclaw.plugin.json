@@ -22,6 +22,25 @@
         "type": "boolean",
         "description": "Opt-in HEARTH-only wrapper for nine native Assist operations and separately authorized read-only energy statistics using fixed mcp.servers.haassist configuration; does not grant tools or migrate policy."
       },
+      "hearthControlTargets": {
+        "type": "array",
+        "maxItems": 100,
+        "description": "Private HEARTH-only explicit control phrases mapped to exact exposed light, fan or switch entity IDs.",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["entityId", "aliases"],
+          "properties": {
+            "entityId": { "type": "string", "pattern": "^(light|fan|switch)\\.[a-z0-9_]+$" },
+            "aliases": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 50,
+              "items": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[a-zA-Z0-9 ]+$" }
+            }
+          }
+        }
+      },
       "hearthEnergy": {
         "type": "boolean",
         "description": "Explicit opt-in read-only Energy dashboard and Recorder statistics access through hearth_assist using the same fixed haassist account/origin. Separate from Assist device exposure; grants no device control."
