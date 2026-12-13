@@ -82,6 +82,7 @@ function instance(name, failure, options = {}) {
 }
 
 function existingFixture(name, options = {}) {
+  const simulateRestoreOid = options.simulateRestoreOid;
   const root = path.join(temp, name);
   fs.mkdirSync(root);
   for (const dir of ['requests', 'status', 'recovery']) fs.mkdirSync(path.join(root, dir));
@@ -236,6 +237,8 @@ function existingFixture(name, options = {}) {
       return JSON.stringify({ ...identity, oid: changedOid });
     }
     if (program === 'docker' && args.includes('psql') && args.at(-1).startsWith('CREATE DATABASE')) changedOid = '16385';
+    if (simulateRestoreOid && program === 'docker' && args.includes('pg_restore')
+        && args.includes('--create')) changedOid = '16385';
     if (program === 'docker' && args[0] === 'compose') {
       if (args.includes('up')) {
         currentAppId = '6'.repeat(64); app.State.Running = true;
@@ -347,6 +350,8 @@ async function main() {
     assert.equal(loadConfig(configFile).healthHost, '10.1.2.3');
     atomicJson(configFile, { ...config, healthHost: 'https://evil.invalid' });
     assert.throws(() => loadConfig(configFile), /Health host/);
+    atomicJson(configFile, { ...config, restoreDatabaseUser: 'restore_admin' });
+    assert.throws(() => loadConfig(configFile), /Invalid host configuration/);
     const server = require('node:http').createServer((req, res) => {
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify(req.url === '/api/health' ? { status: 'ok' } : { version: product.version }));
@@ -696,6 +701,8 @@ async function main() {
     assert.equal(job.args.filter(arg => arg.startsWith('type=bind')).length, 2);
     assert(job.args.includes('host'));
     assert(job.args.includes(`container:${parent.Id}`), 'PID-based recovery locks stay in the supervisor namespace');
+    assert.deepEqual(job.args.flatMap((arg, index) => arg === '--cap-add' ? [job.args[index + 1]] : []),
+      ['CHOWN', 'DAC_OVERRIDE', 'FOWNER']);
     f.config.existing.checkpointParents.push(path.dirname(f.root));
     assert.throws(() => updateJob(f.config, file, parent), /checkpoint parent/);
     f.config.existing.checkpointParents = [f.root];
@@ -918,10 +925,86 @@ async function main() {
     const drops = f.calls.filter(c => c.args.some(arg => arg.startsWith('DROP DATABASE')));
     assert.equal(drops.length, 1);
     assert.equal(drops[0].args.at(-1), 'DROP DATABASE "application_db" WITH (FORCE)');
+    assert.equal(drops[0].args[drops[0].args.indexOf('-U') + 1], 'app_owner');
+    const restored = f.calls.find(c => c.args.includes('pg_restore') && c.args.includes('--create'));
+    assert.equal(restored.args[restored.args.indexOf('-U') + 1], 'app_owner');
     assert.equal(f.calls.some(c => c.program === 'tar' && c.args.includes(path.join(f.root, 'operator'))), false);
     assert.ok(fs.readdirSync(f.root).some(name => name.startsWith('data.athena-displaced-')));
     assert.equal(f.retained.State.Running, false);
     assert(f.calls.filter(call => call.args.includes(f.retained.Id)).every(call => call.args[0] === 'inspect'));
+  });
+  await test('separate restore role preserves the reviewed app identity during interrupted recovery', async () => {
+    const f = existingFixture('existing-maintenance-recovery', { stable: true, simulateRestoreOid: true });
+    const review = JSON.stringify(f.config.existing);
+    await createHostUpdater(f.config, f.driver()).backup('exact-checkpoint');
+    const checkpoint = path.join(f.root, 'recovery/exact-checkpoint/checkpoint.json');
+    const manifest = fs.readFileSync(checkpoint);
+    f.onCommand((_program, args) => {
+      if (args.at(-1).startsWith('DROP DATABASE')) throw new Error('Application role cannot drop database');
+    });
+    await assert.rejects(createHostUpdater(f.config, f.driver()).restore('exact-checkpoint'), /cannot drop/);
+    const journalFile = path.join(f.root, 'status/operation.json');
+    const baselineFile = path.join(f.root, 'recovery/existing-operation.json');
+    const runtimeFile = path.join(f.root, 'existing-runtime.json');
+    const operationId = readJson(journalFile).operationId, baseline = readJson(baselineFile);
+    assert.equal(readJson(journalFile).state, 'rollback_failed');
+    f.config.restoreDatabaseUser = 'restore_admin';
+    let restoredIdentity = false;
+    f.onCommand((_program, args) => {
+      if (args[0] === 'compose' && args.includes('up')) {
+        assert.equal(readJson(baselineFile).id, operationId);
+        assert.equal(readJson(baselineFile).database.oid, '16385');
+        assert.equal(readJson(runtimeFile).databaseOid, '16385');
+        restoredIdentity = true;
+      }
+    });
+    const offset = f.calls.length;
+    await createHostUpdater(f.config, f.driver()).restore('exact-checkpoint');
+    assert(restoredIdentity);
+    assert.equal(readJson(journalFile).state, 'rolled_back');
+    assert.equal(readJson(journalFile).operationId, operationId);
+    assert.equal(fs.existsSync(baselineFile), false);
+    assert(fs.readFileSync(checkpoint).equals(manifest));
+    assert.equal(JSON.stringify(f.config.existing), review);
+    assert(f.app.Config.Env.includes('PG_USER=app_owner'));
+    const calls = f.calls.slice(offset);
+    const drop = calls.find(call => call.args.at(-1).startsWith('DROP DATABASE'));
+    const restore = calls.find(call => call.args.includes('pg_restore') && call.args.includes('--create'));
+    for (const call of [drop, restore]) {
+      assert.equal(call.args[call.args.indexOf('-U') + 1], 'restore_admin');
+      assert(call.args.includes(f.services.database.Id));
+      assert(call.args.includes('postgres'));
+    }
+    assert(calls.filter(call => call.args.includes('pg_dump')).every(call =>
+      call.args[call.args.indexOf('-U') + 1] === 'app_owner'));
+    assert.equal(baseline.database.oid, '16384');
+  });
+  await test('failed maintenance restore retains its original recovery baseline and checkpoint', async () => {
+    const f = existingFixture('failed-maintenance-recovery', { stable: true });
+    await createHostUpdater(f.config, f.driver()).backup('exact-checkpoint');
+    f.config.restoreDatabaseUser = 'restore_admin';
+    const checkpoint = path.join(f.root, 'recovery/exact-checkpoint/checkpoint.json');
+    const manifest = fs.readFileSync(checkpoint);
+    f.onCommand((_program, args) => {
+      if (args.includes('pg_restore') && args.includes('--create')) throw new Error('Maintenance restore failed');
+    });
+    await assert.rejects(createHostUpdater(f.config, f.driver()).restore('exact-checkpoint'), /Maintenance restore failed/);
+    const baseline = readJson(path.join(f.root, 'recovery/existing-operation.json'));
+    const journal = readJson(path.join(f.root, 'status/operation.json'));
+    assert.equal(journal.state, 'rollback_failed');
+    assert.equal(baseline.id, journal.operationId);
+    assert.equal(baseline.database.oid, '16384');
+    assert.equal(readJson(path.join(f.root, 'existing-runtime.json')).databaseOid, '16384');
+    assert.equal(readJson(path.join(f.root, 'existing-restore.json')).checkpoint, 'exact-checkpoint');
+    assert(fs.readFileSync(checkpoint).equals(manifest));
+  });
+  check('invalid separate restore roles are rejected', () => {
+    for (const value of ['', 'admin;DROP', { user: 'admin' }, null]) {
+      const f = existingFixture('invalid-restore-role-' + crypto.randomUUID());
+      f.config.restoreDatabaseUser = value;
+      assert.throws(() => f.driver(), /Invalid host-only restore database user/);
+      assert.equal(f.calls.length, 0);
+    }
   });
   check('single authoritative product version and numeric semantic comparison', () => {
     assert.equal(product.version, require('../package.json').version);
