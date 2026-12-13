@@ -334,12 +334,41 @@ check('explicit Home Assistant controls keep only the unambiguous fast path', ()
   assert.ok(match, 'Home Assistant intent function should remain extractable');
   const isControl = Function('text', match[1]);
   assert.strictEqual(isControl('turn off the lights in office joris'), true);
+  assert.strictEqual(isControl('can you turn off my office?'), true);
   assert.strictEqual(isControl("don't turn off the lights in office joris"), false);
   assert.strictEqual(isControl('do not turn on Home Assistant lights'), false);
   assert.strictEqual(isControl('set the lights in my office to 100% brightness'), false);
   assert.strictEqual(isControl('dim office lights to 40%'), false);
   assert.strictEqual(isControl('what is the brightness of the office lights?'), false);
   assert.strictEqual(isControl('set the speaker volume to 100%'), false);
+});
+
+check('native chat device controls remain foreground during tool progress', () => {
+  const app = read('public/js/app.js');
+  const source = app.match(/          function startNativeToolProgress\(progress\) \{[\s\S]*?\n          \}/);
+  const classifier = app.match(/function isExplicitHomeAssistantControlRequest\(text\) \{([\s\S]*?)\n      \}\n\n      function resolveHomeAssistantControlProvider/);
+  assert.ok(source && classifier);
+  const vm = require('node:vm');
+  const timers = [];
+  const context = {
+    backgroundMode: false, nativeTaskFinished: false, unconfirmedOutcomePending: false,
+    toolTimers: new Map(), observedNativeTools: new Set(), experience: 'chat',
+    isExplicitHomeAssistantControlRequest: Function('text', classifier[1]),
+    observeNativeTool(progress) { context.observedNativeTools.add(progress.toolCallId); },
+    isConcreteNativeTool: () => true,
+    setTimeout: (_callback, delay) => { timers.push(delay); return delay; },
+  };
+  vm.createContext(context);
+  vm.runInContext(source[0], context);
+  for (const phrase of ['turn on the lights in my office', 'turn off office lights',
+    'turn on my office', 'turn off office joris', 'turn on the office light']) {
+    context.objective = phrase;
+    context.startNativeToolProgress({ tool: 'hearth_assist', toolCallId: phrase });
+    assert.equal(timers.length, 0, phrase);
+  }
+  context.objective = 'what is the weather';
+  context.startNativeToolProgress({ tool: 'weather_inspect', toolCallId: 'weather' });
+  assert.equal(timers.length, 1, 'unrelated tool progress retains background promotion');
 });
 
 async function nativeDispatchControls(app, surfaces = ['text', 'voice']) {

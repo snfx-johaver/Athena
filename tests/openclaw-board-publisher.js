@@ -195,6 +195,7 @@ async function testHearthAssist() {
     'climate__HassClimateSetTemperature', 'fan__HassFanSetSpeed', 'llm__GetDateTime'];
   assert.deepEqual(Object.keys(ASSIST_SCHEMAS), operations);
   let definition, options, current = true, requests = [], mode = 'ok', energyMode = 'ok';
+  const controlHooks = new Map();
   const energyRequests = [], sockets = [];
   class EnergySocket extends EventTarget {
     constructor(url) {
@@ -270,6 +271,7 @@ async function testHearthAssist() {
   registerHearthAssist({
     runtime: { config: { current: () => config } },
     registerTool(value, opts) { definition = value; options = opts; },
+    on(name, handler) { controlHooks.set(name, handler); },
   }, {
     WebSocketImpl: EnergySocket,
     now: () => new Date('2026-12-13T01:00:00Z'),
@@ -296,11 +298,11 @@ async function testHearthAssist() {
         result = { tools: Object.entries(ASSIST_SCHEMAS).map(([name, inputSchema]) => ({
           name, inputSchema: structuredClone(inputSchema),
         })) };
-        if (mode === 'schema-drift') result.tools.find(tool => tool.name === 'light__HassLightSet')
-          .inputSchema.properties.brightness.maximum = 255;
+        if (mode === 'schema-drift') result.tools.find(tool => tool.name === 'intent__HassTurnOn')
+          .inputSchema.properties.name.type = 'number';
         if (mode === 'stale-before-send') current = false;
       } else if (request.method === 'tools/call') {
-        assert.ok(['light__HassLightSet', 'homeassistant__GetLiveContext'].includes(request.params.name),
+        assert.ok(['intent__HassTurnOn', 'homeassistant__GetLiveContext'].includes(request.params.name),
           'No garage or other fixture device actuation is sent');
         result = mode === 'malformed-result' ? { content: [] }
           : { content: [{ type: 'text', text: '{"fixture":"light observed"}' }],
@@ -328,8 +330,12 @@ async function testHearthAssist() {
       assert.ok(schema.properties.arguments.properties.device_class.items.enum.includes(device));
     }
   }
-  const light = { operation: 'light__HassLightSet', arguments: { name: 'Fixture lamp',
-    domain: ['light'], brightness: 50, color: 'red', temperature: 3000 } };
+  const light = { operation: 'intent__HassTurnOn', arguments: { name: 'Fixture lamp', domain: ['light'] } };
+  const userContext = { ...hook, inputProvenance: { kind: 'external_user' } };
+  const userTurn = (text, runId = 'fixture-run', id = runId) =>
+    controlHooks.get('before_prompt_build')({ currentUserMessage: text, currentUserMessageId: id },
+      { ...userContext, runId });
+  userTurn('turn on the fixture lamp');
   function prepare(params = light, hookContext = hook) {
     return tool.prepareBeforeToolCallParams(params, { toolCallId: 'fixture-call', hookContext });
   }
@@ -364,11 +370,45 @@ async function testHearthAssist() {
     assert.throws(() => prepare(params));
     assert.equal(requests.length, before);
   }
-  for (const args of [{ position: 0 }, { position: 100 }]) prepare({
-    operation: 'intent__HassSetPosition', arguments: args,
-  });
-  prepare({ operation: 'fan__HassFanSetSpeed', arguments: { percentage: 100 } });
-  prepare({ operation: 'climate__HassClimateSetTemperature', arguments: { temperature: 20.5 } });
+  for (const params of [
+    { operation: 'intent__HassSetPosition', arguments: { position: 0 } },
+    { operation: 'fan__HassFanSetSpeed', arguments: { percentage: 100 } },
+    { operation: 'climate__HassClimateSetTemperature', arguments: { temperature: 20.5 } },
+    { operation: 'intent__HassTurnOff', arguments: light.arguments },
+    { ...light, arguments: { ...light.arguments, name: 'Other lamp' } },
+    { ...light, arguments: { ...light.arguments, area: 'Other room' } },
+  ]) assert.throws(() => prepare(params), /current-turn control authority/);
+  for (const [index, utterance] of [
+    'how much energy did we use this week', 'what time is it', 'what is the weather',
+    'is the fixture lamp on', 'do not turn on the fixture lamp', 'tell me about the fixture lamp',
+  ].entries()) {
+    const runId = `non-control-${index}`;
+    userTurn(utterance, runId);
+    const before = requests.length;
+    assert.throws(() => prepare(light, { ...hook, runId }), /current-turn control authority/);
+    assert.equal(requests.length, before, utterance);
+  }
+  userTurn('turn on the fixture lamp', 'older-run');
+  userTurn('how much energy did we use this week', 'newer-run');
+  assert.throws(() => prepare(light, { ...hook, runId: 'newer-run' }), /current-turn control authority/);
+  userTurn('can you turn the fixture lamp off?', 'off-run');
+  const off = { ...light, operation: 'intent__HassTurnOff' };
+  prepare(off, { ...hook, runId: 'off-run' });
+  assert.throws(() => prepare(light, { ...hook, runId: 'off-run' }), /current-turn control authority/);
+  userTurn('turn on the fixture lamp', 'ended-run');
+  const endPrepared = prepare(light, { ...hook, runId: 'ended-run' });
+  controlHooks.get('agent_end')({}, { runId: 'ended-run' });
+  assert.throws(() => tool.finalizeBeforeToolCallParams(endPrepared, endPrepared), /current-turn control authority/);
+  controlHooks.get('before_prompt_build')({ prompt: 'turn on the fixture lamp' },
+    { ...userContext, runId: 'no-current-message' });
+  assert.throws(() => prepare(light, { ...hook, runId: 'no-current-message' }), /current-turn control authority/);
+  controlHooks.get('before_prompt_build')({ currentUserMessage: 'turn on the fixture lamp',
+    currentUserMessageId: 'foreign' }, { ...hook, runId: 'foreign-source',
+    inputProvenance: { kind: 'inter_session' } });
+  assert.throws(() => prepare(light, { ...hook, runId: 'foreign-source' }), /current-turn control authority/);
+  userTurn('turn on the fixture lamp', 'changed-run', 'admission-one');
+  userTurn('turn on the fixture lamp', 'changed-run', 'admission-two');
+  assert.throws(() => prepare(light, { ...hook, runId: 'changed-run' }), /current-turn control authority/);
   for (const field of ['agentId', 'sessionId', 'sessionKey', 'runId']) {
     assert.throws(() => prepare(light, { ...hook, [field]: field === 'runId' ? '' : 'foreign' }));
   }
@@ -378,14 +418,14 @@ async function testHearthAssist() {
   assert.throws(() => prepare());
   current = true;
   let p = prepare();
-  assert.throws(() => tool.finalizeBeforeToolCallParams({ ...p, arguments: { brightness: 10 } }, p));
+  assert.throws(() => tool.finalizeBeforeToolCallParams({ ...p, arguments: { name: 'Other lamp' } }, p));
   p = finalize();
   await assert.rejects(() => tool.execute('foreign-call', p));
   p = finalize();
   await tool.execute('fixture-call', p);
   await assert.rejects(() => tool.execute('fixture-call', p), /consumed/);
   p = finalize();
-  p.arguments.brightness = 1;
+  p.arguments.name = 'Other lamp';
   await assert.rejects(() => tool.execute('fixture-call', p), /changed/);
   p = finalize();
   config.mcp.servers.haassist.headers.Authorization = 'Bearer CHANGED_FIXTURE';
@@ -525,6 +565,7 @@ async function main() {
     assert(staged.files.some(file => file.path === 'pulse-refresh.mjs'),
       'The standalone publisher must include its source-backed PULSE dependency');
     assert(staged.files.some(file => file.path === 'hearth-assist.mjs'));
+    assert(staged.files.some(file => file.path === 'hearth-control.mjs'));
     assert(staged.files.some(file => file.path === 'hearth-clock.mjs'));
     assert(staged.files.some(file => file.path === 'hearth-energy.mjs'));
     assert(staged.files.some(file => file.path === 'package-lock.json'),
@@ -607,7 +648,8 @@ async function main() {
           assert.equal(tools.includes('hearth_assist'), nativePrimary);
           assert.equal(tools.includes('knowledge_search'), !nativePrimary);
           assert.equal(tools.includes('knowledge_get_document'), !nativePrimary);
-          assert.equal(hooks.includes('agent_end'), false, 'Retired activity boards must not be recreated');
+          assert.equal(hooks.includes('agent_end'), nativePrimary,
+            'HEARTH control uses agent_end only for authority cleanup');
           assert.equal(hooks.includes('before_tool_call'), true);
           assert.equal(services.length, nativePrimary ? 2 : 3);
           assert.equal(methods.length, 2, 'site drafting and native ECHO proof verifier are retained');

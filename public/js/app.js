@@ -11301,6 +11301,7 @@
         var onOffAction = /\b(?:turn|switch)\s+(?:on|off)\b|\b(?:turn|switch)\b[\s\S]{0,80}\b(?:on|off)\b/i.test(value)
           || /\b(?:zet|schakel|doe)\b[\s\S]{0,80}\b(?:aan|uit)\b/i.test(value);
         var target = /\b(?:home assistant|lights?|lamps?|switch(?:es)?|fans?)\b/i.test(value)
+          || /\boffice\b/i.test(value)
           || /\b(?:light|switch|fan|input_boolean)\.[a-z0-9_]+\b/i.test(value)
           || (/\b(?:them|it)\b/i.test(value) && /\b(?:asked|meant|not)\b/i.test(value));
         return onOffAction && target;
@@ -13746,6 +13747,7 @@
             var toolCallId = progress.toolCallId;
             if (backgroundMode || nativeTaskFinished || unconfirmedOutcomePending || toolTimers.has(toolCallId)) return;
             observeNativeTool(progress);
+            if (experience === 'chat' && isExplicitHomeAssistantControlRequest(objective)) return;
             var promoteNativeTool = function() {
               toolTimers.delete(toolCallId);
               if (nativeTaskFinished || turn.interrupted || backgroundMode || !ownsConversation()

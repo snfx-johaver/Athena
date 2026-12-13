@@ -18,6 +18,7 @@ const PLUGIN_FILES = [
   'browser-dashboard.mjs',
   'task-tools.mjs',
   'hearth-assist.mjs',
+  'hearth-control.mjs',
   'hearth-clock.mjs',
   'hearth-energy.mjs',
   'knowledge-sync.mjs',

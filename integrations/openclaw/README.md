@@ -60,6 +60,17 @@ The publisher can register exactly one optional `hearth_assist` tool with
 It uses stock context-version-2 preparation/finalization, current HEARTH session
 authority and a one-use tool-call binding. Other agents, stale invocations,
 parameter changes and replays fail before dispatch. The default remains off.
+Device control additionally requires the native prompt hook to supply an
+external-user current message, its admission ID, and the same session and run
+identity as the tool call. It never uses reconstructed prompt or prior history.
+Without that stock-runtime evidence, control fails closed. The current conservative
+guard permits only explicit on/off requests naming an exact light, lamp, switch or
+fan and matching the tool's name and domain; other control operations remain
+unavailable. Assist resolves names rather than entity IDs, so operators must
+separately establish that a name uniquely resolves to the intended exposed
+entity. Read-only operations are unaffected. Verify prompt-hook permissions and
+native field availability before deployment; hook registration alone is not
+proof that the runtime emits them.
 The standalone publisher package includes `hearth-assist.mjs`, `package.json`
 and `package-lock.json`, locking official MCP SDK `1.32.2` and its dependency
 closure with integrity hashes. Registry URLs are intentionally omitted using

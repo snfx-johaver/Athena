@@ -1,4 +1,5 @@
 import { readHearthEnergy } from "./hearth-energy.mjs";
+import { registerHearthControlAuthority } from "./hearth-control.mjs";
 
 const text = { type: "string" };
 const strings = { type: "array", items: text };
@@ -105,6 +106,7 @@ export function registerHearthAssist(api, {
     ...(await import("@modelcontextprotocol/sdk/client/streamableHttp.js")),
   }),
 } = {}) {
+  const authorizeControl = registerHearthControlAuthority(api);
   api.registerTool({
     contextVersion: 2,
     create: context => {
@@ -143,13 +145,14 @@ export function registerHearthAssist(api, {
               || hookContext.sessionId !== context.sessionId || hookContext.sessionKey !== context.sessionKey
               || typeof hookContext.runId !== "string" || !hookContext.runId) fail("foreign native invocation");
           validate(params);
+          authorizeControl(params, context, hookContext.runId);
           if (params.operation === energyOperation
               && api.runtime.config.current()?.plugins?.entries?.["snfx-board-publisher"]?.config?.hearthEnergy !== true) {
             fail("energy statistics not authorized");
           }
           const snapshot = canonical(params), fixed = source(api);
           const value = Object.freeze(JSON.parse(snapshot));
-          prepared.set(value, { snapshot, fixed, toolCallId, signal });
+          prepared.set(value, { snapshot, fixed, toolCallId, signal, runId: hookContext.runId });
           return value;
         },
         finalizeBeforeToolCallParams(params, original) {
@@ -157,6 +160,7 @@ export function registerHearthAssist(api, {
           prepared.delete(original);
           if (!binding || canonical(params) !== binding.snapshot) fail("parameters changed after preparation");
           current(binding.signal);
+          authorizeControl(params, context, binding.runId);
           const value = Object.freeze(JSON.parse(binding.snapshot));
           finalized.set(value, binding);
           return value;
@@ -169,6 +173,7 @@ export function registerHearthAssist(api, {
           const deadline = AbortSignal.any([signal, binding.signal, AbortSignal.timeout(10000)].filter(Boolean));
           const check = () => {
             current(deadline);
+            authorizeControl(params, context, binding.runId);
             if (canonical(source(api)) !== canonical(binding.fixed)) fail("configured source changed");
             if (params.operation === energyOperation
                 && api.runtime.config.current()?.plugins?.entries?.["snfx-board-publisher"]?.config?.hearthEnergy !== true) {
