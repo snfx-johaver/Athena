@@ -39,6 +39,47 @@ function flush() {
 
 async function main() {
   {
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const start = app.indexOf('      var handoffReportPoller = ');
+    const end = app.indexOf('      var agentModelChoicePoller = ', start);
+    assert(start >= 0 && end > start);
+    const speech = require('../public/js/frost/speechText');
+    const events = [];
+    let config;
+    const scope = vm.createContext({
+      window: { SNFXAgentTaskRecovery: {
+        createHandoffReportPoller(value) { config = value; return { start() {}, visibilityChanged() {} }; },
+      }, FrostSpeechText: speech, Frost: { voiceController: {
+        queueBackgroundSpeech() {}, _cleanForSpeech: text => text,
+      } } },
+      localStorage: {}, document: { addEventListener() {}, dispatchEvent(event) { events.push(event.detail); } },
+      CustomEvent: class { constructor(_name, options) { this.detail = options.detail; } },
+      nativeConversationMode: true, experience: 'chat', chatInFlight: false, handoffRoutingInFlight: 0,
+      historyClearing: false, experienceSwitching: false, mcpAccountScope: 'owner',
+      currentConversationId: 'chat', browserConversationGeneration: 3, clientTurnGeneration: 4,
+      handoffSubmissionGeneration: 5, handoffSpeechReady: () => true, console,
+    });
+    vm.runInContext(app.slice(start, end), scope);
+    assert.equal(config.onChoices, undefined, 'the shipped Chat poller cannot render a queue question');
+    const context = { accountScope: 'owner', conversationId: 'chat', generation: 3 };
+    const complete = () => {};
+    const report = { status: 'completed', targetAgentId: 'nexus',
+      resultSummary: 'Energy use fell 12 percent. That saved 300 kWh. Further detail follows.' };
+    assert.equal(config.onReport(report, context, complete), true);
+    assert.equal(events[0].text, 'Energy use fell 12 percent. That saved 300 kWh.');
+    assert.equal(events[0].onComplete, complete, 'speech keeps the original durable delivery receipt callback');
+    assert.equal(events[0].isCurrent(), true);
+    scope.clientTurnGeneration++;
+    assert.equal(events[0].isCurrent(), false, 'a new turn invalidates the queued report before speech');
+    scope.chatInFlight = true;
+    assert.equal(config.onReport(report, context, complete), false, 'reports wait for the next Chat pause');
+    scope.chatInFlight = false;
+    assert.equal(config.onReport(report, { ...context, conversationId: 'other' }, complete), false);
+    assert.throws(() => config.onReport({ ...report, resultSummary: '' }, context, complete),
+      /no speakable answer/, 'an empty result cannot become a success-shaped generic completion');
+    assert.equal(events.length, 1, 'stale, active-turn and empty reports cannot enqueue speech');
+  }
+  {
     let context = { accountScope: 'owner', conversationId: 'agent-chat', generation: 1, experience: 'agent' };
     const choice = { taskId: 'child', correlationId: 'turn', targetAgentId: '7research', localModel: 'ollama/local' };
     const cursor = '00000000-0000-4000-8000-000000000001';
@@ -1583,6 +1624,11 @@ async function main() {
       targetAgentId: choiceExperience === 'agent' ? nativeAgentId || 'main' : 'nexus',
       taskSummary: 'Read <script>literal text</script> safely', localModel: 'ollama/qwen3.8:27b-q4_K_M' };
     vmContext.renderChatHandoffChoices([choice], context, { complete: true });
+    if (choiceExperience === 'chat') {
+      assert.equal(vmContext.messagesEl.children.length, 0, 'Chat never renders a local/frontier queue question');
+      assert.equal(requests.length, 0, 'suppressing a legacy Chat choice never submits a model request');
+      continue;
+    }
     let card = vmContext.messagesEl.children[0];
     assert(card.children[0].textContent.includes(choice.targetAgentId.toUpperCase() + ' task is waiting'));
     if (choiceExperience === 'agent') {

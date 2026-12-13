@@ -58,17 +58,27 @@ async function main() {
     assert.match(nativeFiles['AGENTS.md'], /no global locks/);
     assert.match(nativeFiles['AGENTS.md'], /Load detail only when needed:.*`frost-toolsuse\.md`/);
     assert.match(nativeFiles['AGENTS.md'], /HEARTH Chat: local 4B, max 8 tools/);
-    assert.match(nativeFiles['AGENTS.md'], /Agent task via existing task API with last 6 turns; ack, keep talking; result spoken in Chat at next pause/);
+    assert.match(nativeFiles['AGENTS.md'], /agent_handoff, NEXUS\/local 27B, source-bound context, no attachments; ack, keep talking; no queue question; actual answer spoken in Chat at next pause/);
+    assert.match(nativeFiles['AGENTS.md'], /Fresh facts: one web_search\(query\), top results, 1-2 sentences, no URLs; fetch only if conflicting\/empty, never memory/);
+    assert.match(nativeFiles['AGENTS.md'], /Time\/date: runtime\/session_status/);
     assert.match(nativeFiles['AGENTS.md'], /Agent: local 27B primary, no automatic fallback, max 15 tools per agent/);
     assert.match(nativeFiles['AGENTS.md'], /always ask owner: wait locally or frontier; no answer = queued without starting, even when local is available/);
     assert.match(nativeFiles['AGENTS.md'], /Reply in Agent only\. FORGE Code: issue -> Copilot -> PR link; reply in Code only/);
     assert.match(nativeFiles['FROST.md'], /NEXUS, ATLAS, ENVOY, CURATOR, AUREUS and PULSE are Agent; FORGE is Code/);
     assert.match(nativeFiles['frost-toolsuse.md'], /current agent's stock per-agent allowlist, max 15 tools/);
-    assert.match(nativeFiles['frost-toolsuse.md'], /Tool Search discovers permitted capabilities, not authority/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /Tool Search, when enabled, discovers permitted capabilities, not authority/);
     assert.match(nativeFiles['frost-toolsuse.md'], /home control excludes locks and alarms; route these to Agent with native approval/);
     assert.doesNotMatch(nativeFiles['frost-toolsuse.md'], /garage/i);
     assert.match(nativeFiles['frost-toolsuse.md'], /Use the stock native Browser/);
-    assert.match(nativeFiles['frost-toolsuse.md'], /Always ask "wait locally or frontier\?" before local 27B execution, even when it is available/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /For Agent-origin tasks always ask "wait locally or frontier\?" before local 27B execution, even when it is available/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /Never ask or speak a queue\/frontier question/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /Call `web_search` once with only `query`/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /`web_fetch` only when results conflict or are empty/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /never replace it with "Details are in Activity"/);
+    for (const name of ['weather_inspect', 'presentation_present_widget', 'session_status',
+      'keeper_semantic_search', 'agent_handoff', 'hearth_assist', 'web_search', 'web_fetch']) {
+      assert(nativeFiles['frost-toolsuse.md'].split('## Agent mode')[0].includes('`' + name + '`'), name);
+    }
     assert.match(nativeFiles['frost-toolsuse.md'], /No answer retains the queued task without starting/);
     assert.match(nativeFiles['frost-toolsuse.md'], /Agent-initiated work replies in Agent only; only Chat-origin tasks report back to Chat/);
     assert.match(nativeFiles['frost-toolsuse.md'], /Browser in Agent only, never Chat/);
@@ -117,7 +127,7 @@ async function main() {
     assert.match(nativeFiles['frost-memory-strategy.md'], /Cite the actual returned entities and relationship provenance/);
     assert.match(nativeFiles['frost-writing.md'], /actually sent on the user's behalf/);
     assert.doesNotMatch(Object.values(nativeFiles).join('\n'), /Joris|Haverkort|Best, Joris/);
-    assert.doesNotMatch(Object.values(nativeFiles).join('\n'), /agent_handoff|status_overview|ha_control/);
+    assert.doesNotMatch(Object.values(nativeFiles).join('\n'), /status_overview|ha_control/);
     assert.match(nativeFiles['frost-toolsuse.md'], /"show\/open \+ widget" -> `presentation_present_widget` directly/);
     assert.match(nativeFiles['frost-toolsuse.md'], /No source checks or children for display-only unless presentation fails/);
     const byteLimits = [77, 570, 182, 1337, 2045, 1741, 4713, 3229, 2467];
@@ -126,7 +136,7 @@ async function main() {
   });
   check(() => {
     const architecture = fs.readFileSync(path.join(__dirname, '../docs/architecture/frost-target-architecture.md'), 'utf8');
-    assert.match(architecture, /Chat \(HEARTH\):.*local 4B.*at most 8 tools/);
+    assert.match(architecture, /Chat \(HEARTH\):.*local 4B.*exactly eight directly visible tools/);
     assert.match(architecture, /Agent \(NEXUS, ATLAS, ENVOY, CURATOR, AUREUS, PULSE\):.*at most 15 tools.*local 27B primary.*no automatic fallbacks/);
     assert.match(architecture, /Code \(FORGE\)/);
     assert.match(architecture, /SENTINEL and ECHO are passive agents.*only write destination is the GRID queue/);

@@ -129,15 +129,28 @@ locally; fuzzy names and area/floor resolution remain native, never broadened or
 resolved through direct services. Source fixture tests cannot establish live
 exposure or installed SDK approval enforcement.
 
-During a separately authorized configuration lease, retain the five baseline
-tools (`weather_inspect`, `presentation_present_widget`, `session_status`,
-`keeper_semantic_search`, `agent_handoff`), authorize `hearth_assist`, and remove
+During a separately authorized configuration lease, prepare exactly eight
+HEARTH tools: `weather_inspect`, `presentation_present_widget`, `session_status`,
+`keeper_semantic_search`, `agent_handoff`, `hearth_assist`, `web_search` and
+`web_fetch`. Select the official SearXNG provider and remove
 the nine raw MCP tools from HEARTH's actual native authorization. Keep the fixed
 server and exact filter for the wrapper; do not merely defer/hide raw schemas or
-disable the source server. This is a six-tool candidate contract, not proof that
-a live inventory has changed. Verify actual authorized inventory is at most
-eight and execute only separately authorized live acceptance. Packaging and
+disable the source server. This is a candidate contract, not proof that
+a live inventory has changed. Verify both effective authorization and every
+actual model-presentation snapshot show exactly the eight direct tools, without
+Code Mode or Tool Search brokers, and execute only separately authorized live acceptance. Packaging and
 offline fixture qualification grant no config, device, release or deploy changes.
+
+Stock `7dea2a3` exposes `tools.toolSearch` globally, not as a strict per-agent
+field. Its compactor retains the three broker schemas even when selectors
+leave no deferred entries. `catalogMode: "direct-only"` and allow-count alone
+therefore do not prove an eight-schema surface. Stock
+`tools.toolSearch.enabled=false` removes brokers globally, but is not a
+Chat-only solution: it also changes Agent discovery. A temporary restored
+smoke does not establish a durable eight-schema contract. Require a supported
+Chat-only runtime boundary; do not invent a per-agent setting, patch core,
+or silently change unrelated authorization. HEARTH's supported
+per-agent `tools.codeMode.enabled=false` also prevents a Code Mode broker.
 
 Check the installed release's schema and bundled documentation before applying
 online examples. In particular, 2026.11.3 does not support the later Tool Search

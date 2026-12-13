@@ -77,6 +77,22 @@ and deletes a server by a guessed URL.
 
 ## Live verification
 
+HEARTH Chat's target policy exposes `web_search` and `web_fetch` directly as
+part of its exact eight-tool allowlist. Call `web_search` with only
+`{"query":"a focused current question"}`. Use the top results for a 1-2 sentence
+spoken answer without URLs; fetch only for conflicting or empty results, never
+answer current facts from memory. Time/date use runtime context or
+`session_status`. Agent research retains search, fetch, citation of the fetched
+`finalUrl`/`url`, and a final `Source: <URL>`.
+
+The migration's retained model-level `web_fetch` deny is not permission for
+HEARTH to fetch: read back the effective 4B model policy as well as the agent
+allowlist, and resolve that specific conflict under the approved configuration
+lease. Do not broaden other agents or shared model permissions implicitly.
+Stock broker augmentation also counts toward the eight-schema limit; use the
+installed schema and actual presentation traces, not a guessed per-agent Tool
+Search setting. See the [integration contract](../integrations/openclaw/README.md).
+
 `plugins inspect --runtime` proves registration in an OpenClaw runtime, not
 that an already-running agent actually selected the provider. After running
 the script on the gateway host, issue an agent request that requires current
