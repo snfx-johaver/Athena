@@ -938,6 +938,7 @@ test('wake starts acknowledgement TTS while briefing loads and serializes playba
       _afterSpeaking() { calls.push('follow-up'); }, _endConversation() { calls.push('end'); },
       _speechText() { return { sanitizeForSpeech: text => text, hasSpeakableText: text => !!text }; },
       _createStreamingSpeech() { throw new Error('wake speech must retain its trace'); },
+      _readTtsAudio(response) { return response.blob(); },
       _fetchWithRetry(_url, options) {
         const body = JSON.parse(options.body);
         calls.push(body.input);
@@ -1041,6 +1042,7 @@ test('wake playback stays within thirty seconds with bounded timer delay and kee
       onError(message) { assert.fail(message); },
       _afterSpeaking(seconds) { followUp = seconds; },
       _speechText() { return { sanitizeForSpeech: text => text, hasSpeakableText: () => true }; },
+      _readTtsAudio(response) { return response.blob(); },
       _fetchWithRetry: async (_url, options) => {
         ttsBody = JSON.parse(options.body);
         return { ok: true, headers: { get: () => 'audio/wav' },
