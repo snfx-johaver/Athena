@@ -59,7 +59,30 @@ native terminal receipt. It never substitutes another run's history or treats
 a yielded root as a completed reply. Prompt usage includes native context
 tokens, not just the provider's uncached billing partition.
 
+HEARTH Chat uses the local 4B profile and eight direct tools:
+`weather_inspect`, `presentation_present_widget`, `session_status`,
+`keeper_semantic_search`, `agent_handoff`, `hearth_assist`, `web_search` and
+`web_fetch`. Fresh facts require one SearXNG `web_search` with only `query`;
+answer from the top results in 1-2 spoken sentences without URLs. Fetch only
+when results conflict or are empty; never substitute memory for current facts.
+Time and date come from runtime context or `session_status`.
+
+Complex requests and Browser work use the existing `agent_handoff` flow,
+defaulting to NEXUS on its configured local 27B primary. Trusted Chat-origin
+tasks select local immediately, wait only for availability and the shared slot,
+and never ask a queue/frontier question. There is no automatic frontier fallback.
+Attachments remain rejected. The original source request, owner, run and Chat
+binding remain verified. The actual answer is spoken at the next pause in that
+same Chat, shortened to at most two sentences and sixty words, without replacing
+it with an Activity notice. Empty answers fail explicitly without a delivery
+receipt. Account, turn, conversation, pause and cross-tab receipt guards still
+apply. The acknowledgement rotation and six-word filter remain in force.
+
 Agent retains native execution, meaningful progress, approvals and completion.
+Agent-origin tasks still always ask for the local/frontier choice; no answer
+leaves the task queued without starting, even when local is available. Frontier
+requires an explicit owner choice for that task. Agent research still searches,
+fetches, cites the fetched `finalUrl` or `url`, and ends with `Source: <URL>`.
 Code defaults to **Deliver**, with **Quick** available for a small native edit.
 Quick uses Frost's main native identity and isolated managed worktree, with a
 Code-specific timeout from 2–15 minutes (10 by default). Its Changes view reads

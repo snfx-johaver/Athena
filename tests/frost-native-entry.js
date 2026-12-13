@@ -444,7 +444,7 @@ async function voiceTransportControl(source, native) {
 }
 
 (async () => {
-  await check('bounded handoff report pages reach old choices and revisit late results despite new arrivals', async () => {
+  await check('bounded Chat report pages never ask queue questions and revisit late results despite new arrivals', async () => {
     const f = routeFixture({ handoffSource: true });
     const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     for (let n = 1; n <= 205; n++) {
@@ -459,14 +459,17 @@ async function voiceTransportControl(source, native) {
       });
     }
     const first = await f.handoffReports(conversationId);
-    assert.equal(first.choices.length, 100);
+    assert.deepEqual(first.choices, [], 'even retained pending Chat tasks cannot ask a local/frontier question');
+    assert.equal(first.coverage.taskIds.length, 100);
     assert.equal(first.coverage.complete, false);
     assert.equal(first.coverage.nextCursor, id(106));
     f.tasks.set(id(206), { ...f.tasks.get(id(205)), id: id(206) });
     const second = await f.handoffReports(conversationId, 'alice', first.coverage.nextCursor);
     const third = await f.handoffReports(conversationId, 'alice', second.coverage.nextCursor);
-    assert.equal(second.choices.length, 100);
-    assert.deepEqual(third.choices.map(choice => choice.taskId), [5, 4, 3, 2, 1].map(id));
+    assert.equal(second.coverage.taskIds.length, 100);
+    assert.deepEqual(second.choices, []);
+    assert.deepEqual(third.choices, []);
+    assert.deepEqual(third.coverage.taskIds, [5, 4, 3, 2, 1].map(id));
     assert.equal(third.coverage.nextCursor, null);
     assert.equal(third.coverage.complete, true);
     f.tasks.get(id(1)).status = 'completed';
@@ -619,13 +622,7 @@ async function voiceTransportControl(source, native) {
     task.repository_context.nativeAgent.modelChoice = 'pending';
     task.repository_context.chatModel = 'ollama/qwen3.8:27b-q4_K_M';
     const queued = await f.handoffReports(conversationId);
-    assert.deepEqual(queued.choices.map(choice => ({
-      taskId: choice.taskId, correlationId: choice.correlationId,
-      targetAgentId: choice.targetAgentId, localModel: choice.localModel,
-    })), [{
-      taskId: task.id, correlationId: bodies[0].requestId,
-      targetAgentId: 'nexus', localModel: 'ollama/qwen3.8:27b-q4_K_M',
-    }], 'the Chat report route exposes only its pending Agent model-choice task');
+    assert.deepEqual(queued.choices, [], 'Chat never exposes an Agent queue question, including retained tasks');
     const retry = await invoke(params, 'handoff-call');
     assert.equal(retry.details.task.id, task.id, 'an identical retry returns the same durable task');
     assert.equal(f.queued.filter(id => id === task.id).length, 1, 'a retry never dispatches a duplicate task');
@@ -650,9 +647,9 @@ async function voiceTransportControl(source, native) {
     assert.equal((await f.native(bodies[0])).status, 403, 'completed Chat runs cannot replay their handoff authority');
   });
   for (const defaultAgentId of ['main', 'hearth']) {
-    for (const choice of ['local', 'github-copilot/frontier-fixture']) {
-      await check(`real handoff route resolves specialist 27B, not source 4B (default=${defaultAgentId}, choice=${choice})`, async () => {
-        const f = routeFixture({ handoffSource: true, modelQueue: true, defaultAgentId });
+      await check(`Chat handoff automatically uses target 27B and waits only for its slot (default=${defaultAgentId})`, async () => {
+        const f = routeFixture({ handoffSource: true, modelQueue: true, defaultAgentId,
+          holdTaskExecutions: true });
         try {
           const createdParent = await f.post({ ...nativeInput('Keep the chat responsive'), agentId: 'hearth' });
           assert.equal(createdParent.status, 202);
@@ -670,32 +667,30 @@ async function voiceTransportControl(source, native) {
           assert.equal(task.repository_context.chatModel, f.localModel,
             'the actual route persists the target configured model despite retaining HEARTH conversationId');
           assert.equal(await f.service.nativeForegroundQueueKey(task.id), f.localModel);
-          assert.equal(f.dispatcher.queueState(task.id)?.model, f.localModel);
           assert(f.modelCalls.includes('config.get'), 'model identity comes from stock target-agent configuration');
+          assert.equal(task.repository_context.nativeAgent.modelChoice, 'selected');
           const choices = await f.handoffReports(conversationId);
-          assert.equal(choices.choices[0].taskId, task.id, 'the same held task is owner-visible in Chat');
+          assert.deepEqual(choices.choices, [], 'Chat does not ask for a local/frontier answer');
           const second = await f.native({ ...body, requestId: crypto.randomUUID() });
-          assert.equal(second.status, 200, 'a second unanswered task is admitted independently of model-slot capacity');
+          assert.equal(second.status, 200, 'a second Chat task is admitted independently of model-slot capacity');
           const secondTask = f.tasks.get(second.task.id);
-          assert.equal(secondTask.repository_context.nativeAgent.modelChoice, 'pending');
-          assert.equal((await f.handoffReports(conversationId)).choices.length, 2,
-            'each unanswered task exposes its own owner-visible choice');
+          assert.equal(secondTask.repository_context.nativeAgent.modelChoice, 'selected');
+          assert.deepEqual((await f.handoffReports(conversationId)).choices, []);
           await new Promise(resolve => setTimeout(resolve, 25));
-          assert.equal(f.executedModels.some(entry => entry.id === task.id), false,
-            'no answer cannot execute the target even when its model is available');
-          const routed = await f.service.routeQueuedNativeTaskModel(task.id, choice, 'alice');
-          assert.equal(routed.ok, true, routed.error);
-          await new Promise(setImmediate);
           assert.deepEqual(f.executedModels.filter(entry => entry.id === task.id),
-            [{ id: task.id, model: choice === 'local' ? f.localModel : choice }],
-            'explicit selection executes exactly once on the selected target route');
+            [{ id: task.id, model: f.localModel }], 'the target starts locally without an owner-choice request');
           assert.equal(f.executedModels.some(entry => entry.id === secondTask.id), false,
-            'releasing one task does not release another task without its own answer');
+            'automatic local selection does not bypass the occupied model slot');
+          f.finishes.get(task.id)();
+          await new Promise(setImmediate);
+          await new Promise(setImmediate);
+          assert.deepEqual(f.executedModels.filter(entry => entry.id === secondTask.id),
+            [{ id: secondTask.id, model: f.localModel }], 'releasing the slot starts the next local Chat task once');
         } finally {
+          for (const finish of f.finishes.values()) finish();
           await f.dispatcher.close();
         }
       });
-    }
   }
   for (const type of ['file', 'image']) {
     await check(`handoff explicitly rejects an accepted source ${type} instead of silently losing its attachment`, async () => {
@@ -851,7 +846,7 @@ async function voiceTransportControl(source, native) {
       }
     });
   }
-  await check('three accepted handoffs can all choose local while only one task executes', async () => {
+  await check('three Chat handoffs select local automatically while only one task executes', async () => {
     const f = routeFixture({ handoffSource: true, modelQueue: true, holdTaskExecutions: true });
     try {
       const { task: parent } = await f.post(nativeInput('Keep the source Chat open'));
@@ -866,8 +861,7 @@ async function voiceTransportControl(source, native) {
         children.push(result.task.id);
       }
       for (const id of children) {
-        const selected = await f.service.routeQueuedNativeTaskModel(id, 'local', 'alice');
-        assert.equal(selected.ok, true, 'waiting locally retains every accepted task rather than failing a later choice');
+        assert.equal(f.tasks.get(id).repository_context.nativeAgent.modelChoice, 'selected');
       }
       await new Promise(setImmediate);
       assert.deepEqual(children.map(id => f.tasks.get(id).status), ['running', 'queued', 'queued']);

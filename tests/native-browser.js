@@ -372,6 +372,24 @@ test('generic local phrases enforce recent-history and personal-address quotas',
   }
 });
 
+test('handoff acknowledgements rotate all requested phrases within the six-word limit', () => {
+  const selector = require('../public/js/frost/acknowledgements');
+  for (const [language, expected] of [
+    ['en', ["I'll report back when it's done.", "I'll come back on that."]],
+    ['nl', ['Ik laat het je weten.', 'Ik kom erop terug.']],
+  ]) {
+    const previous = [];
+    for (let index = 0; index < 12; index++) {
+      const text = selector.select({ language, kind: 'handoff' });
+      assert(!previous.slice(-3).includes(text));
+      assert(text.split(/\s+/).length <= 6);
+      assert(!/\?|frontier|Activity/.test(text));
+      previous.push(text);
+    }
+    for (const phrase of expected) assert(previous.includes(phrase), phrase);
+  }
+});
+
 test('browser addresses normalize scheme-less web URLs while preserving HTTP(S) and rejecting non-web schemes', () => {
   for (const [input, expected] of [
     ['www.google.com', 'https://www.google.com/'],

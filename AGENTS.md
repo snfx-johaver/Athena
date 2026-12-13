@@ -15,6 +15,13 @@ Read this before you measure anything in this repo. It is short on purpose.
 - Keep temporary files, screenshots, traces, WAVs and evidence under `.tmp/` or outside the repository. Never commit them; put evidence in PR or issue comments, not files.
 - Never repeat a failed call unchanged; change approach.
 
+## Frost Chat and Agent boundaries
+
+- HEARTH Chat uses local 4B and eight direct tools; Browser stays Agent-only.
+- Current Chat facts require one `web_search` with only `query`, then a 1-2 sentence spoken answer from top results without URLs. Fetch only for conflicting/empty results; never substitute memory. Time/date use runtime context or `session_status`.
+- Trusted Chat handoffs default to NEXUS/local 27B without a queue question, preserve source authority and attachment rejection, and speak the actual answer at the next pause in the same Chat. Agent-origin tasks still always ask for the local/frontier choice; no answer stays queued. No automatic frontier fallback.
+- Agent web research still fetches the source, cites its actual final URL and ends with `Source: <URL>`. A policy allow-count is not proof of actual model-visible inventory.
+
 ## Deployment and onboarding
 
 For installation/build/deployment requests, read

@@ -1421,12 +1421,13 @@ function memoryRepository() {
     ['local', 'github-copilot/gpt-5.3-codex'].flatMap(choice =>
       [false, true].map(chatOrigin => ({ available, choice, chatOrigin }))));
   for (const { available, choice, chatOrigin } of modelChoiceScenarios) {
-    await check(`local 27B available=${available} chatOrigin=${chatOrigin} waits for explicit ${choice} choice`, async () => {
+    await check(`local 27B available=${available} chatOrigin=${chatOrigin} preserves ${choice} routing authority`, async () => {
       const crypto = require('node:crypto');
       const localModel = 'ollama/qwen3.8:27b-q4_K_M';
       const conversationId = crypto.randomUUID();
       const taskId = crypto.randomUUID();
       let task;
+      let localAvailable = available;
       const events = [];
       const repository = {
         async getTaskByCorrelation() { return null; },
@@ -1464,7 +1465,7 @@ function memoryRepository() {
           assert.equal(targetAgentId, chatOrigin ? 'atlas' : undefined);
           return localModel;
         },
-        validateModel: async model => model === localModel && !available
+        validateModel: async model => model === localModel && !localAvailable
           ? { ok: false, status: 422, reason: 'model_unavailable', error: 'Local model unavailable' }
           : { ok: true },
         adapters: new Map([['openclaw', {
@@ -1499,16 +1500,37 @@ function memoryRepository() {
         assert.equal(result.ok, true, result.error);
         assert.equal(result.task.id, taskId);
         assert.equal(result.task.agent_id, 'atlas');
-        assert.equal(result.task.current_activity, 'Waiting for local model slot');
+        assert.equal(result.task.current_activity,
+          chatOrigin && available ? 'Task queued for dispatch' : 'Waiting for local model slot');
         assert.equal(result.task.repository_context.chatModel, localModel);
-        assert.equal(result.task.repository_context.nativeAgent.modelChoice, 'pending');
+        assert.equal(result.task.repository_context.nativeAgent.modelChoice, chatOrigin ? 'selected' : 'pending');
         assert.equal(result.task.repository_context.nativeAgent.envelope.experience, 'agent');
         if (chatOrigin) {
           assert.equal(result.task.repository_context.nativeAgent.executionMode, 'background');
           assert.equal(result.task.repository_context.nativeAgent.chatHandoff.sourceExperience, 'chat');
         }
-        assert.equal(events.some(event => event.metadata?.code === 'native_model_queued'), true);
+        assert.equal(events.some(event => event.metadata?.code === 'native_model_queued'), !chatOrigin || !available);
         await new Promise(resolve => setTimeout(resolve, 25));
+        if (chatOrigin) {
+          assert.deepEqual(executedModels, available ? [localModel] : [],
+            'Chat starts locally when available and never falls back to frontier when unavailable');
+          assert.equal((await service.routeQueuedNativeTaskModel(taskId, choice, 'other-owner')).status, 404);
+          if (!available) {
+            if (choice === 'local') {
+              assert.equal((await service.routeQueuedNativeTaskModel(taskId, 'local', 'alice')).status, 409,
+                'Chat already chose local; another local choice cannot re-admit it');
+              localAvailable = true;
+            } else {
+              const explicit = await service.routeQueuedNativeTaskModel(taskId, choice, 'alice');
+              assert.equal(explicit.ok, true, 'only a separate explicit owner request may select frontier');
+            }
+            await new Promise(resolve => setTimeout(resolve, 25));
+            assert.deepEqual(executedModels, [choice === 'local' ? localModel : choice],
+              'availability or an explicit owner request releases the queued Chat task exactly once');
+          }
+          assert.equal((await service.routeQueuedNativeTaskModel(taskId, choice, 'alice')).status, 409);
+          return;
+        }
         assert.deepEqual(executedModels, [], 'an available model must not start a task with no answer');
         assert.equal(task.status, 'queued');
         assert.equal((await service.routeQueuedNativeTaskModel(taskId, choice, 'other-owner')).status, 404);

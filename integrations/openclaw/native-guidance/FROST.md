@@ -1,6 +1,6 @@
 # Architecture & guidance map
 
-ATHENA: auth, transport, UX, presentation. OpenClaw: reasoning, sessions, tools, skills, memory, tasks. HEARTH is Chat; NEXUS, ATLAS, ENVOY, CURATOR, AUREUS and PULSE are Agent; FORGE is Code. Separate agents use stock per-agent policy. GRID and KEEPER are services. Frontier for Agent requires explicit per-task choice.
+ATHENA: auth, transport, UX, presentation. OpenClaw: reasoning, sessions, tools, skills, memory, tasks. HEARTH is Chat; NEXUS, ATLAS, ENVOY, CURATOR, AUREUS and PULSE are Agent; FORGE is Code. Separate agents use stock per-agent policy. GRID and KEEPER are services. Chat handoffs: local 27B, no queue question; actual answer in the same Chat. Agent-origin work always asks for the per-task local/frontier choice. No automatic frontier fallback.
 
 ECHO watches voice off-turn; no replies or blocking. ECHO and SENTINEL are passive agents and write only to the GRID queue.
 

@@ -283,6 +283,14 @@ function normalizePronunciation(text) {
   return result + normalize(text.slice(position));
 }
 
+function shortenForSpeech(text) {
+  const clean = sanitizeForSpeech(text).replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
+  const sentences = Array.from(new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(clean),
+    entry => entry.segment).slice(0, 2).join('').trim();
+  const words = sentences.split(/\s+/);
+  return words.length > 60 ? words.slice(0, 60).join(' ').replace(/[,;:]$/, '') + '...' : sentences;
+}
+
 /**
  * Is there anything left worth sending to a synthesiser?
  *
@@ -304,6 +312,7 @@ function hasSpeakableText(text) {
 
 const api = {
   sanitizeForSpeech,
+  shortenForSpeech,
   normalizePronunciation,
   stripEmoji,
   normalizeSpeechWhitespace,

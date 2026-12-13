@@ -30,6 +30,7 @@ const path = require('path');
 
 const {
   sanitizeForSpeech,
+  shortenForSpeech,
   hasSpeakableText,
   normalizeSpeechWhitespace,
 } = require('../public/js/frost/speechText');
@@ -41,6 +42,22 @@ function test(name, fn) {
 }
 
 console.log('\nspeech emoji sanitisation\n' + '\u2500'.repeat(52));
+
+test('Chat report speech keeps the actual answer, at most two sentences and sixty words, without URLs', () => {
+  assert.equal(shortenForSpeech('Energy use fell 12.5 percent. You used 300 kWh less. Extra detail follows.'),
+    'Energy use fell 12.5 percent. You used 300 kWh less.');
+  assert.equal(shortenForSpeech('Je verbruik daalde met 12 procent. Dat is 300 kWh minder. Meer details.'),
+    'Je verbruik daalde met 12 procent. Dat is 300 kWh minder.');
+  const long = 'Actual finding ' + Array.from({ length: 100 }, (_, index) => 'word' + index).join(' ');
+  const spoken = shortenForSpeech(long);
+  assert(spoken.startsWith('Actual finding '));
+  assert.equal(spoken.split(/\s+/).length, 60);
+  assert(spoken.endsWith('...'));
+  assert(!spoken.includes('Activity'));
+  assert.equal(shortenForSpeech('Found the answer. https://example.invalid/source\nAnother finding.'),
+    'Found the answer. Another finding.');
+  assert.equal(shortenForSpeech(''), '');
+});
 
 // ---------------------------------------------------------------------------
 // Control: the discriminator is real

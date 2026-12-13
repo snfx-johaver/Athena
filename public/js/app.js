@@ -10766,19 +10766,16 @@
             throw new Error(payload.error || 'Chat handoff delivery receipt was not confirmed');
           }
         },
-        onChoices: async function(choices, context, coverage) {
-          if (choices.length && !openclawModelEntries.length && !openclawModelError) {
-            await loadOpenclawModelOptions();
-          }
-          renderChatHandoffChoices(choices, context, coverage);
-        },
         onReport: function(report, context, onComplete) {
           var voice = window.Frost && window.Frost.voiceController;
           if (!voice || typeof voice.queueBackgroundSpeech !== 'function' || !handoffSpeechReady()) return false;
-          var lens = String(report.targetAgentId || 'specialist').toUpperCase();
           var summary = report.status === 'completed'
-            ? String(report.resultSummary || 'The delegated task completed.')
-            : 'The delegated task ' + report.status + (report.errorCode ? ': ' + report.errorCode : '.');
+            ? (typeof report.resultSummary === 'string' ? report.resultSummary : '')
+            : 'The delegated task ' + report.status + '.';
+          var spokenSummary = window.FrostSpeechText.shortenForSpeech(voice._cleanForSpeech(summary));
+          if (!window.FrostSpeechText.hasSpeakableText(spokenSummary)) {
+            throw new Error('The Chat handoff result has no speakable answer');
+          }
           var isCurrent = function() {
             return nativeConversationMode && experience === 'chat' && !chatInFlight && handoffRoutingInFlight === 0
               && !historyClearing && !experienceSwitching
@@ -10793,7 +10790,7 @@
           };
           if (!isCurrent()) return false;
           document.dispatchEvent(new CustomEvent('frost-response', {
-            detail: { text: lens + ' report: ' + summary, backgroundTask: true, isCurrent: reportIsCurrent, onComplete },
+            detail: { text: spokenSummary, backgroundTask: true, isCurrent: reportIsCurrent, onComplete },
           }));
           return true;
         },
@@ -10833,8 +10830,8 @@
       }
 
       function handoffChoiceIsCurrent(context) {
-        return nativeConversationMode && experience === (context.experience || 'chat')
-          && ['chat', 'agent'].includes(experience) && !historyClearing && !experienceSwitching
+        return nativeConversationMode && experience === 'agent' && context.experience === 'agent'
+          && !historyClearing && !experienceSwitching
           && context.accountScope === mcpAccountScope && context.conversationId === currentConversationId
           && context.generation === browserConversationGeneration;
       }
@@ -13406,6 +13403,7 @@
           function renderNativeModelChoice(latest) {
             var waiting = nativeTurn
               && task.repository_context?.nativeAgent?.envelope?.experience === 'agent'
+              && !task.repository_context?.nativeAgent?.chatHandoff
               && latest?.repository_context?.nativeAgent?.modelChoice !== 'selected'
               && latest?.status === 'queued'
               && latest.current_activity === 'Waiting for local model slot';
