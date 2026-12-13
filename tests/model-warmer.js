@@ -1,12 +1,16 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const {
   DEFAULT_INTERVAL_MS,
   MIN_INTERVAL_MS,
   MAX_INTERVAL_MS,
   REQUEST_TIMEOUT_MS,
   clampInterval,
+  loadOpenclawWarmupTarget,
   resolveOpenclawWarmupTarget,
   buildWarmupBody,
   createModelWarmer,
@@ -65,6 +69,71 @@ async function run() {
   assert.equal(target.baseUrl, 'http://localhost:10000');
   assert.equal(target.keepAlive, '60m');
   assert.equal(target.thinking, false);
+  const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const initializer = source.match(/^const modelWarmer = createModelWarmer\(\{[\s\S]*?^\}\);/m)?.[0];
+  assert.ok(initializer, 'exercise the actual startup target wiring without starting the server');
+  let connectionOptions;
+  let configReads = 0;
+  let closed = 0;
+  let configError;
+  const loggedReports = [];
+  const definition = vm.runInNewContext(initializer + '\nmodelWarmer;', {
+    createModelWarmer: options => options,
+    loadOpenclawWarmupTarget,
+    // The old initializer must reach the projection failure, not a missing VM binding.
+    resolveOpenclawWarmupTarget,
+    getGatewayEnv: () => ({}), DATA_DIR: 'fixture-directory', pkg: { version: 'fixture' },
+    console: { warn: (...args) => loggedReports.push(args), log: (...args) => loggedReports.push(args) },
+    connectGateway: async options => {
+      connectionOptions = options;
+      return {
+        request: async (method, params) => {
+          assert.equal(method, 'config.get', 'the privileged connection performs only one config read');
+          assert.equal(JSON.stringify(params), '{}');
+          configReads++;
+          if (configError) throw configError;
+          if (options.scopes.includes('operator.admin')) return nativeConfig();
+          // Stock config-public-projection omits provider endpoints/models and load parameters.
+          return { valid: true, config: {
+            agents: { defaults: { model: { primary: target.modelRef } } },
+            models: { providers: { ollama: { auth: 'api-key' } } },
+          } };
+        },
+        stop: async () => { closed++; },
+      };
+    },
+  });
+  const { resolveTarget } = definition;
+  assert.deepEqual(await resolveTarget(), target,
+    'startup must request the stock configuration disclosure required for exact warming settings');
+  assert.deepEqual(connectionOptions.scopes, ['operator.admin']);
+  assert.equal(connectionOptions.requireExistingScopes, true);
+  assert.equal(connectionOptions.dataDir, 'fixture-directory');
+  assert.equal(configReads, 1);
+  assert.equal(closed, 1);
+  configError = new Error('fixture-private-config-and-key');
+  const discoveryFailure = createModelWarmer({ ...definition,
+    fetchImpl: async () => { assert.fail('failed discovery must not contact Ollama'); } });
+  const failedDiscovery = await discoveryFailure.warmOnce('startup');
+  assert.equal(failedDiscovery.failureReason, 'request_failed');
+  assert.equal(loggedReports.length, 1, 'exercise the actual server warning callback');
+  assert.doesNotMatch(JSON.stringify([failedDiscovery, discoveryFailure.getStatus(), loggedReports]),
+    /fixture-private-config-and-key|localhost:10000/);
+  assert.equal(configReads, 2);
+  assert.equal(closed, 2, 'close the privileged connection on a rejected config read');
+  configError = null;
+  const deniedDiscovery = createModelWarmer({
+    onResult: definition.onResult,
+    resolveTarget: () => loadOpenclawWarmupTarget(async () => {
+      throw Object.assign(new Error('fixture-private-auth-error'), { code: 'gateway_scope_required' });
+    }),
+    fetchImpl: async () => { assert.fail('scope denial must not contact Ollama'); },
+  });
+  const denied = await deniedDiscovery.warmOnce('startup');
+  assert.equal(denied.failureReason, 'gateway_scope_required');
+  assert.equal(loggedReports.length, 2);
+  assert.doesNotMatch(JSON.stringify([denied, deniedDiscovery.getStatus(), loggedReports]),
+    /fixture-private-auth-error/);
   assert.deepEqual(buildWarmupBody(target), {
     model: target.model,
     messages: [{ role: 'user', content: 'ping' }],
@@ -142,6 +211,24 @@ async function run() {
     /primary_provider_not_ollama/);
   assert.throws(() => resolveOpenclawWarmupTarget(nativeConfig({ override: 'ollama/missing' })),
     /ollama_primary_model_not_unique/);
+  for (const apiKey of ['__OPENCLAW_REDACTED__', '*****', '${OLLAMA_API_KEY}',
+    { source: 'env', provider: 'default', id: 'OLLAMA_API_KEY' }]) {
+    const redacted = nativeConfig();
+    redacted.config.models.providers.ollama.apiKey = apiKey;
+    let report;
+    const unavailable = createModelWarmer({
+      resolveTarget: () => loadOpenclawWarmupTarget(async () => ({
+        request: async () => redacted, stop: () => { closed++; },
+      })),
+      fetchImpl: async () => { assert.fail('redacted credentials must never be sent to Ollama'); },
+      onResult: result => { report = result; },
+    });
+    const before = closed;
+    assert.equal((await unavailable.warmOnce('startup')).failureReason, 'ollama_api_key_unavailable');
+    assert.equal(closed, before + 1, 'close on rejected target validation');
+    assert.doesNotMatch(JSON.stringify([report, unavailable.getStatus()]),
+      /OLLAMA_API_KEY|REDACTED|localhost:10000/);
+  }
 
   let requestCount = 0;
   const noTarget = createModelWarmer({
@@ -197,8 +284,12 @@ async function run() {
   let authorization;
   let keyReport;
   let keyWarmupStarted = false;
+  const keyedConfig = nativeConfig();
+  keyedConfig.config.models.providers.ollama.apiKey = 'fixture-key';
   const keyed = createModelWarmer({
-    resolveTarget: async () => ({ ...target, apiKey: 'fixture-key' }),
+    resolveTarget: () => loadOpenclawWarmupTarget(async () => ({
+      request: async () => keyedConfig, stop: () => {},
+    })),
     fetchImpl: async (_url, init) => {
       if (init.method === 'GET') {
         return response(200, { models: keyWarmupStarted ? [{ name: target.model }] : [] });

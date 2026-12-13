@@ -129,7 +129,7 @@ const {
   PRELISTENER_SERVER_MAX_PER_MINUTE,
   PRE_LISTENER_SOURCE,
 } = require('./lib/preListener');
-const { createModelWarmer, resolveOpenclawWarmupTarget } = require('./lib/modelWarmer');
+const { createModelWarmer, loadOpenclawWarmupTarget } = require('./lib/modelWarmer');
 const { createOllamaExplorer, nativeConnection: nativeOllamaConnection } = require('./lib/ollamaExplorer');
 const { createOllamaModelManager } = require('./lib/ollamaModelManager');
 const { resolveAiProviderName } = require('./lib/aiProvider');
@@ -8158,20 +8158,12 @@ const xttsSynthesisQueue = createSingleFlightQueue();
 // Keeps the native OpenClaw primary Ollama model resident without assuming
 // which model or Ollama endpoint this installation uses.
 const modelWarmer = createModelWarmer({
-  resolveTarget: async () => {
-    const connection = await connectGateway({
-      env: getGatewayEnv(),
-      dataDir: DATA_DIR,
-      clientVersion: pkg.version,
-      scopes: ['operator.read'],
-      clientDisplayName: 'Athena native model warmer',
-    });
-    try {
-      return resolveOpenclawWarmupTarget(await connection.request('config.get', {}));
-    } finally {
-      connection.stop();
-    }
-  },
+  resolveTarget: () => loadOpenclawWarmupTarget(options => connectGateway({
+    ...options,
+    env: getGatewayEnv(),
+    dataDir: DATA_DIR,
+    clientVersion: pkg.version,
+  })),
   onResult: (r) => {
     const report = {
       purpose: r.purpose,

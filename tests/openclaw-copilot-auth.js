@@ -69,6 +69,59 @@ test('paired connector verifies actual hello scopes, refuses new identity and us
     ...dependencies, createStore: () => ({ loadOrCreateDeviceIdentity() { throw new Error('Pairing absent'); } }),
   }), /Pairing absent/);
 });
+test('existing-scope connections cannot start without the cached grant and still verify the hello grant', async () => {
+  let grant = { token: 'fixture-private-token', scopes: ['operator.admin'] };
+  let helloScopes = ['operator.admin'];
+  let starts = 0;
+  let stops = 0;
+  const identity = { deviceId: 'fixture-existing-device' };
+  class GatewayClient {
+    constructor(options) {
+      this.options = options;
+      assert.deepEqual(options.scopes, ['operator.admin']);
+    }
+    start() {
+      starts++;
+      this.options.onHelloOk({ auth: { scopes: helloScopes }, features: { methods: ['config.get'] } });
+    }
+    stop() { stops++; }
+  }
+  const dependencies = {
+    loadPackages: async () => ({ GatewayClient, PROTOCOL_VERSION: 4 }),
+    createStore: (_directory, options) => {
+      assert.deepEqual(options, { allowCreate: false });
+      return {
+        loadOrCreateDeviceIdentity: () => identity,
+        loadDeviceAuthToken: async params => {
+          assert.deepEqual(params, { deviceId: identity.deviceId, role: 'operator' });
+          return grant;
+        },
+      };
+    },
+  };
+  const config = { env: { OPENCLAW_GATEWAY_URL: 'ws://fixture.invalid', OPENCLAW_GATEWAY_PASSWORD: '<fixture>' },
+    dataDir: 'fixture-directory', scopes: ['operator.admin'], requireExistingScopes: true };
+  const connection = await connectGateway(config, dependencies);
+  assert.equal(starts, 1);
+  await connection.stop();
+  assert.equal(stops, 1);
+  for (const missing of [null, { token: '', scopes: ['operator.admin'] },
+    { token: 'fixture-private-token', scopes: [] },
+    { token: 'fixture-private-token', scopes: ['operator.read'] }]) {
+    grant = missing;
+    await assert.rejects(connectGateway(config, dependencies), error => {
+      assert.equal(error.code, 'gateway_scope_required');
+      assert.doesNotMatch(error.message, /fixture-private-token|<fixture>|fixture\.invalid/);
+      return true;
+    });
+    assert.equal(starts, 1, 'never connect or initiate a pairing upgrade without an existing grant');
+  }
+  grant = { token: 'fixture-private-token', scopes: ['operator.admin'] };
+  helloScopes = ['operator.read'];
+  await assert.rejects(connectGateway(config, dependencies), error => error.code === 'gateway_scope_required');
+  assert.equal(starts, 2);
+  assert.equal(stops, 2, 'a stale cached grant cannot authorize a downgraded server hello');
+});
 function fixture(overrides = {}, options = {}) {
   const calls = [];
   const connections = [];
