@@ -188,7 +188,8 @@ async function main() {
     handoffRoutingInFlight: 0, handoffSubmissionGeneration: 0,
     historyClearing: false, experienceSwitching: false,
     mcpAccountScope: 'account', currentConversationId: 'chat', browserConversationGeneration: 1,
-    window: { Frost: { voiceController: pausedSpeech.controller } },
+    window: { Frost: { voiceController: pausedSpeech.controller },
+      FrostSpeechText: require('../public/js/frost/speechText') },
     handoffSpeechReady: () => pausedSpeech.controller.canPlayBackgroundSpeech(),
     CustomEvent: class { constructor(_type, options) { this.detail = options.detail; } },
     document: { dispatchEvent(event) {
@@ -211,7 +212,7 @@ async function main() {
   reportContext.chatInFlight = false;
   assert.equal(onReport(report, binding, status => pauseResults.push(status)), true);
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(pauseSpoken, ['NEXUS report: Done'], 'the next real pause plays the retained report once');
+  assert.deepEqual(pauseSpoken, ['Done'], 'the next real pause speaks the actual answer once without a persona prefix');
   assert.deepEqual(pauseResults, ['spoken']);
 
   const serialized = controllerWithTimers().controller;
