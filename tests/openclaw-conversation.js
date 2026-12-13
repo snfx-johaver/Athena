@@ -300,12 +300,38 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
         assert.equal(result.ok, false, transition);
         assert.equal(result.code, 'native_outcome_unavailable', transition);
         assert.equal(result.nativeOutcome.reason, 'session_binding_changed', transition);
+        assert.deepEqual(result.nativeOutcome.bindingMismatch, [{
+          'physical-session': 'session_id', lifecycleRevision: 'lifecycle_revision',
+          sessionModelRevision: 'session_model_revision',
+        }[transition]], transition);
+        assert.equal(result.nativeOutcome.bindingMismatchAt, 'later_snapshot', transition);
         assert.equal(waits, boundary === 'during-read' ? 1 : 2, transition);
         assert.equal(result.nativeOutcome.observationAttempts, waits, transition);
         assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1, transition);
         assert.equal(f.calls.some(call => call.method === 'chat.history'), false, transition);
       }
     }
+  });
+  await check('initial binding mismatch is diagnosed without retaining session data or reply text', async () => {
+    let descriptions = 0;
+    const f = fixture({
+      mutateDescribe(value) {
+        descriptions++;
+        return descriptions > 1 ? { session: { ...value.session,
+          key: 'private-key-sentinel', sessionId: 'private-session-sentinel' } } : value;
+      },
+      terminalOutcome: { runId: 'reserved-run', status: 'ok',
+        terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
+        terminalReply: { disposition: 'visible', text: 'private-reply-sentinel' } },
+    });
+    f.task.repository_context.nativeAgent.executionMode = 'background';
+    const result = await f.run();
+    assert.equal(result.ok, false);
+    assert.equal(result.nativeOutcome.reason, 'session_binding_changed');
+    assert.deepEqual(result.nativeOutcome.bindingMismatch, ['session_key', 'session_id']);
+    assert.equal(result.nativeOutcome.bindingMismatchAt, 'first_snapshot');
+    assert.doesNotMatch(JSON.stringify(result.nativeOutcome), /private-(?:key|session|reply)-sentinel/);
+    assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
   });
   await check('only a bound visible empty receipt is classified empty and unavailable diagnostics retain no reply text', async () => {
     for (const kind of ['empty', 'suppressed', 'missing-receipt']) {
