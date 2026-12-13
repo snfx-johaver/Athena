@@ -99,6 +99,31 @@ test('background detaches only after durable task creation and recovery starts',
   assert.match(source, /Background task could not start:/);
 });
 
+test('completed background runs speak their final answer instead of an Activity completion phrase', () => {
+  const speech = require('../public/js/frost/speechText');
+  const resultSpeech = new Function('window',
+    `return function backgroundResultSpeech(resultSummary) {${extractFunction(app, 'backgroundResultSpeech')}}`)({
+    FrostSpeechText: speech,
+    Frost: { voiceController: {
+      _cleanForSpeech: text => text.replace(/```[\s\S]*?```/g, ''),
+    } },
+  });
+  const result = 'The brief found three useful updates. '
+    + 'The next calendar item is tomorrow morning. '
+    + 'More details are available in Activity.';
+  assert.equal(resultSpeech(result), 'The brief found three useful updates. The next calendar item is tomorrow morning.');
+  assert.equal(resultSpeech(''), '');
+  assert.equal(resultSpeech('```json\n{"ok":true}\n```'), '');
+
+  const completionStart = app.indexOf('if (backgroundMode || unconfirmedOutcomeReported) {',
+    app.indexOf('function doAgentTask('));
+  const completionEnd = app.indexOf("document.dispatchEvent(new CustomEvent('frost-response'", completionStart);
+  const completion = app.slice(completionStart, completionEnd);
+  assert.match(completion, /latest\.status === 'completed' && latest\.result_summary[\s\S]*?backgroundResultSpeech\(latest\.result_summary\)/);
+  assert.doesNotMatch(completion, /nativeTurn && latest\.result_summary/,
+    'background completion speech must not be restricted to native turns');
+});
+
 test('FORGE acknowledges before settings preflight and reuses its durable task bubble', () => {
   const start = app.indexOf("if (experience === 'code' && forgeCodePath === 'deliver')");
   const end = app.indexOf('\n          if (experience ===', start + 1);
