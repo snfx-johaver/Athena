@@ -3,6 +3,15 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.119.3](https://github.com/snfx-johaver/Athena/compare/v5.119.2...v5.119.3) (2026-12-13)
+
+
+### Fixed
+
+* **agents:** reserve scoped diagnostic handoff budgets [skip release] ([35974a4](https://github.com/snfx-johaver/Athena/commit/35974a412baed0932c476fb9cc31e15169fab395))
+* **ai:** read authorized native warmer configuration [skip release] ([5205ff7](https://github.com/snfx-johaver/Athena/commit/5205ff7b4c93625d3208933cfff2e737ec3f9d2b)), closes [#624](https://github.com/snfx-johaver/Athena/issues/624)
+* **chat:** keep handoffs local and speak their answers [skip release] ([a3f4355](https://github.com/snfx-johaver/Athena/commit/a3f4355a71796c9f62884bcdbdd6cf383f53605d))
+
 ## [5.119.2](https://github.com/snfx-johaver/Athena/compare/v5.119.1...v5.119.2) (2026-12-12)
 
 
