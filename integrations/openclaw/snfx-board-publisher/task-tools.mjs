@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 
 const name = "frost_tasks";
+const readName = "frost_tasks_read";
 const handoffName = "agent_handoff";
 const handoffTargets = ["atlas", "envoy", "curator", "nexus"];
 const text = maxLength => ({ type: "string", minLength: 1, maxLength });
@@ -13,6 +14,16 @@ function requestId(runId, toolCallId, toolName = name) {
 }
 
 export function registerTaskTools(api, { endpoint, token, timeoutMs = 10000, fetchImpl = fetch }) {
+  registerTaskTool(api, { endpoint, token, timeoutMs, fetchImpl }, false);
+}
+
+export function registerTaskReadTool(api, { endpoint, token, timeoutMs = 10000, fetchImpl = fetch }) {
+  registerTaskTool(api, { endpoint, token, timeoutMs, fetchImpl }, true);
+}
+
+function registerTaskTool(api, { endpoint, token, timeoutMs, fetchImpl }, readOnly) {
+  const toolName = readOnly ? readName : name;
+  const agentId = readOnly ? "nexus" : "main";
   api.registerTool({
     contextVersion: 2,
     create: context => {
@@ -20,23 +31,26 @@ export function registerTaskTools(api, { endpoint, token, timeoutMs = 10000, fet
       const finalized = new WeakMap();
       const assertCurrent = signal => {
         signal?.throwIfAborted();
-        if (context?.agentId !== "main" || !context.sessionId || !context.sessionKey
+        if (context?.agentId !== agentId || !context.sessionId || !context.sessionKey
             || typeof context.assertInvocationCurrent !== "function") {
-          throw new Error("Frost tasks require current native main invocation authority");
+          throw new Error(`Frost tasks require current native ${agentId} invocation authority`);
         }
         context.assertInvocationCurrent();
       };
       return {
-        name,
-        description: "NEXUS task control for Frost. Answer directly when quick; start long work here and return its task ID immediately, without waiting. "
+        name: toolName,
+        ...(readOnly ? { catalogMode: "direct-only" } : {}),
+        description: readOnly
+          ? "Read the current owner's persisted native Frost task snapshots only, without reconciling state. List returns at most 100 records with incomplete coverage; status requires a task ID. Snapshots can be stale; never infer completion from progress."
+          : "NEXUS task control for Frost. Answer directly when quick; start long work here and return its task ID immediately, without waiting. "
           + "Each task runs the same native main identity in its own durable session, leaving chat free. "
           + "List/status return observed progress, not inferred completion. Steer targets the exact active run; cancel is not proof of physical quiescence. "
           + "Never retry unknown acceptance or repeat an effect. Existing legacy jobs remain visible at their original source until migrated.",
         parameters: {
           type: "object", additionalProperties: false,
           properties: {
-            operation: { type: "string", enum: ["start", "list", "status", "steer", "cancel"] },
-            taskId: uuid, objective: text(8000), message: text(2000),
+            operation: { type: "string", enum: readOnly ? ["list", "status"] : ["start", "list", "status", "steer", "cancel"] },
+            taskId: uuid, ...(!readOnly ? { objective: text(8000), message: text(2000) } : {}),
           },
           required: ["operation"],
         },
@@ -47,10 +61,17 @@ export function registerTaskTools(api, { endpoint, token, timeoutMs = 10000, fet
               || typeof hookContext.runId !== "string" || !hookContext.runId) {
             throw new Error("Frost task source identity is unavailable");
           }
+          if (readOnly && (!params || !["list", "status"].includes(params.operation)
+              || Object.keys(params).some(key => !["operation", "taskId"].includes(key))
+              || (params.operation === "list" && Object.hasOwn(params, "taskId"))
+              || (params.operation === "status" && (typeof params.taskId !== "string"
+                || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(params.taskId))))) {
+            throw new Error("Invalid read-only Frost task request");
+          }
           const value = Object.freeze({ ...params });
           prepared.set(value, { params: JSON.stringify(value), toolCallId, signal,
             source: { sessionKey: context.sessionKey, runId: hookContext.runId },
-            requestId: requestId(hookContext.runId, toolCallId) });
+            requestId: requestId(hookContext.runId, toolCallId, toolName) });
           return value;
         },
         finalizeBeforeToolCallParams(params, original) {
@@ -93,7 +114,7 @@ export function registerTaskTools(api, { endpoint, token, timeoutMs = 10000, fet
         },
       };
     },
-  }, { optional: true, names: [name] });
+  }, { optional: true, names: [toolName] });
 }
 
 export function registerHandoffTool(api, { endpoint, token, timeoutMs = 10000, fetchImpl = fetch }) {

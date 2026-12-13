@@ -152,7 +152,7 @@ function createAgentFabricRepository(pool) {
     },
 
     async getTask(taskId, owner, options = {}) {
-      if (owner) await expireApprovals(owner, taskId);
+      if (owner && options.readOnly !== true) await expireApprovals(owner, taskId);
       const params = [taskId];
       let where = 't.id = $1';
       if (owner) {
@@ -239,7 +239,8 @@ function createAgentFabricRepository(pool) {
     },
 
     async listTasks(owner, filters = {}) {
-      if (!filters.chatHandoffConversationId && !filters.agentChoiceConversationId) await expireApprovals(owner);
+      if (filters.readOnly !== true && !filters.chatHandoffConversationId
+          && !filters.agentChoiceConversationId) await expireApprovals(owner);
       const params = [owner];
       let where = 't.owner = $1';
       if (filters.activity === true) {

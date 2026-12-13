@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createAgentRouter, createNativeTaskRouter } = require('../lib/agentRouter');
+const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
 const { createAgentFabric } = require('../lib/agentFabric');
 const { createNativeConversations } = require('../lib/nativeConversations');
 const { createAgentDispatcher } = require('../lib/jobs/agentDispatch');
@@ -46,6 +47,8 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
   const executedModels = [];
   const finishes = new Map();
   const modelCalls = [];
+  const nativeAudits = [];
+  const taskReads = [];
   const localModel = 'ollama/qwen3.8:27b-q4_K_M';
   const sourceAgentId = handoffSource ? 'hearth' : 'main';
   const sourceSessionKey = `agent:${sourceAgentId}:fixture`;
@@ -68,16 +71,18 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
     async getTaskByCorrelation(owner, correlation) {
       return [...tasks.values()].find(task => task.owner === owner && task.correlation_id === correlation);
     },
-    async getTask(id, owner) {
+    async getTask(id, owner, options) {
+      taskReads.push({ kind: 'get', owner, options });
       const task = tasks.get(id);
       return task && (!owner || task.owner === owner) ? task : null;
     },
     async getNativeSourceTask(sessionKey, runId) {
       return [...tasks.values()].find(task => task.status === 'running'
-        && task.repository_context.nativeAgent.sessionKey === sessionKey
-        && task.repository_context.nativeAgent.runId === runId);
+        && task.repository_context?.nativeAgent?.sessionKey === sessionKey
+        && task.repository_context?.nativeAgent?.runId === runId);
     },
     async listTasks(owner, filters = {}) {
+      taskReads.push({ kind: 'list', owner, filters });
       return [...tasks.values()].filter(task => task.owner === owner
         && (!filters.chatHandoffConversationId
           || task.repository_context?.nativeAgent?.chatHandoff?.conversationId === filters.chatHandoffConversationId)
@@ -218,11 +223,12 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
     ? handoffSource || modelQueue
       ? { mode: 'agent', provider: 'openclaw', native_agent_id: sourceAgentId } : { mode: 'agent' } : null;
   const router = createAgentRouter({ service, repository, readConversation, audit() {} });
-  const nativeRouter = createNativeTaskRouter({ service, repository, nativeConversations, audit() {},
+  const nativeRouter = createNativeTaskRouter({ service, repository, nativeConversations,
+    audit(...args) { nativeAudits.push(args); },
     requireToken: runtimeAuth,
     writeLimiter(_req, _res, next) { next(); } });
   return {
-    tasks, queued, service, steering, dispatcher, executedModels, modelCalls, localModel, finishes,
+    tasks, queued, service, steering, dispatcher, executedModels, modelCalls, localModel, finishes, nativeAudits, taskReads,
     native(body, authenticated = true, token = nativeActionToken) {
       return new Promise((resolve, reject) => {
         const res = {
@@ -557,6 +563,117 @@ async function voiceTransportControl(source, native) {
     await assert.rejects(tool.execute('unprepared', params), /not current/);
     f.tasks.get(parent.id).status = 'completed';
     assert.equal((await f.native(bodies[0])).status, 403, 'completed sources cannot retain task authority');
+  });
+  await check('NEXUS task reads enforce native identity, owner isolation and a read-only server boundary', async () => {
+    const { registerTaskReadTool, registerTaskTools } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');
+    const f = routeFixture();
+    const parent = (await f.post(nativeInput('Prepare a read-only brief'))).task;
+    const caller = f.tasks.get(parent.id);
+    caller.status = 'running';
+    const native = caller.repository_context.nativeAgent;
+    native.agentId = 'nexus';
+    native.sessionKey = 'agent:nexus:fixture';
+    const foreignId = crypto.randomUUID();
+    f.tasks.set(foreignId, { ...caller, id: foreignId, owner: 'bob',
+      repository_context: { ...caller.repository_context,
+        nativeAgent: { ...native, runId: crypto.randomUUID(), sessionKey: 'agent:nexus:other' } } });
+    const legacyId = crypto.randomUUID();
+    f.tasks.set(legacyId, { id: legacyId, owner: 'alice', runtime_id: 'scout',
+      status: 'running', repository_context: {} });
+    let current = true, factory, writeFactory;
+    const context = { agentId: 'nexus', sessionKey: native.sessionKey, sessionId: 'nexus-session',
+      assertInvocationCurrent() { if (!current) throw new Error('Revoked'); } };
+    const hookContext = { ...context, runId: native.runId };
+    const bodies = [];
+    registerTaskReadTool({ registerTool(value) { factory = value; } }, {
+      endpoint: 'https://fixture.invalid/api/frost/boards', token: nativeActionToken,
+      fetchImpl: async (url, init) => {
+        assert.equal(url.pathname, '/api/frost/native-tasks');
+        const body = JSON.parse(init.body);
+        bodies.push(body);
+        const response = await f.native(body, true, init.headers.authorization.slice(7));
+        return { ok: response.status < 400, json: async () => response };
+      },
+    });
+    await check('read-only repository snapshots never expire approvals; normal task reads still do', async () => {
+      const statements = [];
+      const repository = createAgentFabricRepository({ async query(sql) {
+        statements.push(sql.trim());
+        return { rows: [] };
+      } });
+      for (const read of [
+        () => repository.listTasks('alice', { limit: 100, readOnly: true }),
+        () => repository.getTask(crypto.randomUUID(), 'alice', { readOnly: true }),
+      ]) {
+        statements.length = 0;
+        await read();
+        assert.equal(statements.length, 1);
+        assert.match(statements[0], /^SELECT\b/);
+        assert.doesNotMatch(statements[0], /\b(?:INSERT|UPDATE|DELETE)\b/i);
+      }
+      for (const read of [
+        () => repository.listTasks('alice', { limit: 100 }),
+        () => repository.getTask(crypto.randomUUID(), 'alice'),
+      ]) {
+        statements.length = 0;
+        await read();
+        assert.equal(statements.length, 2);
+        assert.match(statements[0], /\bUPDATE frost_agent_approvals\b/);
+        assert.match(statements[1], /^SELECT\b/);
+      }
+    });
+    registerTaskTools({ registerTool(value) { writeFactory = value; } }, {});
+    const tool = factory.create(context);
+    f.service.readTask = async () => { throw new Error('Read-only status must not reconcile task state'); };
+    const invoke = async (params, id) => {
+      const prepared = tool.prepareBeforeToolCallParams(params, { toolCallId: id, hookContext });
+      return tool.execute(id, tool.finalizeBeforeToolCallParams(params, prepared));
+    };
+    assert.equal(tool.catalogMode, 'direct-only');
+    assert.deepEqual(tool.parameters.properties.operation.enum, ['list', 'status']);
+    const listed = (await invoke({ operation: 'list' }, 'list')).details;
+    assert.deepEqual(listed.tasks.map(task => task.id), [parent.id]);
+    assert.deepEqual(listed.coverage, { limit: 100, complete: false });
+    assert.equal(listed.tasks[0].repository_context, undefined);
+    assert.equal((await invoke({ operation: 'status', taskId: parent.id }, 'status')).details.task.id, parent.id);
+    for (const id of [foreignId, legacyId, crypto.randomUUID()]) {
+      assert.equal((await invoke({ operation: 'status', taskId: id }, `status-${id}`)).isError, true);
+    }
+    const snapshotReads = f.taskReads.slice(-5);
+    assert.equal(snapshotReads[0].kind, 'list');
+    assert.equal(snapshotReads[0].filters.readOnly, true);
+    assert.ok(snapshotReads.slice(1).every(read => read.kind === 'get' && read.options?.readOnly === true));
+    assert.ok(snapshotReads.every(read => read.owner === 'alice'));
+    for (const params of [
+      { operation: 'start', objective: 'Write' }, { operation: 'steer', taskId: parent.id, message: 'Write' },
+      { operation: 'cancel', taskId: parent.id }, { operation: 'list', taskId: parent.id },
+      { operation: 'status', taskId: 'invalid' }, { operation: 'list', owner: 'bob' },
+    ]) {
+      assert.throws(() => tool.prepareBeforeToolCallParams(params, { toolCallId: 'invalid', hookContext }), /Invalid read-only/);
+    }
+    const count = bodies.length;
+    for (const operation of ['start', 'steer', 'cancel']) {
+      const fields = operation === 'start' ? { objective: 'Write' }
+        : operation === 'steer' ? { taskId: parent.id, message: 'Write' } : { taskId: parent.id };
+      assert.equal((await f.native({ ...bodies[0], operation, ...fields })).status, 403);
+    }
+    assert.equal(f.tasks.size, 3);
+    assert.deepEqual(f.steering, []);
+    assert.deepEqual(f.nativeAudits, [], 'reads and denied writes do not record mutation audits');
+    assert.equal(caller.status, 'running');
+    assert.equal(bodies.length, count);
+    assert.throws(() => writeFactory.create(context).prepareBeforeToolCallParams(
+      { operation: 'start', objective: 'Write' }, { toolCallId: 'write', hookContext }), /native main/);
+    assert.throws(() => factory.create({ ...context, agentId: 'main' }).prepareBeforeToolCallParams(
+      { operation: 'list' }, { toolCallId: 'foreign', hookContext }), /native nexus/);
+    const prepared = tool.prepareBeforeToolCallParams({ operation: 'list' }, { toolCallId: 'changed', hookContext });
+    assert.throws(() => tool.finalizeBeforeToolCallParams({ operation: 'cancel', taskId: parent.id }, prepared), /changed/);
+    await assert.rejects(tool.execute('raw', { operation: 'list' }), /not current/);
+    current = false;
+    assert.throws(() => tool.prepareBeforeToolCallParams({ operation: 'list' }, { toolCallId: 'stale', hookContext }), /Revoked/);
+    current = true;
+    caller.status = 'completed';
+    assert.equal((await f.native(bodies[0])).status, 403);
   });
   await check('HEARTH handoff creates one target-bound task with bounded Chat context and rejects stale or invalid authority', async () => {
     const { registerHandoffTool } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');

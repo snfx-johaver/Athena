@@ -870,6 +870,8 @@ check('board actions are constrained by agent ownership and authorization', () =
 });
 
 check('personal mail/calendar declaration belongs to NEXUS without moving other Graph scopes', () => {
+  assert.ok(contracts.agents.nexus.tools.openclaw.includes('frost_tasks_read'));
+  assert.ok(!contracts.agents.nexus.tools.openclaw.includes('frost_tasks'));
   const mailCalendar = [
     'outlook_mail_read', 'outlook_mail_write', 'outlook_calendar_read', 'outlook_calendar_write',
   ];

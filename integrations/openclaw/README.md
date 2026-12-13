@@ -2742,7 +2742,12 @@ pairing, login or send operations.
 native `frost_tasks` and `agent_handoff` tools. Native-primary retires automatic
 `agent_end` boards; Work/Scout/HUB publication is rejected, never relabelled as
 ECHO. Generic `frost_tasks` remains main-only and starts background work in
-distinct main sessions. Code-origin background tasks are explicitly unavailable (HTTP 409
+distinct main sessions. The separately enabled NEXUS-only `frost_tasks_read`
+exposes only owner-scoped native task list and status, not start, steering or
+cancellation. List scans at most 100 records and reports incomplete coverage;
+status reads the stored snapshot without reconciling it, so it may be stale.
+Legacy records remain at their original source. Both tools require current
+native invocation and source-task authority. Code-origin background tasks are explicitly unavailable (HTTP 409
 before persistence/dispatch): stock managed-worktree handoff does not yet
 preserve the parent's source/dirty workspace. Continue in the owning foreground
 Code conversation; its admission and frontier policy are unchanged.
@@ -2854,7 +2859,7 @@ node integrations/openclaw/package-board-publisher.js /tmp/snfx-board-publisher-
 Use a new output directory; its manifest records paths, bytes and SHA-256.
 Install that closure, including `task-tools.mjs` and policies, with the stock
 SDK. Preserve private configuration, tokens, 0600 spool and ownership.
-`frost_tasks` uses the board origin and OpenClaw action token; trusted
+`frost_tasks` and `frost_tasks_read` use the board origin and OpenClaw action token; trusted
 prepare/finalize run identity binds the task facade.
 
 Athena app updates do not install native bundles or change OpenClaw.
