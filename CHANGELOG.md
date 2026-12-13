@@ -3,6 +3,24 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.121.0](https://github.com/snfx-johaver/Athena/compare/v5.120.1...v5.121.0) (2026-12-13)
+
+
+### Added
+
+* add opt-in HEARTH turn clock context ([6b91fc6](https://github.com/snfx-johaver/Athena/commit/6b91fc66f3ab5ae07a5252c7468bdff86c9f27ac))
+* **hearth:** read Home Assistant energy statistics [skip release] ([fbc93b9](https://github.com/snfx-johaver/Athena/commit/fbc93b9b08249a8bb92eff134aa0866e459eb5aa))
+* **voice:** combine energy tooling and voice corrections ([7a2d377](https://github.com/snfx-johaver/Athena/commit/7a2d3777035bbe2dbda05a1a176fbf95a4922f3c))
+
+
+### Fixed
+
+* allow scoped credentials for model warmer ([89f5d7e](https://github.com/snfx-johaver/Athena/commit/89f5d7e54979c156b9834b84267148c0ba0f2dc6))
+* append HEARTH clock context ([1c2fd6c](https://github.com/snfx-johaver/Athena/commit/1c2fd6c1db3088c7131ce48fe4a641615b724a58))
+* **tts:** abort truncated upstream audio transfers ([e742ca1](https://github.com/snfx-johaver/Athena/commit/e742ca1907b851bdcb02ffd6ae9f513e899f2770))
+* **voice:** preserve complete TTS responses and transfer errors ([f6d4e89](https://github.com/snfx-johaver/Athena/commit/f6d4e8937d43739f06936b5578934dc92896349d))
+* **voice:** stream complete XTTS WAV chunks ([c722fe1](https://github.com/snfx-johaver/Athena/commit/c722fe15c789753eb119835ddd57fcfe723e1364))
+
 ## [5.120.1](https://github.com/snfx-johaver/Athena/compare/v5.120.0...v5.120.1) (2026-12-13)
 
 
