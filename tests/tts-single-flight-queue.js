@@ -83,7 +83,7 @@ console.log('tts-single-flight-queue');
       'return (async () => {' + source.slice(start, end) + '; return relayed; })();');
     for (const failedBody of [false, true]) {
       const events = [], queue = createSingleFlightQueue();
-      let reads = 0, ended = false;
+      let reads = 0, ended = false, destroyed = false, statusCode = null;
       const response = { ok: true, headers: { get: () => 'audio/wav' }, body: { getReader: () => ({
         async read() {
           if (reads++ === 0) return { done: false, value: Buffer.from('audio-fixture') };
@@ -92,20 +92,47 @@ console.log('tts-single-flight-queue');
         },
         cancel: async () => {},
       }) } };
-      await relay(queue, event => events.push(event), async () => response, 'https://inert.invalid',
+      const relayed = await relay(queue, event => events.push(event), async () => response, 'https://inert.invalid',
         'private-input-tripwire', 'fixture-voice', {
-          setHeader() {}, write() {},
+          destroyed: false, headersSent: false,
+          setHeader() {},
+          write() { this.headersSent = true; },
           end() { ended = true; events.push('response_ended'); },
+          destroy() { destroyed = true; events.push('response_destroyed'); },
+          status(code) { statusCode = code; return this; },
+          json() { ended = true; events.push('response_json'); },
         }, { on() {} });
-      assert.equal(ended, true);
       assert.equal(events[0], 'tts_queue_admitted');
       assert.equal(events[1], 'tts_synthesis_started');
       assert.equal(events.includes('tts_synthesis_complete'), !failedBody);
       assert.equal(events.includes('tts_synthesis_transfer_failed'), failedBody);
-      assert.equal(events.at(-1), 'tts_queue_finished');
+      assert.equal(relayed.ok, !failedBody);
+      assert.equal(relayed.transferFailed, failedBody);
+      assert.equal(ended, !failedBody);
+      assert.equal(destroyed, failedBody, 'a partial response is aborted instead of ended successfully');
+      assert.equal(statusCode, null, 'the downstream already received audio before the failed read');
+      assert(events.includes(failedBody ? 'response_destroyed' : 'response_ended'));
+      assert.equal(events.at(-1), failedBody ? 'tts_synthesis_failed' : 'tts_queue_finished');
       assert.equal(queue.depth(), 0);
       assert(!events.join(' ').includes('private-input-tripwire'));
     }
+
+    const queue = createSingleFlightQueue();
+    let statusCode = null, responseJson = false;
+    const failedBeforeHeaders = { ok: true, headers: { get: () => 'audio/wav' }, body: { getReader: () => ({
+      read: async () => { throw Error('inert pre-header transfer failure'); },
+      cancel: async () => {},
+    }) } };
+    const earlyFailure = await relay(queue, () => {}, async () => failedBeforeHeaders, 'https://inert.invalid',
+      'fixture', 'fixture-voice', {
+        destroyed: false, headersSent: false, setHeader() {}, write() {}, end() {},
+        status(code) { statusCode = code; return this; },
+        json() { responseJson = true; },
+      }, { on() {} });
+    assert.equal(earlyFailure.transferFailed, true);
+    assert.equal(statusCode, 502);
+    assert.equal(responseJson, true, 'a pre-header failure returns an HTTP error');
+    assert.equal(queue.depth(), 0);
   });
   await test('two overlapping syntheses never run at the same time', async () => {
     const q = createSingleFlightQueue();

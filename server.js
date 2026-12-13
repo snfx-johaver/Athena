@@ -11033,25 +11033,33 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
         res.setHeader('Cache-Control', 'no-cache');
         const reader = resp.body.getReader();
         req.on('close', function() { reader.cancel().catch(function() {}); });
-        // Resolves when the audio has been fully relayed OR the transfer
-        // ended early. Either way the far side is done with this request and
-        // the next synthesis may start. This never rejects: a broken transfer
-        // must not poison the queue for every later caller.
+        // A failed relay resolves without poisoning the queue, but must not
+        // end a truncated response as though it were a complete audio file.
+        let transferFailed = false;
         await new Promise(function(resolve) {
           function pump() {
             reader.read().then(function({ done, value }) {
               if (done) { logLatency('tts_synthesis_complete'); res.end(); resolve(); return; }
               res.write(value);
               pump();
-            }).catch(function() { logLatency('tts_synthesis_transfer_failed'); res.end(); resolve(); });
+            }).catch(function() {
+              transferFailed = true;
+              logLatency('tts_synthesis_transfer_failed');
+              if (!res.destroyed) {
+                if (res.headersSent) res.destroy();
+                else res.status(502).json({ error: 'TTS response transfer failed' });
+              }
+              resolve();
+            });
           }
           pump();
         });
-        return { resp, ok: true };
+        return { resp, ok: !transferFailed, transferFailed };
       });
 
       logLatency(relayed.ok ? 'tts_queue_finished' : 'tts_synthesis_failed');
       const resp = relayed.resp;
+      if (relayed.transferFailed) return;
       if (!relayed.ok) {
         const err = await resp.text().catch(() => 'unknown');
         // Revoke the liveness grace. The probe may have waved this request
