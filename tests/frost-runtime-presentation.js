@@ -938,6 +938,16 @@ async function main() {
   assert.match(weatherGuidance.appendContext, /weather_inspect with \{\}/);
   assert.match(weatherGuidance.appendContext, /weather questions without a display request/);
   assert.match(weatherGuidance.appendContext, /without opening a view unless explicitly asked/);
+  const hearthGuidance = promptHook(privateTripwire, { agentId: 'hearth', toolAuthority: {
+    allows: name => ['presentation_present_widget', 'weather_inspect'].includes(name), assertActive() {},
+  } });
+  assert.match(hearthGuidance.appendContext, /presentation_present_widget/);
+  assert.match(hearthGuidance.appendContext, /show weather.*opens the weather view/);
+  assert.match(hearthGuidance.appendContext, /weather_inspect \{\}/);
+  assert.match(hearthGuidance.appendContext, /briefings or status, read source data/);
+  assert.doesNotMatch(hearthGuidance.appendContext, /repository_inspect/);
+  assert(Buffer.byteLength(hearthGuidance.appendContext) < Buffer.byteLength(weatherGuidance.appendContext),
+    'HEARTH prompt guidance is shorter without changing other agents');
   assert.throws(() => promptHook(privateTripwire, { toolAuthority: {
     allows: () => true, assertActive() { throw Error('revoked'); },
   } }), /revoked/);
@@ -1043,6 +1053,27 @@ async function main() {
     'The large board publication schema must remain eligible for native deferral');
   const presentSchema = registered.presentation_present_widget.parameters;
   const validatePresentation = new Ajv().compile(presentSchema);
+  const hearthPresent = tools({}, { ...actor, agentId: 'hearth', sessionKey: 'agent:hearth:fixture' })
+    .presentation_present_widget;
+  const hearthSchema = hearthPresent.parameters;
+  const validateHearth = new Ajv().compile(hearthSchema);
+  assert.equal(hearthPresent.catalogMode, 'direct-only');
+  assert.deepEqual(hearthSchema.properties.widgetId.enum, CATALOG.map(({ id }) => id));
+  for (const { id, title } of CATALOG) {
+    assert.equal(validateHearth({ widgetId: id, behavior: ['open'] }),
+      validatePresentation({ widgetId: id, behavior: ['open'] }), id);
+    const normalize = value => value.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    if (normalize(id) !== normalize(title)) {
+      assert(hearthSchema.properties.widgetId.description.includes(`${id}=${title}`), id);
+    }
+  }
+  assert.equal(validateHearth({ widgetId: 'invented', behavior: ['open'] }), false);
+  assert.equal(validateHearth({ widgetId: 'clock', behavior: ['delete'] }), false);
+  assert(Buffer.byteLength(JSON.stringify(hearthSchema)) < Buffer.byteLength(JSON.stringify(presentSchema)),
+    'Only HEARTH receives the compact equivalent target schema');
+  assert.equal((await hearthPresent.execute('fixture', { widgetId: 'clock', behavior: ['open'] }))
+    .details.acknowledgement, 'Opening the Clock view.');
+  await assert.rejects(hearthPresent.execute('fixture', { widgetId: 'weather', behavior: ['open'] }), /disabled/);
   const validateCatalogue = new Ajv().compile(registered.presentation_catalog.parameters);
   assert.equal(validateCatalogue({}), true, 'General view discovery needs no caller/user selector');
   assert.equal(validateCatalogue({ persona: 'keeper', detail: 'compact' }), true);

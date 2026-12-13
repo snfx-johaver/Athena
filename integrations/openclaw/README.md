@@ -224,7 +224,9 @@ Request `detail: "full"` explicitly when that metadata is needed. The
 authenticated browser catalog and persona-scoped board targets are unchanged.
 This changes capability presentation, not domain intent routing or turn ownership.
 The direct `presentation_present_widget` schema includes canonical widget IDs
-and human-readable titles from the shared widget catalogue. A model can select
+and human-readable titles from the shared widget catalogue. HEARTH receives a
+compact ID enum with titles where they differ from the ID; other agents retain
+the full titled choices. A model can select
 a known view without guessing its ID or reading that view's data first. These
 choices describe targets, not availability: every request still checks the live
 enabled catalogue, and disabled or unknown targets remain errors. The standalone

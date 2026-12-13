@@ -19,6 +19,10 @@ const identified = properties => ({
   ...objectSchema({ id: { ...text(120), pattern: "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$" }, ...properties }),
 });
 const dateTime = { type: "string", format: "date-time" };
+const normalizedWidgetName = value => value.toLowerCase().replace(/[^a-z0-9]+/g, "");
+const hearthWidgetAliases = CATALOG
+  .filter(({ id, title }) => normalizedWidgetName(id) !== normalizedWidgetName(title))
+  .map(({ id, title }) => `${id}=${title}`).join("; ");
 const executiveSchema = {
   ...objectSchema({
     schema_version: { type: "integer", enum: [1] },
@@ -135,6 +139,17 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
       const authority = context?.toolAuthority;
       if (!authority?.allows("presentation_present_widget")) return;
       authority.assertActive();
+      if (context?.agentId === "hearth") return { appendContext: [
+        "Use direct tools by their declared schemas. For show/open view, use presentation_present_widget; 'show weather' opens the weather view.",
+        "For display-only, return its one-sentence acknowledgement; do not inventory sources or start a worker.",
+        "For briefings or status, read source data, not a view. Describe abbreviated schemas; never guess arguments.",
+        ...(authority.allows("repository_inspect") ? [
+          "For GitHub briefings use repository_inspect {} and report coverage limits.",
+        ] : []),
+        ...(authority.allows("weather_inspect") ? [
+          "For weather data use weather_inspect {}; report freshness without opening a view unless asked.",
+        ] : []),
+      ].join(" ") };
       return { appendContext: [
         "Native presentation contract:",
         "Call a directly available tool by its declared name and parameters, never through dispatch_action or another catalog dispatcher.",
@@ -256,46 +271,54 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
   });
 
   api.registerTool({
-    name: "presentation_present_widget",
-    catalogMode: "direct-only",
-    description: "Show an existing Athena widget/view using its saved selection by opening, expanding, focusing or highlighting it. 'Show weather' means open the weather widget; ordinary weather questions request data instead. For Calendar only, calendar can select a layout, page forwards/backwards or request refresh; it never creates or changes events. Choose the widgetId from this schema; do not enumerate source-data IDs to open a view. The widget loads its own source and supplies its own selection controls. For a display-only request, use the returned acknowledgement as the single-sentence final reply, without follow-up offers, source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is current or healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
-    parameters: {
-      ...objectSchema({
-        widgetId: {
-          ...text(128),
-          description: "Canonical widget target and title. Availability is checked against the current enabled catalogue when requested; listing a target does not enable it.",
-          oneOf: CATALOG.map(({ id, title }) => ({ const: id, title })),
-        },
-        behavior: { type: "array", minItems: 1, maxItems: 4, uniqueItems: true,
-          items: { type: "string", enum: ["open", "expand", "focus", "highlight"] } },
-        calendar: { ...objectSchema({
-          action: { type: "string", enum: ["view", "refresh", "next", "previous"] },
-          view: { type: "string", enum: ["list", "column", "grid", "month"],
-            description: "Required only for action=view. Agenda=list, Columns=column, Time grid=grid, Month=month." },
-        }), required: ["action"] },
-      }),
-      required: ["widgetId", "behavior"],
-    },
-    async execute(_id, params) {
-      exactObject(params, ["widgetId", "behavior", "calendar"]);
-      const data = await catalog();
-      const known = new Set(data.catalog.map(widget => widget.id));
-      const enabled = new Set(data.catalog.filter(widget => widget.enabled).map(widget => widget.id));
-      const validated = validateWidgetPresentation({
-        type: "widget.present", version: 1, requestId: randomUUID(),
-        widgetId: params.widgetId, behavior: params.behavior,
-        ...(params.calendar !== undefined ? { calendar: params.calendar } : {}),
-        reason: "runtime-request", source: "openclaw", ttlMs: 10000,
-      }, { knownWidgetIds: known, enabledWidgetIds: enabled, authorizedWidgetIds: enabled });
-      if (!validated.ok) throw new Error(validated.error.message);
-      const title = requiredText(CATALOG.find(widget => widget.id === validated.action.widgetId)?.title,
-        128, "Canonical widget title");
-      return result({ status: "requested", presentation: validated.action,
-        acknowledgement: validated.action.calendar?.action === 'refresh' ? 'Refreshing the Calendar view.'
-          : ['next', 'previous'].includes(validated.action.calendar?.action) ? 'Changing the Calendar page.'
-            : `Opening the ${title} view.` });
-    },
-  });
+    contextVersion: 2,
+    create: context => ({
+      name: "presentation_present_widget",
+      catalogMode: "direct-only",
+      description: context?.agentId === "hearth"
+        ? "Open, expand, focus or highlight an existing widget with its saved selection. 'Show weather' opens the view; weather questions need data. Calendar may select a view, refresh or page, not edit events. For display-only, return the acknowledgement. A request does not prove rendering or source health."
+        : "Show an existing Athena widget/view using its saved selection by opening, expanding, focusing or highlighting it. 'Show weather' means open the weather widget; ordinary weather questions request data instead. For Calendar only, calendar can select a layout, page forwards/backwards or request refresh; it never creates or changes events. Choose the widgetId from this schema; do not enumerate source-data IDs to open a view. The widget loads its own source and supplies its own selection controls. For a display-only request, use the returned acknowledgement as the single-sentence final reply, without follow-up offers, source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is current or healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
+      parameters: {
+        ...objectSchema({
+          widgetId: {
+            ...text(128),
+            ...(context?.agentId === "hearth"
+              ? { description: `Widget IDs; names where different: ${hearthWidgetAliases}. Availability is checked against the enabled catalogue.`,
+                enum: CATALOG.map(({ id }) => id) }
+              : { description: "Canonical widget target and title. Availability is checked against the current enabled catalogue when requested; listing a target does not enable it.",
+                oneOf: CATALOG.map(({ id, title }) => ({ const: id, title })) }),
+          },
+          behavior: { type: "array", minItems: 1, maxItems: 4, uniqueItems: true,
+            items: { type: "string", enum: ["open", "expand", "focus", "highlight"] } },
+          calendar: { ...objectSchema({
+            action: { type: "string", enum: ["view", "refresh", "next", "previous"] },
+            view: { type: "string", enum: ["list", "column", "grid", "month"],
+              description: "Required only for action=view. Agenda=list, Columns=column, Time grid=grid, Month=month." },
+          }), required: ["action"] },
+        }),
+        required: ["widgetId", "behavior"],
+      },
+      async execute(_id, params) {
+        exactObject(params, ["widgetId", "behavior", "calendar"]);
+        const data = await catalog();
+        const known = new Set(data.catalog.map(widget => widget.id));
+        const enabled = new Set(data.catalog.filter(widget => widget.enabled).map(widget => widget.id));
+        const validated = validateWidgetPresentation({
+          type: "widget.present", version: 1, requestId: randomUUID(),
+          widgetId: params.widgetId, behavior: params.behavior,
+          ...(params.calendar !== undefined ? { calendar: params.calendar } : {}),
+          reason: "runtime-request", source: "openclaw", ttlMs: 10000,
+        }, { knownWidgetIds: known, enabledWidgetIds: enabled, authorizedWidgetIds: enabled });
+        if (!validated.ok) throw new Error(validated.error.message);
+        const title = requiredText(CATALOG.find(widget => widget.id === validated.action.widgetId)?.title,
+          128, "Canonical widget title");
+        return result({ status: "requested", presentation: validated.action,
+          acknowledgement: validated.action.calendar?.action === 'refresh' ? 'Refreshing the Calendar view.'
+            : ['next', 'previous'].includes(validated.action.calendar?.action) ? 'Changing the Calendar page.'
+              : `Opening the ${title} view.` });
+      },
+    }),
+  }, { names: ["presentation_present_widget"] });
 
   for (const [name, type, description] of [
     ["presentation_update_widget", UPDATE_TYPE,
