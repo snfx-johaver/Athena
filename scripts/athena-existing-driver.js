@@ -84,6 +84,9 @@ function composeInvariant(text, independentImages) {
   return ordered(value);
 }
 function validateReview(config) {
+  requireValue(config.restoreDatabaseUser === undefined
+    || typeof config.restoreDatabaseUser === 'string' && SQL_NAME.test(config.restoreDatabaseUser),
+  'Invalid host-only restore database user');
   const r = config.existing;
   requireValue(r && [undefined, 1, 2].includes(r.schemaVersion), 'Unsupported existing review version');
   const stable = r.schemaVersion === 2;
@@ -197,6 +200,7 @@ function validateReview(config) {
 function createExistingDriver(config, run, digest, base, waitForHealth,
   getNativeBridge = () => require('./openclaw-native-cli.cjs')) {
   const r = validateReview(config), root = config.root, reviewHash = seal(r);
+  const restoreDatabaseUser = config.restoreDatabaseUser ?? r.database.user;
   const activeFile = path.join(root, 'active-image.json');
   const identityFile = path.join(root, 'existing-runtime.json');
   const migrationFile = path.join(root, 'existing-migration.json');
@@ -246,14 +250,14 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     requireValue(service && ID.test(service.id), 'No verified current service role binding');
     return service.id;
   }
-  function db(sql, options) {
+  function db(sql, options, user = r.database.user) {
     return run('docker', ['exec', ...(options?.inputFile ? ['-i'] : []), roleId('database'),
-      'psql', '-X', '-U', r.database.user, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atc', sql], options);
+      'psql', '-X', '-U', user, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atc', sql], options);
   }
-  function databaseIdentity() {
+  function databaseIdentity(user = r.database.user) {
     const value = JSON.parse(db(`SELECT json_build_object('systemIdentifier',
       (SELECT system_identifier::text FROM pg_control_system()), 'oid',oid::text,'name',datname,
-      'owner',pg_get_userbyid(datdba)) FROM pg_database WHERE datname='${r.database.name}'`));
+      'owner',pg_get_userbyid(datdba)) FROM pg_database WHERE datname='${r.database.name}'`, undefined, user));
     requireValue(value && value.systemIdentifier === r.database.systemIdentifier
       && value.name === r.database.name && value.owner === r.database.owner, 'External database identity drift');
     return value;
@@ -629,6 +633,15 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       if (stable) requireValue(baseline(), 'Restore requires a bound operation');
       requireValue(checkpoint.existingReviewSha256 === reviewHash, 'Checkpoint belongs to a different reviewed deployment');
       validateConfig(true);
+      if (config.restoreDatabaseUser !== undefined) {
+        requireValue(isDeepStrictEqual(databaseIdentity(restoreDatabaseUser), databaseIdentity()),
+          'Restore maintenance database identity mismatch');
+        const privileges = JSON.parse(db(`SELECT json_build_object('canCreate', rolsuper OR rolcreatedb,
+          'canDrop', rolsuper OR pg_has_role(current_user, '${r.database.owner}', 'USAGE'))
+          FROM pg_roles WHERE rolname=current_user`, undefined, restoreDatabaseUser));
+        requireValue(privileges?.canCreate === true && privileges?.canDrop === true,
+          'Restore maintenance role requires database ownership and create authority');
+      }
       const staging = path.join(dir, `restore-${crypto.randomUUID()}`);
       fs.mkdirSync(staging, { mode: 0o700 });
       run('tar', ['-xzf', path.join(dir, 'state.tar.gz'), '-C', staging]);
@@ -648,9 +661,9 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
         run('tar', ['-xzf', path.join(staging, `mount-${i}.tar.gz`), '-C', m.source]);
       });
       // Recreate only the verified dedicated application DB, never the external server/other databases.
-      db(`DROP DATABASE "${r.database.name}" WITH (FORCE)`);
+      db(`DROP DATABASE "${r.database.name}" WITH (FORCE)`, undefined, restoreDatabaseUser);
       // The host-created, checksummed archive restores the original DB definition/ACLs as well as rows.
-      run('docker', ['exec', '-i', roleId('database'), 'pg_restore', '-U', r.database.user, '-d', 'postgres',
+      run('docker', ['exec', '-i', roleId('database'), 'pg_restore', '-U', restoreDatabaseUser, '-d', 'postgres',
         '--create', '--exit-on-error'], { inputFile: path.join(dir, 'database.dump') });
       const recreated = databaseIdentity();
       atomicJson(identityFile, { ...runtime(), databaseOid: recreated.oid });
