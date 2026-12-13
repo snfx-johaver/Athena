@@ -98,6 +98,45 @@ verify the archive and actual destination imports. Never install into a running
 shared plugin mount, patch stock `/app`, or activate this candidate during another
 lane's lease.
 
+#### Read-only HEARTH energy statistics
+
+The same direct `hearth_assist` tool accepts `operation: "energy_statistics"`
+with `arguments: { period: "today" | "this_week" | "last_week" }`. HEARTH answers
+from the result in Chat, without a handoff or a ninth tool. This operation is
+disabled unless the operator additionally sets
+`plugins.entries["snfx-board-publisher"].config.hearthEnergy: true`.
+This is explicit authorization for the Energy dashboard/Recorder data of the
+existing `haassist` account, **not** an extension of Assist entity exposure.
+The existing exact nine-operation native Assist MCP filter stays unchanged.
+
+The reader derives `/api/websocket` from the fixed native Assist origin and uses
+its existing resolved bearer, current HEARTH invocation and ten-second deadline.
+It sends only authentication, `get_config`, `energy/get_prefs`, `energy/info`,
+`recorder/get_statistics_metadata` and `recorder/statistics_during_period`.
+No model-supplied URL, credentials, statistic IDs, service calls or subscriptions
+are accepted; no new account, service, runtime patch or dependency is required.
+
+Periods use HA's timezone and Monday-start calendar weeks, including DST.
+Configured grid import/export, solar production and explicit whole-home meters
+are returned separately, normalized to kWh by Recorder. Both legacy grid flows
+and unified grid preferences are supported. Gas, water, batteries and individual
+device meters are not summed into a misleading household total. Grid import is
+explicitly not whole-home consumption.
+Costs use recorded configured/generated cost statistics in HA's currency;
+current tariffs are never multiplied by historical usage. Export amounts are
+compensation, not import charges. Fixed charges are excluded. Missing costs/data
+remain unavailable, never zero; gaps and incomplete periods are flagged.
+Hourly Recorder data lags live usage; each meter reports its recorded-through
+timestamp, so a current partial day/week must not be described as a final total.
+
+Unit fixtures are part of `node tests/openclaw-board-publisher.js` (already in
+`test:unit`). Source tests do not establish deployment or live household numbers.
+The separately serialized acceptance is one read-only invocation after authorized
+activation, checking real kWh/cost availability and the reported period/coverage.
+Protocol references:
+[Recorder](https://github.com/home-assistant/core/blob/dev/homeassistant/components/recorder/websocket_api.py),
+[Energy](https://github.com/home-assistant/core/blob/dev/homeassistant/components/energy/websocket_api.py).
+
 The only source is the existing resolved private
 `runtime.config.current().mcp.servers.haassist`: `transport: "streamable-http"`,
 `sslVerify: true`, URL pathname exactly `/api/mcp/assist`, and only one
