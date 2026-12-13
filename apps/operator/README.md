@@ -74,7 +74,9 @@ Update recovery remains the existing fixed `scripts/athena-host.js` CLI:
 use its reviewed `restore`, `recover-original` and `unlock` operations inside
 the operator image rather than relying on the host's Node runtime. Existing
 deployment ticks run in a temporary helper using the supervisor's immutable
-image and host networking. `existing.checkpointParents` in the host review
+image and host networking. The helper also has `FOWNER` to restore checkpoint
+file metadata; the long-lived supervisor does not receive that capability.
+`existing.checkpointParents` in the host review
 must explicitly approve exactly the parents of checkpointed state directories;
 only that helper mounts them, at their same absolute paths. Parent mounts
 are needed to preserve displaced state during recovery, not just read archives.

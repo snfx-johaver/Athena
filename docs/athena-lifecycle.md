@@ -598,12 +598,22 @@ It remains strict; installing new tools does not reinterpret vanished IDs.
 | `service`, `appContainerId`, `applicationSha256` | Exact Compose service, initial full container ID, SHA-256 of `JSON.stringify(applicationInvariant(dockerInspectResult))` exported by `scripts/athena-existing-driver.js` |
 | `projectDirectory`, `composeFiles` | Absolute original project directory and ordered absolute Compose paths; all Compose files must also appear in `files` |
 | `files` | Array of `{path, sha256}` for every Compose/environment/configuration input, including transitively referenced env/config files; no automatic repinning |
-| `database` | `{containerId, systemIdentifier, oid, name, user, owner, dedicatedApplicationDatabase: true}`; full external DB container ID, server system identifier, exact dedicated application DB OID/name/owner and locally usable maintenance role |
+| `database` | `{containerId, systemIdentifier, oid, name, user, owner, dedicatedApplicationDatabase: true}`; full external DB container ID, server system identifier, exact dedicated application DB OID/name/owner and app database user |
 | `preservedContainers`, `preservedStartedAt` | Full IDs of all independent DB/cache/native/worker containers, and an object mapping each ID to its exact Docker `State.StartedAt`; they must remain running and unchanged |
 | `nativeGate` | `{containerId, pid}`; the existing native owner must be included in the preserved inventory. Qualify `pid` from authenticated native `status` and its gateway process inside that container, not the host-coordinate Docker `State.Pid`. |
 | `nativeGate.imageId` | Optional exact active native image ID; when pinned, its Docker health must remain `healthy` |
 | `retainedContainers` | Optional stopped rollback inventory: `{containerId, imageId, startedAt, purpose: "rollback", cleanupProtected: true}`; disjoint from the app and running preserved services |
 | `mounts` | Complete array of `{source, target, type, writable, policy, reason?}` matching actual Docker mounts; sources/targets are absolute |
+
+For a database owned by a separate maintenance role, set the optional
+host-only `restoreDatabaseUser` in `host.json` to that locally authenticated
+PostgreSQL role. It must be able to drop and recreate the dedicated database
+and restore its recorded ownership and permissions. This role is used only
+for database replacement during checkpoint restore; `database.user` must
+still match the application's `PG_USER` and remains in use for probes and
+backups. Omitting the setting retains the previous behavior. Verify the role's
+privileges and local authentication before a restore; a failed restore can
+leave recovery necessary, and must not be retried blindly.
 
 ### Stable service review and migration
 

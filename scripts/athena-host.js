@@ -66,6 +66,7 @@ function loadConfig(file) {
       || !/^[a-z][a-z0-9_-]{0,40}$/.test(config.project)
       || !Number.isInteger(config.port) || config.port < 1024 || config.port > 65535
       || ![undefined, 'existing-compose'].includes(config.driver)
+      || (config.restoreDatabaseUser !== undefined && config.driver !== 'existing-compose')
       || (config.driver !== 'existing-compose' && !/^[a-f0-9]{64}$/.test(config.composeSha256))) throw new Error('Invalid host configuration');
   healthOrigin(config);
   const url = new URL(config.manifestUrl);

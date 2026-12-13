@@ -29,7 +29,7 @@ function updateJob(config, file, parent) {
     other !== directory && directory.startsWith(other + path.sep)));
   const name = `${config.project}-update-${crypto.randomUUID()}`;
   const args = ['run', '--rm', '--name', name, '--network', 'host', '--pid', `container:${parent.Id}`,
-    '--cap-drop', 'ALL', '--cap-add', 'CHOWN', '--cap-add', 'DAC_OVERRIDE',
+    '--cap-drop', 'ALL', '--cap-add', 'CHOWN', '--cap-add', 'DAC_OVERRIDE', '--cap-add', 'FOWNER',
     '--label', `com.athena.project=${config.project}`, '--label', 'com.athena.role=update-job',
     '--label', 'net.unraid.docker.managed=dockerman'];
   const icon = parent.Config.Labels['net.unraid.docker.icon'];
