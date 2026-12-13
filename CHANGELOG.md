@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.121.1](https://github.com/snfx-johaver/Athena/compare/v5.121.0...v5.121.1) (2026-12-13)
+
+
+### Fixed
+
+* format HEARTH clock with local offset ([b4e501f](https://github.com/snfx-johaver/Athena/commit/b4e501fcfb8bba29caab014ef4bb14e763963941))
+* **frost:** start fresh conversations with natural wake briefings ([8ef3dea](https://github.com/snfx-johaver/Athena/commit/8ef3dea6747d33829eaedff55b2468ff884c5923))
+* **hearth:** include configured grid standing costs ([9b42cae](https://github.com/snfx-johaver/Athena/commit/9b42cae385c5d076f6989d5169090a91fd8325cb))
+* **hearth:** read recorder statistics unit metadata ([2263d89](https://github.com/snfx-johaver/Athena/commit/2263d8998d93809af5be96e28b2fcf96865147df))
+* **voice:** preserve background brief sentences ([5e30b91](https://github.com/snfx-johaver/Athena/commit/5e30b912d9e7d066cedccfb2701802613f0c5608))
+* **voice:** speak background task answers ([704842d](https://github.com/snfx-johaver/Athena/commit/704842df1d0440ef6bc23111ea6403b7a22d98cb))
+
+
+### Documentation
+
+* **frost:** describe wake briefing and session behavior ([fa9fa45](https://github.com/snfx-johaver/Athena/commit/fa9fa45f50dd84b898009b3793322b54b544e2ed))
+
 ## [5.121.0](https://github.com/snfx-johaver/Athena/compare/v5.120.1...v5.121.0) (2026-12-13)
 
 
