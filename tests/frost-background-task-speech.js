@@ -16,6 +16,7 @@ function controllerWithTimers() {
   const timers = [];
   const context = {
     console: { error() {}, log() {}, warn() {} },
+    Blob,
     setTimeout(fn, delay) {
       timers.push({ fn, delay });
       return timers.length;
@@ -40,7 +41,102 @@ function controllerWithTimers() {
   return { controller, timers };
 }
 
+function makePcm16Wav({ leadingSilenceFrames, audioFrames, sampleRate = 24000 }) {
+  const dataBytes = (leadingSilenceFrames + audioFrames) * 2;
+  const bytes = new Uint8Array(44 + dataBytes);
+  const view = new DataView(bytes.buffer);
+  const writeText = (offset, text) => {
+    for (let index = 0; index < text.length; index++) bytes[offset + index] = text.charCodeAt(index);
+  };
+  writeText(0, 'RIFF');
+  view.setUint32(4, bytes.byteLength - 8, true);
+  writeText(8, 'WAVE');
+  writeText(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeText(36, 'data');
+  view.setUint32(40, dataBytes, true);
+  for (let frame = leadingSilenceFrames; frame < leadingSilenceFrames + audioFrames; frame++) {
+    view.setInt16(44 + frame * 2, 1024, true);
+  }
+  return bytes;
+}
+
+async function ttsStreamCases() {
+  const { controller } = controllerWithTimers();
+  const completeWav = makePcm16Wav({ leadingSilenceFrames: 0, audioFrames: 2400 });
+  let releaseDrain;
+  let readCalls = 0;
+  let earlyBlob = null;
+  const earlyResult = controller._readTtsAudio({
+    headers: { get: () => 'audio/wav' },
+    body: { getReader: () => ({
+      read() {
+        readCalls++;
+        if (readCalls === 1) return Promise.resolve({ done: false, value: completeWav });
+        return new Promise(resolve => { releaseDrain = resolve; });
+      },
+    }) },
+  }).then(blob => { earlyBlob = blob; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert(earlyBlob instanceof Blob, 'a complete first WAV chunk is playable before stream close');
+  assert.equal(earlyBlob.size, completeWav.byteLength);
+  assert.equal(readCalls, 2, 'the remaining response is drained after playable audio is returned');
+  assert.equal(typeof releaseDrain, 'function');
+  releaseDrain({ done: true });
+  await earlyResult;
+
+  const partialWav = makePcm16Wav({ leadingSilenceFrames: 720, audioFrames: 2400 });
+  let partialRead = 0;
+  let finishPartial;
+  let partialSettled = false;
+  const partialResult = controller._readTtsAudio({
+    headers: { get: () => 'audio/wav' },
+    body: { getReader: () => ({
+      read() {
+        partialRead++;
+        if (partialRead === 1) return Promise.resolve({ done: false, value: partialWav.subarray(0, 20) });
+        if (partialRead === 2) return Promise.resolve({ done: false, value: partialWav.subarray(20) });
+        return new Promise(resolve => { finishPartial = resolve; });
+      },
+    }) },
+  }).then(blob => { partialSettled = true; return blob; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(partialSettled, false, 'an incomplete first chunk does not start playback');
+  assert.equal(partialRead, 3, 'the complete response remains buffered until it closes');
+  finishPartial({ done: true });
+  const trimmedBlob = await partialResult;
+  assert(trimmedBlob.size < partialWav.byteLength, 'material WAV leading silence is trimmed');
+  const trimmed = new Uint8Array(await trimmedBlob.arrayBuffer());
+  const trimmedView = new DataView(trimmed.buffer);
+  assert.equal(trimmedView.getUint32(4, true) + 8, trimmed.byteLength, 'RIFF size matches trimmed audio');
+  assert.equal(trimmedView.getUint32(40, true) + 44, trimmed.byteLength, 'data size matches trimmed audio');
+  assert.equal(trimmedView.getInt16(44 + 4 * 24 * 2, true), 0, 'five milliseconds of silence remain as pre-roll');
+  assert.notEqual(trimmedView.getInt16(44 + 6 * 24 * 2, true), 0, 'trimmed audio becomes audible after pre-roll');
+
+  const shortSilence = makePcm16Wav({ leadingSilenceFrames: 100, audioFrames: 2400 });
+  assert.strictEqual(controller._trimLeadingWavSilence(shortSilence), shortSilence,
+    'silence shorter than ten milliseconds is not altered');
+
+  const mp3Blob = new Blob([new Uint8Array([0x49, 0x44, 0x33])], { type: 'audio/mpeg' });
+  let mp3StreamRead = false;
+  const mp3Result = await controller._readTtsAudio({
+    headers: { get: () => 'audio/mpeg' },
+    body: { getReader: () => { mp3StreamRead = true; throw new Error('MP3 must stay buffered'); } },
+    blob: async () => mp3Blob,
+  });
+  assert.strictEqual(mp3Result, mp3Blob, 'non-WAV providers retain the existing buffered playback path');
+  assert.equal(mp3StreamRead, false);
+}
+
 async function main() {
+  await ttsStreamCases();
+
   for (const streamed of [false, true]) for (const synthesisFails of [false, true]) {
     const clips = [];
     const revoked = [];
@@ -66,7 +162,7 @@ async function main() {
       _fetchWithRetry: () => new Promise((resolve, reject) => {
         releaseSynthesis = () => synthesisFails ? reject(new Error('Late synthesis failure'))
           : resolve({ ok: true, headers: { get: () => 'audio/wav' },
-            blob: async () => ({ size: 1, type: 'audio/wav' }) });
+            blob: async () => new Blob([new Uint8Array([0])], { type: 'audio/wav' }) });
       }),
     });
     const stored = new Map();
@@ -289,7 +385,7 @@ async function main() {
           return { ok: false, status: 503, text: async () => 'unavailable' };
         }
         return { ok: true, headers: { get: () => 'audio/wav' },
-          blob: async () => ({ size: 1, type: 'audio/wav' }) };
+          blob: async () => new Blob([new Uint8Array([0])], { type: 'audio/wav' }) };
       },
       _noteTtsEngine() {},
       _setState(key, value) { this[key] = value; },

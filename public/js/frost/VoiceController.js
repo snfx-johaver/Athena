@@ -3735,6 +3735,131 @@ export class VoiceController {
     }
   }
 
+  _isCompleteWav(bytes) {
+    if (bytes.length < 12
+        || bytes[0] !== 0x52 || bytes[1] !== 0x49 || bytes[2] !== 0x46 || bytes[3] !== 0x46
+        || bytes[8] !== 0x57 || bytes[9] !== 0x41 || bytes[10] !== 0x56 || bytes[11] !== 0x45) {
+      return false;
+    }
+    return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(4, true) + 8
+      === bytes.byteLength;
+  }
+
+  _trimLeadingWavSilence(bytes) {
+    if (!this._isCompleteWav(bytes)) return bytes;
+
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const chunkName = offset => String.fromCharCode(
+      bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3],
+    );
+    let format = null;
+    let data = null;
+    let offset = 12;
+    for (; offset + 8 <= bytes.byteLength;) {
+      const size = view.getUint32(offset + 4, true);
+      const start = offset + 8;
+      const end = start + size;
+      if (end > bytes.byteLength || end + (size & 1) > bytes.byteLength) return bytes;
+      const name = chunkName(offset);
+      if (name === 'fmt ' && size >= 16) {
+        format = {
+          encoding: view.getUint16(start, true),
+          channels: view.getUint16(start + 2, true),
+          sampleRate: view.getUint32(start + 4, true),
+          blockAlign: view.getUint16(start + 12, true),
+          bitsPerSample: view.getUint16(start + 14, true),
+        };
+      } else if (name === 'data' && !data) {
+        data = { start, size, sizeOffset: offset + 4 };
+      }
+      offset = end + (size & 1);
+    }
+
+    if (offset !== bytes.byteLength || !format || !data || format.encoding !== 1 || format.bitsPerSample !== 16
+        || format.channels < 1 || format.channels > 8 || format.sampleRate < 8000
+        || format.sampleRate > 192000 || format.blockAlign !== format.channels * 2) {
+      return bytes;
+    }
+
+    const frameCount = Math.floor(data.size / format.blockAlign);
+    let silentFrames = 0;
+    while (silentFrames < frameCount) {
+      const frameOffset = data.start + silentFrames * format.blockAlign;
+      let silent = true;
+      for (let channel = 0; channel < format.channels; channel++) {
+        if (Math.abs(view.getInt16(frameOffset + channel * 2, true)) > 32) {
+          silent = false;
+          break;
+        }
+      }
+      if (!silent) break;
+      silentFrames++;
+    }
+
+    if (silentFrames < Math.ceil(format.sampleRate * 0.01)) return bytes;
+    const trimFrames = silentFrames - Math.ceil(format.sampleRate * 0.005);
+    if (trimFrames <= 0) return bytes;
+
+    const trimBytes = trimFrames * format.blockAlign;
+    const trimmed = new Uint8Array(bytes.byteLength - trimBytes);
+    trimmed.set(bytes.subarray(0, data.start));
+    trimmed.set(bytes.subarray(data.start + trimBytes), data.start);
+    const trimmedView = new DataView(trimmed.buffer);
+    trimmedView.setUint32(4, trimmed.byteLength - 8, true);
+    trimmedView.setUint32(data.sizeOffset, data.size - trimBytes, true);
+    return trimmed;
+  }
+
+  async _drainTtsReader(reader) {
+    while (!(await reader.read()).done) {}
+  }
+
+  async _readTtsAudio(response) {
+    const contentType = response.headers?.get?.('content-type') || '';
+    const mediaType = contentType.split(';', 1)[0].trim().toLowerCase();
+    const body = response.body;
+    if (!['audio/wav', 'audio/x-wav', 'audio/wave', 'audio/vnd.wave'].includes(mediaType)
+        || !body || typeof body.getReader !== 'function') {
+      const blob = await response.blob();
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const trimmed = this._trimLeadingWavSilence(bytes);
+      return trimmed === bytes ? blob : new Blob([trimmed], { type: blob.type || contentType });
+    }
+
+    const reader = body.getReader();
+    const first = await reader.read();
+    if (first.done) return new Blob([], { type: contentType });
+    const firstChunk = new Uint8Array(first.value);
+    if (this._isCompleteWav(firstChunk)) {
+      const trimmed = this._trimLeadingWavSilence(firstChunk);
+      const blob = new Blob([trimmed], { type: contentType });
+      this._drainTtsReader(reader).catch(error => {
+        console.error('[Frost] TTS stream drain failed:', error);
+      });
+      return blob;
+    }
+
+    const chunks = [firstChunk];
+    let totalBytes = firstChunk.byteLength;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = new Uint8Array(value);
+      if (!chunk.byteLength) continue;
+      chunks.push(chunk);
+      totalBytes += chunk.byteLength;
+    }
+
+    const bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const trimmed = this._trimLeadingWavSilence(bytes);
+    return new Blob([trimmed], { type: contentType });
+  }
+
   // Synthesis only -- no playback, no state changes, no listening transitions.
   //
   // Split out of speak() so the streaming pipeline can start synthesising the
@@ -3789,7 +3914,7 @@ export class VoiceController {
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('audio')) throw new Error('TTS returned non-audio response');
 
-      const blob = await res.blob();
+      const blob = await this._readTtsAudio(res);
       return { blob, url: URL.createObjectURL(blob) };
     } finally {
       this._setState('isSynthesizing', false);
@@ -3947,7 +4072,7 @@ export class VoiceController {
         throw new Error('TTS returned non-audio response');
       }
 
-      const audioBlob = await res.blob();
+      const audioBlob = await this._readTtsAudio(res);
       if (generation !== (this._speechGeneration || 0) || this._speechOwner !== speechOwner) return;
       if (confirmPlayback && !isCurrent()) throw new Error('Background speech is no longer current');
       console.log('[Frost] TTS audio received:', audioBlob.size, 'bytes, type:', audioBlob.type);
