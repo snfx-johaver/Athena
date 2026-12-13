@@ -672,7 +672,12 @@ async function main() {
         };
         const tools = new Map();
         let reads = 0;
-        registerPresentationTools({ registerTool(tool) { tools.set(tool.name, tool); } }, {
+        registerPresentationTools({ registerTool(tool, options) {
+          if (options?.names?.includes('presentation_present_widget')) {
+            tools.set('presentation_present_widget', tool.create({ agentId: 'main' }));
+            tools.set('hearth_presentation', tool.create({ agentId: 'hearth' }));
+          } else tools.set(tool.name, tool);
+        } }, {
           endpoint: 'https://presentation.invalid/api/frost/boards', token: 'x'.repeat(32),
           fetchImpl: async () => { reads++; return { ok: true, json: async () => catalog }; },
         });
@@ -681,6 +686,8 @@ async function main() {
         assert.deepEqual(present.parameters.properties.widgetId.oneOf,
           expected.map(({ id, title }) => ({ const: id, title })),
           'The standalone target schema must include the complete maintained app catalogue');
+        assert.deepEqual(tools.get('hearth_presentation').parameters.properties.widgetId.enum,
+          expected.map(({ id }) => id), 'Packaged HEARTH retains all widget targets');
         for (const widget of expected) {
           const shown = await present.execute('fixture', { widgetId: widget.id, behavior: ['open'] });
           assert.equal(shown.details.presentation.widgetId, widget.id);
