@@ -230,6 +230,58 @@ async function main() {
   await assert.rejects(voiceContext.window._frostStartVoiceConversation(), /writable native conversation/,
     'A conversation switch during preparation cannot arm voice on a stale root');
 
+  const wakeBridge = app.match(/^      window\._frostStartWakeConversation = async function\(isCurrent\) \{[\s\S]*?^      \};/m);
+  assert.ok(wakeBridge);
+  const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /if \(wakeHandoffPending\) \{\s*openWakePanel\(wakeHandoffProfile\)/);
+  assert.match(frost, /_frostStartWakeConversation\(current\)/);
+  assert.match(app, /sessionStorage\.setItem\('frost:wake-handoff', 'pending'\)/);
+  let newChat;
+  let created = 0;
+  let spokenStops = 0;
+  const wakeContext = {
+    ...voiceContext,
+    nativeConversationMode: true, currentConversationId: 'old', nativeConversationReadOnly: false,
+    browserConversationGeneration: 0, pendingConversationCreation: null,
+    newConversationBtn: { addEventListener(_name, callback) { newChat = callback; } },
+    nativeAgentSelect: { value: 'main' }, nativeBrowserView: null,
+    assistantText: name => name,
+    window: { SNFXNativeAgentModeEnabled: true, Frost: { voiceController: {
+      stopNativeSpeech() { spokenStops++; },
+    } } },
+    ensureConversation: async () => {
+      if (!wakeContext.currentConversationId) wakeContext.currentConversationId = `session-${++created}`;
+      return wakeContext.currentConversationId;
+    },
+    openConversation: async () => true,
+  };
+  vm.runInNewContext(shipped('startNativeConversation') + '\n' + wakeBridge[0] + '\n'
+    + app.slice(freshStart, freshEnd) + '\n' + voiceStart, wakeContext);
+  let priorSession;
+  for (const trigger of ['wake word', 'main page']) {
+    const session = await wakeContext.window._frostStartWakeConversation(() => true);
+    assert.equal(typeof session, 'function', trigger);
+    assert.equal(session(), true);
+    if (priorSession) assert.equal(priorSession(), false, 'a later open supersedes the earlier wake');
+    priorSession = session;
+    const root = wakeContext.currentConversationId;
+    await wakeContext.window._frostStartVoiceConversation();
+    await wakeContext.window._frostStartVoiceConversation();
+    assert.equal(wakeContext.currentConversationId, root, `${trigger} turns stay in one session`);
+  }
+  assert.equal(created, 2, 'wake and main-page opens create separate sessions');
+  assert.equal(spokenStops, 0, 'preparing a wake cannot interrupt its own greeting');
+  newChat();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(priorSession(), false, 'manual new chat invalidates an in-flight wake briefing');
+  assert.equal(wakeContext.currentConversationId, 'session-3', 'manual new chat creates a third session');
+  assert.equal(spokenStops, 1, 'manual new chat still stops previous speech');
+  await wakeContext.window._frostStartVoiceConversation();
+  assert.equal(wakeContext.currentConversationId, 'session-3', 'manual-session turns stay in that session');
+  assert.equal(created, 3);
+  assert.equal(await wakeContext.window._frostStartWakeConversation(() => false), false);
+  assert.equal(created, 3, 'superseded wake cannot create another session');
+
   const dispatchStart = app.indexOf('      function doAgentTask(');
   const dispatchEnd = app.indexOf("        if (taskRuntime === 'openclaw' && !openclawConfigured)", dispatchStart);
   assert.ok(dispatchStart > 0 && dispatchEnd > dispatchStart);

@@ -5643,101 +5643,44 @@ async function setupVoice() {
     }
     if (window._frostSetSpeaking) window._frostSetSpeaking(true);
     setStatus('✨ Wake detected!');
-    const config = VOICE_CONFIG.WAKE_PROFILES;
-    const selected = profileId || config?.modelProfileId || '';
-    const selectedProfile = config?.profiles.find(item => item.id === selected);
-    const language = VOICE_CONFIG.WHISPER_LANGUAGE === 'nl' ? 'nl'
-      : VOICE_CONFIG.WHISPER_LANGUAGE === 'en' ? 'en'
-        : window.document?.documentElement?.lang?.toLowerCase().startsWith('nl') ? 'nl' : 'en';
-    const acknowledgement = selectedProfile?.responses.length && window.SNFXAcknowledgements
-      ? window.SNFXAcknowledgements.select({ language, phase: 'ack', kind: 'generic',
-        name: window.FrostPersona?.userName() }) : '';
     const wakeTrace = { runId: typeof window.crypto?.randomUUID === 'function'
-      ? window.crypto.randomUUID() : null, mode: '' };
+      ? window.crypto.randomUUID() : null, mode: 'briefing' };
     const resolveWakeGreeting = async () => {
-      if (!config) throw new Error('Wake reply settings are unavailable');
-      if (!selected) return '';
-      let wakeMode = 'briefing';
-      const wakeOpenKey = 'athena:wake-open-count:v1';
-      try {
-        const previous = Number(window.sessionStorage.getItem(wakeOpenKey) || '0');
-        wakeMode = Number.isSafeInteger(previous) && previous > 0 ? 'short' : 'briefing';
-        window.sessionStorage.setItem(wakeOpenKey, String(Number.isSafeInteger(previous) && previous >= 0 ? previous + 1 : 1));
-      } catch {
-        wakeMode = 'briefing';
+      let sessionCurrent = () => true;
+      const current = () => voiceController._wakeOpenGeneration === wakeGeneration
+        && (!panel || panel.classList.contains('open')) && sessionCurrent();
+      if (typeof window._frostStartWakeConversation !== 'function') {
+        throw new Error('Wake conversation creation is unavailable');
       }
-      wakeTrace.mode = wakeMode;
+      const session = await window._frostStartWakeConversation(current);
+      if (!session) throw new Error('A new wake conversation could not be opened');
+      if (typeof session === 'function') sessionCurrent = session;
       if (wakeTrace.runId) {
         console.info('[WAKE] open', JSON.stringify(wakeTrace));
       }
-      const acknowledged = acknowledgement && !voiceController.outputMuted
-        ? voiceController.speak(acknowledgement, { voiceInput: false, allowBargeIn: false,
-          ...(wakeTrace ? { wakeTrace: { ...wakeTrace, kind: 'ack' } } : {}) })
-        : Promise.resolve();
+      let items = [];
       try {
-        const hour = new Date().getHours();
-        const profile = config.profiles.find(item => item.id === selected);
-        const wantsBrief = selected === config.modelProfileId
-          || profile?.responses.some(item => item.condition === 'github-issues');
         const fetchJson = (url, timeout = 4500) => sharedFetchWithDeadline(async (requestUrl, options) => {
           const response = await fetch(requestUrl, options);
           return { ok: response.ok, data: response.ok ? await response.json() : null };
         }, url, { cache: 'no-store', credentials: 'same-origin' }, timeout);
-        const communication = wakeMode === 'briefing' && wantsBrief ? fetchJson('/api/instance/voice/communication-briefing', 25000)
-          .then(response => {
-            if (!response.ok || response.data?.source !== 'athena-wake-communication'
-                || typeof response.data.text !== 'string') throw new Error('Live communication brief could not be loaded');
-            return response.data;
-          }).catch(error => {
-            console.warn('[Frost] Communication wake brief unavailable:', error.message);
-            return { text: '', items: [] };
-          }) : Promise.resolve({ text: '', items: [] });
-        let greeting, greetingData;
-        try {
-          const query = new URLSearchParams({ profile: selected, hour: String(hour),
-            mode: wakeMode === 'short' ? 'short' : 'briefing',
-            ...(wakeTrace.runId ? { wakeRunId: wakeTrace.runId } : {}) });
-          const response = await fetchJson('/api/instance/voice/greeting?' + query);
-          if (!response.ok) throw new Error('Wake greeting could not be loaded');
-          const data = response.data;
-          if (typeof data?.text !== 'string') throw new Error('Wake greeting could not be loaded');
-          if (data.warning) console.warn('[Frost] Wake briefing:', data.warning);
-          greetingData = data;
-          greeting = data.text;
-        } catch (error) {
-          console.warn('[Frost] Using local wake replies; briefing request failed:', error.message);
-          const response = profile && window.FrostWakeProfiles.selectResponse(profile, hour);
-          const fallback = response ? window.FrostWakeProfiles.render(response.text, {
-            name: window.FrostPersona.userName(), assistant: window.FrostPersona.assistantName(),
-            timeOfDay: window.FrostWakeProfiles.period(hour), hours: config.github.hours,
-          }) : '';
-          greeting = [fallback, wakeMode === 'briefing' && wantsBrief ? 'GitHub unavailable.' : ''].filter(Boolean).join(' ');
+        const response = await fetchJson('/api/instance/voice/communication-briefing', 25000);
+        if (!response.ok || response.data?.source !== 'athena-wake-communication'
+            || !Array.isArray(response.data.items) || !response.data.items.every(item => typeof item === 'string')) {
+          throw new Error('Live communication brief could not be loaded');
         }
-        const communicationData = await communication;
-        const validItems = items => Array.isArray(items) && items.every(item => typeof item === 'string');
-        let text;
-        if (wakeMode === 'briefing' && typeof greetingData?.greeting === 'string'
-            && validItems(greetingData.items) && validItems(communicationData.items)) {
-          const intro = [greetingData.greeting, greetingData.warning].filter(Boolean).join(' ');
-          const result = window.FrostWakeProfiles.assembleWakeBrief(intro, greetingData.items, communicationData.items);
-          text = result.text;
-          if (wakeTrace.runId) console.info('[WAKE] assembled', JSON.stringify({
-            ...wakeTrace, itemCount: result.itemCount,
-          }));
-        } else {
-          text = window.FrostWakeProfiles.compactWakeSpeech(
-            wakeMode === 'briefing' ? 'briefing' : 'short', greeting, communicationData.text);
-        }
-        if (text && panel && panel.classList.contains('open')
-            && voiceController._wakeOpenGeneration === wakeGeneration) {
-          appendMessageToChat(panel, 'assistant', text);
-        }
-        return text;
-      } finally {
-        await acknowledged;
+        items = response.data.items;
+      } catch (error) {
+        console.warn('[Frost] Communication wake brief unavailable:', error.message);
       }
+      const result = window.FrostWakeProfiles.composeHumanWakeBrief(window.FrostPersona?.userName() || '', items);
+      if (wakeTrace.runId) console.info('[WAKE] assembled', JSON.stringify({ ...wakeTrace, itemCount: result.itemCount }));
+      if (!current()) return '';
+      if (result.text && panel) appendMessageToChat(panel, 'assistant', result.text);
+      return result.text;
     };
     resolveWakeGreeting.wakeTrace = wakeTrace;
+    voiceController.stopNativeSpeech?.();
     void voiceController.greet(resolveWakeGreeting).catch(error => {
       console.error('[Frost] Wake greeting failed:', error.message);
       setStatus('Wake greeting unavailable');
