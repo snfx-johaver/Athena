@@ -202,7 +202,8 @@ finalized tool authority allows presentation, never reads or classifies the conv
 and does not rewrite private Markdown or change model settings. Disabled
 conversation-access or prompt-injection permissions remain disabled.
 The optional publisher setting `hearthClock: true` adds a HEARTH-only local
-date and time snapshot at each prompt build. It uses
+date and time snapshot after the turn's prompt via `appendContext`, keeping
+the clock out of its prefix and system context. It uses
 `agents.defaults.userTimezone`, or the host timezone when unset, and requires
 the publisher's existing conversation and prompt-modification permissions.
 It is a prompt-preparation snapshot, not a continuously updated clock. Plugin

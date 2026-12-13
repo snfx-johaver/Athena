@@ -24,7 +24,11 @@ async function testHearthClock() {
   registerHearthClock(api, { now: () => new Date(instant) });
   const event = new Proxy({}, { get() { throw new Error('conversation must not be read'); } });
   const hearth = { agentId: 'hearth', sessionKey: 'agent:hearth:main' };
-  const clock = () => hook(event, hearth).prependContext;
+  const clock = () => {
+    const result = hook(event, hearth);
+    assert.deepEqual(Object.keys(result), ['appendContext'], 'Clock must not alter the prompt prefix or system context');
+    return result.appendContext;
+  };
   assert.match(clock(), /2026-03-29 01:59:59 \(Europe\/Amsterdam\)/);
   instant = '2026-03-29T01:00:00Z';
   assert.match(clock(), /2026-03-29 03:00:00 \(Europe\/Amsterdam\)/, 'DST must be resolved at each turn');
@@ -485,7 +489,7 @@ async function main() {
           on(name, handler) { if (name === 'before_prompt_build') clockHooks.push(handler); },
         });
         assert.ok(clockHooks.some(hook => hook({}, { agentId: 'hearth',
-          sessionKey: 'agent:hearth:main' })?.prependContext?.includes('(UTC)')),
+          sessionKey: 'agent:hearth:main' })?.appendContext?.includes('(UTC)')),
         'The packaged entry must register the enabled HEARTH clock hook');
         const expected = ${JSON.stringify(CATALOG.map(({ id, title }) => ({ id, title })))};
         const catalog = {

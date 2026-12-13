@@ -15,6 +15,6 @@ export function registerHearthClock(api, { now = () => new Date() } = {}) {
       timeZone, year: "numeric", month: "2-digit", day: "2-digit",
       hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
     }).formatToParts(now()).map(part => [part.type, part.value]));
-    return { prependContext: `At this turn's prompt preparation, the local date and time is ${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second} (${timeZone}). This is a snapshot, not a live clock.` };
+    return { appendContext: `At this turn's prompt preparation, the local date and time is ${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second} (${timeZone}). This is a snapshot, not a live clock.` };
   });
 }
