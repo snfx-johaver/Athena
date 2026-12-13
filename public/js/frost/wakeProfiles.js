@@ -189,6 +189,96 @@
       Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
   }
 
+  const WAKE_TIME_ZONE = 'Europe/Amsterdam';
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'];
+
+  function wakeDateParts(date) {
+    const parts = new Intl.DateTimeFormat('en-GB', { timeZone: WAKE_TIME_ZONE,
+      year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'long',
+      hour: 'numeric', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+    return Object.fromEntries(parts.map(part => [part.type, part.value]));
+  }
+
+  function wakeHour(now = Date.now()) {
+    return Number(wakeDateParts(new Date(now)).hour);
+  }
+
+  function formatWakeDateTime(value, now = Date.now()) {
+    if (typeof value !== 'string') return '';
+    const allDay = /^\d{4}-\d{2}-\d{2}$/.test(value);
+    if (!allDay && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/i.test(value)) return '';
+    const date = new Date(allDay ? value + 'T12:00:00Z' : value);
+    if (!Number.isFinite(date.getTime())) return '';
+    const target = wakeDateParts(date), current = wakeDateParts(new Date(now));
+    const day = parts => Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
+    const difference = Math.round((day(target) - day(current)) / 86400000);
+    let when = difference === 0 ? 'today' : difference === 1 ? 'tomorrow'
+      : difference > 1 && difference < 7 ? `on ${target.weekday}`
+        : `on ${Number(target.day)} ${MONTHS[Number(target.month) - 1]}`;
+    if (allDay) return when;
+    const hour = Number(target.hour), minute = Number(target.minute);
+    const period = hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening';
+    const time = `${hour % 12 || 12}:${String(minute).padStart(2, '0')}`;
+    if (difference === 0) return `this ${period} at ${time}`;
+    return `${when} at ${time} in the ${period}`;
+  }
+
+  function wakeNumber(number) {
+    const units = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+      'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+    const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+    if (number < 20) return units[number];
+    if (number < 100) return tens[Math.floor(number / 10)] + (number % 10 ? '-' + units[number % 10] : '');
+    if (number < 1000) return units[Math.floor(number / 100)] + ' hundred'
+      + (number % 100 ? ' and ' + wakeNumber(number % 100) : '');
+    if (number < 1000000) return wakeNumber(Math.floor(number / 1000)) + ' thousand'
+      + (number % 1000 ? ' ' + wakeNumber(number % 1000) : '');
+    return String(number);
+  }
+
+  function normalizeWakeSpeech(value, now = Date.now()) {
+    if (typeof value !== 'string') return '';
+    return value.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})\b/gi,
+      match => formatWakeDateTime(match, now) || match)
+      .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\s+0?(\d{1,2})\s*[-–]\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\s+0?(\d{1,2})\b/gi,
+        (_match, first, start, last, end) => {
+          const month = name => MONTHS.find(item => item.slice(0, 3).toLowerCase() === name.toLowerCase());
+          return first.toLowerCase() === last.toLowerCase()
+            ? `${Number(start)} to ${Number(end)} ${month(last)}`
+            : `${Number(start)} ${month(first)} to ${Number(end)} ${month(last)}`;
+        })
+      .replace(/(?<![T\d:])\b(?:0\d|1[3-9]|2[0-3]):[0-5]\d\b(?!\s+in the (?:morning|afternoon|evening))/g, match => {
+        const [hour, minute] = match.split(':').map(Number);
+        return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'in the morning' : hour < 17 ? 'in the afternoon' : 'in the evening'}`;
+      })
+      .replace(/\b(\d+)(?=\s+(?:(?:new|unread|open|recent)\s+)?(?:emails?|tasks?)\b)/gi,
+        match => wakeNumber(Number(match)))
+      .replace(/\bDr\.(?=\s)/g, 'Doctor')
+      .replace(/\bMr\.(?=\s)/g, 'Mister')
+      .replace(/\bMrs\.(?=\s)/g, 'Missus')
+      .replace(/\s+/g, ' ').trim();
+  }
+
+  function composeHumanWakeBrief(name, items, now = Date.now()) {
+    const hour = wakeHour(now);
+    const greeting = hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 17
+      ? 'Good afternoon' : 'Good evening';
+    const intro = `${greeting}${name ? ', ' + String(name).trim() : ''}.`;
+    const question = 'What would you like to focus on?';
+    const selected = [];
+    let words = `${intro} ${question}`.split(/\s+/).length;
+    for (const item of items) {
+      const clean = normalizeWakeSpeech(item, now);
+      const count = clean ? clean.split(/\s+/).length : 0;
+      if (count && words + count <= 38) {
+        selected.push(clean);
+        words += count;
+      }
+    }
+    return { text: normalizeWakeSpeech([intro, ...selected, question].join(' '), now), itemCount: selected.length };
+  }
+
   function nexusBriefText(board, now = Date.now()) {
     if (!board || board.slug !== 'openclaw-nexus-presentation-daily-brief'
       || board.agent_key !== 'nexus' || board.visibility !== 'private') return 'NEXUS daily brief unavailable.';
@@ -267,5 +357,6 @@
 
   return { PERIODS, TOKENS, FULL_WAKE_MAX_ITEMS, FULL_WAKE_MAX_WORDS, SHORT_WAKE_MAX_WORDS,
     defaults, normalize, repositoryName, period, matchProfile, selectResponse, render, nexusBriefText,
-    compactWakeSpeech, assembleWakeBrief, invitation, load };
+    compactWakeSpeech, assembleWakeBrief, wakeHour, formatWakeDateTime, normalizeWakeSpeech,
+    composeHumanWakeBrief, invitation, load };
 }));

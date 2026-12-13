@@ -9268,11 +9268,11 @@
         nativeComposer.setThinking(nativeThinkingState);
       }
 
-      function startNativeConversation(agentId) {
+      function startNativeConversation(agentId, preserveWakeSpeech) {
         if (historyClearing || chatInFlight) return Promise.resolve(false);
         if (visionPreviousModel !== null && experience === 'code') codeModelSelection = visionPreviousModel;
         visionPreviousModel = null;
-        window.Frost?.voiceController?.stopNativeSpeech?.();
+        if (!preserveWakeSpeech) window.Frost?.voiceController?.stopNativeSpeech?.();
         browserConversationGeneration += 1;
         if (nativeBrowserView) nativeBrowserView.close();
         nativeComposer.cancelDictation({ resume: true });
@@ -9308,6 +9308,23 @@
           return false;
         });
       }
+
+      window._frostStartWakeConversation = async function(isCurrent) {
+        await historyReady;
+        if (historyClearing || chatInFlight || (isCurrent && !isCurrent())) return false;
+        var started;
+        if (nativeConversationMode) {
+          started = startNativeConversation(nativeFrostAgentId, true);
+        } else {
+          var previousGeneration = browserConversationGeneration;
+          newConversationBtn.click();
+          if (previousGeneration === browserConversationGeneration) return false;
+          started = ensureConversation('').then(function(id) { return Boolean(id && id === currentConversationId); });
+        }
+        var generation = browserConversationGeneration;
+        if (!await started || generation !== browserConversationGeneration || (isCurrent && !isCurrent())) return false;
+        return function() { return generation === browserConversationGeneration; };
+      };
 
       window.addEventListener('frost:approval-edit', function(event) {
         var envelope = event && event.detail && event.detail.envelope;
