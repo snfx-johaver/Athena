@@ -89,7 +89,7 @@
         "message.send": { "capability": "message.send", "approval": "execute" }
       },
       "tools": {
-        "openclaw": ["frost_tasks", "nexus_brief_inspect", "communication_read", "outlook_mail_read", "outlook_mail_write", "outlook_calendar_read", "outlook_calendar_write", "signal", "whatsapp", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["frost_tasks_read", "nexus_brief_inspect", "communication_read", "outlook_mail_read", "outlook_mail_write", "outlook_calendar_read", "outlook_calendar_write", "signal", "whatsapp", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "openclaw": ["execution-contract"]

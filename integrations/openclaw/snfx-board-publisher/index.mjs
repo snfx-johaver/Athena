@@ -13,7 +13,7 @@ import { createDraftRpc, createDraftBridgeAdapter, DRAFT_METHOD } from "./envoy-
 import { createKnowledgeSyncService, registerKnowledgeTools } from "./knowledge-sync.mjs";
 import { registerPresentationTools } from "./presentation.mjs";
 import { registerBrowserDashboardBinding } from "./browser-dashboard.mjs";
-import { registerGridFindingTool, registerHandoffTool, registerTaskTools } from "./task-tools.mjs";
+import { registerGridFindingTool, registerHandoffTool, registerTaskReadTool, registerTaskTools } from "./task-tools.mjs";
 import { registerHearthAssist } from "./hearth-assist.mjs";
 
 const require = createRequire(import.meta.url);
@@ -74,6 +74,7 @@ export default definePluginEntry({
     ).trim();
     const actionToken = String(process.env.SNFX_FROST_ACTION_TOKEN || "").trim();
     registerTaskTools(api, { endpoint, token: actionToken, timeoutMs });
+    registerTaskReadTool(api, { endpoint, token: actionToken, timeoutMs });
     registerHandoffTool(api, { endpoint, token: actionToken, timeoutMs });
     if (config.hearthAssist === true) registerHearthAssist(api);
     registerGridFindingTool(api, {
