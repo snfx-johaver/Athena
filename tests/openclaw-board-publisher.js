@@ -218,40 +218,52 @@ async function testHearthAssist() {
         return;
       }
       let result;
+      const withFixed = energyMode.startsWith('fixed-');
+      const fixedSensor = withFixed && energyMode !== 'fixed-no-sensor';
       if (request.type === 'get_config') result = { time_zone: 'Europe/Amsterdam', currency: 'EUR' };
       else if (request.type === 'energy/get_prefs') result = { energy_sources: [
         energyMode === 'unified' ? { type: 'grid', stat_energy_from: 'sensor.fixture_energy',
           stat_cost: 'sensor.fixture_cost', stat_energy_to: null }
           : { type: 'grid', flow_from: [{ stat_energy_from: 'sensor.fixture_energy', stat_cost: null }] },
         { type: 'gas', stat_energy_from: 'sensor.must_not_read_gas' },
-      ] };
+      ], ...(withFixed ? { fixed_costs: [
+        { id: 'grid-standing', type: 'grid' }, { id: 'gas-standing', type: 'gas' },
+      ] } : {}) };
       else if (request.type === 'energy/info') result = { cost_sensors: {
         'sensor.fixture_energy': 'sensor.fixture_cost',
-      } };
+      }, ...(withFixed ? { fixed_cost_sensors: {
+        ...(fixedSensor ? { 'grid-standing': 'sensor.fixture_fixed_cost' } : {}),
+        'gas-standing': 'sensor.must_not_read_gas_cost',
+      } } : {}) };
       else if (request.type === 'recorder/get_statistics_metadata') result = [
         { statistic_id: 'sensor.fixture_energy', has_sum: true,
           unit_of_measurement: energyMode === 'wrong-unit' ? 'm3' : 'Wh' },
         { statistic_id: 'sensor.fixture_cost', has_sum: true,
           unit_of_measurement: energyMode === 'foreign-currency' ? 'USD' : 'EUR' },
+        ...(fixedSensor ? [{ statistic_id: 'sensor.fixture_fixed_cost', has_sum: true,
+          unit_of_measurement: energyMode === 'fixed-foreign' ? 'USD' : 'EUR' }] : []),
       ];
       else if (request.type === 'recorder/statistics_during_period') {
-        assert.deepEqual(request.statistic_ids, ['sensor.fixture_energy', 'sensor.fixture_cost']);
+        const ids = ['sensor.fixture_energy', 'sensor.fixture_cost',
+          ...(fixedSensor ? ['sensor.fixture_fixed_cost'] : [])];
+        assert.deepEqual(request.statistic_ids, ids);
         assert.deepEqual(request.types, ['change']);
         assert.deepEqual(request.units, { energy: 'kWh' });
         assert.equal(request.period, 'hour');
         const start = Date.parse(request.start_time);
-        result = Object.fromEntries(['sensor.fixture_energy', 'sensor.fixture_cost'].map((id, index) => [
+        result = Object.fromEntries(ids.map((id, index) => [
           id, energyMode === 'empty' ? [] : Array.from({ length: 2 }, (_, offset) => ({
             start: start + offset * 3600000, end: start + (offset + 1) * 3600000,
             sum: 90000 + offset, state: 90000 + offset,
             change: energyMode === 'missing' && offset === 0 ? null
-              : energyMode === 'zero' ? 0 : (index ? 0.3 : 1.5),
+              : energyMode === 'zero' ? 0 : (index === 2 ? 0.7 : index ? 0.3 : 1.5),
           })),
         ]));
         if (energyMode === 'overlap') result['sensor.fixture_energy'][1].start = start;
         if (energyMode === 'malformed') result['sensor.fixture_energy'] = null;
         if (energyMode === 'gap') result['sensor.fixture_energy'].shift();
         if (energyMode === 'no-cost') delete result['sensor.fixture_cost'];
+        if (energyMode === 'fixed-no-record') delete result['sensor.fixture_fixed_cost'];
         if (energyMode === 'stale') current = false;
         if (energyMode === 'disabled') config.plugins.entries['snfx-board-publisher'].config.hearthEnergy = false;
       } else assert.fail('Unexpected/non-read HA command: ' + request.type);
@@ -429,6 +441,20 @@ async function testHearthAssist() {
   }
   energyMode = 'unified';
   assert.equal((await readEnergy()).meters[0].kwh, 3, 'Unified grid preferences are supported');
+  energyMode = 'fixed-cost';
+  energyResult = await readEnergy();
+  assert.deepEqual(energyResult.fixed_costs, [{
+    id: 'grid-standing', statistic_id: 'sensor.fixture_fixed_cost',
+    cost: { amount: 1.4, currency: 'EUR', complete: true, recorded_through: '2026-12-13T01:00:00.000Z' },
+  }], 'Configured grid standing charges are returned separately from variable costs');
+  energyMode = 'fixed-no-sensor';
+  assert.deepEqual((await readEnergy()).fixed_costs, [
+    { id: 'grid-standing', statistic_id: null, cost: null },
+  ], 'A configured charge without a sensor is unavailable, not zero');
+  energyMode = 'fixed-no-record';
+  assert.equal((await readEnergy()).fixed_costs[0].cost.amount, null);
+  energyMode = 'fixed-foreign';
+  assert.equal((await readEnergy()).fixed_costs[0].cost, null, 'Never mislabel fixed charges in another currency');
   energyMode = 'foreign-currency';
   assert.equal((await readEnergy()).meters[0].cost, null, 'Never mislabel another currency');
   energyMode = 'no-cost';
