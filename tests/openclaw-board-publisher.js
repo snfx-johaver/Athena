@@ -194,7 +194,71 @@ async function testHearthAssist() {
     'intent__HassSetPosition', 'intent__HassStopMoving', 'light__HassLightSet',
     'climate__HassClimateSetTemperature', 'fan__HassFanSetSpeed', 'llm__GetDateTime'];
   assert.deepEqual(Object.keys(ASSIST_SCHEMAS), operations);
-  let definition, options, current = true, requests = [], mode = 'ok';
+  let definition, options, current = true, requests = [], mode = 'ok', energyMode = 'ok';
+  const energyRequests = [], sockets = [];
+  class EnergySocket extends EventTarget {
+    constructor(url) {
+      super();
+      assert.equal(url, 'wss://assist.invalid/api/websocket');
+      this.readyState = 1;
+      sockets.push(this);
+      queueMicrotask(() => this.message({ type: 'auth_required' }));
+    }
+    message(value) {
+      this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(value) }));
+    }
+    close() { this.readyState = 3; }
+    send(body) {
+      const request = JSON.parse(body);
+      energyRequests.push(request);
+      if (energyMode === 'waiting' && request.type === 'get_config') return;
+      if (request.type === 'auth') {
+        assert.equal(request.access_token, 'SYNTHETIC_FIXTURE_ONLY');
+        queueMicrotask(() => this.message({ type: energyMode === 'auth' ? 'auth_invalid' : 'auth_ok' }));
+        return;
+      }
+      let result;
+      if (request.type === 'get_config') result = { time_zone: 'Europe/Amsterdam', currency: 'EUR' };
+      else if (request.type === 'energy/get_prefs') result = { energy_sources: [
+        energyMode === 'unified' ? { type: 'grid', stat_energy_from: 'sensor.fixture_energy',
+          stat_cost: 'sensor.fixture_cost', stat_energy_to: null }
+          : { type: 'grid', flow_from: [{ stat_energy_from: 'sensor.fixture_energy', stat_cost: null }] },
+        { type: 'gas', stat_energy_from: 'sensor.must_not_read_gas' },
+      ] };
+      else if (request.type === 'energy/info') result = { cost_sensors: {
+        'sensor.fixture_energy': 'sensor.fixture_cost',
+      } };
+      else if (request.type === 'recorder/get_statistics_metadata') result = [
+        { statistic_id: 'sensor.fixture_energy', has_sum: true,
+          unit_of_measurement: energyMode === 'wrong-unit' ? 'm3' : 'Wh' },
+        { statistic_id: 'sensor.fixture_cost', has_sum: true,
+          unit_of_measurement: energyMode === 'foreign-currency' ? 'USD' : 'EUR' },
+      ];
+      else if (request.type === 'recorder/statistics_during_period') {
+        assert.deepEqual(request.statistic_ids, ['sensor.fixture_energy', 'sensor.fixture_cost']);
+        assert.deepEqual(request.types, ['change']);
+        assert.deepEqual(request.units, { energy: 'kWh' });
+        assert.equal(request.period, 'hour');
+        const start = Date.parse(request.start_time);
+        result = Object.fromEntries(['sensor.fixture_energy', 'sensor.fixture_cost'].map((id, index) => [
+          id, energyMode === 'empty' ? [] : Array.from({ length: 2 }, (_, offset) => ({
+            start: start + offset * 3600000, end: start + (offset + 1) * 3600000,
+            sum: 90000 + offset, state: 90000 + offset,
+            change: energyMode === 'missing' && offset === 0 ? null
+              : energyMode === 'zero' ? 0 : (index ? 0.3 : 1.5),
+          })),
+        ]));
+        if (energyMode === 'overlap') result['sensor.fixture_energy'][1].start = start;
+        if (energyMode === 'malformed') result['sensor.fixture_energy'] = null;
+        if (energyMode === 'gap') result['sensor.fixture_energy'].shift();
+        if (energyMode === 'no-cost') delete result['sensor.fixture_cost'];
+        if (energyMode === 'stale') current = false;
+        if (energyMode === 'disabled') config.plugins.entries['snfx-board-publisher'].config.hearthEnergy = false;
+      } else assert.fail('Unexpected/non-read HA command: ' + request.type);
+      queueMicrotask(() => this.message({ type: 'result', id: request.id,
+        success: energyMode !== 'denied', result }));
+    }
+  }
   const config = {
     plugins: { entries: { 'snfx-board-publisher': { enabled: true, config: { hearthAssist: true } } } },
     mcp: { servers: { haassist: {
@@ -207,6 +271,8 @@ async function testHearthAssist() {
     runtime: { config: { current: () => config } },
     registerTool(value, opts) { definition = value; options = opts; },
   }, {
+    WebSocketImpl: EnergySocket,
+    now: () => new Date('2026-12-13T01:00:00Z'),
     fetchImpl: async (url, init) => {
       assert.equal(String(url), 'https://assist.invalid/api/mcp/assist');
       assert.equal(init.redirect, 'error');
@@ -254,7 +320,7 @@ async function testHearthAssist() {
   const hook = { ...context, runId: 'fixture-run' };
   const tool = definition.create(context);
   assert.equal(tool.catalogMode, 'direct-only');
-  assert.equal(tool.parameters.oneOf.length, 9);
+  assert.equal(tool.parameters.oneOf.length, 10);
   for (const operation of ['intent__HassTurnOn', 'intent__HassTurnOff',
     'intent__HassSetPosition', 'intent__HassStopMoving']) {
     const schema = tool.parameters.oneOf.find(part => part.properties.operation.const === operation);
@@ -340,12 +406,81 @@ async function testHearthAssist() {
   }
   mode = 'native-error'; current = true;
   assert.equal((await invoke()).isError, true, 'Native error stays an error');
+  const energy = { operation: 'energy_statistics', arguments: { period: 'today' } };
+  assert.throws(() => prepare(energy), /not authorized/);
+  config.plugins.entries['snfx-board-publisher'].config.hearthEnergy = true;
+  for (const argumentsValue of [{ period: 'year' }, {}, { period: 'today', statistic_id: 'sensor.foreign' },
+    { period: 'today', url: 'https://foreign.invalid' }]) {
+    assert.throws(() => prepare({ ...energy, arguments: argumentsValue }));
+  }
+  const readEnergy = async () => JSON.parse((await invoke(energy)).content[0].text);
+  let energyResult = await readEnergy();
+  assert.equal(energyResult.meters[0].kwh, 3, 'Uses hourly changes, not cumulative state or sum');
+  assert.deepEqual(energyResult.meters[0].cost, { amount: 0.6, currency: 'EUR',
+    complete: true, recorded_through: '2026-12-13T01:00:00.000Z' });
+  assert.equal(energyResult.start, '2026-12-12T23:00:00.000Z');
+  assert.equal(energyResult.meters[0].complete, true);
+  assert.equal(energyResult.meters[0].kind, 'grid_import');
+  for (const period of ['this_week', 'last_week']) {
+    const result = JSON.parse((await invoke({ ...energy, arguments: { period } })).content[0].text);
+    assert.equal(result.period, period);
+    assert.equal(result.start, period === 'this_week' ? '2026-12-06T23:00:00.000Z' : '2026-11-29T23:00:00.000Z');
+    assert.equal(result.meters[0].complete, false, 'A partial week cannot imply a full total');
+  }
+  energyMode = 'unified';
+  assert.equal((await readEnergy()).meters[0].kwh, 3, 'Unified grid preferences are supported');
+  energyMode = 'foreign-currency';
+  assert.equal((await readEnergy()).meters[0].cost, null, 'Never mislabel another currency');
+  energyMode = 'no-cost';
+  assert.equal((await readEnergy()).meters[0].cost.amount, null, 'Missing recorded cost is not zero');
+  energyMode = 'gap';
+  energyResult = await readEnergy();
+  assert.equal(energyResult.meters[0].kwh, 1.5);
+  assert.equal(energyResult.meters[0].complete, false, 'Missing first bucket cannot imply a complete total');
+  energyMode = 'empty';
+  energyResult = await readEnergy();
+  assert.equal(energyResult.meters[0].kwh, null);
+  assert.equal(energyResult.meters[0].complete, false);
+  energyMode = 'zero';
+  assert.equal((await readEnergy()).meters[0].kwh, 0, 'Observed zero is distinct from missing data');
+  energyMode = 'missing';
+  energyResult = await readEnergy();
+  assert.equal(energyResult.meters[0].kwh, 1.5);
+  assert.equal(energyResult.meters[0].complete, false);
+  for (energyMode of ['auth', 'denied', 'wrong-unit', 'overlap', 'malformed', 'stale', 'disabled']) {
+    await assert.rejects(() => readEnergy(), /HEARTH/);
+    current = true;
+    config.plugins.entries['snfx-board-publisher'].config.hearthEnergy = true;
+  }
+  energyMode = 'waiting';
+  const energyAbort = new AbortController();
+  p = tool.prepareBeforeToolCallParams(energy, { toolCallId: 'fixture-call',
+    hookContext: hook, signal: energyAbort.signal });
+  p = tool.finalizeBeforeToolCallParams(p, p);
+  const cancelledEnergy = tool.execute('fixture-call', p);
+  const cancelledAssertion = assert.rejects(() => cancelledEnergy, /cancelled/);
+  await new Promise(resolve => setImmediate(resolve));
+  energyAbort.abort();
+  await cancelledAssertion;
+  assert(sockets.every(socket => socket.readyState === 3), 'Every read closes its socket');
+  assert.equal(energyRequests.some(request => /save|call_service|subscribe/.test(request.type)), false);
+  const { energyPeriod } = await import(pathToFileURL(path.join(
+    __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'hearth-energy.mjs')).href);
+  assert.deepEqual(energyPeriod('last_week', 'Europe/Amsterdam', new Date('2026-03-30T12:00:00Z')),
+    { start: '2026-03-22T23:00:00.000Z', end: '2026-03-29T22:00:00.000Z' });
+  assert.deepEqual(energyPeriod('last_week', 'Europe/Amsterdam', new Date('2026-10-26T12:00:00Z')),
+    { start: '2026-10-18T22:00:00.000Z', end: '2026-10-25T23:00:00.000Z' });
+  assert.equal(energyPeriod('this_week', 'Europe/Amsterdam', new Date('2026-12-13T12:00:00Z')).start,
+    '2026-12-06T23:00:00.000Z');
+  assert.equal(energyPeriod('today', 'Asia/Kolkata', new Date('2026-12-13T12:00:00Z')).start,
+    '2026-12-12T18:30:00.000Z');
+  assert.throws(() => energyPeriod('today', 'not-a-timezone', new Date()));
   config.mcp.servers.haassist.toolFilter.include = [...operations, 'ha_call_service'];
   assert.throws(() => prepare(), /exact nine/);
   config.mcp.servers.haassist.toolFilter.include = operations;
   config.plugins.entries['snfx-board-publisher'].config.hearthAssist = false;
   assert.throws(() => prepare(), /disabled/);
-  console.log('  ok  HEARTH Assist: real SDK fixture light/read; nine native schemas; six-tool candidate; negative controls; garage schema only');
+  console.log('  ok  HEARTH Assist: native SDK light/read; energy kWh/cost, timezone/DST, unavailable/partial data, opt-in and stale-authority fixtures');
 }
 
 async function main() {
@@ -391,6 +526,7 @@ async function main() {
       'The standalone publisher must include its source-backed PULSE dependency');
     assert(staged.files.some(file => file.path === 'hearth-assist.mjs'));
     assert(staged.files.some(file => file.path === 'hearth-clock.mjs'));
+    assert(staged.files.some(file => file.path === 'hearth-energy.mjs'));
     assert(staged.files.some(file => file.path === 'package-lock.json'),
       'Delivery packaging must include the runtime lock, not only the dependency declaration');
     const packagedManifest = JSON.parse(fs.readFileSync(path.join(extension, 'package.json')));

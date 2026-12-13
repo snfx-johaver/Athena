@@ -19,6 +19,7 @@ const PLUGIN_FILES = [
   'task-tools.mjs',
   'hearth-assist.mjs',
   'hearth-clock.mjs',
+  'hearth-energy.mjs',
   'knowledge-sync.mjs',
   'knowledge-manifest.json',
   'agent-execution-contracts.json',

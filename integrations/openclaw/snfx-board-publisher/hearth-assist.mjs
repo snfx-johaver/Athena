@@ -1,3 +1,5 @@
+import { readHearthEnergy } from "./hearth-energy.mjs";
+
 const text = { type: "string" };
 const strings = { type: "array", items: text };
 const targeting = { name: text, area: text, floor: text, domain: strings };
@@ -29,6 +31,9 @@ export const ASSIST_SCHEMAS = {
   llm__GetDateTime: object({}),
 };
 const toolName = "hearth_assist";
+const energyOperation = "energy_statistics";
+const energySchema = object({ period: { type: "string", enum: ["today", "this_week", "last_week"] } }, ["period"]);
+const operationSchemas = { ...ASSIST_SCHEMAS, [energyOperation]: energySchema };
 const protectedTarget = /(?:^|[^a-z0-9_])(lock|alarm_control_panel|script|scene)(?:[._]|$|[^a-z0-9_])/i;
 const fail = message => { throw new Error(`HEARTH Assist: ${message}`); };
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -57,8 +62,8 @@ function valid(value, schema) {
 
 function validate(params) {
   if (!record(params) || Object.keys(params).sort().join(",") !== "arguments,operation"
-      || !Object.hasOwn(ASSIST_SCHEMAS, params.operation)
-      || !valid(params.arguments, ASSIST_SCHEMAS[params.operation])) fail("invalid native operation or arguments");
+      || !Object.hasOwn(operationSchemas, params.operation)
+      || !valid(params.arguments, operationSchemas[params.operation])) fail("invalid native operation or arguments");
   if (!["homeassistant__GetLiveContext", "llm__GetDateTime"].includes(params.operation)
       && ["name", "area", "floor", "domain"].some(key => {
         const values = Array.isArray(params.arguments[key]) ? params.arguments[key] : [params.arguments[key]];
@@ -93,6 +98,8 @@ function source(api) {
 
 export function registerHearthAssist(api, {
   fetchImpl = globalThis.fetch,
+  WebSocketImpl = globalThis.WebSocket,
+  now = () => new Date(),
   loadMcp = async () => ({
     ...(await import("@modelcontextprotocol/sdk/client/index.js")),
     ...(await import("@modelcontextprotocol/sdk/client/streamableHttp.js")),
@@ -116,13 +123,16 @@ export function registerHearthAssist(api, {
           + "TurnOn opens, TurnOff closes; garage/gate/door remain native cover targets. "
           + "Position, stop, light dimming/color, temperature and fan speed are distinct operations. "
           + "Locks, alarms, scripts and scenes cannot be controlled. Native exposure decides targets. "
+          + "For energy questions use energy_statistics with today, this_week or last_week and answer directly, no handoff. "
+          + "Read-only Home Assistant long-term electricity kWh and recorded costs, when enabled; weeks start Monday in HA timezone. "
+          + "Report partial/unavailable data, never invent zero or confuse grid import with whole-home consumption. "
           + "An error or uncertain action outcome is not success; never automatically retry.",
         parameters: {
           type: "object", additionalProperties: false,
-          properties: { operation: { type: "string", enum: Object.keys(ASSIST_SCHEMAS) },
+          properties: { operation: { type: "string", enum: Object.keys(operationSchemas) },
             arguments: { type: "object" } },
           required: ["operation", "arguments"],
-          oneOf: Object.entries(ASSIST_SCHEMAS).map(([operation, schema]) => ({
+          oneOf: Object.entries(operationSchemas).map(([operation, schema]) => ({
             properties: { operation: { const: operation },
               arguments: { ...schema, additionalProperties: false } },
           })),
@@ -133,6 +143,10 @@ export function registerHearthAssist(api, {
               || hookContext.sessionId !== context.sessionId || hookContext.sessionKey !== context.sessionKey
               || typeof hookContext.runId !== "string" || !hookContext.runId) fail("foreign native invocation");
           validate(params);
+          if (params.operation === energyOperation
+              && api.runtime.config.current()?.plugins?.entries?.["snfx-board-publisher"]?.config?.hearthEnergy !== true) {
+            fail("energy statistics not authorized");
+          }
           const snapshot = canonical(params), fixed = source(api);
           const value = Object.freeze(JSON.parse(snapshot));
           prepared.set(value, { snapshot, fixed, toolCallId, signal });
@@ -156,8 +170,18 @@ export function registerHearthAssist(api, {
           const check = () => {
             current(deadline);
             if (canonical(source(api)) !== canonical(binding.fixed)) fail("configured source changed");
+            if (params.operation === energyOperation
+                && api.runtime.config.current()?.plugins?.entries?.["snfx-board-publisher"]?.config?.hearthEnergy !== true) {
+              fail("energy statistics not authorized");
+            }
           };
           check();
+          if (params.operation === energyOperation) {
+            const result = await readHearthEnergy({ fixed: binding.fixed, period: params.arguments.period,
+              signal: deadline, check, WebSocketImpl, now });
+            check();
+            return { content: [{ type: "text", text: JSON.stringify(result) }] };
+          }
           const { Client, StreamableHTTPClientTransport } = await loadMcp();
           check();
           let dispatch = false, sent = false;
