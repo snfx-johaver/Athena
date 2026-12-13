@@ -354,7 +354,10 @@ fences and pins both revisions across observations. Any physical-session or
 revision change, foreign receipt or suppressed reply fails closed without replaying
 `chat.send` or consulting chat history. Exhausted/unverifiable observations are
 `native_outcome_unavailable`, with the reason and observation count retained in
-`task.native_projection`. `native_empty_reply` requires an explicitly empty,
+`task.native_projection`. A binding mismatch also records the mismatched field
+categories and whether they first appeared on the first or a later snapshot,
+without recording session keys, IDs, revisions or withheld reply text. These
+categories do not establish why a field changed. `native_empty_reply` requires an explicitly empty,
 visible reply on a correctly bound terminal receipt.
 
 ### Local Talk speech on the SNFX deployment
