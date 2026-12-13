@@ -233,22 +233,61 @@ async function main() {
   const wakeBridge = app.match(/^      window\._frostStartWakeConversation = async function\(isCurrent\) \{[\s\S]*?^      \};/m);
   assert.ok(wakeBridge);
   const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
-  assert.match(frost, /if \(wakeHandoffPending\) \{\s*openWakePanel\(wakeHandoffProfile\)/);
-  assert.match(frost, /_frostStartWakeConversation\(current\)/);
-  assert.match(app, /sessionStorage\.setItem\('frost:wake-handoff', 'pending'\)/);
+  const wakePanel = frost.match(/^  function openWakePanel\(profileId\) \{[\s\S]*?^  \}/m);
+  const wakeHandler = frost.match(/^    onWakeWord: \(verdict\) => \{[\s\S]*?^    \},/m);
+  const handoff = frost.match(/^  let wakeHandoffPending = false;[\s\S]*?^  if \(wakeHandoffPending\) \{\s*openWakePanel\(wakeHandoffProfile\);\s*^  \}/m);
+  const launcher = app.match(/^      orb\.addEventListener\('click', function\(\) \{[\s\S]*?^      \}\);/m);
+  const voiceDispatch = app.match(/^      window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?^      \};/m);
+  assert.ok(wakePanel && wakeHandler && handoff && launcher && voiceDispatch, 'all actual open paths must be extracted');
   let newChat;
+  let launch;
   let created = 0;
   let spokenStops = 0;
+  let greetingTask;
+  const briefings = [];
+  const submitted = [];
+  const storage = new Map();
+  const panelClasses = new Set();
+  const panel = { classList: {
+    add(name) { panelClasses.add(name); },
+    contains(name) { return panelClasses.has(name); },
+  } };
+  const controller = {
+    stopNativeSpeech() { spokenStops++; },
+    greet(resolve) {
+      greetingTask = resolve().then(text => { if (text) briefings.push(text); });
+      return greetingTask;
+    },
+  };
   const wakeContext = {
     ...voiceContext,
     nativeConversationMode: true, currentConversationId: 'old', nativeConversationReadOnly: false,
-    browserConversationGeneration: 0, pendingConversationCreation: null,
+    browserConversationGeneration: 0, historyClearGeneration: 0, pendingConversationCreation: null,
     newConversationBtn: { addEventListener(_name, callback) { newChat = callback; } },
     nativeAgentSelect: { value: 'main' }, nativeBrowserView: null,
+    nativeComposer: { cancelDictation() {}, reset() {}, prepare: () => [] },
+    beginHandoffChatSubmission: () => () => {},
+    isExplicitBrowserTask: () => false, tryNativeBrowserNavigation: () => null,
+    doAgentTask(text) { submitted.push({ text, session: wakeContext.currentConversationId }); return Promise.resolve({}); },
     assistantText: name => name,
-    window: { SNFXNativeAgentModeEnabled: true, Frost: { voiceController: {
-      stopNativeSpeech() { spokenStops++; },
-    } } },
+    panel, voiceController: controller,
+    orb: { style: {}, addEventListener(_name, callback) { launch = callback; } },
+    document: { body: { dataset: { frostStandalone: 'true' } } },
+    frostStandalonePage: false, wakeHandoffKey: 'frost:wake-handoff',
+    VOICE_CONFIG: { WAKE_PROFILES: { modelProfileId: 'fixture' } },
+    setStatus() {}, appendMessageToChat() {}, openFrostPanel() { assert.fail('launcher should navigate'); },
+    sharedFetchWithDeadline: async () => ({ ok: true, data: { source: 'athena-wake-communication', items: [] } }),
+    window: {
+      SNFXNativeAgentModeEnabled: true, SNFXFrostCommandCenterEnabled: true,
+      Frost: { voiceController: controller },
+      FrostWakeProfiles: require('../public/js/frost/wakeProfiles'),
+      sessionStorage: {
+        getItem: key => storage.get(key) || null,
+        setItem: (key, value) => storage.set(key, value),
+        removeItem: key => storage.delete(key),
+      },
+      location: { assign(url) { assert.equal(url, '/frost'); } },
+    },
     ensureConversation: async () => {
       if (!wakeContext.currentConversationId) wakeContext.currentConversationId = `session-${++created}`;
       return wakeContext.currentConversationId;
@@ -256,28 +295,41 @@ async function main() {
     openConversation: async () => true,
   };
   vm.runInNewContext(shipped('startNativeConversation') + '\n' + wakeBridge[0] + '\n'
-    + app.slice(freshStart, freshEnd) + '\n' + voiceStart, wakeContext);
-  let priorSession;
-  for (const trigger of ['wake word', 'main page']) {
-    const session = await wakeContext.window._frostStartWakeConversation(() => true);
-    assert.equal(typeof session, 'function', trigger);
-    assert.equal(session(), true);
-    if (priorSession) assert.equal(priorSession(), false, 'a later open supersedes the earlier wake');
-    priorSession = session;
+    + app.slice(freshStart, freshEnd) + '\n' + voiceStart + '\n' + voiceDispatch[0] + '\n' + wakePanel[0]
+    + '\nwindow.__wake = ({' + wakeHandler[0] + '}).onWakeWord;\n' + launcher[0], wakeContext);
+  async function assertTurnsStay(trigger) {
     const root = wakeContext.currentConversationId;
     await wakeContext.window._frostStartVoiceConversation();
-    await wakeContext.window._frostStartVoiceConversation();
+    await wakeContext.window._frostTryAgentTask(`${trigger} first`, {});
+    await wakeContext.window._frostTryAgentTask(`${trigger} second`, {});
+    assert.deepEqual(submitted.slice(-2).map(turn => turn.session), [root, root]);
     assert.equal(wakeContext.currentConversationId, root, `${trigger} turns stay in one session`);
+    assert.equal(briefings.length, created, 'mid-session turns must not play another briefing');
   }
+  wakeContext.window.__wake({ profileId: 'fixture' });
+  await greetingTask;
+  assert.equal(wakeContext.currentConversationId, 'session-1', 'wake-word open creates a new session');
+  await assertTurnsStay('wake word');
+  launch();
+  assert.equal(storage.get('frost:wake-handoff'), 'pending', 'main-page open requests one handoff');
+  vm.runInNewContext(handoff[0], wakeContext);
+  await greetingTask;
+  assert.equal(wakeContext.currentConversationId, 'session-2', 'main-page handoff creates a different session');
+  assert.equal(storage.has('frost:wake-handoff'), false, 'handoff is consumed');
+  await assertTurnsStay('main page');
   assert.equal(created, 2, 'wake and main-page opens create separate sessions');
-  assert.equal(spokenStops, 0, 'preparing a wake cannot interrupt its own greeting');
+  assert.equal(briefings.length, 2, 'each open plays exactly one briefing');
+  assert.equal(spokenStops, 2, 'each open stops old speech before starting its briefing');
   newChat();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(priorSession(), false, 'manual new chat invalidates an in-flight wake briefing');
   assert.equal(wakeContext.currentConversationId, 'session-3', 'manual new chat creates a third session');
-  assert.equal(spokenStops, 1, 'manual new chat still stops previous speech');
+  assert.equal(spokenStops, 3, 'manual new chat still stops previous speech');
   await wakeContext.window._frostStartVoiceConversation();
+  await wakeContext.window._frostTryAgentTask('manual first', {});
+  await wakeContext.window._frostTryAgentTask('manual second', {});
+  assert.deepEqual(submitted.slice(-2).map(turn => turn.session), ['session-3', 'session-3']);
   assert.equal(wakeContext.currentConversationId, 'session-3', 'manual-session turns stay in that session');
+  assert.equal(briefings.length, 2, 'manual new chat and its turns do not play a briefing');
   assert.equal(created, 3);
   assert.equal(await wakeContext.window._frostStartWakeConversation(() => false), false);
   assert.equal(created, 3, 'superseded wake cannot create another session');

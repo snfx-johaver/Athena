@@ -67,6 +67,7 @@ let failed = 0;
 // suite that asserted nothing. Same family as the -1 comparison and the
 // unasserted search: an absence read as a pass.
 const queue = [];
+let currentHarnesses = [];
 
 function section(title) {
   queue.push({ title });
@@ -288,6 +289,8 @@ function buildHarness(source, opts) {
     initializeCalls: 0,
     permissionQueries: 0,
     onWakeWord: () => {},
+    wakeTasks: [],
+    wakeErrors: [],
   };
 
   const panel = { classes: new Set(), classList: null };
@@ -359,9 +362,15 @@ function buildHarness(source, opts) {
     noteMicPermission() {},
     noteMicFailure() {},
     beginConversation() { env.conversationBegun = true; this.conversationActive = true; },
+    _endConversation() { this.conversationActive = false; },
     _afterSpeaking() {},
-    greet: new Function('return ({' + extractBlock(controllerSource, 'async greet(resolveGreeting) {') + '}).greet;')(),
-    speak() { env.spoke = true; },
+    greet(resolveGreeting) {
+      const greet = new Function('return ({' + extractBlock(controllerSource, 'async greet(resolveGreeting) {') + '}).greet;')();
+      const task = greet.call(this, resolveGreeting);
+      env.wakeTasks.push(task);
+      return task;
+    },
+    async speak(text) { env.spoke = text; },
   };
 
   const storage = {
@@ -384,6 +393,14 @@ function buildHarness(source, opts) {
   };
 
   const fakeWindow = {
+    FrostWakeProfiles: wakeProfiles,
+    FrostPersona: { userName: () => 'Reader' },
+    async _frostStartWakeConversation(isCurrent) {
+      if (options.wakeBridgeFailure) throw new Error('injected wake bridge failure');
+      assert.strictEqual(isCurrent(), true);
+      env.wakeConversations = (env.wakeConversations || 0) + 1;
+      return () => true;
+    },
     SNFXFrostMutePreference: new Function('return ({'
       + extractBlock(appSource, 'resolve(stored, micEnabledByDefault) {') + '});')(),
     FrostAudioHub: {
@@ -416,18 +433,26 @@ function buildHarness(source, opts) {
 
   const factory = new Function(
     'voiceController', 'navigator', 'window', 'console', 'localStorage',
-    'panel', 'orb', 'setStatus', '__drain', 'micEnabledByDefault', 'VOICE_CONFIG', 'sharedFetchWithDeadline', body,
+    'panel', 'orb', 'setStatus', '__drain', 'micEnabledByDefault', 'VOICE_CONFIG', 'sharedFetchWithDeadline',
+    'appendMessageToChat', body,
   );
 
   const drain = async () => {
     for (let i = 0; i < 4; i += 1) await new Promise((r) => setImmediate(r));
+    const results = await Promise.allSettled(env.wakeTasks);
+    const rejected = results.find(result => result.status === 'rejected');
+    if (rejected) throw rejected.reason;
+    if (env.wakeErrors.length) throw new Error(env.wakeErrors.join(' '));
   };
 
   const api = factory(
     voiceController, fakeNavigator, fakeWindow,
-    { log() {}, warn() {}, error: console.error }, storage,
+    { log() {}, warn: (...args) => env.wakeErrors.push(args.join(' ')),
+      error: (...args) => env.wakeErrors.push(args.join(' ')) }, storage,
     panel, orb, () => {}, drain, options.defaultMicEnabled === true,
-    { WAKE_PROFILES: wakeProfiles.defaults() }, async () => ({ ok: true, data: { text: 'Hello, Reader.' } }),
+    { WAKE_PROFILES: wakeProfiles.defaults() },
+    async () => ({ ok: true, data: { source: 'athena-wake-communication', items: [] } }),
+    (_panel, _role, text) => { env.displayed = text; },
   );
 
   // The real onWakeWord body, so "the wake word fires" is asserted by the
@@ -439,7 +464,9 @@ function buildHarness(source, opts) {
     'panel', 'orb', 'voiceController', 'window', 'setStatus', 'openWakePanel', 'VOICE_CONFIG', 'verdict', wakeInner,
   ).bind(null, panel, orb, voiceController, fakeWindow, () => {}, api.openWakePanel, { WAKE_PROFILES: wakeProfiles.defaults() });
 
-  return { api, env, panel, detector, voiceController, drain };
+  const harness = { api, env, panel, detector, voiceController, drain };
+  currentHarnesses.push(harness);
+  return harness;
 }
 
 // ---------------------------------------------------------------------------
@@ -465,6 +492,19 @@ check('...and the wake word can then actually open the command centre', async ()
   assert.strictEqual(h.detector.fire(), true, 'the detector was not running');
   assert.ok(h.panel.classList.contains('open'),
     'onWakeWord did not reach panel.classList.add("open")');
+  await h.drain();
+  assert.strictEqual(h.env.wakeConversations, 1, 'wake must prepare one new conversation');
+  assert.match(h.env.spoke, /^Good (morning|afternoon|evening), Reader\./);
+  assert.strictEqual(h.env.spoke, h.env.displayed, 'wake speaks the displayed briefing');
+});
+
+check('CONTROL: unexpected wake failures make the harness fail', async () => {
+  const h = buildHarness(frostSource, { stored: 'false', permission: 'granted', wakeBridgeFailure: true });
+  await h.api.__runLoadArm();
+  assert.strictEqual(h.detector.fire(), true);
+  await assert.rejects(h.drain(), /injected wake bridge failure/);
+  h.env.wakeTasks.length = 0;
+  h.env.wakeErrors.length = 0;
 });
 
 check('Admin default off with no browser preference does NOT acquire', async () => {
@@ -761,7 +801,9 @@ check('app.js unmute goes through the converged arming path', () => {
       continue;
     }
     try {
+      currentHarnesses = [];
       await entry.fn();
+      for (const harness of currentHarnesses) await harness.drain();
       console.log(`  ok   ${entry.name}`);
       passed += 1;
     } catch (err) {
