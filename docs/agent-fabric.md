@@ -287,23 +287,6 @@ only for the same conversation, text and model. Only one native turn may be
 active per conversation. Client origin, native identity and repository-context
 overrides are not accepted.
 
-An optional diagnostic HEARTH Chat root may carry a server-created
-`diagnosticHandoffBudget`, authorized through the non-JSON
-`DIAGNOSTIC_HANDOFF_BUDGET` symbol before its first dispatch. The fixed budget is
-five children for one attempt and source run; request-supplied repository
-metadata cannot grant it or prefill reservations. The route must check an
-existing exact idempotent receipt first, then call
-`repository.reserveDiagnosticHandoff` with the verified owner,
-source task/run/conversation, request ID, target and objective hash before
-creating a child. Its atomic PostgreSQL update permanently reserves the slot:
-pending, failed or uncertain child creation never returns capacity. The same
-request binding reuses its reservation; a changed binding or sixth distinct
-request is refused. This helper does not dispatch, cancel, deduplicate objectives
-or change native tool policy. Ordinary roots without this opt-in remain
-unaffected. A helper-only deployment is not enforcement until the route invokes
-it before every child creation. Focused offline controls are
-`node tests/diagnostic-handoff-budget.js`; no live acceptance is implied.
-
 Qualified, unbounded native turns observe runtime-owned `tool_search`,
 `tool_describe` and `tool_call` discovery without the legacy frozen exact-cap
 surface. Authoritative tool events must match the reserved run and session key,
