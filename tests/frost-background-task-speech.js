@@ -70,26 +70,41 @@ function makePcm16Wav({ leadingSilenceFrames, audioFrames, sampleRate = 24000 })
 async function ttsStreamCases() {
   const { controller } = controllerWithTimers();
   const completeWav = makePcm16Wav({ leadingSilenceFrames: 0, audioFrames: 2400 });
-  let releaseDrain;
+  const laterAudio = makePcm16Wav({ leadingSilenceFrames: 0, audioFrames: 1200 });
+  let finishResponse;
   let readCalls = 0;
-  let earlyBlob = null;
-  const earlyResult = controller._readTtsAudio({
+  let settled = false;
+  const completeResult = controller._readTtsAudio({
     headers: { get: () => 'audio/wav' },
     body: { getReader: () => ({
       read() {
         readCalls++;
         if (readCalls === 1) return Promise.resolve({ done: false, value: completeWav });
-        return new Promise(resolve => { releaseDrain = resolve; });
+        if (readCalls === 2) return Promise.resolve({ done: false, value: laterAudio });
+        return new Promise(resolve => { finishResponse = resolve; });
       },
     }) },
-  }).then(blob => { earlyBlob = blob; });
+  }).then(blob => { settled = true; return blob; });
   await new Promise(resolve => setImmediate(resolve));
-  assert(earlyBlob instanceof Blob, 'a complete first WAV chunk is playable before stream close');
-  assert.equal(earlyBlob.size, completeWav.byteLength);
-  assert.equal(readCalls, 2, 'the remaining response is drained after playable audio is returned');
-  assert.equal(typeof releaseDrain, 'function');
-  releaseDrain({ done: true });
-  await earlyResult;
+  assert.equal(settled, false, 'a complete first WAV does not prove the response has finished');
+  assert.equal(readCalls, 3);
+  assert.equal(typeof finishResponse, 'function');
+  finishResponse({ done: true });
+  const completeBlob = await completeResult;
+  assert.deepEqual(new Uint8Array(await completeBlob.arrayBuffer()),
+    new Uint8Array([...completeWav, ...laterAudio]), 'all later audio bytes must be preserved');
+
+  const transferError = new Error('TTS transfer failed after a complete WAV');
+  let errorReadCalls = 0;
+  await assert.rejects(controller._readTtsAudio({
+    headers: { get: () => 'audio/wav' },
+    body: { getReader: () => ({
+      async read() {
+        if (++errorReadCalls === 1) return { done: false, value: completeWav };
+        throw transferError;
+      },
+    }) },
+  }), error => error === transferError, 'a late transfer failure must reject synthesis');
 
   const partialWav = makePcm16Wav({ leadingSilenceFrames: 720, audioFrames: 2400 });
   let partialRead = 0;

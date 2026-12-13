@@ -3810,10 +3810,6 @@ export class VoiceController {
     return trimmed;
   }
 
-  async _drainTtsReader(reader) {
-    while (!(await reader.read()).done) {}
-  }
-
   async _readTtsAudio(response) {
     const contentType = response.headers?.get?.('content-type') || '';
     const mediaType = contentType.split(';', 1)[0].trim().toLowerCase();
@@ -3830,15 +3826,6 @@ export class VoiceController {
     const first = await reader.read();
     if (first.done) return new Blob([], { type: contentType });
     const firstChunk = new Uint8Array(first.value);
-    if (this._isCompleteWav(firstChunk)) {
-      const trimmed = this._trimLeadingWavSilence(firstChunk);
-      const blob = new Blob([trimmed], { type: contentType });
-      this._drainTtsReader(reader).catch(error => {
-        console.error('[Frost] TTS stream drain failed:', error);
-      });
-      return blob;
-    }
-
     const chunks = [firstChunk];
     let totalBytes = firstChunk.byteLength;
     while (true) {
