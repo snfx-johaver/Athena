@@ -15,6 +15,7 @@ import { registerPresentationTools } from "./presentation.mjs";
 import { registerBrowserDashboardBinding } from "./browser-dashboard.mjs";
 import { registerGridFindingTool, registerHandoffTool, registerTaskReadTool, registerTaskTools } from "./task-tools.mjs";
 import { registerHearthAssist } from "./hearth-assist.mjs";
+import { registerHearthClock } from "./hearth-clock.mjs";
 
 const require = createRequire(import.meta.url);
 const { collectCatalogue } = require("../safe-mcp-catalogue.js");
@@ -77,6 +78,7 @@ export default definePluginEntry({
     registerTaskReadTool(api, { endpoint, token: actionToken, timeoutMs });
     registerHandoffTool(api, { endpoint, token: actionToken, timeoutMs });
     if (config.hearthAssist === true) registerHearthAssist(api);
+    if (config.hearthClock === true) registerHearthClock(api);
     registerGridFindingTool(api, {
       endpoint, token: actionToken, trustedDeviceId: config.trustedSNFXDeviceId, timeoutMs,
     });

@@ -201,6 +201,13 @@ It uses the stock authorized hook's `appendContext` result only while the
 finalized tool authority allows presentation, never reads or classifies the conversation,
 and does not rewrite private Markdown or change model settings. Disabled
 conversation-access or prompt-injection permissions remain disabled.
+The optional publisher setting `hearthClock: true` adds a HEARTH-only local
+date and time snapshot at each prompt build. It uses
+`agents.defaults.userTimezone`, or the host timezone when unset, and requires
+the publisher's existing conversation and prompt-modification permissions.
+It is a prompt-preparation snapshot, not a continuously updated clock. Plugin
+installation, hook permissions and live model delivery must be verified
+separately; the setting is off by default.
 Briefings, summaries and status questions are source-data requests, not merely
 requests to open a view. When the current tool authority also permits
 `repository_inspect`, the guide directs GitHub briefings to that read and its

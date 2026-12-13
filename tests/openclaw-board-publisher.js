@@ -9,6 +9,51 @@ const { spawnSync } = require('child_process');
 const { packageBoardPublisher } = require('../integrations/openclaw/package-board-publisher');
 const { CATALOG } = require('../lib/widgetCatalog');
 
+async function testHearthClock() {
+  const { registerHearthClock } = await import(pathToFileURL(path.join(
+    __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'hearth-clock.mjs')).href);
+  let hook, instant = '2026-03-29T00:59:59Z';
+  const config = {
+    agents: { defaults: { userTimezone: 'Europe/Amsterdam' } },
+    plugins: { entries: { 'snfx-board-publisher': {
+      hooks: { allowConversationAccess: true }, config: { hearthClock: true },
+    } } },
+  };
+  const api = { config, runtime: { config: { current: () => config } },
+    on(name, handler) { assert.equal(name, 'before_prompt_build'); hook = handler; } };
+  registerHearthClock(api, { now: () => new Date(instant) });
+  const event = new Proxy({}, { get() { throw new Error('conversation must not be read'); } });
+  const hearth = { agentId: 'hearth', sessionKey: 'agent:hearth:main' };
+  const clock = () => hook(event, hearth).prependContext;
+  assert.match(clock(), /2026-03-29 01:59:59 \(Europe\/Amsterdam\)/);
+  instant = '2026-03-29T01:00:00Z';
+  assert.match(clock(), /2026-03-29 03:00:00 \(Europe\/Amsterdam\)/, 'DST must be resolved at each turn');
+  instant = '2026-10-25T01:00:00Z';
+  assert.match(clock(), /2026-10-25 02:00:00 \(Europe\/Amsterdam\)/, 'DST fall-back must use the current offset');
+  instant = '2026-12-31T23:00:00Z';
+  assert.match(clock(), /2027-01-01 00:00:00 \(Europe\/Amsterdam\)/, 'Local date must roll over');
+  assert.equal(hook(event, { agentId: 'nexus', sessionKey: 'agent:nexus:main' }), undefined);
+  assert.equal(hook(event, { agentId: 'hearth', sessionKey: 'agent:nexus:main' }), undefined);
+  assert.equal(hook(event, { agentId: 'hearth' }), undefined);
+  config.plugins.entries['snfx-board-publisher'].config.hearthClock = false;
+  assert.equal(hook(event, hearth), undefined);
+  config.plugins.entries['snfx-board-publisher'].config.hearthClock = true;
+  delete config.agents.defaults.userTimezone;
+  assert.match(clock(), new RegExp(Intl.DateTimeFormat().resolvedOptions().timeZone.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  config.agents.defaults.userTimezone = 'not-a-timezone';
+  assert.throws(clock, RangeError);
+  for (const policy of [
+    { allowConversationAccess: false }, { allowConversationAccess: true, allowPromptInjection: false },
+    { allowConversationAccess: true, allowPromptModification: false },
+  ]) {
+    let registered = false;
+    registerHearthClock({ ...api, config: { plugins: { entries: {
+      'snfx-board-publisher': { hooks: policy },
+    } } }, on() { registered = true; } });
+    assert.equal(registered, false, 'Clock must not bypass native hook permissions');
+  }
+}
+
 async function testBoundedKnowledgeTools(moduleUrl) {
   const { registerKnowledgeTools } = await import(moduleUrl);
   const tools = new Map(), logs = [], requests = [];
@@ -300,6 +345,7 @@ async function testHearthAssist() {
 }
 
 async function main() {
+  await testHearthClock();
   await testHearthAssist();
   const dependencyStageArg = process.argv.indexOf('--hearth-dependency-stage');
   if (dependencyStageArg !== -1) {
@@ -340,6 +386,7 @@ async function main() {
     assert(staged.files.some(file => file.path === 'pulse-refresh.mjs'),
       'The standalone publisher must include its source-backed PULSE dependency');
     assert(staged.files.some(file => file.path === 'hearth-assist.mjs'));
+    assert(staged.files.some(file => file.path === 'hearth-clock.mjs'));
     assert(staged.files.some(file => file.path === 'package-lock.json'),
       'Delivery packaging must include the runtime lock, not only the dependency declaration');
     const packagedManifest = JSON.parse(fs.readFileSync(path.join(extension, 'package.json')));
@@ -426,6 +473,20 @@ async function main() {
           assert.equal(methods.length, 2, 'site drafting and native ECHO proof verifier are retained');
           assert.equal(methods.some(method => method.name === 'snfx.forge.readiness'), false);
         }
+        const clockHooks = [];
+        const clockConfig = { plugins: { entries: { 'snfx-board-publisher': {
+          hooks: { allowConversationAccess: true }, config: { hearthClock: true },
+        } } }, agents: { defaults: { userTimezone: 'UTC' } } };
+        entry.default.register({
+          pluginConfig: { hearthClock: true }, config: clockConfig,
+          runtime: { config: { current: () => clockConfig } },
+          logger: { error() {}, info() {} },
+          registerTool() {}, registerService() {}, registerGatewayMethod() {},
+          on(name, handler) { if (name === 'before_prompt_build') clockHooks.push(handler); },
+        });
+        assert.ok(clockHooks.some(hook => hook({}, { agentId: 'hearth',
+          sessionKey: 'agent:hearth:main' })?.prependContext?.includes('(UTC)')),
+        'The packaged entry must register the enabled HEARTH clock hook');
         const expected = ${JSON.stringify(CATALOG.map(({ id, title }) => ({ id, title })))};
         const catalog = {
           version: 1, catalog: expected.map(widget => ({ ...widget, enabled: true })),
@@ -1031,6 +1092,9 @@ async function main() {
     )).href))
     .replace('"./hearth-assist.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'hearth-assist.mjs'
+    )).href))
+    .replace('"./hearth-clock.mjs"', JSON.stringify(pathToFileURL(path.join(
+      path.dirname(pluginPath), 'hearth-clock.mjs'
     )).href))
     .replace('"./presentation.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'presentation.mjs'
