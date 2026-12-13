@@ -240,7 +240,7 @@ async function run() {
       /OLLAMA_API_KEY|REDACTED|localhost:10000/);
   }
 
-  const redactedConfig = nativeConfig();
+  const redactedConfig = structuredClone(fastLane);
   redactedConfig.config.models.providers.ollama.apiKey = '__OPENCLAW_REDACTED__';
   const privateCredential = { baseUrl: 'http://localhost:10000/v1', apiKey: 'fixture-private-key' };
   for (const credential of [
@@ -264,8 +264,8 @@ async function run() {
     }), privateCredential),
     fetchImpl: async (url, init) => {
       privateRequests.push({ url, init });
-      if (init.method === 'POST') return response(200, { model: target.model, done: true });
-      return response(200, { models: privateRequests.length > 1 ? [{ name: target.model }] : [] });
+      if (init.method === 'POST') return response(200, { model: fastTarget.model, done: true });
+      return response(200, { models: privateRequests.length > 1 ? [{ name: fastTarget.model }] : [] });
     },
     onResult: result => { privateReport = result; },
   });
@@ -275,6 +275,8 @@ async function run() {
     assert.equal(init.headers.Authorization, 'Bearer fixture-private-key');
     assert.equal(init.redirect, 'error');
   }
+  assert.deepEqual(JSON.parse(privateRequests[1].init.body), buildWarmupBody(fastTarget),
+    'redacted credentials still warm the configured 4B model with its native load settings');
   assert.doesNotMatch(JSON.stringify([privateReport, privateWarmer.getStatus()]),
     /fixture-private-key|localhost:10000/);
   const mismatchWarmer = createModelWarmer({
@@ -284,6 +286,16 @@ async function run() {
     fetchImpl: async () => { assert.fail('endpoint mismatch must not send credentials'); },
   });
   assert.equal((await mismatchWarmer.warmOnce()).failureReason, 'ollama_credential_endpoint_mismatch');
+  let rejectedRequests = 0;
+  const rejectedCredential = createModelWarmer({
+    resolveTarget: async () => resolveOpenclawWarmupTarget(redactedConfig, privateCredential),
+    fetchImpl: async () => { rejectedRequests++; return response(401, {}); },
+  });
+  const rejected = await rejectedCredential.warmOnce('startup');
+  assert.equal(rejected.failureReason, 'ollama_http_401');
+  assert.equal(rejectedRequests, 1, 'a rejected residency request must not attempt warm-up');
+  assert.doesNotMatch(JSON.stringify([rejected, rejectedCredential.getStatus()]),
+    /fixture-private-key|localhost:10000/);
 
   let requestCount = 0;
   const noTarget = createModelWarmer({
