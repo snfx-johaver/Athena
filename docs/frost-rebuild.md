@@ -258,26 +258,21 @@ separation.
 
 ### Direct before delegated
 
-The short wake acknowledgement pauses trigger capture and does not arm microphone
-barge-in during playback, so speaker leakage cannot become a user turn. Normal
-response interruption remains available; conversation capture resumes after the
-acknowledgement finishes.
+Wake-word and homepage opens start a fresh conversation and play the briefing
+without an acknowledgement. Manual new chat also starts a fresh conversation but
+does not play a briefing; subsequent turns remain in the selected conversation.
+Trigger capture pauses during the briefing, and the follow-up listening window
+is eight seconds.
 
-Wake briefings read connected Communication accounts directly: a labelled recent
-mail sample, every connected calendar's next seven days, and incomplete Microsoft
-To Do tasks across every connected task list. The open-loop count means those
-tasks, not a number inferred from a NEXUS headline. A failed or incomplete source
-is spoken as unavailable, never as zero; current source results replace the older
-NEXUS headline. The homepage launcher starts the first briefing, which is also
-shown in chat even if speech fails. Later opens in the same browser session use
-short greetings. Briefing speech is limited to five items and targets at most
-30 seconds of playback. Wake greetings use a 29-second playback timer to leave
-one second of scheduler/media margin; arbitrary browser delays can still exceed
-the target, so this is not a hard-real-time guarantee. The Communication read
-has a 25-second deadline. GitHub counts include only selected
-repositories with open issues or pull requests. After a successful wake greeting,
-the follow-up listening window is eight seconds. These reads do not send mail or
-change events or tasks.
+Wake briefings read connected Communication accounts directly: the next calendar
+item, a sample of unread mail, and incomplete Microsoft To Do tasks across every
+connected task list. A paginated mail sample is labelled as a lower bound. Dates
+and times are formatted for Europe/Amsterdam, and empty or unavailable sections
+are omitted rather than reported as zero. The briefing is shown in chat even if
+speech fails. Composition is bounded to 38 words, targeting under 12 seconds;
+actual playback time depends on the voice. A 29-second playback limit and a
+25-second Communication read deadline bound the wake operation, subject to
+browser scheduling delays. These reads do not send mail or change events or tasks.
 
 Completed typed Direct and native Agent replies also play aloud without arming
 microphone capture; voice turns retain their own playback to avoid duplicates.
