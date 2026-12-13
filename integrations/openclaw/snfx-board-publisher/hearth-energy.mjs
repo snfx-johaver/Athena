@@ -61,6 +61,29 @@ function energyMeters(prefs, info) {
   return meters;
 }
 
+function fixedGridCosts(prefs, info) {
+  if (prefs.fixed_costs === undefined) return [];
+  if (!Array.isArray(prefs.fixed_costs)
+      || (info.fixed_cost_sensors !== undefined && !record(info.fixed_cost_sensors))) {
+    fail("invalid fixed cost configuration");
+  }
+  const costs = [];
+  for (const entry of prefs.fixed_costs) {
+    if (!record(entry)) fail("invalid fixed cost configuration");
+    if (entry.type !== "grid") continue;
+    if (typeof entry.id !== "string" || !entry.id || entry.id.length > 255
+        || costs.some(cost => cost.id === entry.id)) fail("invalid configured fixed cost");
+    const statistic = info.fixed_cost_sensors && Object.hasOwn(info.fixed_cost_sensors, entry.id)
+      ? info.fixed_cost_sensors[entry.id] : null;
+    if (statistic !== null && (typeof statistic !== "string" || !statistic || statistic.length > 255)) {
+      fail("invalid configured fixed cost statistic");
+    }
+    costs.push({ id: entry.id, statistic_id: statistic });
+  }
+  if (costs.length > 32) fail("too many configured fixed costs");
+  return costs;
+}
+
 function summarize(rows, range) {
   if (rows === undefined || Array.isArray(rows) && rows.length === 0) {
     return { value: null, complete: false, recorded_through: null };
@@ -147,7 +170,9 @@ export async function readHearthEnergy({ fixed, period, signal, check,
     const prefs = await read({ type: "energy/get_prefs" });
     const info = await read({ type: "energy/info" });
     const meters = energyMeters(prefs, info);
-    const ids = [...new Set(meters.flatMap(meter => [meter.statistic_id, meter.cost_statistic_id]).filter(Boolean))];
+    const fixedCosts = fixedGridCosts(prefs, info);
+    const ids = [...new Set([...meters.flatMap(meter => [meter.statistic_id, meter.cost_statistic_id]),
+      ...fixedCosts.map(cost => cost.statistic_id)].filter(Boolean))];
     const metadata = await read({ type: "recorder/get_statistics_metadata", statistic_ids: ids });
     if (!Array.isArray(metadata)) fail("statistics metadata unavailable");
     const stats = await read({ type: "recorder/statistics_during_period",
@@ -155,24 +180,27 @@ export async function readHearthEnergy({ fixed, period, signal, check,
       period: "hour", types: ["change"], units: { energy: "kWh" } });
     if (!record(stats)) fail("statistics unavailable");
     const meta = id => metadata.find(item => item.statistic_id === id);
+    const currency = typeof config.currency === "string" && config.currency ? config.currency : null;
+    const costFor = id => {
+      const costMeta = meta(id);
+      if (!id || !costMeta?.has_sum || !currency || costMeta.unit_of_measurement !== currency) return null;
+      const cost = summarize(stats[id], range);
+      return { amount: cost.value, currency, complete: cost.complete, recorded_through: cost.recorded_through };
+    };
     const values = meters.map(meter => {
       const energyMeta = meta(meter.statistic_id);
       if (!energyMeta?.has_sum || !energyUnits.has(energyMeta.unit_of_measurement)) fail("energy statistic unit unavailable");
       const energy = summarize(stats[meter.statistic_id], range);
-      const costMeta = meta(meter.cost_statistic_id);
-      const cost = costMeta?.has_sum && typeof config.currency === "string"
-        && costMeta.unit_of_measurement === config.currency
-        ? summarize(stats[meter.cost_statistic_id], range) : null;
       return { kind: meter.kind, statistic_id: meter.statistic_id,
         kwh: energy.value, complete: energy.complete, recorded_through: energy.recorded_through,
-        cost: cost ? { amount: cost.value, currency: config.currency, complete: cost.complete,
-          recorded_through: cost.recorded_through } : null };
+        cost: costFor(meter.cost_statistic_id) };
     });
     check();
     return { period, time_zone: config.time_zone, ...range, meters: values,
+      fixed_costs: fixedCosts.map(cost => ({ ...cost, cost: costFor(cost.statistic_id) })),
       note: "Recorded hourly electricity statistics, not live usage. Missing data/cost is unavailable, not zero. "
         + "Current periods are partial. Grid import is not total household consumption; do not add overlapping meters. "
-        + "Costs are recorded variable import costs or export compensation, excluding fixed charges. "
+        + "Meter costs are variable import costs or export compensation; fixed grid charges are listed separately. "
         + "Answer the energy question directly in Chat; do not hand off." };
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("HEARTH energy:")) throw error;

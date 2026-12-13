@@ -124,8 +124,9 @@ device meters are not summed into a misleading household total. Grid import is
 explicitly not whole-home consumption.
 Costs use recorded configured/generated cost statistics in HA's currency;
 current tariffs are never multiplied by historical usage. Export amounts are
-compensation, not import charges. Fixed charges are excluded. Missing costs/data
-remain unavailable, never zero; gaps and incomplete periods are flagged.
+compensation, not import charges. Configured grid fixed charges are returned
+separately when HA exposes their generated statistics. Missing costs/data remain
+unavailable, never zero; gaps and incomplete periods are flagged.
 Hourly Recorder data lags live usage; each meter reports its recorded-through
 timestamp, so a current partial day/week must not be described as a final total.
 
