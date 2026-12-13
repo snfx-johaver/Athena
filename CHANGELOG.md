@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.120.0](https://github.com/snfx-johaver/Athena/compare/v5.119.3...v5.120.0) (2026-12-13)
+
+
+### Added
+
+* **frost:** add read-only NEXUS task snapshots ([#742](https://github.com/snfx-johaver/Athena/issues/742)) ([3e288ad](https://github.com/snfx-johaver/Athena/commit/3e288ad8657a82449746ded77e823e45d71ce4f1))
+
 ## [5.119.3](https://github.com/snfx-johaver/Athena/compare/v5.119.2...v5.119.3) (2026-12-13)
 
 
