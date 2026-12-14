@@ -153,5 +153,73 @@ const fast = { verifyAttempts: 1, verifyDelayMs: 0, sleep: async () => {} };
   assert.notEqual(r.status, 'verified');
   assert.notEqual(r.verified, true);
 
+  // Group intent beats the area: an extra light in the area stays untouched.
+  f = fixture(); router = createLightRouter({ ha: f.ha, ...fast });
+  f.states.set('light.extra', light('light.extra', 'Reading corner'));
+  const baseLoad = f.ha.loadRegistry;
+  f.ha.loadRegistry = async () => {
+    const raw = await baseLoad();
+    raw.entityRegistry.push({ entity_id: 'light.extra', area_id: 'room' });
+    return raw;
+  };
+  r = await router.handle('Turn on the room light');
+  assert.equal(f.calls.length, 1);
+  assert.equal([].concat(f.calls[0].data.entity_id).join(), 'light.room_group');
+  assert.equal(f.states.get('light.extra').state, 'off');
+
+  // Two groups naming the same area at equal score clarify.
+  f = fixture(); router = createLightRouter({ ha: f.ha, ...fast });
+  f.states.set('light.room_two', light('light.room_two', 'Room Group', { entity_id: ['light.a'] }));
+  r = await router.handle('Turn on the room');
+  assert.equal(r.status, 'needs_clarification');
+  assert.equal(f.calls.length, 0);
+
+  // Only exact ties are ambiguous: a lower-scoring partial match does not tie.
+  f = fixture(); router = createLightRouter({ ha: f.ha, ...fast });
+  f.states.set('light.desk', light('light.desk', 'Desk'));
+  f.states.set('light.desk_wide', light('light.desk_wide', 'Desk lamp left wide'));
+  r = await router.handle('Turn on desk');
+  assert.equal(r.status, 'verified');
+  assert.equal([].concat(f.calls[0].data.entity_id).join(), 'light.desk');
+
+  // Non-Latin names survive normalisation.
+  f = fixture(); router = createLightRouter({ ha: f.ha, ...fast });
+  f.states.set('light.cn', light('light.cn', '客厅灯'));
+  f.states.set('light.ru', light('light.ru', 'Спальня'));
+  await router.handle('Turn on 客厅灯');
+  await router.handle('turn on, СПАЛЬНЯ!');
+  assert.deepEqual(f.calls.map(c => [].concat(c.data.entity_id).join()), ['light.cn', 'light.ru']);
+
+  // Aliases unreadable: fail closed, no calls.
+  f = fixture();
+  router = createLightRouter({ ha: { ...f.ha, async loadRegistry() { return { ...(await f.ha.loadRegistry()), aliasesAvailable: false }; } }, ...fast });
+  r = await router.handle('Turn on hall lamp');
+  assert.equal(r.status, 'registry_unavailable');
+  assert.equal(f.calls.length, 0);
+
+  // Group membership outside the light domain fails closed.
+  f = fixture(); router = createLightRouter({ ha: f.ha, ...fast });
+  f.states.get('light.room_group').attributes.entity_id.push('climate.heat');
+  r = await router.handle('Turn on room group');
+  assert.equal(r.noChange, true);
+  assert.equal(f.calls.length, 0);
+
+  // Client: no registry fallback, and scene effects come from read-only HA data.
+  const { createHaLightClient } = require('../lib/frost/haLightClient');
+  const requested = [];
+  const fetchImpl = async (url, options) => {
+    requested.push(`${options.method} ${new URL(url).pathname}`);
+    const body = String(url).includes('/api/states') ? [] : { entities: { 'light.a': {}, 'switch.plug': {} } };
+    return { ok: true, text: async () => JSON.stringify(body) };
+  };
+  class FailingSocket { on(event, fn) { if (event === 'error') setImmediate(() => fn(new Error('denied'))); } close() {} send() {} }
+  const client = createHaLightClient({ connection: () => ({ url: 'http://ha.test/', authorization: 'Bearer x' }),
+    fetchImpl, WebSocketImpl: FailingSocket, timeoutMs: 500 });
+  await assert.rejects(client.loadRegistry());
+  assert.deepEqual(await client.sceneEffects({ attributes: { id: 'abc123' } }), ['light.a', 'switch.plug']);
+  assert.equal(await client.sceneEffects({ attributes: {} }), null);
+  assert.ok(requested.includes('GET /api/config/scene/config/abc123'));
+  assert.ok(requested.every(entry => !entry.includes('/api/template')));
+
   console.log('frost-light-router: ok');
 })().catch(error => { console.error(error); process.exit(1); });

@@ -4,11 +4,12 @@
 
 English light commands (`turn on/off`, `toggle`, `set/make … brightness %, warm/cool/kelvin, colour`, `activate … scene`) are routed by `lib/frost/lightRouter.js` before the legacy Assist path. Targets resolve from Home Assistant's live registry (friendly names, entity_ids, aliases, areas, light groups); no alias list lives in Athena. The registry is cached for at most 5 minutes and refreshed on a miss. Matching ignores case and punctuation; a group name targets the group entity, never each member.
 
-- Two or more equally strong candidates (or non-exact candidates within 15 points) ask one short question and change nothing; no match answers "I can't find that light" and changes nothing.
+- Only exact score ties ask one short question and change nothing; no match answers "I can't find that light" and changes nothing. When an area name matches and a light group in that area also matches the phrase, the group is the target rather than every light in the area; several equally scored groups clarify.
+- Normalisation lowercases, drops Latin diacritics and punctuation, and keeps non-Latin scripts.
 - Only `light`, `switch` and `scene` domains with `turn_on`/`turn_off`/`toggle` (scenes: `turn_on`) are dispatched; at most 50 entities per call.
-- Scenes dispatch only when every effect is a known light or switch from HA data (`attributes.entity_id` or the adapter's `sceneEffects`); otherwise the router fails closed with no change.
+- Scenes dispatch only when every effect is a known light or switch from authoritative read-only HA data: `attributes.entity_id`, or the stored scene configuration (`GET /api/config/scene/config/<id>`) for editor scenes. Integration scenes exposing neither (for example many Hue scenes) fail closed with no change; this is a genuine limitation. Light-group expansion fails closed if a member is not a light.
 - Verification checks the post-state of the target or each leaf group member (members already in state count as success) and flags changes to other light/switch/scene entities as `unexpected_effect`. Receipts include `priorStates` for restoration.
-- Registry or state failures answer explicitly with `noChange:true`. `lib/frost/haLightClient.js` reads the registry over the HA WebSocket (admin token) and falls back to REST templates for areas without aliases (alias differences are warnings only).
+- Registry or state failures answer explicitly with `noChange:true`. `lib/frost/haLightClient.js` reads the registry over the HA WebSocket (admin token). There is no fallback: if aliases cannot be read the router fails closed, because uniqueness cannot be established.
 - Limits: English phrasing only; other languages and non-light devices keep the legacy path.
 
 ## Voice turns
