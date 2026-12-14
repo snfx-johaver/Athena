@@ -307,5 +307,36 @@ const fast = { verifyAttempts: 1, verifyDelayMs: 0, sleep: async () => {} };
   await assert.rejects(registryClient(makeSocket({ extendedFor: () => ({ 'light.a': null }) })).loadRegistry());
   await assert.rejects(registryClient(makeSocket({ extendedFor: () => ({ 'light.a': { aliases: [] } }) })).loadRegistry());
 
+  // Older HA: get_entries is unknown, so each entity is fetched with config/entity_registry/get.
+  const makeLegacy = (bulkError) => class LegacySocket {
+    constructor() { this.handlers = {}; this.sent = []; LegacySocket.last = this; setImmediate(() => this.emit('message', { type: 'auth_required' })); }
+    on(event, fn) { this.handlers[event] = fn; }
+    emit(event, payload) { this.handlers[event]?.(event === 'message' ? JSON.stringify(payload) : payload); }
+    close() {}
+    send(text) {
+      const msg = JSON.parse(text); this.sent.push(msg);
+      setImmediate(() => {
+        if (msg.type === 'auth') return this.emit('message', { type: 'auth_ok' });
+        const lists = { 'config/entity_registry/list': listEntries, 'config/area_registry/list': [{ area_id: 'room', name: 'Room', aliases: [] }],
+          'config/device_registry/list': [] };
+        if (lists[msg.type]) return this.emit('message', { id: msg.id, type: 'result', success: true, result: lists[msg.type] });
+        if (msg.type === 'config/entity_registry/get_entries') {
+          return this.emit('message', { id: msg.id, type: 'result', success: false, error: bulkError });
+        }
+        this.emit('message', { id: msg.id, type: 'result', success: true,
+          result: { entity_id: msg.entity_id, aliases: msg.entity_id === 'light.a' ? ['Reading lamp'] : [] } });
+      });
+    }
+  };
+  const Legacy = makeLegacy({ code: 'unknown_command', message: 'Unknown command.' });
+  const legacyLoaded = await registryClient(Legacy).loadRegistry();
+  assert.deepEqual(legacyLoaded.entityRegistry.find(item => item.entity_id === 'light.a').aliases, ['Reading lamp']);
+  assert.deepEqual(Legacy.last.sent.filter(msg => msg.type === 'config/entity_registry/get').map(msg => msg.entity_id).sort(), ['light.a', 'light.b']);
+  assert.ok(!Legacy.last.sent.some(msg => msg.type === 'config/entity_registry/get' && msg.entity_ids));
+  // Other bulk failures (auth, transport, unauthorized) never trigger the fallback.
+  const Denied = makeLegacy({ code: 'unauthorized', message: 'Unauthorized' });
+  await assert.rejects(registryClient(Denied).loadRegistry());
+  assert.ok(!Denied.last.sent.some(msg => msg.type === 'config/entity_registry/get'));
+
   console.log('frost-light-router: ok');
 })().catch(error => { console.error(error); process.exit(1); });
