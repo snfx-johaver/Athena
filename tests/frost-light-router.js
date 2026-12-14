@@ -338,5 +338,62 @@ const fast = { verifyAttempts: 1, verifyDelayMs: 0, sleep: async () => {} };
   await assert.rejects(registryClient(Denied).loadRegistry());
   assert.ok(!Denied.last.sent.some(msg => msg.type === 'config/entity_registry/get'));
 
+  // Large inventories: >50 independent lights in an area are dispatched in bounded batches.
+  const big = fixture();
+  const manyIds = Array.from({ length: 120 }, (_, i) => `light.big${i}`);
+  manyIds.forEach((id, i) => big.states.set(id, light(id, `Big bulb ${i}`)));
+  const bigLoad = big.ha.loadRegistry;
+  big.ha.loadRegistry = async () => {
+    const base = await bigLoad();
+    return { ...base, entityRegistry: [...base.entityRegistry, ...manyIds.map(id => ({ entity_id: id, area_id: 'warehouse', aliases: [] }))],
+      areaRegistry: [...base.areaRegistry, { area_id: 'warehouse', name: 'Warehouse', aliases: [] }] };
+  };
+  const bigRouter = createLightRouter({ ha: big.ha, ...fast });
+  const bigResult = await bigRouter.handle('Turn on all warehouse lights');
+  assert.equal(bigResult.status, 'verified');
+  assert.deepEqual(big.calls.map(call => call.data.entity_id.length), [50, 50, 20]);
+  assert.equal(new Set(big.calls.flatMap(call => call.data.entity_id)).size, 120);
+  assert.ok(manyIds.every(id => big.states.get(id).state === 'on'));
+  // A failing later batch is reported truthfully, not as success.
+  const partial = fixture();
+  partial.states.clear();
+  manyIds.forEach((id, i) => partial.states.set(id, light(id, `Big bulb ${i}`)));
+  const partialBase = partial.ha.callService;
+  let batches = 0;
+  partial.ha.callService = async (...args) => { batches += 1; if (batches === 2) throw new Error('boom'); return partialBase(...args); };
+  partial.ha.loadRegistry = async () => ({ states: [...partial.states.values()], aliasesAvailable: true,
+    entityRegistry: manyIds.map(id => ({ entity_id: id, area_id: 'warehouse', aliases: [] })),
+    areaRegistry: [{ area_id: 'warehouse', name: 'Warehouse', aliases: [] }] });
+  const partialResult = await createLightRouter({ ha: partial.ha, ...fast }).handle('Turn on all warehouse lights');
+  assert.notEqual(partialResult.status, 'verified');
+  assert.equal(partialResult.verified, false);
+
+  // Fallback with more than 1000 entities still completes in bounded in-flight windows.
+  const bulkEntries = Array.from({ length: 1500 }, (_, i) => ({ entity_id: `light.n${i}`, area_id: null }));
+  const BulkLegacy = class {
+    constructor() { this.handlers = {}; this.inFlight = 0; this.maxInFlight = 0; this.gets = 0; BulkLegacy.last = this; setImmediate(() => this.emit('message', { type: 'auth_required' })); }
+    on(event, fn) { this.handlers[event] = fn; }
+    emit(event, payload) { this.handlers[event]?.(event === 'message' ? JSON.stringify(payload) : payload); }
+    close() {}
+    send(text) {
+      const msg = JSON.parse(text);
+      const reply = (success, result, error) => this.emit('message', { id: msg.id, type: 'result', success, result, error });
+      if (msg.type === 'auth') return setImmediate(() => this.emit('message', { type: 'auth_ok' }));
+      if (msg.type === 'config/entity_registry/get') {
+        this.inFlight += 1; this.gets += 1; this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
+        return setImmediate(() => { this.inFlight -= 1; reply(true, { entity_id: msg.entity_id, aliases: [] }); });
+      }
+      setImmediate(() => {
+        if (msg.type === 'config/entity_registry/list') reply(true, bulkEntries);
+        else if (msg.type === 'config/entity_registry/get_entries') reply(false, undefined, { code: 'unknown_command' });
+        else reply(true, []);
+      });
+    }
+  };
+  const bulkLoaded = await registryClient(BulkLegacy).loadRegistry();
+  assert.equal(bulkLoaded.entityRegistry.length, 1500);
+  assert.equal(BulkLegacy.last.gets, 1500);
+  assert.ok(BulkLegacy.last.maxInFlight <= 20);
+
   console.log('frost-light-router: ok');
 })().catch(error => { console.error(error); process.exit(1); });
