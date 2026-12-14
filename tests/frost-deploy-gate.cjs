@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { verifyGoldenReceipt } = require('../scripts/frost-deploy-gate.cjs');
+const { getBuildIdentity } = require('../lib/buildIdentity');
 const sample = require('./fixtures/frost-route-records.json')[0];
 
 const sourceRevision = 'a'.repeat(40);
@@ -55,4 +56,15 @@ for (const mutate of [
 }
 assert.throws(() => verifyGoldenReceipt(receipt, { ...options, sourceRevision: '' }));
 assert.throws(() => verifyGoldenReceipt(receipt, { ...options, imageId: `sha256:${'c'.repeat(64)}` }));
+const packagedVersion = require('../package.json').version;
+assert.deepEqual(getBuildIdentity({
+  readFile: () => JSON.stringify({ version: packagedVersion, sourceRevision }),
+}), { version: packagedVersion, sourceRevision });
+assert.deepEqual(getBuildIdentity({
+  readFile: () => { const error = new Error('Missing'); error.code = 'ENOENT'; throw error; },
+}), { version: packagedVersion, sourceRevision: null });
+assert.throws(() => getBuildIdentity({
+  readFile: () => JSON.stringify({ version: packagedVersion, sourceRevision: 'invented' }),
+}), /does not match/);
+assert.throws(() => getBuildIdentity({ readFile: () => '{broken' }), /unreadable/);
 console.log('Golden deploy gate: valid 20/20 and 18/20; sixteen failing evidence controls rejected');

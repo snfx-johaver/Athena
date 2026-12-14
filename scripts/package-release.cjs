@@ -28,7 +28,8 @@ async function main() {
   const command = args => execFileSync('docker', args, { stdio: 'inherit', timeout: 30 * 60000 });
   async function image(role, dockerfile, packageFile) {
     const tag = `athena-release-${role}:${version}`;
-    command(['build', '--label', `org.opencontainers.image.revision=${sha}`, '--label',
+    command(['build', '--build-arg', `ATHENA_SOURCE_REVISION=${sha}`,
+      '--label', `org.opencontainers.image.revision=${sha}`, '--label',
       `org.opencontainers.image.version=${version}`, '-f', dockerfile, '-t', tag, '.']);
     const actualVersion = execFileSync('docker', ['run', '--rm', '--network', 'none', '--entrypoint', 'node', tag,
       '-p', `require('${packageFile}').version`], { encoding: 'utf8', timeout: 30000 }).trim();
