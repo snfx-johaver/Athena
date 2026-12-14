@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.121.4](https://github.com/snfx-johaver/Athena/compare/v5.121.3...v5.121.4) (2026-12-14)
+
+
+### Performance
+
+* compact HEARTH presentation guidance ([#744](https://github.com/snfx-johaver/Athena/issues/744)) ([a48ad02](https://github.com/snfx-johaver/Athena/commit/a48ad02922fd1415de1769e7a440fb6b35a2cf8c))
+
 ## [5.121.3](https://github.com/snfx-johaver/Athena/compare/v5.121.2...v5.121.3) (2026-12-14)
 
 
