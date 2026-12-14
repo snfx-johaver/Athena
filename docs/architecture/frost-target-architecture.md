@@ -1,6 +1,6 @@
 # Frost: Target Architecture
 
-Source: *Frost now.pptx* (deck dated 07-12-2026, boards revised; text regenerated 08-12-2026), superseded where necessary by the owner's 12-12-2026 persona-agent decision in [#624](https://github.com/snfx-johaver/Athena/issues/624). The deck remains a visual reference, not authority for the superseded lens-only model. This file describes the target design, not a claim that every capability is deployed. Hostnames, addresses, accounts and credentials belong in private runtime configuration, not here.
+Source: *Frost now.pptx* (deck dated 07-12-2026, boards revised; text regenerated 08-12-2026), superseded where necessary by the owner's 12-12-2026 persona-agent and 14-12-2026 app-side intent-router decisions in [#624](https://github.com/snfx-johaver/Athena/issues/624). The deck remains a visual reference, not authority for superseded routing. This file describes the target design, not a claim that every capability is deployed. Hostnames, addresses, accounts and credentials belong in private runtime configuration, not here.
 
 ## 1. Operating model
 
@@ -13,18 +13,34 @@ Source: *Frost now.pptx* (deck dated 07-12-2026, boards revised; text regenerate
 
 ### Frost modes (binding target behavior)
 
-- **Chat (HEARTH):** Use the fast profile (local 4B, 16k context), with exactly eight directly visible tools: `weather_inspect`, `presentation_present_widget`, `session_status`, `keeper_semantic_search`, `agent_handoff`, `hearth_assist`, `web_search`, `web_fetch`. Code-enforced widget display verbs present widgets; weather questions receive spoken answers. Answer simple questions directly; for current facts use one `web_search` with only `query`, then 1-2 spoken sentences from top results without URLs. Fetch only when results conflict or are empty; never answer current facts from memory. Time/date come from runtime context or `session_status`. Complex and Browser work use `agent_handoff`, default NEXUS/local 27B, with immediate spoken acknowledgement, no queue/frontier question, and waiting only for the local slot/availability. Attachments remain rejected. Speak the agent's actual answer briefly at the next pause in the same Chat, never an Activity placeholder. Keep follow-up listening open for about eight seconds after speech, extending while speech is detected. Frontier requires the owner's explicit per-task request; automatic fallbacks stay empty.
+- **Chat (HEARTH):** Athena decides the route before the Gateway, using Dutch/English rules first and local 4B classification only when no rule matches. Device commands call Home Assistant `conversation/process` directly without a model; energy statistics and weather are read by the app and phrased by the model. Time/date are answered by the app in the configured timezone. For current facts, news, sports and people in office, the app performs `web_search` first; the model answers only from that turn's results and names the source. NEXUS briefs route to NEXUS; other ordinary questions stay in foreground HEARTH (local 4B), never Frost `main`, with no model-owned state-changing tools. Model context contains the current question, this turn's fetched data and short conversational history, never earlier tool results represented as current. Agent/Code or background handoff requires an explicit request; a slow turn, missing tool match or enabled background setting is not consent. Attachments remain rejected. Keep follow-up listening open for about eight seconds after speech, extending while speech is detected. Frontier requires the owner's explicit per-task request; automatic fallbacks stay empty.
 - **Agent (NEXUS, ATLAS, ENVOY, CURATOR, AUREUS, PULSE):** Each agent has its own stock per-agent allowlist of at most 15 tools and a local 27B primary (32k context), with no automatic fallbacks. Tool Search, when enabled, may discover only permitted capabilities. Browser capability is enabled here, never in Chat. Agent-origin tasks always ask whether to wait locally or run that task on frontier, even when local is available. No answer retains the task in the local queue without starting; an explicit local choice still respects availability and the shared model slot. Chat-origin handoffs use the automatic local rule above. Permit frontier only on the owner's explicit per-task choice, never as an automatic fallback or preference. Background handoffs resolve the target agent's configured primary model, never the source Chat session's model. Agent web research searches, fetches, cites the actual `finalUrl` or `url`, and ends with `Source: <URL>`. Return responses in Agent context; only Chat-origin tasks report back to Chat.
 - **Code (FORGE):** Run on frontier without a model-switch prompt. Quick runs in a foreground worktree; Deliver converts requests into issues, assigned coding-agent execution, streamed status and PR result links.
 - **Background monitors:** SENTINEL and ECHO are passive agents outside conversation turns; their only write destination is the GRID queue. They do not reply or block voice or chat.
 
 The listed model profiles, tool limits and routing are the owner's target, not proof of effective policy or deployment. HEARTH home control must exclude locks and alarms by un-exposing them from Home Assistant Assist; route those to Agent with native approval. Do not enable a broad control tool until the exclusion is verified.
 
-### Current mode paths (Frost AI site)
+### Route evidence and deployment acceptance
+
+Every turn has a bounded, owner-scoped route record: observed path/persona/model,
+tool names/timings/outcomes, foreground and grounding evidence, device-change
+count, and explicit mismatch/failure reasons of at most five words. Unknown
+measurements stay unknown; a reply arriving does not prove a correct answer or
+requested device effect. Live records are not delivered outcomes. The Activity
+widget presents the selected route, recent outcomes, attention cases and live
+progress; detailed measurements live in tooltips, not status paragraphs.
+
+The canonical twenty-question bilingual session gates app deployment: at least
+18/20, twenty real correlated records and zero unintended device changes.
+Sample traces only support visual development, never acceptance or a golden
+score. See the [golden deployment gate](../athena-lifecycle.md#frost-chat-golden-deployment-gate).
+
+### Pre-router paths (v5.121.4 evidence, not routing instructions)
 
 The explicit HEARTH `agent_handoff` tool creates an isolated, target-agent-owned task and retains the original Chat's report binding. Trusted Chat-origin work selects the target's local primary without a model-choice hold; other Agent-origin work keeps that hold. The automatic foreground/background transition described below is a separate presentation fallback on the existing task, not this explicit worker handoff.
 
-The following paths describe current behavior where it differs from the binding target above.
+The following paths describe the pre-router behavior that the 14 December
+decision replaces, not authority to preserve automatic Chat background work.
 
 | Mode | Path | Long work |
 |---|---|---|
