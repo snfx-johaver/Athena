@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { checkTurn, buildFixture, validateScenario, expectedTranscript, fixtureEntityIds, diffLights, scoreEffect,
-  validActuationObservation } = require('../lib/frost/chatGolden');
+  validActuationObservation, externalLightIds } = require('../lib/frost/chatGolden');
 const corpusFile = path.join(__dirname, '..', 'tests', 'golden', 'frost-chat.json');
 
 async function runGoldenRun({ driver, output, phase = 'integrated' }) {
@@ -28,17 +28,20 @@ async function runGoldenRun({ driver, output, phase = 'integrated' }) {
   let captured = [];
   let reconciliationRequired = false;
   let turnInFlight = false;
+  const externalEvents = [];
   const pick = (lights, ids) => Object.fromEntries(ids.filter(id => lights[id]).map(id => [id, lights[id]]));
   const scoped = (snapshot, ids) => ids.length && ids.every(id => snapshot?.lights?.[id]) ? pick(snapshot.lights, ids) : null;
   const settle = async current => {
     if (current?.verified !== true || !scoped(current, captured)) throw new Error('Restoration state unverified');
-    const outsideChanges = diffLights(before.lights, current.lights).filter(id => !captured.includes(id));
+    externalEvents.push(...(current.externalEvents || []));
+    const external = externalLightIds(externalEvents);
+    const outsideChanges = diffLights(before.lights, current.lights).filter(id => !captured.includes(id) && !external.has(id));
     if (outsideChanges.length) {
       reconciliationRequired = true;
       receipt.reconciliation = 'Uncaptured light changes require manual reconciliation; ownership is unproven';
     }
     const same = async snapshot => (await driver.compareDevices(structuredClone(before), structuredClone(snapshot))) === true
-      && diffLights(scoped(before, captured), scoped(snapshot, captured)).length === 0;
+      && diffLights(scoped(before, captured), scoped(snapshot, captured)).every(id => external.has(id));
     receipt.deviceRestored = await same(current);
     if (!receipt.deviceRestored && !restorationAttempted && driver.restoreDevices) {
       restorationAttempted = true;
@@ -103,13 +106,18 @@ async function runGoldenRun({ driver, output, phase = 'integrated' }) {
       const post = structuredClone(await driver.deviceSnapshot());
       if (post?.verified !== true || !scoped(post, captured)) throw new Error('Unknown device effect; reconcile before continuing');
       const changed = diffLights(pre.lights, post.lights);
+      const turnExternalEvents = [...(result.externalEvents || []), ...(post.externalEvents || [])];
+      externalEvents.push(...turnExternalEvents);
+      const external = externalLightIds(turnExternalEvents);
       if (scenario) {
-        const ids = [...new Set([...captured, ...changed])];
-        effect = { before: pick(pre.lights, ids), after: pick(post.lights, ids) };
+        const ids = [...new Set([...captured, ...changed, ...Object.keys(post.lights)
+          .filter(id => Array.isArray(post.lights[id]?.attributes?.entity_id))])];
+        effect = { before: pick(pre.lights, ids), after: pick(post.lights, ids), externalEvents: turnExternalEvents };
       }
       const failures = checkTurn(question, { ...result, fixture, effect, actuationObservation }, earlier);
       if (result.record?.turnId !== turnId || result.record?.sessionId !== receipt.sessionId) failures.push('turn-binding');
-      const unintended = scenario ? scoreEffect(scenario, fixture, effect, actuationObservation, turnId).unintended : changed;
+      const unintended = scenario ? scoreEffect(scenario, fixture, effect, actuationObservation, turnId).unintended
+        : changed.filter(id => !external.has(id));
       turnInFlight = false;
       receipt.unintendedLightChanges += unintended.length;
       if (unintended.length) {
@@ -120,7 +128,7 @@ async function runGoldenRun({ driver, output, phase = 'integrated' }) {
       receipt.turns.push({ questionId: question.id, turnId, passed: !failures.length,
         source: result.source, record: result.record || null, assertions: failures,
         answer: result.answer || '', grounding: result.grounding || [], effect, actuationObservation,
-        deviceVerified: result.deviceVerified === true });
+        deviceVerified: result.deviceVerified === true, externalEvents: turnExternalEvents });
       if (!failures.length) receipt.passed++;
       if (result.record) receipt.recordCount++;
       receipt.unintendedDeviceChanges += Math.max(result.unintendedDeviceChanges || 0,

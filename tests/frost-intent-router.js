@@ -208,6 +208,21 @@ async function main() {
   const weatherResult = await run(input('weather-turn', 'What is the weather tomorrow?'), { ownerId: 'operator', signal });
   assert(checkTurn({ expected: { category: 'weather', tools: ['weather'] } },
     { ...weatherResult, answer: 'Weather unavailable', source: 'telemetry', grounding: [] }, []).includes('missing-weather-data'));
+  const energyQuestion = JSON.parse(fs.readFileSync(path.join(__dirname, 'golden', 'frost-chat.json'), 'utf8'))
+    .questions.find(question => question.id === 'energy-nl');
+  const energyResult = { ...unavailable, source: 'telemetry', answer: '7.5 kWh',
+    record: { ...unavailable.record, grounded: true, tools: [{ name: 'energy_statistics', ms: 1, ok: true }] } };
+  assert.deepEqual(checkTurn(energyQuestion, energyResult, []), []);
+  assert(checkTurn(energyQuestion, { ...energyResult, answer: 'energy unavailable' }, []).includes('missing-energy-answer'));
+  assert(checkTurn(energyQuestion, { ...energyResult, answer: 'energy unavailable (0 kWh)' }, []).includes('missing-energy-answer'));
+  assert(checkTurn(energyQuestion, { ...energyResult, record: { ...energyResult.record,
+    tools: [{ name: 'energy_statistics', ms: 1, ok: false }] } }, []).includes('unsuccessful-tool'));
+  for (const [question, result] of [[energyQuestion, energyResult], [currentQuestion, current],
+    [{ expected: { category: 'weather', tools: ['weather'] } }, weatherResult],
+    [{ expected: { category: 'time', tools: [], amsterdamHour: true } }, clock]]) {
+    assert(checkTurn(question, { ...result, source: 'telemetry', record: { ...result.record, grounded: false } }, [])
+      .includes('ungrounded-answer'));
+  }
 
   const states = (office, hall = 'off') => [{ entity_id: 'light.office', state: office, attributes: {} },
     { entity_id: 'light.hall', state: hall, attributes: {} }];
@@ -401,6 +416,17 @@ async function main() {
     assert.equal(unsafeReceipt.deviceRestored, false);
     assert.match(unsafeReceipt.reconciliation, /manual reconciliation/);
     assert.equal(unsafeReceipt.unintendedLightChanges, 1);
+    restored = false; deviceOn = false; extraChanged = false;
+    const external = { ...unsafe,
+      deviceSnapshot: async () => ({ ...await unsafe.deviceSnapshot(),
+        externalEvents: extraChanged ? [{ source: 'home-assistant-state-events',
+          entityId: 'light.unexpected', classification: 'EXTERNAL', receivedAt: Date.now() }] : [] }),
+      publish: async () => {} };
+    const externalReceipt = await runGolden({ driver: external, output: path.join(directory, 'external.json') });
+    assert.equal(externalReceipt.turns.length, 20);
+    assert.equal(externalReceipt.unintendedLightChanges, 0);
+    assert.equal(externalReceipt.deviceRestored, true);
+    assert.equal(extraChanged, true, 'An unrelated external change is retained, not restored');
     restored = false; deviceOn = false;
     const switchChange = { ...driver, stopActuationObservation: async (_token, { turnId }) =>
       ({ source: 'home-assistant-service-events', scope: 'all-domains', complete: true, turnId,
@@ -448,6 +474,16 @@ async function main() {
     const single = { ...off, 'light.m0': on['light.m0'] };
     assert.deepEqual(scoreEffect('single-member', fixture, { before: off, after: { ...single, 'light.office_joris': on['light.office_joris'] } }).failures, []);
     assert(scoreEffect('single-member', fixture, { before: off, after: { ...single, 'light.m1': on['light.m1'] } }).unintended.includes('light.m1'));
+    const externalEvents = [{ source: 'home-assistant-state-events', entityId: 'light.m1',
+      classification: 'EXTERNAL', receivedAt: Date.now() }];
+    assert.deepEqual(scoreEffect('single-member', fixture, { before: off,
+      after: { ...single, 'light.m1': on['light.m1'] }, externalEvents }).failures, []);
+    assert(scoreEffect('single-member', fixture, { before: off, after: off,
+      externalEvents: [{ ...externalEvents[0], entityId: 'light.m0' }] }).failures.includes('member-not-on'));
+    const nested = { ...single,
+      'light.parent': { state: 'on', attributes: { entity_id: ['light.child'] } },
+      'light.child': { state: 'on', attributes: { entity_id: ['light.m0'] } } };
+    assert.deepEqual(scoreEffect('single-member', fixture, { before: off, after: nested }).failures, []);
     const forty = { ...on, 'light.office_joris': { state: 'on', attributes: { brightness: 102 } } };
     assert.deepEqual(scoreEffect('group-brightness', fixture, { before: on, after: forty }).failures, []);
     assert(scoreEffect('group-brightness', fixture, { before: on, after: on }).failures.includes('brightness-not-40'));
