@@ -18,6 +18,16 @@ const measured = value => typeof value === 'number' && Number.isFinite(value) &&
 const ms = value => measured(value) ? `${Math.round(value)} ms` : '\u2014';
 const shortReason = value => String(value || '').trim().split(/\s+/).slice(0, 5).join(' ');
 
+function validGoldenResult(result) {
+  return !!result && result.source === 'golden-runner'
+    && typeof result.runId === 'string' && result.runId.length > 0
+    && typeof result.sessionId === 'string' && result.sessionId.length > 0
+    && Number.isSafeInteger(result.passed) && result.total === 20 && result.recordCount === 20
+    && result.passed >= 0 && result.passed <= result.total
+    && Number.isSafeInteger(result.unintendedDeviceChanges) && result.unintendedDeviceChanges >= 0
+    && typeof result.checkedAt === 'string' && Number.isFinite(Date.parse(result.checkedAt));
+}
+
 export function routePresentation(record) {
   const live = record.finishedAt === null;
   const wrongSteps = new Set();
@@ -149,6 +159,7 @@ export function mountRouteActivityWidget(host, signal, {
   filters.setAttribute('aria-label', 'Filter turns by category');
   let filter = null, records = [], selected = null, followLatest = true;
   let destroyed = false, suspended = false, generation = 0, pending = null, silence = 0;
+  let goldenResult = null, goldenVersion = 0, goldenPending = null;
   const recent = el('div', 'frost-route-rows');
   recent.setAttribute('aria-label', 'Recent outcomes');
   const attention = el('div', 'frost-route-attention');
@@ -196,7 +207,9 @@ export function mountRouteActivityWidget(host, signal, {
     if (!record) {
       root.dataset.tone = 'unknown';
       root.dataset.live = 'false';
+      delete root.dataset.turnId;
       duration.textContent = '\u2014';
+      describe(duration, 'Total duration not observed');
       describe(question, 'No route records observed');
       return;
     }
@@ -328,7 +341,7 @@ export function mountRouteActivityWidget(host, signal, {
     draw(records.find(record => record.turnId === selected));
     renderRows();
   }
-  async function load() {
+  async function loadRoutes() {
     if (destroyed || suspended || pending) return;
     const revision = generation;
     const controller = new AbortController();
@@ -360,6 +373,41 @@ export function mountRouteActivityWidget(host, signal, {
       }
     }
   }
+  async function loadGolden() {
+    if (sample || destroyed || suspended || goldenPending) return;
+    const revision = generation, version = goldenVersion;
+    const controller = new AbortController();
+    goldenPending = controller;
+    const deadline = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetcher('/api/frost/routes/golden', {
+        cache: 'no-store', signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`Golden summary HTTP ${response.status}`);
+      const payload = await response.json();
+      if (destroyed || revision !== generation) return;
+      if (payload.source !== 'telemetry'
+          || payload.summary !== null && !validGoldenResult(payload.summary)) {
+        throw new Error('Invalid golden summary');
+      }
+      if (payload.summary === null && version !== goldenVersion) return;
+      if (payload.summary && goldenResult
+          && Date.parse(payload.summary.checkedAt) < Date.parse(goldenResult.checkedAt)) return;
+      setGoldenResult(payload.summary);
+    } catch (error) {
+      if (destroyed || revision !== generation) return;
+      console.warn('[Frost] Golden summary unavailable:', error);
+      gauge.dataset.stale = 'true';
+      describe(gauge, `Golden summary unavailable; ${goldenResult
+        ? `last measured ${goldenResult.passed}/${goldenResult.total}` : 'no measured result'}; ${error.message}`);
+    } finally {
+      clearTimeout(deadline);
+      if (goldenPending === controller) goldenPending = null;
+    }
+  }
+  async function load() {
+    await Promise.all([loadRoutes(), loadGolden()]);
+  }
   function onRecord(event) {
     if (sample || suspended) return;
     try {
@@ -368,6 +416,8 @@ export function mountRouteActivityWidget(host, signal, {
       generation++;
       pending?.abort();
       pending = null;
+      goldenPending?.abort();
+      goldenPending = null;
       refresh.disabled = false;
       setRecords([record, ...records.filter(item => item.turnId !== record.turnId)], 'telemetry');
     } catch (error) {
@@ -387,6 +437,8 @@ export function mountRouteActivityWidget(host, signal, {
     suspended = true;
     pending?.abort();
     pending = null;
+    goldenPending?.abort();
+    goldenPending = null;
     refresh.disabled = false;
     records = [];
     selected = null;
@@ -400,16 +452,13 @@ export function mountRouteActivityWidget(host, signal, {
   }
   function setGoldenResult(result) {
     if (sample) result = null;
-    const valid = result && result.source === 'golden-runner'
-      && typeof result.runId === 'string' && result.runId.length > 0
-      && typeof result.sessionId === 'string' && result.sessionId.length > 0
-      && Number.isSafeInteger(result.passed) && result.total === 20 && result.recordCount === 20
-      && result.passed >= 0 && result.passed <= result.total
-      && Number.isSafeInteger(result.unintendedDeviceChanges) && result.unintendedDeviceChanges >= 0
-      && typeof result.checkedAt === 'string' && Number.isFinite(Date.parse(result.checkedAt));
+    const valid = validGoldenResult(result);
+    goldenResult = valid ? result : null;
+    goldenVersion++;
     gauge.textContent = valid ? `${result.passed}/${result.total}` : '\u2014';
     gauge.style.setProperty('--route-score', valid ? String(result.passed / result.total * 100) + '%' : '0%');
     gauge.dataset.measured = String(!!valid);
+    gauge.dataset.stale = 'false';
     gauge.dataset.safe = String(!!valid && result.unintendedDeviceChanges === 0);
     describe(gauge, valid ? `Golden set: ${result.passed}/${result.total}; ${result.recordCount} records; ${result.unintendedDeviceChanges} unintended device changes; run ${result.runId}; ${result.checkedAt}`
       : 'Golden set: no measured result');
@@ -438,6 +487,7 @@ export function mountRouteActivityWidget(host, signal, {
     destroyed = true;
     generation++;
     pending?.abort();
+    goldenPending?.abort();
     clearInterval(timer);
     window.removeEventListener('frost:route-record', onRecord);
     window.removeEventListener('frost:activity', onActivity);

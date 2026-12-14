@@ -41,6 +41,7 @@ const body = new Element('body');
 const handlers = new Map(), intervals = new Map();
 const copies = [], requests = [], warnings = [];
 let response = { source: 'telemetry', records: fixtures }, httpOk = true;
+let goldenResponse = { source: 'telemetry', summary: null }, goldenHttpOk = true, goldenDeferred = null;
 const context = vm.createContext({
   document: {
     body, createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
@@ -53,6 +54,10 @@ const context = vm.createContext({
   navigator: { clipboard: { writeText: async text => { copies.push(text); } } },
   fetch: async (url, options) => {
     requests.push({ url, options });
+    if (url.endsWith('/golden')) {
+      return { ok: goldenHttpOk, status: goldenHttpOk ? 200 : 503,
+        json: async () => goldenDeferred ? goldenDeferred : goldenResponse };
+    }
     return { ok: httpOk, status: httpOk ? 200 : 503, json: async () => response };
   },
   console: { warn: (...args) => warnings.push(args) },
@@ -142,8 +147,8 @@ async function check(name, run) {
   const telemetry = mountRouteActivityWidget(telemetryHost, undefined, { autoRefresh: false, sessionId: 'session one' });
   await check('real API reads use no-store and never silently fall back to samples', async () => {
     await telemetry.refresh();
-    assert.match(requests.at(-1).url, /sessionId=session\+one/);
-    assert.equal(requests.at(-1).options.cache, 'no-store');
+    assert.match(requests.find(request => !request.url.endsWith('/golden')).url, /sessionId=session\+one/);
+    assert.ok(requests.every(request => request.options.cache === 'no-store'));
     response = { source: 'sample', records: fixtures };
     await telemetry.refresh();
     assert.equal(telemetry.element.dataset.stale, 'true');
@@ -153,6 +158,7 @@ async function check(name, run) {
     await telemetry.refresh();
     assert.equal(telemetry.element.dataset.stale, 'false');
     assert.equal(byClass(telemetry.element, 'frost-route-row').length, 0);
+    assert.equal(telemetry.element.dataset.turnId, undefined);
   });
   await check('live route events update only the requested session and do not claim delivery', () => {
     handlers.get('frost:route-record')({ detail: sample('live') });
@@ -177,6 +183,45 @@ async function check(name, run) {
     assert.equal(gauge.textContent, '\u2014');
     handlers.get('frost:golden-result')({ detail: { ...golden, recordCount: 19 } });
     assert.equal(gauge.textContent, '\u2014');
+  });
+  const golden = { source: 'golden-runner', runId: 'durable-run', sessionId: 'session one',
+    passed: 18, total: 20, recordCount: 20, unintendedDeviceChanges: 0, checkedAt: '2026-12-14T10:00:00Z' };
+  await check('a validated durable golden summary restores the ring after mounting', async () => {
+    goldenResponse = { source: 'telemetry', summary: golden };
+    await telemetry.refresh();
+    assert.equal(byClass(telemetry.element, 'frost-route-gauge')[0].textContent, '18/20');
+  });
+  await check('failed or malformed golden refresh retains but marks the last real score stale', async () => {
+    goldenHttpOk = false;
+    await telemetry.refresh();
+    const gauge = byClass(telemetry.element, 'frost-route-gauge')[0];
+    assert.equal(gauge.textContent, '18/20');
+    assert.equal(gauge.dataset.stale, 'true');
+    goldenHttpOk = true;
+    goldenResponse = { source: 'telemetry', summary: { ...golden, total: 21 } };
+    await telemetry.refresh();
+    assert.equal(gauge.textContent, '18/20');
+    assert.equal(gauge.dataset.stale, 'true');
+  });
+  await check('an older durable score cannot replace a newer event, and explicit absence clears it', async () => {
+    handlers.get('frost:golden-result')({ detail: { ...golden, passed: 20, checkedAt: '2026-12-14T10:10:00Z' } });
+    goldenResponse = { source: 'telemetry', summary: golden };
+    await telemetry.refresh();
+    const gauge = byClass(telemetry.element, 'frost-route-gauge')[0];
+    assert.equal(gauge.textContent, '20/20');
+    goldenResponse = { source: 'telemetry', summary: null };
+    await telemetry.refresh();
+    assert.equal(gauge.textContent, '\u2014');
+  });
+  await check('a null response already in flight cannot erase a newly observed golden run', async () => {
+    let resolve;
+    goldenDeferred = new Promise(done => { resolve = done; });
+    const refresh = telemetry.refresh();
+    handlers.get('frost:golden-result')({ detail: golden });
+    resolve({ source: 'telemetry', summary: null });
+    await refresh;
+    goldenDeferred = null;
+    assert.equal(byClass(telemetry.element, 'frost-route-gauge')[0].textContent, '18/20');
   });
   await check('sign-out clears records, silence, score and ignores delayed events', () => {
     telemetry.reset();

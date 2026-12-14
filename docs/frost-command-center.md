@@ -65,7 +65,10 @@ substitute for missing telemetry. A sample icon identifies that mode.
 `frost:golden-result` accepts only a measured `golden-runner` result with run/session
 IDs, a timestamp, twenty records and a score out of twenty; the ring stays unknown
 until then. An unintended-device-change count remains in its tooltip and marks
-the gauge unsafe. Sample turns never calculate or populate the golden score.
+the gauge unsafe. `/api/frost/routes/golden` restores the server-validated summary
+after reload; an unavailable read preserves the last result but marks it stale.
+Older summaries cannot overwrite a newer event. Sample turns never calculate or
+populate the golden score.
 
 ## Themes
 

@@ -777,6 +777,7 @@
     conic-gradient(var(--accent) var(--route-score), var(--border) 0);
 }
 .frost-route-gauge[data-safe="false"][data-measured="true"] { color: var(--danger); }
+.frost-route-gauge[data-stale="true"] { outline: 1px dashed #f8bc60; outline-offset: 3px; }
 .frost-route-question {
   overflow: hidden;
   text-overflow: ellipsis;
