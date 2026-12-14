@@ -2,6 +2,16 @@
 
 ## Voice turns
 
+The graph activity snapshot is served only over the app user's private Unix
+socket at `os.tmpdir()/athena-graph-activity/activity.sock`. Its directory and
+socket require modes 0700 and 0600 respectively. It reports in-flight HTTP Chat
+handlers through settlement and known active or unconfirmed app Agent tasks.
+Voice capture and playback, and a complete Agent inventory, are not yet
+authoritative: their unknown states and `idleSinceMs` remain null, so a graph
+worker must pause. An unavailable or unsafe socket, database failure, stale
+socket after an unclean exit, or malformed snapshot must never grant admission.
+The socket is not exposed through the public HTTP listener.
+
 HTTP voice replies and native Agent voice replies queue complete sentences for
 the existing single-flight TTS provider. Each sentence appears when its audio
 starts; text-only replies retain their streaming presentation. Unusually long

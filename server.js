@@ -1704,14 +1704,13 @@ let keeperChatContext = null;
 const keeperDiagnostic = event => logger.info('keeper', 'Keeper transaction diagnostic', event);
 let activeFrostRequests = 0;
 let echoReceipts = null;
-app.use('/api/ai/chat', (_req, res, next) => {
-  activeFrostRequests++;
-  let released = false;
-  const release = () => { if (!released) { released = true; activeFrostRequests--; } };
-  res.once('finish', release);
-  res.once('close', release);
-  next();
-});
+function trackFrostChat(handler) {
+  return async (...args) => {
+    activeFrostRequests++;
+    try { return await handler(...args); }
+    finally { activeFrostRequests--; }
+  };
+}
 if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   const keeperPool = dal.getPool();
   echoReceipts = createEchoReceiptService({
@@ -9349,7 +9348,7 @@ app.post('/api/frost/chat-turn', aiLimiter, requireAuth, verifyCsrfUnsafe,
     onError: () => logger.error('app', 'Frost Chat route persistence failed'),
   }));
 
-app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
+app.post('/api/ai/chat', aiLimiter, requireAuth, trackFrostChat(async (req, res) => {
   const chatRequestStartedAt = Date.now();
   const chatRequestAbort = new AbortController();
   const unbindChatRequestAbandonment = bindClientAbandonment(req, res, chatRequestAbort);
@@ -10557,7 +10556,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     }
     res.status(502).json({ error: 'Cannot reach AI service', provider, reason: 'exception' });
   }
-});
+}));
 
 // Audio transcription — proxy to STT service (Faster-Whisper local or OpenAI)
 
@@ -12083,6 +12082,16 @@ initData().then(async () => {
 
   server.listen(PORT, () => {
     console.log(`Athena server running at http://localhost:${PORT}`);
+    try {
+      const activityServer = require('./lib/frost/graphActivity').startActivitySocket({
+        chatActive: () => activeFrostRequests > 0,
+        pool: dal.getPool(),
+        onError: error => logger.error('keeper', 'Graph activity unavailable', { code: error.code || 'activity_unavailable' }),
+      });
+      server.once('close', () => activityServer.close());
+    } catch (error) {
+      logger.error('keeper', 'Graph activity unavailable', { code: error.code || 'activity_unavailable' });
+    }
     keeperGraphSync?.start();
     platformUpdateService.start();
     server.once('close', () => platformUpdateService.stop());
