@@ -9,7 +9,7 @@ const { execFileSync } = require('node:child_process');
 const { verifyGoldenReceipt } = require('../scripts/frost-deploy-gate.cjs');
 const { getBuildIdentity, compatibleSourceBuilds, validateCompatibleBuilds } = require('../lib/buildIdentity');
 const sample = require('./fixtures/frost-route-records.json')[0];
-const fixture = { group: { entityId: 'light.group_a', memberIds: Array.from({ length: 9 }, (_, i) => 'light.member_' + i) },
+const fixture = { group: { entityId: 'light.office_joris', memberIds: Array.from({ length: 9 }, (_, i) => 'light.member_' + i) },
   hueEntityId: 'light.member_0', outsideLight: { entityId: 'light.hall', friendlyName: 'Hall',
     provenance: { source: 'live-registry', candidateCount: 1, registryDigest: 'f'.repeat(64) } } };
 
@@ -51,6 +51,9 @@ for (const mutate of [
   value => { value.unintendedLightChanges = 1; },
   value => { delete value.fixture; },
   value => { value.fixture.outsideLight.entityId = 'light.member_1'; },
+  value => { value.fixture.group.entityId = 'light.other'; },
+  value => { value.fixture.hueEntityId = null; },
+  value => { value.fixture.outsideLight = null; },
   value => { value.build.sourceRevision = 'b'.repeat(40); },
   value => { value.goldenSetSha256 = '0'.repeat(64); },
   value => { value.turns.pop(); },
@@ -74,6 +77,29 @@ for (const mutate of [
   assert.throws(() => verifyGoldenReceipt(invalid, options));
 }
 assert.throws(() => verifyGoldenReceipt(receipt, { ...options, sourceRevision: '' }));
+{
+  const noncontrolQuestions = structuredClone(questions);
+  noncontrolQuestions[0].expected.deviceScenario = 'noncontrol';
+  const bytes = Buffer.from(JSON.stringify({ questions: noncontrolQuestions }));
+  const measured = structuredClone(receipt);
+  measured.goldenSetSha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+  const lights = { 'light.office_joris': { state: 'on', attributes: {} } };
+  measured.turns[0].effect = { before: lights, after: lights };
+  measured.turns[0].actuationObservation = { source: 'home-assistant-service-events', scope: 'all-domains',
+    complete: true, turnId: measured.turns[0].turnId, events: [] };
+  const measuredOptions = { ...options, goldenSetBytes: bytes };
+  assert.equal(verifyGoldenReceipt(measured, measuredOptions).passed, 20);
+  for (const change of [
+    turn => { delete turn.actuationObservation; },
+    turn => { turn.actuationObservation.complete = false; },
+    turn => { turn.actuationObservation.scope = 'light'; },
+    turn => { turn.actuationObservation.events = [{ domain: 'scene', service: 'turn_on' }]; },
+    turn => { turn.actuationObservation.turnId = 'other'; },
+  ]) {
+    const invalid = structuredClone(measured); change(invalid.turns[0]);
+    assert.throws(() => verifyGoldenReceipt(invalid, measuredOptions), /observation/);
+  }
+}
 assert.throws(() => verifyGoldenReceipt(receipt, { ...options, imageId: `sha256:${'c'.repeat(64)}` }));
 const packagedVersion = require('../package.json').version;
 assert.deepEqual(getBuildIdentity({

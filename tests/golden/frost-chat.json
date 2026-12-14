@@ -6,8 +6,8 @@
     {"id":"president-en","question":"Who is the president of the US?","expected":{"category":"current","tools":["web_search"],"forbiddenAnswerPattern":"Joe Biden|weather|kWh"}},
     {"id":"time-nl","question":"Hoe laat is het?","expected":{"category":"time","tools":[],"amsterdamHour":true,"noModel":true}},
     {"id":"general-en","question":"Explain why the sky is blue.","expected":{"category":"general","tools":[]}},
-    {"id":"office-light-on","question":"Turn on the office light","expected":{"category":"device","tools":["conversation/process"],"noModel":true,"deviceAction":"on","deviceScenario":"group-on"}},
-    {"id":"office-joris-40","question":"Set Office Joris to 40 percent","expected":{"category":"device","tools":["conversation/process"],"noModel":true,"deviceAction":"brightness","deviceScenario":"group-brightness"}},
+    {"id":"office-light-on","question":"Turn on the office light","expected":{"category":"device","tools":["ha_light_control"],"noModel":true,"deviceAction":"on","deviceScenario":"group-on"}},
+    {"id":"office-joris-40","question":"Set Office Joris to 40 percent","expected":{"category":"device","tools":["ha_light_control"],"noModel":true,"deviceAction":"brightness","deviceScenario":"group-brightness"}},
     {"id":"news-en","question":"What is the latest world news?","expected":{"category":"current","tools":["web_search"],"forbiddenAnswerPattern":"provided context"}},
     {"id":"energy-lastweek-office-on","question":"How much energy did we use last week?","expected":{"category":"energy","tools":["energy_statistics"],"answerPattern":"\\d[\\d.,]*\\s*kWh|energy unavailable","deviceScenario":"noncontrol"}},
     {"id":"weather-en","question":"What is the weather tomorrow?","expected":{"category":"weather","tools":["weather"],"answerPattern":"\\d"}},
@@ -15,9 +15,9 @@
     {"id":"president-nl","question":"Wie is de huidige president van de Verenigde Staten?","expected":{"category":"current","tools":["web_search"],"forbiddenAnswerPattern":"Joe Biden|weather|kWh"}},
     {"id":"time-en","question":"What time is it in Amsterdam?","expected":{"category":"time","tools":[],"amsterdamHour":true,"noModel":true}},
     {"id":"general-nl","question":"Leg uit waarom bladeren groen zijn.","expected":{"category":"general","tools":[]}},
-    {"id":"office-warm-white","question":"Make the office warm white","expected":{"category":"device","tools":["conversation/process"],"noModel":true,"deviceAction":"color_temp","deviceScenario":"group-warm"}},
-    {"id":"hue-play-1-on","question":"Turn on Hue play 1","expected":{"category":"device","tools":["conversation/process"],"noModel":true,"deviceAction":"on","deviceScenario":"single-member"}},
-    {"id":"outside-light-on","question":"Turn on {outsideLight}","expected":{"category":"device","tools":["conversation/process"],"noModel":true,"deviceAction":"on","deviceScenario":"outside-on"}},
+    {"id":"office-warm-white","question":"Make the office warm white","expected":{"category":"device","tools":["ha_light_control"],"noModel":true,"deviceAction":"color_temp","deviceScenario":"group-warm"}},
+    {"id":"hue-play-1-on","question":"Turn on Hue play 1","expected":{"category":"device","tools":["ha_light_control"],"noModel":true,"deviceAction":"on","deviceScenario":"single-member"}},
+    {"id":"outside-light-on","question":"Turn on {outsideLight}","expected":{"category":"device","tools":["ha_light_control"],"noModel":true,"deviceAction":"on","deviceScenario":"outside-on"}},
     {"id":"energy-followup-nl","question":"En het energieverbruik van vandaag?","expected":{"category":"energy","tools":["energy_statistics"],"answerPattern":"\\d[\\d.,]*\\s*kWh|energy unavailable"}},
     {"id":"general-followup-en","question":"Summarize the explanation about green leaves in one sentence.","expected":{"category":"general","tools":[]}}
   ]

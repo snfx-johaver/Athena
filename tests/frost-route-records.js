@@ -124,7 +124,7 @@ async function main() {
     const goldenPool = { query: (sql, params) => params === undefined
       ? db.exec(sql).then(results => results[0]) : db.query(sql, params) };
     const goldenStore = createGoldenSummaryStore({ pool: goldenPool, goldenSetBytes: goldenBytes, readBuild: () => build });
-    const lightFixture = { group: { entityId: 'light.group_a', memberIds: Array.from({ length: 9 }, (_, i) => 'light.member_' + i) },
+    const lightFixture = { group: { entityId: 'light.office_joris', memberIds: Array.from({ length: 9 }, (_, i) => 'light.member_' + i) },
       hueEntityId: 'light.member_0', outsideLight: { entityId: 'light.hall', friendlyName: 'Hall',
         provenance: { source: 'live-registry', candidateCount: 1, registryDigest: 'f'.repeat(64) } } };
     const lightStates = (on, groupAttributes = {}) => Object.fromEntries([lightFixture.group.entityId,
@@ -170,6 +170,8 @@ async function main() {
             : category === 'weather' ? [{ kind: 'weather', current: { temperatureC: 18 },
               days: [{ date: '2026-12-14', highC: 18, lowC: 10 }], stale: false }] : [],
           deviceVerified: category === 'device',
+          actuationObservation: question.expected.deviceScenario === 'noncontrol'
+            ? { source: 'home-assistant-service-events', scope: 'all-domains', complete: true, turnId: route.turnId, events: [] } : null,
           effect: question.expected.deviceScenario ? effectFor(question.expected.deviceScenario) : null });
       }
       const summary = await goldenStore.publish(receipt, owner);
@@ -191,6 +193,12 @@ async function main() {
         value => { value.turns[0].record.transcript = 'Different question'; },
         value => { value.turns[17].record.transcript = 'Turn on Elsewhere'; },
         value => { value.fixture.outsideLight.entityId = value.fixture.group.memberIds[1]; },
+        value => { value.fixture.group.entityId = 'light.other'; },
+        value => { value.fixture.hueEntityId = null; },
+        value => { value.fixture.outsideLight = null; },
+        value => { delete value.turns[9].actuationObservation; },
+        value => { value.turns[9].actuationObservation.events = [{ domain: 'switch', service: 'turn_on' }]; },
+        value => { value.turns[9].actuationObservation.scope = 'light'; },
         value => { delete value.fixture; },
         value => { value.turns[9].effect.after = value.turns[9].effect.before; value.turns[7].effect.after = value.turns[7].effect.before; },
         value => { value.turns[0].record.grounded = !value.turns[0].record.grounded; },

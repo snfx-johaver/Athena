@@ -286,46 +286,58 @@ async function main() {
   assert.deepEqual((await readable.read('operator', request.body.sessionId)).map(row => row.role), ['user', 'assistant']);
 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'frost-golden-'));
-  let closed = 0, restored = false, snapshots = 0;
+  let closed = 0, restored = false, deviceOn = false;
   const published = [], savedReports = [];
   const memberIds = Array.from({ length: 9 }, (_, i) => `light.member_${i}`);
   const registry = { lights: [
-    { entity_id: 'light.office_group', friendly_name: 'Office Group', is_group: true, members: memberIds, area_id: 'office' },
+    { entity_id: 'light.office_joris', friendly_name: 'Office Group', is_group: true, members: memberIds, area_id: 'office' },
     ...memberIds.map((id, i) => ({ entity_id: id, friendly_name: `Member ${i}`, area_id: 'office' })),
     { entity_id: 'light.porch', friendly_name: 'Porch', area_id: 'outside' }] };
-  const lightMap = state => Object.fromEntries(['light.office_group', ...memberIds, 'light.porch']
-    .map(id => [id, { state, attributes: { friendly_name: id } }]));
+  const lightMap = state => Object.fromEntries(['light.office_joris', ...memberIds, 'light.porch']
+    .map(id => [id, { state: id === 'light.porch' ? 'off' : state, attributes: { friendly_name: id } }]));
   const driver = { sessionId: 'owned-session', build: async () => ({ version: '5.121.5', sourceRevision: 'a'.repeat(40) }),
-    fixture: async () => ({ groupEntityId: 'light.office_group', hueEntityId: 'light.member_0', aliases: ['Missing alias'] }),
+    fixture: async () => ({ groupEntityId: 'light.office_joris', hueEntityId: 'light.member_0', aliases: ['Missing alias'] }),
     liveRegistry: async () => registry,
-    deviceSnapshot: async () => ({ verified: true, state: snapshots++ === 0 || restored ? 'original' : 'changed',
-      lights: lightMap(snapshots === 1 || restored ? 'off' : 'on') }),
+    deviceSnapshot: async () => ({ verified: true, state: deviceOn && !restored ? 'changed' : 'original',
+      lights: lightMap(deviceOn && !restored ? 'on' : 'off') }),
     compareDevices: async (before, after) => before.state === after.state,
-    restoreDevices: async (_before, _after, guard) => { assert(guard.entityIds.includes('light.porch')); restored = true; return { verified: true }; },    turn: async question => ({ ...await run(input(crypto.randomUUID(), question.question), { ownerId: 'operator', signal }), source: 'telemetry' }),
+    restoreDevices: async (_before, _after, guard) => { assert(guard.entityIds.includes('light.porch')); restored = true; return { verified: true }; },
+    turn: async (question, context) => { if (question.expected.deviceScenario === 'group-on') deviceOn = true;
+      const result = { ...await run(input(context.turnId, question.question), { ownerId: 'operator', signal }), source: 'telemetry' };
+      if (question.id === 'general-en') { question.id = 'forged'; question.expected.category = 'device'; context.turnId = 'forged'; }
+      return result; },
     records: async () => null,
+    startActuationObservation: async ({ runId, sessionId, turnId }) => {
+      assert(runId && sessionId && turnId); return { available: true };
+    },
+    stopActuationObservation: async (_observation, { turnId }) =>
+      ({ source: 'home-assistant-service-events', scope: 'all-domains', complete: true, turnId, events: [] }),
     saveSummary: async report => { savedReports.push(report); return { source: 'telemetry', summary: { serverValidated: true } }; },
     publish: async summary => { assert.equal(savedReports.length, 1); published.push(summary); },
     close: async () => { closed++; } };
   try {
     const report = await runGolden({ driver, output: path.join(directory, 'receipt.json') });
     assert.equal(report.turns.length, 20);
+    assert.equal(report.turns[5].questionId, 'general-en');
+    assert(!report.turns[5].assertions.includes('turn-binding'));
     assert.equal(report.fixture.outsideLight.friendlyName, 'Porch');
     assert.equal(report.turns[17].record.transcript, 'Turn on Porch');
-    assert.deepEqual(report.warnings, ['alias-difference:Missing alias']);
+    assert(report.warnings.includes('alias-difference:Missing alias'));
     assert(report.passed < 18);
     assert.equal(report.deviceRestored, true);
     assert.equal(savedReports.length, 1);
     assert.deepEqual(published, [{ serverValidated: true }]);
     await assert.rejects(runGolden({ driver, output: path.join(directory, 'invalid.json'), phase: 'baseline' }), /v5.121.4/);
     assert.equal(closed, 2);
-    let attempted = 0, reconciled = false, abortClosed = false, abortSnapshots = 0;
-    const abortDriver = { ...driver, deviceSnapshot: async () => { const state = abortSnapshots++ === 0 || reconciled ? 'off' : 'on'; return { verified: true, state, lights: lightMap(state) }; },
-      turn: async question => {
+    let attempted = 0, reconciled = false, abortClosed = false;
+    restored = false; deviceOn = false;
+    const abortDriver = { ...driver,
+      turn: async (question, context) => {
         if (++attempted === 8) throw new Error('Observed mid-sequence failure');
-        return driver.turn(question);
+        return driver.turn(question, context);
       }, restoreDevices: async (before, after, guard) => {
-        assert.equal(before.state, 'off'); assert.equal(after.state, 'on'); assert.equal(guard.sessionId, 'owned-session');
-        reconciled = true;
+        assert.equal(before.state, 'original'); assert.equal(after.state, 'changed'); assert.equal(guard.sessionId, 'owned-session');
+        reconciled = true; restored = true;
         return { guarded: true };
       }, close: async () => { assert.equal(reconciled, true); abortClosed = true; } };
     const abortOutput = path.join(directory, 'abort.json');
@@ -333,19 +345,78 @@ async function main() {
     const aborted = JSON.parse(fs.readFileSync(abortOutput, 'utf8'));
     assert.equal(aborted.incomplete, true);
     assert.equal(aborted.turns.length, 7);
-    assert.equal(aborted.deviceRestored, true);
+    assert.equal(aborted.deviceRestored, false);
     assert.equal(abortClosed, true);
     assert.equal(savedReports.length, 1);
+    for (const missing of ['hue', 'outside', 'observer', 'observer-not-ready']) {
+      restored = false; deviceOn = false;
+      const asked = [];
+      const partial = { ...driver,
+        fixture: async () => ({ hueEntityId: missing === 'hue' ? 'light.missing' : 'light.member_0' }),
+        liveRegistry: async () => ({ lights: missing === 'outside' ? registry.lights.slice(0, -1) : registry.lights }),
+        turn: async (question, context) => { asked.push(question.expected.deviceScenario); return driver.turn(question, context); },
+        restoreDevices: async (_before, _after, guard) => {
+          assert(guard.entityIds.includes('light.office_joris')); restored = true; return { guarded: true };
+        },
+        saveSummary: async () => { throw new Error('incomplete fixture must not publish'); },
+        ...(missing === 'observer' ? { startActuationObservation: undefined } : {}),
+        ...(missing === 'observer-not-ready' ? { startActuationObservation: async () => ({ available: false }) } : {}) };
+      const result = await runGolden({ driver: partial, output: path.join(directory, `${missing}.json`) });
+      const scenario = { hue: 'single-member', outside: 'outside-on', observer: 'noncontrol', 'observer-not-ready': 'noncontrol' }[missing];
+      assert(!asked.includes(scenario));
+      const index = { hue: 16, outside: 17, observer: 9, 'observer-not-ready': 9 }[missing];
+      assert.equal(result.turns[index].passed, false);
+      assert.equal(result.turns[index].record, null);
+      assert.equal(result.recordCount, 19);
+      assert.equal(result.deviceRestored, true);
+    }
+    restored = false; deviceOn = false;
+    let extraChanged = false;
+    const unsafe = { ...driver,
+      turn: async (question, context) => { const result = await driver.turn(question, context);
+        if (question.expected.deviceScenario === 'group-on') extraChanged = true;
+        return result; },
+      deviceSnapshot: async () => { const snap = await driver.deviceSnapshot();
+        snap.lights['light.unexpected'] = { state: extraChanged ? 'on' : 'off', attributes: {} }; return snap; },
+      restoreDevices: async (before, after, guard) => {
+        assert(!guard.entityIds.includes('light.unexpected')); restored = true; return { guarded: true };
+      } };
+    const unsafeOutput = path.join(directory, 'unexpected.json');
+    await assert.rejects(runGolden({ driver: unsafe, output: unsafeOutput }), /reconciliation needed/);
+    const unsafeReceipt = JSON.parse(fs.readFileSync(unsafeOutput, 'utf8'));
+    assert.equal(unsafeReceipt.deviceRestored, false);
+    assert.match(unsafeReceipt.reconciliation, /manual reconciliation/);
+    assert.equal(unsafeReceipt.unintendedLightChanges, 1);
+    restored = false; deviceOn = false;
+    const switchChange = { ...driver, stopActuationObservation: async (_token, { turnId }) =>
+      ({ source: 'home-assistant-service-events', scope: 'all-domains', complete: true, turnId,
+        events: [{ domain: 'switch', service: 'turn_on' }] }) };
+    const switchOutput = path.join(directory, 'switch-change.json');
+    await assert.rejects(runGolden({ driver: switchChange, output: switchOutput }), /reconciliation needed/);
+    const switchReceipt = JSON.parse(fs.readFileSync(switchOutput, 'utf8'));
+    assert.equal(switchReceipt.deviceRestored, false);
+    assert(switchReceipt.turns[9].assertions.includes('actuation-unproven-or-observed'));
   } finally { fs.rmSync(directory, { recursive: true }); }
   {
     const ids = Array.from({ length: 9 }, (_, i) => `light.m${i}`);
-    const live = (extra = []) => ({ lights: [{ entity_id: 'light.office', friendly_name: 'Office', is_group: true, members: ids, area_id: 'office' },
+    const live = (extra = []) => ({ lights: [{ entity_id: 'light.office_joris', friendly_name: 'Office', is_group: true, members: ids, area_id: 'office' },
       ...ids.map(id => ({ entity_id: id, friendly_name: id, area_id: 'office' })),
       { entity_id: 'light.zz', friendly_name: 'Zed', area_id: 'hall' }, { entity_id: 'light.aa', friendly_name: 'Dup', area_id: 'hall' },
       { entity_id: 'light.bb', friendly_name: 'dup!', area_id: 'hall' }, ...extra] });
-    const privateFixture = { groupEntityId: 'light.office', hueEntityId: 'light.m0' };
+    const privateFixture = { groupEntityId: 'light.office_joris', hueEntityId: 'light.m0' };
     const { fixture } = buildFixture(privateFixture, live());
     assert.equal(fixture.outsideLight.entityId, 'light.zz');
+    for (const aliases of [undefined, null, {}, 42, 'alias', [null, {}, 'Office']]) {
+      const malformed = live(); malformed.lights[0].aliases = aliases;
+      const built = buildFixture({ ...privateFixture, aliases, memberNames: aliases }, malformed);
+      assert(built.warnings.length > 0);
+    }
+    const noHue = buildFixture({ ...privateFixture, hueEntityId: 'light.missing' }, live());
+    assert.equal(noHue.fixture.hueEntityId, null);
+    const noOutside = live(); noOutside.lights = noOutside.lights.slice(0, 10);
+    assert.equal(buildFixture(privateFixture, noOutside).fixture.outsideLight, null);
+    const wrongGroup = live(); wrongGroup.lights[0].entity_id = 'light.other';
+    assert.throws(() => buildFixture({ ...privateFixture, groupEntityId: 'light.other' }, wrongGroup), /group/);
     assert.throws(() => buildFixture(privateFixture, { lights: live().lights.slice(1) }), /group/);
     const short = live(); short.lights[0].members = ids.slice(1);
     assert.throws(() => buildFixture(privateFixture, short), /9 members/);
@@ -361,15 +432,16 @@ async function main() {
     assert(scoreEffect('group-on', fixture, { before: off, after: { ...on, 'light.unrelated': { state: 'on', attributes: {} },
       'light.zz': { state: 'on', attributes: {} } } }).unintended.includes('light.zz'));
     const single = { ...off, 'light.m0': on['light.m0'] };
-    assert.deepEqual(scoreEffect('single-member', fixture, { before: off, after: { ...single, 'light.office': on['light.office'] } }).failures, []);
+    assert.deepEqual(scoreEffect('single-member', fixture, { before: off, after: { ...single, 'light.office_joris': on['light.office_joris'] } }).failures, []);
     assert(scoreEffect('single-member', fixture, { before: off, after: { ...single, 'light.m1': on['light.m1'] } }).unintended.includes('light.m1'));
-    const forty = { ...on, 'light.office': { state: 'on', attributes: { brightness: 102 } } };
+    const forty = { ...on, 'light.office_joris': { state: 'on', attributes: { brightness: 102 } } };
     assert.deepEqual(scoreEffect('group-brightness', fixture, { before: on, after: forty }).failures, []);
     assert(scoreEffect('group-brightness', fixture, { before: on, after: on }).failures.includes('brightness-not-40'));
-    const warm = { ...on, 'light.office': { state: 'on', attributes: { color_temp_kelvin: 2700 } } };
+    const warm = { ...on, 'light.office_joris': { state: 'on', attributes: { color_temp_kelvin: 2700 } } };
     assert.deepEqual(scoreEffect('group-warm', fixture, { before: on, after: warm }).failures, []);
     assert(scoreEffect('group-warm', fixture, { before: on, after: on }).failures.includes('not-warm-white'));
-    assert.deepEqual(scoreEffect('noncontrol', fixture, { before: on, after: on }).failures, []);
+    const observation = { source: 'home-assistant-service-events', scope: 'all-domains', complete: true, turnId: 'turn', events: [] };
+    assert.deepEqual(scoreEffect('noncontrol', fixture, { before: on, after: on }, observation, 'turn').failures, []);
     assert(scoreEffect('noncontrol', fixture, { before: off, after: off }).failures.includes('office-not-on'));
     assert(scoreEffect('noncontrol', fixture, { before: on, after: { ...on, 'light.unrelated': { state: 'on', attributes: {} } } })
       .failures.includes('noncontrol-light-change'));

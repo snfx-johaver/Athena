@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { validateRouteRecord } = require('../lib/frost/routeRecord');
-const { checkTurn, expectedTranscript, validateFixture } = require('../lib/frost/chatGolden');
+const { checkTurn, expectedTranscript, validateFixture, validActuationObservation } = require('../lib/frost/chatGolden');
 const { validateCompatibleBuilds } = require('../lib/buildIdentity');
 
 function requireEvidence(condition, message) {
@@ -64,6 +64,10 @@ function verifyGoldenReceipt(receipt, { sourceRevision, version, imageId, golden
     requireEvidence(turn.questionId === questions[index].id, 'canonical question order required');
     questionIds.add(turn.questionId);
     const record = validateRouteRecord(turn.record);
+    if (question.expected.deviceScenario === 'noncontrol') {
+      requireEvidence(validActuationObservation(turn.actuationObservation, record.turnId),
+        'complete independent non-control actuation observation required');
+    }
     requireEvidence(turn.source === 'telemetry', 'sample or unproven route evidence rejected');
     let transcript;
     try { transcript = expectedTranscript(question, fixture); } catch { transcript = null; }
