@@ -74,6 +74,30 @@ const fast = { verifyAttempts: 1, verifyDelayMs: 0, sleep: async () => {} };
   assert.notEqual(ruleIntent('how much energy did we use last week').category, 'device');
   assert.equal(ruleIntent('Turn on the lights and unlock the door').protected, true);
 
+  // Dutch light control uses the same parser and registry path.
+  const nl = (text) => parseLightCommand(text);
+  assert.deepEqual([nl('Zet de lamp aan').action, nl('Zet de lamp aan').phrases[0]], ['on', []]);
+  assert.equal(nl('Zet de hall lamp uit').action, 'off');
+  assert.deepEqual([nl('Zet Room Group op 40%').action, nl('Zet Room Group op 40%').value], ['brightness', 40]);
+  assert.deepEqual([nl('Maak de woonkamer warm wit').action, nl('Maak de woonkamer warm wit').value], ['color_temp', 2700]);
+  assert.deepEqual([nl('Maak de lamp rood').action, nl('Zet de lamp op blauw').action], ['color', 'color']);
+  assert.equal(nl('Schakel de kantoorverlichting in').action, 'on');
+  assert.deepEqual(nl('Zet de kantoorverlichting aan').phrases[0], ['kantoor']);
+  assert.equal(nl('Zet de thermostaat op 20 graden'), null);
+  assert.equal(nl('Zet de tv aan'), null);
+  assert.equal(nl('Ontgrendel de deur'), null);
+  assert.equal(ruleIntent('Zet de lamp aan').lights, true);
+  assert.notEqual(ruleIntent('Zet de thermostaat op 20 graden').lights, true);
+  assert.notEqual(ruleIntent('Als ik thuiskom, zet de lamp aan').lights, true);
+  const nlf = fixture(); const nlRouter = createLightRouter({ ha: nlf.ha, ...fast });
+  let nlr = await nlRouter.handle('Zet Hall lamp aan');
+  assert.equal(nlr.status, 'verified');
+  assert.equal([].concat(nlf.calls[0].data.entity_id).join(), 'light.hall');
+  nlr = await nlRouter.handle('Zet twin aan');
+  assert.equal(nlr.status, 'needs_clarification');
+  nlr = await nlRouter.handle('Zet de eenhoorn lamp aan');
+  assert.equal(nlr.status, 'not_found');
+  assert.equal(nlf.calls.length, 1);
   // Group name targets the group entity only, punctuation/case insensitive.
   let f = fixture();
   let router = createLightRouter({ ha: f.ha, ...fast });

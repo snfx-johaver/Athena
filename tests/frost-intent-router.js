@@ -133,6 +133,19 @@ async function main() {
     assert.deepEqual(result.record.tools.map(tool => [tool.name, tool.ok]), [['ha_light_control', expected === 'ok']]);
   }
   calls.length = 0;
+  const dutchRun = createChatTurnService({
+    classify: async () => ({ category: 'general', confidence: 0.9 }),
+    now: () => Date.parse('2026-12-14T09:30:00Z'), save: async () => {},
+    lights: async text => { calls.push(['lights', text]); return { answer: 'Klaar', verified: true, deviceChanges: 1 }; },
+    device: async () => { calls.push(['device']); return { answer: 'legacy', verified: true, deviceChanges: 1 }; },
+  });
+  const dutch = await dutchRun(input('light-dutch', 'Zet de lamp aan'), { ownerId: 'operator', signal });
+  assert.deepEqual(calls.map(call => call[0]), ['lights']);
+  assert.deepEqual(dutch.record.tools.map(tool => tool.name), ['ha_light_control']);
+  calls.length = 0;
+  await dutchRun(input('thermostat-dutch', 'Zet de thermostaat op 20 graden'), { ownerId: 'operator', signal });
+  assert.deepEqual(calls.map(call => call[0]), ['device']);
+  calls.length = 0;
   const agent = await run(input('explicit-agent', 'Ask Agent to review code in the background'), { ownerId: 'operator', signal });
   assert.equal(agent.record.category, 'agent');
   assert.equal(agent.record.status, 'mismatch');
