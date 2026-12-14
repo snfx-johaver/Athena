@@ -138,16 +138,21 @@ async function main() {
           hourCycle: 'h23' }).format(new Date(finishedAt));
         const answer = category === 'energy' ? '7.5 kWh ' + question.id
           : category === 'weather' ? '18 C ' + question.id
-          : category === 'time' ? hour + ':12'
+          : category === 'time' ? hour + ':12 ' + question.id
+          : category === 'current' ? 'PRIVATE_ANSWER ' + question.id + ' Fixture source ' + question.id
           : 'PRIVATE_ANSWER ' + question.id;
         const route = record('golden-turn-' + index, { sessionId: receipt.sessionId,
           transcript: question.question, category, startedAt: new Date(runStart + index * 1000).toISOString(),
           finishedAt, totalMs: 100, model: question.expected.noModel ? null : 'local-4b',
-          grounded: category === 'current', deviceChanges: category === 'device' ? 1 : 0,
+          grounded: ['current', 'weather'].includes(category), deviceChanges: category === 'device' ? 1 : 0,
           tools: question.expected.tools.map(name => ({ name, ms: 10, ok: true })) });
         await store.save(route, owner);
         receipt.turns.push({ questionId: question.id, turnId: route.turnId, source: 'telemetry', record: route,
-          passed: true, answer, grounding: category === 'current' ? ['https://example.invalid/PRIVATE_GROUNDING'] : [],
+          passed: true, answer, grounding: category === 'current'
+            ? [{ title: 'Fixture source ' + question.id, url: 'https://example.invalid/PRIVATE_GROUNDING',
+              content: 'PRIVATE_GROUNDING measured source ' + question.id }]
+            : category === 'weather' ? [{ kind: 'weather', current: { temperatureC: 18 },
+              days: [{ date: '2026-12-14', highC: 18, lowC: 10 }], stale: false }] : [],
           deviceVerified: category === 'device' });
       }
       const summary = await goldenStore.publish(receipt, owner);
@@ -167,7 +172,7 @@ async function main() {
         value => { value.passed = 19; },
         value => { value.turns[1].answer = 'Joe Biden'; },
         value => { value.turns[0].record.transcript = 'Different question'; },
-        value => { value.turns[0].record.grounded = true; },
+        value => { value.turns[0].record.grounded = !value.turns[0].record.grounded; },
         value => { value.turns[0].source = 'browser-events'; },
         value => { value.turns[0].turnId = 'absent-turn'; value.turns[0].record.turnId = 'absent-turn'; },
         value => { value.turns[0].turnId = 'sample-weather'; value.turns[0].record.turnId = 'sample-weather'; },
