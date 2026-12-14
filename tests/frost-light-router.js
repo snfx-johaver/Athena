@@ -246,5 +246,42 @@ const fast = { verifyAttempts: 1, verifyDelayMs: 0, sleep: async () => {} };
   assert.ok(requested.includes('GET /api/config/scene/config/abc123'));
   assert.ok(requested.every(entry => !entry.includes('/api/template')));
 
+  // Stock HA shape: list entries are partial (no aliases); only get_entries is extended.
+  const listEntries = [
+    { entity_id: 'light.a', area_id: 'room', name: null },
+    { entity_id: 'light.b', area_id: 'room', name: null },
+    { entity_id: 'sensor.t', area_id: null },
+  ];
+  const makeSocket = ({ extendedFor }) => class FakeSocket {
+    constructor() { this.handlers = {}; this.sent = []; FakeSocket.last = this; setImmediate(() => this.emit('message', { type: 'auth_required' })); }
+    on(event, fn) { this.handlers[event] = fn; }
+    emit(event, payload) { this.handlers[event]?.(event === 'message' ? JSON.stringify(payload) : payload); }
+    close() {}
+    send(text) {
+      const msg = JSON.parse(text); this.sent.push(msg);
+      setImmediate(() => {
+        if (msg.type === 'auth') return this.emit('message', { type: 'auth_ok' });
+        const results = { 'config/entity_registry/list': () => listEntries, 'config/area_registry/list': () => [{ area_id: 'room', name: 'Room', aliases: [] }],
+          'config/device_registry/list': () => [], 'config/entity_registry/get_entries': () => extendedFor(msg) };
+        this.emit('message', { id: msg.id, type: 'result', success: true, result: results[msg.type]() });
+      });
+    }
+  };
+  const registryClient = Socket => createHaLightClient({ connection: () => ({ url: 'http://ha.test/', authorization: 'Bearer x' }),
+    fetchImpl: async () => ({ ok: true, text: async () => '[]' }), WebSocketImpl: Socket, timeoutMs: 500 });
+  const Good = makeSocket({ extendedFor: msg => Object.fromEntries(msg.entity_ids.map(id =>
+    [id, { entity_id: id, aliases: id === 'light.a' ? ['Reading lamp', null] : [] }])) });
+  const loaded = await registryClient(Good).loadRegistry();
+  assert.deepEqual(loaded.entityRegistry.find(item => item.entity_id === 'light.a').aliases, ['Reading lamp']);
+  assert.ok(Good.last.sent.some(msg => msg.type === 'config/entity_registry/get_entries'
+    && msg.entity_ids.join() === 'light.a,light.b'));
+  assert.equal(loaded.entityRegistry.find(item => item.entity_id === 'sensor.t').aliases, undefined);
+  // The merged inventory builds a registry; the alias resolves the entity.
+  const merged = createLightRouter({ ha: { loadRegistry: async () => loaded, states: async () => [], callService: async () => {} }, ...fast });
+  assert.notEqual((await merged.handle('Turn on Reading lamp')).status, 'registry_unavailable');
+  // Missing or null extended entries fail closed.
+  await assert.rejects(registryClient(makeSocket({ extendedFor: () => ({ 'light.a': null }) })).loadRegistry());
+  await assert.rejects(registryClient(makeSocket({ extendedFor: () => ({ 'light.a': { aliases: [] } }) })).loadRegistry());
+
   console.log('frost-light-router: ok');
 })().catch(error => { console.error(error); process.exit(1); });
