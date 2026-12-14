@@ -58,9 +58,10 @@ function routeHandler(route, context) {
   const marker = `app.post('${route}', aiLimiter, requireAuth, `;
   const start = server.indexOf(marker);
   assert.ok(start >= 0, `Missing route: ${route}`);
-  const end = server.indexOf('\n});', start);
+  const handlerStart = server.indexOf('async (req, res) => {', start + marker.length);
+  const end = server.indexOf(route === '/api/ai/chat' ? '\n}));' : '\n});', handlerStart);
   assert.ok(end > start, `Missing route end: ${route}`);
-  vm.runInNewContext('this.handler = ' + server.slice(start + marker.length, end + 2), context);
+  vm.runInNewContext('this.handler = ' + server.slice(handlerStart, end + 2), context);
   return context.handler;
 }
 
