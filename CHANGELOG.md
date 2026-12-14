@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.121.2](https://github.com/snfx-johaver/Athena/compare/v5.121.1...v5.121.2) (2026-12-14)
+
+
+### Fixed
+
+* **voice:** invalidate cached Release A browser modules ([038300d](https://github.com/snfx-johaver/Athena/commit/038300df4ffc4c22beaa6a8c722cb0c01a6697d7))
+
 ## [5.121.1](https://github.com/snfx-johaver/Athena/compare/v5.121.0...v5.121.1) (2026-12-13)
 
 
