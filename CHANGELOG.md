@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.121.3](https://github.com/snfx-johaver/Athena/compare/v5.121.2...v5.121.3) (2026-12-14)
+
+
+### Fixed
+
+* **voice:** bind wake to the loaded native session ([91ecabc](https://github.com/snfx-johaver/Athena/commit/91ecabc917e128ef65960d753b685456557bf760))
+
 ## [5.121.2](https://github.com/snfx-johaver/Athena/compare/v5.121.1...v5.121.2) (2026-12-14)
 
 
