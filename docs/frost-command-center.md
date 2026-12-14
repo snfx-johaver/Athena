@@ -82,6 +82,14 @@ sample, stale or mismatched evidence cannot publish a summary. Local source
 builds without a packaged revision report unavailable instead of claiming
 exact-build assurance.
 
+Signed packaging may additionally prove earlier source revisions byte-identical
+apart from package version and changelog metadata. Only the server's immutable
+`compatibleSourceBuilds` list can authorize those receipts across a release;
+caller-supplied aliases are rejected. The summary keeps the actual measured
+receipt version/revision (and image ID when supplied), never relabels it as the
+new release, and still requires the current canonical-set hash. Missing aliases
+authorize no other revision; malformed packaged aliases fail closed.
+
 `GET /api/frost/routes/golden` and successful publication return
 `{ source: "telemetry", summary: null | {...} }`. The bounded summary contains
 `source: "golden-runner"`, `schemaVersion`, `runId`, `sessionId`, `passed`,

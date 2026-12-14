@@ -192,6 +192,43 @@ async function main() {
         readBuild: () => ({ version: build.version, sourceRevision: null }) });
       await assert.rejects(unsigned.publish(receipt, owner), { code: 'GOLDEN_UNAVAILABLE' });
     });
+    await check('only packaged compatible builds preserve actual measured identity across release metadata changes', async () => {
+      const releaseBuild = { version: '5.121.5', sourceRevision: 'b'.repeat(40),
+        compatibleSourceBuilds: [build] };
+      const releaseStore = createGoldenSummaryStore({ pool: goldenPool, goldenSetBytes: goldenBytes,
+        readBuild: () => releaseBuild });
+      assert.deepEqual((await releaseStore.latest(owner)).build, build);
+      const measured = structuredClone(receipt);
+      measured.build.imageId = 'sha256:' + 'd'.repeat(64);
+      const summary = await releaseStore.publish(measured, owner);
+      assert.deepEqual(summary.build, measured.build);
+      assert.notEqual(summary.build.sourceRevision, releaseBuild.sourceRevision);
+      assert.deepEqual((await releaseStore.latest(owner)).build, measured.build);
+      const noAliases = createGoldenSummaryStore({ pool: goldenPool, goldenSetBytes: goldenBytes,
+        readBuild: () => ({ version: releaseBuild.version, sourceRevision: releaseBuild.sourceRevision }) });
+      assert.equal(await noAliases.latest(owner), null);
+      await assert.rejects(noAliases.publish(receipt, owner), /measured build mismatch/);
+      const injected = structuredClone(receipt);
+      injected.build.sourceRevision = 'c'.repeat(40);
+      injected.compatibleSourceBuilds = [injected.build];
+      await assert.rejects(releaseStore.publish(injected, owner), /caller build aliases/);
+      delete injected.compatibleSourceBuilds;
+      await assert.rejects(releaseStore.publish(injected, owner), /measured build mismatch/);
+      injected.build.compatibleSourceBuilds = [build];
+      await assert.rejects(releaseStore.publish(injected, owner), /measured build mismatch/);
+      const topLevelAlias = { ...receipt, compatibleSourceBuilds: [build] };
+      await assert.rejects(goldenStore.publish(topLevelAlias, owner), /caller build aliases/);
+      const aliasOnExactBuild = structuredClone(receipt);
+      aliasOnExactBuild.build.compatibleSourceBuilds = [build];
+      await assert.rejects(goldenStore.publish(aliasOnExactBuild, owner), /measured build mismatch/);
+      for (const aliases of [null, {}, [null], [{ version: build.version, sourceRevision: 'wrong' }],
+        [{ ...build, unproven: true }], [{ ...build, version: [build.version] }]]) {
+        const malformed = createGoldenSummaryStore({ pool: goldenPool, goldenSetBytes: goldenBytes,
+          readBuild: () => ({ ...build, compatibleSourceBuilds: aliases }) });
+        await assert.rejects(malformed.publish(receipt, owner), { code: 'GOLDEN_UNAVAILABLE' });
+        await assert.rejects(malformed.latest(owner), { code: 'GOLDEN_UNAVAILABLE' });
+      }
+    });
     await check('green delivery cannot inflate golden score and payloads never enter the stored summary', async () => {
       const failed = structuredClone(receipt);
       failed.runId = 'golden-failed-run';
