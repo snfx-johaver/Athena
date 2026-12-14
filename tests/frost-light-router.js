@@ -167,6 +167,17 @@ const fast = { verifyAttempts: 1, verifyDelayMs: 0, sleep: async () => {} };
   assert.equal([].concat(f.calls[0].data.entity_id).join(), 'light.room_group');
   assert.equal(f.states.get('light.extra').state, 'off');
 
+  // Plural/area requests keep area targeting; a bare area name is unsafe to guess.
+  f.calls.length = 0;
+  r = await router.handle('Turn on the room lights');
+  assert.equal(r.status, 'verified');
+  assert.equal(f.states.get('light.extra').state, 'on');
+  assert(f.calls.some(c => [].concat(c.data.entity_id).includes('light.extra')) || f.calls.some(c => c.data.area_id === 'room'));
+  f.calls.length = 0;
+  r = await router.handle('Turn off the room');
+  assert.equal(r.status, 'needs_clarification');
+  assert.equal(f.calls.length, 0);
+
   // Two groups naming the same area at equal score clarify.
   f = fixture(); router = createLightRouter({ ha: f.ha, ...fast });
   f.states.set('light.room_two', light('light.room_two', 'Room Group', { entity_id: ['light.a'] }));
