@@ -124,12 +124,28 @@ async function main() {
     const goldenPool = { query: (sql, params) => params === undefined
       ? db.exec(sql).then(results => results[0]) : db.query(sql, params) };
     const goldenStore = createGoldenSummaryStore({ pool: goldenPool, goldenSetBytes: goldenBytes, readBuild: () => build });
+    const lightFixture = { group: { entityId: 'light.group_a', memberIds: Array.from({ length: 9 }, (_, i) => 'light.member_' + i) },
+      hueEntityId: 'light.member_0', outsideLight: { entityId: 'light.hall', friendlyName: 'Hall',
+        provenance: { source: 'live-registry', candidateCount: 1, registryDigest: 'f'.repeat(64) } } };
+    const lightStates = (on, groupAttributes = {}) => Object.fromEntries([lightFixture.group.entityId,
+      ...lightFixture.group.memberIds, lightFixture.outsideLight.entityId].map(id => [id,
+      { state: on.includes(id) || on === 'all' ? 'on' : 'off',
+        attributes: { friendly_name: id === 'light.hall' ? 'Hall' : id, ...(id === lightFixture.group.entityId ? groupAttributes : {}) } }]));
+    const groupOn = [lightFixture.group.entityId, ...lightFixture.group.memberIds];
+    const effectFor = scenario => ({
+      'group-on': { before: lightStates([]), after: lightStates(groupOn) },
+      'group-brightness': { before: lightStates(groupOn), after: lightStates(groupOn, { brightness: 102 }) },
+      'group-warm': { before: lightStates(groupOn), after: lightStates(groupOn, { color_temp_kelvin: 2700 }) },
+      'single-member': { before: lightStates([]), after: lightStates(['light.member_0', lightFixture.group.entityId]) },
+      'outside-on': { before: lightStates([]), after: lightStates(['light.hall']) },
+      noncontrol: { before: lightStates(groupOn), after: lightStates(groupOn) },
+    })[scenario];
     const runStart = Date.now() - 120000;
     const receipt = { schemaVersion: 1, source: 'golden-runner', phase: 'integrated', deviceRestored: true,
       build, goldenSetSha256: createHash('sha256').update(goldenBytes).digest('hex'),
       runId: 'golden-fixture-run', sessionId: 'golden-session', startedAt: new Date(runStart).toISOString(),
       finishedAt: new Date(runStart + 60000).toISOString(), passed: 20, total: 20,
-      recordCount: 20, unintendedDeviceChanges: 0, turns: [] };
+      recordCount: 20, unintendedDeviceChanges: 0, unintendedLightChanges: 0, fixture: lightFixture, turns: [] };
     await check('golden summaries recompute the shared assertions against all twenty saved real turns', async () => {
       for (const [index, question] of questions.entries()) {
         const category = question.expected.category;
@@ -142,7 +158,7 @@ async function main() {
           : category === 'current' ? 'PRIVATE_ANSWER ' + question.id + ' Fixture source ' + question.id
           : 'PRIVATE_ANSWER ' + question.id;
         const route = record('golden-turn-' + index, { sessionId: receipt.sessionId,
-          transcript: question.question, category, startedAt: new Date(runStart + index * 1000).toISOString(),
+          transcript: question.question.replace('{outsideLight}', 'Hall'), category, startedAt: new Date(runStart + index * 1000).toISOString(),
           finishedAt, totalMs: 100, model: question.expected.noModel ? null : 'local-4b',
           grounded: ['current', 'weather'].includes(category), deviceChanges: category === 'device' ? 1 : 0,
           tools: question.expected.tools.map(name => ({ name, ms: 10, ok: true })) });
@@ -153,7 +169,8 @@ async function main() {
               content: 'PRIVATE_GROUNDING measured source ' + question.id }]
             : category === 'weather' ? [{ kind: 'weather', current: { temperatureC: 18 },
               days: [{ date: '2026-12-14', highC: 18, lowC: 10 }], stale: false }] : [],
-          deviceVerified: category === 'device' });
+          deviceVerified: category === 'device',
+          effect: question.expected.deviceScenario ? effectFor(question.expected.deviceScenario) : null });
       }
       const summary = await goldenStore.publish(receipt, owner);
       assert.equal(summary.passed, 20);
@@ -172,6 +189,10 @@ async function main() {
         value => { value.passed = 19; },
         value => { value.turns[1].answer = 'Joe Biden'; },
         value => { value.turns[0].record.transcript = 'Different question'; },
+        value => { value.turns[17].record.transcript = 'Turn on Elsewhere'; },
+        value => { value.fixture.outsideLight.entityId = value.fixture.group.memberIds[1]; },
+        value => { delete value.fixture; },
+        value => { value.turns[9].effect.after = value.turns[9].effect.before; value.turns[7].effect.after = value.turns[7].effect.before; },
         value => { value.turns[0].record.grounded = !value.turns[0].record.grounded; },
         value => { value.turns[0].source = 'browser-events'; },
         value => { value.turns[0].turnId = 'absent-turn'; value.turns[0].record.turnId = 'absent-turn'; },
