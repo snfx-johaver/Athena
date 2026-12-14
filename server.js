@@ -349,6 +349,8 @@ const { createGridFindingsRouter } = require('./lib/gridFindings');
 const { createGridServiceSessions } = require('./lib/gridServiceSession');
 const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkflow');
 const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
+const { createRouteRecordStore } = require('./lib/frost/routeRecordStore');
+const { createRouteRecordRouter } = require('./lib/frost/routeRecordRouter');
 const { createNativeConversations } = require('./lib/nativeConversations');
 const { downloadReplyMedia } = require('./lib/nativeReplyMedia');
 const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository');
@@ -1848,6 +1850,11 @@ app.use('/api/frost/grid/findings', requireAuth, verifyCsrfUnsafe,
   pool: { query: (...args) => dal.getPool().query(...args) },
   writeLimiter: gridFindingsLimiter,
   logger,
+}));
+const frostRouteRecordStore = createRouteRecordStore({ pool: dal.getPool() });
+app.use('/api/frost/routes', requireAuth, createRouteRecordRouter({
+  store: frostRouteRecordStore,
+  onError: details => logger.warn('app', 'Route records unavailable', details),
 }));
 app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
   service: agentFabricService,
@@ -11498,6 +11505,13 @@ initData().then(async () => {
   } catch (err) {
     console.warn('[DAL] Frost chat history schema note:', err.message);
   }
+  await dal.getPool().query(fs.readFileSync(path.join(__dirname, 'migrate', '013_frost_route_records.sql'), 'utf8'));
+  await frostRouteRecordStore.prune();
+  setInterval(() => {
+    frostRouteRecordStore.prune().catch(() => {
+      logger.warn('app', 'Route record retention failed', { code: 'route_record_retention_failed' });
+    });
+  }, 3600000).unref();
   // Apply the short-links table, for exactly the same reason as the Frost block
   // directly above: schema.sql as a whole is only run by migrate/run.js, so
   // without this extraction a plain `docker compose up -d --build` would ship a

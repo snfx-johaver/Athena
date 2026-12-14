@@ -14,6 +14,35 @@ as 4.24.0 did, and [Staying off](#staying-off) explains how that is enforced.
 > everything under `frost-cc-` specifically so the two cannot restyle each
 > other by accident.
 
+## Route records
+
+The app's internal `createRouteRecordStore({ pool })` in
+`lib/frost/routeRecordStore.js` persists validated route records with
+`save(record, { ownerId })`. The owner must come from the authenticated server
+session's `username`, never the request body. Unknown fields (including tool
+arguments/results), recognizable credentials and reserved sample IDs are
+rejected before writing. Do not send secrets in transcripts or route labels.
+Live updates retain the original session/start identity and cannot regress
+from a later lifecycle stage.
+
+Authenticated `GET /api/frost/routes?sessionId=...&limit=30` returns
+`{ source: "telemetry", records: [...] }`, newest started turn first.
+The exact session filter is optional; limits are integers from 1 to 100.
+`GET /api/frost/routes/:turnId` returns
+`{ source: "telemetry", record: {...} }`, or 404 for absent/other-owner turns.
+Both reads use the session owner, disable caching and expose only contract fields.
+There is no public write endpoint.
+
+Adding `sample=true` explicitly selects the eight synthetic contract fixtures;
+responses then say `source: "sample"`. Samples never enter the database, replace
+empty/unavailable telemetry, or count as golden-set evidence. Real reads return
+an empty array when there are no turns and 503 on storage failure.
+
+Migration `013_frost_route_records.sql` runs at startup and through the migration
+CLI. Records expire seven days after initial receipt, not after their latest
+update. Reads exclude expired rows; startup, reads/writes and an hourly sweep
+delete them physically. No gateway or Home Assistant access is needed.
+
 ## Themes
 
 The shared **Theme & Visuals** dial discovers all installed themes, including
