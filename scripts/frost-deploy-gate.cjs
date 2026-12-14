@@ -25,6 +25,10 @@ function verifyGoldenReceipt(receipt, { sourceRevision, version, imageId, golden
   requireEvidence(expected.size === 20, 'canonical question IDs must be unique');
   requireEvidence(receipt?.schemaVersion === 1 && receipt.source === 'golden-runner'
     && receipt.phase === 'integrated' && receipt.deviceRestored === true, 'restored integrated runner receipt required');
+  requireEvidence(!Object.hasOwn(receipt, 'compatibleSourceBuilds')
+    && receipt.build && typeof receipt.build === 'object' && !Array.isArray(receipt.build)
+    && Object.keys(receipt.build).every(key => ['version', 'sourceRevision', 'imageId'].includes(key)),
+  'caller build aliases rejected');
   validateCompatibleBuilds(compatibleSourceBuilds);
   const exactBuild = receipt.build?.sourceRevision === sourceRevision && receipt.build?.version === version;
   const compatibleBuild = compatibleSourceBuilds.some(build => build.sourceRevision === receipt.build?.sourceRevision
@@ -91,7 +95,7 @@ function verifyGoldenReceipt(receipt, { sourceRevision, version, imageId, golden
 function main(args) {
   const [receiptFile, ...flags] = args;
   requireEvidence(receiptFile && flags.length % 2 === 0,
-    'usage: frost-deploy-gate.cjs RECEIPT --source-revision SHA --version VERSION [--image-id sha256:...]');
+    'usage: frost-deploy-gate.cjs RECEIPT --source-revision SHA --version VERSION [--image-id sha256:...] [--build-identity PATH]');
   const options = {};
   const names = { '--source-revision': 'sourceRevision', '--version': 'version', '--image-id': 'imageId',
     '--build-identity': 'buildIdentityFile' };
@@ -104,7 +108,8 @@ function main(args) {
     const identity = JSON.parse(fs.readFileSync(options.buildIdentityFile, 'utf8'));
     requireEvidence(identity.sourceRevision === options.sourceRevision && identity.version === options.version,
       'packaged target identity mismatch');
-    options.compatibleSourceBuilds = validateCompatibleBuilds(identity.compatibleSourceBuilds);
+    options.compatibleSourceBuilds = validateCompatibleBuilds(
+      identity.compatibleSourceBuilds === undefined ? [] : identity.compatibleSourceBuilds);
   }
   options.goldenSetBytes = fs.readFileSync(path.join(__dirname, '..', 'tests', 'golden', 'frost-chat.json'));
   const result = verifyGoldenReceipt(JSON.parse(fs.readFileSync(receiptFile, 'utf8')), options);

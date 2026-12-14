@@ -85,7 +85,18 @@ const target = { ...options, sourceRevision: 'b'.repeat(40), version: '1.2.4',
 assert.equal(verifyGoldenReceipt(receipt, target).sourceEquivalent, true);
 assert.throws(() => verifyGoldenReceipt({ ...receipt, build: { ...receipt.build,
   compatibleSourceBuilds: target.compatibleSourceBuilds } }, { ...target, compatibleSourceBuilds: [] }));
+assert.throws(() => verifyGoldenReceipt({ ...receipt, build: { ...receipt.build,
+  compatibleSourceBuilds: target.compatibleSourceBuilds } }, options), /caller build aliases/);
+assert.throws(() => verifyGoldenReceipt({ ...receipt, compatibleSourceBuilds: target.compatibleSourceBuilds },
+  options), /caller build aliases/);
 assert.throws(() => validateCompatibleBuilds([{ version, sourceRevision: 'unproven' }]));
+for (const build of [{ version: [version], sourceRevision }, { version, sourceRevision: [sourceRevision] },
+  { version, sourceRevision, untrusted: true }]) {
+  assert.throws(() => validateCompatibleBuilds([build]), /compatibility/);
+}
+assert.throws(() => getBuildIdentity({ readFile: () => JSON.stringify({
+  version: packagedVersion, sourceRevision: [sourceRevision],
+}) }), /does not match/);
 assert.throws(() => getBuildIdentity({ readFile: () => JSON.stringify({
   version: packagedVersion, sourceRevision, compatibleSourceBuilds: 'claimed-equivalent',
 }) }), /compatibility/);
@@ -117,5 +128,5 @@ try {
   const runtime = commit('fixture changed runtime');
   assert.deepEqual(compatibleSourceBuilds({ sourceRevision: runtime, git }), []);
 } finally { fs.rmSync(directory, { recursive: true }); }
-console.log('Golden deploy gate: valid 20/20 and 18/20; twenty-one failing evidence controls rejected');
+console.log('Golden deploy gate: valid 20/20 and 18/20; invalid evidence and caller build aliases rejected');
 console.log('Source equivalence: real Git metadata-only release accepted; dependency/runtime changes and untrusted aliases rejected');
