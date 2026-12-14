@@ -9946,7 +9946,7 @@
             mode: interactionMode,
             provider: currentProvider,
             model: interactionMode === 'agent' && currentProvider === 'openclaw' ? selectedOpenclawModel : '',
-            ...(nativeConversationMode ? { agentId: currentNativeAgentId, creationId: createNativeTurnId(),
+            ...(nativeConversationMode ? { agentId: experience === 'chat' ? 'hearth' : currentNativeAgentId, creationId: createNativeTurnId(),
               title: String(firstContent || '').trim().slice(0, 120),
               ...(experience === 'code' && forgeCodePath === 'quick' && nativeProjectSelect?.value
                 ? { projectId: nativeProjectSelect.value } : {}) } : {}),
@@ -12353,6 +12353,18 @@
           return (async function() {
             var generation = browserConversationGeneration;
             var attachments = nativeComposer.prepare();
+            if (experience === 'chat') {
+              if (attachments.length) throw new Error('Chat accepts text or voice only. Remove attachments or open Agent.');
+              await ensureConversation(text);
+              if (generation !== browserConversationGeneration || signal?.aborted) return null;
+              var lastChatQuestion = chatHistory[chatHistory.length - 1];
+              if (!lastChatQuestion || lastChatQuestion.role !== 'user' || lastChatQuestion.content !== text) {
+                chatHistory.push({ role: 'user', content: text, channel: 'direct' });
+              } else lastChatQuestion.channel = 'direct';
+              publishRequestPath('direct-chat', text, 'voice', { runtimeId: 'hearth' });
+              await doChat(signal, { voiceInput: true, timing: options?.voiceTiming });
+              return { status: 'direct_chat', speechHandled: true };
+            }
             if (attachments.some(function(file) { return file.type === 'image'; })) await ensureVisionModel();
             if (generation !== browserConversationGeneration || signal?.aborted) {
               throw new Error('Conversation changed before the voice question was submitted.');
@@ -12370,30 +12382,6 @@
               chatHistory.push({ role: 'user', content: text, channel: 'agent' });
             } else {
               nativeLast.channel = 'agent';
-            }
-            if (backgroundTasksOn && experience === 'chat' && !attachments.length
-                && !window.FrostPersona.simpleCommandKind(text)) {
-              return resolveMcpTurnRoute(text).then(function(route) {
-                if (signal?.aborted || generation !== browserConversationGeneration) return null;
-                if (route && route.requiredTelemetryUnavailable === true) {
-                  return { status: 'background_control', backgroundControl: true,
-                    result_summary: renderRequiredTelemetryUnavailable(route) };
-                }
-                if (isMcpRoutingFailure(route)) throw new Error(mcpRoutingFailureMessage(route));
-                if (!route || route.route === 'agent') {
-                  return doAgentTask(text, 'voice', 'openclaw', signal, {
-                    attachments: attachments,
-                  }, options?.voiceTiming);
-                }
-                var routedLast = chatHistory[chatHistory.length - 1];
-                if (!routedLast || routedLast.role !== 'user' || routedLast.content !== text) {
-                  chatHistory.push({ role: 'user', content: text, channel: 'direct' });
-                } else routedLast.channel = 'direct';
-                pendingMcpTurnRoute = route;
-                return Promise.resolve(doChat(signal, { voiceInput: true, timing: options?.voiceTiming })).then(function() {
-                  return { status: 'direct_chat', speechHandled: true };
-                });
-              });
             }
             var nativeInput = { attachments: attachments };
             if (backgroundTasksOn && experience !== 'chat') {
@@ -12635,6 +12623,9 @@
           var attachments;
           try {
             attachments = typeof nativeComposer !== 'undefined' && nativeComposer ? nativeComposer.prepare() : [];
+            if (experience === 'chat' && attachments.length) {
+              throw new Error('Chat accepts text or voice only. Remove attachments or open Agent.');
+            }
             if (attachments.some(function(file) { return file.type === 'image'; })) {
               var preparationGeneration = browserConversationGeneration;
               sendMessage.mediaPreparing = true;
@@ -12654,6 +12645,26 @@
             }
           }
           if (!text && !attachments.length) return;
+          if (experience === 'chat') {
+            if (attachments.length) {
+              nativeComposer.report('Chat accepts text or voice only. Remove attachments or open Agent.');
+              return;
+            }
+            var chatPreparationGeneration = browserConversationGeneration;
+            sendMessage.mediaPreparing = true;
+            sendBtn.disabled = true;
+            try { await ensureConversation(text); }
+            catch (error) { nativeComposer.report(error.message); return; }
+            finally { sendMessage.mediaPreparing = false; sendBtn.disabled = false; }
+            if (clearGeneration !== historyClearGeneration || chatPreparationGeneration !== browserConversationGeneration) return;
+            appendMessage('user', text);
+            chatHistory.push({ role: 'user', content: text, channel: 'direct' });
+            persistDurableMessage('user', text, { mode: 'agent', provider: 'openclaw' });
+            inputEl.value = '';
+            inputEl.style.height = 'auto';
+            publishRequestPath('direct-chat', text, 'text', { runtimeId: 'hearth' });
+            return doChat();
+          }
           if (experience === 'code' && forgeCodePath === 'deliver') {
             if (attachments.length) {
               nativeComposer.report('Deliver accepts text only. Remove attachments.');
@@ -12747,44 +12758,6 @@
           var nativeInput = { attachments: attachments, draftText: inputEl.value };
           if (useBackgroundTasks && experience !== 'chat') {
             nativeInput.backgroundTask = true;
-          }
-          if (useBackgroundTasks && experience === 'chat' && !attachments.length
-              && !window.FrostPersona.simpleCommandKind(objective)) {
-            isStreaming = true;
-            sendBtn.disabled = true;
-            return resolveMcpTurnRoute(objective).then(function(route) {
-              if (clearGeneration !== historyClearGeneration) return;
-              isStreaming = false;
-              sendBtn.disabled = false;
-              if (route && route.requiredTelemetryUnavailable === true) {
-                nativeUserEntry.channel = 'direct';
-                renderRequiredTelemetryUnavailable(route);
-                return;
-              }
-              if (isMcpRoutingFailure(route)) {
-                surfaceMcpRoutingFailure(route);
-                return;
-              }
-              if (!route || route.route === 'agent') {
-                doAgentTask(objective, 'text', 'openclaw', null, nativeInput);
-                return;
-              }
-              nativeUserEntry.channel = 'direct';
-              inputEl.value = '';
-              inputEl.style.height = 'auto';
-              pendingMcpTurnRoute = route;
-              publishRequestPath('direct-chat', objective, 'text', {
-                mcp: route.route !== 'conversation',
-                runtimeId: route.route === 'conversation' ? currentProvider : route.provider,
-              });
-              doChat();
-            }).catch(function(error) {
-              if (clearGeneration !== historyClearGeneration) return;
-              surfaceMcpRoutingFailure({
-                route: 'routing-error',
-                error: error && error.message || 'Chat routing failed. Nothing was executed.',
-              });
-            });
           }
           doAgentTask(objective, 'text', 'openclaw', null, nativeInput);
           return;
@@ -15031,11 +15004,23 @@
             turnCapabilityProfiles.push('home-control');
           }
         }
-        return fetch('/api/ai/chat', {
+        var foregroundChat = window.SNFXNativeAgentModeEnabled === true && experience === 'chat';
+        var foregroundBody = foregroundChat ? {
+          turnId: createNativeTurnId(),
+          sessionId: currentConversationId,
+          transcript: latestUserMessage,
+          history: chatHistory.filter(function(message) { return message.role === 'user'; }).slice(-4, -1),
+          trigger: voiceOptions?.voiceInput ? 'wake' : 'manual',
+          inputMode: voiceOptions?.voiceInput ? 'voice' : 'text',
+          sttMs: null,
+        } : null;
+        if (foregroundChat) requestMcpEnabled = false;
+        var chatFetch = foregroundChat ? window.snfxCsrfFetch : fetch;
+        return chatFetch(foregroundChat ? '/api/frost/chat-turn' : '/api/ai/chat', {
           method: 'POST',
           signal: controller.signal,
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+          body: JSON.stringify(foregroundBody || {
             model: chatModel,
             messages: chatHistory.filter(function(message) {
               if (message && message.searchContext) {
@@ -15169,6 +15154,9 @@
           var streamParser = window.FrostChatStream.createChatStreamParser({
             provider: currentProvider,
             onMetadata: function(metadata) {
+              if (metadata?.routeRecord) {
+                window.dispatchEvent(new CustomEvent('frost:route-record', { detail: metadata.routeRecord }));
+              }
               if (metadata && typeof metadata.aiLabel === 'string') activityLabel = metadata.aiLabel;
               applyRequestPathSignal(metadata);
               if (!lifecycleProjector || !metadata || !metadata.homeAssistant) return;

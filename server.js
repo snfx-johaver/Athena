@@ -1876,6 +1876,8 @@ app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
 app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
   repository: createChatHistoryRepository(dal.getPool()),
   nativeConversations,
+  readRoutedChatHistory: (owner, id) => require('./lib/frost/chatHistory')
+    .createRoutedChatHistory({ pool: dal.getPool() }).read(owner, id),
   readForgeArtifacts: async (owner, id) => {
     const tasks = await agentFabricRepository.listTasks(owner, { forgeConversationId: id, limit: 200 });
     return { tasks, limited: tasks.length === 200 };
@@ -9279,6 +9281,70 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
 });
 
 // Chat completions — streaming proxy (multi-provider)
+const frostChatSources = require('./lib/frost/chatSources').createChatSources({
+  connection: () => {
+    if (!productModules.isEnabled('home-automation')) throw new Error('Home Automation disabled');
+    return require('./lib/frost/chatSources').resolveAssistConnection(resolveHomeAssistantTelemetryConfig({
+      settings: normalizeSettingsStore(readJSON('settings.json')).settings,
+      env: process.env, decrypt, resolveMcpServers,
+    }));
+  },
+});
+const runFrostChatModel = async ({ persona, messages, sessionId, turnId, signal, onDelta }) => {
+  const snapshot = await require('./lib/nativeInventoryBridge').callNative('config.get', {}, { signal },
+    { env: getGatewayEnv(), dataDir: DATA_DIR });
+  const model = require('./lib/frost/chatTurn').localChatModel(snapshot, persona);
+  return runOpenclawAgentTurn({
+    env: getGatewayEnv(), dataDir: DATA_DIR, agentId: persona, messages, sessionId,
+    model,
+    reservedRunId: turnId, toolPolicy: 'none', preflightTools: true,
+    clientVersion: pkg.version, signal, onDelta,
+  });
+};
+const frostChatTurnService = require('./lib/frost/chatTurn').createChatTurnService({
+  onError: details => logger.warn('app', 'Frost Chat route unavailable', details),
+  classify: async (text, { signal }) => {
+    const result = await runFrostChatModel({
+      persona: 'hearth', sessionId: crypto.randomUUID(), turnId: crypto.randomUUID(), signal,
+      messages: [
+        { role: 'system', content: 'Classify the current question only. Return JSON with category '
+          + '(general,energy,weather,time,current,nexus) and confidence (0 to 1). '
+          + 'No answer, no actions, no delegation. Public facts, sports, news and people in office are current.' },
+        { role: 'user', content: text },
+      ],
+    });
+    if (!result.ok) throw new Error('Intent classifier unavailable');
+    try { return JSON.parse(result.text); }
+    catch { throw new Error('Intent classifier unavailable'); }
+  },
+  model: runFrostChatModel,
+  weather: ({ signal }) => loadWeatherForecast(undefined, undefined, signal),
+  energy: frostChatSources.energy,
+  device: frostChatSources.device,
+  web: async ({ query }, { signal }) => {
+    signal.throwIfAborted();
+    const result = await searchSearxng({ baseUrl: getSearxngBase(), query });
+    signal.throwIfAborted();
+    if (!result.ok) throw new Error('Current sources unavailable');
+    return result;
+  },
+  save: (record, options) => require('./lib/frost/routeRecordStore')
+    .createRouteRecordStore({ pool: dal.getPool() }).save(record, options),
+});
+app.post('/api/frost/chat-turn', aiLimiter, requireAuth, verifyCsrfUnsafe,
+  require('./lib/frost/chatTurn').createChatTurnHandler({
+    service: frostChatTurnService,
+    existingRecord: (turnId, options) => require('./lib/frost/routeRecordStore')
+      .createRouteRecordStore({ pool: dal.getPool() }).get(turnId, options),
+    saveHistory: (owner, sessionId, input, result) => require('./lib/frost/chatHistory')
+      .createRoutedChatHistory({ pool: dal.getPool() }).save(owner, sessionId, input, result),
+    ownsSession: async (owner, id) => {
+      const conversation = await createChatHistoryRepository(dal.getPool()).getMetadata(owner, id);
+      return conversation && conversation.provider === 'openclaw';
+    },
+    onError: () => logger.error('app', 'Frost Chat route persistence failed'),
+  }));
+
 app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const chatRequestStartedAt = Date.now();
   const chatRequestAbort = new AbortController();
@@ -11201,6 +11267,7 @@ app.get('/api/version', (req, res) => {
   const settings = readJSON('settings.json');
   res.status(200).json({
     version: pkg.version,
+    sourceRevision: require('./lib/buildIdentity').getBuildIdentity().sourceRevision,
     product: platformProduct,
     frostCommandCenterEnabled: isCommandCenterEnabled(settings),
   });

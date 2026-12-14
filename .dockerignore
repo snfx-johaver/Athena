@@ -167,6 +167,11 @@ wakeword/
 # scripts/ is NOT ignored: package.json's `prepare` runs during npm ci and
 # requires scripts/install-git-hooks.js to be present in the deps stage.
 tests/
+!tests/
+tests/*
+!tests/golden/
+tests/golden/*
+!tests/golden/frost-chat.json
 bin/
 .env
 .env.*

@@ -1,0 +1,269 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const { EventEmitter } = require('node:events');
+const { ruleIntent, decideIntent, turnMessages } = require('../lib/frost/intentRouter');
+const { createChatTurnService, createChatTurnHandler, localChatModel } = require('../lib/frost/chatTurn');
+const { createChatSources } = require('../lib/frost/chatSources');
+const { createRoutedChatHistory } = require('../lib/frost/chatHistory');
+const { validateRouteRecord } = require('../lib/frost/routeRecord');
+const { checkTurn, runGolden } = require('../scripts/frost-chat-golden.cjs');
+
+async function main() {
+  const controls = [
+    'Turn on the office lights.', 'Turn off the kitchen light.', 'Switch the bedroom lamp on.',
+    'Dim the living room lights to 30 percent.', 'Set the thermostat to 20 degrees.',
+    'Zet de kantoorverlichting aan.', 'Doe de lamp uit.', 'Schakel de verlichting uit.',
+    'Sluit de gordijnen.', 'Verhoog de thermostaat naar 21 graden.',
+  ];
+  const observations = [
+    'How much energy did we use last week?', 'Hoeveel energie is vandaag verbruikt?',
+    'What time is it?', 'Hoe laat is het?', 'What is the weather tomorrow?',
+    'Wat is het weer?', 'What is the latest news?', 'Wie is de president van de VS?',
+    'Which lights are on?', 'Turn on the lights is an example, do not execute it.',
+  ];
+  for (const text of controls) assert.equal(ruleIntent(text)?.category, 'device', text);
+  for (const text of observations) assert.notEqual(ruleIntent(text)?.category, 'device', text);
+  assert.equal(ruleIntent('Unlock the front door'), null);
+  assert.equal(ruleIntent('Turn on the lights and unlock the door').protected, true);
+  assert.equal(ruleIntent('Explain how to turn on a light').category, 'general');
+  await assert.rejects(decideIntent('A genuinely unclassified request', async () => ({ category: 'device', confidence: 1 })));
+  assert.equal((await decideIntent('Zet de lamp aan', () => { throw new Error('classifier must not run'); })).category, 'device');
+  const config = { valid: true, config: { agents: { list: [{ id: 'hearth', model: { primary: 'ollama/fixture:4b', fallbacks: [] } }] } } };
+  assert.equal(localChatModel(config, 'hearth'), 'ollama/fixture:4b');
+  for (const model of ['cloud/fixture:4b', 'ollama/fixture:27b']) {
+    assert.throws(() => localChatModel({ valid: true, config: { agents: { entries: { hearth: { model } } } } }, 'hearth'));
+  }
+  assert.throws(() => localChatModel({ valid: true, config: { agents: { defaults: { model: { fallbacks: ['cloud/fixture'] } },
+    entries: { hearth: { model: 'ollama/fixture:4b' } } } } }, 'hearth'));
+  const messages = turnMessages('Who is president?', [
+    { role: 'system', content: 'Earlier weather tool response' },
+    { role: 'assistant', content: 'Joe Biden and sunny weather' },
+    { role: 'user', content: 'What is the weather?' },
+  ], { results: [{ title: 'Current source', content: 'Current fact' }] });
+  assert(!JSON.stringify(messages).includes('Joe Biden'));
+  assert(!JSON.stringify(messages).includes('Earlier weather tool response'));
+  assert(JSON.stringify(messages).includes('Current fact'));
+
+  const saves = [], calls = [];
+  const signal = new AbortController().signal;
+  const run = createChatTurnService({
+    classify: async () => ({ category: 'general', confidence: 0.9 }),
+    now: (() => { let time = Date.parse('2026-12-14T09:30:00Z'); return () => time++; })(),
+    save: async record => { saves.push(structuredClone(validateRouteRecord(record))); },
+    model: async options => {
+      calls.push(['model', options.persona, options.sessionId, options.messages]);
+      options.onDelta('answer');
+      return { ok: true, text: 'A new answer', model: 'observed-local-model' };
+    },
+    web: async options => { calls.push(['web', options]); return { results: [{ title: 'Verified source', url: 'https://example.org/fact', content: 'fresh' }] }; },
+    weather: async () => ({ current: { temperatureC: 4 }, days: [{ temperatureMaxC: 5 }], stale: false }),
+    energy: async () => { const error = new Error('energy unavailable'); error.code = 'energy_unavailable'; throw error; },
+    device: async () => { calls.push(['device']); return { answer: 'Done', verified: true, deviceChanges: 1 }; },
+  });
+  const input = (turnId, transcript) => ({ turnId, sessionId: 'owned-session', transcript,
+    trigger: 'manual', inputMode: 'text', sttMs: null });
+  const current = await run(input('turn-one', 'Who is the president of the US?'), { ownerId: 'operator', signal });
+  assert.equal(current.record.category, 'current');
+  assert.deepEqual(calls.map(call => call[0]), ['web', 'model']);
+  assert.deepEqual(calls[0][1], { query: 'Who is the president of the US?' });
+  assert(current.record.grounded && current.record.foreground);
+  assert(!current.record.path.includes('main'));
+  assert(current.record.firstTokenMs > 0);
+  assert.equal(current.record.firstAudioMs, null);
+  assert(current.answer.includes('Verified source'));
+  calls.length = 0;
+  const general = await run(input('turn-two', 'Explain why leaves are green'), { ownerId: 'operator', signal });
+  assert.deepEqual(calls.map(call => call[0]), ['model']);
+  assert(!JSON.stringify(calls).includes('Verified source'));
+  assert(!JSON.stringify(calls).includes('fresh'));
+  assert.equal(general.record.persona, 'hearth');
+  const clock = await run(input('turn-three', 'Hoe laat is het?'), { ownerId: 'operator', signal });
+  assert(clock.answer.includes('10:30'));
+  assert.equal(clock.record.model, null);
+  const unavailable = await run(input('turn-four', 'Energy last week'), { ownerId: 'operator', signal });
+  assert.equal(unavailable.answer, 'energy unavailable');
+  assert.deepEqual(unavailable.record.tools.map(tool => [tool.name, tool.ok]), [['energy_statistics', false]]);
+  calls.length = 0;
+  const protectedResult = await run(input('turn-five', 'Turn on lights and unlock door'), { ownerId: 'operator', signal });
+  assert.equal(protectedResult.record.status, 'failed');
+  assert.equal(calls.length, 0);
+  assert.equal(protectedResult.record.deviceChanges, 0);
+  assert(saves.every(record => record.firstAudioMs === null && record.promptTokens === null));
+  await assert.rejects(run(input('history-failure', 'What time is it?'), { ownerId: 'operator', signal,
+    complete: async () => { throw new Error('History write failed'); } }), /History write failed/);
+  assert.equal(saves.at(-1).status, 'failed');
+  assert.equal(saves.at(-1).reason, 'Chat history unavailable');
+
+  // Exercise the real browser dispatch branch with the background flag off.
+  const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  const voice = app.match(/window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/)[0];
+  for (const backgroundTasksEnabled of [false, true]) {
+    const observed = [];
+    const context = {
+      window: { SNFXNativeAgentModeEnabled: true }, Promise,
+      backgroundTasksEnabled, experience: 'chat', historyClearing: false,
+      historyClearGeneration: 1, browserConversationGeneration: 1, chatHistory: [],
+      beginHandoffChatSubmission: () => () => {},
+      handleBackgroundTaskCommand: () => null,
+      nativeComposer: { prepare: () => [] },
+      ensureConversation: async () => 'owned-session',
+      publishRequestPath: () => {},
+      doChat: async () => observed.push('foreground'),
+      doAgentTask: () => { throw new Error('Unexpected native main/Agent dispatch'); },
+      resolveMcpTurnRoute: () => { throw new Error('Legacy model route must not run'); },
+    };
+    vm.runInNewContext(voice, context);
+    await context.window._frostTryAgentTask('What time is it?', {});
+    assert.deepEqual(observed, ['foreground']);
+    const textContext = { ...context, inputEl: { value: 'What time is it?', style: {} },
+      isStreaming: false, sendBtn: { disabled: false }, appendMessage: () => {},
+      persistDurableMessage: () => {} };
+    const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
+    observed.length = 0;
+    vm.runInNewContext(send, textContext);
+    await textContext.sendMessage();
+    assert.deepEqual(observed, ['foreground']);
+  }
+  const expected = { category: 'general', tools: [] };
+  assert.deepEqual(checkTurn({ expected }, { source: 'telemetry', record: general.record, answer: general.answer }, []), []);
+  assert(checkTurn({ expected }, { source: 'sample', record: general.record, answer: general.answer }, []).includes('unproven-source'));
+  assert(checkTurn({ expected }, { source: 'telemetry', record: { ...general.record, foreground: false }, answer: general.answer }, [])
+    .includes('unexpected-background'));
+  assert(checkTurn({ expected }, { source: 'telemetry', record: general.record, answer: general.answer },
+    [{ category: 'weather', answer: general.answer }]).includes('reused-answer'));
+  assert(checkTurn({ expected }, { source: 'telemetry', record: general.record, answer: general.answer },
+    [{ category: 'general', answer: '  A   NEW answer  ' }]).includes('reused-answer'));
+  const currentQuestion = { expected: { category: 'current', tools: ['web_search'] } };
+  assert.deepEqual(checkTurn(currentQuestion, { ...current, source: 'telemetry' }, []), []);
+  assert(checkTurn(currentQuestion, { ...current, source: 'telemetry',
+    record: { ...current.record, tools: [{ name: 'web_search', ms: 1, ok: false }] } }, []).includes('unsuccessful-tool'));
+  assert(checkTurn(currentQuestion, { ...current, source: 'telemetry', grounding: [{ title: 'Unfetched', url: 'https://example.org' }] }, [])
+    .includes('missing-current-sources'));
+  assert(checkTurn(currentQuestion, { ...current, source: 'telemetry', answer: 'Unsupported remembered officeholder' }, [])
+    .includes('unnamed-current-source'));
+  const weatherResult = await run(input('weather-turn', 'What is the weather tomorrow?'), { ownerId: 'operator', signal });
+  assert(checkTurn({ expected: { category: 'weather', tools: ['weather'] } },
+    { ...weatherResult, answer: 'Weather unavailable', source: 'telemetry', grounding: [] }, []).includes('missing-weather-data'));
+
+  const states = (office, hall = 'off') => [{ entity_id: 'light.office', state: office, attributes: {} },
+    { entity_id: 'light.hall', state: hall, attributes: {} }];
+  for (const unexpected of [false, true]) {
+    const requests = [];
+    const responses = [states('off'), { response: { response_type: 'action_done',
+      data: { success: [{ type: 'area', id: 'office' }], failed: [] }, speech: { plain: { speech: 'Done' } } } },
+    states('on', unexpected ? 'on' : 'off'), ['light.office']];
+    const sources = createChatSources({ connection: () => ({ url: 'https://ha.example.org/api/mcp/assist', authorization: 'fixture' }),
+      fetchImpl: async (url, options) => {
+        requests.push([url.pathname, options]);
+        return { ok: true, text: async () => JSON.stringify(responses.shift()) };
+      } });
+    const result = await sources.device('Turn on the office lights.', { signal });
+    assert.equal(result.verified, !unexpected);
+    assert.equal(result.effectUnknown, unexpected);
+    assert.equal(result.deviceChanges, unexpected ? 2 : 1);
+    assert.deepEqual(JSON.parse(requests[1][1].body), { text: 'Turn on the office lights.', language: 'en', agent_id: 'home_assistant' });
+    assert(requests[3][1].body.includes('area_entities'));
+  }
+
+  const request = { session: { username: 'operator' }, body: {
+    ...input(crypto.randomUUID(), 'What time is it?'), sessionId: crypto.randomUUID(),
+  } };
+  const response = () => Object.assign(new EventEmitter(), { headersSent: false, writableEnded: false, destroyed: false, statusCode: 200,
+    status(code) { this.statusCode = code; return this; }, json(value) { this.payload = value; this.writableEnded = true; return this; },
+    setHeader() { this.headersSent = true; }, write() {}, end() { this.writableEnded = true; } });
+  let release, entered, executions = 0, saved = false, historySaves = 0;
+  const admission = new Promise(resolve => { release = resolve; });
+  const admitted = new Promise(resolve => { entered = resolve; });
+  const handler = createChatTurnHandler({ ownsSession: async () => { entered(); await admission; return true; },
+    existingRecord: async () => saved ? general.record : null, saveHistory: async () => { historySaves++; },
+    service: async (_input, options) => { executions++; saved = true; await options.complete(general); return general; } });
+  const first = response(), firstRun = handler(request, first);
+  await admitted;
+  const concurrent = response();
+  await handler(request, concurrent);
+  assert.equal(concurrent.statusCode, 409);
+  assert.equal(concurrent.listenerCount('close'), 0);
+  release(); await firstRun;
+  const replay = response();
+  await handler(request, replay);
+  assert.equal(replay.statusCode, 409);
+  assert.equal(executions, 1);
+  assert.equal(historySaves, 1);
+  const malformed = response();
+  await handler({ ...request, body: undefined }, malformed);
+  assert.equal(malformed.statusCode, 400);
+
+  for (const owned of [true, false]) {
+    const queries = [];
+    let released = false;
+    const client = { query: async (sql, values) => {
+      queries.push([sql, values]);
+      return { rows: /SELECT id FROM frost_chat_conversations/.test(sql) && owned ? [{ id: request.body.sessionId }] : [] };
+    }, release: () => { released = true; } };
+    const history = createRoutedChatHistory({ pool: { connect: async () => client } });
+    const saving = history.save('operator', request.body.sessionId, request.body, general);
+    if (owned) {
+      await saving;
+      const inserts = queries.filter(([sql]) => sql.includes('INSERT INTO frost_chat_messages'));
+      assert.equal(inserts.length, 2);
+      assert.deepEqual(inserts.map(([, values]) => values[3]), ['user', 'assistant']);
+      assert(inserts.every(([, values]) => JSON.parse(values[5]).routedChatTurnId === request.body.turnId));
+      assert.equal(queries.at(-1)[0], 'COMMIT');
+    } else {
+      await assert.rejects(saving, /Owned Chat conversation unavailable/);
+      assert.equal(queries.at(-1)[0], 'ROLLBACK');
+      assert(!queries.some(([sql]) => sql.includes('INSERT')));
+    }
+    assert.equal(released, true);
+  }
+
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'frost-golden-'));
+  let closed = 0, restored = false, snapshots = 0;
+  const published = [], savedReports = [];
+  const driver = { sessionId: 'owned-session', build: async () => ({ version: '5.121.5', sourceRevision: 'a'.repeat(40) }),
+    deviceSnapshot: async () => ({ verified: true, state: snapshots++ === 0 || restored ? 'original' : 'changed' }),
+    compareDevices: async (before, after) => before.state === after.state,
+    restoreDevices: async () => { restored = true; return { verified: true }; },
+    turn: async question => ({ ...await run(input(crypto.randomUUID(), question.question), { ownerId: 'operator', signal }), source: 'telemetry' }),
+    records: async () => null,
+    saveSummary: async report => { savedReports.push(report); return { source: 'telemetry', summary: { serverValidated: true } }; },
+    publish: async summary => { assert.equal(savedReports.length, 1); published.push(summary); },
+    close: async () => { closed++; } };
+  try {
+    const report = await runGolden({ driver, output: path.join(directory, 'receipt.json') });
+    assert.equal(report.turns.length, 20);
+    assert(report.passed < 18);
+    assert.equal(report.deviceRestored, true);
+    assert.equal(savedReports.length, 1);
+    assert.deepEqual(published, [{ serverValidated: true }]);
+    await assert.rejects(runGolden({ driver, output: path.join(directory, 'invalid.json'), phase: 'baseline' }), /v5.121.4/);
+    assert.equal(closed, 2);
+    let attempted = 0, reconciled = false, abortClosed = false, abortSnapshots = 0;
+    const abortDriver = { ...driver, deviceSnapshot: async () => ({ verified: true, state: abortSnapshots++ === 0 || reconciled ? 'off' : 'on' }),
+      turn: async question => {
+        if (++attempted === 8) throw new Error('Observed mid-sequence failure');
+        return driver.turn(question);
+      }, restoreDevices: async (before, after) => {
+        assert.equal(before.state, 'off'); assert.equal(after.state, 'on');
+        reconciled = true;
+        return { guarded: true };
+      }, close: async () => { assert.equal(reconciled, true); abortClosed = true; } };
+    const abortOutput = path.join(directory, 'abort.json');
+    await assert.rejects(runGolden({ driver: abortDriver, output: abortOutput }), /Observed mid-sequence failure/);
+    const aborted = JSON.parse(fs.readFileSync(abortOutput, 'utf8'));
+    assert.equal(aborted.incomplete, true);
+    assert.equal(aborted.turns.length, 7);
+    assert.equal(aborted.deviceRestored, true);
+    assert.equal(abortClosed, true);
+    assert.equal(savedReports.length, 1);
+  } finally { fs.rmSync(directory, { recursive: true }); }
+  console.log('Frost router: bilingual controls, isolated grounding, foreground text/voice, model policy, verified HA, replay rejection and golden failing controls passed.');
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

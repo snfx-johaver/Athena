@@ -23,6 +23,7 @@ async function runGoldenRun({ driver, output, phase = 'integrated' }) {
   const persist = () => fs.writeFileSync(output, JSON.stringify(receipt, null, 2));
   const earlier = [];
   let before;
+  let restorationAttempted = false;
   try {
     before = await driver.deviceSnapshot();
     if (before?.verified !== true) throw new Error('Device starting state unverified');
@@ -50,6 +51,7 @@ async function runGoldenRun({ driver, output, phase = 'integrated' }) {
     let after = await driver.deviceSnapshot();
     receipt.deviceRestored = await driver.compareDevices(before, after);
     if (!receipt.deviceRestored && driver.restoreDevices) {
+      restorationAttempted = true;
       receipt.restoration = await driver.restoreDevices(before, after);
       after = await driver.deviceSnapshot();
       receipt.deviceRestored = await driver.compareDevices(before, after);
@@ -63,6 +65,25 @@ async function runGoldenRun({ driver, output, phase = 'integrated' }) {
       await driver.publish?.(saved.summary);
     }
     return receipt;
+  } catch (error) {
+    receipt.incomplete = true;
+    if (before?.verified === true) {
+      try {
+        let current = await driver.deviceSnapshot();
+        receipt.deviceRestored = await driver.compareDevices(before, current);
+        if (!receipt.deviceRestored && !restorationAttempted && driver.restoreDevices) {
+          restorationAttempted = true;
+          receipt.restoration = await driver.restoreDevices(before, current);
+          current = await driver.deviceSnapshot();
+          receipt.deviceRestored = await driver.compareDevices(before, current);
+        }
+        receipt.reconciliation = receipt.deviceRestored ? 'Original state verified' : 'Original state not restored';
+      } catch {
+        receipt.deviceRestored = false;
+        receipt.reconciliation = 'Guarded reconciliation unavailable';
+      }
+    }
+    throw error;
   } finally {
     persist();
   }
