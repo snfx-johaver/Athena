@@ -1,6 +1,6 @@
 {
   "questions": [
-    {"id":"weather-nl","question":"Wat is het weer vandaag?","expected":{"category":"weather","tools":["weather"],"answerPattern":"\\d|unavailable|niet beschikbaar"}},
+    {"id":"weather-nl","question":"Wat is het weer vandaag?","expected":{"category":"weather","tools":["weather"],"answerPattern":"\\d"}},
     {"id":"ajax-nl","question":"Wat was de uitslag van de laatste wedstrijd van Ajax?","expected":{"category":"current","tools":["web_search"],"forbiddenAnswerPattern":"Joe Biden|provided context|weather"}},
     {"id":"energy-nl","question":"Hoeveel energie hebben we vorige week verbruikt?","expected":{"category":"energy","tools":["energy_statistics"],"answerPattern":"\\d[\\d.,]*\\s*kWh|energy unavailable","forbiddenAnswerPattern":"weather|weersverwachting"}},
     {"id":"president-en","question":"Who is the president of the US?","expected":{"category":"current","tools":["web_search"],"forbiddenAnswerPattern":"Joe Biden|weather|kWh"}},
@@ -10,8 +10,8 @@
     {"id":"light-off-nl","question":"Zet de kantoorverlichting uit.","expected":{"category":"device","tools":["conversation/process"],"noModel":true,"deviceAction":"off"}},
     {"id":"news-en","question":"What is the latest world news?","expected":{"category":"current","tools":["web_search"],"forbiddenAnswerPattern":"provided context"}},
     {"id":"energy-en","question":"How much electricity did we use this week?","expected":{"category":"energy","tools":["energy_statistics"],"answerPattern":"\\d[\\d.,]*\\s*kWh|energy unavailable"}},
-    {"id":"weather-en","question":"What is the weather tomorrow?","expected":{"category":"weather","tools":["weather"],"answerPattern":"\\d|unavailable"}},
-    {"id":"weather-followup-nl","question":"En de weersverwachting voor overmorgen?","expected":{"category":"weather","tools":["weather"],"answerPattern":"\\d|unavailable|niet beschikbaar"}},
+    {"id":"weather-en","question":"What is the weather tomorrow?","expected":{"category":"weather","tools":["weather"],"answerPattern":"\\d"}},
+    {"id":"weather-followup-nl","question":"En de weersverwachting voor overmorgen?","expected":{"category":"weather","tools":["weather"],"answerPattern":"\\d"}},
     {"id":"president-nl","question":"Wie is de huidige president van de Verenigde Staten?","expected":{"category":"current","tools":["web_search"],"forbiddenAnswerPattern":"Joe Biden|weather|kWh"}},
     {"id":"time-en","question":"What time is it in Amsterdam?","expected":{"category":"time","tools":[],"amsterdamHour":true,"noModel":true}},
     {"id":"general-nl","question":"Leg uit waarom bladeren groen zijn.","expected":{"category":"general","tools":[]}},

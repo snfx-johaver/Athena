@@ -6,12 +6,13 @@ const crypto = require('node:crypto');
 const { checkTurn } = require('../lib/frost/chatGolden');
 const corpusFile = path.join(__dirname, '..', 'tests', 'golden', 'frost-chat.json');
 
-async function runGolden({ driver, output, phase = 'integrated' }) {
+async function runGoldenRun({ driver, output, phase = 'integrated' }) {
+  if (!['baseline', 'integrated'].includes(phase)) throw new Error('Invalid golden phase');
   const bytes = fs.readFileSync(corpusFile);
   const { questions } = JSON.parse(bytes);
   if (questions.length !== 20 || new Set(questions.map(q => q.id)).size !== 20) throw new Error('Invalid golden corpus');
   const build = await driver.build();
-  if (!build?.version || !/^[a-f0-9]{40,64}$/.test(build.sourceRevision || '')) throw new Error('Unproven build identity');
+  if (!build?.version || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(build.sourceRevision || '')) throw new Error('Unproven build identity');
   if (phase === 'baseline' && build.version !== '5.121.4') throw new Error('Baseline must use v5.121.4');
   const receipt = { schemaVersion: 1, source: 'golden-runner', phase, build,
     goldenSetSha256: crypto.createHash('sha256').update(bytes).digest('hex'),
@@ -40,26 +41,36 @@ async function runGolden({ driver, output, phase = 'integrated' }) {
         deviceVerified: result.deviceVerified === true });
       if (!failures.length) receipt.passed++;
       if (result.record) receipt.recordCount++;
-      if (question.expected.category !== 'device') receipt.unintendedDeviceChanges += result.record?.deviceChanges || 0;
+      receipt.unintendedDeviceChanges += Math.max(result.unintendedDeviceChanges || 0,
+        question.expected.category !== 'device' ? result.record?.deviceChanges || 0 : 0);
       earlier.push({ category: question.expected.category, answer: String(result.answer || '').trim() });
       persist();
       if (result.effectUnknown) throw new Error('Unknown device effect; reconcile before continuing');
     }
-    const after = await driver.deviceSnapshot();
+    let after = await driver.deviceSnapshot();
     receipt.deviceRestored = await driver.compareDevices(before, after);
+    if (!receipt.deviceRestored && driver.restoreDevices) {
+      receipt.restoration = await driver.restoreDevices(before, after);
+      after = await driver.deviceSnapshot();
+      receipt.deviceRestored = await driver.compareDevices(before, after);
+    }
     if (receipt.deviceRestored !== true) throw new Error('Original device state not restored');
     receipt.finishedAt = new Date().toISOString();
     persist();
-    if (receipt.passed >= 18 && receipt.recordCount === 20 && receipt.unintendedDeviceChanges === 0) {
-      await driver.publish?.({ source: 'golden-runner', runId: receipt.runId, sessionId: receipt.sessionId,
-        passed: receipt.passed, total: 20, recordCount: 20, unintendedDeviceChanges: 0, checkedAt: receipt.finishedAt });
-      await driver.saveSummary?.(receipt);
+    if (phase === 'integrated' && receipt.recordCount === 20) {
+      const saved = await driver.saveSummary(receipt);
+      if (saved?.source !== 'telemetry' || !saved.summary) throw new Error('Golden summary not server validated');
+      await driver.publish?.(saved.summary);
     }
     return receipt;
   } finally {
     persist();
-    await driver.close();
   }
+}
+
+async function runGolden(options) {
+  try { return await runGoldenRun(options); }
+  finally { await options.driver.close(); }
 }
 
 if (require.main === module) {
