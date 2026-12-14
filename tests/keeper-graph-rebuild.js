@@ -272,11 +272,12 @@ async function main() {
   const extractor = createExtractor({ baseUrl: 'http://127.0.0.1:11434',
     fetchImpl: async (url, options) => {
       calls.push(JSON.parse(options.body));
-      return { ok: true, json: async () => ({ model: 'qwen3.8:27b', done: true,
+      return { ok: true, json: async () => ({ model: 'qwen3.8:27b-q4_K_M', done: true,
         message: { content: JSON.stringify(graph) } }) };
     } });
   await extractor(sources, new AbortController().signal);
   assert.equal(calls.length, 1);
+  assert.equal(calls[0].model, 'qwen3.8:27b-q4_K_M');
   assert.equal(calls[0].think, false);
   assert.equal(Object.hasOwn(calls[0], 'tools'), false);
   assert.throws(() => prepareSources([...sources, sources[0]]), /bounds/);

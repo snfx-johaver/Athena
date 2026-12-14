@@ -13,7 +13,7 @@ strict runtime validator. Its entity types are `person`, `organisation`,
 `home_entity`. Its edge types are `works_with`, `member_of`, `reports_to`,
 `located_at`, `attended`, `about`, `owns`, `uses`, `controls` and `related_to`.
 
-The deterministic worker calls only the existing `qwen3.8:27b` through the
+The deterministic worker calls only the existing `qwen3.8:27b-q4_K_M` through the
 existing private Ollama endpoint, with `think:false`, temperature zero, no
 tools, no fallback and a JSON schema. It does not use 4B or start a Keeper
 chat. Batches contain at most 20 admitted source records. Normal inference
