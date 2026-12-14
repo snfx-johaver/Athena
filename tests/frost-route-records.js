@@ -8,6 +8,8 @@ const express = require('express');
 const { PGlite } = require('@electric-sql/pglite');
 const { createRouteRecordStore } = require('../lib/frost/routeRecordStore');
 const { createRouteRecordRouter } = require('../lib/frost/routeRecordRouter');
+const { createGoldenSummaryStore } = require('../lib/frost/goldenSummaryStore');
+const { createHash } = require('node:crypto');
 const { validateRouteRecord } = require('../lib/frost/routeRecord');
 const samples = require('./fixtures/frost-route-records.json');
 
@@ -116,13 +118,116 @@ async function main() {
       assert.equal(await store.prune(), 1);
       assert.equal((await store.list({ ownerId: 'expired-owner' })).length, 0);
     });
+    const goldenBytes = fs.readFileSync(path.join(__dirname, 'golden', 'frost-chat.json'));
+    const questions = JSON.parse(goldenBytes).questions;
+    const build = { version: '5.121.4', sourceRevision: 'a'.repeat(40) };
+    const goldenPool = { query: (sql, params) => params === undefined
+      ? db.exec(sql).then(results => results[0]) : db.query(sql, params) };
+    const goldenStore = createGoldenSummaryStore({ pool: goldenPool, goldenSetBytes: goldenBytes, readBuild: () => build });
+    const runStart = Date.now() - 120000;
+    const receipt = { schemaVersion: 1, source: 'golden-runner', phase: 'integrated', deviceRestored: true,
+      build, goldenSetSha256: createHash('sha256').update(goldenBytes).digest('hex'),
+      runId: 'golden-fixture-run', sessionId: 'golden-session', startedAt: new Date(runStart).toISOString(),
+      finishedAt: new Date(runStart + 60000).toISOString(), passed: 20, total: 20,
+      recordCount: 20, unintendedDeviceChanges: 0, turns: [] };
+    await check('golden summaries recompute the shared assertions against all twenty saved real turns', async () => {
+      for (const [index, question] of questions.entries()) {
+        const category = question.expected.category;
+        const finishedAt = new Date(runStart + index * 1000 + 100).toISOString();
+        const hour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Amsterdam', hour: '2-digit',
+          hourCycle: 'h23' }).format(new Date(finishedAt));
+        const answer = category === 'energy' ? '7.5 kWh ' + question.id
+          : category === 'weather' ? '18 C ' + question.id
+          : category === 'time' ? hour + ':12'
+          : 'PRIVATE_ANSWER ' + question.id;
+        const route = record('golden-turn-' + index, { sessionId: receipt.sessionId,
+          transcript: question.question, category, startedAt: new Date(runStart + index * 1000).toISOString(),
+          finishedAt, totalMs: 100, model: question.expected.noModel ? null : 'local-4b',
+          grounded: category === 'current', deviceChanges: category === 'device' ? 1 : 0,
+          tools: question.expected.tools.map(name => ({ name, ms: 10, ok: true })) });
+        await store.save(route, owner);
+        receipt.turns.push({ questionId: question.id, turnId: route.turnId, source: 'telemetry', record: route,
+          passed: true, answer, grounding: category === 'current' ? ['https://example.invalid/PRIVATE_GROUNDING'] : [],
+          deviceVerified: category === 'device' });
+      }
+      const summary = await goldenStore.publish(receipt, owner);
+      assert.equal(summary.passed, 20);
+      assert.equal(summary.total, 20);
+      assert.equal(summary.recordCount, 20);
+      assert.deepEqual(summary.build, build);
+      assert.deepEqual(await createGoldenSummaryStore({ pool: goldenPool, goldenSetBytes: goldenBytes,
+        readBuild: () => build }).latest(owner), summary);
+      assert.equal(await goldenStore.latest({ ownerId: 'other-owner' }), null);
+      const saved = (await db.query("SELECT value FROM instance_settings WHERE scope='frost-golden'")).rows;
+      assert.equal(saved.length, 1);
+      assert.doesNotMatch(JSON.stringify(saved), /PRIVATE_ANSWER|PRIVATE_GROUNDING|transcript|assertions|tools/);
+    });
+    await check('golden summary rejects fabricated verdicts, missing rows, samples and build/set mismatches', async () => {
+      for (const change of [
+        value => { value.passed = 19; },
+        value => { value.turns[1].answer = 'Joe Biden'; },
+        value => { value.turns[0].record.transcript = 'Different question'; },
+        value => { value.turns[0].record.grounded = true; },
+        value => { value.turns[0].source = 'browser-events'; },
+        value => { value.turns[0].turnId = 'absent-turn'; value.turns[0].record.turnId = 'absent-turn'; },
+        value => { value.turns[0].turnId = 'sample-weather'; value.turns[0].record.turnId = 'sample-weather'; },
+        value => { value.turns.reverse(); },
+        value => { value.turns.pop(); },
+        value => { value.goldenSetSha256 = 'f'.repeat(64); },
+        value => { value.build.sourceRevision = 'b'.repeat(40); },
+        value => { value.deviceRestored = false; },
+        value => { value.phase = 'baseline'; },
+      ]) {
+        const invalid = structuredClone(receipt);
+        change(invalid);
+        await assert.rejects(goldenStore.publish(invalid, owner), TypeError);
+      }
+      await assert.rejects(goldenStore.publish(receipt, { ownerId: 'other-owner' }), /saved owner telemetry/);
+      const unsigned = createGoldenSummaryStore({ pool: goldenPool, goldenSetBytes: goldenBytes,
+        readBuild: () => ({ version: build.version, sourceRevision: null }) });
+      await assert.rejects(unsigned.publish(receipt, owner), { code: 'GOLDEN_UNAVAILABLE' });
+    });
+    await check('green delivery cannot inflate golden score and payloads never enter the stored summary', async () => {
+      const failed = structuredClone(receipt);
+      failed.runId = 'golden-failed-run';
+      for (const turn of failed.turns) {
+        if (turn.record.category === 'current') {
+          turn.answer = 'Joe Biden provided context weather kWh';
+          turn.passed = false;
+        }
+      }
+      failed.passed = failed.turns.filter(turn => turn.passed).length;
+      assert(failed.passed < 18);
+      const before = (await db.query("SELECT updated_at FROM instance_settings WHERE scope='frost-golden'")).rows[0].updated_at;
+      const summary = await goldenStore.publish(failed, owner);
+      assert.equal(summary.passed, failed.passed);
+      assert.equal(summary.unintendedDeviceChanges, 0);
+      assert.doesNotMatch(JSON.stringify(summary), /Joe Biden|answer|grounding|turns/);
+      assert.equal(String((await db.query("SELECT updated_at FROM instance_settings WHERE scope='frost-golden'"))
+        .rows[0].updated_at), String(before), 'replaying the measured run cannot extend retention');
+      const stale = structuredClone(receipt);
+      stale.finishedAt = new Date(runStart + 59000).toISOString();
+      await assert.rejects(goldenStore.publish(stale, owner), /older run/);
+      const changedSet = createGoldenSummaryStore({ pool: goldenPool, goldenSetBytes: Buffer.from(goldenBytes + '\n'),
+        readBuild: () => build });
+      assert.equal(await changedSet.latest(owner), null);
+      const changedBuild = createGoldenSummaryStore({ pool: goldenPool, goldenSetBytes: goldenBytes,
+        readBuild: () => ({ ...build, sourceRevision: 'b'.repeat(40) }) });
+      assert.equal(await changedBuild.latest(owner), null);
+    });
     const errors = [];
     const app = express();
     app.use((req, _res, next) => {
       req.session = req.headers['x-fixture-owner'] ? { username: req.headers['x-fixture-owner'] } : {};
       next();
     });
-    app.use('/api/frost/routes', createRouteRecordRouter({ store, onError: detail => errors.push(detail) }));
+    app.use(express.json({ limit: '1mb' }));
+    app.use('/api/frost/routes', (req, res, next) => {
+      if (req.method === 'POST' && req.headers['x-fixture-csrf'] !== 'approved') {
+        return res.status(403).json({ error: 'CSRF required' });
+      }
+      next();
+    }, createRouteRecordRouter({ store, goldenStore, onError: detail => errors.push(detail) }));
     app.use('/unavailable', createRouteRecordRouter({ store: {
       async list() { throw Error('PRIVATE_DATABASE_DETAIL'); },
       async get() { throw Error('PRIVATE_DATABASE_DETAIL'); },
@@ -172,12 +277,32 @@ async function main() {
       assert.deepEqual(errors, Array(3).fill({ code: 'route_record_read_failed' }));
       assert((await store.list(owner)).every(row => !row.turnId.startsWith('sample-')));
     });
+    await check('golden API survives reload, requires authentication/CSRF and never exposes private receipt payloads', async () => {
+      assert.equal((await read('/api/frost/routes/golden', '')).status, 401);
+      assert.equal((await read('/api/frost/routes/golden?sample=true')).status, 400);
+      assert.equal((await read('/api/frost/routes/golden', 'other-owner')).body.summary, null);
+      assert.equal((await read('/api/frost/routes/golden')).body.summary.passed, 16);
+      const url = base + '/api/frost/routes/golden';
+      assert.equal((await fetch(url, { method: 'POST', headers: { 'x-fixture-owner': ownerId } })).status, 403);
+      const posted = await fetch(url, { method: 'POST', headers: { 'x-fixture-owner': ownerId,
+        'x-fixture-csrf': 'approved', 'content-type': 'application/json' }, body: JSON.stringify(receipt) });
+      assert.equal(posted.status, 200);
+      const payload = await posted.json();
+      assert.equal(payload.source, 'telemetry');
+      assert.equal(payload.summary.passed, 20);
+      assert.doesNotMatch(JSON.stringify(payload), /PRIVATE_ANSWER|PRIVATE_GROUNDING|transcript|turns/);
+      assert.deepEqual((await read('/api/frost/routes/golden')).body, payload);
+      await db.query("UPDATE instance_settings SET updated_at=NOW()-INTERVAL '8 days' WHERE scope='frost-golden'");
+      assert.equal((await read('/api/frost/routes/golden')).body.summary, null);
+      assert.equal((await db.query("SELECT count(*)::int AS count FROM instance_settings WHERE scope='frost-golden'"))
+        .rows[0].count, 0);
+    });
     await check('production wiring uses requireAuth, startup migration and periodic retention', () => {
       const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-      assert.match(source, /app\.use\('\/api\/frost\/routes', requireAuth, createRouteRecordRouter/);
+      assert.match(source, /app\.use\('\/api\/frost\/routes', requireAuth, verifyCsrfUnsafe, createRouteRecordRouter/);
       assert.match(source, /await dal\.getPool\(\)\.query\(fs\.readFileSync\(path\.join\(__dirname, 'migrate', '013_frost_route_records\.sql'\)/);
       assert.match(source, /await frostRouteRecordStore\.prune\(\)/);
-      assert.match(source, /setInterval\(\(\) => \{\s*frostRouteRecordStore\.prune\(\)\.catch/);
+      assert.match(source, /setInterval\(\(\) => \{\s*Promise\.all\(\[frostRouteRecordStore\.prune\(\), frostGoldenSummaryStore\.prune\(\)\]\)\.catch/);
     });
     console.log(`Frost route records: ${checks} focused checks passed`);
   } finally {

@@ -351,6 +351,8 @@ const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkf
 const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
 const { createRouteRecordStore } = require('./lib/frost/routeRecordStore');
 const { createRouteRecordRouter } = require('./lib/frost/routeRecordRouter');
+const { createGoldenSummaryStore } = require('./lib/frost/goldenSummaryStore');
+const { getBuildIdentity } = require('./lib/buildIdentity');
 const { createNativeConversations } = require('./lib/nativeConversations');
 const { downloadReplyMedia } = require('./lib/nativeReplyMedia');
 const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository');
@@ -1852,8 +1854,10 @@ app.use('/api/frost/grid/findings', requireAuth, verifyCsrfUnsafe,
   logger,
 }));
 const frostRouteRecordStore = createRouteRecordStore({ pool: dal.getPool() });
-app.use('/api/frost/routes', requireAuth, createRouteRecordRouter({
+const frostGoldenSummaryStore = createGoldenSummaryStore({ pool: dal.getPool(), readBuild: getBuildIdentity });
+app.use('/api/frost/routes', requireAuth, verifyCsrfUnsafe, createRouteRecordRouter({
   store: frostRouteRecordStore,
+  goldenStore: frostGoldenSummaryStore,
   onError: details => logger.warn('app', 'Route records unavailable', details),
 }));
 app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
@@ -11507,8 +11511,9 @@ initData().then(async () => {
   }
   await dal.getPool().query(fs.readFileSync(path.join(__dirname, 'migrate', '013_frost_route_records.sql'), 'utf8'));
   await frostRouteRecordStore.prune();
+  await frostGoldenSummaryStore.prune();
   setInterval(() => {
-    frostRouteRecordStore.prune().catch(() => {
+    Promise.all([frostRouteRecordStore.prune(), frostGoldenSummaryStore.prune()]).catch(() => {
       logger.warn('app', 'Route record retention failed', { code: 'route_record_retention_failed' });
     });
   }, 3600000).unref();

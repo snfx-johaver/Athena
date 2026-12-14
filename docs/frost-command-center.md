@@ -70,6 +70,31 @@ after reload; an unavailable read preserves the last result but marks it stale.
 Older summaries cannot overwrite a newer event. Sample turns never calculate or
 populate the golden score.
 
+### Verified golden summaries
+
+Authenticated `POST /api/frost/routes/golden` accepts the private integrated
+runner receipt with CSRF protection. It requires the current canonical set,
+the immutable packaged build identity, a restored device snapshot and all
+twenty matching owner/session-bound saved telemetry records in question order.
+The shared golden judge recomputes each verdict from transient answers and
+grounding; green delivery alone does not determine the score. Invalid, missing,
+sample, stale or mismatched evidence cannot publish a summary. Local source
+builds without a packaged revision report unavailable instead of claiming
+exact-build assurance.
+
+`GET /api/frost/routes/golden` and successful publication return
+`{ source: "telemetry", summary: null | {...} }`. The bounded summary contains
+`source: "golden-runner"`, `schemaVersion`, `runId`, `sessionId`, `passed`,
+`total`, `recordCount`, `unintendedDeviceChanges`, `checkedAt`, `startedAt`,
+`finishedAt`, `goldenSetSha256` and the measured `build` revision/version.
+Scores below eighteen remain honest failed scores, not deployment approval.
+Only that summary is stored in the existing instance-settings facility under
+an owner-hashed key; answers, grounding, assertions and tool payloads are never
+retained there. It expires seven days after run completion (republication does
+not extend retention) and becomes unknown when the build
+or canonical set changes. Older runs cannot replace a newer summary.
+No query parameters or sample mode are supported on the golden endpoint.
+
 ## Themes
 
 The shared **Theme & Visuals** dial discovers all installed themes, including
