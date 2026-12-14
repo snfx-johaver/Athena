@@ -1,5 +1,16 @@
 # Frost architecture rebuild
 
+## All-lights routing
+
+English light commands (`turn on/off`, `toggle`, `set/make … brightness %, warm/cool/kelvin, colour`, `activate … scene`) are routed by `lib/frost/lightRouter.js` before the legacy Assist path. Targets resolve from Home Assistant's live registry (friendly names, entity_ids, aliases, areas, light groups); no alias list lives in Athena. The registry is cached for at most 5 minutes and refreshed on a miss. Matching ignores case and punctuation; a group name targets the group entity, never each member.
+
+- Two or more equally strong candidates (or non-exact candidates within 15 points) ask one short question and change nothing; no match answers "I can't find that light" and changes nothing.
+- Only `light`, `switch` and `scene` domains with `turn_on`/`turn_off`/`toggle` (scenes: `turn_on`) are dispatched; at most 50 entities per call.
+- Scenes dispatch only when every effect is a known light or switch from HA data (`attributes.entity_id` or the adapter's `sceneEffects`); otherwise the router fails closed with no change.
+- Verification checks the post-state of the target or each leaf group member (members already in state count as success) and flags changes to other light/switch/scene entities as `unexpected_effect`. Receipts include `priorStates` for restoration.
+- Registry or state failures answer explicitly with `noChange:true`. `lib/frost/haLightClient.js` reads the registry over the HA WebSocket (admin token) and falls back to REST templates for areas without aliases (alias differences are warnings only).
+- Limits: English phrasing only; other languages and non-light devices keep the legacy path.
+
 ## Voice turns
 
 HTTP voice replies and native Agent voice replies queue complete sentences for

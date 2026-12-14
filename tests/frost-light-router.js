@@ -1,0 +1,157 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { createLightRouter, parseLightCommand, REGISTRY_TTL_MS } = require('../lib/frost/lightRouter');
+
+function light(id, name, extra = {}) {
+  return { entity_id: id, state: 'off', attributes: { friendly_name: name, supported_color_modes: ['color_temp', 'rgb'],
+    min_color_temp_kelvin: 2000, max_color_temp_kelvin: 6500, ...extra } };
+}
+
+function fixture() {
+  const members = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'];
+  const names = ['Alpha spot 1', 'Alpha spot 2', 'Alpha spot 3', 'Alpha Play 2', 'Alpha Play 3', 'Alpha play 1',
+    'Beta play 1', 'Alpha Iris 1', 'Alpha strip'];
+  const states = new Map();
+  members.forEach((m, i) => states.set(`light.${m}`, light(`light.${m}`, names[i])));
+  states.set('light.room_group', light('light.room_group', 'Room Group', { entity_id: members.map(m => `light.${m}`) }));
+  states.set('light.hall', light('light.hall', 'Hall lamp'));
+  states.set('light.dup1', light('light.dup1', 'Twin'));
+  states.set('light.dup2', light('light.dup2', 'Twin'));
+  states.set('switch.plug', { entity_id: 'switch.plug', state: 'off', attributes: { friendly_name: 'Plug' } });
+  states.set('climate.heat', { entity_id: 'climate.heat', state: 'heat', attributes: { friendly_name: 'Heat' } });
+  states.set('scene.good', { entity_id: 'scene.good', state: 'unknown',
+    attributes: { friendly_name: 'Good', entity_id: ['light.a', 'light.b'] } });
+  states.set('scene.risky', { entity_id: 'scene.risky', state: 'unknown',
+    attributes: { friendly_name: 'Risky', entity_id: ['light.a', 'climate.heat'] } });
+  states.set('scene.opaque', { entity_id: 'scene.opaque', state: 'unknown', attributes: { friendly_name: 'Opaque' } });
+  const calls = [];
+  let registryLoads = 0;
+  const ha = {
+    async loadRegistry() {
+      registryLoads += 1;
+      return { states: [...states.values()], aliasesAvailable: true,
+        entityRegistry: [{ entity_id: 'light.room_group', area_id: 'room', aliases: ['The Big Room'] },
+          ...members.map(m => ({ entity_id: `light.${m}`, area_id: 'room' })),
+          { entity_id: 'light.hall', area_id: 'hallway' }],
+        areaRegistry: [{ area_id: 'room', name: 'Room', aliases: [] }, { area_id: 'hallway', name: 'Hallway' }] };
+    },
+    async states() { return [...states.values()]; },
+    async callService(domain, service, data) {
+      calls.push({ domain, service, data });
+      const ids = [].concat(data.entity_id);
+      const leaves = id => (states.get(id).attributes.entity_id && domain === 'light'
+        ? states.get(id).attributes.entity_id.flatMap(leaves) : [id]);
+      for (const id of ids) for (const leaf of [id, ...leaves(id)]) {
+        const s = states.get(leaf);
+        if (!s || domain === 'scene') continue;
+        if (service === 'turn_off') s.state = 'off';
+        else if (service === 'turn_on') {
+          s.state = 'on';
+          if (data.brightness_pct) s.attributes.brightness = Math.round(data.brightness_pct * 255 / 100);
+          if (data.color_temp_kelvin) Object.assign(s.attributes, { color_temp_kelvin: data.color_temp_kelvin, color_mode: 'color_temp' });
+        }
+      }
+      if (domain === 'scene') for (const id of states.get(ids[0]).attributes.entity_id || []) states.get(id).state = 'on';
+    },
+  };
+  return { ha, states, calls, loads: () => registryLoads };
+}
+
+const fast = { verifyAttempts: 1, verifyDelayMs: 0, sleep: async () => {} };
+
+(async () => {
+  // Parser: control vs non-control.
+  assert.equal(parseLightCommand('how much energy did we use last week'), null);
+  assert.equal(parseLightCommand('Unlock the front door'), null);
+  assert.equal(parseLightCommand('Turn on the thermostat'), null);
+  assert.equal(parseLightCommand('Make the office warm white').action, 'color_temp');
+  assert.equal(parseLightCommand('Set Room Group to 40 percent').value, 40);
+  const { ruleIntent } = require('../lib/frost/intentRouter');
+  for (const text of ['Make the office warm white', 'Turn on Hue play 1', 'Set Office Joris to 40 percent', 'Turn on the office light']) {
+    assert.equal(ruleIntent(text).lights, true, text);
+  }
+  assert.notEqual(ruleIntent('how much energy did we use last week').category, 'device');
+  assert.equal(ruleIntent('Turn on the lights and unlock the door').protected, true);
+
+  // Group name targets the group entity only, punctuation/case insensitive.
+  let f = fixture();
+  let router = createLightRouter({ ha: f.ha, ...fast });
+  let r = await router.handle('set room, group to 40 percent');
+  assert.equal(r.status, 'verified');
+  assert.equal(f.calls.length, 1);
+  assert.equal([].concat(f.calls[0].data.entity_id).join(), 'light.room_group');
+  assert.equal(f.calls[0].data.brightness_pct, 40);
+
+  // Alias and area resolve to the group, not each member.
+  f = fixture(); router = createLightRouter({ ha: f.ha, ...fast });
+  r = await router.handle('Turn on the big room');
+  assert.equal([].concat(f.calls[0].data.entity_id).join(), 'light.room_group');
+  f = fixture(); router = createLightRouter({ ha: f.ha, ...fast });
+  r = await router.handle('Make the room warm white');
+  assert.equal(f.calls.length, 1);
+  assert.equal([].concat(f.calls[0].data.entity_id).join(), 'light.room_group');
+  assert.ok(f.calls[0].data.color_temp_kelvin < 3200);
+
+  // A single member only; others unchanged.
+  f = fixture(); router = createLightRouter({ ha: f.ha, ...fast });
+  r = await router.handle('Turn on beta PLAY 1');
+  assert.equal(r.status, 'verified');
+  assert.equal([].concat(f.calls[0].data.entity_id).join(), 'light.g');
+  assert.equal([...f.states.values()].filter(s => s.entity_id.startsWith('light.') && s.state === 'on').length, 1);
+
+  // Ambiguity and no match: no device calls.
+  f = fixture(); router = createLightRouter({ ha: f.ha, ...fast });
+  r = await router.handle('Turn on twin');
+  assert.equal(r.status, 'needs_clarification');
+  assert.equal(r.noChange, true);
+  r = await router.handle('Turn on the unicorn light');
+  assert.equal(r.status, 'not_found');
+  assert.match(r.answer, /can't find that light/i);
+  assert.equal(f.calls.length, 0);
+
+  // Out-of-domain / non-light prompts never actuate.
+  r = await router.handle('Turn on the thermostat');
+  assert.equal(r.handled, false);
+  assert.equal(f.calls.length, 0);
+
+  // Scenes: verified effects allowed; unsafe or opaque fail closed before dispatch.
+  f = fixture(); router = createLightRouter({ ha: f.ha, ...fast });
+  r = await router.handle('Activate the good scene');
+  assert.equal(f.calls.length, 1);
+  for (const scene of ['risky', 'opaque']) {
+    f = fixture(); router = createLightRouter({ ha: f.ha, ...fast });
+    r = await router.handle(`Activate the ${scene} scene`);
+    assert.equal(r.status, 'scene_unverified');
+    assert.equal(r.noChange, true);
+    assert.equal(f.calls.length, 0);
+  }
+
+  // Registry failure is explicit and non-actuating.
+  f = fixture();
+  router = createLightRouter({ ha: { ...f.ha, async loadRegistry() { throw new Error('down'); } }, ...fast });
+  r = await router.handle('Turn on hall lamp');
+  assert.equal(r.noChange, true);
+  assert.equal(f.calls.length, 0);
+
+  // Cache: reused within TTL, refreshed on miss and after expiry.
+  f = fixture(); let clock = 1000;
+  router = createLightRouter({ ha: f.ha, now: () => clock, ...fast });
+  await router.handle('Turn on hall lamp');
+  await router.handle('Turn off hall lamp');
+  assert.equal(f.loads(), 1);
+  await router.handle('Turn on the unicorn light');
+  assert.equal(f.loads(), 2);
+  clock += REGISTRY_TTL_MS + 1;
+  await router.handle('Turn on hall lamp');
+  assert.equal(f.loads(), 3);
+
+  // Dispatch failure is reported, never silent success.
+  f = fixture();
+  router = createLightRouter({ ha: { ...f.ha, async callService() { throw new Error('boom'); } }, ...fast });
+  r = await router.handle('Turn on hall lamp');
+  assert.notEqual(r.status, 'verified');
+  assert.notEqual(r.verified, true);
+
+  console.log('frost-light-router: ok');
+})().catch(error => { console.error(error); process.exit(1); });

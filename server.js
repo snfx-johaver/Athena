@@ -9321,6 +9321,25 @@ const frostChatTurnService = require('./lib/frost/chatTurn').createChatTurnServi
   weather: ({ signal }) => loadWeatherForecast(undefined, undefined, signal),
   energy: frostChatSources.energy,
   device: frostChatSources.device,
+  lights: (() => {
+    const client = require('./lib/frost/haLightClient').createHaLightClient({
+      connection: () => {
+        if (!productModules.isEnabled('home-automation')) throw new Error('Home Automation disabled');
+        return require('./lib/frost/chatSources').resolveAssistConnection(resolveHomeAssistantTelemetryConfig({
+          settings: normalizeSettingsStore(readJSON('settings.json')).settings,
+          env: process.env, decrypt, resolveMcpServers,
+        }));
+      },
+    });
+    const router = require('./lib/frost/lightRouter').createLightRouter({
+      ha: client, onWarning: message => logger.warn('app', 'Frost light router', { message }),
+    });
+    return async (text, { signal }) => {
+      const receipt = await router.handle(text, { signal });
+      if (receipt.handled === false) throw new Error('Light command not recognised');
+      return receipt;
+    };
+  })(),
   web: async ({ query }, { signal }) => {
     signal.throwIfAborted();
     const result = await searchSearxng({ baseUrl: getSearxngBase(), query });
