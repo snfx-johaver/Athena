@@ -1,0 +1,70 @@
+'use strict';
+
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { createExtractor, createEmbedder, createGraphRebuildWorker, EMBEDDING_MODEL,
+  inNightWindow, whileIdle } = require('../lib/keeperGraphRebuild');
+const { createGraphRebuildStore } = require('../lib/keeperGraphRebuildStore');
+
+async function main(args = process.argv.slice(2)) {
+  if (args.length !== 2 || args[0] !== '--adapter' || !path.isAbsolute(args[1])) {
+    throw new Error('Usage: node scripts/keeper-graph-rebuild.js --adapter ABSOLUTE_PRIVATE_ADAPTER_PATH');
+  }
+  const adapter = require(args[1]);
+  for (const method of ['listSources', 'readSources', 'sourceCurrent']) {
+    if (typeof adapter[method] !== 'function') throw new Error(`Private source adapter is missing ${method}`);
+  }
+  if (typeof adapter.activity?.snapshot !== 'function' || typeof adapter.activity?.subscribe !== 'function') {
+    throw new Error('OPEN: authoritative Chat/voice/Agent activity adapter is unavailable; no staging or inference started');
+  }
+  const sample = adapter.mode === 'sample';
+  if (!sample && !inNightWindow(new Date(), adapter.timeZone)) {
+    throw new Error('Night build cannot start outside 01:00-06:00 in the configured local timezone');
+  }
+  const store = createGraphRebuildStore(adapter);
+  const worker = createGraphRebuildWorker({ store, activity: adapter.activity,
+    extract: createExtractor({ baseUrl: adapter.modelBaseUrl }),
+    embed: createEmbedder({ baseUrl: adapter.modelBaseUrl }), embeddingModel: EMBEDDING_MODEL,
+    timeZone: adapter.timeZone });
+  async function admitted(action) {
+    for (;;) {
+      try { return await whileIdle(adapter.activity, action); }
+      catch (error) {
+        if (error.code !== 'GRAPH_REBUILD_PAUSED') throw error;
+        console.error(JSON.stringify({ status: 'paused', reason: 'interactive_turn', code: error.code }));
+        await delay(1000);
+      }
+    }
+  }
+  try {
+    await admitted(() => store.initialize());
+    const sources = adapter.listSources()[Symbol.asyncIterator]();
+    for (;;) {
+      const page = await admitted(() => sources.next());
+      if (page.done) break;
+      await admitted(() => store.enqueue(page.value));
+    }
+    for (;;) {
+      try {
+        const result = await worker.batch({ daytimeSample: sample });
+        console.log(JSON.stringify(result));
+        if (sample || result.status !== 'staged') break;
+      } catch (error) {
+        if (error.code !== 'GRAPH_REBUILD_PAUSED') throw error;
+        console.error(JSON.stringify({ status: 'paused', reason: 'interactive_turn', code: error.code }));
+        if (!sample && !inNightWindow(new Date(), adapter.timeZone)) break;
+        await delay(1000);
+      }
+    }
+  } finally { await adapter.pool.end(); }
+}
+
+if (require.main === module) main().catch(error => {
+  console.error(JSON.stringify({ status: 'failed', error: error.name,
+    code: error.code || 'GRAPH_REBUILD_FAILED',
+    message: error.name === 'KeeperError' || error.message.startsWith('OPEN:') ? error.message
+      : 'Graph rebuild failed; inspect the private adapter and database diagnostics. No migration attempted.' }));
+  process.exitCode = 1;
+});
+
+module.exports = { main };

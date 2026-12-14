@@ -87,3 +87,7 @@ metadata stays unknown, not zero. Status refresh preserves unsaved controls.
 See [Keeper structured knowledge](keeper-structured-knowledge.md) for server
 authorization, projection and query contracts. Geometry regressions run with
 `node tests/graph-explorer-ui.js` and are enrolled in `npm run test:keeper`.
+
+The [isolated graph rebuild](graph-rebuild.md) does not change the live
+Explorer graph. Its ontology and staging store are inactive until their
+admission and migration gates have been established.
