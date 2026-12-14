@@ -115,7 +115,9 @@ queued/mapped/noise/unresolved/missing counts and mapped counts by the eight
 types. A concept may yield more than one type; those type counts explicitly
 overlap. Coverage cannot pass an empty manifest, duplicate concept IDs, omitted
 canonical concepts or incomplete processing. The full admitted-source adapter
-is still required; accounting support alone is not a full build.
+is still required; accounting support alone is not a full build. The night
+runner refuses inference before its first batch if that complete concept
+manifest is absent.
 
 The dry-run report must retain the measured feed freshness: **Home Assistant
 last seen 24 Oct; UniFi last seen 11 Dec**. Their deferred refreshes are recorded

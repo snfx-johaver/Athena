@@ -46,6 +46,7 @@ async function main(args = process.argv.slice(2)) {
       if (page.done) break;
       await admitted(() => store.enqueue(page.value));
     }
+    if (!sample) await admitted(() => store.requireConceptManifest());
     for (;;) {
       try {
         const result = await worker.batch({ daytimeSample: sample });
