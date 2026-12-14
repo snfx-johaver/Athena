@@ -428,6 +428,19 @@ async function main() {
     assert.equal(externalReceipt.deviceRestored, true);
     assert.equal(extraChanged, true, 'An unrelated external change is retained, not restored');
     restored = false; deviceOn = false;
+    const derived = { ...driver, publish: async () => {},
+      deviceSnapshot: async () => {
+        const snapshot = await driver.deviceSnapshot();
+        snapshot.lights['light.office_joris'].attributes.entity_id = memberIds;
+        snapshot.lights['light.containing_group'] = { state: deviceOn && !restored ? 'on' : 'off',
+          attributes: { entity_id: ['light.office_joris'] } };
+        return snapshot;
+      } };
+    const derivedReceipt = await runGolden({ driver: derived, output: path.join(directory, 'derived-cleanup.json') });
+    assert.equal(derivedReceipt.turns.length, 20);
+    assert.equal(derivedReceipt.deviceRestored, true);
+    assert.equal(derivedReceipt.unintendedLightChanges, 0);
+    restored = false; deviceOn = false;
     let incorrectRestore = false;
     const tainted = { ...driver, compareDevices: async () => true,
       deviceSnapshot: async () => {
