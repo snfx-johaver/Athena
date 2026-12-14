@@ -66,8 +66,18 @@ It rejects device changes outside device-control questions and passing
 verdicts that contradict routing status or foreground/main-agent boundaries.
 Use the Docker config digest of the tested candidate, not an OCI index digest.
 Changing the candidate or golden set requires another run; do not relabel an
-old receipt with a new build identity. Only an integrated receipt with verified restoration is accepted. The driver must measure device state;
-an absent measurement is not a zero.
+old receipt with a new build identity. Only an integrated receipt with verified
+restoration is accepted. The driver must measure device state; an absent
+measurement is not a zero.
+
+The signed packager records compatible ancestor builds only when Git proves
+that every tracked file is unchanged except `CHANGELOG.md` and the package
+version (all other package fields must match). This permits the normal release
+version/changelog commit without relabeling the measured candidate or repeating
+device commands. For this case also pass `--build-identity PRIVATE_JSON` copied
+from the verified signed target image. The gate distinguishes source equivalence
+from identical-image evidence; client-supplied aliases are never authoritative.
+Runtime, dependency, corpus or other source changes require a new measured run.
 
 This command is a mandatory operator deployment gate, not a change to the host
 updater or its operation journal. An existing stopped updater stays stopped

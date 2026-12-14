@@ -2,8 +2,12 @@
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { verifyGoldenReceipt } = require('../scripts/frost-deploy-gate.cjs');
-const { getBuildIdentity } = require('../lib/buildIdentity');
+const { getBuildIdentity, compatibleSourceBuilds, validateCompatibleBuilds } = require('../lib/buildIdentity');
 const sample = require('./fixtures/frost-route-records.json')[0];
 
 const sourceRevision = 'a'.repeat(40);
@@ -76,4 +80,42 @@ assert.throws(() => getBuildIdentity({
   readFile: () => JSON.stringify({ version: packagedVersion, sourceRevision: 'invented' }),
 }), /does not match/);
 assert.throws(() => getBuildIdentity({ readFile: () => '{broken' }), /unreadable/);
+const target = { ...options, sourceRevision: 'b'.repeat(40), version: '1.2.4',
+  compatibleSourceBuilds: [{ version, sourceRevision }] };
+assert.equal(verifyGoldenReceipt(receipt, target).sourceEquivalent, true);
+assert.throws(() => verifyGoldenReceipt({ ...receipt, build: { ...receipt.build,
+  compatibleSourceBuilds: target.compatibleSourceBuilds } }, { ...target, compatibleSourceBuilds: [] }));
+assert.throws(() => validateCompatibleBuilds([{ version, sourceRevision: 'unproven' }]));
+assert.throws(() => getBuildIdentity({ readFile: () => JSON.stringify({
+  version: packagedVersion, sourceRevision, compatibleSourceBuilds: 'claimed-equivalent',
+}) }), /compatibility/);
+
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'frost-source-'));
+const git = args => execFileSync('git', args, { cwd: directory, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const commit = message => {
+  git(['add', '.']);
+  git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=',
+    'commit', '--quiet', '-m', message]);
+  return git(['rev-parse', 'HEAD']).trim();
+};
+try {
+  git(['init', '--quiet']);
+  const writePackage = (value, dependency = '1.0.0') => fs.writeFileSync(path.join(directory, 'package.json'),
+    JSON.stringify({ version: value, dependencies: { fixture: dependency } }));
+  writePackage('1.2.3');
+  fs.writeFileSync(path.join(directory, 'runtime.js'), 'original runtime');
+  const measured = commit('fixture measured source');
+  writePackage('1.2.4');
+  fs.writeFileSync(path.join(directory, 'CHANGELOG.md'), 'Release notes');
+  const release = commit('fixture release metadata');
+  assert.deepEqual(compatibleSourceBuilds({ sourceRevision: release, git }),
+    [{ version: '1.2.3', sourceRevision: measured }]);
+  writePackage('1.2.5', '2.0.0');
+  const dependencies = commit('fixture changed dependency');
+  assert.deepEqual(compatibleSourceBuilds({ sourceRevision: dependencies, git }), []);
+  fs.writeFileSync(path.join(directory, 'runtime.js'), 'different runtime');
+  const runtime = commit('fixture changed runtime');
+  assert.deepEqual(compatibleSourceBuilds({ sourceRevision: runtime, git }), []);
+} finally { fs.rmSync(directory, { recursive: true }); }
 console.log('Golden deploy gate: valid 20/20 and 18/20; twenty-one failing evidence controls rejected');
+console.log('Source equivalence: real Git metadata-only release accepted; dependency/runtime changes and untrusted aliases rejected');

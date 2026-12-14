@@ -8,6 +8,7 @@ const { pipeline } = require('node:stream/promises');
 const { createGzip } = require('node:zlib');
 const { validateManifest } = require('../lib/platformRelease');
 const { archiveImageId } = require('../lib/platformReleaseArchive');
+const { compatibleSourceBuilds } = require('../lib/buildIdentity');
 
 async function main() {
   const [notesFile, output] = process.argv.slice(2);
@@ -22,6 +23,7 @@ async function main() {
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const tagSha = execFileSync('git', ['rev-parse', `v${version}^{commit}`], { encoding: 'utf8' }).trim();
   if (sha !== tagSha) throw new Error('Only the exact release-tag tree may be packaged');
+  const sourceCompatibility = compatibleSourceBuilds({ sourceRevision: sha });
   const notes = fs.readFileSync(notesFile, 'utf8');
   if (notes.length > 16000) throw new Error('Release notes exceed signed manifest limit');
   fs.mkdirSync(output, { mode: 0o700 });
@@ -29,6 +31,7 @@ async function main() {
   async function image(role, dockerfile, packageFile) {
     const tag = `athena-release-${role}:${version}`;
     command(['build', '--build-arg', `ATHENA_SOURCE_REVISION=${sha}`,
+      '--build-arg', `ATHENA_COMPATIBLE_SOURCE_BUILDS=${JSON.stringify(sourceCompatibility)}`,
       '--label', `org.opencontainers.image.revision=${sha}`, '--label',
       `org.opencontainers.image.version=${version}`, '-f', dockerfile, '-t', tag, '.']);
     const actualVersion = execFileSync('docker', ['run', '--rm', '--network', 'none', '--entrypoint', 'node', tag,

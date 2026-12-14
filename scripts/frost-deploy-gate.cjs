@@ -5,12 +5,14 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { validateRouteRecord } = require('../lib/frost/routeRecord');
 const { checkTurn } = require('../lib/frost/chatGolden');
+const { validateCompatibleBuilds } = require('../lib/buildIdentity');
 
 function requireEvidence(condition, message) {
   if (!condition) throw new Error(`Golden deploy gate: ${message}`);
 }
 
-function verifyGoldenReceipt(receipt, { sourceRevision, version, imageId, goldenSetBytes } = {}) {
+function verifyGoldenReceipt(receipt, { sourceRevision, version, imageId, goldenSetBytes,
+  compatibleSourceBuilds = [] } = {}) {
   requireEvidence(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(sourceRevision || ''), 'exact source revision required');
   requireEvidence(/^\d+\.\d+\.\d+$/.test(version || ''), 'target version required');
   requireEvidence(Buffer.isBuffer(goldenSetBytes), 'golden set bytes required');
@@ -23,11 +25,15 @@ function verifyGoldenReceipt(receipt, { sourceRevision, version, imageId, golden
   requireEvidence(expected.size === 20, 'canonical question IDs must be unique');
   requireEvidence(receipt?.schemaVersion === 1 && receipt.source === 'golden-runner'
     && receipt.phase === 'integrated' && receipt.deviceRestored === true, 'restored integrated runner receipt required');
-  requireEvidence(receipt.build?.sourceRevision === sourceRevision && receipt.build?.version === version,
+  validateCompatibleBuilds(compatibleSourceBuilds);
+  const exactBuild = receipt.build?.sourceRevision === sourceRevision && receipt.build?.version === version;
+  const compatibleBuild = compatibleSourceBuilds.some(build => build.sourceRevision === receipt.build?.sourceRevision
+    && build.version === receipt.build?.version);
+  requireEvidence(exactBuild || compatibleBuild,
     'receipt does not match target build');
   if (imageId !== undefined) {
     requireEvidence(/^sha256:[a-f0-9]{64}$/.test(imageId)
-      && receipt.build.imageId === imageId, 'receipt does not match target image');
+      && (compatibleBuild && !exactBuild || receipt.build.imageId === imageId), 'receipt does not match target image');
   }
   const hash = crypto.createHash('sha256').update(goldenSetBytes).digest('hex');
   requireEvidence(receipt.goldenSetSha256 === hash, 'receipt uses a different golden set');
@@ -78,7 +84,8 @@ function verifyGoldenReceipt(receipt, { sourceRevision, version, imageId, golden
     }
   }
   requireEvidence(receipt.passed === passed && passed >= 18, 'score must be at least eighteen of twenty');
-  return { passed, total: 20, recordCount: 20, sourceRevision, version, runId: receipt.runId };
+  return { passed, total: 20, recordCount: 20, sourceRevision, version, runId: receipt.runId,
+    sourceEquivalent: !exactBuild };
 }
 
 function main(args) {
@@ -86,15 +93,23 @@ function main(args) {
   requireEvidence(receiptFile && flags.length % 2 === 0,
     'usage: frost-deploy-gate.cjs RECEIPT --source-revision SHA --version VERSION [--image-id sha256:...]');
   const options = {};
-  const names = { '--source-revision': 'sourceRevision', '--version': 'version', '--image-id': 'imageId' };
+  const names = { '--source-revision': 'sourceRevision', '--version': 'version', '--image-id': 'imageId',
+    '--build-identity': 'buildIdentityFile' };
   for (let index = 0; index < flags.length; index += 2) {
     const key = names[flags[index]];
     requireEvidence(key && !Object.hasOwn(options, key), 'unknown or repeated argument');
     options[key] = flags[index + 1];
   }
+  if (options.buildIdentityFile) {
+    const identity = JSON.parse(fs.readFileSync(options.buildIdentityFile, 'utf8'));
+    requireEvidence(identity.sourceRevision === options.sourceRevision && identity.version === options.version,
+      'packaged target identity mismatch');
+    options.compatibleSourceBuilds = validateCompatibleBuilds(identity.compatibleSourceBuilds);
+  }
   options.goldenSetBytes = fs.readFileSync(path.join(__dirname, '..', 'tests', 'golden', 'frost-chat.json'));
   const result = verifyGoldenReceipt(JSON.parse(fs.readFileSync(receiptFile, 'utf8')), options);
   console.log(`Golden deploy gate passed: ${result.passed}/${result.total}; twenty real route records; zero unintended device changes`);
+  if (result.sourceEquivalent) console.log('Measured build retained: target has verified metadata-only source equivalence, not the same image identity');
 }
 
 if (require.main === module) {

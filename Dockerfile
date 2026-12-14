@@ -68,7 +68,8 @@ COPY scripts/athena-module-seed.cjs ./scripts/athena-module-seed.cjs
 COPY public/ ./public/
 
 ARG ATHENA_SOURCE_REVISION
-RUN node -e "const fs=require('node:fs');const sourceRevision=process.env.ATHENA_SOURCE_REVISION;if(sourceRevision&&!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(sourceRevision))throw Error('Invalid source revision');if(sourceRevision)fs.writeFileSync('build-identity.json',JSON.stringify({version:require('./package.json').version,sourceRevision}))"
+ARG ATHENA_COMPATIBLE_SOURCE_BUILDS=[]
+RUN node -e "const fs=require('node:fs');const sourceRevision=process.env.ATHENA_SOURCE_REVISION;if(sourceRevision&&!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(sourceRevision))throw Error('Invalid source revision');if(sourceRevision){const compatibleSourceBuilds=require('./lib/buildIdentity').validateCompatibleBuilds(JSON.parse(process.env.ATHENA_COMPATIBLE_SOURCE_BUILDS));fs.writeFileSync('build-identity.json',JSON.stringify({version:require('./package.json').version,sourceRevision,compatibleSourceBuilds}))}"
 
 # Create data directory (will be mounted as volume)
 RUN mkdir -p /app/data
