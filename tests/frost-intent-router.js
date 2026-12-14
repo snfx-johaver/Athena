@@ -177,6 +177,20 @@ async function main() {
     assert.deepEqual(JSON.parse(requests[1][1].body), { text: 'Turn on the office lights.', language: 'en', agent_id: 'home_assistant' });
     assert(requests[3][1].body.includes('area_entities'));
   }
+  const groupedStates = state => [{ entity_id: 'light.office_group', state, attributes: { entity_id: ['light.office'] } },
+    ...states(state)];
+  for (const membershipChanged of [false, true]) {
+    const after = groupedStates('on');
+    if (membershipChanged) after[0].attributes.entity_id = ['light.hall'];
+    const groupResponses = [groupedStates('off'), { response: { response_type: 'action_done',
+      data: { success: [{ type: 'entity', id: 'light.office_group' }], failed: [] }, speech: { plain: { speech: 'Done' } } } }, after];
+    const grouped = createChatSources({ connection: () => ({ url: 'https://ha.example.org/api/mcp/assist', authorization: 'fixture' }),
+      fetchImpl: async () => ({ ok: true, text: async () => JSON.stringify(groupResponses.shift()) }) });
+    const groupResult = await grouped.device('Turn on the office lights.', { signal });
+    assert.equal(groupResult.verified, !membershipChanged);
+    assert.equal(groupResult.effectUnknown, membershipChanged);
+    assert.equal(groupResult.deviceChanges, 2);
+  }
 
   const request = { session: { username: 'operator' }, body: {
     ...input(crypto.randomUUID(), 'What time is it?'), sessionId: crypto.randomUUID(),
