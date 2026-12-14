@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.121.5](https://github.com/snfx-johaver/Athena/compare/v5.121.4...v5.121.5) (2026-12-14)
+
+
+### Fixed
+
+* **docs:** list activity signal regression test ([c9eb934](https://github.com/snfx-johaver/Athena/commit/c9eb93481b0d60f7ad4971970c74045c21904e72))
+* **frost:** isolate read-only activity signal fallback ([eb6828f](https://github.com/snfx-johaver/Athena/commit/eb6828facc782d00c9d6e5f236846295d2a948b3))
+
 ## [5.121.4](https://github.com/snfx-johaver/Athena/compare/v5.121.3...v5.121.4) (2026-12-14)
 
 
