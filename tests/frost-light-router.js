@@ -395,5 +395,56 @@ const fast = { verifyAttempts: 1, verifyDelayMs: 0, sleep: async () => {} };
   assert.equal(BulkLegacy.last.gets, 1500);
   assert.ok(BulkLegacy.last.maxInFlight <= 20);
 
+  // Hue scenes: scope comes from the grouped light on the same registry device, never from names.
+  const hueRun = async (mutate = () => {}, phrase = 'Activate the Hue evening scene') => {
+    const h = fixture();
+    const hueIds = ['light.hue1', 'light.hue2'];
+    hueIds.forEach((id, i) => h.states.set(id, light(id, `Hue bulb ${i}`)));
+    h.states.set('light.hue_room', light('light.hue_room', 'Living room', { is_hue_group: true, hue_type: 'room',
+      lights: ['Hue bulb 0', 'Hue bulb 1'], entity_id: hueIds }));
+    h.states.set('scene.hue_evening', { entity_id: 'scene.hue_evening', state: 'unknown',
+      attributes: { friendly_name: 'Hue evening', group_name: 'Living room', group_type: 'room' } });
+    const entries = [
+      { entity_id: 'scene.hue_evening', platform: 'hue', device_id: 'dev-room', aliases: [] },
+      { entity_id: 'light.hue_room', platform: 'hue', device_id: 'dev-room', aliases: [] },
+      ...hueIds.map((id, i) => ({ entity_id: id, platform: 'hue', device_id: `dev-${i}`, aliases: [] })),
+    ];
+    const base = h.ha.callService;
+    h.ha.callService = async (domain, service, data) => {
+      await base(domain, service, data);
+      if (domain === 'scene') {
+        h.states.get(data.entity_id[0]).state = '2026-12-14T15:00:00+00:00';
+        hueIds.forEach(id => { h.states.get(id).state = 'on'; });
+      }
+    };
+    h.ha.states = async () => structuredClone([...h.states.values()]);
+    h.ha.loadRegistry = async () => ({ states: structuredClone([...h.states.values()]), aliasesAvailable: true, entityRegistry: entries, areaRegistry: [] });
+    mutate(h, entries);
+    const result = await createLightRouter({ ha: h.ha, ...fast }).handle(phrase);
+    return { result, calls: h.calls };
+  };
+  let hue = await hueRun();
+  assert.equal(hue.result.status, 'verified');
+  assert.deepEqual(hue.calls.map(call => call.domain), ['scene']);
+  assert.equal(hue.result.unexpectedChanges?.length || 0, 0);
+  // Fail closed whenever the group linkage or completeness cannot be proven.
+  const unproven = {
+    'not a hue platform': (_, entries) => { entries[0].platform = 'other'; },
+    'no shared device': (_, entries) => { entries[0].device_id = 'dev-other'; },
+    'group not flagged': (h) => { delete h.states.get('light.hue_room').attributes.is_hue_group; },
+    'group unavailable': (h) => { h.states.get('light.hue_room').state = 'unavailable'; },
+    'unregistered member omitted': (h) => { h.states.get('light.hue_room').attributes.entity_id = ['light.hue1']; },
+    'non-light member': (h) => { h.states.get('light.hue_room').attributes.entity_id = ['light.hue1', 'switch.plug']; },
+    'two groups': (h, entries) => {
+      h.states.set('light.hue_room2', light('light.hue_room2', 'Other', { is_hue_group: true, lights: ['x'], entity_id: ['light.hue1'] }));
+      entries.push({ entity_id: 'light.hue_room2', platform: 'hue', device_id: 'dev-room', aliases: [] });
+    },
+  };
+  for (const [label, mutate] of Object.entries(unproven)) {
+    hue = await hueRun(mutate);
+    assert.equal(hue.result.status, 'scene_unverified', label);
+    assert.equal(hue.calls.length, 0, label);
+  }
+
   console.log('frost-light-router: ok');
 })().catch(error => { console.error(error); process.exit(1); });
