@@ -260,11 +260,12 @@ async function main() {
     },
   };
   const wakeContext = {
+    ...resumeContext,
     ...voiceContext,
     nativeConversationMode: true, currentConversationId: 'old', nativeConversationReadOnly: false,
     browserConversationGeneration: 0, historyClearGeneration: 0, pendingConversationCreation: null,
     newConversationBtn: { addEventListener(_name, callback) { newChat = callback; } },
-    nativeAgentSelect: { value: 'main' }, nativeBrowserView: null,
+    nativeAgentSelect: { value: 'main' }, nativeAgents: [], nativeBrowserView: null,
     nativeComposer: { cancelDictation() {}, reset() {}, prepare: () => [] },
     beginHandoffChatSubmission: () => () => {},
     isExplicitBrowserTask: () => false, tryNativeBrowserNavigation: () => null,
@@ -279,6 +280,7 @@ async function main() {
     sharedFetchWithDeadline: async () => ({ ok: true, data: { source: 'athena-wake-communication', items: [] } }),
     window: {
       SNFXNativeAgentModeEnabled: true, SNFXFrostCommandCenterEnabled: true,
+      SNFXChatHistoryState: require('../public/js/chat-history-state'),
       Frost: { voiceController: controller },
       FrostWakeProfiles: require('../public/js/frost/wakeProfiles'),
       sessionStorage: {
@@ -292,9 +294,16 @@ async function main() {
       if (!wakeContext.currentConversationId) wakeContext.currentConversationId = `session-${++created}`;
       return wakeContext.currentConversationId;
     },
-    openConversation: async () => true,
+    renderOlderNativeHistory() {},
+    fetch: async url => ({ ok: true, json: async () => ({
+      conversation: {
+        id: url.split('/').at(-1), native: true, agentId: 'main', messages: [],
+        mode: 'agent', provider: 'openclaw', title: 'Fixture', model: '',
+      },
+    }) }),
   };
-  vm.runInNewContext(shipped('startNativeConversation') + '\n' + wakeBridge[0] + '\n'
+  vm.runInNewContext(shipped('startNativeConversation') + '\n' + shipped('openConversation') + '\n'
+    + wakeBridge[0] + '\n'
     + app.slice(freshStart, freshEnd) + '\n' + voiceStart + '\n' + voiceDispatch[0] + '\n' + wakePanel[0]
     + '\nwindow.__wake = ({' + wakeHandler[0] + '}).onWakeWord;\n' + launcher[0], wakeContext);
   async function assertTurnsStay(trigger) {
@@ -319,11 +328,13 @@ async function main() {
   await assertTurnsStay('main page');
   assert.equal(created, 2, 'wake and main-page opens create separate sessions');
   assert.equal(briefings.length, 2, 'each open plays exactly one briefing');
-  assert.equal(spokenStops, 2, 'each open stops old speech before starting its briefing');
+  assert.equal(wakeContext.browserConversationGeneration, 4,
+    'each real native open advances creation and loaded-conversation generations');
+  assert.equal(spokenStops, 4, 'each wake and native history open stops previous speech');
   newChat();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(wakeContext.currentConversationId, 'session-3', 'manual new chat creates a third session');
-  assert.equal(spokenStops, 3, 'manual new chat still stops previous speech');
+  assert.equal(spokenStops, 6, 'manual new chat and native history open still stop previous speech');
   await wakeContext.window._frostStartVoiceConversation();
   await wakeContext.window._frostTryAgentTask('manual first', {});
   await wakeContext.window._frostTryAgentTask('manual second', {});
@@ -333,6 +344,39 @@ async function main() {
   assert.equal(created, 3);
   assert.equal(await wakeContext.window._frostStartWakeConversation(() => false), false);
   assert.equal(created, 3, 'superseded wake cannot create another session');
+
+  const normalOpenFetch = wakeContext.fetch;
+  function holdNextNativeOpen() {
+    let release, reached;
+    const pending = new Promise(resolve => { release = resolve; });
+    const started = new Promise(resolve => { reached = resolve; });
+    wakeContext.fetch = async url => {
+      wakeContext.fetch = normalOpenFetch;
+      reached();
+      await pending;
+      return normalOpenFetch(url);
+    };
+    return { started, release };
+  }
+  const manualRace = holdNextNativeOpen();
+  const replacedWake = wakeContext.window._frostStartWakeConversation(() => true);
+  await manualRace.started;
+  newChat();
+  await new Promise(resolve => setImmediate(resolve));
+  const manualSession = wakeContext.currentConversationId;
+  manualRace.release();
+  assert.equal(await replacedWake, false, 'manual new chat invalidates a pending wake open');
+  assert.equal(wakeContext.currentConversationId, manualSession, 'stale history cannot replace the manual chat');
+  assert.equal(briefings.length, 2, 'a superseded wake never speaks');
+
+  const closeRace = holdNextNativeOpen();
+  wakeContext.window.__wake({ profileId: 'fixture' });
+  const closedGreeting = assert.rejects(greetingTask, /new wake conversation could not be opened/);
+  await closeRace.started;
+  panelClasses.delete('open');
+  closeRace.release();
+  await closedGreeting;
+  assert.equal(briefings.length, 2, 'closing the panel during native open cancels its briefing');
 
   const dispatchStart = app.indexOf('      function doAgentTask(');
   const dispatchEnd = app.indexOf("        if (taskRuntime === 'openclaw' && !openclawConfigured)", dispatchStart);

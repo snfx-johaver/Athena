@@ -9274,6 +9274,8 @@
         visionPreviousModel = null;
         if (!preserveWakeSpeech) window.Frost?.voiceController?.stopNativeSpeech?.();
         browserConversationGeneration += 1;
+        var creationGeneration = browserConversationGeneration;
+        var openedGeneration;
         if (nativeBrowserView) nativeBrowserView.close();
         nativeComposer.cancelDictation({ resume: true });
         nativeComposer.reset();
@@ -9294,14 +9296,20 @@
         nativeConversationLabel.textContent = assistantText('Frost');
         renderEmptyConversation();
         return ensureConversation('').then(function(id) {
-          if (!id || id !== currentConversationId) throw new Error('Native conversation creation was interrupted.');
-          return openConversation(id).then(function(opened) {
-            if (!opened) throw new Error('Native conversation could not be opened.');
+          if (!id || id !== currentConversationId || creationGeneration !== browserConversationGeneration) {
+            throw new Error('Native conversation creation was interrupted.');
+          }
+          var opening = openConversation(id);
+          openedGeneration = browserConversationGeneration;
+          return opening.then(function(opened) {
+            if (!opened || openedGeneration !== browserConversationGeneration || currentConversationId !== id) {
+              throw new Error('Native conversation could not be opened.');
+            }
           });
         }).then(function() {
           setHistoryDrawer(false);
           inputEl.focus();
-          return true;
+          return preserveWakeSpeech ? function() { return openedGeneration === browserConversationGeneration; } : true;
         }).catch(function(error) {
           historyStatus.hidden = false;
           historyStatus.textContent = error.message || 'Native conversation could not be created.';
@@ -9322,7 +9330,10 @@
           started = ensureConversation('').then(function(id) { return Boolean(id && id === currentConversationId); });
         }
         var generation = browserConversationGeneration;
-        if (!await started || generation !== browserConversationGeneration || (isCurrent && !isCurrent())) return false;
+        var session = await started;
+        if (!session || (isCurrent && !isCurrent())) return false;
+        if (nativeConversationMode) return typeof session === 'function' && session() ? session : false;
+        if (generation !== browserConversationGeneration) return false;
         return function() { return generation === browserConversationGeneration; };
       };
 
