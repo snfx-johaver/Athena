@@ -22,6 +22,26 @@ async function request(options) {
 
 async function main() {
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const startupStart = source.indexOf("    try {\n      const activityServer = require('./lib/frost/graphActivity')");
+  const startupEnd = source.indexOf('    keeperGraphSync?.start();', startupStart);
+  assert(startupStart >= 0 && startupEnd > startupStart, 'activity startup must be inside the listening callback');
+  assert(source.lastIndexOf('server.listen(PORT, () => {', startupStart) >= 0);
+  const startup = source.slice(startupStart, startupEnd + '    keeperGraphSync?.start();'.length);
+  const logs = [];
+  let graphStarted = false;
+  vm.runInNewContext(startup, {
+    require: () => ({ startActivitySocket: () => {
+      throw Object.assign(new Error('Graph activity socket path already exists'), { code: 'ACTIVITY_SOCKET_PATH_EXISTS' });
+    } }),
+    activeFrostRequests: 0,
+    dal: { getPool: () => ({}) },
+    logger: { error: (...args) => logs.push(args) },
+    server: { once: () => { throw new Error('unexpected close handler'); } },
+    keeperGraphSync: { start: () => { graphStarted = true; } },
+  });
+  assert.equal(graphStarted, true, 'socket startup failure must not stop other app startup');
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0][2].code, 'ACTIVITY_SOCKET_PATH_EXISTS');
   const binding = source.match(/function trackFrostChat\(handler\) \{[\s\S]*?\n\}/);
   assert(binding);
   assert.match(source, /app\.post\('\/api\/ai\/chat', aiLimiter, requireAuth, trackFrostChat\(async/);
@@ -113,9 +133,47 @@ async function main() {
       assert.equal(fs.lstatSync(directory).mode & 0o7777, 0o700);
       assert.equal(fs.lstatSync(socketPath).mode & 0o7777, 0o600);
       assert.equal(fs.lstatSync(socketPath).uid, process.getuid());
-      assert.throws(() => startActivitySocket({ ...options, directory }), /already exists/);
+      assert.throws(() => startActivitySocket({ ...options, directory }), { code: 'ACTIVITY_SOCKET_PATH_EXISTS' });
       fail = false;
       assert.equal((await request({ socketPath, path: '/api/frost/activity' })).status, 200);
+      const mainServer = http.createServer((_req, res) => res.end('available'));
+      await new Promise(resolve => mainServer.listen(0, '127.0.0.1', resolve));
+      const mainEndpoint = { host: '127.0.0.1', port: mainServer.address().port, path: '/' };
+      const originalLstat = fs.lstatSync;
+      let afterStartup = false;
+      let resolveListenError;
+      const listenError = new Promise(resolve => { resolveListenError = resolve; });
+      try {
+        fs.lstatSync = function (target, ...args) {
+          if (target === socketPath) throw Object.assign(new Error('simulated bind race'), { code: 'ENOENT' });
+          return originalLstat.call(this, target, ...args);
+        };
+        try {
+          vm.runInNewContext(startup, {
+            require: () => ({ startActivitySocket: settings => startActivitySocket({ ...settings, directory }) }),
+            activeFrostRequests: 0,
+            dal: { getPool: () => options.pool },
+            logger: { error: (_scope, _message, detail) => resolveListenError({ detail, afterStartup }) },
+            server: mainServer,
+            keeperGraphSync: { start() {} },
+          });
+        } finally {
+          fs.lstatSync = originalLstat;
+          afterStartup = true;
+        }
+        let timeout;
+        const observed = await Promise.race([
+          listenError,
+          new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('missing listen error')), 3000); }),
+        ]).finally(() => clearTimeout(timeout));
+        assert.equal(observed.afterStartup, true, 'bind failure must be delivered asynchronously');
+        assert.equal(observed.detail.code, 'EADDRINUSE');
+        assert.equal((await request(mainEndpoint)).body, 'available', 'main listener must survive socket errors');
+        assert.equal((await request({ socketPath, path: '/api/frost/activity' })).status, 200);
+      } finally {
+        fs.lstatSync = originalLstat;
+        await new Promise(resolve => mainServer.close(resolve));
+      }
       if (process.getuid() === 0) {
         const probe = spawn(process.execPath, ['-e', `
           require('node:http').get({ socketPath: ${JSON.stringify(socketPath)}, path: '/api/frost/activity' },
@@ -149,18 +207,19 @@ async function main() {
       await childExit;
       assert.equal(fs.lstatSync(socketPath).isSocket(), true);
       await assert.rejects(request({ socketPath, path: '/api/frost/activity' }), { code: 'ECONNREFUSED' });
-      assert.throws(() => startActivitySocket({ ...options, directory }), /already exists/);
+      assert.throws(() => startActivitySocket({ ...options, directory }), { code: 'ACTIVITY_SOCKET_PATH_EXISTS' });
+      assert.equal(fs.lstatSync(socketPath).isSocket(), true, 'stale socket must not be unlinked');
       fs.unlinkSync(socketPath);
       const symlink = path.join(root, 'symlink');
       fs.symlinkSync(directory, symlink);
-      assert.throws(() => startActivitySocket({ ...options, directory: symlink }), /Unsafe/);
+      assert.throws(() => startActivitySocket({ ...options, directory: symlink }), { code: 'ACTIVITY_SOCKET_UNSAFE_DIRECTORY' });
       fs.chmodSync(directory, 0o755);
-      assert.throws(() => startActivitySocket({ ...options, directory }), /Unsafe/);
+      assert.throws(() => startActivitySocket({ ...options, directory }), { code: 'ACTIVITY_SOCKET_UNSAFE_DIRECTORY' });
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
   } else {
-    assert.throws(() => startActivitySocket(options), /POSIX/);
+    assert.throws(() => startActivitySocket(options), { code: 'ACTIVITY_SOCKET_UNSUPPORTED' });
     console.log('POSIX socket permissions and restart controls skipped on Windows');
   }
   console.log('Graph activity controls passed');
