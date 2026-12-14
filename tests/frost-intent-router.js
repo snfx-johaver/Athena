@@ -428,6 +428,20 @@ async function main() {
     assert.equal(externalReceipt.deviceRestored, true);
     assert.equal(extraChanged, true, 'An unrelated external change is retained, not restored');
     restored = false; deviceOn = false;
+    let incorrectRestore = false;
+    const tainted = { ...driver, compareDevices: async () => true,
+      deviceSnapshot: async () => {
+        const snapshot = await driver.deviceSnapshot();
+        snapshot.externalEvents = [{ source: 'home-assistant-state-events',
+          entityId: memberIds[0], classification: 'EXTERNAL', receivedAt: Date.now() }];
+        if (incorrectRestore) snapshot.lights[memberIds[0]].state = 'on';
+        return snapshot;
+      },
+      restoreDevices: async () => { restored = true; incorrectRestore = true; return { verified: true }; } };
+    const taintedOutput = path.join(directory, 'stale-external.json');
+    await assert.rejects(runGolden({ driver: tainted, output: taintedOutput }), /Original device state not restored/);
+    assert.equal(JSON.parse(fs.readFileSync(taintedOutput, 'utf8')).deviceRestored, false);
+    restored = false; deviceOn = false;
     const switchChange = { ...driver, stopActuationObservation: async (_token, { turnId }) =>
       ({ source: 'home-assistant-service-events', scope: 'all-domains', complete: true, turnId,
         events: [{ domain: 'switch', service: 'turn_on' }] }) };

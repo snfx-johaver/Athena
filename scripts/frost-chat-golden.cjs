@@ -29,6 +29,7 @@ async function runGoldenRun({ driver, output, phase = 'integrated' }) {
   let reconciliationRequired = false;
   let turnInFlight = false;
   const externalEvents = [];
+  const ownedOriginal = new Map();
   const pick = (lights, ids) => Object.fromEntries(ids.filter(id => lights[id]).map(id => [id, lights[id]]));
   const scoped = (snapshot, ids) => ids.length && ids.every(id => snapshot?.lights?.[id]) ? pick(snapshot.lights, ids) : null;
   const settle = async current => {
@@ -41,6 +42,7 @@ async function runGoldenRun({ driver, output, phase = 'integrated' }) {
       receipt.reconciliation = 'Uncaptured light changes require manual reconciliation; ownership is unproven';
     }
     const same = async snapshot => (await driver.compareDevices(structuredClone(before), structuredClone(snapshot))) === true
+      && diffLights(Object.fromEntries(ownedOriginal), pick(snapshot.lights, [...ownedOriginal.keys()])).length === 0
       && diffLights(scoped(before, captured), scoped(snapshot, captured)).every(id => external.has(id));
     receipt.deviceRestored = await same(current);
     if (!receipt.deviceRestored && !restorationAttempted && driver.restoreDevices) {
@@ -79,6 +81,9 @@ async function runGoldenRun({ driver, output, phase = 'integrated' }) {
       const question = { ...structuredClone(original), question: expectedTranscript(original, fixture) };
       const pre = structuredClone(await driver.deviceSnapshot());
       if (pre?.verified !== true || !scoped(pre, captured)) throw new Error('Device state unverified before turn');
+      const targets = scenario?.startsWith('group-') ? fixture.group.memberIds
+        : scenario === 'single-member' ? [fixture.hueEntityId] : scenario === 'outside-on' ? [fixture.outsideLight.entityId] : [];
+      for (const id of targets) if (!ownedOriginal.has(id)) ownedOriginal.set(id, structuredClone(pre.lights[id]));
       const context = { runId: receipt.runId, sessionId: receipt.sessionId, turnId: crypto.randomUUID() };
       const observation = scenario === 'noncontrol' ? await driver.startActuationObservation({ ...context }) : null;
       if (scenario === 'noncontrol' && observation?.available !== true) {
