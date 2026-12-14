@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { checkTurn } = require('../lib/frost/chatGolden');
+const { checkTurn, buildFixture, expectedTranscript, fixtureEntityIds, diffLights, scoreEffect } = require('../lib/frost/chatGolden');
 const corpusFile = path.join(__dirname, '..', 'tests', 'golden', 'frost-chat.json');
 
 async function runGoldenRun({ driver, output, phase = 'integrated' }) {
@@ -24,21 +24,55 @@ async function runGoldenRun({ driver, output, phase = 'integrated' }) {
   const earlier = [];
   let before;
   let restorationAttempted = false;
+  let captured = [];
+  const pick = (lights, ids) => Object.fromEntries(ids.filter(id => lights[id]).map(id => [id, lights[id]]));
+  const scoped = (snapshot, ids) => ids.length && ids.every(id => snapshot?.lights?.[id]) ? pick(snapshot.lights, ids) : null;
+  const settle = async current => {
+    const same = async snapshot => (await driver.compareDevices(before, snapshot)) === true
+      && diffLights(scoped(before, captured), scoped(snapshot, captured)).length === 0;
+    receipt.deviceRestored = await same(current);
+    if (!receipt.deviceRestored && !restorationAttempted && driver.restoreDevices) {
+      restorationAttempted = true;
+      receipt.restoration = await driver.restoreDevices(before, current,
+        { entityIds: captured, runId: receipt.runId, sessionId: receipt.sessionId });
+      current = await driver.deviceSnapshot();
+      receipt.deviceRestored = await same(current);
+    }
+    return receipt.deviceRestored;
+  };
   try {
+    const { fixture, warnings } = buildFixture(await driver.fixture(), await driver.liveRegistry());
+    receipt.fixture = fixture;
+    receipt.warnings = warnings;
+    receipt.unintendedLightChanges = 0;
+    captured = fixtureEntityIds(fixture);
     before = await driver.deviceSnapshot();
-    if (before?.verified !== true) throw new Error('Device starting state unverified');
+    if (before?.verified !== true || !scoped(before, captured)) throw new Error('Device starting state unverified');
     persist();
-    for (const question of questions) {
+    for (const original of questions) {
+      const question = { ...original, question: expectedTranscript(original, fixture) };
+      const scenario = question.expected.deviceScenario;
+      const pre = scenario ? await driver.deviceSnapshot() : null;
+      if (scenario && (pre?.verified !== true || !scoped(pre, captured))) throw new Error('Device state unverified before turn');
       const result = await driver.turn(question, { turnId: crypto.randomUUID() });
       const turnId = result.turnId || result.record?.turnId;
       if (!turnId) throw new Error('Actual UI turn identity unavailable');
       const observed = await driver.records(turnId);
       if (observed) Object.assign(result, observed);
-      const failures = checkTurn(question, result, earlier);
+      let effect = null;
+      if (scenario) {
+        const post = await driver.deviceSnapshot();
+        if (post?.verified !== true || !scoped(post, captured)) throw new Error('Unknown device effect; reconcile before continuing');
+        const changed = diffLights(pre.lights, post.lights);
+        const ids = [...new Set([...captured, ...changed])];
+        effect = { before: pick(pre.lights, ids), after: pick(post.lights, ids) };
+      }
+      const failures = checkTurn(question, { ...result, fixture, effect }, earlier);
       if (result.record?.turnId !== turnId || result.record?.sessionId !== receipt.sessionId) failures.push('turn-binding');
+      if (scenario) receipt.unintendedLightChanges += scoreEffect(scenario, fixture, effect).unintended.length;
       receipt.turns.push({ questionId: question.id, turnId, passed: !failures.length,
         source: result.source, record: result.record || null, assertions: failures,
-        answer: result.answer || '', grounding: result.grounding || [],
+        answer: result.answer || '', grounding: result.grounding || [], effect,
         deviceVerified: result.deviceVerified === true });
       if (!failures.length) receipt.passed++;
       if (result.record) receipt.recordCount++;
@@ -48,16 +82,7 @@ async function runGoldenRun({ driver, output, phase = 'integrated' }) {
       persist();
       if (result.effectUnknown) throw new Error('Unknown device effect; reconcile before continuing');
     }
-    let after = await driver.deviceSnapshot();
-    receipt.deviceRestored = await driver.compareDevices(before, after);
-    if (!receipt.deviceRestored && driver.restoreDevices) {
-      restorationAttempted = true;
-      receipt.restoration = await driver.restoreDevices(before, after);
-      after = await driver.deviceSnapshot();
-      receipt.deviceRestored = await driver.compareDevices(before, after);
-    }
-    if (receipt.deviceRestored !== true) throw new Error('Original device state not restored');
-    receipt.finishedAt = new Date().toISOString();
+    if (await settle(await driver.deviceSnapshot()) !== true) throw new Error('Original device state not restored');    receipt.finishedAt = new Date().toISOString();
     persist();
     if (phase === 'integrated' && receipt.recordCount === 20) {
       const saved = await driver.saveSummary(receipt);
@@ -69,14 +94,7 @@ async function runGoldenRun({ driver, output, phase = 'integrated' }) {
     receipt.incomplete = true;
     if (before?.verified === true) {
       try {
-        let current = await driver.deviceSnapshot();
-        receipt.deviceRestored = await driver.compareDevices(before, current);
-        if (!receipt.deviceRestored && !restorationAttempted && driver.restoreDevices) {
-          restorationAttempted = true;
-          receipt.restoration = await driver.restoreDevices(before, current);
-          current = await driver.deviceSnapshot();
-          receipt.deviceRestored = await driver.compareDevices(before, current);
-        }
+        await settle(await driver.deviceSnapshot());
         receipt.reconciliation = receipt.deviceRestored ? 'Original state verified' : 'Original state not restored';
       } catch {
         receipt.deviceRestored = false;
@@ -104,7 +122,7 @@ if (require.main === module) {
       .then(receipt => {
         console.log(JSON.stringify({ passed: receipt.passed, total: receipt.total, recordCount: receipt.recordCount,
           unintendedDeviceChanges: receipt.unintendedDeviceChanges }));
-        if (receipt.passed < 18 || receipt.recordCount !== 20 || receipt.unintendedDeviceChanges) process.exitCode = 1;
+        if (receipt.passed < 18 || receipt.recordCount !== 20 || receipt.unintendedDeviceChanges || receipt.unintendedLightChanges) process.exitCode = 1;
       }).catch(() => { console.error('Golden run incomplete; inspect private receipt. No success recorded.'); process.exitCode = 1; });
   }
 }

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { validateRouteRecord } = require('../lib/frost/routeRecord');
-const { checkTurn } = require('../lib/frost/chatGolden');
+const { checkTurn, expectedTranscript, validateFixture } = require('../lib/frost/chatGolden');
 const { validateCompatibleBuilds } = require('../lib/buildIdentity');
 
 function requireEvidence(condition, message) {
@@ -49,7 +49,10 @@ function verifyGoldenReceipt(receipt, { sourceRevision, version, imageId, golden
     'complete run timestamps required');
   requireEvidence(receipt.total === 20 && receipt.recordCount === 20
     && Array.isArray(receipt.turns) && receipt.turns.length === 20, 'all twenty route records required');
-  requireEvidence(receipt.unintendedDeviceChanges === 0, 'unintended device changes observed or unmeasured');
+  requireEvidence(receipt.unintendedDeviceChanges === 0 && receipt.unintendedLightChanges === 0,
+    'unintended device changes observed or unmeasured');
+  let fixture;
+  try { fixture = validateFixture(receipt.fixture); } catch { requireEvidence(false, 'live-registry acceptance fixture required'); }
   const turnIds = new Set();
   const questionIds = new Set();
   const earlierAnswers = [];
@@ -62,7 +65,9 @@ function verifyGoldenReceipt(receipt, { sourceRevision, version, imageId, golden
     questionIds.add(turn.questionId);
     const record = validateRouteRecord(turn.record);
     requireEvidence(turn.source === 'telemetry', 'sample or unproven route evidence rejected');
-    requireEvidence(record.transcript === question.question, 'canonical question text required');
+    let transcript;
+    try { transcript = expectedTranscript(question, fixture); } catch { transcript = null; }
+    requireEvidence(record.transcript === transcript, 'canonical question text required');
     requireEvidence(record.turnId === turn.turnId && !turnIds.has(turn.turnId)
       && record.sessionId === receipt.sessionId, 'turn correlation mismatch');
     turnIds.add(turn.turnId);
@@ -75,7 +80,7 @@ function verifyGoldenReceipt(receipt, { sourceRevision, version, imageId, golden
     requireEvidence(record.deviceChanges === 0 || question.expected.category === 'device',
       'device change outside control question');
     requireEvidence(typeof turn.answer === 'string', 'actual answer required');
-    const failures = checkTurn(question, turn, earlierAnswers);
+    const failures = checkTurn(question, { ...turn, fixture }, earlierAnswers);
     requireEvidence(turn.passed === (failures.length === 0), 'verdict does not match measured assertions');
     earlierAnswers.push({ category: question.expected.category, answer: turn.answer.trim() });
     if (turn.passed) {
