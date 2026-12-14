@@ -15,6 +15,29 @@ const { validateRouteRecord } = require('../lib/frost/routeRecord');
 const { checkTurn, runGolden } = require('../scripts/frost-chat-golden.cjs');
 
 async function main() {
+  const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const binding = server.slice(server.indexOf("app.post('/api/frost/chat-turn'"))
+    .match(/service: (async \(\.\.\.args\) => \{[\s\S]*?\n    \}),/);
+  assert(binding, 'Foreground Chat must participate in the existing worker admission counter');
+  const pending = [];
+  const context = vm.createContext({
+    activeFrostRequests: 0,
+    frostChatTurnService: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+  });
+  const foregroundService = vm.runInContext(`(${binding[1]})`, context);
+  const successful = foregroundService();
+  const controller = new AbortController();
+  const cancelled = foregroundService({}, { signal: controller.signal });
+  assert.equal(context.activeFrostRequests, 2);
+  pending[0].resolve('Actual answer');
+  assert.equal(await successful, 'Actual answer');
+  assert.equal(context.activeFrostRequests, 1);
+  controller.abort();
+  assert.equal(context.activeFrostRequests, 1, 'Cancellation must await actual service settlement');
+  pending[1].reject(new Error('Actual cancellation settled'));
+  await assert.rejects(cancelled, /Actual cancellation settled/);
+  assert.equal(context.activeFrostRequests, 0);
+
   const controls = [
     'Turn on the office lights.', 'Turn off the kitchen light.', 'Switch the bedroom lamp on.',
     'Dim the living room lights to 30 percent.', 'Set the thermostat to 20 degrees.',

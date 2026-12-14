@@ -9333,7 +9333,11 @@ const frostChatTurnService = require('./lib/frost/chatTurn').createChatTurnServi
 });
 app.post('/api/frost/chat-turn', aiLimiter, requireAuth, verifyCsrfUnsafe,
   require('./lib/frost/chatTurn').createChatTurnHandler({
-    service: frostChatTurnService,
+    service: async (...args) => {
+      activeFrostRequests++;
+      try { return await frostChatTurnService(...args); }
+      finally { activeFrostRequests--; }
+    },
     existingRecord: (turnId, options) => require('./lib/frost/routeRecordStore')
       .createRouteRecordStore({ pool: dal.getPool() }).get(turnId, options),
     saveHistory: (owner, sessionId, input, result) => require('./lib/frost/chatHistory')
