@@ -107,6 +107,123 @@ transport availability and staging identity remain separate from this
 source-only client. No runtime activation is claimed. Explorer switching
 remains OPEN for E4.
 
+## Retained message sources and restart contract
+
+`lib/keeperGraphMessageSources.js` uses the existing `keeperContentSources`
+authority/version SQL, not a second message store. It reads the configured
+live graph **only** to capture an exact, positive legacy-node census and its
+successful `keeper.graph_sync_state` receipt. Current asserted private
+`athena:communications` metadata must identify every conversation, address and
+channel. `captureLegacyManifest()` permits read-only operator inspection;
+`prepareLegacyManifest()` seals that manifest in the staging ledger. It cannot
+replace a sealed manifest or silently choose another owner or live graph.
+
+Enumeration admits retained, connected, private email/Signal/WhatsApp messages
+in those conversations, ingested no later than manifest capture. Every legacy
+node must have authorized retained evidence; missing evidence is an explicit
+conflict, never a successful empty build. The queue contains versioned
+references and old-node IDs, not copied message bodies. Full bodies are split
+losslessly into 4,000-Unicode-code-point fragments with bounded attribution;
+all fragments have separate stable IDs and versions. Oversized attribution or
+more than 20 exact identifiers fails explicitly instead of dropping data.
+Empty iterable pages are read-only activity checkpoints, not completion.
+
+Reads, enqueue, precommit checks and pre/post-run audits revalidate source
+authority, retention, version, attribution and canonical old-node pointers.
+Changing or revoking a source stops the run, including when a previously
+completed item changed. Restart reuses the same sealed manifest and run UUID;
+identical references do not replace committed receipts or replay completed
+items. A different evidence version cannot overwrite that run's queue.
+Keep the authoritative corpus and run ledger: this worker does not make an
+independent archival copy or exempt sources from their retention rules.
+
+Valid extraction with no actual edge evidence for an old node creates an
+`unmapped_legacy_evidence` Curator proposal with source/version/hash references,
+not a fabricated edge or a noise receipt. The report separates covered old
+IDs from unresolved source fragments. Coverage requires a nonempty manifest,
+all old IDs mapped and every queued legacy fragment completed with edge
+evidence; one early edge cannot hide unprocessed fragments. Curator review and
+Explorer acceptance remain separate gates.
+
+## Private runtime and actual host scheduling
+
+The built-in night adapter is invoked with:
+
+```sh
+NODE_PATH=/app/node_modules node "$WORKER_ROOT/scripts/keeper-graph-rebuild.js" --config "$PRIVATE_CONFIG"
+```
+
+`lib/keeperGraphRuntime.js` accepts an absolute, regular mode-0600 JSON file
+owned by the worker UID, with **exactly** these fields:
+`owner`, `communicationOwner`, `runId`, `liveGraph`, `expectedLegacyCount`,
+`timeZone`, `modelBaseUrl`, `socketPath`. Bind them from coordinated existing
+owner/source/graph inventory, a stable staging-run UUID, a fresh explicit
+positive census and the actual deployed socket receipt. Do not copy instance
+values into source. The pool reuses existing `PG_HOST`, `PG_PORT`,
+`PG_DATABASE`, `PG_USER`, `PG_PASSWORD` from the app environment, at most two
+connections and bounded SQL/connection timeouts. No credentials are created
+or added to the JSON. Configuration startup outside the window refuses before
+opening PostgreSQL; preparation/audit retries also stop at the window end.
+
+The stock app image does not package this optional CLI. After coordinator
+clearance, place a checksum-verified immutable source bundle beneath an
+**existing persistent app data mount**, preserving `lib/` and `scripts/`
+relative paths. Include the CLI and the local dependency closure of
+`keeperGraphRuntime`, `keeperGraphMessageSources`, `keeperGraphRebuild`,
+`keeperGraphRebuildStore`, `keeperGraphActivity`, `keeperContentSources`,
+`keeperInventory`, `keeperKnowledge`, `communicationCorpusRepository` and
+`communicationPhoneIdentity.cjs`. Use the existing `/app/node_modules`; do not
+install dependencies into production or replace the application image.
+Keep source readable and configuration/receipts private to the verified app
+UID. Never modify the updater, application startup or `operation.json`.
+
+The supported operator route is the host's **existing cron**, a host `flock`
+and `docker exec` into the selected original app namespace as that same numeric
+UID. Read-only host discovery must verify cron/flock, app persistence, host
+timezone and the **in-container** `timeout` utility before installation.
+Use a private once-only wrapper with operator-bound `RUN_DATE`, `END_EPOCH`,
+`APP`, `WORKER_UID`, `WORKER_ROOT`, `PRIVATE_CONFIG`, `LOCK` and receipt paths.
+These are private existing-instance inputs, not repository defaults:
+
+```sh
+set -eu
+umask 077
+test "$(date +%F)" = "$RUN_DATE" || { echo "Refusing an unapproved run date" >&2; exit 1; }
+remaining=$((END_EPOCH - $(date +%s)))
+test "$remaining" -gt 0 || exit 1
+exec flock -n "$LOCK" docker exec --user "$WORKER_UID" \
+  --env NODE_PATH=/app/node_modules "$APP" \
+  timeout -s TERM -k 5 "$remaining" \
+  node "$WORKER_ROOT/scripts/keeper-graph-rebuild.js" --config "$PRIVATE_CONFIG"
+```
+
+`END_EPOCH` is the approved date's 06:00 in the explicit local timezone.
+The cron entry runs the wrapper at 01:00 on that date (host timezone verified
+against the configured zone), with separate private stdout/stderr. Preserve
+the prior crontab, add only this owned entry, read it back and retain its exact
+source/config checksum, app/UID/mount pins and date/window in the receipt.
+Its private crontab form is `0 1 DAY MONTH * /absolute/private/wrapper.sh
+1>>/absolute/private/stdout 2>>/absolute/private/stderr`; substitute the approved
+day/month and shell-quoted verified paths on **one** cron line. The wrapper's
+date guard also rejects another year. Read the resulting crontab back before
+claiming a scheduled worker.
+Do not install an enabled job until signal deployment, staging identity and
+final source are coordinated. A timer around the **Docker client** alone is
+insufficient: the deadline must run inside the container so a killed client
+cannot leave inference running after 06:00.
+
+Before activation, verify the actual socket's path/UID/modes without creating
+a replacement credential or calling Chat/models. The job still fails closed
+on unavailable activity. At 01:00 verify the real process/ledger and its
+staging-only graph; cron text alone is not proof of execution. A timeout,
+failed manifest/audit, unresolved evidence or absent final report is not a
+completed build. An interrupted item resumes from its expired lease; committed
+items remain committed. Remove only the owned cron entry after the approved
+one-time run; retain source, private receipts and ledger for review/resume.
+
+The app's conversation continuation remains separate: it neither installs this
+worker nor proves that the host job exists or has run.
+
 ## Legacy concept scope
 
 All **3,369** baseline Keeper `concept` entities must enter the same extraction
@@ -198,6 +315,9 @@ worker and resume after idle. The focused test covers that with a typed fake
 endpoint and verifies that completed items are not repeated. The real 20-item
 schema sample, 20-person duplicate check and post-migration Explorer acceptance
 remain separate pending work.
-`node tests/keeper-graph-rebuild.js` covers deterministic schema, exact
-dedup and injected polling/preemption controls only. It is not any of those live
-acceptances. No broad suite or repeat live samples are implied.
+`node tests/keeper-graph-rebuild.js` covers deterministic schema, exact dedup,
+injected polling/preemption, disposable PostgreSQL queue/source authority,
+lossless Unicode fragments, immutable resume/version conflicts, revocation/
+expiry and unresolved-evidence receipts. Its AGE census boundary is injected;
+it does not qualify actual AGE writes or any of those live acceptances.
+No broad suite or repeat live samples are implied.

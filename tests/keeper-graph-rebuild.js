@@ -7,6 +7,10 @@ const { prepareSources, validateExtraction, deduplicate, whileIdle, createExtrac
   inNightWindow, createGraphRebuildWorker, EMBEDDING_MODEL } = require('../lib/keeperGraphRebuild');
 const { createGraphActivityPoller } = require('../lib/keeperGraphActivity');
 const { createGraphRebuildStore } = require('../lib/keeperGraphRebuildStore');
+const { createGraphMessageSources } = require('../lib/keeperGraphMessageSources');
+const { validateGraphConfig } = require('../lib/keeperGraphRuntime');
+const { applyKeeperMigration } = require('../migrate/keeperMigration');
+const { createCommunicationCorpusRepository } = require('../lib/communicationCorpusRepository');
 
 async function nightScopeTests() {
   const db = new PGlite();
@@ -46,7 +50,7 @@ async function nightScopeTests() {
     await db.exec(`CREATE SCHEMA keeper; CREATE SCHEMA keeper_rebuild;
       CREATE TABLE keeper.entities(id uuid PRIMARY KEY,owner text NOT NULL,kind text NOT NULL);
       CREATE TABLE keeper_rebuild.runs(id uuid PRIMARY KEY,owner text,campaign text,graph_name text,mode text,
-        sample_ids text[],scope text CHECK(scope IN ('full','messages_only')));
+        sample_ids text[],scope text CHECK(scope IN ('full','messages_only')),legacy_manifest jsonb);
       CREATE TABLE keeper_rebuild.sources(run_id uuid,source_id text,source_version text,source_at timestamptz,
         old_node_ids jsonb,legacy_kind text,legacy_entity_id uuid,state text DEFAULT 'pending',
         lease_id uuid,lease_until timestamptz,reason text,PRIMARY KEY(run_id,source_id));`);
@@ -89,6 +93,154 @@ async function nightScopeTests() {
     assert.ok(claim.records.some(record => record.legacy_kind === 'concept'));
     await store.release(claim, { reason: 'paused' });
     console.log('PASS: PostgreSQL queue selects only message kinds for empty/partial concept manifests, pins restart scope, and admits complete concepts in batches <=20 (no AGE write claim)');
+  } finally { await db.close(); }
+}
+
+async function retainedSourceTests() {
+  const db = new PGlite();
+  const query = (sql, params) => params === undefined
+    ? db.exec(sql).then(results => results.at(-1)) : db.query(sql, params);
+  const pool = { query, connect: async () => ({ query, release() {} }) };
+  const owner = 'private', communicationOwner = 'communication:fixture', runId = randomUUID();
+  const liveGraph = 'k_' + 'a'.repeat(60), sourceId = randomUUID(), address = 'alex@example.test';
+  const body = '🙂'.repeat(4001) + 'Retained project delivery detail. '.repeat(280) + '\nFinal retained evidence.';
+  try {
+    await applyKeeperMigration(pool);
+    const corpus = createCommunicationCorpusRepository(pool);
+    await corpus.ensureSchema();
+    await query("INSERT INTO keeper.owners(owner) VALUES($1)", [owner]);
+    await query(`INSERT INTO communication_sources
+      (id,owner,account_id,source_type,provider,label,implementation,enabled,connected)
+      VALUES($1,$2,'fixture','email','fixture','Mail','fixture',true,true)`, [sourceId, communicationOwner]);
+    const inserted = await corpus.upsert(communicationOwner, sourceId, { externalId: 'message-1',
+      conversation: { externalId: 'thread-1', title: 'Re: Delivery' }, subject: 'Re: Delivery', text: body,
+      sender: address, timestamp: new Date(Date.now() - 60000).toISOString(),
+      participants: [{ identity: address, name: 'Alex', role: 'sender' }] });
+    const message = (await query('SELECT id,conversation_id FROM communication_messages WHERE id=$1', [inserted.id])).rows[0];
+    const nodes = [
+      { id: randomUUID(), kind: 'conversation', conversation_id: message.conversation_id },
+      { id: randomUUID(), kind: 'communication_address', identity: address },
+      { id: randomUUID(), kind: 'messaging_channel' },
+    ];
+    for (const node of nodes) {
+      const observation = randomUUID();
+      await query("INSERT INTO keeper.entities(owner,id,kind,name) VALUES($1,$2,'concept','Legacy fixture')", [owner, node.id]);
+      await query(`INSERT INTO keeper.observations(owner,id,entity_id,predicate,kind,revision)
+        VALUES($1,$2,$3,'source_metadata','fact',1)`, [owner, observation, node.id]);
+      await query(`INSERT INTO keeper.revisions
+        (owner,observation_id,revision,value,status,source_system,source_key,observed_at,valid_from)
+        VALUES($1,$2,1,$3::jsonb,'asserted','athena:communications',$4,now(),now())`,
+      [owner, observation, JSON.stringify({ category: node.kind, visibility: 'private',
+        canonical_source: 'athena:communications', communication_source_id: sourceId,
+        conversation_id: node.conversation_id || null, identity: node.identity || null }), node.id]);
+    }
+    await query(`INSERT INTO keeper.graph_sync_state(owner,graph_name,revision,source_fingerprint,
+      entity_count,relationship_count,timestamped_relationship_count,provenance_relationship_count)
+      VALUES($1,$2,$3,$3,3,0,0,0)`, [owner, liveGraph, 'b'.repeat(64)]);
+    await db.exec(`CREATE SCHEMA keeper_rebuild;
+      CREATE TABLE keeper_rebuild.runs(id uuid PRIMARY KEY,owner text,campaign text,graph_name text,mode text,
+        sample_ids text[],scope text,legacy_manifest jsonb);
+      CREATE TABLE keeper_rebuild.sources(run_id uuid,source_id text,source_version text,source_at timestamptz,
+        old_node_ids jsonb,legacy_kind text,legacy_entity_id uuid,disposition jsonb,state text DEFAULT 'pending',
+        lease_id uuid,lease_until timestamptz,reason text,PRIMARY KEY(run_id,source_id));
+      CREATE TABLE keeper_rebuild.curator(run_id uuid,id text,proposal jsonb,state text DEFAULT 'pending',
+        PRIMARY KEY(run_id,id));
+      CREATE TABLE keeper_rebuild.evidence_map(run_id uuid,old_node_id text,edge_id text,source_id text);
+      CREATE TABLE keeper_rebuild.nodes(run_id uuid,type text);
+      CREATE TABLE keeper_rebuild.edges(run_id uuid);`);
+    const options = { pool, owner, runId, communicationOwner, liveGraph, expectedLegacyCount: 3,
+      readLegacyNodes: async () => nodes.map(node => ({ id: node.id, kind: node.kind })) };
+    const adapter = createGraphMessageSources(options);
+    const store = createGraphRebuildStore({ pool, owner, runId, mode: 'night', ...adapter });
+    await query(`INSERT INTO keeper_rebuild.runs(id,owner,campaign,graph_name,mode)
+      VALUES($1,$2,'graph-rebuild-20261214',$3,'night')`, [runId, owner, store.graph]);
+    assert.throws(() => createGraphMessageSources({ ...options, expectedLegacyCount: 0 }), /positive bounded/);
+    await assert.rejects(createGraphMessageSources({ ...options, readLegacyNodes: async () => [] })
+      .captureLegacyManifest(), /expected 3, observed 0/);
+    await adapter.prepareLegacyManifest(store);
+    const refs = [];
+    for await (const page of adapter.listSources()) refs.push(...page);
+    assert.ok(refs.length > 1, 'long messages must be split, never silently truncated');
+    assert.ok(refs.every(ref => !Object.hasOwn(ref, 'content')), 'staging queue must not copy message bodies');
+    const records = await adapter.readSources(refs);
+    assert.equal(records.map(record => record.content.split(/\nBody segment \d+\/\d+:\n/)[1]).join(''), body);
+    assert.equal([...records[0].content.split(/\nBody segment \d+\/\d+:\n/)[1]].length, 4000);
+    assert.ok(records.every(record => record.content.length <= 12000));
+    assert.deepEqual(new Set(records.flatMap(record => record.old_node_ids)), new Set(nodes.map(node => node.id)));
+    assert.ok(records[0].identifiers.some(id => id.namespace === 'email' && id.key === address));
+    await store.enqueue(refs);
+    const resumed = createGraphMessageSources({ ...options,
+      readLegacyNodes: async () => assert.fail('resume must use the sealed manifest, not recapture live nodes') });
+    await resumed.prepareLegacyManifest(store);
+    const sealed = await store.legacyManifest();
+    await assert.rejects(store.saveLegacyManifest({ ...sealed,
+      captured_at: new Date(Date.parse(sealed.captured_at) + 1).toISOString() }), /sealed legacy manifest/);
+    assert.deepEqual(await store.legacyManifest(), sealed);
+    const resumedRefs = [];
+    for await (const page of resumed.listSources()) resumedRefs.push(...page);
+    assert.deepEqual(resumedRefs, refs);
+    await store.enqueue(resumedRefs);
+    assert.equal((await resumed.auditSources()).authorized_message_sources, refs.length);
+    await assert.rejects(createGraphMessageSources({ ...options, expectedLegacyCount: 4 })
+      .prepareLegacyManifest(store), /manifest is unavailable/);
+
+    await store.selectNightScope();
+    const claim = await store.claim({ limit: 20, daytimeSample: false });
+    const result = await store.commit({ ...claim, records: [claim.records[0]] },
+      { nodes: [], edges: [], review: [] }, { signal: new AbortController().signal });
+    assert.equal(result.curator, 1, 'edge-free legacy evidence must go to review, not vanish as noise');
+    await store.release(claim, { reason: 'paused' });
+    const report = await store.report();
+    assert.equal(report.legacy_evidence.total, 3);
+    assert.equal(report.legacy_evidence.mapped, 0);
+    assert.equal(report.legacy_evidence.coverage_complete, false);
+    for (const node of nodes) await query(`INSERT INTO keeper_rebuild.evidence_map
+      (run_id,old_node_id,edge_id,source_id) VALUES($1,$2,'prior-edge-fixture',$3)`, [runId, node.id, refs[0].source_id]);
+    const partial = await store.report();
+    assert.equal(partial.legacy_evidence.mapped, 3);
+    assert.equal(partial.legacy_evidence.unresolved_sources, refs.length);
+    assert.equal(partial.legacy_evidence.coverage_complete, false,
+      'one edge mapping each old ID cannot hide unresolved or unprocessed message fragments');
+    const proposal = (await query('SELECT proposal FROM keeper_rebuild.curator')).rows[0].proposal;
+    assert.equal(proposal.reason, 'unmapped_legacy_evidence');
+    assert.deepEqual(new Set(proposal.old_node_ids), new Set(nodes.map(node => node.id)));
+    assert.equal(proposal.evidence[0].snippet_hash.length, 64);
+    await query('UPDATE communication_messages SET body=$2 WHERE id=$1', [message.id, 'Changed retained body.']);
+    assert.equal(await resumed.sourceCurrent(refs[0]), false);
+    await assert.rejects(resumed.readSources(refs), /changed, expired/);
+    const changed = [];
+    for await (const page of resumed.listSources()) changed.push(...page);
+    await assert.rejects(store.enqueue(changed), /cannot replace its evidence version/);
+    await query('UPDATE communication_messages SET body=$2 WHERE id=$1', [message.id, body]);
+    for (const [apply, restore] of [
+      ["UPDATE communication_messages SET expires_at=now()-interval '1 second'", "UPDATE communication_messages SET expires_at=now()+interval '1 day'"],
+      ["UPDATE communication_sources SET connected=false", 'UPDATE communication_sources SET connected=true'],
+      [`UPDATE communication_messages SET metadata='{"trust_domain":"work"}'`, "UPDATE communication_messages SET metadata='{}'"],
+      ['UPDATE communication_messages SET deleted=true', 'UPDATE communication_messages SET deleted=false'],
+    ]) {
+      await db.exec(apply);
+      assert.equal(await resumed.sourceCurrent(refs[0]), false);
+      await assert.rejects(resumed.readSources(refs), /no longer authorized/);
+      await assert.rejects(resumed.auditSources(), /no longer authorized/);
+      const drain = async () => { for await (const page of resumed.listSources()) assert.equal(page.length, 0); };
+      await assert.rejects(drain(), /without retained authorized message evidence/);
+      await db.exec(restore);
+    }
+    await db.exec("UPDATE communication_participants SET display_name='Changed attribution'");
+    assert.equal(await resumed.sourceCurrent(refs[0]), false);
+    await db.exec("UPDATE communication_participants SET display_name='Alex'");
+    await assert.rejects(createGraphMessageSources({ ...options, owner: 'another-owner' }).readSources(refs),
+      /authorized owner/);
+    await db.exec("UPDATE keeper.revisions SET status='retracted'");
+    await assert.rejects(resumed.readSources(refs), /missing, withdrawn or ambiguous/);
+    await db.exec("UPDATE keeper.revisions SET status='asserted'");
+    await assert.rejects(resumed.auditSources(AbortSignal.abort(new Error('stop audit'))), /stop audit/);
+    const config = { owner, communicationOwner, runId, liveGraph, expectedLegacyCount: 3,
+      timeZone: 'Europe/Amsterdam', modelBaseUrl: 'http://127.0.0.1:11434',
+      socketPath: require('node:path').resolve('fixture-activity.sock') };
+    assert.equal(validateGraphConfig(config), config);
+    assert.throws(() => validateGraphConfig({ ...config, password: 'not-an-accepted-config-field' }), /exact private/);
+    console.log('PASS: retained/versioned PostgreSQL sources preserve full Unicode chunks and all legacy IDs, resume without replacement, reject revocation/expiry, and retain unmapped evidence in Curator (AGE census boundary simulated)');
   } finally { await db.close(); }
 }
 
@@ -228,6 +380,7 @@ async function main() {
     headers: () => ({}) }), /loopback/);
   console.log('PASS: one simulated active turn pauses polling worker between items and idle resumes without replay; unknown/unreachable fails closed');
   await nightScopeTests();
+  await retainedSourceTests();
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

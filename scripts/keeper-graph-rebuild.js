@@ -6,12 +6,17 @@ const { createExtractor, createEmbedder, createGraphRebuildWorker, EMBEDDING_MOD
   inNightWindow, whileIdle } = require('../lib/keeperGraphRebuild');
 const { createGraphRebuildStore } = require('../lib/keeperGraphRebuildStore');
 const { createGraphActivityPoller } = require('../lib/keeperGraphActivity');
+const { readGraphConfig, createGraphRuntime } = require('../lib/keeperGraphRuntime');
 
 async function main(args = process.argv.slice(2)) {
-  if (args.length !== 2 || args[0] !== '--adapter' || !path.isAbsolute(args[1])) {
-    throw new Error('Usage: node scripts/keeper-graph-rebuild.js --adapter ABSOLUTE_PRIVATE_ADAPTER_PATH');
+  if (args.length !== 2 || !['--adapter', '--config'].includes(args[0]) || !path.isAbsolute(args[1])) {
+    throw new Error('Usage: node scripts/keeper-graph-rebuild.js --config ABSOLUTE_PRIVATE_JSON (or --adapter ABSOLUTE_PRIVATE_ADAPTER_PATH)');
   }
-  const adapter = require(args[1]);
+  const config = args[0] === '--config' ? await readGraphConfig(args[1]) : null;
+  if (config && !inNightWindow(new Date(), config.timeZone)) {
+    throw new Error('Night build cannot start outside 01:00-06:00 in the configured local timezone');
+  }
+  const adapter = config ? createGraphRuntime(config) : require(args[1]);
   const activity = adapter.activity || (adapter.activityHttp && createGraphActivityPoller(adapter.activityHttp));
   for (const method of ['listSources', 'readSources', 'sourceCurrent']) {
     if (typeof adapter[method] !== 'function') throw new Error(`Private source adapter is missing ${method}`);
@@ -30,6 +35,11 @@ async function main(args = process.argv.slice(2)) {
     timeZone: adapter.timeZone });
   async function admitted(action) {
     for (;;) {
+      if (!sample && !inNightWindow(new Date(), adapter.timeZone)) {
+        const error = new Error('Night staging window ended');
+        error.code = 'GRAPH_REBUILD_WINDOW_ENDED';
+        throw error;
+      }
       try { return await whileIdle(activity, action); }
       catch (error) {
         if (error.code !== 'GRAPH_REBUILD_PAUSED') throw error;
@@ -40,12 +50,17 @@ async function main(args = process.argv.slice(2)) {
   }
   try {
     await admitted(() => store.initialize());
+    if (typeof adapter.prepareLegacyManifest === 'function') {
+      await admitted(signal => adapter.prepareLegacyManifest(store, signal));
+    }
     const sources = adapter.listSources()[Symbol.asyncIterator]();
     for (;;) {
       const page = await admitted(() => sources.next());
       if (page.done) break;
+      if (Array.isArray(page.value) && !page.value.length) continue;
       await admitted(() => store.enqueue(page.value));
     }
+    if (typeof adapter.auditSources === 'function') await admitted(signal => adapter.auditSources(signal));
     if (!sample) {
       const scope = await admitted(() => store.selectNightScope());
       console.log(JSON.stringify({ status: 'staging_scope', ...scope }));
@@ -62,6 +77,7 @@ async function main(args = process.argv.slice(2)) {
         await delay(1000);
       }
     }
+    if (typeof adapter.auditSources === 'function') await admitted(signal => adapter.auditSources(signal));
     console.log(JSON.stringify({ status: 'staging_report', ...await admitted(() => store.report()) }));
   } finally { await adapter.pool.end(); }
 }
