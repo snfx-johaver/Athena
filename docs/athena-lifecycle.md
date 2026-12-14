@@ -59,13 +59,14 @@ node scripts/frost-deploy-gate.cjs /private/golden-result.json \
 ```
 
 The verifier binds the receipt to the candidate revision/version/image and
-the current golden-set byte hash, recomputes the score, and rejects missing,
+the current golden-set byte hash, reruns the shared answer assertions in canonical
+question order, recomputes the score, and rejects missing,
 duplicate, unfinished, sample, cross-session or unmeasured route records.
 It rejects device changes outside device-control questions and passing
 verdicts that contradict routing status or foreground/main-agent boundaries.
 Use the Docker config digest of the tested candidate, not an OCI index digest.
 Changing the candidate or golden set requires another run; do not relabel an
-old receipt with a new build identity. The driver must measure device state;
+old receipt with a new build identity. Only an integrated receipt with verified restoration is accepted. The driver must measure device state;
 an absent measurement is not a zero.
 
 This command is a mandatory operator deployment gate, not a change to the host

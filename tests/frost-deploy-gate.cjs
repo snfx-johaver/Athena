@@ -45,6 +45,11 @@ for (const mutate of [
   value => { value.goldenSetSha256 = '0'.repeat(64); },
   value => { value.turns.pop(); },
   value => { value.turns[1].questionId = value.turns[0].questionId; },
+  value => {
+    [value.turns[0].questionId, value.turns[1].questionId] = [value.turns[1].questionId, value.turns[0].questionId];
+  },
+  value => { value.turns[0].record.transcript = 'A different question'; },
+  value => { value.turns[0].answer = ''; },
   value => { value.turns[0].source = 'sample'; },
   value => { value.turns[0].record.sessionId = 'another-session'; },
   value => { value.turns[0].record.deviceChanges = 1; },
@@ -71,4 +76,4 @@ assert.throws(() => getBuildIdentity({
   readFile: () => JSON.stringify({ version: packagedVersion, sourceRevision: 'invented' }),
 }), /does not match/);
 assert.throws(() => getBuildIdentity({ readFile: () => '{broken' }), /unreadable/);
-console.log('Golden deploy gate: valid 20/20 and 18/20; eighteen failing evidence controls rejected');
+console.log('Golden deploy gate: valid 20/20 and 18/20; twenty-one failing evidence controls rejected');
