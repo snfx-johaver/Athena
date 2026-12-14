@@ -2079,6 +2079,7 @@ snfx-online/
     keeper-discovery-postgres.js Disposable PostgreSQL completion, abort and reconciliation controls
     keeper-extensions.js    Keeper graph/vector contracts
     keeper-graph-sync.js    Keeper graph synchronization lifecycle controls
+    frost-graph-activity.js Read-only activity signal and legacy Chat proxy controls
     keeper-image-compatibility.js Disposable database image compatibility
     keeper-inventory-sources.js Keeper inventory source controls
     keeper-inventory.js     Keeper inventory contracts
