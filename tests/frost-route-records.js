@@ -160,7 +160,7 @@ async function main() {
         const route = record('golden-turn-' + index, { sessionId: receipt.sessionId,
           transcript: question.question.replace('{outsideLight}', 'Hall'), category, startedAt: new Date(runStart + index * 1000).toISOString(),
           finishedAt, totalMs: 100, model: question.expected.noModel ? null : 'local-4b',
-          grounded: ['current', 'weather'].includes(category), deviceChanges: category === 'device' ? 1 : 0,
+          grounded: category !== 'general', deviceChanges: category === 'device' ? 1 : 0,
           tools: question.expected.tools.map(name => ({ name, ms: 10, ok: true })) });
         await store.save(route, owner);
         receipt.turns.push({ questionId: question.id, turnId: route.turnId, source: 'telemetry', record: route,

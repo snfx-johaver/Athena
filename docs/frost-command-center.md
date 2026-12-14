@@ -77,10 +77,17 @@ runner receipt with CSRF protection. It requires the current canonical set,
 the immutable packaged build identity, a restored device snapshot and all
 twenty matching owner/session-bound saved telemetry records in question order.
 The shared golden judge recomputes each verdict from transient answers and
-grounding; green delivery alone does not determine the score. Invalid, missing,
+grounding; green delivery alone does not determine the score. Grounded questions
+require grounded telemetry and successful required tools; energy also requires a
+numeric kWh answer, never "energy unavailable". Invalid, missing,
 sample, stale or mismatched evidence cannot publish a summary. Local source
 builds without a packaged revision report unavailable instead of claiming
 exact-build assurance.
+
+The private adapter retains unrelated HA state events as `EXTERNAL`, separately
+from owned target outcomes and derived light-group updates. Those events remain
+in the receipt but do not count as test-caused changes or require restoring
+another actor's changes. Target conflicts still stop guarded writes.
 
 Signed packaging may additionally prove earlier source revisions byte-identical
 apart from package version and changelog metadata. Only the server's immutable
