@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { checkTurn, buildFixture, validateScenario, expectedTranscript, fixtureEntityIds, diffLights, scoreEffect,
-  validActuationObservation, externalLightIds } = require('../lib/frost/chatGolden');
+  validActuationObservation, externalLightIds, derivedLightIds } = require('../lib/frost/chatGolden');
 const corpusFile = path.join(__dirname, '..', 'tests', 'golden', 'frost-chat.json');
 
 async function runGoldenRun({ driver, output, phase = 'integrated' }) {
@@ -36,14 +36,16 @@ async function runGoldenRun({ driver, output, phase = 'integrated' }) {
     if (current?.verified !== true || !scoped(current, captured)) throw new Error('Restoration state unverified');
     externalEvents.push(...(current.externalEvents || []));
     const external = externalLightIds(externalEvents);
-    const outsideChanges = diffLights(before.lights, current.lights).filter(id => !captured.includes(id) && !external.has(id));
+    const derived = derivedLightIds(current.lights, new Set(ownedOriginal.keys()));
+    const outsideChanges = diffLights(before.lights, current.lights)
+      .filter(id => !captured.includes(id) && !external.has(id) && !derived.has(id));
     if (outsideChanges.length) {
       reconciliationRequired = true;
       receipt.reconciliation = 'Uncaptured light changes require manual reconciliation; ownership is unproven';
     }
     const same = async snapshot => (await driver.compareDevices(structuredClone(before), structuredClone(snapshot))) === true
       && diffLights(Object.fromEntries(ownedOriginal), pick(snapshot.lights, [...ownedOriginal.keys()])).length === 0
-      && diffLights(scoped(before, captured), scoped(snapshot, captured)).every(id => external.has(id));
+      && diffLights(scoped(before, captured), scoped(snapshot, captured)).every(id => external.has(id) || derived.has(id));
     receipt.deviceRestored = await same(current);
     if (!receipt.deviceRestored && !restorationAttempted && driver.restoreDevices) {
       restorationAttempted = true;
