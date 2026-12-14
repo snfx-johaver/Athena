@@ -19,6 +19,9 @@ tools, no fallback and a JSON schema. It does not use 4B or start a Keeper
 chat. Batches contain at most 20 admitted source records. Normal inference
 is restricted to 01:00 inclusive through 06:00 exclusive in the explicit
 local IANA timezone; a deadline aborts an in-flight batch at the window end.
+Items are extracted and committed individually within that batch. The worker
+polls before the batch, between source items and embeddings, and before each
+commit. Completed items are not repeated when a paused batch resumes.
 
 Source readers supply versioned, authorized records, timestamps, exact
 identifiers, subject/channel names, and mappings to old message-node IDs.
@@ -65,7 +68,8 @@ must export:
 | `readSources(refs)` | Reauthorize and read exactly the requested versions, returning references plus bounded `content`, `identifiers`, `subject`, and `channel`. |
 | `sourceCurrent(ref)` | Recheck private scope, retention and exact version; must accept queue rows (`source_at`) and input references (`timestamp`). Never return true merely because an ID exists. |
 | `activity.snapshot()` | Authoritative current `{chat:boolean,voice:boolean,agent:boolean}`; unknown is an error, not idle. |
-| `activity.subscribe(callback)` | Authoritative activity transitions, returning an unsubscribe function. An active turn immediately aborts background requests. Must cover turns starting after the snapshot, not only database task rows. |
+| `activity.subscribe(callback)` | In-flight monitoring, returning an unsubscribe function. The built-in adapter polls every second and aborts background requests on active or unavailable signals. Fresh checkpoints also poll before work; database task rows alone are insufficient. |
+| `activityHttp` | Alternative built-in polling configuration: either a verified private `socketPath`, or a loopback `url` plus `headers()` injecting an existing authenticated session. Never create a credential for this worker. |
 
 No adapter containing instance values or credentials belongs in the
 repository. Do not copy source content into public reports. The runner
@@ -73,11 +77,49 @@ refuses missing activity admission **before** creating staging or calling
 models. It resumes paused work after activity clears. Changed source versions
 and other non-activity conflicts stop explicitly instead of retrying forever.
 
-**OPEN integration boundary:** the current authoritative Chat/voice counter
-is a private `server.js` variable; an external worker cannot observe it.
-Database Agent task status alone is not equivalent. Server/router/HEARTH
-files belong to lanes A-D and must not be changed by this lane. No private
-adapter or live pause proof is claimed here.
+`lib/keeperGraphActivity.js` implements read-only polling of the typed
+`{chat:boolean|null,voice:boolean|null,agent:boolean|null,idleSinceMs:number|null}`
+snapshot. Only three false booleans with a finite, nonnegative idle timestamp
+admit work. Unknown voice, unreachable endpoints, failed authentication,
+redirects, HTML login pages and malformed snapshots pause instead of returning
+idle. Polling also monitors in-flight requests every second; fresh checkpoints
+do not reuse an old idle result.
+
+The Unix transport uses stock HTTP over a private socket, no token. Before
+each connection, it requires a non-symlink parent directory mode 0700 and
+socket mode 0600, both owned by the worker UID. The proposed app-side path
+is `path.join(os.tmpdir(), 'athena-graph-activity', 'activity.sock')`; actual
+container ownership/path and server integration must be verified, not assumed.
+The HTTP alternative accepts only literal loopback hosts, with existing private
+Cookie/Authorization injection. It does not claim that a reusable authenticated
+machine session exists.
+
+**OPEN integration boundary:** app-side truthful voice coverage, authenticated
+transport availability and deployment remain separate from this source-only
+client. Database Agent task status or a zero foreground HTTP counter cannot
+prove that client mic capture and audio playback are idle. No live pause proof
+or runtime activation is claimed. Explorer switching remains OPEN for E4.
+
+## Legacy concept scope
+
+All **3,369** baseline Keeper `concept` entities must enter the same extraction
+pipeline, not remain as a ninth node type. Source adapters must enumerate each
+exact canonical ID once using `legacy_kind:'concept'` and `legacy_entity_id`,
+with the same authority/version checks as other sources. Unsupported concepts
+may produce empty node/edge arrays and are recorded as noise only after valid
+model output. Pending, paused or failed work is never relabeled as noise.
+
+The staging ledger records each concept's mapped types or noise disposition
+atomically with its item receipt. `store.report()` reports baseline/current/
+queued/mapped/noise/unresolved/missing counts and mapped counts by the eight
+types. A concept may yield more than one type; those type counts explicitly
+overlap. Coverage cannot pass an empty manifest, duplicate concept IDs, omitted
+canonical concepts or incomplete processing. The full admitted-source adapter
+is still required; accounting support alone is not a full build.
+
+The dry-run report must retain the measured feed freshness: **Home Assistant
+last seen 24 Oct; UniFi last seen 11 Dec**. Their deferred refreshes are recorded
+under Later in the existing 14 Dec checklist. This lane does not fix those feeds.
 
 ## Night build and migration
 
@@ -124,8 +166,11 @@ scheduled wake-up. Missing gates never expire into authorization.
 
 ## Essential acceptance
 
-The owner requires one real 20-item schema sample, one live-Chat pause
-proof, a 20-person duplicate check and Explorer loading after migration.
+The updated owner directive requires one simulated active turn to pause the
+worker and resume after idle. The focused test covers that with a typed fake
+endpoint and verifies that completed items are not repeated. The real 20-item
+schema sample, 20-person duplicate check and post-migration Explorer acceptance
+remain separate pending work.
 `node tests/keeper-graph-rebuild.js` covers deterministic schema, exact
-dedup and injected preemption controls only. It is not any of those live
+dedup and injected polling/preemption controls only. It is not any of those live
 acceptances. No broad suite or repeat live samples are implied.

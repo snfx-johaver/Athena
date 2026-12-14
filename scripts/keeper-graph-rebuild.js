@@ -5,16 +5,18 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { createExtractor, createEmbedder, createGraphRebuildWorker, EMBEDDING_MODEL,
   inNightWindow, whileIdle } = require('../lib/keeperGraphRebuild');
 const { createGraphRebuildStore } = require('../lib/keeperGraphRebuildStore');
+const { createGraphActivityPoller } = require('../lib/keeperGraphActivity');
 
 async function main(args = process.argv.slice(2)) {
   if (args.length !== 2 || args[0] !== '--adapter' || !path.isAbsolute(args[1])) {
     throw new Error('Usage: node scripts/keeper-graph-rebuild.js --adapter ABSOLUTE_PRIVATE_ADAPTER_PATH');
   }
   const adapter = require(args[1]);
+  const activity = adapter.activity || (adapter.activityHttp && createGraphActivityPoller(adapter.activityHttp));
   for (const method of ['listSources', 'readSources', 'sourceCurrent']) {
     if (typeof adapter[method] !== 'function') throw new Error(`Private source adapter is missing ${method}`);
   }
-  if (typeof adapter.activity?.snapshot !== 'function' || typeof adapter.activity?.subscribe !== 'function') {
+  if (typeof activity?.snapshot !== 'function' || typeof activity?.subscribe !== 'function') {
     throw new Error('OPEN: authoritative Chat/voice/Agent activity adapter is unavailable; no staging or inference started');
   }
   const sample = adapter.mode === 'sample';
@@ -22,13 +24,13 @@ async function main(args = process.argv.slice(2)) {
     throw new Error('Night build cannot start outside 01:00-06:00 in the configured local timezone');
   }
   const store = createGraphRebuildStore(adapter);
-  const worker = createGraphRebuildWorker({ store, activity: adapter.activity,
+  const worker = createGraphRebuildWorker({ store, activity,
     extract: createExtractor({ baseUrl: adapter.modelBaseUrl }),
     embed: createEmbedder({ baseUrl: adapter.modelBaseUrl }), embeddingModel: EMBEDDING_MODEL,
     timeZone: adapter.timeZone });
   async function admitted(action) {
     for (;;) {
-      try { return await whileIdle(adapter.activity, action); }
+      try { return await whileIdle(activity, action); }
       catch (error) {
         if (error.code !== 'GRAPH_REBUILD_PAUSED') throw error;
         console.error(JSON.stringify({ status: 'paused', reason: 'interactive_turn', code: error.code }));
@@ -56,6 +58,7 @@ async function main(args = process.argv.slice(2)) {
         await delay(1000);
       }
     }
+    console.log(JSON.stringify({ status: 'staging_report', ...await admitted(() => store.report()) }));
   } finally { await adapter.pool.end(); }
 }
 

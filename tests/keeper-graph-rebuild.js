@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { prepareSources, validateExtraction, deduplicate, whileIdle, createExtractor,
   inNightWindow, createGraphRebuildWorker, EMBEDDING_MODEL } = require('../lib/keeperGraphRebuild');
+const { createGraphActivityPoller } = require('../lib/keeperGraphActivity');
 
 async function main() {
   const at = '2026-12-14T10:00:00.000Z';
@@ -16,6 +17,10 @@ async function main() {
       identifiers: source.identifiers })), { id: 'org', type: 'organisation', name: 'Example', identifiers: [] }],
     edges: sources.map((source, i) => ({ from: `p${i}`, to: 'org', type: 'member_of',
       confidence: 0.9, first_seen: at, last_seen: at, channel: 'email', evidence: [source.evidence] })),
+  };
+  const extractionFor = source => {
+    const edge = graph.edges.find(item => item.evidence[0].source_id === source.source_id);
+    return { nodes: graph.nodes.filter(node => [edge.from, edge.to].includes(node.id)), edges: [edge] };
   };
   assert.equal(validateExtraction(graph, sources).edges.length, 20);
   const invalid = structuredClone(graph);
@@ -78,19 +83,63 @@ async function main() {
       source_id: source.source_id, content: source.content, timestamp: source.timestamp,
       identifiers: source.identifiers,
     })) };
-  }, commit: async (claim, staged) => {
+  }, renew: async () => {}, commit: async (claim, staged) => {
     commits++;
-    assert.equal(staged.edges.length, 20);
-    return { status: 'staged' };
+    assert.equal(claim.records.length, 1);
+    assert.equal(staged.edges.length, 1);
+    return { status: 'staged', sources: 1, nodes: staged.nodes.length, edges: 1, curator: staged.review.length };
   }, release: async () => {}, findExact: async () => [], nearest: async () => [] };
-  const worker = createGraphRebuildWorker({ store, activity, extract: async () => graph,
+  const worker = createGraphRebuildWorker({ store, activity, extract: async ([source]) => extractionFor(source),
     embed: async () => [1, 0], embeddingModel: EMBEDDING_MODEL,
     timeZone: 'Europe/Amsterdam', now: () => new Date(at) });
   assert.equal((await worker.batch()).reason, 'outside_night_window');
   assert.equal(claims, 0);
   assert.equal((await worker.batch({ daytimeSample: true })).status, 'staged');
-  assert.equal(commits, 1);
-  console.log('PASS: injected activity preempts work and unknown activity refuses admission (not the required live-Chat proof)');
+  assert.equal(commits, 20);
+  console.log('PASS: injected activity preempts work and unknown activity refuses admission (offline control, not live acceptance)');
+
+  let state = { ...idle, idleSinceMs: 1 }, unavailable = false, polls = 0;
+  const poller = createGraphActivityPoller({ url: 'http://127.0.0.1:3000/api/frost/activity',
+    headers: () => ({ Cookie: 'fixture-only-not-a-real-session' }),
+    timers: { setInterval: () => ({ unref() {} }), clearInterval() {} },
+    fetchImpl: async (url, options) => {
+      polls++;
+      assert.equal(url.hostname, '127.0.0.1');
+      assert.equal(options.method, 'GET');
+      assert.equal(options.redirect, 'error');
+      if (unavailable) throw new Error('simulated unavailable endpoint');
+      return { ok: true, headers: new Headers({ 'Content-Type': 'application/json' }), json: async () => state };
+    } });
+  const completed = new Set(), extracted = [];
+  const pollingStore = { ...store, claim: async () => ({ run_id: 'fixture',
+    records: sources.filter(source => !completed.has(source.source_id)).map(source => ({
+      source_id: source.source_id, timestamp: source.timestamp, content: source.content, identifiers: source.identifiers,
+    })) }), commit: async (claim, staged) => {
+    completed.add(claim.records[0].source_id);
+    if (completed.size === 1) state = { ...idle, chat: true, idleSinceMs: null };
+    return { sources: 1, nodes: staged.nodes.length, edges: staged.edges.length, curator: staged.review.length };
+  } };
+  const pollingWorker = createGraphRebuildWorker({ store: pollingStore, activity: poller,
+    extract: async ([source]) => { extracted.push(source.source_id); return extractionFor(source); },
+    embed: async () => [1, 0], embeddingModel: EMBEDDING_MODEL, timeZone: 'Europe/Amsterdam',
+    now: () => new Date(at) });
+  await assert.rejects(pollingWorker.batch({ daytimeSample: true }), { code: 'GRAPH_REBUILD_PAUSED' });
+  assert.equal(extracted.length, 1, 'active turn must pause before the next item');
+  await assert.rejects(pollingWorker.batch({ daytimeSample: true }), { code: 'GRAPH_REBUILD_PAUSED' });
+  assert.equal(extracted.length, 1, 'active turn must not admit another batch');
+  state = { ...idle, idleSinceMs: 2 };
+  const resumed = await pollingWorker.batch({ daytimeSample: true });
+  assert.equal(resumed.sources, 19);
+  assert.equal(new Set(extracted).size, 20);
+  assert.equal(extracted.length, 20, 'resume must not repeat the committed first item');
+  assert.ok(polls > 20, 'fresh polling must happen between items, not just once at startup');
+  state = { ...idle, voice: null, idleSinceMs: null };
+  await assert.rejects(poller.snapshot(), { code: 'GRAPH_REBUILD_PAUSED' });
+  unavailable = true;
+  await assert.rejects(poller.snapshot(), { code: 'GRAPH_REBUILD_PAUSED' });
+  assert.throws(() => createGraphActivityPoller({ url: 'https://example.test/api/frost/activity',
+    headers: () => ({}) }), /loopback/);
+  console.log('PASS: one simulated active turn pauses polling worker between items and idle resumes without replay; unknown/unreachable fails closed');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
