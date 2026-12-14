@@ -200,12 +200,14 @@ function requestViewHarness(native) {
         nativeActivityEnabled: false, nativeRequestView: null,
         document: { createElement: tag => new ActivityElement(tag) },
         agentTasksPanel: new ActivityElement('section'), agentTasksTitle: new ActivityElement('h2'),
+        agentTasksList: new ActivityElement('ol'),
         agentTasksSummary: new ActivityElement('p'), agentTaskFlow: { element: new ActivityElement('div') },
         actPanel: new ActivityElement('section'), actList: new ActivityElement('ol'),
         savedWidgetLayout: { 'agent-tasks': { minimized: true } }, mounts: 0,
         setWidgetMinimized(panel, value) { panel.minimized = value; },
-        mountFrostRequestFlowWidget(_host, _signal, options) {
-          assert.equal(options.native, true);
+        widgetIcon: () => new ActivityElement('svg'),
+        mountRouteActivityWidget(_host, _signal, options) {
+          assert.equal(options.header, composition.agentTasksTitle);
           composition.mounts++;
           return {};
         },
@@ -223,8 +225,10 @@ function requestViewHarness(native) {
       assert.equal(composition.mounts, 1, 'native composition and event listeners are mounted once');
       assert.equal(composition.agentTasksTitle.textContent, 'Activity');
       assert.equal(composition.agentTasksPanel.minimized, true, 'late config preserves restored minimization');
-      assert.equal(composition.actList.parentElement, composition.agentTasksPanel,
-        'reuse the live event list instead of creating another feed');
+      assert.equal(composition.actList.parentElement, composition.actPanel,
+        'legacy event prose must not be added beside the visual route widget');
+      assert.equal(composition.agentTasksList.parentElement.tagName, 'details',
+        'agent task and approval controls remain accessible in the disclosure');
       const placement = { rail: 'left', column: 2, order: 7, minimized: true, removed: false };
       const layout = { 'request-flow': { ...placement, span: 2 } };
       const migrated = sandbox.activityWidgetLayout(layout, true);

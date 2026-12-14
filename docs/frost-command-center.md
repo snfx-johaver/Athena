@@ -43,6 +43,30 @@ CLI. Records expire seven days after initial receipt, not after their latest
 update. Reads exclude expired rows; startup, reads/writes and an hourly sweep
 delete them physically. No gateway or Home Assistant access is needed.
 
+## Activity route strip
+
+Native Activity reads `/api/frost/routes` independently of Agent task completion.
+The six icon groups show input, router, observed path, tools, model and output;
+hover or focus an icon for evidence and measured step timings. Only a turn's
+measured total is printed. Null durations remain unknown, unfinished turns pulse
+blue, and delivery never implies correct routing, grounding or device effects.
+Wrong paths and unexpected Chat background routing stay amber even when a reply
+arrived. Failed calls are red. Category filters and recent/attention rows select
+the trace; the header copy button copies that exact record as JSON.
+
+The existing widget controls and layout persist. Agent tasks, approvals and their
+controls remain in the briefcase disclosure. Repeated no-speech observations are
+one muted counter, not completed turns. Route refresh failure marks retained
+evidence stale; sign-out clears records and the golden score. Samples require
+explicit `sample: true` when mounting and the API's `?sample=true`; they never
+substitute for missing telemetry. A sample icon identifies that mode.
+
+`frost:route-record` carries one contract record for immediate rendering.
+`frost:golden-result` accepts only a measured `golden-runner` result with run/session
+IDs, a timestamp, twenty records and a score out of twenty; the ring stays unknown
+until then. An unintended-device-change count remains in its tooltip and marks
+the gauge unsafe. Sample turns never calculate or populate the golden score.
+
 ## Themes
 
 The shared **Theme & Visuals** dial discovers all installed themes, including
