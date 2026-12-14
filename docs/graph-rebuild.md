@@ -80,7 +80,9 @@ and other non-activity conflicts stop explicitly instead of retrying forever.
 `lib/keeperGraphActivity.js` implements read-only polling of the typed
 `{chat:boolean|null,voice:boolean|null,agent:boolean|null,idleSinceMs:number|null}`
 snapshot. Only three false booleans with a finite, nonnegative idle timestamp
-admit work. Unknown voice, unreachable endpoints, failed authentication,
+admit work. `idleSinceMs` is the Unix epoch millisecond timestamp when the app
+first observed all-idle, not elapsed time; there is no minimum idle duration.
+Unknown voice, unreachable endpoints, failed authentication,
 redirects, HTML login pages and malformed snapshots pause instead of returning
 idle. Polling also monitors in-flight requests every second; fresh checkpoints
 do not reuse an old idle result.
@@ -94,11 +96,16 @@ The HTTP alternative accepts only literal loopback hosts, with existing private
 Cookie/Authorization injection. It does not claim that a reusable authenticated
 machine session exists.
 
-**OPEN integration boundary:** app-side truthful voice coverage, authenticated
-transport availability and deployment remain separate from this source-only
-client. Database Agent task status or a zero foreground HTTP counter cannot
-prove that client mic capture and audio playback are idle. No live pause proof
-or runtime activation is claimed. Explorer switching remains OPEN for E4.
+The owner's 14 December 16:10 definitions make voice a Chat-counter proxy
+(`voice = chat counter > 0`) and Agent active only for positively busy runs
+updated within 15 minutes. Older running rows are idle and must be listed
+separately by the signal report. This deliberately does not observe microphone
+capture or playback outside Chat. Unknown/database-error snapshots still pause.
+
+**OPEN integration boundary:** deployed owner-defined signal, actual private
+transport availability and staging identity remain separate from this
+source-only client. No runtime activation is claimed. Explorer switching
+remains OPEN for E4.
 
 ## Legacy concept scope
 
@@ -115,9 +122,24 @@ queued/mapped/noise/unresolved/missing counts and mapped counts by the eight
 types. A concept may yield more than one type; those type counts explicitly
 overlap. Coverage cannot pass an empty manifest, duplicate concept IDs, omitted
 canonical concepts or incomplete processing. The full admitted-source adapter
-is still required; accounting support alone is not a full build. The night
-runner refuses inference before its first batch if that complete concept
-manifest is absent.
+is still required; accounting support alone is not a full build.
+
+The 16:10 owner decision permits **messages only tonight** if the concept
+manifest is incomplete. Before its first batch, the night runner selects and
+persists either `full` or `messages_only` scope. Incomplete concepts no longer
+block message processing. A messages-only run leases only references explicitly
+classified with `legacy_kind` equal to `conversation`, `communication_address`
+or `messaging_channel`. Concepts, unrelated and unclassified records remain
+unleased. No message subject, address or channel becomes a node: the existing
+ontology, person properties and per-item edge-evidence receipts still apply.
+
+Scope is pinned across pauses and process restarts; completing the concept
+manifest later cannot silently widen that night's run. Use a distinct,
+coordinated run identity for the following night's concept work. The report
+states the selected scope and `concepts_deferred`; unresolved concepts are not
+counted as processed or noise. The measured **1,858** message-like nodes are the
+coverage baseline, not a claim that the current source adapter has enumerated
+or processed them.
 
 The dry-run report must retain the measured feed freshness: **Home Assistant
 last seen 24 Oct; UniFi last seen 11 Dec**. Their deferred refreshes are recorded
@@ -125,9 +147,12 @@ under Later in the existing 14 Dec checklist. This lane does not fix those feeds
 
 ## Night build and migration
 
-Continue the full build in the next 01:00-06:00 window only after activity
-admission and the single daytime acceptance are established. Scheduled
-continuation is not evidence that a build ran. Report before/after counts by
+Prepare the next 01:00-06:00 staging build under the owner-defined activity
+signal, using full or messages-only scope as above. Before runtime deployment,
+coordinate the deployed signal revision, app/worker UID and socket, private
+source adapter, authorized owner/run identity and final worker revision.
+Source preparation is not deployment or permission to schedule inference.
+Scheduled continuation is not evidence that a build ran. Report before/after counts by
 type, Curator queue size, 20 random nodes and both density denominators.
 The measured 14 December baseline was 3,178 / 2,363 = **1.3449** AGE
 relationships per entity; canonical Keeper had 3,833 entities, giving

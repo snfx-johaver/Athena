@@ -1,9 +1,96 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { PGlite } = require('@electric-sql/pglite');
 const { prepareSources, validateExtraction, deduplicate, whileIdle, createExtractor,
   inNightWindow, createGraphRebuildWorker, EMBEDDING_MODEL } = require('../lib/keeperGraphRebuild');
 const { createGraphActivityPoller } = require('../lib/keeperGraphActivity');
+const { createGraphRebuildStore } = require('../lib/keeperGraphRebuildStore');
+
+async function nightScopeTests() {
+  const db = new PGlite();
+  const query = (sql, params) => params === undefined
+    ? db.exec(sql).then(results => results.at(-1)) : db.query(sql, params);
+  const pool = { query, connect: async () => ({ query, release() {} }) };
+  const owner = 'graph-scope-fixture';
+  const reads = [];
+  function makeStore(runId) {
+    return createGraphRebuildStore({ pool, owner, runId, mode: 'night',
+      readSources: async refs => {
+        reads.push(...refs.map(ref => ref.source_id));
+        return refs.map(ref => ({ ...ref, timestamp: ref.source_at.toISOString(), content: 'Fixture evidence.' }));
+      }, sourceCurrent: async () => true });
+  }
+  async function seedRun() {
+    const runId = randomUUID();
+    const store = makeStore(runId);
+    await query(`INSERT INTO keeper_rebuild.runs(id,owner,campaign,graph_name,mode)
+      VALUES($1,$2,'graph-rebuild-20261214',$3,'night')`, [runId, owner, store.graph]);
+    for (const kind of ['conversation', 'communication_address', 'messaging_channel', 'service', null]) {
+      await query(`INSERT INTO keeper_rebuild.sources
+        (run_id,source_id,source_version,source_at,old_node_ids,legacy_kind)
+        VALUES($1,$2,'v1',clock_timestamp(),'["old-message-fixture"]',$3)`,
+      [runId, `message:${kind}`, kind]);
+    }
+    return { runId, store };
+  }
+  async function seedConcepts(runId, count) {
+    await query(`INSERT INTO keeper_rebuild.sources
+      (run_id,source_id,source_version,source_at,old_node_ids,legacy_kind,legacy_entity_id)
+      SELECT $1,'concept:'||id,'v1',clock_timestamp(),'[]','concept',id FROM keeper.entities
+      WHERE owner=$2 AND kind='concept' ORDER BY id LIMIT $3 ON CONFLICT DO NOTHING`, [runId, owner, count]);
+  }
+  try {
+    // Queue/admission SQL runs in PostgreSQL; AGE and embedding writes are not exercised.
+    await db.exec(`CREATE SCHEMA keeper; CREATE SCHEMA keeper_rebuild;
+      CREATE TABLE keeper.entities(id uuid PRIMARY KEY,owner text NOT NULL,kind text NOT NULL);
+      CREATE TABLE keeper_rebuild.runs(id uuid PRIMARY KEY,owner text,campaign text,graph_name text,mode text,
+        sample_ids text[],scope text CHECK(scope IN ('full','messages_only')));
+      CREATE TABLE keeper_rebuild.sources(run_id uuid,source_id text,source_version text,source_at timestamptz,
+        old_node_ids jsonb,legacy_kind text,legacy_entity_id uuid,state text DEFAULT 'pending',
+        lease_id uuid,lease_until timestamptz,reason text,PRIMARY KEY(run_id,source_id));`);
+    await query(`INSERT INTO keeper.entities SELECT
+      ('00000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,$1,'concept'
+      FROM generate_series(1,3369) AS i`, [owner]);
+    const messageKinds = ['communication_address', 'conversation', 'messaging_channel'];
+    for (const count of [0, 1]) {
+      const { runId, store } = await seedRun();
+      await seedConcepts(runId, count);
+      await assert.rejects(store.claim({ limit: 20, daytimeSample: false }), /scope has not been selected/);
+      const selected = await store.selectNightScope();
+      assert.equal(selected.scope, 'messages_only');
+      assert.equal(selected.concepts_deferred, true);
+      assert.equal(selected.concept_manifest.queued, count);
+      assert.equal(selected.concept_manifest.missing, 3369 - count);
+      reads.length = 0;
+      const claim = await store.claim({ limit: 20, daytimeSample: false });
+      assert.deepEqual(claim.records.map(record => record.legacy_kind).sort(), messageKinds);
+      assert.deepEqual(reads.sort(), messageKinds.map(kind => `message:${kind}`));
+      const concepts = await query(`SELECT state FROM keeper_rebuild.sources
+        WHERE run_id=$1 AND legacy_kind='concept'`, [runId]);
+      assert.ok(concepts.rows.every(row => row.state === 'pending'), 'concepts must remain unleased');
+      await store.release(claim, { reason: 'paused' });
+      await seedConcepts(runId, 3369);
+      const restarted = makeStore(runId);
+      assert.equal((await restarted.selectNightScope()).scope, 'messages_only',
+        'completing a manifest must not widen a resumed run');
+      const resumed = await restarted.claim({ limit: 20, daytimeSample: false });
+      assert.deepEqual(resumed.records.map(record => record.legacy_kind).sort(), messageKinds);
+      await restarted.release(resumed, { reason: 'paused' });
+    }
+    const { runId, store } = await seedRun();
+    await seedConcepts(runId, 3369);
+    const selected = await store.selectNightScope();
+    assert.equal(selected.scope, 'full');
+    assert.equal(selected.concepts_deferred, false);
+    const claim = await store.claim({ limit: 20, daytimeSample: false });
+    assert.equal(claim.records.length, 20, 'full scope must retain the batch ceiling');
+    assert.ok(claim.records.some(record => record.legacy_kind === 'concept'));
+    await store.release(claim, { reason: 'paused' });
+    console.log('PASS: PostgreSQL queue selects only message kinds for empty/partial concept manifests, pins restart scope, and admits complete concepts in batches <=20 (no AGE write claim)');
+  } finally { await db.close(); }
+}
 
 async function main() {
   const at = '2026-12-14T10:00:00.000Z';
@@ -140,6 +227,7 @@ async function main() {
   assert.throws(() => createGraphActivityPoller({ url: 'https://example.test/api/frost/activity',
     headers: () => ({}) }), /loopback/);
   console.log('PASS: one simulated active turn pauses polling worker between items and idle resumes without replay; unknown/unreachable fails closed');
+  await nightScopeTests();
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
