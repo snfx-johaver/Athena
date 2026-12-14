@@ -1,0 +1,100 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { validateRouteRecord } = require('../lib/frost/routeRecord');
+
+function requireEvidence(condition, message) {
+  if (!condition) throw new Error(`Golden deploy gate: ${message}`);
+}
+
+function verifyGoldenReceipt(receipt, { sourceRevision, version, imageId, goldenSetBytes } = {}) {
+  requireEvidence(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(sourceRevision || ''), 'exact source revision required');
+  requireEvidence(/^\d+\.\d+\.\d+$/.test(version || ''), 'target version required');
+  requireEvidence(Buffer.isBuffer(goldenSetBytes), 'golden set bytes required');
+  const corpus = JSON.parse(goldenSetBytes.toString('utf8'));
+  const questions = corpus.questions;
+  requireEvidence(Array.isArray(questions) && questions.length === 20, 'canonical set must contain twenty questions');
+  requireEvidence(questions.every(question => typeof question.id === 'string'
+    && question.id && typeof question.expected?.category === 'string'), 'canonical question properties missing');
+  const expected = new Map(questions.map(question => [question.id, question]));
+  requireEvidence(expected.size === 20, 'canonical question IDs must be unique');
+  requireEvidence(receipt?.schemaVersion === 1 && receipt.source === 'golden-runner', 'real runner receipt required');
+  requireEvidence(receipt.build?.sourceRevision === sourceRevision && receipt.build?.version === version,
+    'receipt does not match target build');
+  if (imageId !== undefined) {
+    requireEvidence(/^sha256:[a-f0-9]{64}$/.test(imageId)
+      && receipt.build.imageId === imageId, 'receipt does not match target image');
+  }
+  const hash = crypto.createHash('sha256').update(goldenSetBytes).digest('hex');
+  requireEvidence(receipt.goldenSetSha256 === hash, 'receipt uses a different golden set');
+  requireEvidence(typeof receipt.runId === 'string' && receipt.runId.length > 0
+    && typeof receipt.sessionId === 'string' && receipt.sessionId.length > 0, 'run and session identity required');
+  const started = Date.parse(receipt.startedAt);
+  const finished = Date.parse(receipt.finishedAt);
+  requireEvidence(Number.isFinite(started) && Number.isFinite(finished) && finished >= started,
+    'complete run timestamps required');
+  requireEvidence(receipt.total === 20 && receipt.recordCount === 20
+    && Array.isArray(receipt.turns) && receipt.turns.length === 20, 'all twenty route records required');
+  requireEvidence(receipt.unintendedDeviceChanges === 0, 'unintended device changes observed or unmeasured');
+  const turnIds = new Set();
+  const questionIds = new Set();
+  let passed = 0;
+  for (const turn of receipt.turns) {
+    requireEvidence(turn && typeof turn.passed === 'boolean', 'explicit turn verdict required');
+    const question = expected.get(turn.questionId);
+    requireEvidence(question && !questionIds.has(turn.questionId), 'missing, repeated or unknown question');
+    questionIds.add(turn.questionId);
+    const record = validateRouteRecord(turn.record);
+    requireEvidence(turn.source === 'telemetry', 'sample or unproven route evidence rejected');
+    requireEvidence(record.turnId === turn.turnId && !turnIds.has(turn.turnId)
+      && record.sessionId === receipt.sessionId, 'turn correlation mismatch');
+    turnIds.add(turn.turnId);
+    requireEvidence(!record.turnId.startsWith('sample-') && !record.sessionId.startsWith('sample-'),
+      'sample route evidence rejected');
+    requireEvidence(record.finishedAt !== null && record.stage === 'done'
+      && record.totalMs !== null, 'unfinished or unmeasured route');
+    requireEvidence(Date.parse(record.startedAt) >= started
+      && Date.parse(record.finishedAt) <= finished, 'route outside measured run');
+    requireEvidence(record.deviceChanges === 0 || question.expected.category === 'device',
+      'device change outside control question');
+    if (turn.passed) {
+      requireEvidence(record.status === 'ok'
+        && record.category === question.expected.category, 'passing verdict contradicts route');
+      requireEvidence(record.foreground || question.expected.category === 'agent', 'unexpected background answer');
+      requireEvidence(record.persona?.toLowerCase() !== 'main'
+        && !record.path.some(step => /^(?:frost[ :/-]*)?main$/i.test(step)), 'Chat routed to main');
+      passed++;
+    }
+  }
+  requireEvidence(receipt.passed === passed && passed >= 18, 'score must be at least eighteen of twenty');
+  return { passed, total: 20, recordCount: 20, sourceRevision, version, runId: receipt.runId };
+}
+
+function main(args) {
+  const [receiptFile, ...flags] = args;
+  requireEvidence(receiptFile && flags.length % 2 === 0,
+    'usage: frost-deploy-gate.cjs RECEIPT --source-revision SHA --version VERSION [--image-id sha256:...]');
+  const options = {};
+  const names = { '--source-revision': 'sourceRevision', '--version': 'version', '--image-id': 'imageId' };
+  for (let index = 0; index < flags.length; index += 2) {
+    const key = names[flags[index]];
+    requireEvidence(key && !Object.hasOwn(options, key), 'unknown or repeated argument');
+    options[key] = flags[index + 1];
+  }
+  options.goldenSetBytes = fs.readFileSync(path.join(__dirname, '..', 'tests', 'golden', 'frost-chat.json'));
+  const result = verifyGoldenReceipt(JSON.parse(fs.readFileSync(receiptFile, 'utf8')), options);
+  console.log(`Golden deploy gate passed: ${result.passed}/${result.total}; twenty real route records; zero unintended device changes`);
+}
+
+if (require.main === module) {
+  try { main(process.argv.slice(2)); }
+  catch (error) {
+    console.error(error.message.startsWith('Golden deploy gate:') ? error.message
+      : 'Golden deploy gate: receipt or canonical evidence unreadable');
+    process.exitCode = 1;
+  }
+}
+
+module.exports = { verifyGoldenReceipt };

@@ -40,6 +40,41 @@ Browser and server module syntax checks compile with V8 `SourceTextModule` in
 one flagged process per runner rather than spawning Node per module. They never
 link imports or execute module bodies; classic-script checks remain unchanged.
 
+### Frost Chat golden deployment gate
+
+Every app deployment requires a completed, single-session run of the twenty
+questions in `tests/golden/frost-chat.json` against the exact candidate build.
+The deployment threshold is at least 18/20, twenty real correlated route
+records, and zero unintended device changes. A sample-data render, mocked
+runner test, baseline from the old version, or a successful HTTP response is
+not deployment evidence. Run the existing isolated, headed browser driver;
+never use a personal browser profile or run live device actions from CI.
+
+Keep the runner's receipt private and check it before app replacement:
+
+```sh
+node scripts/frost-deploy-gate.cjs /private/golden-result.json \
+  --source-revision FULL_CANDIDATE_COMMIT_SHA --version CANDIDATE_VERSION \
+  --image-id sha256:FULL_CANDIDATE_DOCKER_CONFIG_DIGEST
+```
+
+The verifier binds the receipt to the candidate revision/version/image and
+the current golden-set byte hash, recomputes the score, and rejects missing,
+duplicate, unfinished, sample, cross-session or unmeasured route records.
+It rejects device changes outside device-control questions and passing
+verdicts that contradict routing status or foreground/main-agent boundaries.
+Use the Docker config digest of the tested candidate, not an OCI index digest.
+Changing the candidate or golden set requires another run; do not relabel an
+old receipt with a new build identity. The driver must measure device state;
+an absent measurement is not a zero.
+
+This command is a mandatory operator deployment gate, not a change to the host
+updater or its operation journal. An existing stopped updater stays stopped
+until its separate restore/re-enable work is accepted. Keep the normal signed
+release verification, private `pg_dump`, and original image-tag recovery
+material; replace only the app. Do not restart or reconfigure independent
+model, Gateway, Home Assistant, database or cache services for this gate.
+
 ## Module deployment packaging
 
 The fresh installer accepts `--modules-file PRIVATE_JSON`, `--deployment-file
