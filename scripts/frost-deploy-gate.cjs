@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { validateRouteRecord } = require('../lib/frost/routeRecord');
+const { checkTurn } = require('../lib/frost/chatGolden');
 
 function requireEvidence(condition, message) {
   if (!condition) throw new Error(`Golden deploy gate: ${message}`);
@@ -20,7 +21,8 @@ function verifyGoldenReceipt(receipt, { sourceRevision, version, imageId, golden
     && question.id && typeof question.expected?.category === 'string'), 'canonical question properties missing');
   const expected = new Map(questions.map(question => [question.id, question]));
   requireEvidence(expected.size === 20, 'canonical question IDs must be unique');
-  requireEvidence(receipt?.schemaVersion === 1 && receipt.source === 'golden-runner', 'real runner receipt required');
+  requireEvidence(receipt?.schemaVersion === 1 && receipt.source === 'golden-runner'
+    && receipt.phase === 'integrated' && receipt.deviceRestored === true, 'restored integrated runner receipt required');
   requireEvidence(receipt.build?.sourceRevision === sourceRevision && receipt.build?.version === version,
     'receipt does not match target build');
   if (imageId !== undefined) {
@@ -40,14 +42,17 @@ function verifyGoldenReceipt(receipt, { sourceRevision, version, imageId, golden
   requireEvidence(receipt.unintendedDeviceChanges === 0, 'unintended device changes observed or unmeasured');
   const turnIds = new Set();
   const questionIds = new Set();
+  const earlierAnswers = [];
   let passed = 0;
-  for (const turn of receipt.turns) {
+  for (const [index, turn] of receipt.turns.entries()) {
     requireEvidence(turn && typeof turn.passed === 'boolean', 'explicit turn verdict required');
     const question = expected.get(turn.questionId);
     requireEvidence(question && !questionIds.has(turn.questionId), 'missing, repeated or unknown question');
+    requireEvidence(turn.questionId === questions[index].id, 'canonical question order required');
     questionIds.add(turn.questionId);
     const record = validateRouteRecord(turn.record);
     requireEvidence(turn.source === 'telemetry', 'sample or unproven route evidence rejected');
+    requireEvidence(record.transcript === question.question, 'canonical question text required');
     requireEvidence(record.turnId === turn.turnId && !turnIds.has(turn.turnId)
       && record.sessionId === receipt.sessionId, 'turn correlation mismatch');
     turnIds.add(turn.turnId);
@@ -59,6 +64,10 @@ function verifyGoldenReceipt(receipt, { sourceRevision, version, imageId, golden
       && Date.parse(record.finishedAt) <= finished, 'route outside measured run');
     requireEvidence(record.deviceChanges === 0 || question.expected.category === 'device',
       'device change outside control question');
+    requireEvidence(typeof turn.answer === 'string', 'actual answer required');
+    const failures = checkTurn(question, turn, earlierAnswers);
+    requireEvidence(turn.passed === (failures.length === 0), 'verdict does not match measured assertions');
+    earlierAnswers.push({ category: question.expected.category, answer: turn.answer.trim() });
     if (turn.passed) {
       requireEvidence(record.status === 'ok'
         && record.category === question.expected.category, 'passing verdict contradicts route');

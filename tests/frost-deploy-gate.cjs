@@ -9,18 +9,20 @@ const sample = require('./fixtures/frost-route-records.json')[0];
 const sourceRevision = 'a'.repeat(40);
 const version = '1.2.3';
 const questions = Array.from({ length: 20 }, (_, index) => ({
-  id: `question-${index}`, expected: { category: 'general' },
+  id: `question-${index}`, question: sample.transcript, expected: { category: 'general', tools: [] },
 }));
 const goldenSetBytes = Buffer.from(JSON.stringify({ questions }));
 const options = { sourceRevision, version, goldenSetBytes };
 const receipt = {
-  schemaVersion: 1, source: 'golden-runner', build: { version, sourceRevision },
+  schemaVersion: 1, source: 'golden-runner', phase: 'integrated', deviceRestored: true,
+  build: { version, sourceRevision },
   goldenSetSha256: crypto.createHash('sha256').update(goldenSetBytes).digest('hex'),
   runId: 'fixture-run', sessionId: 'fixture-session',
   startedAt: '2026-12-14T08:59:00.000Z', finishedAt: '2026-12-14T09:10:00.000Z',
   passed: 20, total: 20, recordCount: 20, unintendedDeviceChanges: 0,
   turns: questions.map((question, index) => ({
     questionId: question.id, turnId: `turn-${index}`, source: 'telemetry', passed: true,
+    answer: `Explanation number ${index}.`,
     record: { ...structuredClone(sample), turnId: `turn-${index}`, sessionId: 'fixture-session' },
   })),
 };
@@ -36,6 +38,8 @@ assert.equal(verifyGoldenReceipt(borderline, options).passed, 18);
 
 for (const mutate of [
   value => { value.passed = 17; },
+  value => { value.phase = 'baseline'; },
+  value => { value.deviceRestored = null; },
   value => { value.unintendedDeviceChanges = null; },
   value => { value.build.sourceRevision = 'b'.repeat(40); },
   value => { value.goldenSetSha256 = '0'.repeat(64); },
@@ -67,4 +71,4 @@ assert.throws(() => getBuildIdentity({
   readFile: () => JSON.stringify({ version: packagedVersion, sourceRevision: 'invented' }),
 }), /does not match/);
 assert.throws(() => getBuildIdentity({ readFile: () => '{broken' }), /unreadable/);
-console.log('Golden deploy gate: valid 20/20 and 18/20; sixteen failing evidence controls rejected');
+console.log('Golden deploy gate: valid 20/20 and 18/20; eighteen failing evidence controls rejected');
