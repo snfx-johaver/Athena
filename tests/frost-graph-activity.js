@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { spawn } = require('node:child_process');
+const { PGlite } = require('@electric-sql/pglite');
 const { createActivityHandler, startActivitySocket, AGENT_ACTIVITY_SQL } = require('../lib/frost/graphActivity');
 
 async function request(options) {
@@ -45,7 +46,7 @@ async function main() {
   const binding = source.match(/function trackFrostChat\(handler\) \{[\s\S]*?\n\}/);
   assert(binding);
   assert.match(source, /app\.post\('\/api\/ai\/chat', aiLimiter, requireAuth, trackFrostChat\(async/);
-  const context = vm.createContext({ activeFrostRequests: 0 });
+  const context = vm.createContext({ activeFrostRequests: 0, frostChatActivityRevision: 0 });
   const track = vm.runInContext(`${binding[0]}; trackFrostChat`, context);
   const pending = [];
   const handler = track(() => new Promise((resolve, reject) => pending.push({ resolve, reject })));
@@ -63,8 +64,10 @@ async function main() {
   let fail = false;
   let readCount = 0;
   let errorCount = 0;
+  let time = 1700000000000;
   const options = {
-    chatActive: () => context.activeFrostRequests > 0,
+    chatState: () => ({ active: context.activeFrostRequests > 0, revision: context.frostChatActivityRevision }),
+    now: () => time,
     pool: { async query(sql) {
       assert.equal(sql, AGENT_ACTIVITY_SQL);
       readCount++;
@@ -80,21 +83,84 @@ async function main() {
     let response = await request(endpoint);
     assert.equal(response.status, 200);
     assert.equal(response.headers['cache-control'], 'no-store');
-    assert.deepEqual(JSON.parse(response.body), { chat: false, voice: null, agent: null, idleSinceMs: null });
+    assert.deepEqual(JSON.parse(response.body), { chat: false, voice: false, agent: false, idleSinceMs: time });
+    const admitted = snapshot => snapshot.chat === false && snapshot.voice === false
+      && snapshot.agent === false && Number.isFinite(snapshot.idleSinceMs);
+    assert.equal(admitted(JSON.parse(response.body)), true);
+    time++;
     const active = handler();
     busy = true;
     response = await request(endpoint);
-    assert.deepEqual(JSON.parse(response.body), { chat: true, voice: null, agent: true, idleSinceMs: null });
+    assert.deepEqual(JSON.parse(response.body), { chat: true, voice: true, agent: true, idleSinceMs: null });
+    assert.equal(admitted(JSON.parse(response.body)), false);
     pending[2].resolve();
     await active;
+    busy = false;
+    time++;
+    response = await request(endpoint);
+    assert.deepEqual(JSON.parse(response.body), { chat: false, voice: false, agent: false, idleSinceMs: time });
+    assert.equal(admitted(JSON.parse(response.body)), true);
+    const priorIdle = time;
+    time++;
+    const brief = handler();
+    pending[3].resolve();
+    await brief;
+    response = await request(endpoint);
+    assert.equal(JSON.parse(response.body).idleSinceMs, time, 'a between-polls Chat resets observed idle');
+    assert.notEqual(time, priorIdle);
+    time++;
+    response = await request(endpoint);
+    assert.equal(JSON.parse(response.body).idleSinceMs, time - 1, 'unchanged idle retains its start');
     fail = true;
     response = await request(endpoint);
-    assert.deepEqual(JSON.parse(response.body), { chat: false, voice: null, agent: null, idleSinceMs: null });
+    assert.deepEqual(JSON.parse(response.body), { chat: false, voice: false, agent: null, idleSinceMs: null });
+    assert.equal(admitted(JSON.parse(response.body)), false);
     assert.equal(errorCount, 1);
+    fail = false;
+    time++;
+    response = await request(endpoint);
+    assert.equal(JSON.parse(response.body).idleSinceMs, time, 'recovery starts a new observed idle interval');
+    busy = 'invalid';
+    response = await request(endpoint);
+    assert.equal(JSON.parse(response.body).agent, null);
+    assert.equal(JSON.parse(response.body).idleSinceMs, null);
+    busy = false;
+    time = NaN;
+    response = await request(endpoint);
+    assert.equal(JSON.parse(response.body).idleSinceMs, null, 'invalid clocks must not grant admission');
+    assert.equal(errorCount, 3);
+    time = 1700000000100;
     assert.equal((await request({ ...endpoint, path: '/api/frost/activity?other=1' })).status, 404);
-    assert.equal(readCount, 3);
+    assert.equal(readCount, 9);
   } finally {
     await new Promise(resolve => server.close(resolve));
+  }
+
+  const reads = [];
+  const overlapping = http.createServer(createActivityHandler({
+    chatState: () => ({ active: false, revision: 0 }),
+    pool: { query: () => new Promise(resolve => reads.push(resolve)) },
+    onError: error => { throw error; },
+  }));
+  await new Promise(resolve => overlapping.listen(0, '127.0.0.1', resolve));
+  const overlappingEndpoint = { host: '127.0.0.1', port: overlapping.address().port, path: '/api/frost/activity' };
+  const waitForReads = async count => {
+    for (let i = 0; i < 100 && reads.length < count; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(reads.length, count);
+  };
+  try {
+    const older = request(overlappingEndpoint);
+    await waitForReads(1);
+    const newer = request(overlappingEndpoint);
+    await waitForReads(2);
+    reads[1]({ rows: [{ busy: true }] });
+    assert.equal(JSON.parse((await newer).body).agent, true);
+    reads[0]({ rows: [{ busy: false }] });
+    const stale = JSON.parse((await older).body);
+    assert.equal(stale.agent, null, 'an older database read cannot authorize idle');
+    assert.equal(stale.idleSinceMs, null);
+  } finally {
+    await new Promise(resolve => overlapping.close(resolve));
   }
 
   let release;
@@ -122,6 +188,36 @@ async function main() {
   await operationSettled;
   assert.equal(context.activeFrostRequests, 0);
   await new Promise(resolve => chatServer.close(resolve));
+
+  const db = new PGlite();
+  try {
+    await db.exec(`CREATE TABLE frost_agent_runs
+      (id text PRIMARY KEY, task_id integer, status text, started_at timestamptz);
+      CREATE TABLE frost_agent_tasks (id integer PRIMARY KEY, updated_at timestamptz);
+      CREATE TABLE frost_agent_events (task_id integer, event_type text, metadata jsonb, created_at timestamptz);
+      BEGIN;
+      INSERT INTO frost_agent_tasks VALUES (1, NOW()), (2, NOW());
+      INSERT INTO frost_agent_runs VALUES ('run-one', 1, 'running', NOW() - INTERVAL '16 minutes');
+      INSERT INTO frost_agent_events VALUES
+        (1, 'task.progress', '{"runId":"other-run"}', NOW()),
+        (2, 'task.progress', '{"runId":"run-one"}', NOW());`);
+    const agentBusy = async () => (await db.query(AGENT_ACTIVITY_SQL)).rows[0].busy;
+    assert.equal(await agentBusy(), false, 'unrelated task updates and other run IDs cannot refresh a run');
+    await db.exec(`INSERT INTO frost_agent_events VALUES
+      (1, 'task.progress', '{"runId":"run-one"}', NOW() - INTERVAL '14 minutes 59 seconds');`);
+    assert.equal(await agentBusy(), true, 'a recent event for the exact run is busy');
+    await db.exec("UPDATE frost_agent_events SET created_at = NOW() - INTERVAL '15 minutes'");
+    assert.equal(await agentBusy(), true, 'the 15-minute boundary is included');
+    await db.exec("UPDATE frost_agent_events SET created_at = NOW() - INTERVAL '15 minutes 1 second'");
+    assert.equal(await agentBusy(), false, 'a stale run-specific event is not busy');
+    await db.exec("UPDATE frost_agent_runs SET started_at = NOW() - INTERVAL '14 minutes 59 seconds'");
+    assert.equal(await agentBusy(), true, 'a newly started run is busy without a progress event');
+    await db.exec("UPDATE frost_agent_runs SET status = 'completed'");
+    assert.equal(await agentBusy(), false, 'a finished run is not busy');
+    await db.exec('ROLLBACK');
+  } finally {
+    await db.close();
+  }
 
   if (process.platform !== 'win32') {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'graph-activity-test-'));
@@ -188,11 +284,11 @@ async function main() {
       await new Promise(resolve => local.close(resolve));
       const restarted = startActivitySocket({ ...options, directory });
       await new Promise((resolve, reject) => { restarted.once('listening', resolve); restarted.once('error', reject); });
-      assert.equal(JSON.parse((await request({ socketPath, path: '/api/frost/activity' })).body).voice, null);
+      assert.equal(JSON.parse((await request({ socketPath, path: '/api/frost/activity' })).body).voice, false);
       await new Promise(resolve => restarted.close(resolve));
       const childCode = `
         const { startActivitySocket } = require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'frost', 'graphActivity'))});
-        const server = startActivitySocket({ directory: ${JSON.stringify(directory)}, chatActive: () => false,
+        const server = startActivitySocket({ directory: ${JSON.stringify(directory)}, chatState: () => ({ active: false, revision: 0 }),
           pool: { query: async () => ({ rows: [{ busy: false }] }) }, onError: error => { throw error; } });
         server.once('listening', () => process.stdout.write('ready'));
       `;

@@ -16,13 +16,18 @@ English light commands (`turn on/off`, `toggle`, `set/make … brightness %, war
 
 The graph activity snapshot is served only over the app user's private Unix
 socket at `os.tmpdir()/athena-graph-activity/activity.sock`. Its directory and
-socket require modes 0700 and 0600 respectively. It reports in-flight HTTP Chat
-handlers through settlement and known active or unconfirmed app Agent tasks.
-Voice capture and playback, and a complete Agent inventory, are not yet
-authoritative: their unknown states and `idleSinceMs` remain null, so a graph
-worker must pause. An unavailable or unsafe socket, database failure, stale
-socket after an unclean exit, or malformed snapshot must never grant admission.
-The socket is not exposed through the public HTTP listener.
+socket require modes 0700 and 0600 respectively. Chat tracks in-flight HTTP
+handlers through settlement. Per the operator's admission policy, voice mirrors
+Chat; it does not observe microphone capture or client playback outside those
+requests. Agent is busy when a stored running run started or emitted a
+run-ID-bound `task.started` or `task.progress` event in the last 15 minutes.
+Older running rows are treated as stale, not proof the runtime actually stopped;
+unrecorded activity and other native runtimes are not observed. Idle time is
+the first observed idle snapshot after a Chat transition, busy result, or read
+failure, not proof of an uninterrupted idle interval between polls.
+An unavailable or unsafe socket, database failure, stale socket after an
+unclean exit, or malformed snapshot must never grant admission. The socket is
+not exposed through the public HTTP listener.
 
 HTTP voice replies and native Agent voice replies queue complete sentences for
 the existing single-flight TTS provider. Each sentence appears when its audio
