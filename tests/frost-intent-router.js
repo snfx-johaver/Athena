@@ -94,6 +94,12 @@ async function main() {
   assert.equal(protectedResult.record.status, 'failed');
   assert.equal(calls.length, 0);
   assert.equal(protectedResult.record.deviceChanges, 0);
+  calls.length = 0;
+  const agent = await run(input('explicit-agent', 'Ask Agent to review code in the background'), { ownerId: 'operator', signal });
+  assert.equal(agent.record.category, 'agent');
+  assert.equal(agent.record.status, 'mismatch');
+  assert.equal(agent.record.foreground, true);
+  assert.equal(calls.length, 0);
   assert(saves.every(record => record.firstAudioMs === null && record.promptTokens === null));
   await assert.rejects(run(input('history-failure', 'What time is it?'), { ownerId: 'operator', signal,
     complete: async () => { throw new Error('History write failed'); } }), /History write failed/);
@@ -153,11 +159,12 @@ async function main() {
 
   const states = (office, hall = 'off') => [{ entity_id: 'light.office', state: office, attributes: {} },
     { entity_id: 'light.hall', state: hall, attributes: {} }];
-  for (const unexpected of [false, true]) {
+  for (const unexpected of [false, true, 'color']) {
     const requests = [];
     const responses = [states('off'), { response: { response_type: 'action_done',
       data: { success: [{ type: 'area', id: 'office' }], failed: [] }, speech: { plain: { speech: 'Done' } } } },
-    states('on', unexpected ? 'on' : 'off'), ['light.office']];
+    states('on', unexpected === true ? 'on' : 'off'), ['light.office']];
+    if (unexpected === 'color') responses[2][1].attributes.rgb_color = [12, 34, 56];
     const sources = createChatSources({ connection: () => ({ url: 'https://ha.example.org/api/mcp/assist', authorization: 'fixture' }),
       fetchImpl: async (url, options) => {
         requests.push([url.pathname, options]);
@@ -165,7 +172,7 @@ async function main() {
       } });
     const result = await sources.device('Turn on the office lights.', { signal });
     assert.equal(result.verified, !unexpected);
-    assert.equal(result.effectUnknown, unexpected);
+    assert.equal(result.effectUnknown, !!unexpected);
     assert.equal(result.deviceChanges, unexpected ? 2 : 1);
     assert.deepEqual(JSON.parse(requests[1][1].body), { text: 'Turn on the office lights.', language: 'en', agent_id: 'home_assistant' });
     assert(requests[3][1].body.includes('area_entities'));
@@ -222,6 +229,9 @@ async function main() {
     }
     assert.equal(released, true);
   }
+  const newestFirst = [{ role: 'assistant', content: 'Newest answer' }, { role: 'user', content: 'Newest question' }];
+  const readable = createRoutedChatHistory({ pool: { query: async () => ({ rows: newestFirst }) } });
+  assert.deepEqual((await readable.read('operator', request.body.sessionId)).map(row => row.role), ['user', 'assistant']);
 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'frost-golden-'));
   let closed = 0, restored = false, snapshots = 0;
