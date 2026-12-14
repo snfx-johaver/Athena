@@ -113,6 +113,17 @@ async function main() {
   const unavailable = await run(input('turn-four', 'Energy last week'), { ownerId: 'operator', signal });
   assert.equal(unavailable.answer, 'energy unavailable');
   assert.deepEqual(unavailable.record.tools.map(tool => [tool.name, tool.ok]), [['energy_statistics', false]]);
+  const energyQuestion = JSON.parse(fs.readFileSync(path.join(__dirname, 'golden', 'frost-chat.json'), 'utf8'))
+    .questions.find(question => question.id === 'energy-nl');
+  const unavailableFailures = checkTurn(energyQuestion, { ...unavailable, source: 'telemetry' }, []);
+  assert(unavailableFailures.includes('answer-shape'));
+  assert(unavailableFailures.includes('unsuccessful-tool'));
+  assert(unavailableFailures.includes('missing-energy-data'));
+  const measuredEnergy = { ...unavailable, source: 'telemetry', answer: '12 kWh',
+    record: { ...unavailable.record, grounded: true, tools: [{ name: 'energy_statistics', ms: 1, ok: true }] } };
+  assert.deepEqual(checkTurn(energyQuestion, measuredEnergy, []), []);
+  assert(checkTurn(energyQuestion, { ...measuredEnergy, record: { ...measuredEnergy.record, grounded: false } }, [])
+    .includes('missing-energy-data'));
   calls.length = 0;
   const protectedResult = await run(input('turn-five', 'Turn on lights and unlock door'), { ownerId: 'operator', signal });
   assert.equal(protectedResult.record.status, 'failed');
