@@ -32,9 +32,9 @@ function fixture() {
       registryLoads += 1;
       return { states: [...states.values()], aliasesAvailable: true,
         entityRegistry: [{ entity_id: 'light.room_group', area_id: 'room', aliases: ['The Big Room'] },
-          ...members.map(m => ({ entity_id: `light.${m}`, area_id: 'room' })),
-          { entity_id: 'light.hall', area_id: 'hallway' }],
-        areaRegistry: [{ area_id: 'room', name: 'Room', aliases: [] }, { area_id: 'hallway', name: 'Hallway' }] };
+          ...members.map(m => ({ entity_id: `light.${m}`, area_id: 'room', aliases: [] })),
+          { entity_id: 'light.hall', area_id: 'hallway', aliases: [] }],
+        areaRegistry: [{ area_id: 'room', name: 'Room', aliases: [] }, { area_id: 'hallway', name: 'Hallway', aliases: [] }] };
     },
     async states() { return [...states.values()]; },
     async callService(domain, service, data) {
@@ -159,7 +159,7 @@ const fast = { verifyAttempts: 1, verifyDelayMs: 0, sleep: async () => {} };
   const baseLoad = f.ha.loadRegistry;
   f.ha.loadRegistry = async () => {
     const raw = await baseLoad();
-    raw.entityRegistry.push({ entity_id: 'light.extra', area_id: 'room' });
+    raw.entityRegistry.push({ entity_id: 'light.extra', area_id: 'room', aliases: [] });
     return raw;
   };
   r = await router.handle('Turn on the room light');
@@ -196,6 +196,20 @@ const fast = { verifyAttempts: 1, verifyDelayMs: 0, sleep: async () => {} };
   r = await router.handle('Turn on hall lamp');
   assert.equal(r.status, 'registry_unavailable');
   assert.equal(f.calls.length, 0);
+
+  // Missing or malformed per-entry aliases (older HA shape) fail closed too.
+  for (const [key, mutate] of [
+    ['entity missing', raw => delete raw.entityRegistry[1].aliases],
+    ['entity malformed', raw => { raw.entityRegistry[1].aliases = 'x'; }],
+    ['area missing', raw => delete raw.areaRegistry[0].aliases],
+    ['area malformed', raw => { raw.areaRegistry[0].aliases = null; }],
+  ]) {
+    f = fixture();
+    router = createLightRouter({ ha: { ...f.ha, async loadRegistry() { const raw = await f.ha.loadRegistry(); mutate(raw); return raw; } }, ...fast });
+    r = await router.handle('Turn on hall lamp');
+    assert.equal(r.status, 'registry_unavailable', key);
+    assert.equal(f.calls.length, 0, key);
+  }
 
   // Group membership outside the light domain fails closed.
   f = fixture(); router = createLightRouter({ ha: f.ha, ...fast });

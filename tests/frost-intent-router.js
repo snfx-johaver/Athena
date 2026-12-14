@@ -118,6 +118,20 @@ async function main() {
   assert.equal(calls.length, 0);
   assert.equal(protectedResult.record.deviceChanges, 0);
   calls.length = 0;
+  for (const [status, expected] of [['registry_unavailable', 'failed'], ['needs_clarification', 'ok']]) {
+    const lightRun = createChatTurnService({
+      classify: async () => ({ category: 'general', confidence: 0.9 }),
+      now: () => Date.parse('2026-12-14T09:30:00Z'), save: async () => {},
+      lights: async () => ({ answer: 'No change.', status, noChange: true, verified: false, deviceChanges: 0 }),
+    });
+    const result = await lightRun(input(`light-${status}`, 'Turn on the office light'), { ownerId: 'operator', signal });
+    assert.equal(result.answer, 'No change.');
+    assert.equal(result.record.deviceChanges, 0);
+    assert.equal(result.record.status, expected);
+    assert.equal(result.record.grounded, expected === 'ok');
+    assert.deepEqual(result.record.tools.map(tool => [tool.name, tool.ok]), [['ha_light_control', expected === 'ok']]);
+  }
+  calls.length = 0;
   const agent = await run(input('explicit-agent', 'Ask Agent to review code in the background'), { ownerId: 'operator', signal });
   assert.equal(agent.record.category, 'agent');
   assert.equal(agent.record.status, 'mismatch');
