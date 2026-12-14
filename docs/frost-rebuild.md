@@ -1,5 +1,29 @@
 # Frost architecture rebuild
 
+## Read-only graph activity signal
+
+`GET /api/frost/activity` is served only over the app user's private Unix
+socket at `os.tmpdir()/athena-graph-activity/activity.sock`, not the public HTTP
+listener. The directory and socket require modes 0700 and 0600 respectively.
+Chat is active while the existing `/api/ai/chat` HTTP counter is positive;
+voice mirrors Chat, not microphone capture or client playback. This is proxy
+accounting only: the unchanged middleware releases on HTTP finish or close,
+which can precede underlying handler settlement after a disconnect.
+
+Agent is busy only for a stored running run started or refreshed by a
+`task.started` or `task.progress` event within the last 15 minutes (inclusive).
+Events must match both the task ID and exact run ID; task-row updates do not
+refresh runs. Older running rows are stale and count as idle, not proof that
+the runtime stopped. Unrecorded activity and other runtimes are not observed.
+Operational reports must list stale running rows separately.
+
+`idleSinceMs` records the first observed idle after a Chat transition, busy
+result or read failure, not uninterrupted idleness between polls. A consumer
+must pause on busy, unknown, malformed or unreachable signals. Database
+failure returns unknown Agent activity and no idle admission. Unsafe socket
+paths and stale sockets after unclean exits are reported, never unlinked or
+treated as idle. No worker or router is installed by this signal.
+
 ## Voice turns
 
 HTTP voice replies and native Agent voice replies queue complete sentences for

@@ -1699,11 +1699,13 @@ let keeperContentDiscovery = null;
 let keeperChatContext = null;
 const keeperDiagnostic = event => logger.info('keeper', 'Keeper transaction diagnostic', event);
 let activeFrostRequests = 0;
+let frostChatActivityRevision = 0;
 let echoReceipts = null;
 app.use('/api/ai/chat', (_req, res, next) => {
   activeFrostRequests++;
+  frostChatActivityRevision++;
   let released = false;
-  const release = () => { if (!released) { released = true; activeFrostRequests--; } };
+  const release = () => { if (!released) { released = true; activeFrostRequests--; frostChatActivityRevision++; } };
   res.once('finish', release);
   res.once('close', release);
   next();
@@ -11993,6 +11995,16 @@ initData().then(async () => {
 
   server.listen(PORT, () => {
     console.log(`Athena server running at http://localhost:${PORT}`);
+    try {
+      const activityServer = require('./lib/frost/graphActivity').startActivitySocket({
+        chatState: () => ({ active: activeFrostRequests > 0, revision: frostChatActivityRevision }),
+        pool: dal.getPool(),
+        onError: error => logger.error('keeper', 'Graph activity unavailable', { code: error.code || 'activity_unavailable' }),
+      });
+      server.once('close', () => activityServer.close());
+    } catch (error) {
+      logger.error('keeper', 'Graph activity unavailable', { code: error.code || 'activity_unavailable' });
+    }
     keeperGraphSync?.start();
     platformUpdateService.start();
     server.once('close', () => platformUpdateService.stop());
