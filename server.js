@@ -1703,12 +1703,14 @@ let keeperContentDiscovery = null;
 let keeperChatContext = null;
 const keeperDiagnostic = event => logger.info('keeper', 'Keeper transaction diagnostic', event);
 let activeFrostRequests = 0;
+let frostChatActivityRevision = 0;
 let echoReceipts = null;
 function trackFrostChat(handler) {
   return async (...args) => {
     activeFrostRequests++;
+    frostChatActivityRevision++;
     try { return await handler(...args); }
-    finally { activeFrostRequests--; }
+    finally { activeFrostRequests--; frostChatActivityRevision++; }
   };
 }
 if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
@@ -9334,8 +9336,9 @@ app.post('/api/frost/chat-turn', aiLimiter, requireAuth, verifyCsrfUnsafe,
   require('./lib/frost/chatTurn').createChatTurnHandler({
     service: async (...args) => {
       activeFrostRequests++;
+      frostChatActivityRevision++;
       try { return await frostChatTurnService(...args); }
-      finally { activeFrostRequests--; }
+      finally { activeFrostRequests--; frostChatActivityRevision++; }
     },
     existingRecord: (turnId, options) => require('./lib/frost/routeRecordStore')
       .createRouteRecordStore({ pool: dal.getPool() }).get(turnId, options),
@@ -12084,7 +12087,7 @@ initData().then(async () => {
     console.log(`Athena server running at http://localhost:${PORT}`);
     try {
       const activityServer = require('./lib/frost/graphActivity').startActivitySocket({
-        chatActive: () => activeFrostRequests > 0,
+        chatState: () => ({ active: activeFrostRequests > 0, revision: frostChatActivityRevision }),
         pool: dal.getPool(),
         onError: error => logger.error('keeper', 'Graph activity unavailable', { code: error.code || 'activity_unavailable' }),
       });

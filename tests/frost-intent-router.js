@@ -22,6 +22,7 @@ async function main() {
   const pending = [];
   const context = vm.createContext({
     activeFrostRequests: 0,
+    frostChatActivityRevision: 0,
     frostChatTurnService: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
   });
   const foregroundService = vm.runInContext(`(${binding[1]})`, context);
