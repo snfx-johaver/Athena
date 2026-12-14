@@ -1596,6 +1596,7 @@ snfx-online/
 
   lib/                        Shared modules (COPYed into the image)
     boardFramework.js         Board framework
+    buildIdentity.js          Packaged source identity and golden release compatibility
     builtInAssetAliases.js    Exact built-in asset compatibility routes and catalogue choices
     cameraLiveStreams.js      Certificate-pinned native camera stream transport
     chatProviderPolicy.js     Chat provider policy
@@ -2065,6 +2066,11 @@ snfx-online/
     frost-native-entry.js   Native chat and voice admission
     frost-calendar.js       Calendar reads, settings, native commands and selection lifecycle
     frost-rebuild.js        Native guidance and staging
+    frost-intent-router.js  Bilingual Chat routing, grounding and golden evidence controls
+    frost-light-router.js   Dynamic Home Assistant targeting, effects and restoration controls
+    frost-route-records.js  Owner-scoped route records and durable golden summary controls
+    frost-route-widget.js   Observed route activity, golden score and stale-response controls
+    frost-deploy-gate.cjs   Source-bound golden admission and release compatibility controls
     frost-request-journey.js Native request journey projection
     frost-runtime-presentation.js Native widget presentation
     frost-visual-audio.js   Visual audio projection
@@ -2079,7 +2085,7 @@ snfx-online/
     keeper-discovery-postgres.js Disposable PostgreSQL completion, abort and reconciliation controls
     keeper-extensions.js    Keeper graph/vector contracts
     keeper-graph-sync.js    Keeper graph synchronization lifecycle controls
-    frost-graph-activity.js Read-only activity signal and legacy Chat proxy controls
+    frost-graph-activity.js Read-only activity signal and Chat settlement controls
     keeper-image-compatibility.js Disposable database image compatibility
     keeper-inventory-sources.js Keeper inventory source controls
     keeper-inventory.js     Keeper inventory contracts

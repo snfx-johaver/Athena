@@ -349,6 +349,10 @@ const { createGridFindingsRouter } = require('./lib/gridFindings');
 const { createGridServiceSessions } = require('./lib/gridServiceSession');
 const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkflow');
 const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
+const { createRouteRecordStore } = require('./lib/frost/routeRecordStore');
+const { createRouteRecordRouter } = require('./lib/frost/routeRecordRouter');
+const { createGoldenSummaryStore } = require('./lib/frost/goldenSummaryStore');
+const { getBuildIdentity } = require('./lib/buildIdentity');
 const { createNativeConversations } = require('./lib/nativeConversations');
 const { downloadReplyMedia } = require('./lib/nativeReplyMedia');
 const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository');
@@ -1701,15 +1705,14 @@ const keeperDiagnostic = event => logger.info('keeper', 'Keeper transaction diag
 let activeFrostRequests = 0;
 let frostChatActivityRevision = 0;
 let echoReceipts = null;
-app.use('/api/ai/chat', (_req, res, next) => {
-  activeFrostRequests++;
-  frostChatActivityRevision++;
-  let released = false;
-  const release = () => { if (!released) { released = true; activeFrostRequests--; frostChatActivityRevision++; } };
-  res.once('finish', release);
-  res.once('close', release);
-  next();
-});
+function trackFrostChat(handler) {
+  return async (...args) => {
+    activeFrostRequests++;
+    frostChatActivityRevision++;
+    try { return await handler(...args); }
+    finally { activeFrostRequests--; frostChatActivityRevision++; }
+  };
+}
 if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   const keeperPool = dal.getPool();
   echoReceipts = createEchoReceiptService({
@@ -1851,6 +1854,13 @@ app.use('/api/frost/grid/findings', requireAuth, verifyCsrfUnsafe,
   writeLimiter: gridFindingsLimiter,
   logger,
 }));
+const frostRouteRecordStore = createRouteRecordStore({ pool: dal.getPool() });
+const frostGoldenSummaryStore = createGoldenSummaryStore({ pool: dal.getPool(), readBuild: getBuildIdentity });
+app.use('/api/frost/routes', requireAuth, verifyCsrfUnsafe, createRouteRecordRouter({
+  store: frostRouteRecordStore,
+  goldenStore: frostGoldenSummaryStore,
+  onError: details => logger.warn('app', 'Route records unavailable', details),
+}));
 app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
   service: agentFabricService,
   repository: agentFabricRepository,
@@ -1867,6 +1877,8 @@ app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
 app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
   repository: createChatHistoryRepository(dal.getPool()),
   nativeConversations,
+  readRoutedChatHistory: (owner, id) => require('./lib/frost/chatHistory')
+    .createRoutedChatHistory({ pool: dal.getPool() }).read(owner, id),
   readForgeArtifacts: async (owner, id) => {
     const tasks = await agentFabricRepository.listTasks(owner, { forgeConversationId: id, limit: 200 });
     return { tasks, limited: tasks.length === 200 };
@@ -9270,7 +9282,95 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
 });
 
 // Chat completions — streaming proxy (multi-provider)
-app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
+const frostChatSources = require('./lib/frost/chatSources').createChatSources({
+  connection: () => {
+    if (!productModules.isEnabled('home-automation')) throw new Error('Home Automation disabled');
+    return require('./lib/frost/chatSources').resolveAssistConnection(resolveHomeAssistantTelemetryConfig({
+      settings: normalizeSettingsStore(readJSON('settings.json')).settings,
+      env: process.env, decrypt, resolveMcpServers,
+    }));
+  },
+});
+const runFrostChatModel = async ({ persona, messages, sessionId, turnId, signal, onDelta }) => {
+  const snapshot = await require('./lib/nativeInventoryBridge').callNative('config.get', {}, { signal },
+    { env: getGatewayEnv(), dataDir: DATA_DIR });
+  const model = require('./lib/frost/chatTurn').localChatModel(snapshot, persona);
+  return runOpenclawAgentTurn({
+    env: getGatewayEnv(), dataDir: DATA_DIR, agentId: persona, messages, sessionId,
+    model,
+    reservedRunId: turnId, toolPolicy: 'none', preflightTools: true,
+    clientVersion: pkg.version, signal, onDelta,
+  });
+};
+const frostChatTurnService = require('./lib/frost/chatTurn').createChatTurnService({
+  onError: details => logger.warn('app', 'Frost Chat route unavailable', details),
+  classify: async (text, { signal }) => {
+    const result = await runFrostChatModel({
+      persona: 'hearth', sessionId: crypto.randomUUID(), turnId: crypto.randomUUID(), signal,
+      messages: [
+        { role: 'system', content: 'Classify the current question only. Return JSON with category '
+          + '(general,energy,weather,time,current,nexus) and confidence (0 to 1). '
+          + 'No answer, no actions, no delegation. Public facts, sports, news and people in office are current.' },
+        { role: 'user', content: text },
+      ],
+    });
+    if (!result.ok) throw new Error('Intent classifier unavailable');
+    try { return JSON.parse(result.text); }
+    catch { throw new Error('Intent classifier unavailable'); }
+  },
+  model: runFrostChatModel,
+  weather: ({ signal }) => loadWeatherForecast(undefined, undefined, signal),
+  energy: frostChatSources.energy,
+  device: frostChatSources.device,
+  lights: (() => {
+    const client = require('./lib/frost/haLightClient').createHaLightClient({
+      connection: () => {
+        if (!productModules.isEnabled('home-automation')) throw new Error('Home Automation disabled');
+        return require('./lib/frost/chatSources').resolveAssistConnection(resolveHomeAssistantTelemetryConfig({
+          settings: normalizeSettingsStore(readJSON('settings.json')).settings,
+          env: process.env, decrypt, resolveMcpServers,
+        }));
+      },
+    });
+    const router = require('./lib/frost/lightRouter').createLightRouter({
+      ha: client, onWarning: message => logger.warn('app', 'Frost light router', { message }),
+    });
+    return async (text, { signal }) => {
+      const receipt = await router.handle(text, { signal });
+      if (receipt.handled === false) throw new Error('Light command not recognised');
+      return receipt;
+    };
+  })(),
+  web: async ({ query }, { signal }) => {
+    signal.throwIfAborted();
+    const result = await searchSearxng({ baseUrl: getSearxngBase(), query });
+    signal.throwIfAborted();
+    if (!result.ok) throw new Error('Current sources unavailable');
+    return result;
+  },
+  save: (record, options) => require('./lib/frost/routeRecordStore')
+    .createRouteRecordStore({ pool: dal.getPool() }).save(record, options),
+});
+app.post('/api/frost/chat-turn', aiLimiter, requireAuth, verifyCsrfUnsafe,
+  require('./lib/frost/chatTurn').createChatTurnHandler({
+    service: async (...args) => {
+      activeFrostRequests++;
+      frostChatActivityRevision++;
+      try { return await frostChatTurnService(...args); }
+      finally { activeFrostRequests--; frostChatActivityRevision++; }
+    },
+    existingRecord: (turnId, options) => require('./lib/frost/routeRecordStore')
+      .createRouteRecordStore({ pool: dal.getPool() }).get(turnId, options),
+    saveHistory: (owner, sessionId, input, result) => require('./lib/frost/chatHistory')
+      .createRoutedChatHistory({ pool: dal.getPool() }).save(owner, sessionId, input, result),
+    ownsSession: async (owner, id) => {
+      const conversation = await createChatHistoryRepository(dal.getPool()).getMetadata(owner, id);
+      return conversation && conversation.provider === 'openclaw';
+    },
+    onError: () => logger.error('app', 'Frost Chat route persistence failed'),
+  }));
+
+app.post('/api/ai/chat', aiLimiter, requireAuth, trackFrostChat(async (req, res) => {
   const chatRequestStartedAt = Date.now();
   const chatRequestAbort = new AbortController();
   const unbindChatRequestAbandonment = bindClientAbandonment(req, res, chatRequestAbort);
@@ -10478,7 +10578,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     }
     res.status(502).json({ error: 'Cannot reach AI service', provider, reason: 'exception' });
   }
-});
+}));
 
 // Audio transcription — proxy to STT service (Faster-Whisper local or OpenAI)
 
@@ -11192,6 +11292,7 @@ app.get('/api/version', (req, res) => {
   const settings = readJSON('settings.json');
   res.status(200).json({
     version: pkg.version,
+    sourceRevision: require('./lib/buildIdentity').getBuildIdentity().sourceRevision,
     product: platformProduct,
     frostCommandCenterEnabled: isCommandCenterEnabled(settings),
   });
@@ -11500,6 +11601,14 @@ initData().then(async () => {
   } catch (err) {
     console.warn('[DAL] Frost chat history schema note:', err.message);
   }
+  await dal.getPool().query(fs.readFileSync(path.join(__dirname, 'migrate', '013_frost_route_records.sql'), 'utf8'));
+  await frostRouteRecordStore.prune();
+  await frostGoldenSummaryStore.prune();
+  setInterval(() => {
+    Promise.all([frostRouteRecordStore.prune(), frostGoldenSummaryStore.prune()]).catch(() => {
+      logger.warn('app', 'Route record retention failed', { code: 'route_record_retention_failed' });
+    });
+  }, 3600000).unref();
   // Apply the short-links table, for exactly the same reason as the Frost block
   // directly above: schema.sql as a whole is only run by migrate/run.js, so
   // without this extraction a plain `docker compose up -d --build` would ship a

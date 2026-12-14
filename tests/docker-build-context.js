@@ -156,6 +156,8 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   eq(isExcluded('.env', rules), true, '.env is excluded');
   eq(isExcluded('readme.md', rules), true, 'a stray root .md is still excluded');
   eq(isExcluded('tests/docker-build-context.js', rules), true, 'tests/ is excluded');
+  eq(isExcluded('tests/golden/frost-chat.json', rules), false, 'canonical Chat corpus survives for runtime verification');
+  eq(isExcluded('tests/golden/private.json', rules), true, 'other golden data remains excluded');
   eq(isExcluded('bin/yt-dlp', rules), true, 'bin/ is excluded');
   eq(isExcluded('data/users.json', rules), true, 'live data/ is excluded from the build context');
   eq(isExcluded('data/social-settings.json', rules), true, 'live settings are excluded from the build context');

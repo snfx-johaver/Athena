@@ -44,7 +44,7 @@ test('both Frost entrypoints load local phrases before their consumers', () => {
 
 test('typed and voice Chat parents stay foreground so only authorized handoff children report back', () => {
   const start = app.indexOf('var nativeInput = { attachments: attachments, draftText: inputEl.value };');
-  const end = app.indexOf("if (useBackgroundTasks && experience === 'chat'", start);
+  const end = app.indexOf("doAgentTask(objective, 'text', 'openclaw', null, nativeInput);", start);
   assert.ok(start >= 0 && end > start);
   const admission = new Function('useBackgroundTasks', 'experience', 'isExplicitAgentDelegation',
     'objective', 'attachments', 'inputEl', app.slice(start, end) + 'return nativeInput;');

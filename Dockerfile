@@ -48,6 +48,7 @@ COPY apps/ ./apps/
 COPY config/ ./config/
 COPY docs/ ./docs/
 COPY integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json ./integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json
+COPY integrations/openclaw/snfx-board-publisher/hearth-energy.mjs ./integrations/openclaw/snfx-board-publisher/hearth-energy.mjs
 COPY integrations/openclaw/publish-runtime-boards.js ./integrations/openclaw/publish-runtime-boards.js
 COPY integrations/openclaw/frost-core/ ./integrations/openclaw/frost-core/
 COPY integrations/openclaw/native-guidance/ ./integrations/openclaw/native-guidance/
@@ -60,10 +61,15 @@ COPY integrations/openclaw/snfx-unifi/ ./integrations/openclaw/snfx-unifi/
 COPY integrations/openclaw/build-native-candidate.cjs integrations/openclaw/guidance-sync.cjs integrations/openclaw/configure-model-efficiency.cjs integrations/openclaw/configure-frost-experiences.cjs integrations/openclaw/local-endpoint.cjs integrations/openclaw/README.md ./integrations/openclaw/
 COPY integrations/openclaw/contracts/FORGE.md integrations/openclaw/contracts/GRID.md ./integrations/openclaw/contracts/
 COPY lib/ ./lib/
+COPY tests/golden/frost-chat.json ./tests/golden/frost-chat.json
 COPY social/ ./social/
 COPY migrate/ ./migrate/
 COPY scripts/athena-module-seed.cjs ./scripts/athena-module-seed.cjs
 COPY public/ ./public/
+
+ARG ATHENA_SOURCE_REVISION
+ARG ATHENA_COMPATIBLE_SOURCE_BUILDS=[]
+RUN node -e "const fs=require('node:fs');const sourceRevision=process.env.ATHENA_SOURCE_REVISION;if(sourceRevision&&!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(sourceRevision))throw Error('Invalid source revision');if(sourceRevision){const compatibleSourceBuilds=require('./lib/buildIdentity').validateCompatibleBuilds(JSON.parse(process.env.ATHENA_COMPATIBLE_SOURCE_BUILDS));fs.writeFileSync('build-identity.json',JSON.stringify({version:require('./package.json').version,sourceRevision,compatibleSourceBuilds}))}"
 
 # Create data directory (will be mounted as volume)
 RUN mkdir -p /app/data

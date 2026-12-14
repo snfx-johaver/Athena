@@ -1249,7 +1249,7 @@ async function voiceTransportControl(source, native) {
       assert.equal(f.lifecycle.filter(event => event.presentation).length, 0);
     }
   });
-  await check('actual text and voice routing keep delegated Chat parents foreground with background enabled', async () => {
+  await check('native Chat stays foreground without classifiers while native Agent keeps background tasks', async () => {
     const source = read('public/js/app.js');
     const voiceStart = source.indexOf('      window._frostTryAgentTask = function(text, options) {');
     const voiceEnd = source.indexOf('\n      function openNativeBrowser(', voiceStart);
@@ -1259,38 +1259,50 @@ async function voiceTransportControl(source, native) {
     for (const surface of ['text', 'voice']) {
       for (const [experience, delegated, route] of [['chat', true, 'agent'], ['chat', false, 'agent'],
         ['chat', false, 'conversation'], ['agent', true, 'agent']]) {
-        const tasks = [];
-        let acknowledgements = 0;
+        const tasks = [], chats = [], conversations = [];
+        let acknowledgements = 0, classifications = 0;
         const text = delegated ? 'Ask ATLAS to research the topic' : 'Read-only research question';
+        const voiceTiming = { id: 'voice-fixture' };
         const context = vm.createContext({
           window: { SNFXNativeAgentModeEnabled: true, FrostPersona: { simpleCommandKind: () => null } },
           experience, forgeCodePath: 'quick', backgroundTasksEnabled: true,
           handoffSubmissionGeneration: 0, handoffRoutingInFlight: 0,
           historyClearGeneration: 0, browserConversationGeneration: 0,
           isStreaming: false, historyClearing: false, inputEl: { value: text, style: {} },
-          sendBtn: {}, chatHistory: [], nativeComposer: { prepare: () => [] },
+          sendBtn: {}, chatHistory: [], nativeComposer: {
+            prepare: () => [], report: message => { throw new Error(message); },
+          },
+          ensureConversation: async question => { conversations.push(question); return conversationId; },
           handleBackgroundTaskCommand: () => null, isExplicitAgentDelegation: () => delegated,
           queueNativeBrowserNavigation: () => null, tryNativeBrowserNavigation: () => null,
           isExplicitBrowserTask: () => false, appendMessage() {}, persistDurableMessage() {},
-          resolveMcpTurnRoute: async () => ({ route }), isMcpRoutingFailure: () => false,
-          currentProvider: 'openclaw', publishRequestPath() {}, doChat: async () => {},
+          resolveMcpTurnRoute: async () => { classifications++; return { route }; }, isMcpRoutingFailure: () => false,
+          currentProvider: 'openclaw', publishRequestPath() {}, doChat: async (...args) => { chats.push(args); },
           doAgentTask: (...args) => { tasks.push(args); return Promise.resolve({ status: 'done' }); },
           acknowledgeBackgroundTask: task => { acknowledgements++; return task; },
         });
         vm.runInContext(source.match(/function beginHandoffChatSubmission\(\) \{[\s\S]*?\n      \}/)[0]
           + '\n' + source.slice(surface === 'voice' ? voiceStart : textStart,
           surface === 'voice' ? voiceEnd : textEnd), context);
-        if (surface === 'voice') await context.window._frostTryAgentTask(text, {});
-        else {
-          context.sendMessage();
-          await new Promise(setImmediate);
-        }
-        if (experience === 'chat' && route === 'conversation') assert.equal(tasks.length, 0);
-        else {
+        if (surface === 'voice') await context.window._frostTryAgentTask(text, { voiceTiming });
+        else await context.sendMessage();
+        if (experience === 'chat') {
+          assert.equal(tasks.length, 0, 'Chat cannot fabricate Agent admission, including explicit delegation');
+          assert.equal(chats.length, 1, `${surface}/${delegated}/${route} reaches the foreground app router once`);
+          assert.deepEqual(conversations, [text]);
+          assert.equal(context.chatHistory.at(-1).channel, 'direct');
+          if (surface === 'voice') {
+            assert.equal(chats[0][1].voiceInput, true);
+            assert.strictEqual(chats[0][1].timing, voiceTiming);
+          }
+        } else {
           assert.equal(tasks.length, 1, `${surface}/${experience}/${delegated} submits once`);
-          assert.equal(tasks[0][4]?.backgroundTask === true, experience === 'agent',
-            `${surface}/${experience}/${delegated} preserves the correct parent lifetime`);
+          assert.equal(tasks[0][4]?.backgroundTask, true);
+          assert.equal(chats.length, 0);
+          assert.equal(conversations.length, 0);
         }
+        assert.equal(classifications, 0, 'native Chat and Agent cannot fall back to the legacy route classifier');
+        assert.equal(context.handoffRoutingInFlight, 0, 'completion releases the report pause hold');
         assert.equal(acknowledgements, surface === 'voice' && experience === 'agent' ? 1 : 0,
           'Chat parents cannot emit generic background acknowledgements alongside child reporting');
       }

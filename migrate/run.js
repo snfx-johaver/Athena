@@ -77,7 +77,7 @@ async function applySchema() {
   const schemaSQL = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
   
   if (DRY_RUN) {
-    info('[DRY RUN] Would apply schema.sql and communication corpus migrations 009 through 011');
+    info('[DRY RUN] Would apply schema.sql, communication corpus migrations 009 through 011 and Frost route records 013');
     return;
   }
 
@@ -121,7 +121,8 @@ async function applySchema() {
   await pool.query(fs.readFileSync(path.join(__dirname, '009_communication_corpus.sql'), 'utf8'));
   await pool.query(fs.readFileSync(path.join(__dirname, '010_email_cache_period.sql'), 'utf8'));
   await pool.query(fs.readFileSync(path.join(__dirname, '011_whatsapp_archive_metadata.sql'), 'utf8'));
-  info('Communications corpus schema applied');
+  await pool.query(fs.readFileSync(path.join(__dirname, '013_frost_route_records.sql'), 'utf8'));
+  info('Communications corpus and Frost route record schemas applied');
 }
 
 // ---- Migration Log ----

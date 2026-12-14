@@ -6,7 +6,6 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
-const { EventEmitter } = require('node:events');
 const { spawn } = require('node:child_process');
 const { PGlite } = require('@electric-sql/pglite');
 const { createActivityHandler, startActivitySocket, AGENT_ACTIVITY_SQL } = require('../lib/frost/graphActivity');
@@ -73,29 +72,13 @@ async function main() {
   assert.equal(logs[1][2].code, 'EADDRINUSE');
   closeActivity();
   assert.equal(activityClosed, true, 'main listener close closes the private socket');
-  const binding = source.match(/app\.use\('\/api\/ai\/chat', \(_req, res, next\) => \{[\s\S]*?\n\}\);/);
+  const binding = source.match(/function trackFrostChat\(handler\) \{[\s\S]*?\n\}/);
   assert(binding);
-  assert.match(source, /app\.post\('\/api\/ai\/chat', aiLimiter, requireAuth, async \(req, res\) => \{/);
-  let middleware;
-  const context = vm.createContext({
-    activeFrostRequests: 0, frostChatActivityRevision: 0,
-    app: { use(route, callback) {
-      assert.equal(route, '/api/ai/chat');
-      middleware = callback;
-    } },
-  });
-  vm.runInContext(binding[0], context);
+  assert.match(source, /app\.post\('\/api\/ai\/chat', aiLimiter, requireAuth, trackFrostChat\(async/);
+  const context = vm.createContext({ activeFrostRequests: 0, frostChatActivityRevision: 0 });
+  const track = vm.runInContext(`${binding[0]}; trackFrostChat`, context);
   const pending = [];
-  const handler = () => {
-    const res = new EventEmitter();
-    let forwarded = 0;
-    middleware({}, res, () => { forwarded++; });
-    assert.equal(forwarded, 1, 'legacy middleware forwards exactly once');
-    return new Promise((resolve, reject) => pending.push({
-      resolve() { res.emit('finish'); res.emit('close'); resolve(); },
-      reject(error) { res.emit('close'); res.emit('finish'); reject(error); },
-    }));
-  };
+  const handler = track(() => new Promise((resolve, reject) => pending.push({ resolve, reject })));
   const first = handler();
   const second = handler();
   assert.equal(context.activeFrostRequests, 2);
@@ -105,7 +88,7 @@ async function main() {
   pending[1].reject(new Error('disconnected operation settled'));
   await assert.rejects(second, /disconnected operation settled/);
   assert.equal(context.activeFrostRequests, 0);
-  assert.equal(context.frostChatActivityRevision, 4, 'finish and close release only once per request');
+  assert.equal(context.frostChatActivityRevision, 4, 'each handler start and settlement advances the revision once');
 
   let busy = false;
   let fail = false;
@@ -222,9 +205,8 @@ async function main() {
   let settled;
   const operationSettled = new Promise(resolve => { settled = resolve; });
   const chatServer = http.createServer((_req, res) => {
-    middleware(_req, res, () => {});
     res.once('close', closed);
-    void (async () => {
+    void track(async () => {
       started();
       await new Promise(resolve => { release = resolve; });
     })().then(settled);
@@ -235,7 +217,7 @@ async function main() {
   await began;
   client.destroy();
   await disconnected;
-  assert.equal(context.activeFrostRequests, 0, 'legacy HTTP-close accounting releases before handler settlement');
+  assert.equal(context.activeFrostRequests, 1, 'disconnect must not release an unsettled handler');
   release();
   await operationSettled;
   assert.equal(context.activeFrostRequests, 0);

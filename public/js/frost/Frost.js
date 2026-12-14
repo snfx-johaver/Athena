@@ -26,7 +26,7 @@ import { createWidgetGrid } from './widgetGrid.js?v=3';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=410';
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
-import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=11';
+import { mountRouteActivityWidget } from './routeActivityWidget.js?v=1';
 import { VoiceController } from './VoiceController.js?v=400';
 import { createEchoMonitor } from './echoMonitor.js?v=410';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=22';
@@ -1353,13 +1353,18 @@ async function setupVoice() {
       setWidgetMinimized(agentTasksPanel, savedWidgetLayout['agent-tasks']?.minimized === true);
       agentTaskFlow.element.hidden = true;
       const requestHost = document.createElement('div');
-      const eventsTitle = document.createElement('h3');
-      eventsTitle.className = 'frost-cc-title';
-      eventsTitle.textContent = 'Live updates · input, speech and native work';
+      const taskDetails = document.createElement('details');
+      taskDetails.className = 'frost-route-task-details';
+      const taskToggle = document.createElement('summary');
+      taskToggle.append(widgetIcon('briefcase'));
+      taskToggle.title = 'Agent tasks, approvals and task controls';
+      taskToggle.setAttribute('aria-label', taskToggle.title);
+      taskDetails.append(taskToggle);
       agentTasksPanel.insertBefore(requestHost, agentTasksSummary);
-      agentTasksPanel.append(eventsTitle, actList);
+      taskDetails.append(agentTaskFlow.element, agentTasksSummary, agentTasksList);
+      agentTasksPanel.append(taskDetails);
       actPanel.remove();
-      nativeRequestView = mountFrostRequestFlowWidget(requestHost, undefined, { native: true });
+      nativeRequestView = mountRouteActivityWidget(requestHost, undefined, { header: agentTasksTitle });
     }
     const AGENT_TASK_ENTRY_LIMIT = 12;
     let agentTasksGeneration = 0;
@@ -1738,7 +1743,6 @@ async function setupVoice() {
       } catch (error) {
         if (generation !== agentTasksGeneration || scope !== layoutStore.accountScope) return;
         agentTaskFlow.unavailable();
-        nativeRequestView?.unavailable('Task refresh failed; request journey is last known evidence: ' + error.message);
         agentTasksSummary.textContent = agentTasksList.childElementCount
           ? 'Refresh failed. Showing the last known agent task state: ' + error.message
           : 'Agent task state is unavailable: ' + error.message;

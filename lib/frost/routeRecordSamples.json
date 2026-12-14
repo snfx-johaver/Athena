@@ -1,0 +1,89 @@
+[
+  {
+    "turnId": "sample-general", "sessionId": "sample-route-session", "trigger": "manual",
+    "inputMode": "text", "transcript": "Explain why leaves are green.", "sttMs": null,
+    "category": "general", "decidedBy": "rule", "confidence": 1,
+    "path": ["input", "router", "hearth", "output"], "persona": "HEARTH", "model": "local-4b",
+    "tools": [], "promptTokens": 180, "firstTokenMs": 240, "firstAudioMs": null,
+    "foreground": true, "grounded": false, "deviceChanges": 0, "status": "ok", "reason": "",
+    "startedAt": "2026-12-14T09:00:00.000Z", "finishedAt": "2026-12-14T09:00:00.840Z",
+    "totalMs": 840, "stage": "done"
+  },
+  {
+    "turnId": "sample-current", "sessionId": "sample-route-session", "trigger": "wake",
+    "inputMode": "voice", "transcript": "What was the latest Ajax result?", "sttMs": 930,
+    "category": "current", "decidedBy": "rule", "confidence": 1,
+    "path": ["input", "router", "web", "hearth", "output"], "persona": "HEARTH", "model": "local-4b",
+    "tools": [{"name": "web_search", "ms": 340, "ok": true}],
+    "promptTokens": 420, "firstTokenMs": 680, "firstAudioMs": 1160,
+    "foreground": true, "grounded": true, "deviceChanges": 0, "status": "ok", "reason": "",
+    "startedAt": "2026-12-14T09:01:00.000Z", "finishedAt": "2026-12-14T09:01:01.420Z",
+    "totalMs": 1420, "stage": "done"
+  },
+  {
+    "turnId": "sample-mismatch", "sessionId": "sample-route-session", "trigger": "main",
+    "inputMode": "voice", "transcript": "Who is the US president?", "sttMs": 880,
+    "category": "current", "decidedBy": "rule", "confidence": 1,
+    "path": ["input", "router", "main", "weather", "output"], "persona": "main", "model": "local-4b",
+    "tools": [{"name": "weather_inspect", "ms": 220, "ok": true}],
+    "promptTokens": 1400, "firstTokenMs": 880, "firstAudioMs": 1620,
+    "foreground": true, "grounded": false, "deviceChanges": 0, "status": "mismatch",
+    "reason": "Wrong route and stale context",
+    "startedAt": "2026-12-14T09:02:00.000Z", "finishedAt": "2026-12-14T09:02:01.900Z",
+    "totalMs": 1900, "stage": "done"
+  },
+  {
+    "turnId": "sample-background", "sessionId": "sample-route-session", "trigger": "wake",
+    "inputMode": "voice", "transcript": "Hoe laat is het?", "sttMs": 900,
+    "category": "time", "decidedBy": "rule", "confidence": 1,
+    "path": ["input", "router", "background", "main", "output"], "persona": "main", "model": "local-4b",
+    "tools": [], "promptTokens": 800, "firstTokenMs": 1200, "firstAudioMs": null,
+    "foreground": false, "grounded": false, "deviceChanges": 0, "status": "mismatch",
+    "reason": "Unexpected background routing",
+    "startedAt": "2026-12-14T09:03:00.000Z", "finishedAt": "2026-12-14T09:03:02.500Z",
+    "totalMs": 2500, "stage": "done"
+  },
+  {
+    "turnId": "sample-device", "sessionId": "sample-route-session", "trigger": "manual",
+    "inputMode": "text", "transcript": "Turn on the office light.", "sttMs": null,
+    "category": "device", "decidedBy": "rule", "confidence": 1,
+    "path": ["input", "router", "ha", "output"], "persona": null, "model": null,
+    "tools": [{"name": "conversation.process", "ms": 390, "ok": true}],
+    "promptTokens": null, "firstTokenMs": null, "firstAudioMs": null,
+    "foreground": true, "grounded": true, "deviceChanges": 1, "status": "ok", "reason": "",
+    "startedAt": "2026-12-14T09:04:00.000Z", "finishedAt": "2026-12-14T09:04:00.410Z",
+    "totalMs": 410, "stage": "done"
+  },
+  {
+    "turnId": "sample-live", "sessionId": "sample-route-session", "trigger": "continue",
+    "inputMode": "voice", "transcript": "En het weer morgen?", "sttMs": 940,
+    "category": "weather", "decidedBy": "rule", "confidence": 1,
+    "path": ["input", "router", "weather"], "persona": "HEARTH", "model": "local-4b",
+    "tools": [{"name": "weather_read", "ms": 180, "ok": true}],
+    "promptTokens": null, "firstTokenMs": null, "firstAudioMs": null,
+    "foreground": true, "grounded": true, "deviceChanges": 0, "status": "ok", "reason": "",
+    "startedAt": "2026-12-14T09:05:00.000Z", "finishedAt": null, "totalMs": null, "stage": "thinking"
+  },
+  {
+    "turnId": "sample-failed", "sessionId": "sample-route-session", "trigger": "manual",
+    "inputMode": "text", "transcript": "Hoeveel energie gebruikte ik vorige week?", "sttMs": null,
+    "category": "energy", "decidedBy": "rule", "confidence": 1,
+    "path": ["input", "router", "energy", "output"], "persona": null, "model": null,
+    "tools": [{"name": "energy_statistics", "ms": 500, "ok": false}],
+    "promptTokens": null, "firstTokenMs": null, "firstAudioMs": null,
+    "foreground": true, "grounded": false, "deviceChanges": 0, "status": "failed",
+    "reason": "Energy unavailable",
+    "startedAt": "2026-12-14T09:06:00.000Z", "finishedAt": "2026-12-14T09:06:00.520Z",
+    "totalMs": 520, "stage": "done"
+  },
+  {
+    "turnId": "sample-explicit-background", "sessionId": "sample-route-session", "trigger": "manual",
+    "inputMode": "text", "transcript": "Research this in the background.", "sttMs": null,
+    "category": "agent", "decidedBy": "rule", "confidence": 1,
+    "path": ["input", "router", "background", "nexus", "output"], "persona": "NEXUS", "model": "local-27b",
+    "tools": [], "promptTokens": 260, "firstTokenMs": 720, "firstAudioMs": null,
+    "foreground": false, "grounded": false, "deviceChanges": 0, "status": "ok", "reason": "",
+    "startedAt": "2026-12-14T09:07:00.000Z", "finishedAt": "2026-12-14T09:07:01.200Z",
+    "totalMs": 1200, "stage": "done"
+  }
+]

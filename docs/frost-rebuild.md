@@ -5,10 +5,10 @@
 `GET /api/frost/activity` is served only over the app user's private Unix
 socket at `os.tmpdir()/athena-graph-activity/activity.sock`, not the public HTTP
 listener. The directory and socket require modes 0700 and 0600 respectively.
-Chat is active while the existing `/api/ai/chat` HTTP counter is positive;
-voice mirrors Chat, not microphone capture or client playback. This is proxy
-accounting only: the unchanged middleware releases on HTTP finish or close,
-which can precede underlying handler settlement after a disconnect.
+Chat is active while a tracked `/api/ai/chat` handler is unsettled;
+voice mirrors Chat, not microphone capture or client playback. The counter
+releases on handler settlement, not HTTP finish or close, so a disconnected
+request remains active until its underlying operation settles.
 
 Agent is busy only for a stored running run started or refreshed by a
 `task.started` or `task.progress` event within the last 15 minutes (inclusive).
@@ -24,7 +24,34 @@ failure returns unknown Agent activity and no idle admission. Unsafe socket
 paths and stale sockets after unclean exits are reported, never unlinked or
 treated as idle. No worker or router is installed by this signal.
 
+## All-lights routing
+
+English light commands (`turn on/off`, `toggle`, `set/make … brightness %, warm/cool/kelvin, colour`, `activate … scene`) are routed by `lib/frost/lightRouter.js` before the legacy Assist path. Targets resolve from Home Assistant's live registry (friendly names, entity_ids, aliases, areas, light groups); no alias list lives in Athena. The registry is cached for at most 5 minutes and refreshed on a miss. Matching ignores case and punctuation; a group name targets the group entity, never each member.
+
+- Only exact score ties ask one short question and change nothing; no match answers "I can't find that light" and changes nothing. When an area name matches and a light group in that area also matches the phrase, the group is the target rather than every light in the area; several equally scored groups clarify.
+- Normalisation lowercases, drops Latin diacritics and punctuation, and keeps non-Latin scripts.
+- Only `light`, `switch` and `scene` domains with `turn_on`/`turn_off`/`toggle` (scenes: `turn_on`) are dispatched; at most 50 entities per call; larger targets are sent as sequential batches of 50 and verified as one set, and a failed batch stops the rest and is reported as not done.
+- Scenes dispatch only when every effect is a known light or switch from authoritative read-only HA data: `attributes.entity_id`, or the stored scene configuration (`GET /api/config/scene/config/<id>`) for editor scenes. Integration scenes exposing neither (for example many Hue scenes) fail closed with no change; this is a genuine limitation. Light-group expansion fails closed if a member is not a light.
+- Verification checks the post-state of the target or each leaf group member (members already in state count as success) and flags changes to other light/switch/scene entities as `unexpected_effect`. Receipts include `priorStates` for restoration.
+- Registry or state failures answer explicitly with `noChange:true`. `lib/frost/haLightClient.js` reads the registry over the HA WebSocket (admin token). There is no fallback: if aliases cannot be read the router fails closed, because uniqueness cannot be established.
+- Limits: English phrasing only; other languages and non-light devices keep the legacy path.
+
 ## Voice turns
+
+The graph activity snapshot is served only over the app user's private Unix
+socket at `os.tmpdir()/athena-graph-activity/activity.sock`. Its directory and
+socket require modes 0700 and 0600 respectively. Chat tracks in-flight HTTP
+handlers through settlement. Per the operator's admission policy, voice mirrors
+Chat; it does not observe microphone capture or client playback outside those
+requests. Agent is busy when a stored running run started or emitted a
+run-ID-bound `task.started` or `task.progress` event in the last 15 minutes.
+Older running rows are treated as stale, not proof the runtime actually stopped;
+unrecorded activity and other native runtimes are not observed. Idle time is
+the first observed idle snapshot after a Chat transition, busy result, or read
+failure, not proof of an uninterrupted idle interval between polls.
+An unavailable or unsafe socket, database failure, stale socket after an
+unclean exit, or malformed snapshot must never grant admission. The socket is
+not exposed through the public HTTP listener.
 
 HTTP voice replies and native Agent voice replies queue complete sentences for
 the existing single-flight TTS provider. Each sentence appears when its audio

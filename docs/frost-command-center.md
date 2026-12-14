@@ -14,6 +14,95 @@ as 4.24.0 did, and [Staying off](#staying-off) explains how that is enforced.
 > everything under `frost-cc-` specifically so the two cannot restyle each
 > other by accident.
 
+## Route records
+
+The app's internal `createRouteRecordStore({ pool })` in
+`lib/frost/routeRecordStore.js` persists validated route records with
+`save(record, { ownerId })`. The owner must come from the authenticated server
+session's `username`, never the request body. Unknown fields (including tool
+arguments/results), recognizable credentials and reserved sample IDs are
+rejected before writing. Do not send secrets in transcripts or route labels.
+Live updates retain the original session/start identity and cannot regress
+from a later lifecycle stage.
+
+Authenticated `GET /api/frost/routes?sessionId=...&limit=30` returns
+`{ source: "telemetry", records: [...] }`, newest started turn first.
+The exact session filter is optional; limits are integers from 1 to 100.
+`GET /api/frost/routes/:turnId` returns
+`{ source: "telemetry", record: {...} }`, or 404 for absent/other-owner turns.
+Both reads use the session owner, disable caching and expose only contract fields.
+There is no public write endpoint.
+
+Adding `sample=true` explicitly selects the eight synthetic contract fixtures;
+responses then say `source: "sample"`. Samples never enter the database, replace
+empty/unavailable telemetry, or count as golden-set evidence. Real reads return
+an empty array when there are no turns and 503 on storage failure.
+
+Migration `013_frost_route_records.sql` runs at startup and through the migration
+CLI. Records expire seven days after initial receipt, not after their latest
+update. Reads exclude expired rows; startup, reads/writes and an hourly sweep
+delete them physically. No gateway or Home Assistant access is needed.
+
+## Activity route strip
+
+Native Activity reads `/api/frost/routes` independently of Agent task completion.
+The six icon groups show input, router, observed path, tools, model and output;
+hover or focus an icon for evidence and measured step timings. Only a turn's
+measured total is printed. Null durations remain unknown, unfinished turns pulse
+blue, and delivery never implies correct routing, grounding or device effects.
+Wrong paths and unexpected Chat background routing stay amber even when a reply
+arrived. Failed calls are red. Category filters and recent/attention rows select
+the trace; the header copy button copies that exact record as JSON.
+
+The existing widget controls and layout persist. Agent tasks, approvals and their
+controls remain in the briefcase disclosure. Repeated no-speech observations are
+one muted counter, not completed turns. Route refresh failure marks retained
+evidence stale; sign-out clears records and the golden score. Samples require
+explicit `sample: true` when mounting and the API's `?sample=true`; they never
+substitute for missing telemetry. A sample icon identifies that mode.
+
+`frost:route-record` carries one contract record for immediate rendering.
+`frost:golden-result` accepts only a measured `golden-runner` result with run/session
+IDs, a timestamp, twenty records and a score out of twenty; the ring stays unknown
+until then. An unintended-device-change count remains in its tooltip and marks
+the gauge unsafe. `/api/frost/routes/golden` restores the server-validated summary
+after reload; an unavailable read preserves the last result but marks it stale.
+Older summaries cannot overwrite a newer event. Sample turns never calculate or
+populate the golden score.
+
+### Verified golden summaries
+
+Authenticated `POST /api/frost/routes/golden` accepts the private integrated
+runner receipt with CSRF protection. It requires the current canonical set,
+the immutable packaged build identity, a restored device snapshot and all
+twenty matching owner/session-bound saved telemetry records in question order.
+The shared golden judge recomputes each verdict from transient answers and
+grounding; green delivery alone does not determine the score. Invalid, missing,
+sample, stale or mismatched evidence cannot publish a summary. Local source
+builds without a packaged revision report unavailable instead of claiming
+exact-build assurance.
+
+Signed packaging may additionally prove earlier source revisions byte-identical
+apart from package version and changelog metadata. Only the server's immutable
+`compatibleSourceBuilds` list can authorize those receipts across a release;
+caller-supplied aliases are rejected. The summary keeps the actual measured
+receipt version/revision (and image ID when supplied), never relabels it as the
+new release, and still requires the current canonical-set hash. Missing aliases
+authorize no other revision; malformed packaged aliases fail closed.
+
+`GET /api/frost/routes/golden` and successful publication return
+`{ source: "telemetry", summary: null | {...} }`. The bounded summary contains
+`source: "golden-runner"`, `schemaVersion`, `runId`, `sessionId`, `passed`,
+`total`, `recordCount`, `unintendedDeviceChanges`, `checkedAt`, `startedAt`,
+`finishedAt`, `goldenSetSha256` and the measured `build` revision/version.
+Scores below eighteen remain honest failed scores, not deployment approval.
+Only that summary is stored in the existing instance-settings facility under
+an owner-hashed key; answers, grounding, assertions and tool payloads are never
+retained there. It expires seven days after run completion (republication does
+not extend retention) and becomes unknown when the build
+or canonical set changes. Older runs cannot replace a newer summary.
+No query parameters or sample mode are supported on the golden endpoint.
+
 ## Themes
 
 The shared **Theme & Visuals** dial discovers all installed themes, including
