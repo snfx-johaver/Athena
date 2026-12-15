@@ -429,7 +429,7 @@ async function readChatDialogue(owner, conversationId, { offset = 0, limit = 100
     ...(['completed', 'failed', 'cancelled'].includes(task.status) && task.result_summary
       ? [{ role: 'assistant', content: task.result_summary, id: task.id + ':assistant',
         metadata: { nativeRootResponse: true, taskId: task.id, nativeRunId: task.run_id,
-          nativeConversationId: conversationId, runtimeId: 'openclaw', agentId: 'frost-voice' } }] : []),
+          nativeConversationId: conversationId, runtimeId: 'openclaw', agentId: 'frost-mind' } }] : []),
   ]);
   return { messages, hasMore, nextOffset: hasMore ? offset + limit : null };
 }
@@ -8696,7 +8696,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(DIRECT_CHAT_TIMEOUT_MS)]);
   const runId = crypto.randomUUID();
   setExecutionVisibilityHeaders(res, executionVisibility('openclaw', 'native-binding'));
-  res.setHeader('X-SNFX-AI-Label', 'OpenClaw / frost-voice');
+  res.setHeader('X-SNFX-AI-Label', 'OpenClaw / frost-mind');
   startStreamingAiResponse(res);
   res.write(': openclaw pending\n\n');
   const keepalive = setInterval(() => {
@@ -8705,7 +8705,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   keepalive.unref?.();
   try {
     const result = await runOpenclawConversation({
-      env: getGatewayEnv(), agentId: 'frost-voice', reservedRunId: runId,
+      env: getGatewayEnv(), agentId: 'frost-mind', reservedRunId: runId,
       sessionId: `${req.sessionID}:voice:${runId}`, liveRequestKey: req.sessionID,
       messages: messages.slice(-13),
       clientVersion: pkg.version, signal,
@@ -10267,7 +10267,7 @@ initData().then(async () => {
         clientWs,
         allowedLanguages,
         sessionId,
-        agentId: 'frost-voice',
+        agentId: 'frost-mind',
         logger: {
           warn: (message, meta) => logger.warn('voice', message, meta, clientIp),
           error: (message, meta) => logger.error('voice', message, meta, clientIp),
@@ -10276,7 +10276,7 @@ initData().then(async () => {
         runAgentTurn: async (turn) => {
           const runId = crypto.randomUUID();
           const result = await runOpenclawConversation({
-            ...turn, agentId: 'frost-voice', env: getGatewayEnv(), reservedRunId: runId,
+            ...turn, agentId: 'frost-mind', env: getGatewayEnv(), reservedRunId: runId,
             sessionId: `${sessionId}:voice:${runId}`, liveRequestKey: sessionId,
             messages: [...dialogue.slice(-12), ...turn.messages], clientVersion: pkg.version,
           });

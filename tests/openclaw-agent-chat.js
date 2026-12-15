@@ -4172,7 +4172,7 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(result.text, 'OPENCLAW TALK OK');
     assert.strictEqual(result.agentName, 'Frost');
     assert.deepStrictEqual(deltas, ['OPENCLAW ', 'TALK OK']);
-    assert.strictEqual(scenario.talkParams.agentId, 'main');
+    assert.strictEqual(scenario.talkParams.agentId, 'frost-mind');
     assert.strictEqual(
       scenario.talkParams.message,
       talkVoiceMessage(messages, messages[1])
