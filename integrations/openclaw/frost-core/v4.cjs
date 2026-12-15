@@ -82,7 +82,7 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
   defaults.params = { ...defaults.params, maxTokens: 1024 };
   defaults.subagents = { ...defaults.subagents, thinking: 'high',
     maxSpawnDepth: 2, maxConcurrent: 1, allowAgents: [], requireAgentId: true };
-  defaults.systemAgent = { agentId: 'frost-mind' };
+  if (defaults.systemAgent === undefined) defaults.systemAgent = { agentId: 'frost-mind' };
   delete defaults.promptCacheKeepWarm;
   defaults.models ||= {};
   for (const modelId of [localMind, localVoice, frontierModel]) defaults.models[modelId] ||= {};
