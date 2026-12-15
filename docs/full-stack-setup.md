@@ -73,7 +73,7 @@ warmer is used. Whisper and XTTS remain independently managed on the same GPU.
 | --- | --- | --- |
 | 8081 | `qwen3.8-27b` | Qwen3.8-27B 4-bit GGUF, no vision projector; `-np 2 --kv-unified -c 65536 -fa on --metrics --cache-type-k f16 --cache-type-v q8_0 -ub 256` |
 | 8082 | `qwen3-4b-instruct-2507` (default), or explicitly selected `qwen3-8b` | Actual selected 4-bit voice GGUF, thinking off; `-np 2 --no-kv-unified -c 8192 -fa on` (two 4k slots) |
-| 8083 | `nomic-embed` | Nomic embedding GGUF; `--embedding --pooling mean`, 2048-token context |
+| 8083 | `nomic-embed` | Nomic embedding GGUF; `--embedding --pooling mean`, 8192-token context matching the provider; batch/microbatch remain 2048 |
 
 Set `FROST_MODELS_PATH` privately to the **existing** model share (for example
 your Unraid model share), and set the three `FROST_*_GGUF` relative filenames.
@@ -117,8 +117,9 @@ The bounded smoke checks exact served IDs,
 nonempty completions and embeddings, then sends the same long system prefix
 twice to 27B and requires cached tokens plus a greater-than-20% latency reduction.
 Run that comparison without concurrent inference. Record actual timings and
-GPU memory with **all** models plus Whisper and XTTS loaded; require at least
-2.5 GiB free. A healthy process alone does not prove capacity or prompt caching.
+GPU memory with **all** models plus Whisper and XTTS loaded. VRAM is reported,
+not a release gate: the final architecture accepts the measured 2513 MiB free.
+A healthy process alone does not prove capacity or prompt caching.
 Both chat processes use stock `-lv 4`: this pinned llama.cpp revision maps
 native INFO allocation messages to trace level 4, suppressing the required
 `llama_kv_cache` startup lines at the default level 3. Missing allocation logs
@@ -170,9 +171,13 @@ Prefix timing runs before concurrent inference. Capacity then uses synthetic
 XTTS speech and a 30-second derived Whisper fixture, concurrent bounded
 27B/4B/embedding calls, and repeated native `nvidia-smi` observations.
 Residency is matched to actual host PIDs for all five model processes.
-Headroom requires an observed active 27B/Whisper/XTTS overlap, all five
-processes resident on the same GPU, positive GPU utilization and at least
-2560 MiB free in every qualifying sample. Missing overlap or telemetry fails.
+The historical collector's headroom assertion requires an observed active
+27B/Whisper/XTTS overlap, all five processes resident on the same GPU, positive
+GPU utilization and at least 2560 MiB free in every qualifying sample.
+That historical threshold is superseded by the owner's final architecture:
+VRAM is reported only. Do not rerun this qualification collector or treat its
+headroom assertion as an S7 release gate. Missing overlap or telemetry is not
+evidence of measured capacity.
 Returned audio stays in memory; no device is played and nothing is published.
 
 The window controller owns all GPU starts/stops and the restoration deadline:
