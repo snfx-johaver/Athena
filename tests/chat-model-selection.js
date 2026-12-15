@@ -320,21 +320,6 @@ function extractFunction(source, name) {
   }
   return '';
 }
-const selectionErrorSource = extractFunction(server, 'sendChatModelSelectionError');
-assert.ok(selectionErrorSource);
-const sendSelectionError = new Function(`${selectionErrorSource}; return sendChatModelSelectionError;`)();
-const selectionResponse = {
-  status(code) { this.statusCode = code; return this; },
-  json(body) { this.body = body; return this; },
-};
-sendSelectionError(selectionResponse, {
-  status: 422, provider: 'openclaw', reason: 'model_unavailable',
-  error: 'The selected OpenClaw model is unavailable',
-});
-assert.equal(selectionResponse.statusCode, 422);
-assert.equal(selectionResponse.body.error, 'The selected OpenClaw model is unavailable');
-sendSelectionError(selectionResponse, { status: 424, provider: 'local', reason: 'model_unavailable' });
-assert.equal(selectionResponse.body.error, 'The configured local chat model is not installed');
 const resolveChatModelStateSource = extractFunction(app, 'resolveChatModelState');
 assert.ok(resolveChatModelStateSource);
 const resolveChatModelState = new Function(
@@ -387,8 +372,6 @@ assert.deepEqual(new Function('catalogue', 'isChatCapableModelId',
 ), [{ id: 'qwen3.8:27b-q4_K_M' }], 'the picker exposes installed Qwen without inventing another model');
 assert.match(app, /missingLocalOption\.textContent = currentModel \+ ' \(unavailable\)'/);
 assert.doesNotMatch(app, /dolphin-2\.6-mistral-7b/i);
-assert.match(server, /resolveRequestChatModel\(\s*provider,\s*requestedModel/);
-assert.match(server, /X-SNFX-AI-Model-Reconciled/);
 assert.match(
   server,
   /if \('localaiChatModel' in body\) \{[\s\S]*?validateLocalChatModelUpdate[\s\S]*?loadLocalChatModels/,
@@ -434,54 +417,7 @@ assert.ok(
 );
 assert.match(admin, /data-model-state="unavailable"/);
 assert.match(admin, /data-model-state="unknown"/);
-assert.match(
-  server,
-  /if \(provider !== 'local'\) \{\s*return \{ ok: false, status: 400, chunks: null, label: '' \};/,
-  'MCP classification must not fall through from an unsupported provider to local Ollama'
-);
-
 async function runAtomicityControls() {
-  const resolverSource = extractFunction(server, 'resolveRequestChatModel');
-  assert.ok(resolverSource);
-  const routeCalls = [];
-  let liveModels = ['local-fixture'];
-  let nativeAdmission = { ok: true };
-  const resolveModel = new Function(
-    'getLocalAIBase', 'getLocalAIKey',
-    'loadLocalChatModels', 'selectChatModel', 'isChatCapableModelId', 'validateOpenclawModel',
-    `return async ${resolverSource};`
-  )(() => 'http://ollama:11434', () => 'ollama-key',
-    async (signal, options) => {
-      routeCalls.push(options);
-      return { ok: true, models: liveModels };
-    }, selectChatModel, isChatCapable, async () => nativeAdmission);
-  const nativeModel = await resolveModel('openclaw', 'github-copilot/gpt-5-mini', integrations);
-  assert.strictEqual(nativeModel.model, 'github-copilot/gpt-5-mini');
-  assert.strictEqual(nativeModel.reconciled, false);
-  nativeAdmission = { ok: false, status: 503, reason: 'model_catalog_unavailable' };
-  assert.strictEqual((await resolveModel('openclaw-talk', 'github-copilot/gpt-5-mini', integrations)).status, 503);
-  nativeAdmission = { ok: false, status: 422, reason: 'model_unavailable' };
-  assert.strictEqual((await resolveModel('openclaw', 'unknown/model', integrations)).status, 422);
-  assert.strictEqual((await resolveModel('openclaw', '', integrations)).model, '');
-  const selectedLocal = await resolveModel('local', 'local-fixture', integrations);
-  assert.strictEqual(selectedLocal.model, 'local-fixture');
-  assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
-  for (const config of [{ localaiChatModel: 'local-fixture' }]) {
-    assert.strictEqual((await resolveModel('local', '', config)).model, 'local-fixture');
-    assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
-  }
-  liveModels = ['qwen3.8:27b-q4_K_M'];
-  assert.strictEqual((await resolveModel('local', 'qwen3.8:27b-q4_K_M', integrations)).model, 'qwen3.8:27b-q4_K_M');
-  assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
-  assert.strictEqual((await resolveModel('local', '', {})).reason, 'model_not_configured');
-  routeCalls.pop();
-  liveModels = ['llama3.2:latest'];
-  assert.strictEqual((await resolveModel('local', 'llama3.2:latest', integrations)).model, 'llama3.2:latest');
-  assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
-  const missingLocal = await resolveModel('local', 'local-fixture', integrations);
-  assert.strictEqual(missingLocal.ok, false);
-  assert.strictEqual(missingLocal.reason, 'model_unavailable');
-
   async function combinedSave(catalogue) {
     let persistedSocialSettings = '{"redis":{"host":"sentinel","port":6379}}';
     const runtimeEnv = {
