@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { PERSONAS, MERGED_OWNERS } = require('./personas.cjs');
-const { configureV4, VOICE_PROMPT, MIND_PROMPT } = require('./v4.cjs');
+const { configureV4, MIND_PROMPT } = require('./v4.cjs');
 
 function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = false, ...options } = {}) {
   if (JSON.stringify(source).includes('__OPENCLAW_REDACTED__')) {
@@ -34,14 +34,14 @@ function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = fals
       || `/home/node/.openclaw/agents/${id === 'frost-mind' ? 'main' : id}/agent`;
     const root = `workspaces/${id}`;
     const persona = PERSONAS.find(persona => persona.id === id);
-    files[`${root}/AGENTS.md`] = id === 'frost-voice' ? VOICE_PROMPT + '\n'
-      : id === 'frost-mind' ? MIND_PROMPT + '\n'
+    if (id !== 'frost-voice') files[`${root}/AGENTS.md`] = id === 'frost-mind' ? MIND_PROMPT + '\n'
         : `${persona.method}\nReturn JSON only: {status,answer,facts:[{fact,source}],proposed_action,needs_approval}.\n`
           + 'Use native authority. Lasting/security actions need ask_user approval in the app before execution. Never unlock doors.\n';
     if (id !== 'frost-voice') {
       for (const [name, content] of Object.entries(common)) files[`${root}/${name}`] = content;
     }
     for (const [oldId, oldEntry] of Object.entries(source.agents.entries)) {
+      if (id === 'frost-voice') continue;
       if ((oldId === 'main' ? 'frost-mind' : MERGED_OWNERS[oldId] || oldId) !== id) continue;
       if (oldEntry.workspace) assetMoves.push({
         from: `${oldEntry.workspace}/skills`, to: `${entry.workspace}/skills`,
@@ -56,7 +56,9 @@ function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = fals
     retainedAgents: Object.keys(config.agents.entries), personas: PERSONAS.map(persona => persona.id),
     assetMoves, credentialCopies: [],
     mode: options.mode || 'local',
-    handoff: 'handoff_to_mind is stock sessions_spawn with explicit agentId frost-mind; no runtime patch',
+    handoff: 'handoff_to_mind requests fixed frost-mind through stock runtime.subagent.run/current-requester; rejects missing native requester/delivery authority',
+    voiceProfile: 'publisher before_prompt_build systemPrompt; no staged workspace files, skills or memory injection',
+    voiceQualification: 'NO SHIP until exact four-tool inventory under the intended shared Gateway config, native requester/completion controls, frozen40 and rendered prompt <=2000 tokens qualify',
     dialogue: 'fresh physical frost-voice session per turn; last 6 plain dialogue turns supplied by ATHENA',
     boardPolicy: 'preserve existing IDs/slugs/history; re-own through the app migration',
     schedulerPolicy: 'revision-guard existing jobs; preserve IDs, schedules, enabled state and receipts',
@@ -68,7 +70,7 @@ function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = fals
       'Validate generated config with the installed stock OpenClaw schema; verify effective tool inventories.',
       'Apply existing job owner/message patches with configRevision guards; never recreate/replay jobs.',
       'Confirm native ask_user approvals reach ATHENA before lasting or security actions.',
-      'Run the actual 40-phrase 4B smoke; below 38/40 requires the same 8B smoke before selecting it.',
+      'Run the frozen 40-phrase exact 4B recovery smoke under the explicit recovery rubric; no automatic 8B fallback.',
     ],
   } };
 }

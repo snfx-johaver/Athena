@@ -21,6 +21,7 @@ const PLUGIN_FILES = [
   'hearth-clock.mjs',
   'v4-policy.mjs',
   'model-admission.mjs',
+  'voice-profile.cjs',
   'hearth-energy.mjs',
   'knowledge-sync.mjs',
   'knowledge-manifest.json',

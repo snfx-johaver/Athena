@@ -17,7 +17,7 @@ export function registerModelAdmission(api, { endpoint, token, fetchImpl = fetch
 
   async function bridge(operation, call, extra = {}) {
     const response = await fetchImpl(url, {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(operation === "acquire" ? 8500 : 5000),
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(operation === "acquire" ? 305000 : 5000),
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ operation, requestId: call.requestId, source: call.source,
         ...(call.admissionId ? { admissionId: call.admissionId } : {}), ...extra }),
@@ -45,7 +45,7 @@ export function registerModelAdmission(api, { endpoint, token, fetchImpl = fetch
     if (stopping || !source.callId || calls.has(source.callId) || calls.size >= 1024) {
       throw new Error("Native model-call correlation is unavailable");
     }
-    calls.set(source.callId, { source, requestId: randomUUID(), ended: false, timer: null });
+    calls.set(source.callId, { source, requestId: randomUUID(), ended: false });
   }
   async function before(event, context) {
     if (!managed(context)) return;
@@ -70,24 +70,9 @@ export function registerModelAdmission(api, { endpoint, token, fetchImpl = fetch
     }
     call.admissionId = admission.admissionId;
     if (call.ended || stopping) {
-      await bridge("release", call, { unknown: true });
+      await bridge("release", call);
       throw new Error("Native model call ended while admission was pending");
     }
-    const poll = async () => {
-      try {
-        const status = await bridge("status", call);
-        if (typeof status.aborted !== "boolean") throw new Error("Native model admission status is invalid");
-      } catch (error) {
-        api.logger.error(`Frost model admission status failed; authority retained: ${error.message}`);
-      } finally {
-        if (!call.ended && !stopping) {
-          call.timer = setTimeout(poll, 250);
-          call.timer.unref?.();
-        }
-      }
-    };
-    call.timer = setTimeout(poll, 250);
-    call.timer.unref?.();
     return { payload: admission.request };
   }
   async function ended(event, context) {
@@ -96,32 +81,26 @@ export function registerModelAdmission(api, { endpoint, token, fetchImpl = fetch
     if (!call) return;
     if (key(call.source) !== key(sourceFor(event, context))) throw new Error("Native terminal event identity changed");
     call.ended = true;
-    clearTimeout(call.timer);
-    if (call.admissionId) await bridge("release", call, { unknown: event.outcome !== "completed" });
+    if (call.admissionId) await bridge("release", call);
     calls.delete(event.callId);
   }
   api.on("model_call_started", started);
-  api.on("before_model_request", before);
+  api.on("before_model_request", before, { timeoutMs: 310000 });
   api.on("model_call_ended", ended);
   api.registerGatewayMethod("snfx.modelAdmission.status", ({ respond }) => {
     const policy = api.runtime?.config?.current?.()?.plugins?.entries?.["snfx-board-publisher"]
       || api.config?.plugins?.entries?.["snfx-board-publisher"];
-    respond(true, { version: 1, enabled: !stopping && policy?.enabled !== false
-      && policy?.hooks?.allowConversationAccess === true,
+    respond(true, { version: 2, enabled: !stopping && policy?.enabled !== false
+      && policy?.hooks?.allowConversationAccess === true && policy?.hooks?.allowModelRequest === true
+      && policy?.hooks?.allowPromptModification !== false,
     hook: "before_model_request", protocol: "native-tasks/model-admissions" });
   }, { scope: "operator.read" });
   api.registerService({
     id: "snfx-frost-model-admission",
     start() {},
-    async stop() {
+    stop() {
       stopping = true;
-      const results = await Promise.allSettled([...calls.values()].map(async call => {
-        clearTimeout(call.timer);
-        if (call.admissionId) await bridge("release", call, { unknown: true });
-      }));
-      const errors = results.filter(result => result.status === "rejected").map(result => result.reason);
-      if (errors.length) throw new AggregateError(errors, "Native admission shutdown retained uncertain authority");
-      calls.clear();
+      if (calls.size) api.logger.error("Frost admission stopped with active calls; only their model_call_ended receipts release admission");
     },
   });
   return { started, before, ended };
