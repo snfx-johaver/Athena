@@ -12816,7 +12816,7 @@
           if (turn.interrupted) return null;
           if (nativeTurn && nativeModelWriteError) throw new Error('The conversation settings were not saved. Select the model or thinking setting again before sending.');
           if (!ownsConversation() && !taskConversationId) return null;
-          nativeTurnId = nativeTurn ? createNativeTurnId() : null;
+          nativeTurnId = nativeTurn ? voiceTiming?.id || createNativeTurnId() : null;
           if (taskConversationId) return taskConversationId;
           return ensureConversation(objective);
         }).then(function(conversationId) {
@@ -13297,6 +13297,7 @@
               && /^[a-zA-Z0-9_.:-]{1,256}$/.test(parentCallId) ? parentCallId : progress.toolCallId);
           }
           function startNativeToolProgress(progress) {
+            if (nativeTurn && (surface === 'voice' || taskExperience === 'chat')) return;
             var toolCallId = progress.toolCallId;
             if (backgroundMode || nativeTaskFinished || unconfirmedOutcomePending || toolTimers.has(toolCallId)) return;
             observeNativeTool(progress);
