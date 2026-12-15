@@ -17,7 +17,6 @@ import { registerGridFindingTool, registerTaskReadTool, registerTaskTools } from
 import { registerHearthAssist } from "./hearth-assist.mjs";
 import { registerHearthClock } from "./hearth-clock.mjs";
 import { frostSpawnPolicy, frostEffectPolicy } from "./v4-policy.mjs";
-import { registerModelAdmission } from "./model-admission.mjs";
 import { registerVoiceProfile } from "./voice-profile.cjs";
 import { registerIngressReplies } from "./ingress-replies.mjs";
 
@@ -81,7 +80,6 @@ export default definePluginEntry({
       || endpoint.replace(/\/boards\/?$/, "/actions"),
     ).trim();
     const actionToken = String(process.env.SNFX_FROST_ACTION_TOKEN || "").trim();
-    registerModelAdmission(api, { endpoint, token: actionToken });
     registerTaskTools(api, { endpoint, token: actionToken, timeoutMs });
     registerTaskReadTool(api, { endpoint, token: actionToken, timeoutMs });
     if (config.hearthAssist === true) registerHearthAssist(api);

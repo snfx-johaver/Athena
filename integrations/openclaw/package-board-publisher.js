@@ -20,7 +20,6 @@ const PLUGIN_FILES = [
   'hearth-assist.mjs',
   'hearth-clock.mjs',
   'v4-policy.mjs',
-  'model-admission.mjs',
   'voice-profile.cjs',
   'ingress-replies.mjs',
   'hearth-energy.mjs',
