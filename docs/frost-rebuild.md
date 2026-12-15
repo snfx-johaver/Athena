@@ -60,12 +60,32 @@ No acknowledgement is a completed result.
 The latency origin is the measured last sound, not recorder stop. The existing
 `integrations.voiceSilenceAfterSpeechMs` setting (500--5000 ms, supplied to the
 browser as `SILENCE_AFTER_SPEECH_MS`) bounds when endpoint acknowledgement can
-start. A 1200 ms setting cannot meet a sub-second acknowledgement gate. Setting
-500 ms leaves roughly 200 ms for polling and playback to meet the 700 ms target,
-but can truncate longer within-sentence pauses. Only the S7 operator changes
-live configuration; this source change neither changes that setting nor claims
-the latency gate has passed. Playing an acknowledgement while still recording
-would contaminate STT and is not used.
+start. A setting at or above 1000 ms cannot meet a sub-second acknowledgement
+gate. The v4.1 candidate uses the owner-selected 600 ms window: this leaves
+roughly 100 ms for polling and playback to meet the 700 ms target, or 400 ms
+to meet the strict sub-second gate. Neither budget is a measured pass. Longer
+within-sentence pauses can be truncated and must be reported with the turn ID
+and transcript. No semantic turn detector is used. Playing an acknowledgement
+while still recording would contaminate STT and is not used.
+
+Only the integration/S7 operator applies the candidate setting. On the
+authenticated **candidate** origin, read only `voiceSilenceAfterSpeechMs` from
+`GET /api/admin/integrations`, then make the CSRF-protected partial
+`PUT /api/admin/integrations` with `{"voiceSilenceAfterSpeechMs":600}`. Do not
+re-submit the full masked settings response. The route preserves unrelated
+integration keys and stores the validated window as a string. Check
+`GET /api/ai/config` for `silenceAfterSpeechMs: 600`, then reload the candidate
+page so `loadVoiceConfig()` refreshes the browser's in-memory `VOICE_CONFIG`.
+No app restart or change to the shared source default is needed.
+
+Restore through the same partial PUT with the previously saved field value,
+then reload the browser and check the resolved configuration. An absent/empty
+saved field is restored with `{"voiceSilenceAfterSpeechMs":""}`, not a guessed
+default. A 503 containing "Settings persisted" means the write may already
+have happened: read the single field before deciding what to do, never blindly
+retry. If candidate and production share the settings database, this is not an
+isolated candidate write; defer it until the controlled cutover. This document
+does not apply settings or claim the latency gate has passed.
 
 The existing PostgreSQL task ledger adds `lifecycle_state`: `received`,
 `acknowledged`, `running`, `awaiting_result`, `completed`, `failed`, `cancelled`,
@@ -89,6 +109,23 @@ milliseconds from last speech, the original task turn ID, `ack`/`answer`, and
 an individual audio item ID (one per answer chunk). Server receipt time is
 stored separately. Browser audio events cannot complete a task. Audio telemetry
 failure is surfaced and cannot count as a passed acceptance.
+
+For S7, listen to the existing browser `frost:audio-event` event. Its `detail`
+contains `{turnId, item, audioItemId, event, at, elapsedMs}`. The durable GET
+above returns `end_of_speech_at`, `task_id`, `lifecycle_state`,
+`verified_result`, and `audio[]` records with `audio_item_id`, `item`, `event`,
+`client_at`, `received_at`, and `elapsed_ms`. Use the recorded `elapsed_ms`
+for latency, not server receipt time. Every audio item that starts must end
+without a playback error; a missing event is unknown, not success.
+
+`GET /api/frost/tasks/:taskId/events` returns the existing task event history.
+Actual model observations are `task.progress` events with
+`metadata.code: "native_model_selected"`, `model`, `modelSequence` and
+`runtimeRunId`; missing model observations must stay unknown. A speech answer
+may contain several `answer-*` audio items: these are chunks, not separate
+user-facing answers. Count final visible answers in the original conversation
+separately, excluding the acknowledgement. Result delivery proof in
+`verified_result` does not replace the required source-state checks.
 
 The configured interactive model can use stock per-model `codeMode: false`
 with exact `tools.toolSearch.exclude` selectors for core `web_search` and
