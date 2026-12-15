@@ -34,7 +34,7 @@ case "${1:-}" in
     embed)
         model="${FROST_EMBED_MODEL:?Embedding GGUF is required}"
         set -- --port 8083 --alias nomic-embed --embedding --pooling mean \
-            -np 1 -c 2048 -b 2048 -ub 2048 -fa on
+            -np 1 -c 8192 -b 2048 -ub 2048 -fa on
         ;;
     *) echo "Expected 27b, voice or embed" >&2; exit 1 ;;
 esac
