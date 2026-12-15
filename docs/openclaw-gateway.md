@@ -67,6 +67,12 @@ and revision-guarded migrated background agent-turn jobs use `high`.
 Generic main jobs migrate to frost-mind with high thinking too. There is no
 global reasoning disable and no new reasoning classifier.
 
+When migrating `main` to a new `frost-mind`, both configuration and staging
+leave `agentDir` unset so stock OpenClaw resolves a directory owned by the new
+agent ID. Never reuse `main`'s agent database or copy its credentials. An
+already-existing `frost-mind.agentDir` is preserved. Per-agent model overrides
+for removed Ollama models or obsolete voice models are removed too.
+
 `ingress-replies.mjs` uses the supported `before_agent_reply` hook for fixed
 clock/current-weather replies without dispatching a new run, invoking a model,
 or changing the original run/session identity. It is explicitly opt-in through

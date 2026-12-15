@@ -28,10 +28,6 @@ function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = fals
   }
   for (const [id, entry] of Object.entries(config.agents.entries)) {
     entry.workspace = `${runtimeRoot}/workspaces/${id}`;
-    // Keep existing native auth directories; do not copy credentials between agents.
-    entry.agentDir ||= source.agents.entries[id]?.agentDir
-      || (id === 'frost-mind' ? source.agents.entries.main?.agentDir : null)
-      || `/home/node/.openclaw/agents/${id === 'frost-mind' ? 'main' : id}/agent`;
     const root = `workspaces/${id}`;
     const persona = PERSONAS.find(persona => persona.id === id);
     if (id !== 'frost-voice') files[`${root}/AGENTS.md`] = id === 'frost-mind' ? MIND_PROMPT + '\n'
