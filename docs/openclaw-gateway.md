@@ -1,5 +1,31 @@
 # OpenClaw gateway
 
+## Original-turn continuation (stock 2026.12.5)
+
+ATHENA keeps the original `chat.send` session and run identity when a requester
+yields. It does not submit another turn or display a specialist's reply.
+The stock history projection exposes producer-confirmed `subagent_completion`
+cards: each names the exact child run/session pair, while `__openclaw.runId`
+names the requester execution receiving that completion. The adapter matches
+these to accepted `sessions_spawn` results in the same physical session,
+including successive completion batches and further requester delegation.
+
+A completion card is not an answer. All observed children must have returned,
+and `agent.wait` must retain the requester's visible final reply and matching
+physical-session terminal receipt. Only then is that answer delivered under the
+original ATHENA turn ID. Frost-mind text is buffered until this decision to keep
+an interim delegation bridge from becoming another spoken answer. No OpenClaw
+core patch, inferred run-ID naming scheme or model call is involved.
+
+The trusted outcome keeps `runId` as the original turn and records
+`continuationRunId`, `evidenceSource: "stock-requester-completion"` and
+`delegation: { status: "settled", attribution: "native-completion", children }`.
+Child outcomes remain explicit; a completed requester reply does not certify
+physical effects. Missing, truncated, mismatched or expired observations leave
+the task awaiting reconciliation, never complete and never automatically
+resubmitted. Recovery reads the same retained history/receipts, including when
+the original yielded run's volatile wait entry has expired.
+
 ## Frost v4 native contract
 
 Chat and voice explicitly target `frost-voice`; no application intent router,
