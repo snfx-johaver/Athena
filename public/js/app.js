@@ -9207,9 +9207,9 @@
         historyGroupStorageError = 'Chat group preferences could not be loaded on this browser.';
         console.warn(historyGroupStorageError, error);
       }
-      var nativeFrostAgentId = 'frost-voice';
+      var nativeFrostAgentId = 'frost-mind';
       var nativeLatestFrostId = '';
-      var currentNativeAgentId = 'frost-voice';
+      var currentNativeAgentId = 'frost-mind';
       var nativeConversationReadOnly = false;
       var nativeModelWriteError = false;
       var nativeNextOffset = null;
@@ -11415,7 +11415,7 @@
         });
       }
       function resolveMcpTurnRoute() {
-        return Promise.resolve({ route: 'agent', provider: 'openclaw', agentId: 'frost-voice' });
+        return Promise.resolve({ route: 'agent', provider: 'openclaw', agentId: 'frost-mind' });
       }
       function renderRequiredTelemetryUnavailable(route) {
         var label = route && route.label === 'Signal' ? 'Signal' : 'WhatsApp';
@@ -12784,7 +12784,7 @@
             + '. Effects already executed may not be reversible.');
         }
         var requestedAgent = taskExperience === 'chat' || surface === 'voice'
-          ? { id: 'frost-voice', name: 'Frost' }
+          ? { id: 'frost-mind', name: 'Frost' }
           : forgeTask ? { id: 'forge', name: 'FORGE' } : nativeTurn ? { id: currentNativeAgentId,
           name: (nativeAgents.find(function(agent) { return agent.id === currentNativeAgentId; }) || {}).name || assistantText('Frost') }
           : resolveAgentTaskOwner(objective, taskRuntime);
@@ -14477,7 +14477,7 @@
 
         var chatModel = '';
         var chatStarted = performance.now();
-        var activityLabel = 'OpenClaw / frost-voice';
+        var activityLabel = 'OpenClaw / frost-mind';
         var executionVisibility = null;
         var requestProvider = 'openclaw';
         return fetch('/api/ai/chat', {

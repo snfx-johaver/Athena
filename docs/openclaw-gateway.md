@@ -32,8 +32,9 @@ the original yielded run's volatile wait entry has expired.
 
 The owner's v4.1 D1 decision supersedes the previous P2 agent-selector blocker
 and the historical S2 fallback below. Production remains **v5.121.5** until
-S7 passes. The frost-mind agent normally uses the local 27B; an exact social
-phrase selects the local 4B **inside that same agent, session and turn**.
+S7 passes. ATHENA Chat and voice statically enter `frost-mind`; it normally uses
+the local 27B, and an exact social phrase selects the local 4B **inside that
+same agent, session and turn**.
 FORGE remains on the explicit frontier model. Six specialists only; mind is
 the only delegator and combines their native completions into one original-turn
 answer. There is no second voice-model pass over a factual answer.
