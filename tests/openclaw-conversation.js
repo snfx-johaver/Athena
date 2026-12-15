@@ -519,7 +519,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(chat.calls.find(call => call.method === 'chat.send').params.timeoutMs, 20);
   });
   await check('model selection verifies canonical effective receipts and preserves Auto and identity controls', async () => {
-    const key = sessionKeyFor('official-fixture');
+    const key = sessionKeyFor('official-fixture', 'main');
     const entry = { sessionId: 'physical-session' };
     const resolved = { modelProvider: 'fixture', model: 'selected' };
     const cases = [

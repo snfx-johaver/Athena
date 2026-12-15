@@ -89,16 +89,19 @@ The candidate sets live mind `thinkingDefault: "off"` while keeping its model
 reasoning-capable with `qwen-chat-template` compatibility. Native explicit
 thinking controls (including the runner's one-shot `thinkingLevelOverride`) remain
 available for planning/complex work; this hook does not override them or infer
-reasoning effort from history. Specialist defaults, native subagent thinking,
-and revision-guarded migrated background agent-turn jobs use `high`.
-Generic main jobs migrate to frost-mind with high thinking too. There is no
-global reasoning disable and no new reasoning classifier.
+reasoning effort from history. Specialist defaults and native subagent thinking
+use `high`. Existing scheduled jobs keep their current owner, model route,
+payload, schedule and thinking settings; v5.122.0 does not migrate or rewrite
+native jobs. There is no global reasoning disable and no new reasoning
+classifier.
 
 When migrating `main` to a new `frost-mind`, both configuration and staging
 leave `agentDir` unset so stock OpenClaw resolves a directory owned by the new
 agent ID. Never reuse `main`'s agent database or copy its credentials. An
 already-existing `frost-mind.agentDir` is preserved. Per-agent model overrides
-for removed Ollama models or obsolete voice models are removed too.
+for the new mind and voice agents are assigned explicitly; legacy job-owner
+entries retain their existing model, utility model, workspace, provider
+overrides and required provider definitions.
 
 `ingress-replies.mjs` uses the supported `before_agent_reply` hook for fixed
 clock/current-weather replies without dispatching a new run, invoking a model,
@@ -125,9 +128,9 @@ live audibility, latency, or S7 acceptance.
 Chat and voice explicitly target `frost-voice`; no application intent router,
 persona picker or direct model call is involved. The eight native agents are
 `frost-voice`, `frost-mind`, `grid`, `hearth`, `atlas`, `nexus`, `forge`, `keeper`.
-The six legacy personas are removed from the native candidate. Existing board
-IDs/slugs, schedules, receipts, site sections and private source data survive
-reownership.
+This historical S2 fallback is superseded: v5.122.0 routes Chat and voice to
+`frost-mind` and retains existing job-owner agents until a separate migration
+release.
 
 `integrations/openclaw/frost-core/target.cjs` stages the candidate and merges
 workspace skill assets without overwriting conflicting files:
@@ -211,12 +214,11 @@ approval support must not result in an action. Only HEARTH talks to Home
 Assistant. Both Frost bodies follow live source > Keeper fact > recall; native
 memory never writes to Keeper.
 
-`migrateJobs` accepts revisioned native job snapshots. It re-owns known generated
-jobs and rebuilds their messages for the exact retained board targets while
-preserving IDs, schedules, enabled state and receipts. Apply only the owner and
-message delta using the existing native revision-guarded writer; never replace
-the job store or replay work. Unknown/ambiguous targets fail for inspection.
-The app's S5 migration handles persisted board rows and history.
+v5.122.0 includes no native job-owner migration helper or apply step. Existing
+native jobs keep their IDs, owners, model routes, payloads, schedules, enabled
+states and receipts; no cron create, update or delete operation is part of
+candidate staging or cutover. The app's S5 migration handles persisted board
+rows and history only. Native job migration is deferred to a separate release.
 
 ### Native fallback qualification
 
