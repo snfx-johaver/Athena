@@ -24,8 +24,10 @@
         "FROST_4B_MODEL": "/models/${FROST_4B_GGUF:-qwen3-4b-instruct-2507-q4_k_m.gguf}",
         "FROST_8B_MODEL": "/models/${FROST_8B_GGUF:-qwen3-8b-q4_k_m.gguf}",
         "FROST_EMBED_MODEL": "/models/${FROST_EMBED_GGUF:-nomic-embed.gguf}",
-        "FROST_27B_CACHE_TYPE_V": "${FROST_27B_CACHE_TYPE_V:-f16}",
-        "FROST_27B_UBATCH_SIZE": "${FROST_27B_UBATCH_SIZE:-}"
+        "FROST_27B_CACHE_TYPE_V": "${FROST_27B_CACHE_TYPE_V:-q8_0}",
+        "FROST_27B_UBATCH_SIZE": "${FROST_27B_UBATCH_SIZE:-256}",
+        "FROST_27B_AUTORESTART": "${FROST_27B_AUTORESTART:-true}",
+        "FROST_27B_START_RETRIES": "${FROST_27B_START_RETRIES:-3}"
       },
       "ports": [
         "127.0.0.1:8081:8081",

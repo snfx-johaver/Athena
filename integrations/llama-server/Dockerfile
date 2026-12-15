@@ -39,8 +39,10 @@ ENV FROST_27B_MODEL=/models/qwen3.8-27b-q4_k_m.gguf \
     FROST_4B_MODEL=/models/qwen3-4b-instruct-2507-q4_k_m.gguf \
     FROST_8B_MODEL=/models/qwen3-8b-q4_k_m.gguf \
     FROST_EMBED_MODEL=/models/nomic-embed.gguf \
-    FROST_27B_CACHE_TYPE_V=f16 \
-    FROST_27B_UBATCH_SIZE=""
+    FROST_27B_CACHE_TYPE_V=q8_0 \
+    FROST_27B_UBATCH_SIZE=256 \
+    FROST_27B_AUTORESTART=true \
+    FROST_27B_START_RETRIES=3
 EXPOSE 8081 8082 8083
 HEALTHCHECK --interval=15s --timeout=10s --start-period=300s --retries=4 \
     CMD ["python3", "/opt/frost/smoke.py", "--health-only"]

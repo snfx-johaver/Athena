@@ -4,17 +4,16 @@ set -eu
 case "${1:-}" in
     27b)
         model="${FROST_27B_MODEL:?27B GGUF is required}"
-        case "${FROST_27B_CACHE_TYPE_V:-f16}" in
+        case "${FROST_27B_CACHE_TYPE_V:-q8_0}" in
             f16|q8_0) ;;
             *) echo "FROST_27B_CACHE_TYPE_V must be f16 or q8_0" >&2; exit 1 ;;
         esac
         set -- --port 8081 --alias qwen3.8-27b -np 2 --kv-unified \
             -c 65536 -fa on --metrics --cache-type-k f16 \
-            --cache-type-v "${FROST_27B_CACHE_TYPE_V:-f16}"
-        case "${FROST_27B_UBATCH_SIZE:-}" in
-            "") ;;
-            256) set -- "$@" -ub 256 ;;
-            *) echo "FROST_27B_UBATCH_SIZE must be empty or 256" >&2; exit 1 ;;
+            --cache-type-v "${FROST_27B_CACHE_TYPE_V:-q8_0}"
+        case "${FROST_27B_UBATCH_SIZE:-256}" in
+            256|128) set -- "$@" -ub "${FROST_27B_UBATCH_SIZE:-256}" ;;
+            *) echo "FROST_27B_UBATCH_SIZE must be 256 or 128" >&2; exit 1 ;;
         esac
         ;;
     voice)

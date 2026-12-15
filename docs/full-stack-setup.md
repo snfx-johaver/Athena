@@ -178,7 +178,7 @@ warmer is used. Whisper and XTTS remain independently managed on the same GPU.
 
 | Port | OpenAI-compatible model ID | Runtime contract |
 | --- | --- | --- |
-| 8081 | `qwen3.8-27b` | Qwen3.8-27B 4-bit GGUF, no vision projector; `-np 2 --kv-unified -c 65536 -fa on --metrics`; full-precision KV |
+| 8081 | `qwen3.8-27b` | Qwen3.8-27B 4-bit GGUF, no vision projector; `-np 2 --kv-unified -c 65536 -fa on --metrics --cache-type-k f16 --cache-type-v q8_0 -ub 256` |
 | 8082 | `qwen3-4b-instruct-2507` (default), or explicitly selected `qwen3-8b` | Actual selected 4-bit voice GGUF, thinking off; `-np 2 --no-kv-unified -c 8192 -fa on` (two 4k slots) |
 | 8083 | `nomic-embed` | Nomic embedding GGUF; `--embedding --pooling mean`, 2048-token context |
 
@@ -189,10 +189,9 @@ or downloaded. Verify the GGUF metadata and upstream checksum: an alias does
 not turn a base/thinking 4B into Instruct-2507. Never rename an incompatible
 model to satisfy a filename. Keep model weights outside source/build contexts.
 
-The reusable default is `FROST_VOICE_MODEL_ID=qwen3-4b-instruct-2507`, using
-`FROST_4B_GGUF`. If the owner-directed routing threshold requires 8B, explicitly
-set `FROST_VOICE_MODEL_ID=qwen3-8b` and `FROST_8B_GGUF` to the verified
-Qwen3-8B 4-bit file, and change OpenClaw's voice model reference together.
+The recovery configuration is `FROST_VOICE_MODEL_ID=qwen3-4b-instruct-2507`,
+using the actual `FROST_4B_GGUF`: **not 8B**. Reusable explicit 8B selection
+remains available, but is not selected or qualified by this recovery.
 Only the selected voice model is loaded. The wrapper rejects unsupported IDs;
 it never serves 8B under the 4B alias. The smoke asserts the selected model ID,
 not whichever alias happens to answer. Qualify the final selected model in the
@@ -228,14 +227,30 @@ Run that comparison without concurrent inference. Record actual timings and
 GPU memory with **all** models plus Whisper and XTTS loaded; require at least
 2.5 GiB free. A healthy process alone does not prove capacity or prompt caching.
 
-Start with `FROST_27B_CACHE_TYPE_V=f16`. Only for measured memory pressure,
-set `FROST_27B_CACHE_TYPE_V=q8_0` and/or `FROST_27B_UBATCH_SIZE=256`, recreate
-only this service, and repeat the same smoke. K stays full precision; do not
-silently reduce context or parallel slots; automatic memory fitting is disabled.
-Other GPUs require a rebuild with
-their actual `FROST_CUDA_ARCHITECTURES`. Supervisor retries failed startups
-three times and reports FATAL instead of hiding persistent failures; a later
-crash of a successfully started process is restarted automatically.
+Recovery starts with `FROST_27B_CACHE_TYPE_V=q8_0` and
+`FROST_27B_UBATCH_SIZE=256`. Only if that 27B startup OOMs may the controller
+retry **once**, with `FROST_27B_UBATCH_SIZE=128`, in the **same** guarded GPU
+window. Rerun the entire same smoke on the retry; never accept the first
+configuration's partial results. K remains f16, V remains q8_0, the shared
+64k pool and parallel slots do not change, and automatic fitting stays off.
+
+The normal Supervisor crash-restart defaults are preserved. Recovery containers
+set `FROST_27B_AUTORESTART=false` and `FROST_27B_START_RETRIES=0`, preventing
+automatic repeats from consuming an attempt or hiding its exit. The controller
+can run `python3 /opt/frost/smoke.py --wait-27b-startup 90` inside each candidate:
+exit 0 means 27B health is ok; 42 means its own stderr contains
+`cudaMalloc failed: out of memory` **and** its process has exited; 43 means
+another logged model-loading failure with process exit; 44 means the bounded
+startup deadline expired. Only 42 allows the single 128 retry. A generic CUDA
+message from voice/embeddings, a connection refusal or a timeout is not OOM
+evidence. This detector does no inference and does not replace the full smoke.
+
+The window controller owns all GPU starts/stops and the restoration deadline:
+on S1 failure restore the original runtime within 600 seconds, checking actual
+readiness with bounded retries rather than one premature model-list call.
+After a full S1 pass, run S6's bounded smoke in the same model window.
+Startup/smoke time budgets are limits, not measured success or a second window.
+Other GPUs require a rebuild with their actual `FROST_CUDA_ARCHITECTURES`.
 
 For an existing deployment, back up private runtime configuration and inspect
 current GPU occupancy before applying anything. Do not unload production
