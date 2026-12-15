@@ -92,6 +92,10 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
       || id === 'frost-mind' && owner === 'main')
       .map(([, entry]) => record(entry, 'Agent'));
     const entry = structuredClone(old[id] || (id === 'frost-mind' ? old.main : null) || {});
+    if (!old[id]) delete entry.agentDir;
+    for (const key of Object.keys(entry.models || {})) {
+      if (key.startsWith('ollama/') || key.startsWith('llama-voice/') && key !== localVoice) delete entry.models[key];
+    }
     entry.name = id.startsWith('frost-') ? 'Frost' : id.toUpperCase();
     entry.model = { primary: id === 'forge' ? frontierModel
       : id === 'frost-voice' ? localVoice : localMind, fallbacks: [] };
