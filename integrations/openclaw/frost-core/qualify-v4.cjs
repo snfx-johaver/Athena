@@ -53,6 +53,19 @@ const PHRASES = Object.freeze([
 const RECOVERY_EXPECTED = Object.freeze(PHRASES.map(([, , expected], index) =>
   ['time', 'weather'].includes(expected) || index % 20 < 2 ? expected : 'handoff'));
 
+const NATIVE_PHRASES = Object.freeze([
+  ['Hoi Frost!', 'greeting'],
+  ['Hoe laat is het en welke datum is het vandaag?', 'clock'],
+  ['Waarom is de lucht blauw? Antwoord in een zin.', 'handoff'],
+  ['Vertaal good morning naar het Nederlands.', 'handoff'],
+  ['Bereken 17 plus 25.', 'handoff'],
+  ['Vat samen: Noor fietst naar school en neemt haar lunch mee.', 'handoff'],
+  ['Geef een korte tip om vaker te lezen.', 'handoff'],
+  ['Leg kort het verschil tussen RAM en opslag uit.', 'handoff'],
+  ['Vertel een korte grap.', 'handoff'],
+  ['Welke breuk is groter: twee derde of drie vijfde?', 'handoff'],
+].map(Object.freeze));
+
 const tool = (name, description, properties, required = []) => ({ type: 'function', function: {
   name, description, parameters: { type: 'object', additionalProperties: false, properties, required },
 } });
@@ -78,7 +91,7 @@ async function offlineControls() {
   assert.equal(Object.keys(local.agents.entries).length, 8);
   assert.equal(Object.keys(source.agents.entries).length, 7, 'source must not be mutated');
   assert.deepEqual(local.agents.entries['frost-voice'].tools.allow,
-    ['web_search', 'weather', 'time', 'handoff_to_mind']);
+    ['sessions_spawn']);
   assert.deepEqual(local.agents.entries['frost-mind'].subagents.allowAgents,
     ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
   assert(local.agents.entries.hearth.tools.allow.includes('media__get_library'));
@@ -306,21 +319,24 @@ async function routeSmoke({ url, model, output, nativeRequestFile }) {
     historicalExactToolScore: rows.filter(row => row.actual === row.expected).length, rows };
   if (output) fs.writeFileSync(output, JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
   console.log(JSON.stringify({ ...report, rows: undefined,
-    pass: score >= 38 && promptBudgetPass && report.nativeHandoffQualified }));
+    historicalOnly: true, historicalGatePass: score >= 38 && promptBudgetPass && report.nativeHandoffQualified }));
   return { score, promptBudgetPass, nativeHandoffQualified: report.nativeHandoffQualified };
 }
 
 async function main() {
   await offlineControls();
   if (process.argv.includes('--offline')) return;
+  if (!process.argv.includes('--historical-frozen40')) {
+    throw new Error('NO SHIP: current acceptance requires ten real stock Gateway turns with eight returned child results; this standalone replay only supports --historical-frozen40');
+  }
   const url = process.env.FROST_VOICE_SMOKE_URL;
   if (!url) throw new Error('FROST_VOICE_SMOKE_URL is required; actual 40-phrase routing remains OPEN');
   const result = await routeSmoke({ url, model: 'qwen3-4b-instruct-2507', output: process.env.FROST_VOICE_SMOKE_OUTPUT,
     nativeRequestFile: process.env.FROST_VOICE_NATIVE_REQUEST_FILE });
-  if (!result.nativeHandoffQualified || result.score < 38 || !result.promptBudgetPass) {
-    throw new Error('NO SHIP: recovery requires the compact supported native handoff, >=38/40 and actual prompt <=2000 tokens; no 8B fallback');
-  }
+  console.log(JSON.stringify({ historicalOnly: true, ...result,
+    currentS2Qualification: false }));
 }
 
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { PHRASES, RECOVERY_EXPECTED, TOOLS, routeSmoke, classify, groundedTimeAnswer, offlineControls };
+module.exports = { PHRASES, RECOVERY_EXPECTED, NATIVE_PHRASES, TOOLS, routeSmoke, classify,
+  groundedTimeAnswer, offlineControls };
