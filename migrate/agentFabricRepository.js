@@ -3,6 +3,7 @@
 const { nativeContinuation } = require('../lib/nativeAgentProjection');
 const { settleNativeOrphan } = require('../lib/nativeOrphanReconciliation');
 const { FORGE_DRAFT_APPROVAL } = require('../lib/forgeDelivery');
+const { createTaskSupervisorRepository } = require('./taskSupervisorRepository');
 
 const AGENT_ALIASES = Object.freeze({
   'nexus-life': 'nexus',
@@ -74,6 +75,7 @@ function createAgentFabricRepository(pool) {
   }
 
   return {
+    taskSupervisorRepository: createTaskSupervisorRepository(pool),
     settleNativeOrphan: (task, evidence) => settleNativeOrphan(pool, task, evidence),
     async listAgents() {
       const { rows } = await pool.query(

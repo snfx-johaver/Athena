@@ -3359,8 +3359,8 @@ function memoryRepository() {
     await dispatcher.enqueue('foreground');
     assert.equal(await dispatcher.enqueue('already-claimed'), false);
     await new Promise(setImmediate);
-    assert.deepEqual(started, ['background-one', 'background-two', 'foreground']);
-    assert.equal(maxBackground, 2, 'background tasks never exceed the established two-slot limit');
+    assert.deepEqual(started, ['background-one', 'foreground']);
+    assert.equal(maxBackground, 1, 'background tasks never exceed the one-slot limit');
     assert.equal(await dispatcher.ownsTask('background-three'), true);
     assert.equal(await dispatcher.cancel('background-four'), true, 'queued task can be cancelled before claim');
     assert.equal(await dispatcher.ownsTask('background-four'), false);
@@ -3368,11 +3368,15 @@ function memoryRepository() {
     assert.equal(await dispatcher.cancel('foreground'), false, 'running cancellation stays with exact native service');
     finishes.get('background-one')();
     await new Promise(setImmediate);
-    assert.equal(started.includes('background-three'), true, 'a persisted pending task starts when a slot opens');
-    assert.equal(maxBackground, 2);
-    finishes.get('background-two')();
-    finishes.get('background-three')();
+    assert.equal(started.includes('background-two'), false, 'a live turn holds the next background call');
     finishes.get('foreground')();
+    await new Promise(setImmediate);
+    assert.equal(started.includes('background-two'), true);
+    finishes.get('background-two')();
+    await new Promise(setImmediate);
+    assert.equal(started.includes('background-three'), true, 'a persisted pending task starts when a slot opens');
+    assert.equal(maxBackground, 1);
+    finishes.get('background-three')();
     await dispatcher.close();
     await assert.rejects(dispatcher.enqueue('foreground'), /closing/);
     assert.equal(bullmqRequested, false, 'task dispatch no longer loads BullMQ');
@@ -3550,16 +3554,19 @@ function memoryRepository() {
     finishes.get('background-one')();
     await new Promise(setImmediate);
     await new Promise(setImmediate);
+    assert.equal(started.includes('background-two'), true);
+    finishes.get('background-two')();
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
     assert.equal(started.includes('local-background'), true,
       'local background work starts when a general background slot opens');
-    assert.equal(maxBackground, 2, 'model-keyed tasks remain within the existing background limit');
-    finishes.get('background-two')();
+    assert.equal(maxBackground, 1, 'model-keyed tasks remain within the global background limit');
     finishes.get('local-background')();
     await dispatcher.close();
   });
 
   for (const path of ['enqueue', 'pumpNative']) {
-    await check(`${path} rechecks background capacity after deferred local-model availability`, async () => {
+    await check(`${path} rechecks the live hold after deferred local-model availability`, async () => {
       const { createAgentDispatcher } = require('../lib/jobs/agentDispatch');
       const started = [];
       const finishes = new Map();
@@ -3575,7 +3582,7 @@ function memoryRepository() {
         async nativeForegroundQueueKey(id) {
           return id === 'local-background' ? 'ollama/qwen3.8:27b-q4_K_M' : null;
         },
-        async isNativeForegroundTask() { return false; },
+        async isNativeForegroundTask(id) { return id === 'foreground'; },
         async canDispatchTask() { return true; },
         async isNativeForegroundModelAvailable() {
           availabilityCalls += 1;
@@ -3593,8 +3600,6 @@ function memoryRepository() {
       } });
       dispatcher.start();
       try {
-        await dispatcher.enqueue('background-one');
-        await new Promise(setImmediate);
         const admission = dispatcher.enqueue('local-background');
         let timeout;
         try {
@@ -3607,21 +3612,21 @@ function memoryRepository() {
         } finally {
           clearTimeout(timeout);
         }
-        await dispatcher.enqueue('background-two');
+        await dispatcher.enqueue('foreground');
         await new Promise(setImmediate);
-        assert.deepEqual(started, ['background-one', 'background-two']);
+        assert.deepEqual(started, ['foreground']);
         releaseAvailability(true);
         await admission;
         await new Promise(setImmediate);
         assert.equal(started.includes('local-background'), false,
-          'the native task must not occupy a third background slot after availability resolves');
+          'the native task must wait for the live turn after availability resolves');
         assert.equal(dispatcher.queueState('local-background')?.kind, 'native-model');
-        finishes.get('background-one')();
+        finishes.get('foreground')();
         await new Promise(setImmediate);
         await new Promise(setImmediate);
         assert.equal(started.includes('local-background'), true,
           'the retained native task starts when capacity actually becomes available');
-        assert.equal(maxActive, 2);
+        assert.equal(maxActive, 1);
       } finally {
         releaseAvailability(true);
         await dispatcher.cancel('local-background');
