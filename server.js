@@ -343,6 +343,7 @@ const formatter = require('./lib/linkedinFormatter');
 const { installShutdownHandlers } = require('./lib/gracefulShutdown');
 const { applyCopilotSettings, maskCopilotSecrets } = require('./lib/copilotIntegrationSettings');
 const { createAgentFabricRepository } = require('./migrate/agentFabricRepository');
+const { createFrostTurnLedger } = require('./lib/frostTurnLedger');
 const { createRuntimeAdapters, createNativeAgentAdmission } = require('./lib/agentRuntimeAdapters');
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
@@ -409,6 +410,7 @@ const agentFabricRepository = createAgentFabricRepository({
     return dal.getPool().query(...args);
   },
 });
+const frostTurnLedger = createFrostTurnLedger({ query: (...args) => dal.getPool().query(...args) });
 async function readChatDialogue(owner, conversationId, { offset = 0, limit = 100 } = {}) {
   const result = await dal.getPool().query(
     `SELECT id, objective, result_summary, status, created_at,
@@ -8728,6 +8730,21 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   }
 });
 
+app.post('/api/frost/voice/events', requireAuth, verifyCsrf, async (req, res, next) => {
+  try {
+    await frostTurnLedger.record(req.session.username, req.body);
+    res.status(201).json({ recorded: true });
+  } catch (error) { next(error); }
+});
+app.get('/api/frost/voice/turns/:turnId', requireAuth, async (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const turn = await frostTurnLedger.read(req.session.username, req.params.turnId);
+    if (!turn) return res.status(404).json({ error: 'Voice turn not found' });
+    res.json(turn);
+  } catch (error) { next(error); }
+});
+
 const taskVoiceResponses = new Map();
 app.post('/api/frost/tasks/:taskId/voice-response', aiLimiter, requireAuth, verifyCsrf, async (req, res, next) => {
   const taskId = req.params.taskId;
@@ -9772,6 +9789,11 @@ initData().then(async () => {
   } catch (err) {
     console.warn('[DAL] Agent Fabric schema note:', err.message);
   }
+  const turnSchema = fs.readFileSync(path.join(__dirname, 'migrate', 'schema.sql'), 'utf8')
+    .split('-- >>> FROST TURN EXPERIENCE BEGIN')[1]?.split('-- <<< FROST TURN EXPERIENCE END')[0];
+  if (!turnSchema?.trim()) throw new Error('Frost turn experience schema is missing');
+  await dal.getPool().query(turnSchema);
+  await frostTurnLedger.reconcileRestart();
   // Apply the owner-scoped chat-history tables. This block only creates new
   // tables and indexes; settings.json and existing integration rows are never
   // read or rewritten by the migration.
