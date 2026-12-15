@@ -165,29 +165,11 @@ context-window resolver, not merely an application label. Frontier input budgets
 also require the task supervisor's request admission; local server capacities
 are not frontier limits.
 
-The stock subagent queue uses `maxConcurrent: 1`. The publisher's mandatory
-`before_model_request` hook awaits shared priority/live-hold admission through
-the authenticated `/api/frost/native-tasks/model-admissions` bridge for every
-actual provider request, including tool-loop continuations. Stock 2026.12.5
-awaits this hook and fails closed on errors. The candidate sets its supported
-per-hook deadline to 310 seconds, HTTP acquisition to 305 seconds and the app's
-queued acquisition deadline to 300 seconds. These are queue wait limits, not
-slot TTLs or running-call timeouts. Running calls always finish; a live turn
-holds only the next background call. Ordinary `model_call_ended` success or
-error releases admission. Shutdown does not release a still-running call.
-There is no mid-call cancellation, status polling or uncertain-settlement gate.
-This supplements the stock queue;
-it is not another task ledger or a model proxy. The stock request hook forbids
-changing model/tool surfaces, including tool descriptions and parameter schemas.
-Before native dispatch, the app verifies the loaded plugin using the read-only
-`snfx.modelAdmission.status` gateway method (version 2, enabled, hook
-`before_model_request`, protocol `native-tasks/model-admissions`). Missing,
-disabled or mismatched code fails closed; a configuration label is not proof.
-The loader requires explicit `hooks.allowModelRequest: true` and conversation
-access; `allowPromptModification: false` also blocks the hook, so readiness
-rejects that policy. Admission preserves the native provider payload; the app validates
-the provider's existing explicit output cap rather than adding OpenAI fields
-to other providers.
+The stock subagent queue owns model scheduling. The publisher no longer
+registers an ATHENA model-admission handler or calls the
+`/api/frost/native-tasks/model-admissions` bridge. Its separate voice-profile
+`before_model_request` hook remains responsible only for bounded greeting
+payloads; it does not coordinate or queue model calls.
 
 Only the administrator changes global mode. Every agent uses the selected
 frontier model in frontier mode; FORGE always uses it. No automatic fallback.
