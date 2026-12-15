@@ -75,9 +75,10 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
   const defaults = record(config.agents.defaults, 'agents.defaults');
   defaults.model = { primary: localMind, fallbacks: [] };
   defaults.utilityModel = { ...defaults.model };
-  defaults.thinkingDefault = 'xhigh';
+  defaults.thinkingDefault = 'high';
   defaults.params = { ...defaults.params, maxTokens: 1024 };
-  defaults.subagents = { ...defaults.subagents, maxSpawnDepth: 2, maxConcurrent: 1, allowAgents: [], requireAgentId: true };
+  defaults.subagents = { ...defaults.subagents, thinking: 'high',
+    maxSpawnDepth: 2, maxConcurrent: 1, allowAgents: [], requireAgentId: true };
   defaults.systemAgent = { agentId: 'frost-mind' };
   delete defaults.promptCacheKeepWarm;
   for (const key of Object.keys(defaults.models || {})) {
@@ -96,7 +97,7 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
       : id === 'frost-voice' ? localVoice : localMind, fallbacks: [] };
     entry.utilityModel = { ...entry.model };
     entry.params = { ...entry.params, maxTokens: id === 'frost-voice' ? 512 : 1024 };
-    entry.thinkingDefault = id === 'frost-voice' ? 'off' : 'xhigh';
+    entry.thinkingDefault = ['frost-voice', 'frost-mind'].includes(id) ? 'off' : 'high';
     entry.subagents = { ...entry.subagents, requireAgentId: true,
       allowAgents: id === 'frost-mind' ? PERSONAS.map(persona => persona.id) : [] };
     const tools = record(entry.tools || {}, 'Agent tools');
@@ -120,6 +121,8 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
       if (id === 'frost-mind') {
         tools.allow = union([tools.allow, SESSION_TOOLS, ['ask_user']]);
         tools.deny = tools.deny.filter(name => name !== 'group:sessions');
+        tools.byProvider = { ...tools.byProvider, 'llama-voice': { deny: ['*'] },
+          [localVoice]: { deny: ['*'] } };
       }
       else tools.deny = union([tools.deny, SESSION_TOOLS]);
       if (id !== 'hearth') tools.deny = union([tools.deny,
@@ -154,7 +157,8 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
   config.talk = { ...config.talk, agentId: 'frost-mind' };
   const publisher = config.plugins?.entries?.['snfx-board-publisher'];
   if (publisher) {
-    publisher.config = { ...publisher.config, agentIds: PERSONAS.map(persona => persona.id) };
+    publisher.config = { ...publisher.config, greetingModelRouting: true,
+      agentIds: PERSONAS.map(persona => persona.id) };
     publisher.hooks = { ...publisher.hooks, allowConversationAccess: true,
       allowModelRequest: true, allowPromptModification: true,
       timeouts: { ...publisher.hooks?.timeouts, before_model_request: 310000 } };
@@ -194,11 +198,13 @@ function migrateJobs(jobs) {
     const declaration = job.declarationKey || job.name;
     const boardMatch = /^frost-private-([a-z]+)-boards$/.exec(declaration || '');
     const originalOwner = boardMatch?.[1] || job.agentId;
-    const owner = MERGED_OWNERS[originalOwner] || (PERSONAS.some(persona => persona.id === originalOwner)
-      ? originalOwner : null);
+    const owner = ['main', 'frost-mind'].includes(originalOwner) ? 'frost-mind'
+      : MERGED_OWNERS[originalOwner] || (PERSONAS.some(persona => persona.id === originalOwner)
+        ? originalOwner : null);
     if (!owner) return structuredClone(job);
     if (!job.id || !job.configRevision) throw new Error('Job migration requires stable IDs and revision guards');
     const result = { ...structuredClone(job), agentId: owner };
+    if (result.payload?.kind === 'agentTurn') result.payload.thinking = 'high';
     if (boardMatch) {
       if (job.payload?.kind !== 'agentTurn' || job.schedule?.kind !== 'cron'
           || typeof job.payload.message !== 'string') throw new Error('Unsupported managed board job definition');
