@@ -1,0 +1,140 @@
+const phrases = new Map([
+  ["hoe laat is het", ["nl", "time"]],
+  ["wat is de tijd", ["nl", "time"]],
+  ["welke datum is het vandaag", ["nl", "date"]],
+  ["wat is de datum vandaag", ["nl", "date"]],
+  ["hoe laat is het en welke datum is het vandaag", ["nl", "clock"]],
+  ["what time is it", ["en", "time"]],
+  ["what is the time", ["en", "time"]],
+  ["what is the date today", ["en", "date"]],
+  ["what time and date is it", ["en", "clock"]],
+  ["hoe is het weer", ["nl", "weather"]],
+  ["wat is het weer nu", ["nl", "weather"]],
+  ["wat voor weer is het", ["nl", "weather"]],
+  ["what is the weather", ["en", "weather"]],
+  ["what is the weather now", ["en", "weather"]],
+  ["how is the weather", ["en", "weather"]],
+]);
+const conditions = {
+  "clear-night": ["helder", "clear"],
+  cloudy: ["bewolkt", "cloudy"],
+  fog: ["mistig", "foggy"],
+  hail: ["hagelachtig", "hailing"],
+  lightning: ["onweer", "thundery"],
+  "lightning-rainy": ["onweer met regen", "thundery with rain"],
+  partlycloudy: ["gedeeltelijk bewolkt", "partly cloudy"],
+  pouring: ["zware regen", "raining heavily"],
+  rainy: ["regenachtig", "rainy"],
+  snowy: ["sneeuwachtig", "snowy"],
+  "snowy-rainy": ["natte sneeuw", "sleeting"],
+  sunny: ["zonnig", "sunny"],
+  windy: ["winderig", "windy"],
+  "windy-variant": ["winderig en bewolkt", "windy and cloudy"],
+};
+class SourceVerificationError extends Error {}
+
+function clockReply(language, kind, instant, timeZone) {
+  if (!Number.isFinite(instant?.getTime()) || typeof timeZone !== "string" || !timeZone) {
+    throw new SourceVerificationError("Frost ingress clock requires a verified instant and configured timezone");
+  }
+  const locale = language === "nl" ? "nl-NL" : "en-GB";
+  const time = new Intl.DateTimeFormat(locale, { timeZone, hour: "2-digit",
+    minute: "2-digit", hourCycle: "h23" }).format(instant);
+  const date = new Intl.DateTimeFormat(locale, { timeZone, dateStyle: "full" }).format(instant);
+  if (kind === "time") return language === "nl" ? `Het is ${time}.` : `It is ${time}.`;
+  if (kind === "date") return language === "nl" ? `Vandaag is het ${date}.` : `Today is ${date}.`;
+  return language === "nl" ? `Het is ${time} op ${date}.` : `It is ${time} on ${date}.`;
+}
+
+async function weatherReply(config, entityId, language, fetchImpl, instant) {
+  const source = config.mcp?.servers?.haassist;
+  const authorizationKeys = Object.keys(source?.headers || {});
+  if (!/^weather\.[a-z0-9_]+$/.test(entityId || "") || !source || source.enabled === false
+      || source.transport !== "streamable-http" || source.sslVerify !== true
+      || source.command !== undefined || source.oauth !== undefined
+      || source.auth !== undefined && source.auth !== "none"
+      || authorizationKeys.length !== 1 || authorizationKeys[0].toLowerCase() !== "authorization") {
+    throw new SourceVerificationError("Frost ingress weather requires one configured HA entity and fixed HA authorization");
+  }
+  const authorization = source.headers[authorizationKeys[0]];
+  let origin;
+  try {
+    origin = new URL(source.url);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new SourceVerificationError("Frost ingress HA origin is invalid");
+  }
+  if (!["http:", "https:"].includes(origin.protocol) || origin.username || origin.password
+      || origin.pathname !== "/api/mcp/assist" || origin.search || origin.hash
+      || typeof authorization !== "string" || !/^Bearer [^\s]+$/.test(authorization)) {
+    throw new SourceVerificationError("Frost ingress weather source is not the fixed HA Assist origin");
+  }
+  let state;
+  try {
+    const response = await fetchImpl(new URL(`/api/states/${entityId}`, origin), {
+      headers: { authorization }, redirect: "error", cache: "no-store",
+      signal: AbortSignal.timeout(1200),
+    });
+    if (!response.ok) throw new SourceVerificationError(`Frost ingress HA state read failed (${response.status})`);
+    state = await response.json();
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof SyntaxError
+        || error?.name === "TimeoutError" || error?.name === "AbortError") {
+      throw new SourceVerificationError("Frost ingress HA read did not return verifiable JSON");
+    }
+    throw error;
+  }
+  if (!state || typeof state !== "object" || Array.isArray(state)) {
+    throw new SourceVerificationError("Frost ingress HA state is invalid");
+  }
+  const temperature = state.attributes?.temperature;
+  const unit = state.attributes?.temperature_unit;
+  if (state.entity_id !== entityId || !Object.hasOwn(conditions, state.state)
+      || typeof temperature !== "number" || !Number.isFinite(temperature)
+      || !["\u00b0C", "\u00b0F"].includes(unit)
+      || !Number.isFinite(Date.parse(state.last_updated))
+      || Date.parse(state.last_updated) > instant.getTime() + 30000) {
+    throw new SourceVerificationError("Frost ingress HA weather entity returned unverifiable values");
+  }
+  const index = language === "nl" ? 0 : 1;
+  const degrees = new Intl.NumberFormat(language === "nl" ? "nl-NL" : "en-GB",
+    { maximumFractionDigits: 1 }).format(temperature);
+  const scale = unit === "\u00b0C" ? "Celsius" : "Fahrenheit";
+  return language === "nl"
+    ? `Het is ${conditions[state.state][index]} en ${degrees} graden ${scale}.`
+    : `It is ${conditions[state.state][index]} and ${degrees} degrees ${scale}.`;
+}
+
+export function registerIngressReplies(api, { now = () => new Date(), fetchImpl = globalThis.fetch } = {}) {
+  if (api.pluginConfig?.ingressReplies !== true) return;
+  if (api.config?.plugins?.entries?.["snfx-board-publisher"]?.hooks?.allowConversationAccess !== true) {
+    throw new Error("Frost ingress replies require native conversation hook access");
+  }
+  api.on("before_agent_reply", async (event, context) => {
+    if (context?.agentId !== "frost-mind" || context.trigger !== "user"
+        || !context.runId || !context.sessionId || !context.sessionKey
+        || context.inputProvenance && context.inputProvenance.kind !== "external_user") return;
+    const config = api.runtime.config.current();
+    const settings = config.plugins?.entries?.["snfx-board-publisher"];
+    if (settings?.enabled !== true || settings.config?.ingressReplies !== true) return;
+    const phrase = typeof event.cleanedBody === "string"
+      ? event.cleanedBody.trim().toLowerCase().replace(/[.!?]+$/, "").trim() : "";
+    const selected = phrases.get(phrase);
+    if (!selected) return;
+    const [language, kind] = selected;
+    try {
+      const instant = now();
+      if (!Number.isFinite(instant?.getTime())) throw new SourceVerificationError("Frost ingress clock is invalid");
+      const text = kind === "weather"
+        ? await weatherReply(config, settings.config.weatherEntity, language, fetchImpl, instant)
+        : clockReply(language, kind, instant, config.agents?.defaults?.userTimezone);
+      return { handled: true, reply: { text } };
+    } catch (error) {
+      if (!(error instanceof SourceVerificationError) && !(error instanceof RangeError)) throw error;
+      api.logger.error(`Frost ingress source verification failed (${kind}); no factual template emitted`);
+      return { handled: true, reply: { text: language === "nl"
+        ? "Ik kan de actuele gegevens niet controleren."
+        : "I cannot verify the current information.", isError: true } };
+    }
+  });
+}

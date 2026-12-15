@@ -49,28 +49,29 @@ function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = fals
       });
     }
   }
-  config.agents.defaults.workspace = config.agents.entries['frost-voice'].workspace;
+  config.agents.defaults.workspace = config.agents.entries['frost-mind'].workspace;
   files['openclaw.target.private.json'] = JSON.stringify(config, null, 2) + '\n';
   return { config, files, manifest: {
     version: 4, phase: 'frost-v4-native-candidate', productionCutover: false,
     retainedAgents: Object.keys(config.agents.entries), personas: PERSONAS.map(persona => persona.id),
     assetMoves, credentialCopies: [],
     mode: options.mode || 'local',
-    handoff: 'stock sessions_spawn from the frost-voice requester turn; isolated frost-mind only, native completion back to the same parent session',
+    handoff: 'stock sessions_spawn only from frost-mind to the six specialists; native completion back to the original parent session and ATHENA turn',
     voiceProfile: 'publisher before_prompt_build systemPrompt; no staged workspace files, skills or memory injection',
-    voiceQualification: 'NO SHIP until native positive/denied requester controls, ten mixed turns with eight returned child results, and actual voice prompts <=2000 tokens qualify',
-    dialogue: 'fresh physical frost-voice session per turn; last 6 plain dialogue turns supplied by ATHENA',
+    voiceQualification: 'P2 BLOCKED: installed typed dispatch does not expose a same-turn agent selector; greeting-to-voice and selective reasoning remain unqualified; S7 must not open',
+    dialogue: 'preserve original ATHENA conversation and turn identity; never create a user-visible child conversation',
     boardPolicy: 'preserve existing IDs/slugs/history; re-own through the app migration',
     schedulerPolicy: 'revision-guard existing jobs; preserve IDs, schedules, enabled state and receipts',
     files: Object.fromEntries(Object.entries(files).map(([name, text]) =>
       [name, crypto.createHash('sha256').update(text).digest('hex')])),
     requiresBeforeCutover: [
-      'Back up native configuration, workspaces, auth state and PostgreSQL; validate rollback.',
+      'Production stays v5.121.5 until S7; one pg_dump immediately before the authorized S7 deploy, no other backups.',
       'Stage assetMoves, refusing nonidentical skill collisions rather than overwriting either source.',
       'Validate generated config with the installed stock OpenClaw schema; verify effective tool inventories.',
       'Apply existing job owner/message patches with configRevision guards; never recreate/replay jobs.',
       'Confirm native ask_user approvals reach ATHENA before lasting or security actions.',
-      'Run ten native turns: greeting/time-date locally and eight harmless handoffs with actual results returned to the same voice session; no 38/40 gate or 8B fallback.',
+      'Resolve P2 typed agent selection and supported per-turn reasoning without core patches, model classification, binding classification or ATHENA routing.',
+      'Run the owner-defined S7 ten-turn live acceptance with one audible final answer per original turn, verified source values and completed outcomes.',
     ],
   } };
 }

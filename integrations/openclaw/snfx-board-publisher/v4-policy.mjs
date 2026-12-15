@@ -13,8 +13,7 @@ const assistReads = new Set(["homeassistant__GetLiveContext", "llm__GetDateTime"
 export function frostSpawnPolicy(event, context) {
   if (event.toolName !== "sessions_spawn") return;
   const target = event.params?.agentId;
-  const allowed = context?.agentId === "frost-voice" ? ["frost-mind"]
-    : context?.agentId === "frost-mind" ? personas : [];
+  const allowed = context?.agentId === "frost-mind" ? personas : [];
   if (!allowed.includes(target) || event.params?.context !== "isolated"
       || ["model", "provider", "thinking", "fastMode", "runtime", "agentDir", "workspace"]
         .some(key => Object.hasOwn(event.params || {}, key))) {
