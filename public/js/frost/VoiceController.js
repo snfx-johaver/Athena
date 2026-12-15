@@ -2908,6 +2908,11 @@ export class VoiceController {
     this.mediaRecorder = null;
   }
 
+  setSpeechLanguage(language, timing = null) {
+    this._speechLanguage = language;
+    if (timing) timing.language = language;
+  }
+
   async _transcribeAudio(audioBlob) {
     const timing = this._voiceTiming;
     const followUp = this._followUpTranscription === true;
@@ -3079,6 +3084,7 @@ export class VoiceController {
       this._setState('isTranscribing', false);
 
       transcript = text;
+      this.setSpeechLanguage(data.language ?? null, timing);
       this._markVoiceTiming(timing, 'transcript_ready');
     } catch (err) {
       if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
@@ -3455,7 +3461,8 @@ export class VoiceController {
 
   // ---- HTTP TTS (for greeting and fallback) ----
 
-  createNativeSpeech({ voiceInput = false, timing = null, onReveal = null } = {}) {
+  createNativeSpeech({ voiceInput = false, timing = null, onReveal = null,
+    language = timing ? timing.language : this._speechLanguage } = {}) {
     this.stopNativeSpeech();
     const generation = this._speechGeneration || 0;
     let text = '';
@@ -3492,7 +3499,7 @@ export class VoiceController {
       }
       if (next.length === text.length) return;
       if (timing) this._markVoiceTiming(timing, 'first_answer_text');
-      if (!speech) speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing, onReveal: reveal });
+      if (!speech) speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing, onReveal: reveal, language });
       speech.feed(next.slice(text.length));
       text = next;
     };
@@ -3511,7 +3518,7 @@ export class VoiceController {
         if (!stopped && revised) {
           const providerPin = this._ttsProviderPin;
           const reportedDegradation = this._ttsReportedDegradation;
-          speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing, onReveal: reveal });
+          speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing, onReveal: reveal, language });
           this._ttsProviderPin = providerPin;
           this._ttsReportedDegradation = reportedDegradation;
           speech.feed(finalText);
@@ -3547,7 +3554,8 @@ export class VoiceController {
   // ever fails, Frost must still talk rather than going silent. Slower is
   // acceptable; mute is not.
   _createStreamingSpeech({ syncText, voiceInput = true, timing = null, onReveal = null,
-    confirmPlayback = false, isCurrent = () => true } = {}) {
+    confirmPlayback = false, isCurrent = () => true,
+    language = timing ? timing.language : this._speechLanguage } = {}) {
     const chunkerApi = typeof window !== 'undefined' ? window.FrostSpeechChunker : null;
     const pipelineApi = typeof window !== 'undefined' ? window.FrostSpeechPipeline : null;
 
@@ -3565,7 +3573,7 @@ export class VoiceController {
           if (clean) {
             playing = true;
             try {
-              await this.speak(clean, { voiceInput, timing, onReveal, ...((syncText || onReveal) ? { syncText: buffered } : {}) });
+              await this.speak(clean, { voiceInput, timing, onReveal, language, ...((syncText || onReveal) ? { syncText: buffered } : {}) });
             } finally {
               playing = false;
             }
@@ -3649,7 +3657,7 @@ export class VoiceController {
         const chunk = ++latencyChunk;
         const latency = timing ? { turn: timing.id, chunk, ...(timing.nativeRun ? { nativeRun: timing.nativeRun } : {}) } : null;
         if (timing) this._markVoiceTiming(timing, 'tts_requested_' + chunk, { chunk });
-        const handle = await this._synthesizeSpeech(this._cleanForSpeech(text), latency);
+        const handle = await this._synthesizeSpeech(this._cleanForSpeech(text), latency, language);
         if (handle && latency) handle.latency = latency;
         return handle;
       },
@@ -3956,7 +3964,7 @@ export class VoiceController {
   // small: this is browser I/O that cannot be exercised in CI, so all the
   // ordering and interruption logic lives in speechPipeline.js where it can be
   // tested against fakes.
-  async _synthesizeSpeech(text, latency = null) {
+  async _synthesizeSpeech(text, latency = null, language = this._speechLanguage) {
     // Emoji are removed for SPEECH ONLY, at the request boundary. `text` is
     // not reused for display on this path -- the transcript is driven by
     // `syncText` in _playSynthesized -- so nothing visible loses a glyph here.
@@ -3979,6 +3987,7 @@ export class VoiceController {
         body: JSON.stringify({
           model: this.config.TTS_MODEL,
           input: spoken,
+          language,
           voice: this.config.VOICE_ID,
           speed: this.config.SPEECH_SPEED,
           providerPin: this._ttsProviderPin || undefined,
@@ -4096,7 +4105,8 @@ export class VoiceController {
   }
 
   async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null, wakeTrace = null,
-    maxPlaybackMs = 0, followUpSeconds, confirmPlayback = false, isCurrent = () => true } = {}) {
+    maxPlaybackMs = 0, followUpSeconds, confirmPlayback = false, isCurrent = () => true,
+    language = timing ? timing.language : this._speechLanguage } = {}) {
     if (!text) return;
     await this._ackPlayback;
     const audioItemId = 'answer-' + (timing ? (timing.audioItems = (timing.audioItems || 0) + 1) : 1);
@@ -4129,7 +4139,7 @@ export class VoiceController {
     // phrase without waiting for the complete long recording to synthesize.
     if (!wakeTrace && !voiceInput && !syncText && text.length > 220
         && typeof window !== 'undefined' && window.FrostSpeechChunker && window.FrostSpeechPipeline) {
-      const handle = this._createStreamingSpeech({ voiceInput: false, confirmPlayback, isCurrent });
+      const handle = this._createStreamingSpeech({ voiceInput: false, confirmPlayback, isCurrent, language });
       handle.feed(text);
       const completed = await handle.finish();
       if (confirmPlayback) return completed === true && generation === (this._speechGeneration || 0)
@@ -4157,6 +4167,7 @@ export class VoiceController {
         body: JSON.stringify({
           model: this.config.TTS_MODEL,
           input: spoken,
+          language,
           voice: this.config.VOICE_ID,
           speed: this.config.SPEECH_SPEED,
           ...(wakeTrace ? { wakeTrace } : {}),

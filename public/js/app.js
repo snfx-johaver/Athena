@@ -10573,6 +10573,7 @@
                     var text = data && data.text ? data.text.trim() : '';
                     recordActivity('transcribe', 'Transcribe', text ? null : 'no speech detected', transcribeMs, !!text);
                     if (text) {
+                      window.Frost?.voiceController?.setSpeechLanguage(data.language ?? null);
                       inputEl.value = text;
                       return sendMessage();
                     } else {
