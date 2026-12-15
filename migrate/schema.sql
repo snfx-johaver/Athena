@@ -485,24 +485,12 @@ ON CONFLICT (owner_id) DO NOTHING;
 -- ============================================================================
 -- >>> TASK SUPERVISOR BEGIN
 CREATE TABLE IF NOT EXISTS frost_model_supervisor (
-  id INTEGER PRIMARY KEY CHECK (id = 1)
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  coordination JSONB NOT NULL DEFAULT '{"live":{},"background":null,"waiting":{}}'::jsonb
 );
+ALTER TABLE frost_model_supervisor ADD COLUMN IF NOT EXISTS coordination JSONB NOT NULL
+  DEFAULT '{"live":{},"background":null,"waiting":{}}'::jsonb;
 INSERT INTO frost_model_supervisor(id) VALUES (1) ON CONFLICT DO NOTHING;
-CREATE TABLE IF NOT EXISTS frost_model_admissions (
-  id UUID PRIMARY KEY,
-  priority INTEGER NOT NULL CHECK (priority BETWEEN 0 AND 3),
-  request_key TEXT,
-  revision TEXT,
-  state TEXT NOT NULL DEFAULT 'queued'
-    CHECK (state IN ('queued','running','cancel_requested','unknown','finished')),
-  reason TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-  started_at TIMESTAMPTZ,
-  ready_at TIMESTAMPTZ,
-  completed_at TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_frost_model_admissions_active
-  ON frost_model_admissions(priority, created_at, id) WHERE state <> 'finished';
 -- <<< TASK SUPERVISOR END
 
 CREATE TABLE IF NOT EXISTS frost_agent_tasks (
