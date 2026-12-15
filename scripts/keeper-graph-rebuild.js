@@ -18,7 +18,7 @@ async function main(args = process.argv.slice(2)) {
   }
   const adapter = config ? createGraphRuntime(config) : require(args[1]);
   const activity = adapter.activity || (adapter.activityHttp && createGraphActivityPoller(adapter.activityHttp));
-  for (const method of ['listSources', 'readSources', 'sourceCurrent']) {
+  for (const method of ['listSources', 'readSources', 'sourceCurrent', 'runModelCall']) {
     if (typeof adapter[method] !== 'function') throw new Error(`Private source adapter is missing ${method}`);
   }
   if (typeof activity?.snapshot !== 'function' || typeof activity?.subscribe !== 'function') {
@@ -30,8 +30,8 @@ async function main(args = process.argv.slice(2)) {
   }
   const store = createGraphRebuildStore(adapter);
   const worker = createGraphRebuildWorker({ store, activity,
-    extract: createExtractor({ baseUrl: adapter.modelBaseUrl }),
-    embed: createEmbedder({ baseUrl: adapter.modelBaseUrl }), embeddingModel: EMBEDDING_MODEL,
+    extract: createExtractor({ baseUrl: adapter.modelBaseUrl, runModelCall: adapter.runModelCall }),
+    embed: createEmbedder({ baseUrl: adapter.embeddingBaseUrl, runModelCall: adapter.runModelCall }), embeddingModel: EMBEDDING_MODEL,
     timeZone: adapter.timeZone });
   async function admitted(action) {
     for (;;) {
