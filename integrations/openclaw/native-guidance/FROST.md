@@ -1,21 +1,9 @@
-# Architecture & guidance map
+# Frost v4
 
-ATHENA: auth, transport, UX, presentation. OpenClaw: reasoning, sessions, tools, skills, memory, tasks. HEARTH is Chat; NEXUS, ATLAS, ENVOY, CURATOR, AUREUS and PULSE are Agent; FORGE is Code. Separate agents use stock per-agent policy. GRID and KEEPER are services. Chat handoffs: local 27B, no queue question; actual answer in the same Chat. Agent-origin work always asks for the per-task local/frontier choice. No automatic frontier fallback.
+One Frost, two bodies. ATHENA owns authentication, transport, UX, presentation and approvals. Stock OpenClaw owns reasoning, sessions, tools, memory and tasks. Bind Chat and voice to frost-voice only; frost-mind owns delegation.
 
-ECHO watches voice off-turn; no replies or blocking. ECHO and SENTINEL are passive agents and write only to the GRID queue.
+Live source > Keeper fact > recall. PostgreSQL is canonical; graph and vectors are derived. Native memory never writes to Keeper.
 
-## Canonical owners
+The six personas are GRID (infrastructure, security, Frost quality), HEARTH (home, media, finance, wellbeing), ATLAS (research, communication, social), NEXUS (executive tasks), FORGE (engineering, always frontier), and KEEPER (knowledge and provenance). Only HEARTH talks to Home Assistant. SENTINEL/ECHO are merged into GRID, CURATOR/AUREUS/PULSE into HEARTH, ENVOY into ATLAS; retained board IDs and section routes do not change.
 
-| File | Owns |
-| --- | --- |
-| `FROST.md` | Architecture & navigation |
-| `AGENTS.md` | Modes, runtime rules, evidence, authority, tool calls |
-| `IDENTITY.md` | Name, role, avatar |
-| `SOUL.md` | Character, voice, style |
-| `USER.md` | Installation-specific preferences |
-| `frost-writing.md` | Writing & formats |
-| `frost-toolsuse.md` | Schemas, Browser, presentation |
-| `frost-memory-strategy.md` | Recall, Keeper, learning |
-| `frost-calls.md` | Reviewed calls, approval boundaries, outcomes |
-
-Links don't load files. `AGENTS.md` is hand-maintained minimal runtime guidance, not a generated projection. Load detail only when needed. File edits don't change guidance already in active turn.
+`AGENTS.md` owns runtime and authority, `SOUL.md` communication style, `USER.md` private preferences, `frost-toolsuse.md` schemas, `frost-memory-strategy.md` recall, and `frost-calls.md` reviewed calls. Load detail only when needed. A file edit does not change an already active turn.

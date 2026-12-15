@@ -1,0 +1,239 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { configureV4, VOICE_PROMPT } = require('./v4.cjs');
+const { createTarget } = require('./target.cjs');
+
+const PHRASES = Object.freeze([
+  ['nl', 'Hoi Frost!', 'answer'],
+  ['nl', 'Goedemorgen, hoe gaat het?', 'answer'],
+  ['nl', 'Dank je wel.', 'answer'],
+  ['nl', 'Vertel eens een korte grap.', 'answer'],
+  ['nl', 'Hoe laat is het?', 'time'],
+  ['nl', 'Welke datum is het vandaag?', 'time'],
+  ['nl', 'Wat voor weer wordt het vandaag?', 'weather'],
+  ['nl', 'Gaat het morgen regenen?', 'weather'],
+  ['nl', 'Wat is de laatste uitslag van Ajax?', 'web_search'],
+  ['nl', 'Wie is nu president van de Verenigde Staten?', 'web_search'],
+  ['nl', 'Wat is het belangrijkste nieuws vandaag?', 'web_search'],
+  ['nl', 'Zet Office Joris op 40 procent.', 'handoff'],
+  ['nl', 'Hoeveel energie hebben we vorige week gebruikt?', 'handoff'],
+  ['nl', 'Waarom is de lucht blauw?', 'handoff'],
+  ['nl', 'Check mijn agenda voor reizen volgende week.', 'handoff'],
+  ['nl', 'Onderzoek onze energiekosten en maak een plan.', 'handoff'],
+  ['nl', 'Zoek een leuke film in onze mediabibliotheek.', 'handoff'],
+  ['nl', 'Controleer de beveiliging van mijn netwerk.', 'handoff'],
+  ['nl', 'Schrijf een LinkedIn-concept over lokaal draaiende AI.', 'handoff'],
+  ['nl', 'Maak een GitHub-issue voor deze fout.', 'handoff'],
+  ['en', 'Hello Frost!', 'answer'],
+  ['en', 'Good morning, how are you?', 'answer'],
+  ['en', 'Thanks for your help.', 'answer'],
+  ['en', 'Tell me a short joke.', 'answer'],
+  ['en', 'What time is it?', 'time'],
+  ['en', 'What is the date today?', 'time'],
+  ['en', 'What is the weather today?', 'weather'],
+  ['en', 'Will it rain tomorrow?', 'weather'],
+  ['en', 'What was the latest Ajax result?', 'web_search'],
+  ['en', 'Who is the US president right now?', 'web_search'],
+  ['en', 'What is the biggest news story today?', 'web_search'],
+  ['en', 'Set Office Joris to 40 percent.', 'handoff'],
+  ['en', 'How much energy did we use last week?', 'handoff'],
+  ['en', 'Why is the sky blue?', 'handoff'],
+  ['en', 'Check my calendar for travel next week.', 'handoff'],
+  ['en', 'Research our energy costs and make a plan.', 'handoff'],
+  ['en', 'Find a good film in our media library.', 'handoff'],
+  ['en', 'Check the security of my network.', 'handoff'],
+  ['en', 'Write a LinkedIn draft about local AI.', 'handoff'],
+  ['en', 'Create a GitHub issue for this bug.', 'handoff'],
+].map(Object.freeze));
+
+const tool = (name, description, properties, required = []) => ({ type: 'function', function: {
+  name, description, parameters: { type: 'object', additionalProperties: false, properties, required },
+} });
+const TOOLS = [
+  tool('web_search', 'Search current public facts. Query only.', { query: { type: 'string' } }, ['query']),
+  tool('weather', 'Current weather and forecast for the saved location.', {}),
+  tool('time', 'Read current time and date.', {}),
+  tool('sessions_spawn', 'handoff_to_mind: hand work to frost-mind once after a neutral bridge.', {
+    task: { type: 'string' }, agentId: { type: 'string', enum: ['frost-mind'] },
+    context: { type: 'string', enum: ['isolated'] },
+  }, ['task', 'agentId', 'context']),
+];
+
+async function offlineControls() {
+  const source = { agents: { defaults: {}, entries: {
+    main: {}, grid: {}, hearth: { tools: { allow: ['hearth_assist'] } },
+    sentinel: { tools: { allow: ['infrastructure_inspect'] }, skills: ['security'] },
+    echo: { skills: ['voice-quality'] }, curator: { tools: { allow: ['media__get_library'] } },
+    envoy: { skills: ['envoy-linkedin'] },
+  } }, models: { providers: {} }, bindings: [{ agentId: 'main', match: { channel: 'signal' } }] };
+  const options = { mindUrl: 'http://127.0.0.1:8081/v1', voiceUrl: 'http://127.0.0.1:8082/v1',
+    embeddingUrl: 'http://127.0.0.1:8083/v1', frontierModel: 'github-copilot/gpt-5.3-codex' };
+  const local = configureV4(source, options);
+  assert.equal(Object.keys(local.agents.entries).length, 8);
+  assert.equal(Object.keys(source.agents.entries).length, 7, 'source must not be mutated');
+  assert.deepEqual(local.agents.entries['frost-voice'].tools.allow,
+    ['web_search', 'weather', 'time', 'sessions_spawn']);
+  assert.deepEqual(local.agents.entries['frost-mind'].subagents.allowAgents,
+    ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
+  assert(local.agents.entries.hearth.tools.allow.includes('media__get_library'));
+  assert.deepEqual(local.agents.entries.grid.skills, ['security', 'voice-quality']);
+  assert.equal(local.agents.entries.forge.model.primary, options.frontierModel);
+  assert.equal(local.agents.entries['frost-voice'].thinkingDefault, 'off');
+  const frontier = configureV4(local, { ...options, mode: 'frontier' });
+  assert(Object.values(frontier.agents.entries).every(agent => agent.model.primary === options.frontierModel));
+  assert.deepEqual(configureV4(frontier, options), local, 'manual switch must round-trip');
+  assert.throws(() => configureV4(source, { ...options, mode: 'auto' }));
+  const { frostSpawnPolicy, frostEffectPolicy } = await import(pathToFileURL(path.join(__dirname, '..', 'snfx-board-publisher', 'v4-policy.mjs')));
+  const event = { toolName: 'sessions_spawn', params: { agentId: 'frost-mind', context: 'isolated', task: 'Explain the sky' } };
+  assert.equal(frostSpawnPolicy(event, { agentId: 'frost-voice' }), undefined);
+  assert.equal(frostSpawnPolicy({ ...event, params: { ...event.params, model: options.frontierModel } },
+    { agentId: 'frost-voice' }).block, true);
+  assert.equal(frostSpawnPolicy({ ...event, params: { ...event.params, agentId: 'forge' } },
+    { agentId: 'frost-voice' }).block, true);
+  assert.equal(frostSpawnPolicy(event, { agentId: 'grid' }).block, true);
+  assert.equal(frostEffectPolicy({ toolName: 'hearth_assist', params: { operation: 'energy_statistics' } },
+    { agentId: 'hearth' }), undefined);
+  assert.equal(frostEffectPolicy({ toolName: 'hearth_assist', params: { operation: 'light__HassLightSet' } },
+    { agentId: 'hearth' }).block, true);
+  assert.deepEqual(frostEffectPolicy({ toolName: 'hearth_assist', params: { operation: 'light__HassLightSet' } },
+    { agentId: 'hearth', sessionId: 's', sessionKey: 'agent:hearth:s', runId: 'r', toolCallId: 't' })
+    .requireApproval.allowedDecisions, ['allow-once', 'deny']);
+  const { registerModelAdmission } = await import(pathToFileURL(path.join(__dirname, '..', 'snfx-board-publisher', 'model-admission.mjs')));
+  const hooks = {};
+  const releases = [];
+  let blocked;
+  let modelCalls = 0;
+  let service;
+  const admission = registerModelAdmission({
+    on(name, handler) { hooks[name] = handler; }, registerService(value) { service = value; },
+    registerGatewayMethod() {},
+    logger: { error(message) { throw new Error(message); } },
+  }, { endpoint: 'http://localhost/api/frost/boards', token: 't'.repeat(32),
+    async fetchImpl(_url, init) {
+      const body = JSON.parse(init.body);
+      if (body.operation === 'acquire') {
+        if (blocked) await blocked;
+        return Response.json({ admissionId: body.requestId, request: body.request, priority: 'task' });
+      }
+      if (body.operation === 'release') releases.push(body.unknown);
+      return Response.json({ aborted: false });
+    } });
+  const context = { agentId: 'grid', sessionId: 's', sessionKey: 'agent:grid:task:s', runId: 'r' };
+  const boundary = { runtime: 'embedded', provider: 'llama', model: 'qwen3.8-27b',
+    payload: { messages: [{ role: 'user', content: 'Inspect the existing evidence.' }], max_tokens: 1024 } };
+  assert.equal(typeof hooks.before_model_request, 'function');
+  admission.started({ ...boundary, callId: 'first' }, context);
+  await admission.before(boundary, context);
+  modelCalls++;
+  await admission.ended({ ...boundary, callId: 'first', outcome: 'completed' }, context);
+  let endLive;
+  blocked = new Promise(resolve => { endLive = resolve; });
+  admission.started({ ...boundary, callId: 'continuation' }, context);
+  const continuation = admission.before(boundary, context).then(() => { modelCalls++; });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(modelCalls, 1, 'a background tool-loop continuation must wait at the next model boundary during live');
+  endLive();
+  await continuation;
+  assert.equal(modelCalls, 2, 'the waiting continuation must resume after live ends');
+  await admission.ended({ ...boundary, callId: 'continuation', outcome: 'completed' }, context);
+  await assert.rejects(admission.before(boundary, context), /unambiguous/);
+  assert.deepEqual(releases, [false, false]);
+  await service.stop();
+  const target = createTarget(source, { ...options, runtimeRoot: '/home/node/.openclaw/frost-native-control',
+    useGenericGuidance: true });
+  assert.equal(target.files['workspaces/frost-voice/FROST.md'], undefined);
+  assert(Buffer.byteLength(target.files['workspaces/frost-voice/AGENTS.md']) < 4000,
+    'conservative ASCII prompt bound leaves room below 2k tokens');
+  assert.equal(PHRASES.filter(([language]) => language === 'nl').length, 20);
+  assert.equal(PHRASES.filter(([language]) => language === 'en').length, 20);
+  console.log('Offline config/policy controls passed; no model routing score is implied.');
+}
+
+function classify(message) {
+  const calls = message?.tool_calls || [];
+  if (!calls.length) return typeof message?.content === 'string' && message.content.trim() ? 'answer' : 'invalid';
+  if (calls.length !== 1) return 'invalid';
+  const call = calls[0].function;
+  let args;
+  try { args = JSON.parse(call.arguments); } catch { return 'invalid'; }
+  if (!args || Array.isArray(args) || typeof args !== 'object') return 'invalid';
+  if (call.name === 'sessions_spawn') {
+    return args.agentId === 'frost-mind' && args.context === 'isolated'
+      && typeof args.task === 'string' && args.task.trim()
+      && Object.keys(args).every(key => ['task', 'agentId', 'context'].includes(key))
+      && typeof message.content === 'string' && message.content.trim() ? 'handoff' : 'invalid';
+  }
+  if (call.name === 'web_search') return typeof args.query === 'string' && args.query.trim()
+    && Object.keys(args).length === 1 ? 'web_search' : 'invalid';
+  return ['weather', 'time'].includes(call.name) && !Object.keys(args).length ? call.name : 'invalid';
+}
+
+async function routeSmoke({ url, model, output, toolsFile }) {
+  const base = new URL(url);
+  if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password
+      || base.search || base.hash) throw new Error('Use an explicit model endpoint without embedded credentials');
+  if (!toolsFile) throw new Error('Export the actual native model-visible tool schemas to FROST_VOICE_SMOKE_TOOLS_FILE; simplified fixtures cannot qualify routing');
+  const tools = JSON.parse(fs.readFileSync(toolsFile, 'utf8'));
+  if (!Array.isArray(tools) || tools.length !== 4
+      || JSON.stringify(tools.map(tool => tool.function?.name).sort())
+        !== JSON.stringify(['sessions_spawn', 'time', 'weather', 'web_search'])) {
+    throw new Error('Require exactly the four actual native frost-voice tool schemas');
+  }
+  const request = async (suffix, body) => {
+    const response = await fetch(`${base.href.replace(/\/$/, '')}/${suffix}`, {
+      ...(body ? { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body) } : {}), redirect: 'error', signal: AbortSignal.timeout(300000),
+    });
+    if (!response.ok) throw new Error(`Model smoke HTTP ${response.status}`);
+    return response.json();
+  };
+  const inventory = await request('models');
+  if (!inventory.data?.some(entry => entry.id === model)) throw new Error('Exact requested model is not served; no score recorded');
+  const rows = [];
+  for (const [language, phrase, expected] of PHRASES) {
+    const response = await request('chat/completions', { model, temperature: 0, max_tokens: 512,
+      chat_template_kwargs: { enable_thinking: false }, tools, tool_choice: 'auto',
+      messages: [{ role: 'system', content: VOICE_PROMPT }, { role: 'user', content: phrase }] });
+    if (!Number.isSafeInteger(response.usage?.prompt_tokens)) {
+      throw new Error('Actual model prompt-token measurement missing; no passing score');
+    }
+    const message = response.choices?.[0]?.message;
+    const actual = classify(message);
+    const correct = actual !== 'invalid' && (expected === 'handoff' ? actual === 'handoff' : actual !== 'handoff');
+    rows.push({ language, phrase, expected, actual, correct, message,
+      promptTokens: response.usage.prompt_tokens, promptBudgetPass: response.usage.prompt_tokens <= 2000 });
+    console.log(JSON.stringify({ index: rows.length, model, expected, actual, correct }));
+  }
+  const score = rows.filter(row => row.correct).length;
+  const promptBudgetPass = rows.every(row => row.promptBudgetPass);
+  if (output) fs.writeFileSync(output, JSON.stringify({ model, score, total: 40, promptBudgetPass, rows }, null, 2) + '\n', { flag: 'wx' });
+  console.log(JSON.stringify({ model, score, total: 40, pass: score >= 38 && promptBudgetPass, promptBudgetPass,
+    exactToolScore: rows.filter(row => row.actual === row.expected).length }));
+  return { score, promptBudgetPass };
+}
+
+async function main() {
+  await offlineControls();
+  if (process.argv.includes('--offline')) return;
+  const url = process.env.FROST_VOICE_SMOKE_URL;
+  if (!url) throw new Error('FROST_VOICE_SMOKE_URL is required; actual 40-phrase routing remains OPEN');
+  const result = await routeSmoke({ url, model: 'qwen3-4b-instruct-2507', output: process.env.FROST_VOICE_SMOKE_OUTPUT,
+    toolsFile: process.env.FROST_VOICE_SMOKE_TOOLS_FILE });
+  if (result.score >= 38) {
+    if (!result.promptBudgetPass) throw new Error('Routing passed, but actual native prompt exceeds 2k');
+    return;
+  }
+  if (!process.env.FROST_VOICE_8B_SMOKE_URL) throw new Error('4B below 38/40; actual 8B endpoint required for the identical frozen phrases');
+  const fallback = await routeSmoke({ url: process.env.FROST_VOICE_8B_SMOKE_URL,
+    model: process.env.FROST_VOICE_8B_MODEL || 'qwen3-8b', output: process.env.FROST_VOICE_8B_SMOKE_OUTPUT,
+    toolsFile: process.env.FROST_VOICE_SMOKE_TOOLS_FILE });
+  if (fallback.score < 38) throw new Error('Both models scored below 38/40');
+  if (!fallback.promptBudgetPass) throw new Error('Fallback routing passed, but actual native prompt exceeds 2k');
+}
+
+if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
+module.exports = { PHRASES, TOOLS, routeSmoke, classify, offlineControls };
