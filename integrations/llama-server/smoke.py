@@ -1,0 +1,89 @@
+"""Bounded, read-only model smoke; exits nonzero on any unmet assertion."""
+
+import argparse
+import json
+import math
+import time
+import urllib.request
+
+
+def request(port, path, body=None, timeout=120):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}",
+        data=data,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        return json.load(response)
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--health-only", action="store_true")
+    args = parser.parse_args()
+    for port in (8081, 8082, 8083):
+        require(request(port, "/health", timeout=2).get("status") == "ok",
+                f"{port}: health is not ok")
+    if args.health_only:
+        return
+
+    for port, model in ((8081, "qwen3.8-27b"),
+                        (8082, "qwen3-4b-instruct-2507"),
+                        (8083, "nomic-embed")):
+        models = request(port, "/v1/models")
+        require(any(item["id"] == model for item in models["data"]),
+                f"{port}: served model alias mismatch")
+        if port == 8083:
+            result = request(port, "/v1/embeddings", {
+                "model": model, "input": "search_document: Frost runtime smoke",
+            })
+            vector = result["data"][0]["embedding"]
+            require(len(vector) > 0 and all(math.isfinite(x) for x in vector)
+                    and any(x != 0 for x in vector), "Embedding is empty or invalid")
+            print(json.dumps({"model": model, "dimensions": len(vector)}))
+        else:
+            result = request(port, "/v1/chat/completions", {
+                "model": model,
+                "messages": [{"role": "user", "content": "Reply with the word ready."}],
+                "max_tokens": 64, "temperature": 0,
+                "chat_template_kwargs": {"enable_thinking": False},
+            })
+            require(bool(result["choices"][0]["message"].get("content", "").strip()),
+                    f"{model}: empty completion")
+            print(json.dumps({"model": model, "completion": "nonempty"}))
+
+    # A unique, long system prefix makes the cold/warm comparison meaningful.
+    prefix = f"Runtime smoke {time.time_ns()}. " + (
+        "You are a concise assistant. Preserve the supplied context. " * 256)
+    prompt = (f"<|im_start|>system\n{prefix}<|im_end|>\n"
+              "<|im_start|>user\nSay ready.<|im_end|>\n<|im_start|>assistant\n")
+    samples = []
+    for _ in range(2):
+        started = time.monotonic()
+        result = request(8081, "/completion", {
+            "prompt": prompt, "n_predict": 1, "temperature": 0,
+            "cache_prompt": True, "id_slot": 0,
+        })
+        require(bool(result.get("content")), "Cache smoke produced no completion")
+        timings = result["timings"]
+        samples.append({"elapsed_ms": (time.monotonic() - started) * 1000,
+                        "prompt_ms": timings["prompt_ms"],
+                        "prompt_n": timings["prompt_n"],
+                        "tokens_cached": result["tokens_cached"]})
+    print(json.dumps({"prefix_cache": samples}))
+    cold, warm = samples
+    require(cold["prompt_n"] > 256, "Cold control did not evaluate a long prefix")
+    require(warm["tokens_cached"] > 256 and warm["prompt_n"] < cold["prompt_n"],
+            "Second request did not reuse the system prefix")
+    require(warm["elapsed_ms"] < cold["elapsed_ms"] * 0.8,
+            "Second request was not clearly faster (required >20% reduction)")
+
+
+if __name__ == "__main__":
+    main()

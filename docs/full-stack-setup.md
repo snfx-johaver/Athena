@@ -60,57 +60,74 @@ plugin code, an enabled widget, or a configured URL does not provision its
 service or authorize an account. Do not start schedules, imports, playback,
 publishing, device actions or media processing merely to demonstrate setup.
 
-For an independently managed Ollama serving `qwen3.8:27b-q4_K_M`, the operator
-must set `OLLAMA_KEEP_ALIVE=-1` on the Ollama service itself. A single chat
-model plus one embedding model uses `OLLAMA_MAX_LOADED_MODELS=2`; a separately
-selected fast chat model, depth model and embedding model requires capacity
-for three residents and `OLLAMA_MAX_LOADED_MODELS=3`. Verify actual memory
-capacity and configured contexts/concurrency before loading another model;
-the count alone does not establish that they fit. This repository does not
-provision that service.
-In the private OpenClaw configuration, set any `keep_alive` override for that
-model to `-1` or remove it; preserve all other model settings. When that model
-is the configured OpenClaw primary, the Athena startup warmer requests it with
-`keep_alive: -1` after its Ollama residency check succeeds. Other primaries
-explicitly configured with `keep_alive: -1` are also refreshed on startup,
-even when already resident, using their own configured context/load options.
-Other unpinned primaries retain their configured lifetime and are only warmed
-if absent. Routine checks do not generate answers for resident models. The model name,
-`num_ctx`, `num_batch` and other configured native load options come from the
-active OpenClaw configuration, including main-agent overrides. The warmer
-requires explicit numeric context and batch settings; it skips with a warning
-if those cannot be resolved, rather than loading at Ollama's environment
-defaults or the model's advertised context window. Only its output bound is
-reduced to one token. Its bounded attempt runs independently of server startup.
-The warmer's short-lived paired Gateway connection reads only `config.get`
-with `operator.admin`: stock `operator.read` configuration and `models.list`
-intentionally omit the provider endpoint and native load parameters. It requires
-an existing cached admin grant and verifies the server's granted scope; it does
-not create an identity or change pairing/grants. Other Gateway clients retain
-their own scopes. Missing authorization or unresolved settings fail closed before any Ollama request.
-When the provider credential is redacted by `config.get`, an operator may
-privately configure `ATHENA_OLLAMA_WARMER_API_KEY` and
-`ATHENA_OLLAMA_WARMER_BASE_URL` in the Athena environment. The URL must match
-the configured Ollama provider URL (an optional trailing `/v1` is equivalent);
-otherwise the warmer fails closed. Use a credential authorized for that
-provider and protect it as a secret. The warmer sends it to the matched
-provider for residency checks and warm-up, without following redirects.
-Without that private credential, redacted credentials still fail closed.
-Config snapshots and credentials are never included in warmer logs or status.
+### Optional Frost v4 model runtime
 
-For an explicitly selected fast/depth arrangement, configure the stock
-`agents.entries.main.model.primary` as the fast model and
-`agents.entries.main.subagents.model.primary` as the depth model; their normal
-provider catalogue entries and tool grants must also be present. Set explicit
-per-model context, batch and `keep_alive: -1` parameters; main-agent overrides
-must match the fast model rather than retaining the depth model's load sizes.
-Stock `subagents.delegationMode: "prefer"` guides native `sessions_spawn`;
-it is not a deterministic depth pass or an error fallback. Confirm the actual
-accepted child model and native parent/run ownership, not just these defaults.
-The Athena warmer targets only the configured main primary: it does not pin,
-infer settings for, or periodically exercise depth/embedding models. Their
-residency remains with the separately managed provider/native configuration.
-Keep a single-model installation unchanged unless this arrangement is selected.
+Select this runtime explicitly; the core installer does not provision it.
+`integrations/llama-server` builds a pinned, unmodified llama.cpp with CUDA
+12.8.1 and Blackwell SM 120 support. One `frost-models` GPU container runs three
+stock `llama-server` processes under Supervisor, restarts crashed processes,
+and uses Docker's `unless-stopped` restart policy. No Ollama service or model
+warmer is used. Whisper and XTTS remain independently managed on the same GPU.
+
+| Port | OpenAI-compatible model ID | Runtime contract |
+| --- | --- | --- |
+| 8081 | `qwen3.8-27b` | Qwen3.8-27B 4-bit GGUF, no vision projector; `-np 2 --kv-unified -c 65536 -fa on --metrics`; full-precision KV |
+| 8082 | `qwen3-4b-instruct-2507` | Qwen3-4B-Instruct-2507 4-bit GGUF, thinking off; `-np 2 --no-kv-unified -c 8192 -fa on` (two 4k slots) |
+| 8083 | `nomic-embed` | Nomic embedding GGUF; `--embedding --pooling mean`, 2048-token context |
+
+Set `FROST_MODELS_PATH` privately to the **existing** model share (for example
+your Unraid model share), and set the three `FROST_*_GGUF` relative filenames.
+Mounts are read-only and missing shares/files fail rather than being created
+or downloaded. Verify the GGUF metadata and upstream checksum: an alias does
+not turn a base/thinking 4B into Instruct-2507. Never rename an incompatible
+model to satisfy a filename. Keep model weights outside source/build contexts.
+
+From the source checkout, with private Compose interpolation values available:
+
+```sh
+docker compose --profile frost-models build frost-models
+docker compose --profile frost-models up -d --no-deps frost-models
+docker compose exec frost-models python3 /opt/frost/smoke.py
+docker compose logs frost-models
+docker compose exec frost-models grep llama_kv_cache /tmp/frost-27b.log /tmp/frost-4b.log
+nvidia-smi --query-gpu=memory.total,memory.used,memory.free --format=csv
+```
+
+The service is optional and does not change the app, database, Redis or Gateway.
+Its three host listeners bind only to loopback; a Gateway on the private
+application network uses `http://frost-models:8081/v1`, `:8082/v1` and `:8083/v1`.
+An existing separately managed Gateway needs an explicitly reviewed private
+network connection or local tunnel, not public unauthenticated model ports.
+ATHENA never selects these models or calls their endpoints directly.
+
+Each process exposes `GET /health`; container health requires all three to
+return `{"status":"ok"}`. Startup logs must show the actual `llama_kv_cache`
+allocation for both chat models.
+Per-process stderr is retained in `/tmp/frost-27b.log`, `/tmp/frost-4b.log`
+and `/tmp/frost-embed.log` with 5 MiB rotation and one backup apiece.
+The bounded smoke checks exact served IDs,
+nonempty completions and embeddings, then sends the same long system prefix
+twice to 27B and requires cached tokens plus a greater-than-20% latency reduction.
+Run that comparison without concurrent inference. Record actual timings and
+GPU memory with **all** models plus Whisper and XTTS loaded; require at least
+2.5 GiB free. A healthy process alone does not prove capacity or prompt caching.
+
+Start with `FROST_27B_CACHE_TYPE_V=f16`. Only for measured memory pressure,
+set `FROST_27B_CACHE_TYPE_V=q8_0` and/or `FROST_27B_UBATCH_SIZE=256`, recreate
+only this service, and repeat the same smoke. K stays full precision; do not
+silently reduce context or parallel slots. Other GPUs require a rebuild with
+their actual `FROST_CUDA_ARCHITECTURES`. Supervisor retries failed startups
+three times and reports FATAL instead of hiding persistent failures; a later
+crash of a successfully started process is restarted automatically.
+
+For an existing deployment, back up private runtime configuration and inspect
+current GPU occupancy before applying anything. Do not unload production
+models to make an alongside-production smoke pass. If coexistence lacks memory,
+prepare the candidate without loading it and record the missing acceptance;
+the coordinated cutover owns stopping the old runtime. At cutover, stop the old
+Ollama and warmer containers, retain Ollama for 48 hours for rollback, and
+change only the Gateway's model providers. Never attach model storage writable,
+replace the running Gateway, or change Whisper/XTTS to qualify this runtime.
 
 For Home Automation, install/configure ATHENA Companion through the HA
 environment's own guarded update process. Select its Home, Lights, Energy,
