@@ -28,6 +28,93 @@ the original yielded run's volatile wait entry has expired.
 
 ## Frost v4 native contract
 
+### P2 v4.1 recovery: same-agent model routing
+
+The owner's v4.1 D1 decision supersedes the previous P2 agent-selector blocker
+and the historical S2 fallback below. Production remains **v5.121.5** until
+S7 passes. The frost-mind agent normally uses the local 27B; an exact social
+phrase selects the local 4B **inside that same agent, session and turn**.
+FORGE remains on the explicit frontier model. Six specialists only; mind is
+the only delegator and combines their native completions into one original-turn
+answer. There is no second voice-model pass over a factual answer.
+
+The installed stock **2026.12.5** package and its dispatch implementation were
+read without changing live configuration. D1 explicitly authorizes
+`before_model_resolve`, whose version-pinned contract is in
+[hook-before-agent-start.types.ts](https://github.com/openclaw/openclaw/blob/v2026.12.5/src/plugins/hook-before-agent-start.types.ts).
+The official
+[prompt and session hook documentation](https://docs.openclaw.ai/plugins/hooks/prompt-and-session)
+describes the supported model override and tool narrowing. The other inspected
+contracts remain in
+[hook-types.ts](https://github.com/openclaw/openclaw/blob/v2026.12.5/src/plugins/hook-types.ts),
+[host-hook-turn-types.ts](https://github.com/openclaw/openclaw/blob/v2026.12.5/src/plugins/host-hook-turn-types.ts)
+and
+[get-reply-options.types.ts](https://github.com/openclaw/openclaw/blob/v2026.12.5/src/auto-reply/get-reply-options.types.ts).
+
+The publisher's `config.greetingModelRouting: true` enables the finite NL/EN
+phrase set in `voice-profile.cjs`. Normalization is limited to Unicode NFKC,
+case, whitespace and trailing non-question punctuation. Question-mark input,
+attachments, additional questions, factual requests and unlisted/ambiguous
+phrases retain the configured 27B. The unpunctuated social phrase `how are you`
+is explicitly listed; `hello?` is not. There is no classifier inference or
+history parsing. The early hook uses its current `prompt`; prompt construction
+uses `currentUserMessage` when supplied, including respecting an explicit empty
+value instead of falling back to reconstructed history.
+
+The override returns `providerOverride: "llama-voice"`,
+`modelOverride: "qwen3-4b-instruct-2507"` and `fallbacksOverride: []`.
+The matching prompt hook returns greeting-only `systemPrompt` and
+`toolsAllow: []`. Stock embedded prompt narrowing alone preserves baseline tool
+definitions while preventing execution; therefore native frost-mind provider
+policies also deny `*` on the 4B provider and exact model. A mandatory
+`before_model_request` guard refuses a greeting if any tools/functions remain,
+if the current request cannot be confirmed, or if it is not a normal embedded
+turn. It never rewrites protected model/tool fields.
+
+For greeting requests only, that supported content-replacement boundary sends
+exactly the small greeting system message and the normalized current phrase,
+with at most **256 output tokens**. Old dialogue, tool results and additional
+prompt contributions are excluded from the outgoing 4B request, not deleted
+from the stored conversation. The offline long-history control uses 400,000
+characters of prior content and yields **609 UTF-8 bytes** for `hoi frost`.
+Bytes are not tokens: S7 must still measure the final request using the
+running 4B's actual chat template/tokenizer, and confirm
+`input_tokens + max_tokens <= 4096`, zero tools/functions, and unchanged original
+agent/session/turn identity. Check the same request's actual model usage;
+registration or a requested model name alone is not proof. Report measured
+VRAM headroom; the 4096 context setting is unchanged.
+
+The candidate sets live mind `thinkingDefault: "off"` while keeping its model
+reasoning-capable with `qwen-chat-template` compatibility. Native explicit
+thinking controls (including the runner's one-shot `thinkingLevelOverride`) remain
+available for planning/complex work; this hook does not override them or infer
+reasoning effort from history. Specialist defaults, native subagent thinking,
+and revision-guarded migrated background agent-turn jobs use `high`.
+Generic main jobs migrate to frost-mind with high thinking too. There is no
+global reasoning disable and no new reasoning classifier.
+
+`ingress-replies.mjs` uses the supported `before_agent_reply` hook for fixed
+clock/current-weather replies without dispatching a new run, invoking a model,
+or changing the original run/session identity. It is explicitly opt-in through
+publisher `config.ingressReplies: true`, requires native conversation access,
+and handles only an exact finite list of Dutch and English phrases in a
+user-triggered frost-mind turn with original run/session IDs. Other text,
+compound requests, forecasts, unknown phrases and ambiguous input decline to
+mind; the 4B receives no factual authority. These templates are unchanged by D1.
+
+Clock templates use the current system clock and configured `userTimezone`.
+Current weather additionally requires an explicit private `config.weatherEntity`
+(`weather.<entity>`) and the existing fixed `mcp.servers.haassist` origin and
+authorization. The hook performs only a bounded read of that exact HA entity,
+refuses redirects, validates entity identity, condition, numeric temperature,
+unit and update timestamp, and speaks fixed NL/EN words. It never uses the
+ATHENA weather widget or unverified model text as weather evidence. Missing or
+invalid source data produces an explicit error reply, not invented values or a
+success-shaped fallback. Registration and source code inspection do not prove
+live audibility, latency, or S7 acceptance.
+
+### Historical S2 fallback (superseded)
+
 Chat and voice explicitly target `frost-voice`; no application intent router,
 persona picker or direct model call is involved. The eight native agents are
 `frost-voice`, `frost-mind`, `grid`, `hearth`, `atlas`, `nexus`, `forge`, `keeper`.

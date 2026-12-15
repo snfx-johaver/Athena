@@ -22,6 +22,7 @@ const PLUGIN_FILES = [
   'v4-policy.mjs',
   'model-admission.mjs',
   'voice-profile.cjs',
+  'ingress-replies.mjs',
   'hearth-energy.mjs',
   'knowledge-sync.mjs',
   'knowledge-manifest.json',

@@ -49,28 +49,30 @@ function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = fals
       });
     }
   }
-  config.agents.defaults.workspace = config.agents.entries['frost-voice'].workspace;
+  config.agents.defaults.workspace = config.agents.entries['frost-mind'].workspace;
   files['openclaw.target.private.json'] = JSON.stringify(config, null, 2) + '\n';
   return { config, files, manifest: {
     version: 4, phase: 'frost-v4-native-candidate', productionCutover: false,
     retainedAgents: Object.keys(config.agents.entries), personas: PERSONAS.map(persona => persona.id),
     assetMoves, credentialCopies: [],
     mode: options.mode || 'local',
-    handoff: 'stock sessions_spawn from the frost-voice requester turn; isolated frost-mind only, native completion back to the same parent session',
-    voiceProfile: 'publisher before_prompt_build systemPrompt; no staged workspace files, skills or memory injection',
-    voiceQualification: 'NO SHIP until native positive/denied requester controls, ten mixed turns with eight returned child results, and actual voice prompts <=2000 tokens qualify',
-    dialogue: 'fresh physical frost-voice session per turn; last 6 plain dialogue turns supplied by ATHENA',
+    handoff: 'stock sessions_spawn only from frost-mind to the six specialists; native completion back to the original parent session and ATHENA turn',
+    voiceProfile: 'same frost-mind agent/session/turn; exact social phrases select local 4B with toolsAllow empty and native provider deny-all; greeting request retains only greeting guidance and current phrase',
+    voiceQualification: 'Source/stock-contract recovery only; S7 must verify actual selected model, zero wire tools, long-session 4K token fit, original-turn playback and source-verified outcomes',
+    dialogue: 'preserve original ATHENA conversation and turn identity; never create a user-visible child conversation',
     boardPolicy: 'preserve existing IDs/slugs/history; re-own through the app migration',
     schedulerPolicy: 'revision-guard existing jobs; preserve IDs, schedules, enabled state and receipts',
     files: Object.fromEntries(Object.entries(files).map(([name, text]) =>
       [name, crypto.createHash('sha256').update(text).digest('hex')])),
     requiresBeforeCutover: [
-      'Back up native configuration, workspaces, auth state and PostgreSQL; validate rollback.',
+      'Production stays v5.121.5 until S7; one pg_dump immediately before the authorized S7 deploy, no other backups.',
       'Stage assetMoves, refusing nonidentical skill collisions rather than overwriting either source.',
       'Validate generated config with the installed stock OpenClaw schema; verify effective tool inventories.',
       'Apply existing job owner/message patches with configRevision guards; never recreate/replay jobs.',
       'Confirm native ask_user approvals reach ATHENA before lasting or security actions.',
-      'Run ten native turns: greeting/time-date locally and eight harmless handoffs with actual results returned to the same voice session; no 38/40 gate or 8B fallback.',
+      'Verify same-agent greeting model override and tool denial; keep live mind thinking off by default, reasoning available through stock turn controls, and background jobs/subagents high.',
+      'On a long existing session measure final 4B chat-template input tokens plus max_tokens <=4096, confirm zero tools and report measured VRAM; never raise context on assumptions.',
+      'Run the owner-defined S7 ten-turn live acceptance with one audible final answer per original turn, verified source values and completed outcomes.',
     ],
   } };
 }
