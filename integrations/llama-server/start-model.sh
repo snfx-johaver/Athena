@@ -39,4 +39,4 @@ if [ ! -r "$model" ] || [ ! -s "$model" ]; then
     echo "Required GGUF is missing, empty or unreadable" >&2
     exit 1
 fi
-exec llama-server --host 0.0.0.0 --model "$model" -ngl all "$@"
+exec llama-server --host 0.0.0.0 --model "$model" -ngl all --fit off "$@"

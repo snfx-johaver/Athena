@@ -115,7 +115,8 @@ GPU memory with **all** models plus Whisper and XTTS loaded; require at least
 Start with `FROST_27B_CACHE_TYPE_V=f16`. Only for measured memory pressure,
 set `FROST_27B_CACHE_TYPE_V=q8_0` and/or `FROST_27B_UBATCH_SIZE=256`, recreate
 only this service, and repeat the same smoke. K stays full precision; do not
-silently reduce context or parallel slots. Other GPUs require a rebuild with
+silently reduce context or parallel slots; automatic memory fitting is disabled.
+Other GPUs require a rebuild with
 their actual `FROST_CUDA_ARCHITECTURES`. Supervisor retries failed startups
 three times and reports FATAL instead of hiding persistent failures; a later
 crash of a successfully started process is restarted automatically.
