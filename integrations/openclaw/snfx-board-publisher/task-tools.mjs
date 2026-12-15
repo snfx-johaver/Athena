@@ -23,7 +23,7 @@ export function registerTaskReadTool(api, { endpoint, token, timeoutMs = 10000, 
 
 function registerTaskTool(api, { endpoint, token, timeoutMs, fetchImpl }, readOnly) {
   const toolName = readOnly ? readName : name;
-  const agentId = readOnly ? "nexus" : "main";
+  const agentId = readOnly ? "nexus" : "frost-mind";
   api.registerTool({
     contextVersion: 2,
     create: context => {
@@ -43,7 +43,7 @@ function registerTaskTool(api, { endpoint, token, timeoutMs, fetchImpl }, readOn
         description: readOnly
           ? "Read the current owner's persisted native Frost task snapshots only, without reconciling state. List returns at most 100 records with incomplete coverage; status requires a task ID. Snapshots can be stale; never infer completion from progress."
           : "NEXUS task control for Frost. Answer directly when quick; start long work here and return its task ID immediately, without waiting. "
-          + "Each task runs the same native main identity in its own durable session, leaving chat free. "
+          + "Each task runs frost-mind in its own durable session, leaving chat free. "
           + "List/status return observed progress, not inferred completion. Steer targets the exact active run; cancel is not proof of physical quiescence. "
           + "Never retry unknown acceptance or repeat an effect. Existing legacy jobs remain visible at their original source until migrated.",
         parameters: {
@@ -232,7 +232,7 @@ export function registerGridFindingTool(api, {
       const binding = pending.get(params.proof);
       if (!binding || binding.expiresAt <= Date.now()) throw new Error("ECHO authority expired");
       binding.assertCurrent();
-      respond(true, { agentId: "echo", sessionKey: binding.sessionKey,
+      respond(true, { agentId: "grid", sessionKey: binding.sessionKey,
         runId: binding.runId, bodyHash: binding.bodyHash, expiresAt: binding.expiresAt });
     } catch {
       respond(false, undefined, { code: "UNAVAILABLE", message: "Current native ECHO finding authority is unavailable" });
@@ -244,10 +244,10 @@ export function registerGridFindingTool(api, {
       const prepared = new WeakMap(), finalized = new WeakMap();
       const assertCurrent = signal => {
         signal?.throwIfAborted();
-        if (context?.agentId !== "echo" || !context.sessionId
-            || !context.sessionKey?.startsWith("agent:echo:")
+        if (context?.agentId !== "grid" || !context.sessionId
+            || !context.sessionKey?.startsWith("agent:grid:")
             || typeof context.assertInvocationCurrent !== "function") {
-          throw new Error("GRID findings require current native ECHO invocation authority");
+          throw new Error("GRID findings require current native GRID invocation authority");
         }
         context.assertInvocationCurrent();
       };
@@ -276,7 +276,7 @@ export function registerGridFindingTool(api, {
         },
         prepareBeforeToolCallParams(params, { toolCallId, hookContext, signal } = {}) {
           assertCurrent(signal);
-          if (!toolCallId || hookContext?.agentId !== "echo"
+          if (!toolCallId || hookContext?.agentId !== "grid"
               || hookContext.sessionKey !== context.sessionKey || hookContext.sessionId !== context.sessionId
               || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(hookContext.runId || "")
               || !params || Object.keys(params).sort().join(",") !== "evidence,kind") {

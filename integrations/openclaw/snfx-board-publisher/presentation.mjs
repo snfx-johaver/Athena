@@ -7,7 +7,7 @@ const { validateWidgetPresentation, UPDATE_TYPE, CLEAR_TYPE } = require("../../.
 const { CATALOG } = require("../../../lib/widgetCatalog");
 const { normaliseExecutiveMetadata } = require("../../../lib/frostExecutiveMetadata");
 const { publicPreviewAction } = require("../../../lib/envoyDraftContract");
-const { definitions: boardProducts } = require("../../../public/js/frost/boardProducts");
+const { definitions: boardProducts, slug: boardSlug } = require("../../../public/js/frost/boardProducts");
 const products = new Map(Object.entries(boardProducts).map(([persona, definitions]) => [
   persona, definitions.filter(product => product.domains.includes("private") && !product.destination),
 ]));
@@ -184,8 +184,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     });
   }
 
-  api.registerTool({
-    name: "weather_inspect",
+  const weatherTool = {
     catalogMode: "direct-only",
     description: "Read current weather and five-day/hourly forecasts for the Admin-saved location. Accepts {} only; no location overrides. Answer ordinary weather questions with these values and freshness, without opening a widget. Preserve stale and missing-hourly warnings. Read-only; no settings, layout or external actions.",
     parameters: objectSchema({}),
@@ -201,7 +200,8 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
       }
       return result(data);
     },
-  });
+  };
+  for (const name of ["weather_inspect", "weather"]) api.registerTool({ ...weatherTool, name });
 
   api.registerTool({
     contextVersion: 2,
@@ -402,7 +402,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         if (params.validate_only !== undefined && typeof params.validate_only !== "boolean") {
           throw new Error("validate_only must be a boolean");
         }
-        if (params.persona === "pulse" && !sourceBoundPulse) {
+        if (params.boardId === "wellbeing-trends" && !sourceBoundPulse) {
           throw new Error("PULSE requires pulse_boards_refresh; model-authored wellbeing facts are not accepted");
         }
         if (typeof params.boardId !== "string" || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(params.boardId)) {
@@ -410,7 +410,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         }
         const draftActions = [];
         if (params.draft_previews !== undefined) {
-          if (params.persona !== "envoy" || params.boardId !== "draft-queue"
+          if (params.persona !== "atlas" || params.boardId !== "draft-queue"
               || !Array.isArray(params.draft_previews) || !params.draft_previews.length
               || params.draft_previews.length > 5) throw new Error("Draft previews require the private ENVOY draft queue");
           for (const preview of params.draft_previews) {
@@ -452,7 +452,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
             : `${params.persona} has no private board publication targets; use its existing Media or Scout destination`);
         }
         const title = target.title;
-        const slug = `openclaw-${params.persona}-presentation-${params.boardId}`;
+        const slug = boardSlug(params.persona, params.boardId);
         const receipt = await request("/boards", {
           ...(params.validate_only === true ? { validate_only: true } : {}), boards: [{
           slug, agent_key: params.persona, title, summary, body_md: body,

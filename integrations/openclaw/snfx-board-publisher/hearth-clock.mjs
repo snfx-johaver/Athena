@@ -1,10 +1,32 @@
 export function registerHearthClock(api, { now = () => new Date() } = {}) {
+  api.registerTool({
+    contextVersion: 2,
+    create: context => ({
+      name: "time",
+      description: "Read the current date and time in the configured user timezone. Read-only; no arguments.",
+      parameters: { type: "object", additionalProperties: false, properties: {} },
+      async execute(_id, params, signal) {
+        signal?.throwIfAborted();
+        if (!params || typeof params !== "object" || Array.isArray(params) || Object.keys(params).length
+            || context?.agentId !== "frost-voice" || typeof context.assertInvocationCurrent !== "function") {
+          throw new Error("Time requires a current frost-voice invocation and empty arguments");
+        }
+        context.assertInvocationCurrent();
+        const timeZone = api.runtime.config.current().agents?.defaults?.userTimezone
+          || Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const instant = now();
+        const details = { observedAt: instant.toISOString(), timeZone,
+          localTime: new Intl.DateTimeFormat("en-GB", { timeZone, dateStyle: "full", timeStyle: "long" }).format(instant) };
+        return { content: [{ type: "text", text: JSON.stringify(details) }], details };
+      },
+    }),
+  }, { optional: true, names: ["time"] });
   const policy = api.config?.plugins?.entries?.["snfx-board-publisher"]?.hooks;
   if (policy?.allowConversationAccess !== true || policy.allowPromptInjection === false
       || policy.allowPromptModification === false) return;
 
   api.on("before_prompt_build", (_event, context) => {
-    if (context?.agentId !== "hearth" || !context.sessionKey?.startsWith("agent:hearth:")) return;
+    if (context?.agentId !== "frost-voice" || !context.sessionKey?.startsWith("agent:frost-voice:")) return;
     const config = api.runtime.config.current();
     if (config?.plugins?.entries?.["snfx-board-publisher"]?.config?.hearthClock !== true) return;
     const configuredZone = config.agents?.defaults?.userTimezone;

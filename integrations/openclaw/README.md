@@ -1,5 +1,14 @@
 # OpenClaw deployment integration
 
+Frost v4 uses the eight-agent stock native candidate in
+[`frost-core/target.cjs`](frost-core/target.cjs), not the older main/HEARTH
+experience builders below. Start with the
+[v4 configuration and qualification contract](../../docs/openclaw-gateway.md#frost-v4-native-contract).
+Chat/voice bind only to `frost-voice`; `frost-mind` owns delegation to the six
+merged personas. Generation stages private config/skill assets but never
+activates a runtime or recreates jobs. Preserve private identity/voice guidance,
+existing native auth directories, board IDs and revisioned schedules.
+
 New deployers and AI setup assistants should start with the
 [full-stack setup guide](../../docs/full-stack-setup.md) for service selection,
 critical native configuration, pairing and the `FROST.md` workspace structure.
