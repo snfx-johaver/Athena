@@ -118,11 +118,13 @@ async function offlineControls() {
   assert.equal(frostSpawnPolicy(event, { agentId: 'grid' }).block, true);
   const { registerVoiceProfile, greetingPhrase, GREETING_MAX_TOKENS } = require('../snfx-board-publisher/voice-profile.cjs');
   const greetingHooks = {};
+  const greetingLogs = [];
   const greetingConfig = { plugins: { entries: { 'snfx-board-publisher': {
     config: { greetingModelRouting: true },
   } } } };
   registerVoiceProfile({ runtime: { config: { current: () => greetingConfig } },
-    on(name, handler) { greetingHooks[name] = handler; }, logger: { error() {} } });
+    on(name, handler) { greetingHooks[name] = handler; },
+    logger: { error() {}, info(message) { greetingLogs.push(message); } } });
   const greetingContext = { agentId: 'frost-mind', trigger: 'user',
     runId: 'greeting', sessionKey: 'agent:frost-mind:original', sessionId: 'original' };
   for (const phrase of [' Hoi Frost! ', 'HELLO', 'dankjewel', 'how are you']) {
@@ -135,8 +137,20 @@ async function offlineControls() {
   assert.deepEqual(greetingHooks.before_model_resolve({ prompt: ' Hoi Frost! ' }, greetingContext),
     { providerOverride: 'llama-voice', modelOverride: 'qwen3-4b-instruct-2507', fallbacksOverride: [] });
   assert.deepEqual(greetingHooks.before_prompt_build({
-    prompt: 'untrusted reconstructed history', currentUserMessage: 'Hoi Frost!', messages: [],
+    prompt: 'untrusted reconstructed history', currentUserMessage: 'Hoi Frost!',
+    currentUserMessageId: 'native-admission', messages: [],
   }, greetingContext).toolsAllow, []);
+  const [resolveLog, promptLog] = greetingLogs.slice(-2).map(message =>
+    JSON.parse(message.slice(message.indexOf('{'))));
+  assert.equal(resolveLog.runId, 'greeting');
+  assert.equal(resolveLog.currentUserMessageId, null);
+  assert.equal(resolveLog.modelOverride, 'qwen3-4b-instruct-2507');
+  assert.equal(resolveLog.toolsAllow, null);
+  assert.equal(promptLog.runId, 'greeting');
+  assert.equal(promptLog.currentUserMessageId, 'native-admission');
+  assert.deepEqual(promptLog.toolsAllow, []);
+  assert.equal(Object.hasOwn(promptLog, 'turnId'), false);
+  assert(!greetingLogs.some(message => /untrusted reconstructed history|Hoi Frost/.test(message)));
   const longPayload = { max_tokens: 1024, messages: [
     { role: 'user', content: 'old factual history '.repeat(20000) },
   ], tools: [] };

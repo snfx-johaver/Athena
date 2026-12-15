@@ -38,10 +38,10 @@ function registerVoiceProfile(api) {
   const turns = new Map();
   const enabled = () => api.runtime?.config?.current?.()?.plugins?.entries?.['snfx-board-publisher']
     ?.config?.greetingModelRouting === true;
-  const logHook = (hook, context, matchedGreeting, result) => {
-    const turnId = typeof context?.runId === 'string' && /^[a-z0-9_-]{1,128}$/i.test(context.runId)
-      ? context.runId : null;
-    api.logger.info?.(`Frost greeting hook ${JSON.stringify({ hook, turnId, matchedGreeting,
+  const safeId = value => typeof value === 'string' && /^[a-z0-9_-]{1,128}$/i.test(value) ? value : null;
+  const logHook = (hook, event, context, matchedGreeting, result) => {
+    api.logger.info?.(`Frost greeting hook ${JSON.stringify({ hook, runId: safeId(context?.runId),
+      currentUserMessageId: safeId(event?.currentUserMessageId), matchedGreeting,
       modelOverride: result?.modelOverride || null, toolsAllow: result?.toolsAllow ?? null })}`);
   };
   api.on('before_model_resolve', (event, context) => {
@@ -59,7 +59,7 @@ function registerVoiceProfile(api) {
         result = { providerOverride: VOICE_PROVIDER, modelOverride: VOICE_MODEL, fallbacksOverride: [] };
       }
     }
-    logHook('before_model_resolve', context, Boolean(phrase), result);
+    logHook('before_model_resolve', event, context, Boolean(phrase), result);
     return result;
   }, { priority: 1000 });
   api.on('before_prompt_build', (event, context) => {
@@ -76,7 +76,7 @@ function registerVoiceProfile(api) {
         result = { systemPrompt: VOICE_PROMPT, toolsAllow: [] };
       }
     }
-    logHook('before_prompt_build', context, matchedGreeting, result);
+    logHook('before_prompt_build', event, context, matchedGreeting, result);
     return result;
   }, { priority: 1000 });
   // This stock boundary can rewrite content, not the already-authorized tool/model surface.
