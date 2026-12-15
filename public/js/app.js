@@ -12661,6 +12661,7 @@
         var observedNativeTools = new Set();
         var replayedNativeTools = new Map();
         var nativeTaskFinished = false;
+        var unconfirmedOutcomePending = false;
         var nativeAdmissionTimer = null;
         var nativeAdmissionText = null;
         function clearNativeAdmissionTimer() {
@@ -12794,6 +12795,16 @@
           ? backgroundAcknowledgement
           : nativeTurn ? 'Thinking...' : 'Requesting agent task...',
           nativeTurn ? undefined : taskExecution);
+        if (nativeTurn && !backgroundMode) {
+          nativeAdmissionTimer = setTimeout(function() {
+            nativeAdmissionTimer = null;
+            if (nativeTaskFinished || turn.interrupted || unconfirmedOutcomePending
+                || !ownsConversation() || turn.generation !== clientTurnGeneration) return;
+            nativeAdmissionText = 'Request received.';
+            var acknowledgement = appendMessage('assistant', nativeAdmissionText);
+            taskMessage.before(acknowledgement);
+          }, 650);
+        }
         var requestPath = publishRequestPath('agent-task', objective, surface || 'text', {
           agentName: requestedAgent.name,
           runtimeId: taskRuntime,
@@ -12938,7 +12949,6 @@
           var nativeDecisionNeedsRefresh = false;
           var waitingForNativeContinuation = false;
           var unconfirmedOutcomeReported = false;
-          var unconfirmedOutcomePending = false;
           var nativeContinuationNotice = assistantText('The native turn ended, but its delegated reply has not been verified. Frost will keep checking without resending the request.');
           var nativeModelChoice = null;
           var nativeModelChoiceDismissed = false;
@@ -13113,6 +13123,7 @@
                 || typeof metadata.text !== 'string' || metadata.text.length > 4096
                 || typeof metadata.replace !== 'boolean') return;
             nativeAnswerLastSequence = metadata.sequence;
+            if (metadata.text.trim()) clearNativeAdmissionTimer();
             if (!nativeModelDeltaObserved && metadata.text && metadata.observedModelDelta === true) {
               nativeModelDeltaObserved = true;
               nativeSpeech?.modelDelta?.(metadata.correlationId);
@@ -13646,18 +13657,6 @@
               }
             },
           });
-          if (nativeTurn && !backgroundMode
-              && !['greeting', 'identity'].includes(window.FrostPersona?.simpleCommandKind?.(objective))) {
-            // Admission owns the acknowledgement; only a sub-second final reply suppresses it.
-            nativeAdmissionTimer = setTimeout(function() {
-              nativeAdmissionTimer = null;
-              if (nativeTaskFinished || turn.interrupted || unconfirmedOutcomePending
-                  || !ownsConversation() || turn.generation !== clientTurnGeneration) return;
-              nativeAdmissionText = backgroundPhrase(objective, 'handoff');
-              var acknowledgement = appendMessage('assistant', nativeAdmissionText);
-              taskMessage.before(acknowledgement);
-            }, 650);
-          }
           taskRecovery.start();
           if (backgroundMode) detachBackgroundTurn();
         }).catch(function(error) {
