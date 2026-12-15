@@ -46,7 +46,6 @@ function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = fals
       });
     }
   }
-  config.agents.defaults.workspace = config.agents.entries['frost-mind'].workspace;
   files['openclaw.target.private.json'] = JSON.stringify(config, null, 2) + '\n';
   return { config, files, manifest: {
     version: 4, phase: 'frost-v4-native-candidate', productionCutover: false,
