@@ -236,7 +236,8 @@ async function retainedSourceTests() {
     await db.exec("UPDATE keeper.revisions SET status='asserted'");
     await assert.rejects(resumed.auditSources(AbortSignal.abort(new Error('stop audit'))), /stop audit/);
     const config = { owner, communicationOwner, runId, liveGraph, expectedLegacyCount: 3,
-      timeZone: 'Europe/Amsterdam', modelBaseUrl: 'http://127.0.0.1:11434',
+      timeZone: 'Europe/Amsterdam', modelBaseUrl: 'http://127.0.0.1:8081',
+      embeddingBaseUrl: 'http://127.0.0.1:8083',
       socketPath: require('node:path').resolve('fixture-activity.sock') };
     assert.equal(validateGraphConfig(config), config);
     assert.throws(() => validateGraphConfig({ ...config, password: 'not-an-accepted-config-field' }), /exact private/);
@@ -269,16 +270,22 @@ async function main() {
   invalid.edges[0].evidence[0].snippet_hash = '0'.repeat(64);
   assert.throws(() => validateExtraction(invalid, sources), /not an admitted source/);
   const calls = [];
-  const extractor = createExtractor({ baseUrl: 'http://127.0.0.1:11434',
+  const extractor = createExtractor({ baseUrl: 'http://127.0.0.1:8081',
+    runModelCall: async ({ priority, signal, request }, execute) => {
+      assert.equal(priority, 'graph');
+      return execute({ signal, request });
+    },
     fetchImpl: async (url, options) => {
+      assert.equal(url.pathname, '/v1/chat/completions');
       calls.push(JSON.parse(options.body));
-      return { ok: true, json: async () => ({ model: 'qwen3.8:27b-q4_K_M', done: true,
-        message: { content: JSON.stringify(graph) } }) };
+      return { ok: true, json: async () => ({ model: 'qwen3.8-27b',
+        choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(graph) } }] }) };
     } });
   await extractor(sources, new AbortController().signal);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].model, 'qwen3.8:27b-q4_K_M');
-  assert.equal(calls[0].think, false);
+  assert.equal(calls[0].model, 'qwen3.8-27b');
+  assert.equal(calls[0].reasoning_effort, 'xhigh');
+  assert.equal(calls[0].max_tokens, 1024);
   assert.equal(Object.hasOwn(calls[0], 'tools'), false);
   assert.throws(() => prepareSources([...sources, sources[0]]), /bounds/);
   console.log('PASS: fixed schema accepts 20 fixture sources and rejects subject nodes and invented evidence (not a live model sample)');
@@ -295,21 +302,22 @@ async function main() {
     findExact: async () => [], nearest: async () => [{ id: 'candidate', confidence: 0.79 }],
     embed: async () => [1, 0], allocateId: () => `new${id++}` });
   assert.notEqual(uncertain.nodes[0].id, 'candidate');
-  assert.equal(uncertain.review[0].reviewer, 'curator');
+  assert.equal(uncertain.review[0].reviewer, 'hearth');
   assert.equal(uncertain.review[0].reason, 'below_0.8');
-  console.log('PASS: exact dedup retains 20 distinct fixture persons; uncertain similarity goes to Curator without merging');
+  console.log('PASS: exact dedup retains 20 distinct fixture persons; uncertain similarity goes to Hearth without merging');
 
-  let listener, unsubscribed = false, started = false;
+  let started = false;
   const idle = { chat: false, voice: false, agent: false };
-  const activity = { snapshot: async () => idle, subscribe: callback => {
-    listener = callback; return () => { unsubscribed = true; };
-  } };
-  await assert.rejects(whileIdle(activity, async signal => {
+  let liveActivity = idle;
+  const activity = { snapshot: async () => liveActivity };
+  await whileIdle(activity, async signal => {
     started = true;
-    listener({ ...idle, chat: true });
-    signal.throwIfAborted();
-  }), /preempted/);
-  assert.ok(started && unsubscribed);
+    liveActivity = { ...idle, chat: true };
+    assert.equal(signal.aborted, false, 'a live turn must not abort an admitted call');
+  });
+  assert.ok(started);
+  await assert.rejects(whileIdle(activity, () => assert.fail('next call must wait')), /paused/);
+  liveActivity = idle;
   await assert.rejects(whileIdle({ snapshot: async () => ({ ...idle, chat: true }),
     subscribe: () => () => {} }, () => assert.fail('must not start')), /paused/);
   await assert.rejects(whileIdle({}, () => assert.fail('must fail closed')), /authoritative/);
@@ -336,9 +344,11 @@ async function main() {
   assert.equal(claims, 0);
   assert.equal((await worker.batch({ daytimeSample: true })).status, 'staged');
   assert.equal(commits, 20);
-  console.log('PASS: injected activity preempts work and unknown activity refuses admission (offline control, not live acceptance)');
+  console.log('PASS: injected activity holds the next call without aborting active work; unknown activity refuses admission (offline control, not live acceptance)');
 
   let state = { ...idle, idleSinceMs: 1 }, unavailable = false, polls = 0;
+  let observedLive;
+  const liveObserved = new Promise(resolve => { observedLive = resolve; });
   const poller = createGraphActivityPoller({ url: 'http://127.0.0.1:3000/api/frost/activity',
     headers: () => ({ Cookie: 'fixture-only-not-a-real-session' }),
     timers: { setInterval: () => ({ unref() {} }), clearInterval() {} },
@@ -348,6 +358,7 @@ async function main() {
       assert.equal(options.method, 'GET');
       assert.equal(options.redirect, 'error');
       if (unavailable) throw new Error('simulated unavailable endpoint');
+      if (state.chat) observedLive();
       return { ok: true, headers: new Headers({ 'Content-Type': 'application/json' }), json: async () => state };
     } });
   const completed = new Set(), extracted = [];
@@ -363,13 +374,14 @@ async function main() {
     extract: async ([source]) => { extracted.push(source.source_id); return extractionFor(source); },
     embed: async () => [1, 0], embeddingModel: EMBEDDING_MODEL, timeZone: 'Europe/Amsterdam',
     now: () => new Date(at) });
-  await assert.rejects(pollingWorker.batch({ daytimeSample: true }), { code: 'GRAPH_REBUILD_PAUSED' });
+  const pending = pollingWorker.batch({ daytimeSample: true });
+  await liveObserved;
   assert.equal(extracted.length, 1, 'active turn must pause before the next item');
-  await assert.rejects(pollingWorker.batch({ daytimeSample: true }), { code: 'GRAPH_REBUILD_PAUSED' });
+  await assert.rejects(pollingWorker.batch({ daytimeSample: true }), /already running/);
   assert.equal(extracted.length, 1, 'active turn must not admit another batch');
   state = { ...idle, idleSinceMs: 2 };
-  const resumed = await pollingWorker.batch({ daytimeSample: true });
-  assert.equal(resumed.sources, 19);
+  const resumed = await pending;
+  assert.equal(resumed.sources, 20);
   assert.equal(new Set(extracted).size, 20);
   assert.equal(extracted.length, 20, 'resume must not repeat the committed first item');
   assert.ok(polls > 20, 'fresh polling must happen between items, not just once at startup');
