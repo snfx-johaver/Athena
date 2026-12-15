@@ -1,281 +1,313 @@
 'use strict';
-// Executes the real classifyMcpTurn (extracted from server.js) against a fake
-// upstream, to pin what the /api/ai/route classifier sends and how it maps the
-// model's choice back onto capability profiles.
 
-const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-const { filterMcpCatalogue, DIRECT_TOOL_SELECTABLE } = require('../lib/capabilityProfiles');
-const { toOpenAiTool, toRoutingOpenAiTool } = require('../lib/mcpClient');
-const { createSseLineReader, createToolCallAccumulator } = require('../lib/mcpToolLoop');
-const { isConcreteReadTool } = require('../lib/mcpTelemetryContract');
-const { responsePolicyDetailsMessage, withResponsePolicyDetails } = require('../lib/aiResponsePolicy');
+// The old classifier suite is now the one-call Chat/voice acceptance smoke.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const crypto = require('node:crypto');
+const express = require('express');
+const { METHODS, runConversation } = require('../lib/openclawConversation');
+const { nativeAgentContext, nativeSessionOptions, validNativeBinding } = require('../lib/nativeAgentMode');
+const { sessionKeyFor } = require('../lib/openclawAgent');
 
-let passed = 0;
-let failed = 0;
-function ok(cond, name, detail) {
-  if (cond) { passed++; console.log('  ok  ' + name); } else { failed++; console.log('  FAIL ' + name + (detail ? ' :: ' + detail : '')); }
-}
+const root = path.join(__dirname, '..');
+const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const appSource = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+const routeStart = serverSource.indexOf("app.post('/api/ai/chat'");
+const routeEnd = serverSource.indexOf('\nconst taskVoiceResponses', routeStart);
+assert.ok(routeStart > 0 && routeEnd > routeStart);
+assert.doesNotMatch(serverSource, /NO_MCP_TOOL|classifyMcpTurn|classifyHomeAssistantTurn|\/v1\/chat\/completions/);
+assert.doesNotMatch(serverSource, /modelWarmer/);
+assert.doesNotMatch(appSource, /doAgentTask\(|fetch\('\/api\/ai\/route'/);
+const rpc = [];
+const leases = [];
+let modelServerCalls = 0;
+let failAcceptance = false;
+let checkProgress = false;
+let gatewayCalls = 0;
+let lastOptions;
 
-const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8').replace(/\r\n/g, '\n');
-const start = server.indexOf('async function classifyMcpTurn(');
-const end = server.indexOf('\nasync function classifyHomeAssistantTurn', start);
-assert.ok(start > 0 && end > start, 'classifyMcpTurn source not found');
-
-const bigSchema = {
-  type: 'object',
-  properties: { site: { type: 'string', description: 'x'.repeat(400) }, limit: { type: 'integer' } },
-  required: ['site'],
+const supervisor = {
+  async registerNativeRun(input) {
+    const lease = { input, ended: false, readyCount: 0, signal: input.signal,
+      ready() { this.readyCount++; },
+      async end(hold) { this.ended = true; this.hold = hold; } };
+    leases.push(lease);
+    return lease;
+  },
 };
-const catalogue = {
-  ok: true,
-  tools: [
-    { name: 'network__get_health', description: 'Read UniFi Network health. ' + 'long '.repeat(80), inputSchema: bigSchema },
-    { name: 'network__list_clients', description: 'List clients', inputSchema: bigSchema },
-    { name: 'protect__list_cameras', description: 'List cameras', inputSchema: { type: 'object', properties: {} } },
-    { name: 'media__search_movies', description: 'Search media. ' + 'long '.repeat(80), inputSchema: bigSchema },
-    { name: 'signal__status', annotations: { readOnlyHint: true },
-      description: 'Signal status', inputSchema: { type: 'object', properties: {} } },
-    { name: 'media__delete_movie', annotations: { readOnlyHint: true, destructiveHint: true }, inputSchema: bigSchema },
-    { name: 'media__unknown_tool', inputSchema: bigSchema },
-    { name: 'github__create_issue', description: 'Outside the selectable set', inputSchema: bigSchema },
-  ],
-  routes: {},
-};
-for (const tool of catalogue.tools) catalogue.routes[tool.name] = { name: 'hub', url: 'http://hub.invalid' };
-
-function streamOf(...names) {
-  const calls = names.map((name, index) => ({ index, id: 'c' + index, function: { name, arguments: '{}' } }));
-  return 'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: calls }, finish_reason: 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n';
-}
-
-function build(upstreamImpl, overrides = {}) {
-  const sent = [];
-  const diagnostics = [];
-  const toRouting = overrides.toRoutingOpenAiTool || toRoutingOpenAiTool;
-  const fn = vm.runInNewContext(
-    server.slice(start, end) + '\nclassifyMcpTurn',
-    {
-      filterMcpCatalogue,
-      isConcreteReadTool,
-      DIRECT_TOOL_SELECTABLE,
-      toOpenAiMcpTool: toOpenAiTool,
-      toRoutingOpenAiTool: toRouting,
-      createSseLineReader,
-      createToolCallAccumulator,
-      console: { warn: (...args) => diagnostics.push(args) },
-      mcpUpstreamRequest: async (_provider, options) => {
-        sent.push(options);
-        return upstreamImpl(options);
-      },
-    },
-  );
-  return { fn, sent, diagnostics };
-}
-
-(async () => {
-  const chunksOf = (text) => ({ ok: true, chunks: (async function* g() { yield text; })() });
-
-  // the classifier request carries every selectable tool by exact name, no schema/description
-  {
-    const { fn, sent } = build(() => chunksOf(streamOf('media__search_movies')));
-    const decision = await fn('local', 'qwen3.8:27b-q4_K_M', 'Search media', {}, catalogue, new AbortController().signal);
-    const tools = sent[0].tools;
-    const names = tools.map((t) => t.function.name);
-    ok(JSON.stringify(names) === JSON.stringify(['media__search_movies', 'signal__status']),
-      'every selectable tool is offered, by exact name, and ungranted tools are not', names.join(','));
-    ok(tools.every((t) => t.function.description === undefined
-        && JSON.stringify(t.function.parameters) === '{"type":"object","properties":{}}'),
-      'routing tools carry neither description nor argument schema');
-    const full = Buffer.byteLength(JSON.stringify(filterMcpCatalogue(catalogue, DIRECT_TOOL_SELECTABLE).tools.map(toOpenAiTool)), 'utf8');
-    const stub = Buffer.byteLength(JSON.stringify(tools), 'utf8');
-    ok(stub < full / 4, 'routing payload is a fraction of the full definitions', stub + ' vs ' + full);
-    ok(decision.route === 'mcp' && decision.capabilityProfiles.join() === 'media-read'
-        && decision.toolNames.join() === 'media__search_movies',
-      'the chosen name still maps onto its capability profile', JSON.stringify(decision));
-    ok(/name only/.test(sent[0].messages[0].content) && /\{\}/.test(sent[0].messages[0].content),
-      'the instruction says tools are name-only and to call with {}');
-    ok(sent[0].routingOnly === true, 'still a routing-only request');
-  }
-
-  // outcomes that must not widen the grant
-  {
-    const cases = [
-      ['unknown tool name', streamOf('made_up__tool'), 'routing-error'],
-      ['tool outside the selectable set', streamOf('github__create_issue'), 'routing-error'],
-      ['conflicting mutation metadata', streamOf('media__delete_movie'), 'routing-error'],
-      ['unknown read surface', streamOf('media__unknown_tool'), 'routing-error'],
-      ['retired UniFi Network hub tool', streamOf('network__get_health'), 'routing-error'],
-      ['retired UniFi Protect hub tool', streamOf('protect__list_cameras'), 'routing-error'],
-      ['unsupported action', 'data: {"choices":[{"delta":{"content":"NO_MCP_TOOL"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', 'agent'],
-      ['ordinary conversation', 'data: {"choices":[{"delta":{"content":"CONVERSATION"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', 'conversation'],
-      ['truncated conversation', 'data: {"choices":[{"delta":{"content":"CONVERSATION"}}]}\n\n', 'routing-error'],
-      ['unknown intent', 'data: {"choices":[{"delta":{"content":"SURE"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', 'routing-error'],
-      ['malformed stream', 'data: {broken}\n\ndata: [DONE]\n\n', 'routing-error'],
-    ];
-    for (const [label, body, route] of cases) {
-      const { fn, diagnostics } = build(() => chunksOf(body));
-      const d = await fn('local', 'qwen3.8:27b-q4_K_M', 'private-request-control', {}, catalogue,
-        new AbortController().signal, { requestId: 'unsafe\nrequest-id' });
-      ok(d.route === route && (!d.capabilityProfiles || d.capabilityProfiles.length === 0),
-        'classifier ' + label + ' has explicit safe routing and no grant', JSON.stringify(d));
-      if (route === 'routing-error') {
-        const record = JSON.parse(diagnostics[0][1]);
-        ok(diagnostics.length === 1 && record.requestId === null
-          && !JSON.stringify(diagnostics).includes('private-request-control')
-          && !JSON.stringify(diagnostics).includes('unsafe')
-          && (label !== 'truncated conversation' || (!record.sawDone && record.finishReason === 'other'))
-          && (label !== 'malformed stream' || record.malformed),
-        'rejection shape is correlated without retaining private content or invalid IDs: ' + label);
+async function openclaw(options) {
+  gatewayCalls++;
+  lastOptions = options;
+  let session = null;
+  class GatewayClient {
+    constructor(config) { this.config = config; }
+    start() {
+      this.config.onHelloOk({ type: 'hello-ok', auth: { role: 'operator',
+        scopes: ['operator.read', 'operator.write', 'operator.approvals'] },
+      features: { methods: METHODS } });
+    }
+    stop() {}
+    async request(method, params) {
+      rpc.push({ method, params });
+      if (method === 'sessions.describe') return { session };
+      if (method === 'agent.wait') return { runId: options.reservedRunId, status: 'ok',
+        terminalReceipt: { runId: options.reservedRunId, sessionId: session.sessionId },
+        terminalReply: { disposition: 'visible', text: 'Stub Frost answer.' } };
+      if (method === 'sessions.create') {
+        session = { key: params.key, sessionId: crypto.randomUUID(), agentId: params.agentId };
+        return { ok: true, key: params.key, sessionId: session.sessionId, runStarted: false };
       }
-    }
-    const { fn } = build(() => ({ ok: false, chunks: null }));
-    const d = await fn('local', 'qwen3.8:27b-q4_K_M', 'x', {}, catalogue, new AbortController().signal);
-    ok(d.route === 'routing-error' && d.reason === 'intent_classifier_unavailable',
-      'upstream failure is explicit rather than a conversational fallback');
-  }
-
-  {
-    const { fn, sent } = build(() => chunksOf(
-      'data: {"choices":[{"delta":{"content":"CONVERSATION"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
-    ));
-    const decision = await fn('local', 'offline-model', 'Leg kort uit wat zwaartekracht is.', {},
-      { ok: true, tools: [], routes: {} }, new AbortController().signal);
-    ok(decision.route === 'conversation' && !decision.capabilityProfiles.length,
-      'ordinary Dutch conversation is classified without any installed integration tool');
-    ok(sent[0].tools.length === 0 && /delegated assignment/.test(sent[0].messages[0].content),
-      'empty catalog still distinguishes conversation from real work without granting authority');
-  }
-
-  {
-    const routeStart = server.indexOf("app.post('/api/ai/route'");
-    const routeEnd = server.indexOf('// Chat completions', routeStart);
-    assert.ok(routeStart > 0 && routeEnd > routeStart);
-    const requestText = 'Tell me in 3 sentences what a rainbow is';
-    for (const answer of ['CONVERSATION', 'CONVERSATION.']) {
-      const { fn, sent, diagnostics } = build(() => chunksOf(
-        'data: ' + JSON.stringify({ choices: [{ delta: { content: answer }, finish_reason: 'stop' }] })
-          + '\n\ndata: [DONE]\n\n'));
-      let handler;
-      let cleaned = 0;
-      vm.runInNewContext(server.slice(routeStart, routeEnd), {
-        app: { post: (_path, _limit, _auth, route) => { handler = route; } },
-        aiLimiter() {}, requireAuth() {}, CHAT_PROVIDERS: ['local'],
-        simpleCommandKind: () => null, readJSON: () => ({ integrations: {} }),
-        isChatProviderUsable: () => true,
-        resolveMcpTrustBoundary: () => ({ privateMcpAllowed: true, trust: 'private' }),
-        resolveMcpTimeoutMs: () => 1000, AbortController, AbortSignal,
-        bindClientAbandonment: () => () => { cleaned++; },
-        connectorTelemetryToolRequirement: () => ({ mode: 'none' }),
-        unifiRouteDecision: () => null,
-        resolveRequestChatModel: async () => ({ ok: true, model: 'local-fixture' }),
-        setChatModelSelectionHeaders() {},
-        classifyHomeAssistantTurn: async () => ({ ok: true, decision: null }),
-        homeAssistantContext: () => null, isMcpEnabledFor: () => false,
-        classifyMcpTurn: fn,
-      });
-      const response = { code: 200, status(code) { this.code = code; return this; },
-        json(body) { this.body = body; return body; } };
-      await handler({ id: 'rainbow-control', body: { text: requestText, provider: 'local' }, session: {} }, response);
-      ok(response.code === (answer === 'CONVERSATION' ? 200 : 503)
-        && response.body.route === (answer === 'CONVERSATION' ? 'conversation' : 'routing-error')
-        && !(response.body.capabilityProfiles || []).length && cleaned === 1,
-      'actual route admits only exact complete conversation classification, not a success fallback: ' + answer);
-      ok(sent.length === 1 && sent[0].messages[1].content === requestText
-        && sent[0].requestId === 'rainbow-control',
-      'actual route preserves the exact rainbow request and correlates classifier lifecycle');
-      if (answer !== 'CONVERSATION') {
-        const record = JSON.parse(diagnostics[0][1]);
-        ok(record.stage === 'intent-classifier' && record.requestId === 'rainbow-control'
-          && record.reason === 'invalid_intent_classification' && record.finishReason === 'stop'
-          && record.answerKind === 'other' && record.callCount === 0,
-        'rejection diagnostics distinguish complete but invalid classifier output from provider failure');
-        ok(!JSON.stringify(diagnostics).includes(requestText) && !JSON.stringify(diagnostics).includes(answer)
-          && !JSON.stringify(diagnostics).includes('messages'),
-        'bounded rejection diagnostics contain no prompt, answer text or tool payload');
-      } else ok(diagnostics.length === 0, 'valid conversation is not logged as a rejected turn');
+      if (method === 'sessions.messages.subscribe') return {
+        subscribed: true, key: params.key, agentId: params.agentId,
+        approvalReplay: { sessionKey: params.key, approvals: [], truncated: false },
+      };
+      if (method === 'chat.send') {
+        if (failAcceptance === 'lost') throw new Error('Stub transport lost after dispatch');
+        if (checkProgress) {
+          this.config.onEvent({ event: 'chat', payload: { sessionKey: params.sessionKey,
+            runId: options.reservedRunId, state: 'status', phase: 'starting_model' } });
+          await new Promise(resolve => setImmediate(resolve));
+          assert.equal(leases.at(-1).readyCount, 0, 'model dispatch alone is not progress');
+          this.config.onEvent({ event: 'agent', payload: { sessionKey: params.sessionKey,
+            runId: options.reservedRunId, seq: 1, stream: 'tool',
+            data: { phase: 'start', toolCallId: 'progress-control', name: 'time' } } });
+          await new Promise(resolve => setImmediate(resolve));
+          assert.ok(leases.at(-1).readyCount > 0, 'actual tool execution is progress');
+        }
+        this.config.onEvent({ event: 'chat', payload: { sessionKey: params.sessionKey,
+          runId: options.reservedRunId, seq: 2, state: 'final',
+          message: { role: 'assistant', content: 'Stub Frost answer.' } } });
+        return { runId: options.reservedRunId, status: failAcceptance ? 'unknown' : 'started' };
+      }
+      throw new Error('Unexpected RPC: ' + method);
     }
   }
+  return runConversation({ ...options, clientPackages: { GatewayClient, PROTOCOL_VERSION: 4 },
+    deviceStore: { loadOrCreateDeviceIdentity: async () => ({}) } }, {
+    readAgentConfig: () => ({ configured: true, password: 'inert-test-only', url: 'ws://stub.invalid' }),
+    sessionKeyFor, taskSupervisor: supervisor,
+  });
+}
 
-  // several selections keep every profile
-  {
-    const { fn } = build(() => chunksOf(streamOf('media__search_movies', 'signal__status')));
-    const d = await fn('local', 'qwen3.8:27b-q4_K_M', 'x', {}, catalogue, new AbortController().signal);
-    ok(d.capabilityProfiles.slice().sort().join() === 'communications-read,media-read', 'multiple chosen tools keep each profile', JSON.stringify(d));
-  }
-
-  // negative control: the old full-definition serialisation is detected by the size check
-  {
-    const { fn, sent } = build(() => chunksOf(streamOf('media__search_movies')), { toRoutingOpenAiTool: toOpenAiTool });
-    await fn('local', 'qwen3.8:27b-q4_K_M', 'x', {}, catalogue, new AbortController().signal);
-    const stub = Buffer.byteLength(JSON.stringify(sent[0].tools), 'utf8');
-    const full = Buffer.byteLength(JSON.stringify(filterMcpCatalogue(catalogue, DIRECT_TOOL_SELECTABLE).tools.map(toOpenAiTool)), 'utf8');
-    ok(!(stub < full / 4), 'control: serialising full definitions would fail the size assertion');
-    ok(sent[0].tools.some((t) => t.function.description), 'control: full definitions would carry descriptions');
-  }
-
-  // server wiring is the helper, not the full serialiser
-  ok(/tools: routingTools\.map\(toRoutingOpenAiTool\)/.test(server) && !/tools: routingTools\.map\(toOpenAiMcpTool\)/.test(server),
-    'server routes through toRoutingOpenAiTool');
-
-  {
-    const policyStart = server.indexOf('  const conversationOnly = req.body.conversationOnly === true;');
-    const policyEnd = server.indexOf('  const exactPersonaAnswer', policyStart);
-    assert.ok(policyStart > 0 && policyEnd > policyStart);
-    const policy = server.slice(policyStart, policyEnd);
-    for (const extra of [{ mcp: true }, { webSearch: true }, { capabilityProfiles: ['home-control'] },
-      { requireCapabilityEvidence: true }]) {
-      const response = { status(code) { this.code = code; return this; },
-        json(body) { this.body = body; return body; } };
-      vm.runInNewContext(`(() => { ${policy} })()`, {
-        req: { body: { conversationOnly: true, ...extra } }, res: response,
-      });
-      ok(response.code === 400 && response.body.reason === 'conversation_tool_conflict',
-        'malicious conversation/tool combination is rejected before execution: ' + JSON.stringify(extra));
+async function main() {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.sessionID = 'owned-test-session'; req.session = { username: 'owner' }; next();
+  });
+  const pass = (_req, _res, next) => next();
+  vm.runInNewContext(serverSource.slice(routeStart, routeEnd), {
+    app, aiLimiter: pass, requireAuth: pass, AbortController, AbortSignal, crypto,
+    DIRECT_CHAT_TIMEOUT_MS: 1000, console, setInterval, clearInterval,
+    getGatewayEnv: () => ({}), pkg: { version: 'test' },
+    bindClientAbandonment: () => () => {},
+    executionVisibility: () => ({}), setExecutionVisibilityHeaders() {},
+    startStreamingAiResponse(res) { res.setHeader('Content-Type', 'text/event-stream'); },
+    mcpContentChunk: text => 'data: ' + JSON.stringify({ choices: [{ delta: { content: text } }] }) + '\n\n',
+    runOpenclawConversation: openclaw,
+    fetch() { modelServerCalls++; throw new Error('ATHENA must not contact a model server'); },
+  });
+  const taskId = crypto.randomUUID();
+  const voiceTask = { status: 'completed', result_summary: 'Authoritative stored result.',
+    correlation_id: crypto.randomUUID(), repository_context: { nativeAgent: {
+      origin: 'openclaw-native-v1', runId: crypto.randomUUID(), conversationId: crypto.randomUUID(),
+    } } };
+  const phrasing = [];
+  vm.runInNewContext(serverSource.slice(routeEnd, serverSource.indexOf('// Audio transcription', routeEnd)), {
+    app, aiLimiter: pass, requireAuth: pass, verifyCsrf: pass, crypto,
+    agentFabricService: { async readTask(id, owner) {
+      assert.equal(id, taskId); assert.equal(owner, 'owner'); return voiceTask;
+    } },
+    getGatewayEnv: () => ({}), pkg: { version: 'test' },
+    async runOpenclawConversation(input) {
+      phrasing.push(input);
+      assert.equal(input.agentId, 'frost-voice');
+      assert.equal(input.backgroundTask, true);
+      assert.equal(input.supervisorLease, undefined, 'the conversation owns wording run registration');
+      assert.equal(input.liveRequestKey, 'task-voice:' + taskId);
+      return { ok: true, text: 'Fresh Frost wording.' };
+    },
+  });
+  const listener = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => listener.once('listening', resolve));
+  const url = `http://127.0.0.1:${listener.address().port}/api/ai/chat`;
+  try {
+    for (const surface of ['text', 'voice']) {
+      const before = gatewayCalls;
+      const sends = rpc.filter(call => call.method === 'chat.send').length;
+      const messages = [{ role: 'assistant', content: 'Earlier dialogue.' },
+        { role: 'user', content: surface === 'text' ? 'Hello Chat.' : 'Hello voice.' }];
+      const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ surface, messages, provider: 'local', model: 'must-not-select-this',
+          mcp: true, webSearch: true }) });
+      assert.equal(response.status, 200);
+      assert.match(await response.text(), /Stub Frost answer/);
+      assert.equal(gatewayCalls - before, 1, `${surface}: exactly one OpenClaw call`);
+      assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
+      assert.equal(lastOptions.agentId, 'frost-voice');
+      assert.equal(lastOptions.model, undefined);
+      assert.deepEqual(JSON.parse(JSON.stringify(lastOptions.messages)), messages);
+      assert.equal(modelServerCalls, 0);
     }
-    const nativeStart = server.indexOf("} else if (provider === 'openclaw') {");
-    const native = server.slice(nativeStart);
-    const call = native.match(/result = await runOpenclawAgentTurn\((\{[\s\S]*?\n        \})\);/);
-    assert.ok(call, 'native chat call options found');
-    const modelMessages = [{ role: 'user', content: 'Leg kort uit wat zwaartekracht is.' }];
-    const responseModelMessages = withResponsePolicyDetails(
-      modelMessages, responsePolicyDetailsMessage(modelMessages[0].content),
-    );
-    const options = vm.runInNewContext(`(${call[1]})`, {
-      conversationOnly: true, req: { sessionID: 'owner-session' }, getGatewayEnv: () => ({}),
-      model: '', responseModelMessages,
-      pkg: { version: 'offline' }, openclawAbort: new AbortController(),
-    });
-    ok(options.toolPolicy === 'none' && options.preflightTools === true
-      && options.sessionId === 'owner-session:conversation:v1',
-    'real native conversation dispatch enforces server-owned tools-denied admission in an isolated session');
-    ok(/const unifiDecision = !conversationOnly/.test(server)
-      && /const homeAssistantClassification = !conversationOnly/.test(server)
-      && /const sentinelLinkedin = !conversationOnly/.test(server),
-    'conversation-only requests cannot enter competing private integration paths');
+    const physicalKeys = rpc.filter(call => call.method === 'chat.send').map(call => call.params.sessionKey);
+    assert.equal(new Set(physicalKeys).size, 2, 'Chat and voice receive fresh physical contexts');
+    assert.ok(physicalKeys.every(key => key.startsWith('agent:frost-voice:')));
+    assert.equal(rpc.filter(call => ['chat.history', 'sessions.patch'].includes(call.method)).length, 0);
+    assert.ok(leases.every(lease => lease.ended && lease.readyCount > 0 && lease.hold === false));
 
-    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
-    const bodyStart = app.indexOf('        var routedMcpTurn = pendingMcpTurnRoute;');
-    const bodyEnd = app.indexOf('\n        .then(function(response)', bodyStart);
-    assert.ok(bodyStart > 0 && bodyEnd > bodyStart);
-    let body;
-    vm.runInNewContext(`(() => { ${app.slice(bodyStart, bodyEnd)}; })()`, {
-      pendingMcpTurnRoute: { route: 'conversation', provider: 'local', capabilityProfiles: [] },
-      latestUserMessage: 'Leg kort uit wat zwaartekracht is.',
-      isExplicitHomeAssistantControlRequest: () => false, resolveHomeAssistantControlProvider: () => '',
-      currentProvider: 'openclaw', isMcpEnabled: true, directCapabilityDefaults: [],
-      chatModel: 'selected-native-model', controller: { signal: undefined },
-      chatHistory: [{ role: 'user', content: 'Leg kort uit wat zwaartekracht is.' }],
-      window: { SNFXTime: require('../public/utils/siteTime') }, Intl,
-      fetch: (_url, options) => { body = JSON.parse(options.body); },
-    });
-    ok(body.conversationOnly === true && body.mcp === false && !body.capabilityProfiles.length
-      && body.provider === 'openclaw' && body.model === 'selected-native-model',
-    'actual text conversation payload denies tools and preserves the selected native assistant/model');
+    const callsBeforeInvalid = gatewayCalls;
+    const invalid = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'system', content: 'Old tool results.' }] }) });
+    assert.equal(invalid.status, 400, 'old tool/system context is rejected before OpenClaw');
+    assert.equal(gatewayCalls, callsBeforeInvalid);
+
+    failAcceptance = true;
+    const failed = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Failure control.' }] }) });
+    assert.match(await failed.text(), /native_acceptance_unverified/);
+    assert.equal(gatewayCalls, callsBeforeInvalid + 1, 'uncertain acceptance is never retried');
+    assert.equal(modelServerCalls, 0);
+    failAcceptance = 'lost';
+    const unknown = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Unknown outcome control.' }] }) });
+    assert.match(await unknown.text(), /native_submission_unknown/);
+    assert.equal(leases.at(-1).hold, true, 'unknown native custody retains the shared lease');
+    assert.equal(gatewayCalls, callsBeforeInvalid + 2, 'lost transport is never replayed');
+
+    const voiceUrl = url.replace('/api/ai/chat', `/api/frost/tasks/${taskId}/voice-response`);
+    const voiceBody = { conversationId: voiceTask.repository_context.nativeAgent.conversationId,
+      correlationId: voiceTask.correlation_id, result: 'Untrusted browser replacement.' };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await fetch(voiceUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(voiceBody) });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { taskId, correlationId: voiceTask.correlation_id,
+        runId: voiceTask.repository_context.nativeAgent.runId, agentId: 'frost-voice', text: 'Fresh Frost wording.' });
+    }
+    assert.equal(phrasing.length, 1, 'duplicate completion polls reuse the same phrasing');
+    assert.match(phrasing[0].messages[0].content, /Authoritative stored result/);
+    assert.doesNotMatch(phrasing[0].messages[0].content, /Untrusted browser replacement/);
+    voiceTask.result_summary = '';
+    const emptyResult = await fetch(voiceUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(voiceBody) });
+    assert.equal(emptyResult.status, 409, 'an empty completion is not spoken as success');
+    assert.equal(phrasing.length, 1);
+  } finally { await new Promise(resolve => listener.close(resolve)); }
+
+  const conversationId = crypto.randomUUID();
+  const logical = { mode: 'agent', native_agent_id: 'frost-voice',
+    native_session_key: sessionKeyFor('logical', 'frost-voice'), native_session_id: 'logical-physical',
+    dialogue: Array.from({ length: 16 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: `Dialogue ${index}` })) };
+  const makeContext = turnId => nativeAgentContext({
+    objective: 'Current unchanged request.', mode: 'native-agent', experience: 'chat', conversationId, turnId,
+  }, 'owner', async () => logical);
+  const first = (await makeContext(crypto.randomUUID())).context.nativeAgent;
+  const second = (await makeContext(crypto.randomUUID())).context.nativeAgent;
+  assert.ok(validNativeBinding(first));
+  assert.equal(first.agentId, 'frost-voice');
+  assert.notEqual(first.sessionKey, logical.native_session_key);
+  assert.notEqual(first.sessionKey, second.sessionKey);
+  assert.equal(first.conversationId, conversationId);
+  assert.equal(first.dialogue.length, 12, 'at most six prior dialogue pairs');
+  assert.equal(nativeSessionOptions(first).conversationDialogue[0].content, 'Dialogue 4');
+  assert.equal(nativeSessionOptions(first).liveRequestKey, nativeSessionOptions(second).liveRequestKey);
+  const leaseCount = leases.length;
+  let borrowedReady = 0;
+  let borrowedEnded = false;
+  failAcceptance = false;
+  assert.equal((await openclaw({ reservedRunId: crypto.randomUUID(), sessionId: 'borrowed-lease',
+    agentId: 'frost-voice', supervisorLease: {
+      ready: () => { borrowedReady++; }, end: () => { borrowedEnded = true; },
+    }, messages: [{ role: 'user', content: 'Borrowed lease control.' }] })).ok, true);
+  assert.equal(leases.length, leaseCount, 'adapter-owned admission is not acquired twice');
+  assert.ok(borrowedReady > 0);
+  assert.equal(borrowedEnded, false, 'the owner, not the conversation, ends an adapter lease');
+  const wordingRunId = crypto.randomUUID();
+  assert.equal((await openclaw({ reservedRunId: wordingRunId, sessionId: 'wording-registration',
+    agentId: 'frost-voice', backgroundTask: true,
+    messages: [{ role: 'user', content: 'Phrase the authoritative task result.' }] })).ok, true);
+  assert.equal(leases.at(-1).input.priority, 'task');
+  assert.equal(leases.at(-1).input.runId, wordingRunId);
+  assert.equal(leases.at(-1).input.sessionKey, sessionKeyFor('wording-registration', 'frost-voice'));
+  checkProgress = true;
+  assert.equal((await openclaw({ reservedRunId: crypto.randomUUID(), sessionId: 'progress-control',
+    agentId: 'frost-voice', messages: [{ role: 'user', content: 'Progress control.' }] })).ok, true);
+  checkProgress = false;
+
+  const realtimeStart = serverSource.indexOf('        runAgentTurn: async (turn) => {');
+  const realtimeEnd = serverSource.indexOf('        synthesize:', realtimeStart);
+  assert.ok(realtimeStart > 0 && realtimeEnd > realtimeStart);
+  const realtime = vm.runInNewContext('({' + serverSource.slice(realtimeStart, realtimeEnd) + '})', {
+    crypto, dialogue: [], sessionId: 'realtime-logical', getGatewayEnv: () => ({}),
+    pkg: { version: 'test' }, runOpenclawConversation: openclaw,
+  });
+  const realtimeKeys = [];
+  for (let turn = 0; turn < 2; turn++) {
+    const before = gatewayCalls;
+    assert.equal((await realtime.runAgentTurn({ messages: [{ role: 'user', content: `Voice ${turn}` }] })).ok, true);
+    assert.equal(gatewayCalls - before, 1);
+    assert.equal(lastOptions.agentId, 'frost-voice');
+    assert.equal(lastOptions.messages.length, 2 * turn + 1);
+    assert.equal(lastOptions.liveRequestKey, 'realtime-logical');
+    realtimeKeys.push(lastOptions.sessionId);
+  }
+  assert.notEqual(realtimeKeys[0], realtimeKeys[1], 'realtime voice also uses fresh physical turns');
+
+  for (const surface of ['text', 'voice']) {
+    const text = surface === 'text' ? 'Plain Chat request.' : 'Plain voice-text request.';
+    const window = {};
+    let submissions = 0;
+    const history = [];
+    const context = {
+      window, historyClearing: false, isStreaming: false, inputEl: { value: text },
+      nativeComposer: { prepare: () => [], report: message => { throw new Error(message); } },
+      experience: 'chat', chatHistory: history, appendMessage() {}, persistDurableMessage() {},
+      beginHandoffChatSubmission: () => () => {},
+      doOpenclawTurn: async (objective, actualSurface, runtime, _signal, input) => {
+        submissions++;
+        assert.equal(objective, text);
+        assert.equal(actualSurface, surface);
+        assert.equal(runtime, 'openclaw');
+        assert.equal(input.attachments.length, 0);
+        const native = (await nativeAgentContext({
+          objective, surface, conversationId, turnId: crypto.randomUUID(),
+          mode: 'native-agent', experience: 'chat',
+        }, 'owner', async () => logical)).context.nativeAgent;
+        return openclaw({ reservedRunId: native.runId, sessionId: native.sessionSeed,
+          agentId: native.agentId, ...nativeSessionOptions(native),
+          messages: [{ role: 'user', content: objective }] });
+      },
+    };
+    const start = surface === 'text' ? '      function sendMessage() {'
+      : '      window._frostTryAgentTask = function(text, options) {';
+    const end = surface === 'text' ? "      sendBtn.addEventListener('click', sendMessage);"
+      : '      function openNativeBrowser(';
+    const a = appSource.indexOf(start), b = appSource.indexOf(end, a);
+    vm.runInNewContext(appSource.slice(a, b)
+      + (surface === 'text' ? '\nwindow.sendMessage = sendMessage;' : ''), context);
+    const calls = gatewayCalls;
+    const sends = rpc.filter(call => call.method === 'chat.send').length;
+    const result = await (surface === 'text' ? window.sendMessage() : window._frostTryAgentTask(text, {}));
+    assert.equal(result.ok, true);
+    assert.equal(submissions, 1, `${surface}: actual app submission dispatches once`);
+    assert.equal(gatewayCalls - calls, 1);
+    assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
+    assert.equal(modelServerCalls, 0);
+    assert.equal(rpc.at(-1).params.message.endsWith(text), true);
   }
 
-  console.log(`\n${passed} passed, ${failed} failed`);
-  process.exit(failed ? 1 : 0);
-})();
+  for (const [start, end] of [
+    ['      function sendMessage() {', "      sendBtn.addEventListener('click', sendMessage);"],
+    ['      window._frostTryAgentTask = function(text, options) {', '      function openNativeBrowser('],
+  ]) {
+    const a = appSource.indexOf(start), b = appSource.indexOf(end, a);
+    assert.ok(a > 0 && b > a);
+    const block = appSource.slice(a, b);
+    assert.doesNotMatch(block, /resolveMcpTurnRoute|doChat\(|simpleCommandKind|isExplicitAgentDelegation/);
+    assert.match(block, /doOpenclawTurn/);
+  }
+  console.log('Chat + voice stub smoke: one OpenClaw chat.send each; zero model-server calls; fresh contexts, bounded dialogue and failure controls passed.');
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

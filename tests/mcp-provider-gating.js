@@ -1,38 +1,7 @@
 'use strict';
 
-// Regression probe for WHERE MCP tools are allowed to appear, and for the
-// client's promise that a broken hub can never take chat down.
-//
-// ---------------------------------------------------------------------------
-// TWO GATES, BOTH REQUIRED
-// ---------------------------------------------------------------------------
-// The admin checkbox grants the CAPABILITY for a provider. The chat toggle asks
-// for tools on THIS turn. /api/ai/chat must require both. Dropping either is a
-// one-word edit that no behavioural test would notice on a correctly configured
-// machine — the feature keeps working, it just also works when it should not.
-// Given what is behind this hub (34 WhatsApp and 8 Signal tools that message
-// people as the owner, 61 that reconfigure his network, 18 cameras), "it
-// activates when nobody asked" is the failure that matters.
-//
-// So the gate is asserted structurally, out of server.js itself. A behavioural
-// test cannot see a missing condition; a source assertion can.
-//
-// ---------------------------------------------------------------------------
-// AND THE PROVIDERS THAT MUST NEVER BE OFFERED TOOLS
-// ---------------------------------------------------------------------------
-// OpenClaw cannot carry them: runOpenclawAgentTurn() takes env, messages,
-// sessionId, clientVersion and signal — there is no tools channel, because that
-// path hands the turn to a gateway over a WebSocket and this process never
-// speaks to a model on it. Anthropic could carry them but on a different
-// protocol that is not wired here. Both are named in MCP_UNSUPPORTED_PROVIDERS
-// and both must be absent from the upstream request builder — not present and
-// unreachable, ABSENT, so there is no half-written translation for a later edit
-// to accidentally enable.
-//
-// Run: node tests/mcp-provider-gating.js
+// MCP connector settings and transport remain independent of native Chat.
 
-const fs = require('fs');
-const path = require('path');
 const { MCP_UNSUPPORTED_PROVIDERS, isMcpEnabledFor, MCP_PROVIDERS } = require('../lib/mcpSettings');
 const { listTools, listToolsCached, callTool, clearCatalogueCache, toOpenAiTool, REASONS } = require('../lib/mcpClient');
 
@@ -43,104 +12,6 @@ function ok(cond, name, detail) {
 }
 
 console.log('\nMCP provider gating\n');
-
-// ---------------------------------------------------------------------------
-// The gate, read out of server.js
-// ---------------------------------------------------------------------------
-const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-const capabilityProfiles = fs.readFileSync(
-  path.join(__dirname, '..', 'lib', 'capabilityProfiles.js'),
-  'utf8',
-);
-
-// Non-emptiness before anything is judged: a read that returned nothing would
-// make every "contains" assertion below vacuously false and every "does not
-// contain" vacuously true, which is the silent-success shape these guards exist
-// to prevent.
-ok(source.length > 10000, 'server.js was actually read', `${source.length} bytes`);
-
-const chatRouteStart = source.indexOf("app.post('/api/ai/chat'");
-ok(chatRouteStart > 0, 'the chat route is still findable');
-const routeStart = source.indexOf("app.post('/api/ai/route'");
-ok(routeStart > 0 && routeStart < chatRouteStart,
-  'the MCP-aware route classifier is registered before chat');
-const routeSource = source.slice(routeStart, chatRouteStart);
-ok(/listMcpToolsCached\(resolveMcpServers\(int\)/.test(routeSource)
-    && /classifyMcpTurn\(\s*provider,\s*model,\s*text,\s*int,\s*catalogue,/.test(routeSource),
-  'Agent-mode routing is based on the live MCP catalogue');
-ok(/For any state-changing request, answer exactly NO_MCP_TOOL; never substitute a prerequisite read/.test(source),
-  'aggregate state-changing work stays outside the automatic read route');
-ok(/const routingTools = filtered\.tools\.filter\(isConcreteReadTool\)/.test(source)
-    && /routingNames\.has\(call\.name\)/.test(source),
-  'classifier admission requires an actually offered concrete read, not just its namespace');
-ok(/classifyHomeAssistantTurn\([^]*?tools:\s*\[HOME_ASSISTANT_ROUTE_TOOL\]/.test(source)
-    && /const homeAssistantClassification = await classifyHomeAssistantTurn\(/.test(routeSource),
-  'Home Assistant classification uses a non-executing synthetic route tool');
-ok(/classifyHomeAssistantTurn\([^]*?const homeAssistantDecision = homeAssistantClassification\.decision;[^]*?if \(homeAssistantDecision\) return res\.json\(homeAssistantDecision\)/.test(routeSource),
-  'Home Assistant routing is decided before the aggregate MCP catalogue is required');
-ok(/homeAssistantClassifierProvider\(provider\)/.test(source)
-    && /classifierProvider !== provider[^]*?resolveRequestChatModel\(\s*classifierProvider,\s*''/.test(source),
-  'unsupported answer providers use the deterministic local-only classifier fallback');
-ok(/if \(!homeAssistantClassification\.ok\)[^]*?status\(503\)[^]*?Home Assistant routing classifier is unavailable/.test(routeSource),
-  'an unavailable HA classifier fails explicitly instead of falling through to agent routing');
-ok(/async function classifyHomeAssistantTurn[^]*?createHomeAssistantClassifierCallAccumulator\(\)[^]*?let sawDone = false;[^]*?let finishReason = '';[^]*?let malformed = false;[^]*?for await \(const chunk of upstream\.chunks\)[^]*?return homeAssistantClassificationFromStream\([^]*?catch \{[^]*?homeassistant_classifier_unavailable/.test(source),
-  'classifier model, transport, stream, and malformed tool-call failures share the explicit unavailable path');
-const chatRouteEnd = source.indexOf("\n// Audio transcription", chatRouteStart);
-const chatRoute = source.slice(chatRouteStart, chatRouteEnd > chatRouteStart ? chatRouteEnd : chatRouteStart + 30000);
-
-ok(/const homeAssistantClassification = !conversationOnly && latestUserText\.trim\(\)[^]*?await classifyHomeAssistantTurn\([^]*?const homeAssistantDecision = homeAssistantClassification[^]*?if \(homeAssistantDecision\)/.test(chatRoute)
-    && /agentId:\s*HOME_ASSISTANT_AGENT_ID/.test(chatRoute),
-  'tool-enabled chat turns are server-classified and only HA decisions execute through OpenClaw HEARTH');
-ok(!/allowHomeAssistant/.test(chatRoute)
-    && /if \(capability === 'homeassistant'\) continue;/.test(capabilityProfiles),
-  'the aggregate MCP catalogue can never restore a second Home Assistant owner');
-ok(/parseHomeAssistantReceipt\(result\.text\)/.test(chatRoute)
-    && /Home Assistant result could not be verified/.test(chatRoute),
-  'HEARTH results require a valid structured verification receipt');
-ok(/const mcpRequested = req\.body\.mcp === true \|\| directToolRequirement\.mode === 'required'/.test(chatRoute),
-  'optional tools require the per-turn toggle while required read-only telemetry activates automatically',
-  'the optional toggle or required telemetry exception is missing');
-ok(/isMcpEnabledFor\(provider, int\)/.test(chatRoute),
-  'the chat route requires the admin flag for the ACTIVE provider',
-  'the admin gate is missing, or is not keyed to the resolved provider');
-ok(/if \(toolRequirement\.mode === 'required' && !res\.writableEnded\)[^]*?unavailableTelemetryFrames[^]*?return res\.end\(\)[^]*?if \(!started && !res\.writableEnded\)[^]*?mcpUpstreamRequest\(provider,\s*\{[^]*?tools:\s*null[^]*?Tools failed for this turn/.test(chatRoute),
-  'only optional tool-loop failures retry the selected provider without tools',
-  'an optional tool failure can still take the entire chat turn down');
-ok(/\[MCP\] chat tool loop failed:/.test(chatRoute),
-  'tool-loop failures are logged with their actual reason');
-
-// `provider` must already be resolved where the gate runs. Gating on the admin
-// DEFAULT while the turn is served by a picker-selected provider would inject
-// tools for the wrong backend — correct-looking and wrong.
-const gateIndex = chatRoute.indexOf('isMcpEnabledFor(provider, int)');
-const resolveIndex = chatRoute.indexOf('provider = getCloudProvider()');
-ok(resolveIndex > 0 && gateIndex > resolveIndex,
-  'the gate runs AFTER the provider for this turn is resolved',
-  `resolve at ${resolveIndex}, gate at ${gateIndex}`);
-
-// ---------------------------------------------------------------------------
-// The upstream builder offers no path for the unsupported providers
-// ---------------------------------------------------------------------------
-const builderStart = source.indexOf('async function mcpUpstreamRequest');
-ok(builderStart > 0, 'the MCP upstream request builder is still findable');
-const builderEnd = source.indexOf("\n// Chat completions", builderStart);
-const builder = source.slice(builderStart, builderEnd > 0 ? builderEnd : builderStart + 4000);
-ok(builder.length > 200, 'the builder body was actually extracted', `${builder.length} bytes`);
-
-for (const provider of Object.keys(MCP_UNSUPPORTED_PROVIDERS)) {
-  ok(!new RegExp(`provider === '${provider}'`).test(builder),
-    `the upstream builder has no '${provider}' branch`,
-    `an unsupported provider has a code path in mcpUpstreamRequest`);
-}
-ok(/provider === 'openai'/.test(builder), 'the builder does handle openai');
-ok(/provider === 'hermes'/.test(builder), 'the builder does handle hermes');
-ok(/tool_choice:\s*'auto'/.test(builder),
-  'OpenAI-compatible MCP requests explicitly allow automatic tool selection');
-
-// Anthropic's own endpoint must not appear in the MCP builder at all. It is a
-// different protocol; a stray reference would be the beginning of a half-wired
-// translation.
-ok(!/api\.anthropic\.com/.test(builder), 'the builder never calls the Anthropic API');
 
 // ---------------------------------------------------------------------------
 // The behavioural matrix

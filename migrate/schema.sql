@@ -657,6 +657,104 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_agent_approvals_source
   WHERE source_kind IS NOT NULL AND source_id IS NOT NULL;
 -- <<< AGENT FABRIC END
 
+-- >>> FROST TURN EXPERIENCE BEGIN
+ALTER TABLE frost_agent_tasks ADD COLUMN IF NOT EXISTS lifecycle_state VARCHAR(40) NOT NULL DEFAULT 'received';
+ALTER TABLE frost_agent_tasks ADD COLUMN IF NOT EXISTS verified_result JSONB;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'frost_task_lifecycle_check') THEN
+    ALTER TABLE frost_agent_tasks ADD CONSTRAINT frost_task_lifecycle_check CHECK (
+      lifecycle_state IN ('received','acknowledged','running','awaiting_result',
+        'completed','failed','cancelled','needs_reconciliation')
+      AND (lifecycle_state <> 'completed' OR verified_result IS NOT NULL));
+  END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS frost_voice_turns (
+  owner VARCHAR(255) NOT NULL,
+  turn_id UUID NOT NULL,
+  end_of_speech_at TIMESTAMPTZ NOT NULL,
+  reconciliation_required BOOLEAN NOT NULL DEFAULT FALSE,
+  PRIMARY KEY(owner, turn_id)
+);
+CREATE TABLE IF NOT EXISTS frost_voice_events (
+  id BIGSERIAL PRIMARY KEY,
+  owner VARCHAR(255) NOT NULL,
+  turn_id UUID NOT NULL,
+  audio_item_id VARCHAR(100) NOT NULL,
+  item VARCHAR(10) NOT NULL CHECK (item IN ('ack','answer')),
+  event VARCHAR(30) NOT NULL CHECK (event IN
+    ('end-of-speech','playback-started','playback-ended','playback-error')),
+  client_at TIMESTAMPTZ NOT NULL,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  elapsed_ms DOUBLE PRECISION NOT NULL CHECK (elapsed_ms >= 0),
+  UNIQUE(owner, turn_id, audio_item_id, event)
+);
+CREATE INDEX IF NOT EXISTS frost_voice_events_turn ON frost_voice_events(owner, turn_id, id);
+
+CREATE OR REPLACE FUNCTION frost_verified_task_result(task UUID) RETURNS JSONB LANGUAGE sql STABLE AS $$
+  SELECT e.metadata->'nativeOutcome' FROM frost_agent_events e
+    JOIN frost_agent_tasks t ON t.id = e.task_id
+    WHERE e.task_id = task AND e.event_type = 'task.native_projection'
+      AND e.metadata->'nativeOutcome'->>'status' = 'reply_observed'
+      AND e.metadata->'nativeOutcome'->>'runId' = t.repository_context->'nativeAgent'->>'runId'
+      AND e.metadata->'nativeSubmission'->>'state' = 'terminal'
+      AND e.metadata->'nativeOutcome'->>'evidenceSource' IN ('native-chat-final','native-terminal-receipt',
+        'stock-requester-completion')
+      AND (NOT EXISTS (SELECT 1 FROM frost_agent_events spawn WHERE spawn.task_id = task
+          AND spawn.event_type = 'task.progress' AND spawn.metadata->>'tool' = 'sessions_spawn'
+          AND spawn.metadata->>'code' = 'tool_result_received')
+        OR (e.metadata->'nativeOutcome'->>'evidenceSource' = 'stock-requester-completion'
+          AND e.metadata->'nativeOutcome'->'delegation'->>'status' = 'settled'
+          AND jsonb_array_length(e.metadata->'nativeOutcome'->'delegation'->'children') > 0
+          AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(
+            e.metadata->'nativeOutcome'->'delegation'->'children') child
+            WHERE child->>'outcome' IS DISTINCT FROM 'completed')))
+    ORDER BY e.id DESC LIMIT 1
+$$;
+
+CREATE OR REPLACE FUNCTION frost_task_lifecycle() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.status = 'completed' THEN
+    NEW.verified_result := COALESCE(NEW.verified_result, frost_verified_task_result(NEW.id));
+    NEW.lifecycle_state := CASE WHEN NEW.verified_result IS NOT NULL
+      THEN 'completed' ELSE 'needs_reconciliation' END;
+  ELSIF NEW.status = 'failed' THEN NEW.lifecycle_state := 'failed';
+  ELSIF NEW.status = 'cancelled' THEN NEW.lifecycle_state := 'cancelled';
+  ELSIF NEW.error_code IN ('native_submission_unknown','native_continuation_unavailable',
+      'native_delegation_unreconciled','native_root_failed_unreconciled','cancellation_unconfirmed')
+      OR NEW.current_activity = 'Native outcome unknown; reconciliation required' THEN
+    NEW.lifecycle_state := 'needs_reconciliation';
+  ELSIF NEW.status IN ('delegated','waiting_for_approval','cancellation_requested') THEN
+    NEW.lifecycle_state := 'awaiting_result';
+  ELSIF NEW.status = 'running' AND NEW.lifecycle_state NOT IN ('awaiting_result','needs_reconciliation') THEN
+    NEW.lifecycle_state := 'running';
+  ELSIF NEW.status = 'queued' AND EXISTS (SELECT 1 FROM frost_voice_events
+      WHERE owner = NEW.owner AND turn_id::text = NEW.correlation_id
+        AND item = 'ack' AND event = 'playback-ended') THEN
+    NEW.lifecycle_state := 'acknowledged';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS frost_task_lifecycle_trigger ON frost_agent_tasks;
+CREATE TRIGGER frost_task_lifecycle_trigger BEFORE INSERT OR UPDATE OF status, error_code, current_activity, verified_result
+  ON frost_agent_tasks FOR EACH ROW EXECUTE FUNCTION frost_task_lifecycle();
+
+CREATE OR REPLACE FUNCTION frost_task_result_event() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.event_type = 'task.progress' AND NEW.metadata->>'stage' = 'tool'
+      AND NEW.metadata->>'code' = 'tool_started' THEN
+    UPDATE frost_agent_tasks SET lifecycle_state = 'awaiting_result' WHERE id = NEW.task_id
+      AND lifecycle_state IN ('received','acknowledged','running');
+  ELSIF NEW.event_type = 'task.reconciliation_required' THEN
+    UPDATE frost_agent_tasks SET lifecycle_state = 'needs_reconciliation' WHERE id = NEW.task_id;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS frost_task_result_event_trigger ON frost_agent_events;
+CREATE TRIGGER frost_task_result_event_trigger AFTER INSERT ON frost_agent_events
+  FOR EACH ROW EXECUTE FUNCTION frost_task_result_event();
+-- <<< FROST TURN EXPERIENCE END
+
 -- ============================================================================
 -- >>> FROST CHAT HISTORY BEGIN
 -- Per-user durable conversations with a conversation-local model override.
