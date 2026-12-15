@@ -36,9 +36,7 @@ test('shared PostgreSQL fake-endpoint priority smoke', { timeout: 20000 }, async
   const calls = [];
   const cleanup = new AbortController();
   const nativeRegistrations = [];
-  const nativeAborts = [];
   let nativeApp;
-  let bridge;
   let activeBackground = 0;
   let maxBackground = 0;
   const server = http.createServer(async (req, res) => {
@@ -54,17 +52,9 @@ test('shared PostgreSQL fake-endpoint priority smoke', { timeout: 20000 }, async
       res.once('close', () => { activeBackground -= 1; });
     }
     requests.set(body.tag, () => {
-      if (body.tag === 'live-streaming') {
-        res.end('"live-streaming"}');
-        return;
-      }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ answer: body.tag }));
     });
-    if (body.tag === 'live-streaming') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.write('{"answer":');
-    }
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -79,20 +69,16 @@ test('shared PostgreSQL fake-endpoint priority smoke', { timeout: 20000 }, async
     await db.exec(schema);
     const repositories = [createTaskSupervisorRepository(db), createTaskSupervisorRepository(db)];
     const supervisors = repositories.map(repository => createTaskSupervisor({ repository, pollMs: 10,
-      verifyNativeAdmission: () => cancellationAdapter.verifyModelAdmission() }));
-    const cancellationAdapter = createOpenClawRuntimeAdapter({
-      connectGateway: async () => ({ methods: ['chat.abort', 'snfx.modelAdmission.status'],
-        async request(method, params) {
-          if (method === 'snfx.modelAdmission.status') {
-            return { version: 1, enabled: true, hook: 'before_model_request', protocol: 'native-tasks/model-admissions' };
-          }
-          nativeAborts.push({ method, params });
-          return { aborted: true };
+      verifyNativeAdmission: () => readinessAdapter.verifyModelAdmission() }));
+    const readinessAdapter = createOpenClawRuntimeAdapter({
+      connectGateway: async () => ({ methods: ['snfx.modelAdmission.status'],
+        async request(method) {
+          assert.equal(method, 'snfx.modelAdmission.status', 'non-preemptive admission never requests native abort');
+          return { version: 2, enabled: true, hook: 'before_model_request', protocol: 'native-tasks/model-admissions' };
         },
         async stop() {} }),
     });
-    bridge = createNativeModelAdmissions({ supervisor: supervisors[0], repository: repositories[0],
-      abortNativeRun: source => cancellationAdapter.cancelNativeModelCall(source) });
+    const bridge = createNativeModelAdmissions({ supervisor: supervisors[0], repository: repositories[0] });
     nativeApp = express();
     nativeApp.use(express.json());
     nativeApp.use('/api/frost/native-tasks', createNativeTaskRouter({
@@ -166,60 +152,29 @@ test('shared PostgreSQL fake-endpoint priority smoke', { timeout: 20000 }, async
     assert.equal(bodies.get('live').reasoning_effort, 'low');
 
     const waitingBackground = run(0, 'board-starvation', 'board');
-    const backgroundRejected = assert.rejects(waitingBackground, /live_turn_wait_exceeded/);
+    let backgroundFinished = false;
+    waitingBackground.then(() => { backgroundFinished = true; }, () => { backgroundFinished = true; });
     await waitStarted('board-starvation');
-    const waitStart = Date.now();
     const waitingLive = run(1, 'live-waiting', 'live');
     await waitStarted('live-waiting');
-    await delay(500);
+    await delay(2150);
     assert.equal((await supervisors[0].sharedSnapshot()).background,
-      1, 'a short live wait does not cancel background work');
-    await backgroundRejected;
-    assert(Date.now() - waitStart >= 2000, 'cancellation only occurs after the live wait exceeds two seconds');
+      1, 'an unready live turn lasting over two seconds never cancels a running background call');
+    assert.equal(backgroundFinished, false, 'the running HTTP call has neither completed nor been aborted');
+    release('board-starvation');
+    await waitingBackground;
     release('live-waiting');
     await waitingLive;
 
-    const streamingBackground = run(0, 'board-streaming', 'board');
-    await waitStarted('board-streaming');
-    let firstDelta;
-    const progressed = new Promise(resolve => { firstDelta = resolve; });
-    const streamingLive = supervisors[1].runModelCall({
-      priority: 'live', signal: cleanup.signal,
-      request: { messages: [{ role: 'user', content: 'stream' }], tag: 'live-streaming' },
-    }, async ({ request, signal, ready }) => {
-      const response = await fetch(endpoint, { method: 'POST', body: JSON.stringify(request), signal });
-      const reader = response.body.getReader();
-      const first = await reader.read();
-      assert.equal(Buffer.from(first.value).toString('utf8'), '{"answer":');
-      await ready();
-      firstDelta();
-      const chunks = [first.value];
-      for (;;) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        chunks.push(chunk.value);
-      }
-      return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    });
-    calls.push(streamingLive);
-    streamingLive.catch(() => {});
-    await progressed;
-    await delay(2150);
-    assert.equal((await supervisors[0].sharedSnapshot()).background,
-      1, 'a live turn already streaming for over two seconds does not cancel background work');
-    release('board-streaming');
-    await streamingBackground;
-    release('live-streaming');
-    await streamingLive;
-
     const stale = run(0, 'live-stale', 'live', { requestKey: 'owner:conversation', revision: 'old' });
-    const staleRejected = assert.rejects(stale, /request_superseded/);
     await waitStarted('live-stale');
     const replacement = run(0, 'live-new', 'live', { requestKey: 'owner:conversation', revision: 'new' });
     await waitStarted('live-new');
-    await staleRejected;
+    assert.equal((await supervisors[0].sharedSnapshot()).live, 2,
+      'new request metadata does not preempt a call; OpenClaw owns run lifecycle');
+    release('live-stale');
     release('live-new');
-    await replacement;
+    await Promise.all([stale, replacement]);
 
     const hold = await supervisors[0].beginLiveTurn();
     await hold.ready();
@@ -232,20 +187,12 @@ test('shared PostgreSQL fake-endpoint priority smoke', { timeout: 20000 }, async
     await hold.end();
     assert(!requests.has('graph-cancelled'), 'cancelled queued work never reaches the model');
 
-    await supervisors[0].runModelCall({ priority: 'task' },
-      async () => ({ cancellationState: 'unconfirmed' }));
-    const retained = (await db.query(
-      "SELECT coordination->'background'->>'id' AS id FROM frost_model_supervisor WHERE id=1")).rows;
-    assert(retained[0].id, 'an unconfirmed call retains only its in-flight slot, not a second task ledger');
-    const blocked = new AbortController();
-    const blockedCall = run(1, 'graph-blocked', 'graph', { signal: blocked.signal });
-    const blockedRejected = assert.rejects(blockedCall, /operator stop/);
-    await waitQueued(1);
-    await delay(50);
-    assert(!requests.has('graph-blocked'));
-    blocked.abort(new Error('operator stop'));
-    await blockedRejected;
-    await repositories[0].finish(retained[0].id);
+    await assert.rejects(supervisors[0].runModelCall({ priority: 'task' },
+      async () => { throw new Error('fixture model failure'); }), /fixture model failure/);
+    const afterFailure = run(1, 'graph-after-failure', 'graph');
+    await waitStarted('graph-after-failure');
+    release('graph-after-failure');
+    await afterFailure;
 
     assert.equal((await fetch(endpoint + bridgePath, { method: 'POST',
       headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
@@ -265,7 +212,7 @@ test('shared PostgreSQL fake-endpoint priority smoke', { timeout: 20000 }, async
     };
     const nativeRelease = async admission => {
       const response = await postBridge({ operation: 'release', admissionId: admission.admissionId,
-        requestId: admission.requestId, source: admission.source, unknown: false });
+        requestId: admission.requestId, source: admission.source });
       assert.equal(response.status, 200);
     };
     const admittedFirst = await nativeAcquire('first', 'native-board-first');
@@ -293,27 +240,10 @@ test('shared PostgreSQL fake-endpoint priority smoke', { timeout: 20000 }, async
     release('native-board-second');
     await (await secondNativeModel).json();
     const wrongIdentity = await postBridge({ operation: 'release', admissionId: admittedSecond.admissionId,
-      requestId: admittedSecond.requestId, source: { ...admittedSecond.source, runId: randomUUID() }, unknown: false });
+      requestId: admittedSecond.requestId, source: { ...admittedSecond.source, runId: randomUUID() } });
     assert.equal(wrongIdentity.status, 403, 'another native run cannot release this model lease');
     await nativeRelease(admittedSecond);
     await nativeRun.end();
-
-    const abortRun = await registerNative({ priority: 'task', sessionKey: source.sessionKey,
-      runId: source.runId = randomUUID(), requestKey: 'abort-native', revision: 'v1' });
-    const abortAdmission = await nativeAcquire('abort', 'native-abort');
-    const abortLive = await registerNative({ priority: 'live', sessionKey: 'agent:frost-voice:abort-native',
-      runId: randomUUID(), requestKey: 'abort-live', revision: 'v1' });
-    await until(() => nativeAborts.length === 1, 'bridge did not request native cancellation after a two-second live wait');
-    assert.deepEqual(nativeAborts[0], { method: 'chat.abort', params: {
-      sessionKey: source.sessionKey, runId: source.runId } });
-    const abortStatus = await postBridge({ operation: 'status', admissionId: abortAdmission.admissionId,
-      requestId: abortAdmission.requestId, source: abortAdmission.source });
-    assert.equal(abortStatus.body.aborted, true);
-    assert.equal((await supervisors[1].sharedSnapshot()).background, 1,
-      'native abort acknowledgement alone does not release model custody');
-    await nativeRelease(abortAdmission);
-    await abortLive.end();
-    await abortRun.end();
 
     assert.throws(() => modelRequestFor('graph', { messages: [{ content: 'x'.repeat(32768) }] }), /context budget/);
     assert.throws(() => modelRequestFor('task', { max_tokens: -1 }), /positive integer/);
@@ -387,7 +317,6 @@ test('shared PostgreSQL fake-endpoint priority smoke', { timeout: 20000 }, async
     for (const finish of finishes.values()) finish();
     if (dispatcher) await dispatcher.close();
     for (const registration of nativeRegistrations) await registration.end();
-    await bridge?.close();
     server.closeAllConnections();
     await Promise.allSettled(calls);
     await new Promise(resolve => server.close(resolve));

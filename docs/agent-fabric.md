@@ -60,6 +60,43 @@ terminal receipt and reply, bracketed by current session/incarnation reads.
 It does not use the last assistant message, absent custom graph fields or
 model-written success claims. Missing retained evidence stays unknown.
 
+### Frost v4 non-preemptive model admission
+
+OpenClaw owns its queue and task ledger. The model supervisor adds only
+`live > task > board > graph` admission priority, one shared background-call
+slot, and a hold on the next background call throughout an active live turn.
+An already admitted background call finishes normally, even if a live turn
+waits longer than two seconds. There is no live-age cancellation timer,
+model-abort RPC, progress-dependent admission state, or special settlement gate.
+The existing conversation `ready()` callback remains compatible but does not
+change admission.
+
+Direct model callbacks must await the full response/body before returning;
+ordinary callback success or error releases the slot in `finally`. Their
+admission signal cancels queued background work, not an already admitted call.
+Callers must not use a separate live-activity signal to abort that running call.
+Explicit native task controls remain OpenClaw's responsibility.
+
+The authenticated `/api/frost/native-tasks/model-admissions` bridge uses only
+`acquire` and `release`. The mandatory publisher's version-2 readiness RPC
+qualifies the non-preemptive protocol. Its awaited `before_model_request`
+hook acquires admission; ordinary `model_call_ended` success/error cleanup
+releases it. There are no cancellation polls, unknown-retention receipts,
+slot TTLs, or shutdown releases of still-running calls. Queued acquisition
+has a five-minute deadline; align the plugin HTTP timeout to 305 seconds and
+the stock hook's supported timeout override to 310 seconds. These deadlines
+never time out or release an already running call.
+
+Stock configuration and SDK serialization own provider request formatting and
+reasoning. The bridge returns the payload unchanged, requiring an explicit
+positive `max_tokens`, `max_completion_tokens`, or `max_output_tokens` cap
+(at most 1024 for background work) and a conservative context-budget check.
+Missing or oversized caps fail explicitly rather than adding provider-specific
+fields. The existing `tests/task-supervisor.js` fake-endpoint smoke covers
+non-preemption beyond two seconds, next-call hold/resume, shared priority,
+normal error cleanup, and the authenticated per-call bridge; it does not claim
+live model performance or external-effect settlement.
+
 Useful native widget requests still flow through the correlated
 `presentation_present_widget` tool result into the existing typed presentation
 validator with server-owned task/run/request IDs. This is a presentation request,
