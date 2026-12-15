@@ -43,20 +43,23 @@ COMMUNICATION and SOCIAL -> atlas).
 
 ## Twelve principles
 
-| # | Principle | Target rule |
-|---|---|---|
-| 1 | One Frost, two bodies | frost-voice is the conversational body; frost-mind is the reasoning body. Both serve one experience. |
-| 2 | Never block the conversation | Acknowledge promptly; long work becomes a durable task and returns at the next conversational pause. |
-| 3 | Tasks first-class | Work is visible, steerable and cancellable, with PostgreSQL lifecycle truth and SSE progress. |
-| 4 | Voice fast path | Whisper, short voice turns, XTTS and barge-in keep the conversation responsive. First audio on no-tool turns is at most 1.5 seconds. |
-| 5 | Bindings route | OpenClaw bindings select frost-voice for Chat and voice; ATHENA adds no intent router. |
-| 6 | Act freely, ask rarely | Work within delegated authority; lasting or security actions require ask_user approval in the app. |
-| 7 | ATHENA owns experience | Authentication, presentation, persistence, activity, widgets, boards and approval surfaces belong to ATHENA; reasoning and tools belong to stock OpenClaw. |
-| 8 | Live first, then work | live > task > board > graph; one background call at most, none admitted during a live turn. Cancel a background call only when a live turn waits more than two seconds. |
-| 9 | One memory rule | Live source > Keeper fact > recall. Preserve source authority, freshness and owner scope; never reuse old tool results as current facts. |
-| 10 | Measure Frost (GRID) | GRID measures voice, quality, security and operations. Missing evidence is unknown, never success or zero. |
-| 11 | Direct before delegated | frost-voice answers within its allowlist and hands depth to frost-mind; frost-mind uses personas only as needed and stops when evidence suffices. |
-| 12 | Stock before custom | Configure stock components, native sessions, tools and approvals; no core patches, bypasses or parallel orchestration services. |
+```text
+FROST v4 PRINCIPLES
+1. One Frost | One identity, two bodies. Frost voice talks; Frost mind orchestrates six personas.
+2. Never block the conversation | Ack in < 1 s; Frost mind takes anything long as a background run.
+3. Tasks are first-class | One PostgreSQL ledger; every task visible, steerable & cancellable; survives restarts.
+4. Voice fast path | 4B, streaming STT & TTS, barge-in, 8 s follow-up window. Results spoken at the next pause.
+5. Bindings route, not the catalogue | OpenClaw binds Chat & voice to Frost; the 4B picks only from a short allow list.
+6. Act freely, ask rarely | Ask only for send, pay, delete or frontier. Lasting actions approved in the app.
+7. ATHENA owns experience | ATHENA owns UX & site controls, not routing or Frost reasoning.
+8. Live first, then work | One 27B, shared 64k pool; live requests first, max 1 background run.
+9. One memory rule | Live source > Keeper fact > recall. PostgreSQL canonical; graph & vectors derived.
+   Native memory never writes to Keeper.
+10. Measure Frost | GRID watches off-turn; one trace per request. Done = config readback + smoke + log line.
+11. Direct before delegated | Lookups run as direct tool calls; personas only for owned domains or long work.
+12. Stock before custom | Stock containers, tools, plugins & versions first. Configure -> integrate -> extend;
+    customise only what stock cannot do.
+```
 
 ## Six personas and board ownership
 
