@@ -115,6 +115,12 @@ messages, the four tool schemas and exactly one
 The runner retains all forty raw responses even if measured native prompt usage
 exceeds 2000 tokens. It scores the revised recovery rule separately from the
 unchanged historical labels and lax historical answer-versus-handoff rubric.
+Owner-policy routing accepts direct time/date answers grounded in the captured
+native temporal context; `exactToolRoutingScore` separately requires the time
+tool. The frozen template reuses its captured clock across all phrases, so
+these answers do not establish live-clock freshness. Preserve original raw
+scores and publish post-hoc policy audits separately rather than rewriting
+historical evidence.
 Plain text that resembles a tool call is not a tool call; bridge-only output
 is not a handoff. At least 38/40, actual prompt usage <=2000 and a qualified
 native handoff are required. No 8B fallback is run.

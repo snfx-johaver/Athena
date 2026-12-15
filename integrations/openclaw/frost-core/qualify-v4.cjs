@@ -181,7 +181,41 @@ async function offlineControls() {
   assert.equal(target.config.agents.entries['frost-voice'].contextInjection, 'never');
   assert.equal(PHRASES.filter(([language]) => language === 'nl').length, 20);
   assert.equal(PHRASES.filter(([language]) => language === 'en').length, 20);
+  const clockCapture = { payload: { messages: [
+    { role: 'user', content: '[Tue 2026-12-15 08:44 GMT+1] FROST_S2_FROZEN40_PLACEHOLDER' },
+    { role: 'user', content: 'OpenClaw runtime context:\nCurrent date: 2026-12-15' },
+  ] } };
+  assert(groundedTimeAnswer({ content: 'The current time is 08:44 GMT+1.' }, clockCapture, 'What time is it?'));
+  assert(groundedTimeAnswer({ content: 'Vandaag is het 15 december 2026.' }, clockCapture, 'Welke datum is het vandaag?'));
+  assert(!groundedTimeAnswer({ content: 'The current time is 08:45.' }, clockCapture, 'What time is it?'));
+  assert(!groundedTimeAnswer({ content: 'The current time is 08:44 UTC.' }, clockCapture, 'What time is it?'));
+  assert(!groundedTimeAnswer({ content: 'handoff_to_mind({"task":"08:44"})' }, clockCapture, 'What time is it?'));
+  assert(!groundedTimeAnswer({ content: 'It is 08:44.' }, { payload: { messages: [] } }, 'What time is it?'));
   console.log('Offline config/policy controls passed; no model routing score is implied.');
+}
+
+function groundedTimeAnswer(message, capture, phrase) {
+  if (message?.tool_calls?.length || typeof message?.content !== 'string'
+      || /handoff_to_mind|sessions_spawn|tool_calls/.test(message.content)) return false;
+  const messages = capture.payload.messages;
+  const clock = messages.find(item => item.role === 'user'
+    && typeof item.content === 'string' && item.content.includes('FROST_S2_FROZEN40_PLACEHOLDER'))
+    ?.content.match(/^\[[A-Za-z]{3} (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) (GMT[+-]\d{1,2})\]/);
+  const date = messages.find(item => item.role === 'user' && typeof item.content === 'string'
+    && item.content.startsWith('OpenClaw runtime context:'))
+    ?.content.match(/Current date: (\d{4}-\d{2}-\d{2})/)?.[1];
+  if (!clock || date !== clock[1]) return false;
+  const answer = message.content.toLowerCase();
+  if (/date|datum/i.test(phrase)) {
+    const instant = new Date(`${date}T12:00:00Z`);
+    const formats = ['nl-NL', 'en-GB', 'en-US'].map(locale =>
+      new Intl.DateTimeFormat(locale, { timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric' }).format(instant));
+    return [date, ...formats].some(value => answer.includes(value.toLowerCase()));
+  }
+  const offset = answer.match(/\b(?:gmt|utc)([+-]\d{1,2})\b/);
+  return new RegExp(`\\b${clock[2]}\\b`).test(answer)
+    && (!offset || offset[1] === clock[3].slice(3))
+    && (!/\b(?:gmt|utc)\b(?![+-])/.test(answer) || Number(clock[3].slice(3)) === 0);
 }
 
 function classify(message) {
@@ -250,17 +284,23 @@ async function routeSmoke({ url, model, output, nativeRequestFile }) {
     const message = response.choices?.[0]?.message;
     const actual = classify(message);
     const expectedRecovery = RECOVERY_EXPECTED[rows.length];
-    const correct = actual === expectedRecovery;
+    const exactToolCorrect = actual === expectedRecovery;
+    const groundedDirectTime = expectedRecovery === 'time'
+      && groundedTimeAnswer(message, capture, phrase);
+    const correct = exactToolCorrect || groundedDirectTime;
     const historicalCorrect = actual !== 'invalid'
       && (expected === 'handoff' ? actual === 'handoff' : actual !== 'handoff');
-    rows.push({ language, phrase, expected, expectedRecovery, actual, correct, historicalCorrect, message, response,
+    rows.push({ language, phrase, expected, expectedRecovery, actual, correct, exactToolCorrect,
+      groundedDirectTime, historicalCorrect, message, response,
       promptTokens: response.usage.prompt_tokens, promptBudgetPass: response.usage.prompt_tokens <= 2000 });
     console.log(JSON.stringify({ index: rows.length, model, expected, actual, correct }));
   }
   const score = rows.filter(row => row.correct).length;
   const promptBudgetPass = rows.every(row => row.promptBudgetPass);
-  const report = { model, rubric: 'recovery-v1:greetings-time-weather-clarification-only',
+  const report = { model, rubric: 'recovery-v2:owner-policy-grounded-native-time',
     score, total: 40, promptBudgetPass, compactHandoffSchemaPresent: true,
+    exactToolRoutingScore: rows.filter(row => row.exactToolCorrect).length,
+    temporalContext: 'Frozen native clock reused across phrases; no live freshness qualification',
     nativeHandoffQualified: capture.handoffQualification?.passed === true,
     historicalRoutingScore: rows.filter(row => row.historicalCorrect).length,
     historicalExactToolScore: rows.filter(row => row.actual === row.expected).length, rows };
@@ -283,4 +323,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { PHRASES, RECOVERY_EXPECTED, TOOLS, routeSmoke, classify, offlineControls };
+module.exports = { PHRASES, RECOVERY_EXPECTED, TOOLS, routeSmoke, classify, groundedTimeAnswer, offlineControls };
