@@ -29,7 +29,7 @@ let gatewayCalls = 0;
 let lastOptions;
 
 const supervisor = {
-  async beginLiveTurn(input) {
+  async registerNativeRun(input) {
     const lease = { input, ended: false, readyCount: 0, signal: input.signal,
       ready() { this.readyCount++; },
       async end(hold) { this.ended = true; this.hold = hold; } };
@@ -52,6 +52,9 @@ async function openclaw(options) {
     async request(method, params) {
       rpc.push({ method, params });
       if (method === 'sessions.describe') return { session };
+      if (method === 'agent.wait') return { runId: options.reservedRunId, status: 'ok',
+        terminalReceipt: { runId: options.reservedRunId, sessionId: session.sessionId },
+        terminalReply: { disposition: 'visible', text: 'Stub Frost answer.' } };
       if (method === 'sessions.create') {
         session = { key: params.key, sessionId: crypto.randomUUID(), agentId: params.agentId };
         return { ok: true, key: params.key, sessionId: session.sessionId, runStarted: false };
@@ -117,19 +120,13 @@ async function main() {
     agentFabricService: { async readTask(id, owner) {
       assert.equal(id, taskId); assert.equal(owner, 'owner'); return voiceTask;
     } },
-    require(name) {
-      assert.equal(name, './lib/taskSupervisor');
-      return { taskSupervisor: { async runModelCall(input, run) {
-        assert.equal(input.priority, 'task');
-        return run({ request: input.request, ready() {} });
-      } } };
-    },
     getGatewayEnv: () => ({}), pkg: { version: 'test' },
     async runOpenclawConversation(input) {
       phrasing.push(input);
       assert.equal(input.agentId, 'frost-voice');
       assert.equal(input.backgroundTask, true);
-      assert.equal(typeof input.supervisorLease.ready, 'function');
+      assert.equal(input.supervisorLease, undefined, 'the conversation owns wording run registration');
+      assert.equal(input.liveRequestKey, 'task-voice:' + taskId);
       return { ok: true, text: 'Fresh Frost wording.' };
     },
   });
@@ -227,6 +224,13 @@ async function main() {
   assert.equal(leases.length, leaseCount, 'adapter-owned admission is not acquired twice');
   assert.ok(borrowedReady > 0);
   assert.equal(borrowedEnded, false, 'the owner, not the conversation, ends an adapter lease');
+  const wordingRunId = crypto.randomUUID();
+  assert.equal((await openclaw({ reservedRunId: wordingRunId, sessionId: 'wording-registration',
+    agentId: 'frost-voice', backgroundTask: true,
+    messages: [{ role: 'user', content: 'Phrase the authoritative task result.' }] })).ok, true);
+  assert.equal(leases.at(-1).input.priority, 'task');
+  assert.equal(leases.at(-1).input.runId, wordingRunId);
+  assert.equal(leases.at(-1).input.sessionKey, sessionKeyFor('wording-registration', 'frost-voice'));
   checkProgress = true;
   assert.equal((await openclaw({ reservedRunId: crypto.randomUUID(), sessionId: 'progress-control',
     agentId: 'frost-voice', messages: [{ role: 'user', content: 'Progress control.' }] })).ok, true);
