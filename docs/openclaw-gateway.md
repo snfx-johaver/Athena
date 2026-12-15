@@ -97,11 +97,15 @@ classifier.
 
 When migrating `main` to a new `frost-mind`, both configuration and staging
 leave `agentDir` unset so stock OpenClaw resolves a directory owned by the new
-agent ID. Never reuse `main`'s agent database or copy its credentials. An
-already-existing `frost-mind.agentDir` is preserved. Per-agent model overrides
-for the new mind and voice agents are assigned explicitly; legacy job-owner
-entries retain their existing model, utility model, workspace, provider
-overrides and required provider definitions.
+agent ID. The target gives `frost-mind` an explicit
+`${runtimeRoot}/workspaces/frost-mind` workspace and writes its `AGENTS.md`
+there, while leaving the source default workspace unchanged for legacy owners.
+Only missing skill assets are copied from source workspaces; existing guidance
+is not overwritten. Never reuse `main`'s agent database or copy its credentials.
+An already-existing `frost-mind.agentDir` is preserved. Per-agent model
+overrides for the new mind and voice agents are assigned explicitly; legacy
+job-owner entries retain their existing model, utility model, workspace,
+provider overrides and required provider definitions.
 
 `ingress-replies.mjs` uses the supported `before_agent_reply` hook for fixed
 clock/current-weather replies without dispatching a new run, invoking a model,
