@@ -503,7 +503,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert(!f.calls.some(call => call.method === 'chat.send'));
   });
   await check('Code turns use the configured Quick budget without changing chat', async () => {
-    const f = fixture({ describe: { session: { key: sessionKeyFor('official-fixture'),
+    const f = fixture({ describe: { session: { key: sessionKeyFor('official-fixture', 'main'),
       sessionId: 'physical-session', workspaceDir: '/fixture', worktree: true } } });
     f.task.repository_context.nativeAgent.envelope = { experience: 'code',
       codeContext: { projectId: '00000000-0000-4000-8000-000000000001' } };
