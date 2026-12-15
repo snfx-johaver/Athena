@@ -47,6 +47,16 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
         return { ok: true, key: params.key, sessionId: session.sessionId, runStarted: false };
       }
       if (method === 'chat.history' && history) return history;
+      if (method === 'chat.history' && spawnResult?.childSessionKey) return {
+        sessionKey: native.sessionKey, sessionId: 'physical-session', hasMore: false,
+        messages: [
+          { role: 'toolResult', toolName: 'sessions_spawn', toolCallId: 'fixture-call',
+            details: spawnResult, __openclaw: { runId: native.runId } },
+          { role: 'assistant', content: [{ type: 'subagent_completion' }],
+            subagentCompletions: [{ runId: spawnResult.runId, sessionKey: spawnResult.childSessionKey }],
+            __openclaw: { runId: 'requester-continuation' } },
+        ],
+      };
       if (method === 'status' && status) return status;
       if (method === 'sessions.steerTarget') return { target: steerTarget === undefined
         ? { sessionId: 'physical-session', runId: native.runId } : steerTarget };
@@ -154,37 +164,46 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
   });
   await check('delegated replies select the bound final receipt instead of interim acknowledgements', async () => {
     const text = 'There are 497 trailing zeros. The completed child result agrees with the independent check.';
-    const f = fixture({ progress: 'sessions_spawn', spawnResult: { status: 'accepted', runId: 'child-run' },
+    const f = fixture({ progress: 'sessions_spawn',
+      spawnResult: { status: 'accepted', runId: 'child-run', childSessionKey: 'native-child' },
       mutateChat(payload) {
+        payload.yielded = true;
         payload.message.content = [{ type: 'text', text: "I'll delegate this to the depth model.\n\n" + text }];
         return payload;
       },
-      terminalOutcome: { runId: 'reserved-run', status: 'ok',
-        terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
-        terminalReply: { disposition: 'visible', text } },
+      terminalOutcome: ({ runId }) => runId === 'reserved-run'
+        ? { runId, status: 'ok', yielded: true }
+        : { runId, status: 'ok',
+          terminalReceipt: { runId, sessionId: 'physical-session', terminalDisposition: 'visible' },
+          terminalReply: { disposition: 'visible', text } },
     });
     const deltas = [];
     const result = await f.run(event => { if (event.type === 'runtime.answer_delta') deltas.push(event); });
     assert.equal(result.ok, true);
     assert.equal(result.text, text);
-    assert.equal(result.nativeOutcome.evidenceSource, 'native-terminal-receipt');
+    assert.equal(result.nativeOutcome.evidenceSource, 'stock-requester-completion');
+    assert.equal(result.nativeOutcome.runId, 'reserved-run');
+    assert.equal(result.nativeOutcome.continuationRunId, 'requester-continuation');
     assert.ok(deltas.some(event => event.replace === true && event.text === text));
     assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
   });
   await check('delegated reply recovery rejects missing, hidden and foreign terminal receipts', async () => {
     for (const mutation of ['missing', 'hidden', 'foreign-run', 'foreign-session']) {
-      const terminalOutcome = { runId: 'reserved-run', status: 'ok',
-        terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
+      const terminalOutcome = { runId: 'requester-continuation', status: 'ok',
+        terminalReceipt: { runId: 'requester-continuation', sessionId: 'physical-session',
+          terminalDisposition: 'visible' },
         terminalReply: { disposition: 'visible', text: 'Completed answer.' } };
       if (mutation === 'missing') delete terminalOutcome.terminalReceipt;
       if (mutation === 'hidden') terminalOutcome.terminalReply.disposition = 'suppressed';
       if (mutation === 'foreign-run') terminalOutcome.terminalReceipt.runId = 'foreign-run';
       if (mutation === 'foreign-session') terminalOutcome.terminalReceipt.sessionId = 'foreign-session';
-      const f = fixture({ progress: 'sessions_spawn', terminalOutcome,
-        spawnResult: { status: 'accepted', runId: 'child-run' } });
+      const f = fixture({ progress: 'sessions_spawn',
+        terminalOutcome: ({ runId }) => runId === 'reserved-run'
+          ? { runId, status: 'ok', yielded: true } : terminalOutcome,
+        spawnResult: { status: 'accepted', runId: 'child-run', childSessionKey: 'native-child' } });
       const result = await f.run();
       assert.equal(result.ok, false, mutation);
-      assert.equal(result.code, 'native_outcome_unavailable', mutation);
+      assert.equal(result.code, 'native_continuation_unavailable', mutation);
       assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1, mutation);
     }
   });
@@ -484,7 +503,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert(!f.calls.some(call => call.method === 'chat.send'));
   });
   await check('Code turns use the configured Quick budget without changing chat', async () => {
-    const f = fixture({ describe: { session: { key: sessionKeyFor('official-fixture'),
+    const f = fixture({ describe: { session: { key: sessionKeyFor('official-fixture', 'main'),
       sessionId: 'physical-session', workspaceDir: '/fixture', worktree: true } } });
     f.task.repository_context.nativeAgent.envelope = { experience: 'code',
       codeContext: { projectId: '00000000-0000-4000-8000-000000000001' } };
@@ -671,7 +690,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       const rejected = fixture({ mutateChat: missing, terminalOutcome: invalid });
       assert.equal((await rejected.run()).ok, false);
       assert.equal(rejected.calls.filter(call => call.method === 'chat.send').length, 1);
-      assert.equal(rejected.calls.some(call => call.method === 'chat.history'), false);
+      assert.equal(rejected.calls.some(call => call.method === 'chat.history'), invalid.yielded === true);
     }
   });
   await check('empty native deltas do not claim first text and prompt accounting includes cache writes', async () => {

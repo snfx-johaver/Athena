@@ -1,4 +1,208 @@
-# OpenClaw gateway and Hermes: measured protocol notes
+# OpenClaw gateway
+
+## Original-turn continuation (stock 2026.12.5)
+
+ATHENA keeps the original `chat.send` session and run identity when a requester
+yields. It does not submit another turn or display a specialist's reply.
+The stock history projection exposes producer-confirmed `subagent_completion`
+cards: each names the exact child run/session pair, while `__openclaw.runId`
+names the requester execution receiving that completion. The adapter matches
+these to accepted `sessions_spawn` results in the same physical session,
+including successive completion batches and further requester delegation.
+
+A completion card is not an answer. All observed children must have returned,
+and `agent.wait` must retain the requester's visible final reply and matching
+physical-session terminal receipt. Only then is that answer delivered under the
+original ATHENA turn ID. Frost-mind text is buffered until this decision to keep
+an interim delegation bridge from becoming another spoken answer. No OpenClaw
+core patch, inferred run-ID naming scheme or model call is involved.
+
+The trusted outcome keeps `runId` as the original turn and records
+`continuationRunId`, `evidenceSource: "stock-requester-completion"` and
+`delegation: { status: "settled", attribution: "native-completion", children }`.
+Child outcomes remain explicit; a completed requester reply does not certify
+physical effects. Missing, truncated, mismatched or expired observations leave
+the task awaiting reconciliation, never complete and never automatically
+resubmitted. Recovery reads the same retained history/receipts, including when
+the original yielded run's volatile wait entry has expired.
+
+## Frost v4 native contract
+
+Chat and voice explicitly target `frost-voice`; no application intent router,
+persona picker or direct model call is involved. The eight native agents are
+`frost-voice`, `frost-mind`, `grid`, `hearth`, `atlas`, `nexus`, `forge`, `keeper`.
+The six legacy personas are removed from the native candidate. Existing board
+IDs/slugs, schedules, receipts, site sections and private source data survive
+reownership.
+
+`integrations/openclaw/frost-core/target.cjs` stages the candidate and merges
+workspace skill assets without overwriting conflicting files:
+
+```text
+node integrations/openclaw/frost-core/target.cjs resolved-private.json private-options.json new-private-stage
+```
+
+Run on the host that can read the original workspaces. Options explicitly name
+`runtimeRoot` (a new `/home/node/.openclaw/frost-native-*` directory), `mindUrl`,
+`voiceUrl`, `embeddingUrl` (OpenAI-compatible `/v1` URLs), `frontierModel`,
+`mode` (`local` or `frontier`), optional explicit `voiceModel`
+(`qwen3-4b-instruct-2507` only), and either private `guidance` containing both
+`FROST.md`/`VOICE.md` or `useGenericGuidance: true`. Keep all options, generated
+configuration and manifests private; generation is not activation. Native auth
+directories remain in place; credentials are never copied between agents.
+Stale skill collisions fail instead of silently choosing a version.
+
+`configureV4` selects `llama/qwen3.8-27b`, `llama-voice/qwen3-4b-instruct-2507`
+and `llama-embed/nomic-embed`. Voice has a **4096-token** model context (the
+8192 server context is shared across two slots); 27B requests have a 32768-token
+configured context. Per-agent native `params.maxTokens` is 1024, voice 512.
+Background thinking is `xhigh`, live thinking `low`, voice always `off`.
+Installed stock 2026.12.5 rejects `agents.defaults.contextTokens` and per-agent
+`subagents.maxSpawnDepth`; do not add them. Depth 2 belongs under
+`agents.defaults.subagents`. Model `contextWindow` is consumed by the native
+context-window resolver, not merely an application label. Frontier input budgets
+also require the task supervisor's request admission; local server capacities
+are not frontier limits.
+
+The stock subagent queue uses `maxConcurrent: 1`. The publisher's mandatory
+`before_model_request` hook awaits shared priority/live-hold admission through
+the authenticated `/api/frost/native-tasks/model-admissions` bridge for every
+actual provider request, including tool-loop continuations. Stock 2026.12.5
+awaits this hook and fails closed on errors. The candidate sets its supported
+per-hook deadline to 310 seconds, HTTP acquisition to 305 seconds and the app's
+queued acquisition deadline to 300 seconds. These are queue wait limits, not
+slot TTLs or running-call timeouts. Running calls always finish; a live turn
+holds only the next background call. Ordinary `model_call_ended` success or
+error releases admission. Shutdown does not release a still-running call.
+There is no mid-call cancellation, status polling or uncertain-settlement gate.
+This supplements the stock queue;
+it is not another task ledger or a model proxy. The stock request hook forbids
+changing model/tool surfaces, including tool descriptions and parameter schemas.
+Before native dispatch, the app verifies the loaded plugin using the read-only
+`snfx.modelAdmission.status` gateway method (version 2, enabled, hook
+`before_model_request`, protocol `native-tasks/model-admissions`). Missing,
+disabled or mismatched code fails closed; a configuration label is not proof.
+The loader requires explicit `hooks.allowModelRequest: true` and conversation
+access; `allowPromptModification: false` also blocks the hook, so readiness
+rejects that policy. Admission preserves the native provider payload; the app validates
+the provider's existing explicit output cap rather than adding OpenAI fields
+to other providers.
+
+Only the administrator changes global mode. Every agent uses the selected
+frontier model in frontier mode; FORGE always uses it. No automatic fallback.
+The graph worker's independently owned extraction/embedding settings stay local.
+The before-tool hook blocks delegation model/provider overrides. Voice may
+spawn only `frost-mind`; mind may spawn only the six personas. Other agents have
+no session tools. The current owner fallback uses stock `sessions_spawn` from
+voice's own requester-bound tool invocation, with `agentId: "frost-mind"` and
+`context: "isolated"`. Native Tool Search may defer it behind `dispatch_action`;
+its stock schema is not trimmed or replaced. There is no custom handoff alias,
+privileged Gateway route, owner-secret alias or application-side intent router.
+Keep protected HTTP tools protected.
+
+Voice answers only greetings and current time/date from supplied native runtime
+context. **Every other user turn** hands off once after a neutral bridge,
+including weather, simple facts, translation, jokes, thanks and clarification.
+Its supported prompt hook replaces only voice's system guidance; voice has
+no skills, staged workspace/bootstrap files or native memory injection.
+An accepted spawn is not an answer: voice ends the initial live turn rather
+than polling, then speaks the actual native child result at the next same-Chat
+pause. It must not invent an answer while waiting or hand the completion off
+again. The application supplies a **fresh physical
+voice session** each turn with only the last six plain dialogue turns, no old
+tool results. Mind uses Keeper context, plans, combines structured persona
+results and stops when evidence suffices. Lasting/security actions need
+`ask_user` approval through the existing native-to-app approval flow; unavailable
+approval support must not result in an action. Only HEARTH talks to Home
+Assistant. Both Frost bodies follow live source > Keeper fact > recall; native
+memory never writes to Keeper.
+
+`migrateJobs` accepts revisioned native job snapshots. It re-owns known generated
+jobs and rebuilds their messages for the exact retained board targets while
+preserving IDs, schedules, enabled state and receipts. Apply only the owner and
+message delta using the existing native revision-guarded writer; never replace
+the job store or replay work. Unknown/ambiguous targets fail for inspection.
+The app's S5 migration handles persisted board rows and history.
+
+### Native fallback qualification
+
+`node integrations/openclaw/frost-core/qualify-v4.cjs --offline` checks the
+candidate and failing spawn-policy controls; it produces **no routing score**.
+The current acceptance is ten mixed phrases: one greeting, one current
+time/date request and eight harmless read-only tasks. `NATIVE_PHRASES` exports
+the corpus. Run them through a real isolated stock Gateway with the exact 4B
+voice and 27B mind providers. Every handoff must have an executed native spawn,
+the child linked to its originating voice session, the actual child answer and
+native completion/final answer back in that same session. Also prove a permitted
+caller succeeds and a genuinely restricted caller is denied. An accepted run,
+bridge text or printed pseudo-call does not count.
+
+Measure **every actual voice model request** at no more than 2000 rendered
+tokens, including Tool Search expansions, tool continuations, supplied history
+and native result-return turns. Initial-prompt measurements alone do not qualify.
+Native transport controls with deterministic providers are provisional and
+must remain separate from real-model acceptance. There is no 38/40 gate or
+8B fallback. The standalone replay refuses to report current qualification:
+it cannot execute or observe a real native parent/child conversation.
+
+**Current candidate remains NO SHIP after three bounded CPU policy attempts.**
+The isolated deterministic-provider control proved real stock spawn lineage,
+child result and same-parent native completion/final reply; a signed
+`operator.read` device was denied `operator.write`. Real exact-4B attempt one
+answered a factual question directly (1370 prompt tokens). Attempt two spawned
+mind but invented/repeated an answer instead of relaying the child's result;
+its observed voice conversation requests used 1424, 1745 and **2294** tokens. Attempt three's
+compact ordered rules again answered directly (1238 tokens, independently
+matched by the served model's native template/tokenizer). These are failures,
+not a ten-turn acceptance result. No fourth policy attempt or GPU acceptance
+was run. App same-Chat delivery and the complete ten-turn real-27B run remain
+unqualified.
+
+### Historical frozen40 recovery
+
+The former compact `handoff_to_mind` implementation used `runtime.subagent.run`.
+Installed stock 2026.12.5 rejected its `current-requester` delivery from an
+ordinary tool invocation. That alias has been removed; its denial is historical,
+not a claim that stock `sessions_spawn` is unavailable.
+
+Use the explicit `--historical-frozen40` flag to replay the old 20 Dutch /
+20 English phrases. Set `FROST_VOICE_SMOKE_URL` to the exact served model's
+`/v1` endpoint. Optional
+`FROST_VOICE_SMOKE_OUTPUT` writes the complete responses to a new private evidence
+file. Set `FROST_VOICE_NATIVE_REQUEST_FILE`, not a schema-only fixture:
+it must contain the actual embedded `before_model_request` event, including
+messages, the four tool schemas and exactly one
+`FROST_S2_FROZEN40_PLACEHOLDER` user-message marker.
+The runner retains all forty raw responses even if measured native prompt usage
+exceeds 2000 tokens. It scores the revised recovery rule separately from the
+unchanged historical labels and lax historical answer-versus-handoff rubric.
+Owner-policy routing accepts direct time/date answers grounded in the captured
+native temporal context; `exactToolRoutingScore` separately requires the time
+tool. The frozen template reuses its captured clock across all phrases, so
+these answers do not establish live-clock freshness. Preserve original raw
+scores and publish post-hoc policy audits separately rather than rewriting
+historical evidence.
+Plain text that resembles a tool call is not a tool call; bridge-only output
+is not a handoff. The former 38/40 threshold and compact-handoff requirements
+in that historical report do not establish or gate current S2 qualification.
+Preserve the historical exact-tool 4B/8B scores (14/40 versus 16/40), lax
+scores (23/40 versus 16/40), and later exact-4B recovery's grounded-policy
+10/40 versus strict-tool 6/40 separately.
+
+Stock Tool Search adds `tool_search`, `tool_describe` and `dispatch_action`
+even with a restricted voice allowlist. Disabling it with
+`tools.toolSearch: false` is a **global** setting in the installed stock schema,
+not an agent setting. The disposable CPU capture used that override solely to
+measure the literal four-tool profile; the shared candidate preserves the
+operator's existing catalog configuration. Do not apply a global catalog change
+to the other seven agents or present that isolated four-tool measurement as a
+qualified shared-Gateway profile.
+
+Before activation, qualify effective inventory, app approval delivery, retained
+board receipts and native completion delivery as well as schema validation.
+Source/config controls do not establish deployed behavior.
+
+## Historical gateway and Hermes protocol notes
 
 Written so the next session does not repeat the discovery. Everything below was
 probed against the live services; where a claim is inferred rather than measured
