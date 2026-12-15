@@ -352,7 +352,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       ? { mode: 'agent', native_agent_id: 'fast', native_session_key: 'agent:fast:source',
         native_session_id: 'source-physical-session' } : null;
     const input = { turnId: '00000000-0000-4000-8000-000000000002', conversationId,
-      objective: 'Inspect the requested code change', mode: 'native-task', agentId: 'main' };
+      objective: 'Inspect the requested code change', mode: 'native-task', experience: 'agent', agentId: 'main' };
     const admitted = await nativeAgentContext(input, 'alice', readConversation);
     assert(admitted.context);
     const native = admitted.context.nativeAgent;
@@ -1042,6 +1042,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       ownsConversation: () => true,
       turn: { generation: 7 },
       clientTurnGeneration: 7,
+      clearNativeAdmissionTimer: () => {},
       task: { repository_context: { nativeAgent: { runId: 'owned-run' } } },
       taskMessage: {
         appendChild(node) { if (node) appended.push(node); },

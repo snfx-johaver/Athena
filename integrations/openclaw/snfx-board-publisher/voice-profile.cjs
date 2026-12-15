@@ -38,28 +38,46 @@ function registerVoiceProfile(api) {
   const turns = new Map();
   const enabled = () => api.runtime?.config?.current?.()?.plugins?.entries?.['snfx-board-publisher']
     ?.config?.greetingModelRouting === true;
+  const logHook = (hook, context, matchedGreeting, result) => {
+    const turnId = typeof context?.runId === 'string' && /^[a-z0-9_-]{1,128}$/i.test(context.runId)
+      ? context.runId : null;
+    api.logger.info?.(`Frost greeting hook ${JSON.stringify({ hook, turnId, matchedGreeting,
+      modelOverride: result?.modelOverride || null, toolsAllow: result?.toolsAllow ?? null })}`);
+  };
   api.on('before_model_resolve', (event, context) => {
-    if (!enabled()) return;
     const key = turnKey(context);
     const phrase = greetingPhrase(event.prompt);
-    if (!key || !phrase || event.attachments?.length) return;
-    for (const [id, turn] of turns) {
-      if (Date.now() - turn.startedAt > 600000) turns.delete(id);
+    let result;
+    if (enabled() && key && phrase && !event.attachments?.length) {
+      for (const [id, turn] of turns) {
+        if (Date.now() - turn.startedAt > 600000) turns.delete(id);
+      }
+      if (turns.size >= 1024 && !turns.has(key)) {
+        api.logger.error('Frost greeting routing capacity reached; retaining configured mind model');
+      } else {
+        turns.set(key, { phrase, startedAt: Date.now(), prepared: false });
+        result = { providerOverride: VOICE_PROVIDER, modelOverride: VOICE_MODEL, fallbacksOverride: [] };
+      }
     }
-    if (turns.size >= 1024 && !turns.has(key)) {
-      api.logger.error('Frost greeting routing capacity reached; retaining configured mind model');
-      return;
-    }
-    turns.set(key, { phrase, startedAt: Date.now(), prepared: false });
-    return { providerOverride: VOICE_PROVIDER, modelOverride: VOICE_MODEL, fallbacksOverride: [] };
+    logHook('before_model_resolve', context, Boolean(phrase), result);
+    return result;
   }, { priority: 1000 });
   api.on('before_prompt_build', (event, context) => {
-    if (context?.agentId === 'frost-voice') return { systemPrompt: VOICE_PROMPT, toolsAllow: [] };
-    const turn = turns.get(turnKey(context));
-    if (!turn) return;
-    const current = Object.hasOwn(event, 'currentUserMessage') ? event.currentUserMessage : event.prompt;
-    turn.prepared = enabled() && greetingPhrase(current) === turn.phrase;
-    return { systemPrompt: VOICE_PROMPT, toolsAllow: [] };
+    let result;
+    let matchedGreeting = false;
+    if (context?.agentId === 'frost-voice') {
+      result = { systemPrompt: VOICE_PROMPT, toolsAllow: [] };
+    } else {
+      const turn = turns.get(turnKey(context));
+      if (turn) {
+        const current = Object.hasOwn(event, 'currentUserMessage') ? event.currentUserMessage : event.prompt;
+        turn.prepared = enabled() && greetingPhrase(current) === turn.phrase;
+        matchedGreeting = turn.prepared;
+        result = { systemPrompt: VOICE_PROMPT, toolsAllow: [] };
+      }
+    }
+    logHook('before_prompt_build', context, matchedGreeting, result);
+    return result;
   }, { priority: 1000 });
   // This stock boundary can rewrite content, not the already-authorized tool/model surface.
   api.on('before_model_request', (event, context) => {
