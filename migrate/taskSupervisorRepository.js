@@ -28,6 +28,16 @@ function createTaskSupervisorRepository(pool) {
   }
 
   return {
+    async snapshot() {
+      const { rows } = await pool.query(
+        `SELECT
+           COUNT(*) FILTER (WHERE priority = 0 AND state IN ('queued','running','cancel_requested','unknown'))::int AS live,
+           COUNT(*) FILTER (WHERE priority > 0 AND (state IN ('running','unknown')
+             OR state = 'cancel_requested' AND started_at IS NOT NULL))::int AS background,
+           COUNT(*) FILTER (WHERE state = 'queued')::int AS queued
+         FROM frost_model_admissions WHERE state <> 'finished'`);
+      return rows[0];
+    },
     async create({ id, priority, requestKey, revision }) {
       return locked(async client => {
         if (requestKey && revision !== undefined) {

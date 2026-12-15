@@ -43,9 +43,17 @@ test('shared PostgreSQL fake-endpoint priority smoke', { timeout: 20000 }, async
       res.once('close', () => { activeBackground -= 1; });
     }
     requests.set(body.tag, () => {
+      if (body.tag === 'live-streaming') {
+        res.end('"live-streaming"}');
+        return;
+      }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ answer: body.tag }));
     });
+    if (body.tag === 'live-streaming') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"answer":');
+    }
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -88,6 +96,8 @@ test('shared PostgreSQL fake-endpoint priority smoke', { timeout: 20000 }, async
     const live = run(1, 'live', 'live');
     await waitStarted('live');
     assert(Date.now() - liveStarted < 1000, 'live bypasses an already running background model call');
+    assert.deepEqual(await supervisors[0].sharedSnapshot(), { live: 1, background: 1, queued: 1 },
+      'the shared snapshot observes live work admitted by another supervisor instance');
     const next = run(0, 'board-next', 'board');
     await waitQueued(2);
     release('board-first');
@@ -122,6 +132,40 @@ test('shared PostgreSQL fake-endpoint priority smoke', { timeout: 20000 }, async
     assert(Date.now() - waitStart >= 2000, 'cancellation only occurs after the live wait exceeds two seconds');
     release('live-waiting');
     await waitingLive;
+
+    const streamingBackground = run(0, 'board-streaming', 'board');
+    await waitStarted('board-streaming');
+    let firstDelta;
+    const progressed = new Promise(resolve => { firstDelta = resolve; });
+    const streamingLive = supervisors[1].runModelCall({
+      priority: 'live', signal: cleanup.signal,
+      request: { messages: [{ role: 'user', content: 'stream' }], tag: 'live-streaming' },
+    }, async ({ request, signal, ready }) => {
+      const response = await fetch(endpoint, { method: 'POST', body: JSON.stringify(request), signal });
+      const reader = response.body.getReader();
+      const first = await reader.read();
+      assert.equal(Buffer.from(first.value).toString('utf8'), '{"answer":');
+      await ready();
+      firstDelta();
+      const chunks = [first.value];
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        chunks.push(chunk.value);
+      }
+      return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    });
+    calls.push(streamingLive);
+    streamingLive.catch(() => {});
+    await progressed;
+    await delay(2150);
+    assert.equal((await db.query(
+      "SELECT state FROM frost_model_admissions WHERE priority = 2 AND state <> 'finished'")).rows[0].state,
+    'running', 'a live turn already streaming for over two seconds does not cancel background work');
+    release('board-streaming');
+    await streamingBackground;
+    release('live-streaming');
+    await streamingLive;
 
     const stale = run(0, 'live-stale', 'live', { requestKey: 'owner:conversation', revision: 'old' });
     const staleRejected = assert.rejects(stale, /request_superseded/);
