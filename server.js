@@ -110,7 +110,10 @@ const {
 const { assessTranscription } = require('./lib/speechEvidence');
 const elevenlabsSpeech = require('./lib/elevenlabsSpeech');
 const azureSpeech = require('./lib/azureSpeech');
-const { transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage } = require('./lib/transcriptionLanguage');
+const {
+  transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage,
+  detectedSpeechLanguage, ttsLanguage,
+} = require('./lib/transcriptionLanguage');
 const { sanitiseAcoustics, sanitiseTurnSource } = require('./lib/turnAcoustics');
 const { previewText } = require('./lib/logPreview');
 const { sanitiseWakeWordReport } = require('./lib/wakeWordReport');
@@ -9045,6 +9048,7 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
       provider,
       fallback: fallbackReason ? { from: sttRoute, reason: fallbackReason } : null,
       text: verdict.text,
+      language: verdict.keep ? detectedSpeechLanguage(data.language) : null,
       // Reported so a client can show why a turn produced nothing, and so this
       // is observable in the browser rather than only in a server log.
       speech: verdict.evidence || null,
@@ -9095,6 +9099,12 @@ app.post('/api/ai/wake-word-report', aiLimiter, requireAuth, (req, res) => {
 // Text-to-speech — self-hosted voices, OpenAI or ElevenLabs
 app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   const { model, input, voice, speed } = req.body;
+  let language;
+  try {
+    language = ttsLanguage(req.body.language);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
   const rawWakeTrace = req.body.wakeTrace;
   const wakeTrace = rawWakeTrace && typeof rawWakeTrace === 'object'
     && typeof rawWakeTrace.runId === 'string'
@@ -9301,7 +9311,7 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
           body: JSON.stringify({
             text: String(input).slice(0, 5000),
             speaker_wav: voiceName,
-            language: 'en',
+            language,
           }),
         });
         if (!resp.ok) return { resp, ok: false };
@@ -10219,7 +10229,7 @@ initData().then(async () => {
       const whisperUrl = `${wsBase}/v1/audio/transcriptions`
         + `?model=${encodeURIComponent(model)}`
         + (language ? `&language=${encodeURIComponent(language)}` : '')
-        + '&response_format=json';
+        + '&response_format=verbose_json';
       const sessionId = `browser-talk-${crypto.randomUUID()}`;
       const dialogue = [];
 
@@ -10254,7 +10264,7 @@ initData().then(async () => {
             body: JSON.stringify({
               text: String(text).slice(0, 5000),
               speaker_wav: integrations.coquiSpeaker || 'frost',
-              language: 'en',
+              language: ttsLanguage(options.language),
             }),
           });
           if (!response.ok) {
