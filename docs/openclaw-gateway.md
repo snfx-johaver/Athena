@@ -67,24 +67,22 @@ frontier model in frontier mode; FORGE always uses it. No automatic fallback.
 The graph worker's independently owned extraction/embedding settings stay local.
 The before-tool hook blocks delegation model/provider overrides. Voice may
 spawn only `frost-mind`; mind may spawn only the six personas. Other agents have
-no session tools. The compact candidate `handoff_to_mind({task:"..."})` fixes
-the target to `frost-mind` through stock `runtime.subagent.run`, with native
-idempotency and requester-bound completion delivery. It supplies no owner
-credentials, model override or application-side task router.
-**It is not qualified:** installed stock 2026.12.5 rejects
-`completionDelivery: "current-requester"` from an ordinary tool invocation;
-that option requires an active requester-bound plugin hook. An authenticated
-real Gateway tool control reproduced that denial, while an `operator.read`
-caller was denied before tool execution. Do not expose protected Gateway
-methods globally or treat a schema/acceptance-shaped response as a handoff.
+no session tools. The current owner fallback uses stock `sessions_spawn` from
+voice's own requester-bound tool invocation, with `agentId: "frost-mind"` and
+`context: "isolated"`. Native Tool Search may defer it behind `dispatch_action`;
+its stock schema is not trimmed or replaced. There is no custom handoff alias,
+privileged Gateway route, owner-secret alias or application-side intent router.
+Keep protected HTTP tools protected.
 
-Voice's required four tools are `web_search`, `weather`, `time`, `handoff_to_mind`.
-Its supported prompt hook replaces only the voice system guidance; voice has
+Voice answers only greetings and current time/date from supplied native runtime
+context. **Every other user turn** hands off once after a neutral bridge,
+including weather, simple facts, translation, jokes, thanks and clarification.
+Its supported prompt hook replaces only voice's system guidance; voice has
 no skills, staged workspace/bootstrap files or native memory injection.
-It answers only greetings, time, weather and one-line clarifications.
-Everything else, including current public facts and uncertainty, hands off.
-It hands work off once after a neutral bridge and reports
-an unreachable mind in one line. The application supplies a **fresh physical
+An accepted spawn is not an answer: voice ends the initial live turn rather
+than polling, then speaks the actual native child result at the next same-Chat
+pause. It must not invent an answer while waiting or hand the completion off
+again. The application supplies a **fresh physical
 voice session** each turn with only the last six plain dialogue turns, no old
 tool results. Mind uses Keeper context, plans, combines structured persona
 results and stops when evidence suffices. Lasting/security actions need
@@ -100,12 +98,49 @@ message delta using the existing native revision-guarded writer; never replace
 the job store or replay work. Unknown/ambiguous targets fail for inspection.
 The app's S5 migration handles persisted board rows and history.
 
-### Routing qualification
+### Native fallback qualification
 
 `node integrations/openclaw/frost-core/qualify-v4.cjs --offline` checks the
 candidate and failing spawn-policy controls; it produces **no routing score**.
-The same runner without `--offline` runs the frozen 20 Dutch / 20 English
-phrases against the exact served 4B model. Set `FROST_VOICE_SMOKE_URL` to its
+The current acceptance is ten mixed phrases: one greeting, one current
+time/date request and eight harmless read-only tasks. `NATIVE_PHRASES` exports
+the corpus. Run them through a real isolated stock Gateway with the exact 4B
+voice and 27B mind providers. Every handoff must have an executed native spawn,
+the child linked to its originating voice session, the actual child answer and
+native completion/final answer back in that same session. Also prove a permitted
+caller succeeds and a genuinely restricted caller is denied. An accepted run,
+bridge text or printed pseudo-call does not count.
+
+Measure **every actual voice model request** at no more than 2000 rendered
+tokens, including Tool Search expansions, tool continuations, supplied history
+and native result-return turns. Initial-prompt measurements alone do not qualify.
+Native transport controls with deterministic providers are provisional and
+must remain separate from real-model acceptance. There is no 38/40 gate or
+8B fallback. The standalone replay refuses to report current qualification:
+it cannot execute or observe a real native parent/child conversation.
+
+**Current candidate remains NO SHIP after three bounded CPU policy attempts.**
+The isolated deterministic-provider control proved real stock spawn lineage,
+child result and same-parent native completion/final reply; a signed
+`operator.read` device was denied `operator.write`. Real exact-4B attempt one
+answered a factual question directly (1370 prompt tokens). Attempt two spawned
+mind but invented/repeated an answer instead of relaying the child's result;
+its observed voice conversation requests used 1424, 1745 and **2294** tokens. Attempt three's
+compact ordered rules again answered directly (1238 tokens, independently
+matched by the served model's native template/tokenizer). These are failures,
+not a ten-turn acceptance result. No fourth policy attempt or GPU acceptance
+was run. App same-Chat delivery and the complete ten-turn real-27B run remain
+unqualified.
+
+### Historical frozen40 recovery
+
+The former compact `handoff_to_mind` implementation used `runtime.subagent.run`.
+Installed stock 2026.12.5 rejected its `current-requester` delivery from an
+ordinary tool invocation. That alias has been removed; its denial is historical,
+not a claim that stock `sessions_spawn` is unavailable.
+
+Use the explicit `--historical-frozen40` flag to replay the old 20 Dutch /
+20 English phrases. Set `FROST_VOICE_SMOKE_URL` to the exact served model's
 `/v1` endpoint. Optional
 `FROST_VOICE_SMOKE_OUTPUT` writes the complete responses to a new private evidence
 file. Set `FROST_VOICE_NATIVE_REQUEST_FILE`, not a schema-only fixture:
@@ -122,18 +157,20 @@ these answers do not establish live-clock freshness. Preserve original raw
 scores and publish post-hoc policy audits separately rather than rewriting
 historical evidence.
 Plain text that resembles a tool call is not a tool call; bridge-only output
-is not a handoff. At least 38/40, actual prompt usage <=2000 and a qualified
-native handoff are required. No 8B fallback is run.
+is not a handoff. The former 38/40 threshold and compact-handoff requirements
+in that historical report do not establish or gate current S2 qualification.
+Preserve the historical exact-tool 4B/8B scores (14/40 versus 16/40), lax
+scores (23/40 versus 16/40), and later exact-4B recovery's grounded-policy
+10/40 versus strict-tool 6/40 separately.
 
 Stock Tool Search adds `tool_search`, `tool_describe` and `dispatch_action`
-even when the voice allowlist names only four capabilities. Disabling it with
+even with a restricted voice allowlist. Disabling it with
 `tools.toolSearch: false` is a **global** setting in the installed stock schema,
 not an agent setting. The disposable CPU capture used that override solely to
 measure the literal four-tool profile; the shared candidate preserves the
-operator's existing catalog configuration. Its exact production four-tool
-inventory is therefore **not qualified**. Do not apply a global catalog change
-to the other seven agents or present that isolated measurement as a qualified
-shared-Gateway profile.
+operator's existing catalog configuration. Do not apply a global catalog change
+to the other seven agents or present that isolated four-tool measurement as a
+qualified shared-Gateway profile.
 
 Before activation, qualify effective inventory, app approval delivery, retained
 board receipts and native completion delivery as well as schema validation.

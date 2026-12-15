@@ -56,9 +56,9 @@ function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = fals
     retainedAgents: Object.keys(config.agents.entries), personas: PERSONAS.map(persona => persona.id),
     assetMoves, credentialCopies: [],
     mode: options.mode || 'local',
-    handoff: 'handoff_to_mind requests fixed frost-mind through stock runtime.subagent.run/current-requester; rejects missing native requester/delivery authority',
+    handoff: 'stock sessions_spawn from the frost-voice requester turn; isolated frost-mind only, native completion back to the same parent session',
     voiceProfile: 'publisher before_prompt_build systemPrompt; no staged workspace files, skills or memory injection',
-    voiceQualification: 'NO SHIP until exact four-tool inventory under the intended shared Gateway config, native requester/completion controls, frozen40 and rendered prompt <=2000 tokens qualify',
+    voiceQualification: 'NO SHIP until native positive/denied requester controls, ten mixed turns with eight returned child results, and actual voice prompts <=2000 tokens qualify',
     dialogue: 'fresh physical frost-voice session per turn; last 6 plain dialogue turns supplied by ATHENA',
     boardPolicy: 'preserve existing IDs/slugs/history; re-own through the app migration',
     schedulerPolicy: 'revision-guard existing jobs; preserve IDs, schedules, enabled state and receipts',
@@ -70,7 +70,7 @@ function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = fals
       'Validate generated config with the installed stock OpenClaw schema; verify effective tool inventories.',
       'Apply existing job owner/message patches with configRevision guards; never recreate/replay jobs.',
       'Confirm native ask_user approvals reach ATHENA before lasting or security actions.',
-      'Run the frozen 40-phrase exact 4B recovery smoke under the explicit recovery rubric; no automatic 8B fallback.',
+      'Run ten native turns: greeting/time-date locally and eight harmless handoffs with actual results returned to the same voice session; no 38/40 gate or 8B fallback.',
     ],
   } };
 }

@@ -114,7 +114,7 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
       entry.skills = [];
       entry.contextInjection = 'never';
       entry.memory = { search: { enabled: false } };
-      entry.tools = { allow: ['web_search', 'weather', 'time', 'handoff_to_mind'],
+      entry.tools = { allow: ['sessions_spawn'],
         codeMode: { enabled: false } };
     } else {
       if (id === 'frost-mind') {
