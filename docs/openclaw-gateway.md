@@ -12,6 +12,27 @@ nowhere else.
 
 ---
 
+## Dutch and English speech output
+
+The recorded transcription endpoint returns `language: "nl"` or `"en"` from
+the STT result (including Whisper's full language names). Missing or unsupported
+detection is returned as `null`, not guessed from the answer text. Voice turns
+retain this language on their timing context; the chat microphone also passes
+its detected language to the voice controller. Both paths snapshot it for native,
+streaming and buffered speech so later turns cannot change queued chunks.
+The realtime Talk adapter likewise carries the transcript language into its
+turn's synthesis options. Both XTTS request paths send that language instead
+of a fixed English value.
+
+`POST /api/ai/tts` accepts a Dutch or English `language`; an explicit unknown
+value fails with HTTP 400. Omitted language preserves English for existing
+non-transcription callers. This changes speech pronunciation only, not agent
+routing or factual-answer authority. Realtime streams with an enabled-language
+allowlist reject transcripts without verifiable language; legacy unrestricted
+streams retain English when no language metadata is supplied.
+Actual bilingual audio acceptance belongs
+to the S7 live run; offline smoke does not establish perceptual voice quality.
+
 ## Removing a saved Hermes credential
 
 The existing session-authenticated, CSRF-protected
