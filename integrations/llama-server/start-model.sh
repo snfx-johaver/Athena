@@ -10,7 +10,7 @@ case "${1:-}" in
         esac
         set -- --port 8081 --alias qwen3.8-27b -np 2 --kv-unified \
             -c 65536 -fa on --metrics --cache-type-k f16 \
-            --cache-type-v "${FROST_27B_CACHE_TYPE_V:-q8_0}"
+            --cache-type-v "${FROST_27B_CACHE_TYPE_V:-q8_0}" -lv 4
         case "${FROST_27B_UBATCH_SIZE:-256}" in
             256|128) set -- "$@" -ub "${FROST_27B_UBATCH_SIZE:-256}" ;;
             *) echo "FROST_27B_UBATCH_SIZE must be 256 or 128" >&2; exit 1 ;;
@@ -28,7 +28,7 @@ case "${1:-}" in
             *) echo "Unsupported FROST_VOICE_MODEL_ID" >&2; exit 1 ;;
         esac
         set -- --port 8082 --alias "$voice_model" \
-            -np 2 --no-kv-unified -c 8192 -fa on \
+            -np 2 --no-kv-unified -c 8192 -fa on -lv 4 \
             --chat-template-kwargs '{"enable_thinking":false}'
         ;;
     embed)

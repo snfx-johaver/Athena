@@ -226,6 +226,10 @@ twice to 27B and requires cached tokens plus a greater-than-20% latency reductio
 Run that comparison without concurrent inference. Record actual timings and
 GPU memory with **all** models plus Whisper and XTTS loaded; require at least
 2.5 GiB free. A healthy process alone does not prove capacity or prompt caching.
+Both chat processes use stock `-lv 4`: this pinned llama.cpp revision maps
+native INFO allocation messages to trace level 4, suppressing the required
+`llama_kv_cache` startup lines at the default level 3. Missing allocation logs
+must still fail the smoke; health and successful inference do not replace them.
 
 Recovery starts with `FROST_27B_CACHE_TYPE_V=q8_0` and
 `FROST_27B_UBATCH_SIZE=256`. Only if that 27B startup OOMs may the controller
