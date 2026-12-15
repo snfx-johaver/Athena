@@ -61,8 +61,12 @@ def main():
     # A unique, long system prefix makes the cold/warm comparison meaningful.
     prefix = f"Runtime smoke {time.time_ns()}. " + (
         "You are a concise assistant. Preserve the supplied context. " * 256)
-    prompt = (f"<|im_start|>system\n{prefix}<|im_end|>\n"
-              "<|im_start|>user\nSay ready.<|im_end|>\n<|im_start|>assistant\n")
+    prompt = request(8081, "/apply-template", {
+        "messages": [{"role": "system", "content": prefix},
+                     {"role": "user", "content": "Say ready."}],
+        "chat_template_kwargs": {"enable_thinking": False},
+    })["prompt"]
+    require(isinstance(prompt, str) and bool(prompt), "Empty native chat template")
     samples = []
     for _ in range(2):
         started = time.monotonic()

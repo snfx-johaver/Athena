@@ -29,6 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates libgomp1 libssl3t64 python3 supervisor \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/build/bin/llama-server /usr/local/bin/llama-server
+COPY --from=build /src/LICENSE /usr/share/doc/llama.cpp/LICENSE
 COPY start-model.sh /usr/local/bin/start-model
 COPY supervisord.conf /etc/frost/supervisord.conf
 COPY smoke.py /opt/frost/smoke.py
