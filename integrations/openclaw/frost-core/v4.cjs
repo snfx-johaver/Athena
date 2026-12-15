@@ -69,10 +69,13 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
     models: [model(voiceModel, 4096, false)] };
   providers['llama-embed'] = { baseUrl: endpoint(embeddingUrl), api: 'openai-completions',
     models: [model('nomic-embed', 8192, false)] };
-  delete providers.ollama;
   const localMind = 'llama/qwen3.8-27b';
   const localVoice = `llama-voice/${voiceModel}`;
   const defaults = record(config.agents.defaults, 'agents.defaults');
+  const legacyDefaultModel = defaults.model === undefined ? undefined : structuredClone(defaults.model);
+  const legacyDefaultUtilityModel = defaults.utilityModel === undefined
+    ? legacyDefaultModel : structuredClone(defaults.utilityModel);
+  const legacyDefaultWorkspace = defaults.workspace;
   defaults.model = { primary: localMind, fallbacks: [] };
   defaults.utilityModel = { ...defaults.model };
   defaults.thinkingDefault = 'high';
@@ -81,9 +84,6 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
     maxSpawnDepth: 2, maxConcurrent: 1, allowAgents: [], requireAgentId: true };
   defaults.systemAgent = { agentId: 'frost-mind' };
   delete defaults.promptCacheKeepWarm;
-  for (const key of Object.keys(defaults.models || {})) {
-    if (key.startsWith('ollama/') || key.startsWith('llama-voice/') && key !== localVoice) delete defaults.models[key];
-  }
   defaults.models ||= {};
   for (const modelId of [localMind, localVoice, frontierModel]) defaults.models[modelId] ||= {};
   const entries = {};
@@ -93,9 +93,6 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
       .map(([, entry]) => record(entry, 'Agent'));
     const entry = structuredClone(old[id] || (id === 'frost-mind' ? old.main : null) || {});
     if (!old[id]) delete entry.agentDir;
-    for (const key of Object.keys(entry.models || {})) {
-      if (key.startsWith('ollama/') || key.startsWith('llama-voice/') && key !== localVoice) delete entry.models[key];
-    }
     entry.name = id.startsWith('frost-') ? 'Frost' : id.toUpperCase();
     entry.model = { primary: id === 'forge' ? frontierModel
       : id === 'frost-voice' ? localVoice : localMind, fallbacks: [] };
@@ -112,9 +109,6 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
       .filter(name => !SESSION_TOOLS.includes(name) && name !== 'agent_handoff');
     tools.deny = union(inherited.map(donor => donor.tools?.deny)).filter(name => !SESSION_TOOLS.includes(name));
     delete tools.alsoAllow;
-    for (const key of Object.keys(tools.byProvider || {})) {
-      if (key === 'ollama' || key.startsWith('ollama/')) delete tools.byProvider[key];
-    }
     if (id === 'frost-voice') {
       entry.skills = [];
       entry.contextInjection = 'never';
@@ -137,6 +131,20 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
       }
     }
     delete entry.default;
+    entries[id] = entry;
+  }
+  for (const id of ['main', ...Object.keys(MERGED_OWNERS)]) {
+    if (!old[id] || entries[id]) continue;
+    const entry = structuredClone(record(old[id], 'Legacy job agent'));
+    if (entry.model === undefined && legacyDefaultModel !== undefined) {
+      entry.model = structuredClone(legacyDefaultModel);
+    }
+    if (entry.utilityModel === undefined && legacyDefaultUtilityModel !== undefined) {
+      entry.utilityModel = structuredClone(legacyDefaultUtilityModel);
+    }
+    if (entry.workspace === undefined && typeof legacyDefaultWorkspace === 'string') {
+      entry.workspace = legacyDefaultWorkspace;
+    }
     entries[id] = entry;
   }
   const domainTools = {
@@ -174,9 +182,6 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
     unifi.config = { ...unifi.config };
     delete unifi.config.authorityMode;
   }
-  for (const key of Object.keys(config.tools?.byProvider || {})) {
-    if (key === 'ollama' || key.startsWith('ollama/')) delete config.tools.byProvider[key];
-  }
   if (config.memory?.search?.enabled) {
     config.memory.search = { ...config.memory.search, provider: 'openai', model: 'nomic-embed',
       fallback: 'none', remote: { baseUrl: providers['llama-embed'].baseUrl, apiKey: 'local-llama' } };
@@ -194,33 +199,4 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
   }
   return config;
 }
-
-function migrateJobs(jobs) {
-  if (!Array.isArray(jobs)) throw new Error('Supply native job snapshots as an array');
-  return jobs.map(job => {
-    record(job, 'Job');
-    const declaration = job.declarationKey || job.name;
-    const boardMatch = /^frost-private-([a-z]+)-boards$/.exec(declaration || '');
-    const originalOwner = boardMatch?.[1] || job.agentId;
-    const owner = ['main', 'frost-mind'].includes(originalOwner) ? 'frost-mind'
-      : MERGED_OWNERS[originalOwner] || (PERSONAS.some(persona => persona.id === originalOwner)
-        ? originalOwner : null);
-    if (!owner) return structuredClone(job);
-    if (!job.id || !job.configRevision) throw new Error('Job migration requires stable IDs and revision guards');
-    const result = { ...structuredClone(job), agentId: owner };
-    if (result.payload?.kind === 'agentTurn') result.payload.thinking = 'high';
-    if (boardMatch) {
-      if (job.payload?.kind !== 'agentTurn' || job.schedule?.kind !== 'cron'
-          || typeof job.payload.message !== 'string') throw new Error('Unsupported managed board job definition');
-      const boardIds = [...job.payload.message.matchAll(/boardId=([a-z0-9-]+);/g)].map(match => match[1]);
-      if (!boardIds.length) throw new Error('Managed board job has no explicit retained targets; inspect before migration');
-      const { buildNativeAutomation } = require('./automations.cjs');
-      result.payload.message = buildNativeAutomation(owner, {
-        cron: job.schedule.expr, timeZone: job.schedule.tz || 'UTC', boardIds,
-      }).nativeArguments.at(-1);
-    }
-    return result;
-  });
-}
-
-module.exports = { configureV4, migrateJobs, VOICE_PROMPT, MIND_PROMPT, SESSION_TOOLS };
+module.exports = { configureV4, VOICE_PROMPT, MIND_PROMPT, SESSION_TOOLS };

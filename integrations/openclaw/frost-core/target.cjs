@@ -27,6 +27,7 @@ function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = fals
     throw new Error('Supply both bounded complete guidance files');
   }
   for (const [id, entry] of Object.entries(config.agents.entries)) {
+    if (id === 'main' || Object.hasOwn(MERGED_OWNERS, id)) continue;
     entry.workspace = `${runtimeRoot}/workspaces/${id}`;
     const root = `workspaces/${id}`;
     const persona = PERSONAS.find(persona => persona.id === id);
@@ -56,15 +57,14 @@ function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = fals
     voiceProfile: 'same frost-mind agent/session/turn; exact social phrases select local 4B with toolsAllow empty and native provider deny-all; greeting request retains only greeting guidance and current phrase',
     voiceQualification: 'Source/stock-contract recovery only; S7 must verify actual selected model, zero wire tools, long-session 4K token fit, original-turn playback and source-verified outcomes',
     dialogue: 'preserve original ATHENA conversation and turn identity; never create a user-visible child conversation',
-    boardPolicy: 'preserve existing IDs/slugs/history; re-own through the app migration',
-    schedulerPolicy: 'revision-guard existing jobs; preserve IDs, schedules, enabled state and receipts',
+    boardPolicy: 'preserve existing IDs/slugs/history; persisted rows remain under the app S5 migration',
+    schedulerPolicy: 'leave native jobs unchanged; preserve IDs, owners, model routes, payloads, schedules, enabled states and receipts',
     files: Object.fromEntries(Object.entries(files).map(([name, text]) =>
       [name, crypto.createHash('sha256').update(text).digest('hex')])),
     requiresBeforeCutover: [
       'Production stays v5.121.5 until S7; one pg_dump immediately before the authorized S7 deploy, no other backups.',
       'Stage assetMoves, refusing nonidentical skill collisions rather than overwriting either source.',
       'Validate generated config with the installed stock OpenClaw schema; verify effective tool inventories.',
-      'Apply existing job owner/message patches with configRevision guards; never recreate/replay jobs.',
       'Confirm native ask_user approvals reach ATHENA before lasting or security actions.',
       'Verify same-agent greeting model override and tool denial; keep live mind thinking off by default, reasoning available through stock turn controls, and background jobs/subagents high.',
       'On a long existing session measure final 4B chat-template input tokens plus max_tokens <=4096, confirm zero tools and report measured VRAM; never raise context on assumptions.',

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { configureV4, migrateJobs } = require('./v4.cjs');
+const { configureV4 } = require('./v4.cjs');
 const { createTarget } = require('./target.cjs');
 
 const PHRASES = Object.freeze([
@@ -88,7 +88,7 @@ async function offlineControls() {
   const options = { mindUrl: 'http://127.0.0.1:8081/v1', voiceUrl: 'http://127.0.0.1:8082/v1',
     embeddingUrl: 'http://127.0.0.1:8083/v1', frontierModel: 'github-copilot/gpt-5.3-codex' };
   const local = configureV4(source, options);
-  assert.equal(Object.keys(local.agents.entries).length, 8);
+  assert.equal(Object.keys(local.agents.entries).length, 13);
   assert.equal(Object.keys(source.agents.entries).length, 7, 'source must not be mutated');
   assert.deepEqual(local.agents.entries['frost-voice'].tools, {
     allow: [], deny: ['*'], codeMode: { enabled: false },
@@ -104,10 +104,6 @@ async function offlineControls() {
   assert.equal(local.agents.entries['frost-mind'].thinkingDefault, 'off');
   assert.equal(local.agents.defaults.subagents.thinking, 'high');
   assert.deepEqual(local.agents.entries['frost-mind'].tools.byProvider['llama-voice'], { deny: ['*'] });
-  const background = { id: 'existing', configRevision: 'revision', agentId: 'main',
-    payload: { kind: 'agentTurn', message: 'Inspect the existing task.' } };
-  assert.deepEqual(migrateJobs([background])[0], { ...background, agentId: 'frost-mind',
-    payload: { ...background.payload, thinking: 'high' } });
   assert.throws(() => configureV4(local, { ...options, mode: 'frontier' }));
   assert.throws(() => configureV4(source, { ...options, mode: 'auto' }));
   const { frostSpawnPolicy, frostEffectPolicy } = await import(pathToFileURL(path.join(__dirname, '..', 'snfx-board-publisher', 'v4-policy.mjs')));
