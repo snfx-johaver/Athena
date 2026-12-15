@@ -603,7 +603,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     }
   });
   await check('confirmed selected models reuse the native session without repetitive preference mutations', async () => {
-    const key = sessionKeyFor('official-fixture');
+    const key = sessionKeyFor('official-fixture', 'main');
     const f = fixture({ describe: { session: { key, sessionId: 'physical-session',
       modelOverrideSource: 'user', modelProvider: 'fixture', model: 'selected' } } });
     Object.assign(f.task.repository_context.nativeAgent, { binding: 'native-session-v1',
@@ -859,7 +859,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(result.replyMedia[0].url, png);
     assert(!JSON.stringify(result).includes('PRIVATE_REASONING'));
     const artifacts = [{ id: 'generated-image', type: 'image', title: 'Dinosaur on a bike',
-      mimeType: 'image/png', sessionKey: sessionKeyFor('official-fixture'), runId: 'reserved-run',
+      mimeType: 'image/png', sessionKey: sessionKeyFor('official-fixture', 'main'), runId: 'reserved-run',
       download: { mode: 'url' } }];
     const mixed = await fixture({ artifacts }).run();
     assert.equal(mixed.text, 'Runtime-owned reply');
@@ -869,7 +869,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert(!JSON.stringify(foreign).includes('generated-image'), 'Foreign artifact identities must not escape');
   });
   await check('local text replies skip optional generation discovery using the confirmed model selection', async () => {
-    const key = sessionKeyFor('official-fixture');
+    const key = sessionKeyFor('official-fixture', 'main');
     for (const provider of ['llama']) {
       for (const model of [`${provider}/local-fixture`, '']) {
         const f = fixture({ artifacts: [], failure: 'artifacts.list',
@@ -919,7 +919,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.doesNotMatch(JSON.stringify(result.nativeTimings), /Original public-only user intent/);
   });
   await check('runtime routing reports resolved Auto models before dispatch and owned assistant model changes', async () => {
-    const key = sessionKeyFor('official-fixture');
+    const key = sessionKeyFor('official-fixture', 'main');
     const f = fixture({
       preference: { ok: true, key, entry: { sessionId: 'physical-session' },
         resolved: { modelProvider: 'vllm', model: 'local-fixture' } },
@@ -1170,7 +1170,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
   await check('Keeper recovery requires an exact retained run error and reads without dispatch', async () => {
     const runId = 'reserved-run';
     const sessionId = `keeper-manual-discovery-${runId}`;
-    const key = sessionKeyFor(sessionId);
+    const key = sessionKeyFor(sessionId, 'main');
     const session = { key, agentId: 'main', sessionId: 'physical', lifecycleRevision: 'revision',
       status: 'timeout', lastRunId: runId, hasActiveRun: false, activeRunIds: [],
       childOwnerSessionKeys: [], startedAt: 100, endedAt: 200 };
