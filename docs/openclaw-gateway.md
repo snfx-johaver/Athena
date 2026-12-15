@@ -2,6 +2,63 @@
 
 ## Frost v4 native contract
 
+### P2 ingress status: blocked, not release-ready
+
+The final owner architecture supersedes the historical S2 fallback below.
+Production remains **v5.121.5**. The candidate now assigns FORGE to the explicit
+frontier model, frost-voice to the tool-free 4B, and all other agents to the local
+27B. This release candidate accepts local mode only; there is no automatic
+frontier fallback. Only frost-mind may spawn the six specialists. Mind combines
+their native completions into one answer in the original ATHENA conversation
+and turn; it never sends the answer to voice for another model pass.
+
+The installed stock **2026.12.5** package and its dispatch implementation were
+read without changing live configuration. The version-pinned typed contracts
+are in
+[hook-types.ts](https://github.com/openclaw/openclaw/blob/v2026.12.5/src/plugins/hook-types.ts),
+[host-hook-turn-types.ts](https://github.com/openclaw/openclaw/blob/v2026.12.5/src/plugins/host-hook-turn-types.ts)
+and
+[get-reply-options.types.ts](https://github.com/openclaw/openclaw/blob/v2026.12.5/src/auto-reply/get-reply-options.types.ts).
+`before_channel_ingress` transforms a raw channel event; it is not an agent
+selector. `before_dispatch` returns only `{ handled, text? }`.
+`agent_turn_prepare` contributes context only. `reply_dispatch` can take over
+reply delivery but exposes no typed same-turn agent or reasoning selection
+result. The runner has `thinkingLevelOverride`, but that is not a return field
+on these hooks. `before_model_resolve`, bindings-as-classifiers, application
+routing, replacement child sessions and core patches are not substitutes.
+
+**Remaining P2 prerequisites:** a supported same-original-turn selector for
+the exact NL/EN social allowlist to frost-voice, ambiguous/everything-else to
+frost-mind, and supported selective reasoning (ordinary live requests off;
+planning, complex tool use, multi-step execution and delegation on; background
+and board work high). These are not verified. High reasoning remains configured
+rather than being disabled globally. The 27B declares native
+`qwen-chat-template` reasoning compatibility. Defaulting the candidate's entry
+to mind is a safe interim policy, not completion of the required greeting route.
+S7 must not open while these prerequisites remain unresolved.
+
+`ingress-replies.mjs` uses the supported `before_agent_reply` hook for fixed
+clock/current-weather replies without dispatching a new run, invoking a model,
+or changing the original run/session identity. It is explicitly opt-in through
+publisher `config.ingressReplies: true`, requires native conversation access,
+and handles only an exact finite list of Dutch and English phrases in a
+user-triggered frost-mind turn with original run/session IDs. Other text,
+compound requests, forecasts, unknown phrases and ambiguous input decline to
+mind; the 4B receives no factual authority.
+
+Clock templates use the current system clock and configured `userTimezone`.
+Current weather additionally requires an explicit private `config.weatherEntity`
+(`weather.<entity>`) and the existing fixed `mcp.servers.haassist` origin and
+authorization. The hook performs only a bounded read of that exact HA entity,
+refuses redirects, validates entity identity, condition, numeric temperature,
+unit and update timestamp, and speaks fixed NL/EN words. It never uses the
+ATHENA weather widget or unverified model text as weather evidence. Missing or
+invalid source data produces an explicit error reply, not invented values or a
+success-shaped fallback. Registration and source code inspection do not prove
+live audibility, latency, or S7 acceptance.
+
+### Historical S2 fallback (superseded)
+
 Chat and voice explicitly target `frost-voice`; no application intent router,
 persona picker or direct model call is involved. The eight native agents are
 `frost-voice`, `frost-mind`, `grid`, `hearth`, `atlas`, `nexus`, `forge`, `keeper`.
