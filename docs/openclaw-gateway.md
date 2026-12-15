@@ -20,7 +20,7 @@ Run on the host that can read the original workspaces. Options explicitly name
 `runtimeRoot` (a new `/home/node/.openclaw/frost-native-*` directory), `mindUrl`,
 `voiceUrl`, `embeddingUrl` (OpenAI-compatible `/v1` URLs), `frontierModel`,
 `mode` (`local` or `frontier`), optional explicit `voiceModel`
-(`qwen3-4b-instruct-2507`, or qualified `qwen3-8b`), and either private `guidance` containing both
+(`qwen3-4b-instruct-2507` only), and either private `guidance` containing both
 `FROST.md`/`VOICE.md` or `useGenericGuidance: true`. Keep all options, generated
 configuration and manifests private; generation is not activation. Native auth
 directories remain in place; credentials are never copied between agents.
@@ -42,30 +42,48 @@ The stock subagent queue uses `maxConcurrent: 1`. The publisher's mandatory
 `before_model_request` hook awaits shared priority/live-hold admission through
 the authenticated `/api/frost/native-tasks/model-admissions` bridge for every
 actual provider request, including tool-loop continuations. Stock 2026.12.5
-awaits this hook and fails closed on errors, with a ten-second hook deadline;
-bridge acquisition must finish within eight seconds. Only native completed
-model-call events release known authority; errors/shutdown retain uncertain
-authority. App-side status handling must abort the exact native run when
-cancelled, not just set a plugin-local flag. This supplements the stock queue;
+awaits this hook and fails closed on errors. The candidate sets its supported
+per-hook deadline to 310 seconds, HTTP acquisition to 305 seconds and the app's
+queued acquisition deadline to 300 seconds. These are queue wait limits, not
+slot TTLs or running-call timeouts. Running calls always finish; a live turn
+holds only the next background call. Ordinary `model_call_ended` success or
+error releases admission. Shutdown does not release a still-running call.
+There is no mid-call cancellation, status polling or uncertain-settlement gate.
+This supplements the stock queue;
 it is not another task ledger or a model proxy. The stock request hook forbids
 changing model/tool surfaces, including tool descriptions and parameter schemas.
 Before native dispatch, the app verifies the loaded plugin using the read-only
-`snfx.modelAdmission.status` gateway method (version 1, enabled, hook
+`snfx.modelAdmission.status` gateway method (version 2, enabled, hook
 `before_model_request`, protocol `native-tasks/model-admissions`). Missing,
 disabled or mismatched code fails closed; a configuration label is not proof.
+The loader requires explicit `hooks.allowModelRequest: true` and conversation
+access; `allowPromptModification: false` also blocks the hook, so readiness
+rejects that policy. Admission preserves the native provider payload; the app validates
+the provider's existing explicit output cap rather than adding OpenAI fields
+to other providers.
 
 Only the administrator changes global mode. Every agent uses the selected
 frontier model in frontier mode; FORGE always uses it. No automatic fallback.
 The graph worker's independently owned extraction/embedding settings stay local.
 The before-tool hook blocks delegation model/provider overrides. Voice may
 spawn only `frost-mind`; mind may spawn only the six personas. Other agents have
-no session tools. `handoff_to_mind` is the contract's operation name for stock
-`sessions_spawn({agentId:"frost-mind",context:"isolated",task:"..."})`, not a core
-patch or parallel application task router.
+no session tools. The compact candidate `handoff_to_mind({task:"..."})` fixes
+the target to `frost-mind` through stock `runtime.subagent.run`, with native
+idempotency and requester-bound completion delivery. It supplies no owner
+credentials, model override or application-side task router.
+**It is not qualified:** installed stock 2026.12.5 rejects
+`completionDelivery: "current-requester"` from an ordinary tool invocation;
+that option requires an active requester-bound plugin hook. An authenticated
+real Gateway tool control reproduced that denial, while an `operator.read`
+caller was denied before tool execution. Do not expose protected Gateway
+methods globally or treat a schema/acceptance-shaped response as a handoff.
 
-Voice's four visible tools are `web_search`, `weather`, `time`, `sessions_spawn`.
-It handles greetings, small talk, time, weather, simple fresh facts and essential
-clarification. It hands other work off once after a neutral bridge and reports
+Voice's required four tools are `web_search`, `weather`, `time`, `handoff_to_mind`.
+Its supported prompt hook replaces only the voice system guidance; voice has
+no skills, staged workspace/bootstrap files or native memory injection.
+It answers only greetings, time, weather and one-line clarifications.
+Everything else, including current public facts and uncertainty, hands off.
+It hands work off once after a neutral bridge and reports
 an unreachable mind in one line. The application supplies a **fresh physical
 voice session** each turn with only the last six plain dialogue turns, no old
 tool results. Mind uses Keeper context, plans, combines structured persona
@@ -88,15 +106,28 @@ The app's S5 migration handles persisted board rows and history.
 candidate and failing spawn-policy controls; it produces **no routing score**.
 The same runner without `--offline` runs the frozen 20 Dutch / 20 English
 phrases against the exact served 4B model. Set `FROST_VOICE_SMOKE_URL` to its
-`/v1` endpoint and `FROST_VOICE_SMOKE_TOOLS_FILE` to an export of the actual
-native model-visible four tool schemas, not simplified fixtures. Optional
+`/v1` endpoint. Optional
 `FROST_VOICE_SMOKE_OUTPUT` writes the complete responses to a new private evidence
-file. The runner retains all forty results even if measured native prompt usage
-exceeds 2000 tokens, fails qualification on that budget, and reports both
-answer-versus-handoff score and exact tool score. At least 38/40 is required.
-Below that, the same phrases run with thinking off using
-`FROST_VOICE_8B_SMOKE_URL`, optional `FROST_VOICE_8B_MODEL` and a separate
-`FROST_VOICE_8B_SMOKE_OUTPUT`; no synthetic fallback score is produced.
+file. Set `FROST_VOICE_NATIVE_REQUEST_FILE`, not a schema-only fixture:
+it must contain the actual embedded `before_model_request` event, including
+messages, the four tool schemas and exactly one
+`FROST_S2_FROZEN40_PLACEHOLDER` user-message marker.
+The runner retains all forty raw responses even if measured native prompt usage
+exceeds 2000 tokens. It scores the revised recovery rule separately from the
+unchanged historical labels and lax historical answer-versus-handoff rubric.
+Plain text that resembles a tool call is not a tool call; bridge-only output
+is not a handoff. At least 38/40, actual prompt usage <=2000 and a qualified
+native handoff are required. No 8B fallback is run.
+
+Stock Tool Search adds `tool_search`, `tool_describe` and `dispatch_action`
+even when the voice allowlist names only four capabilities. Disabling it with
+`tools.toolSearch: false` is a **global** setting in the installed stock schema,
+not an agent setting. The disposable CPU capture used that override solely to
+measure the literal four-tool profile; the shared candidate preserves the
+operator's existing catalog configuration. Its exact production four-tool
+inventory is therefore **not qualified**. Do not apply a global catalog change
+to the other seven agents or present that isolated measurement as a qualified
+shared-Gateway profile.
 
 Before activation, qualify effective inventory, app approval delivery, retained
 board receipts and native completion delivery as well as schema validation.
