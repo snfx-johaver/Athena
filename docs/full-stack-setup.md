@@ -231,12 +231,11 @@ native INFO allocation messages to trace level 4, suppressing the required
 `llama_kv_cache` startup lines at the default level 3. Missing allocation logs
 must still fail the smoke; health and successful inference do not replace them.
 
-Recovery starts with `FROST_27B_CACHE_TYPE_V=q8_0` and
-`FROST_27B_UBATCH_SIZE=256`. Only if that 27B startup OOMs may the controller
-retry **once**, with `FROST_27B_UBATCH_SIZE=128`, in the **same** guarded GPU
-window. Rerun the entire same smoke on the retry; never accept the first
-configuration's partial results. K remains f16, V remains q8_0, the shared
-64k pool and parallel slots do not change, and automatic fitting stays off.
+The current owner-authorized recovery uses `FROST_27B_CACHE_TYPE_V=q8_0` and
+`FROST_27B_UBATCH_SIZE=256` only: **no additional 128 retry is authorized**.
+Reusable launcher support for 128 is not permission to start another candidate.
+K remains f16, V remains q8_0, the shared 64k pool and parallel slots do not
+change, and automatic fitting stays off.
 
 The normal Supervisor crash-restart defaults are preserved. Recovery containers
 set `FROST_27B_AUTORESTART=false` and `FROST_27B_START_RETRIES=0`, preventing
@@ -245,9 +244,43 @@ can run `python3 /opt/frost/smoke.py --wait-27b-startup 90` inside each candidat
 exit 0 means 27B health is ok; 42 means its own stderr contains
 `cudaMalloc failed: out of memory` **and** its process has exited; 43 means
 another logged model-loading failure with process exit; 44 means the bounded
-startup deadline expired. Only 42 allows the single 128 retry. A generic CUDA
+startup deadline expired. These codes diagnose startup, not retry permission. A generic CUDA
 message from voice/embeddings, a connection refusal or a timeout is not OOM
 evidence. This detector does no inference and does not replace the full smoke.
+
+The exhaustive host collector is `integrations/llama-server/acceptance.mjs`
+(Node 24.20+). Its sibling `acceptance.py` is supplied over stdin to the
+candidate, importing that image's existing HTTP helpers without modifying it.
+This permits an exactly pinned runtime image and separately pinned harness
+revision; record both, rather than relabelling an old image as new source.
+Run `node integrations/llama-server/acceptance.mjs --list-checks` for the
+fixed 33-check manifest. A private plan supplies `containerId`, `imageId`,
+`runtimeSourceRevision`, `harnessSourceRevision`, `whisperContainer`,
+`xttsContainer`, approved private-IP `whisperUrl`/`xttsUrl`, and the configured
+XTTS `speaker`. Invoke it with the plan path and a new private report filename:
+
+```sh
+node integrations/llama-server/acceptance.mjs /private/acceptance-plan.json /private/new-report.json
+```
+
+Each check emits a JSON pass/fail record; failure does not stop later checks.
+Unavailable endpoints, dependencies, subprocess timeouts and missing results
+produce explicit failed records, never synthetic passes. The final schema-v1
+report contains `expectedChecks`, all `checks`, `complete`, counts,
+`collectorErrors`, `allPassed`, timings and raw `loadSamples`.
+Exit zero requires every expected check to pass and no collector errors.
+The collector has a 240-second internal budget (85 seconds for model checks);
+the controller must still run it after a failed startup detector and allow up
+to 270 seconds for completion/reporting, within its absolute S1 work cutoff.
+
+Prefix timing runs before concurrent inference. Capacity then uses synthetic
+XTTS speech and a 30-second derived Whisper fixture, concurrent bounded
+27B/4B/embedding calls, and repeated native `nvidia-smi` observations.
+Residency is matched to actual host PIDs for all five model processes.
+Headroom requires an observed active 27B/Whisper/XTTS overlap, all five
+processes resident on the same GPU, positive GPU utilization and at least
+2560 MiB free in every qualifying sample. Missing overlap or telemetry fails.
+Returned audio stays in memory; no device is played and nothing is published.
 
 The window controller owns all GPU starts/stops and the restoration deadline:
 on S1 failure restore the original runtime within 600 seconds, checking actual
