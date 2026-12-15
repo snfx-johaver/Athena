@@ -20,6 +20,21 @@ portable installation defaults and must not supply another instance's values.
 Platform/instance classification: docs/athena-instance-boundaries.md.
 Stable snfx/Frost storage and API identifiers remain for compatibility.
 
+Frost v4 target: docs/architecture/frost-target-architecture.md.
+Persona widgets show GRID, HEARTH, ATLAS, NEXUS, FORGE and KEEPER only.
+SENTINEL + ECHO merge into GRID; CURATOR + AUREUS + PULSE into HEARTH;
+ENVOY into ATLAS. Board IDs, links and historical receipts stay stable.
+The data-preserving migrate/013_persona_ownership.sql re-owns current rows;
+register it in the explicit migration runner after the base schema.
+All 16 site sections are frozen: ADMIN, FROST AI, ABOUT, BLOG, SYSTEMS,
+GALLERY, CONTACT, TinyTubeQR, SECURITY, HOME, BUILD, COMMUNICATION, SOCIAL,
+BOARDS, MEDIA, GRID. No names, icons, order, routes, content or features change.
+SECURITY is GRID-owned, MEDIA HEARTH-owned, COMMUNICATION and SOCIAL ATLAS-owned.
+Only HEARTH talks to Home Assistant. OpenClaw binds Chat and voice to
+frost-voice; frost-mind coordinates the six personas. ATHENA never routes
+intent, selects personas or calls a model server. Redis is only the social
+post scheduler; tasks live in the OpenClaw PostgreSQL ledger.
+
 Fresh --with-frost installations pull unchanged, digest-pinned official
 OpenClaw; they do not build a patched native runtime. Athena's selected plugins
 are separate read-only mounts, inventoried in native/bundle-manifest.json.
@@ -905,8 +920,8 @@ Endpoints:
   GET /api/curator/tmdb/person/:id/filmography Plex/Radarr/Seerr comparison
   GET/POST/PUT/DELETE /api/curator/radarr/import-lists[...] Validated list management
 
-Curator's Media Pulse now links to the existing Media section; standalone
-CURATOR producer boards are retired rather than new canonical products.
+HEARTH's Media Ops links to the existing Media section; legacy Curator IDs
+remain compatibility identifiers rather than additional persona owners.
 Admin > Integrations > Media stores seven service URL/key pairs; all API keys
 are encrypted in instance secrets and blank/masked saves preserve existing keys.
 SABnzbd adds queue speed/progress and bounded history/failures; Bazarr adds
@@ -1868,6 +1883,7 @@ snfx-online/
     schema.sql                Idempotent PostgreSQL DDL
     socialSchema.js           Canonical social DDL section reader for boot migrations
     008_account_security.sql  MFA, passkeys, single-use challenges and personal/system token storage
+    013_persona_ownership.sql Data-preserving v4 persona and current-board reownership
     run.js                    Migration CLI (dry-run, verify, phased)
     platform.js               Transactional schema-only lifecycle migration; no legacy content import
     dal.js                    PostgreSQL runtime repositories

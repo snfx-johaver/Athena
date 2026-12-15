@@ -10,8 +10,7 @@
   const CLEAR_TYPE = 'widget.clear';
   const SOURCE_REFRESH_WIDGET_IDS = Object.freeze([
     'clock', 'infrastructure', 'github', 'section-metrics',
-    ...['nexus', 'echo', 'atlas', 'sentinel', 'forge', 'keeper', 'curator', 'grid',
-      'hearth', 'aureus', 'pulse', 'envoy'].map(id => `agent-${id}`),
+    ...['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper'].map(id => `agent-${id}`),
   ]);
   const VERSION = 1;
   const FLAG_ENV = 'FROST_WIDGET_PRESENTATION_SHADOW_ENABLED';

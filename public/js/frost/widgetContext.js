@@ -31,18 +31,12 @@ const WIDGET_CONTEXT_PATTERNS = [
   ['activity', /\b(frost activity|recent activity|model activity|recent actions?)\b/i],
   ['section-metrics', /\b(social(?: widget|metrics|stats|scheduler)?|website sections?|website actions?|section metrics|blog metrics|site sections?)\b/i],
   ['github', /\b(github|repository activity|repo activity)\b/i],
-  ['agent-nexus', /\b(nexus (?:agent|widget|board)|(?:agent|widget|board) nexus|communication (?:widget|boards?)|(?:widget|boards?) communication)\b/i],
-  ['agent-echo', /\b(echo (?:agent|widget|board)|(?:agent|widget|board) echo|ai health|frost health)\b/i],
-  ['agent-atlas', /\b(atlas (?:agent|widget|board)|(?:agent|widget|board) atlas)\b/i],
-  ['agent-sentinel', /\b(sentinel (?:agent|widget|board)|(?:agent|widget|board) sentinel)\b/i],
+  ['agent-nexus', /\b(nexus (?:agent|widget|board)|(?:agent|widget|board) nexus)\b/i],
+  ['agent-atlas', /\b((?:atlas|envoy) (?:agent|widget|board)|(?:agent|widget|board) (?:atlas|envoy)|communication (?:widget|boards?)|(?:widget|boards?) communication)\b/i],
   ['agent-forge', /\b(forge (?:agent|widget|board)|(?:agent|widget|board) forge)\b/i],
   ['agent-keeper', /\b(keeper (?:agent|widget|board)|(?:agent|widget|board) keeper)\b/i],
-  ['agent-curator', /\b(curator (?:agent|widget|board)|(?:agent|widget|board) curator)\b/i],
-  ['agent-grid', /\b(grid (?:agent|widget|board)|(?:agent|widget|board) grid)\b/i],
-  ['agent-hearth', /\b(hearth (?:agent|widget|board)|(?:agent|widget|board) hearth|heart agent)\b/i],
-  ['agent-aureus', /\b(aureus (?:agent|widget|board)|(?:agent|widget|board) aureus)\b/i],
-  ['agent-pulse', /\b(pulse (?:agent|widget|board)|(?:agent|widget|board) pulse)\b/i],
-  ['agent-envoy', /\b(envoy (?:agent|widget|board)|(?:agent|widget|board) envoy)\b/i],
+  ['agent-grid', /\b((?:grid|sentinel|echo) (?:agent|widget|board)|(?:agent|widget|board) (?:grid|sentinel|echo)|ai health|frost health)\b/i],
+  ['agent-hearth', /\b((?:hearth|curator|aureus|pulse) (?:agent|widget|board)|(?:agent|widget|board) (?:hearth|curator|aureus|pulse)|heart agent)\b/i],
 ];
 
 const WIDGET_COMMAND_TARGETS = [
@@ -78,18 +72,12 @@ const WIDGET_COMMAND_TARGETS = [
   ['browser-tasks', 'Browser Tasks', ['browser']],
   ['agent-tasks', 'Agent tasks', ['delegated tasks']],
   ['system-security', 'Home Security', ['security', 'System security']],
-  ['agent-nexus', 'Nexus', ['communication', 'nexus agent', 'agent nexus']],
-  ['agent-echo', 'Echo', ['echo agent', 'agent echo', 'ai health', 'frost health']],
-  ['agent-atlas', 'Atlas', ['atlas agent', 'agent atlas']],
-  ['agent-sentinel', 'Sentinel', ['sentinel agent', 'agent sentinel']],
+  ['agent-nexus', 'NEXUS', ['nexus agent', 'agent nexus']],
+  ['agent-atlas', 'ATLAS', ['communication', 'atlas agent', 'agent atlas', 'envoy', 'envoy agent', 'agent envoy']],
   ['agent-forge', 'Forge', ['forge agent', 'agent forge']],
   ['agent-keeper', 'Keeper', ['keeper agent', 'agent keeper']],
-  ['agent-curator', 'Curator', ['curator agent', 'agent curator']],
-  ['agent-grid', 'Grid', ['grid agent', 'agent grid']],
-  ['agent-hearth', 'Hearth', ['hearth agent', 'agent hearth', 'heart']],
-  ['agent-aureus', 'Aureus', ['aureus agent', 'agent aureus']],
-  ['agent-pulse', 'Pulse', ['pulse agent', 'agent pulse']],
-  ['agent-envoy', 'Envoy', ['envoy agent', 'agent envoy']],
+  ['agent-grid', 'GRID', ['grid agent', 'agent grid', 'sentinel', 'sentinel agent', 'agent sentinel', 'echo', 'echo agent', 'agent echo', 'ai health', 'frost health']],
+  ['agent-hearth', 'HEARTH', ['hearth agent', 'agent hearth', 'heart', 'curator', 'curator agent', 'agent curator', 'aureus', 'aureus agent', 'agent aureus', 'pulse agent', 'agent pulse']],
 ];
 
 const WIDGET_COMMAND_ALIASES = new Map();
@@ -426,15 +414,17 @@ export function agentCardPresentationIntent(text, agentKey) {
   if (typeof text !== 'string' || typeof agentKey !== 'string') return false;
   const normalizedKey = agentKey.trim().toLowerCase();
   const names = new Set([
-    'nexus', 'echo', 'atlas', 'sentinel', 'forge', 'keeper',
-    'curator', 'grid', 'hearth', 'aureus', 'pulse', 'envoy',
+    'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper',
   ]);
   if (!names.has(normalizedKey)) return false;
   const input = withoutQuotedExamples(text.trim().slice(0, 10000))
     .replace(/\s+/g, ' ')
     .trim();
   if (!input) return false;
-  const target = `(?:${normalizedKey}\\s+(?:agent|widget|board)|(?:agent|widget|board)\\s+${normalizedKey})`;
+  const aliases = { grid: '(?:grid|sentinel|echo)', hearth: '(?:hearth|curator|aureus|pulse)',
+    atlas: '(?:atlas|envoy)' };
+  const name = aliases[normalizedKey] || normalizedKey;
+  const target = `(?:${name}\\s+(?:agent|widget|board)|(?:agent|widget|board)\\s+${name})`;
   const negated = new RegExp(
     `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
     'i'

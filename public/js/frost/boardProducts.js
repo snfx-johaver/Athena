@@ -1,33 +1,40 @@
 (function (root) {
   'use strict';
   const rows = {
-    sentinel: [['risk-assurance', 'Security Posture', 'private'], ['boundary-watch', 'Risk Watch', 'private']],
-    curator: [['media-pulse', 'Overview', 'private']],
-    grid: [['actions', 'Actions', 'private']],
-    hearth: [['household-pulse', 'Home', 'private']],
-    atlas: [['research-learning', 'Research & Learning', 'private']],
+    grid: [['risk-assurance', 'Security Posture', 'private'], ['boundary-watch', 'Risk Watch', 'private'],
+      ['actions', 'Actions', 'private'], ['frost-health', 'AI Health', 'private']],
+    hearth: [['household-pulse', 'Home', 'private'], ['media-pulse', 'Media Ops', 'private'],
+      ['wealth-risk', 'Wealth & Risk', 'private'], ['ai-spend', 'AI Spend', 'private'],
+      ['wellbeing-trends', 'Wellbeing', 'private']],
+    atlas: [['research-learning', 'Research & Learning', 'private'], ['draft-queue', 'Draft Queue', 'private']],
     nexus: [['daily-brief', 'Daily Brief + Tasks', 'private']],
-    echo: [['frost-health', 'AI Health', 'private']],
     forge: [['build-delivery', 'Build & Delivery', 'private']],
     keeper: [['source-coverage', 'Data, Models & Governance', 'private']],
-    aureus: [['wealth-risk', 'Wealth & Risk', 'private'], ['ai-spend', 'AI Spend', 'private']],
-    pulse: [['wellbeing-trends', 'Wellbeing Trends', 'private']],
-    envoy: [['draft-queue', 'Draft queue', 'private']],
+  };
+  const aliases = Object.freeze({ sentinel: 'grid', echo: 'grid', curator: 'hearth',
+    aureus: 'hearth', pulse: 'hearth', envoy: 'atlas' });
+  const originalOwners = Object.freeze({ 'risk-assurance': 'sentinel', 'boundary-watch': 'sentinel',
+    'frost-health': 'echo', 'media-pulse': 'curator', 'wealth-risk': 'aureus',
+    'ai-spend': 'aureus', 'wellbeing-trends': 'pulse', 'draft-queue': 'envoy' });
+  const canonicalRole = role => {
+    const key = String(role || '').trim().toLowerCase().replace(/-life$/, '');
+    return aliases[key] || key;
   };
   const definitions = Object.freeze(Object.fromEntries(Object.entries(rows).map(([role, entries]) => [
     role, Object.freeze(entries.map(([id, title, scopes, workSlug]) => Object.freeze({
       id, title, domains: Object.freeze(scopes.split(' ')), workSlug,
-      destination: role === 'curator' ? 'media' : role === 'hearth' && id === 'household-pulse' ? 'heart' : '',
+      destination: id === 'media-pulse' ? 'media' : id === 'household-pulse' ? 'heart' : '',
     }))),
   ])));
   function slug(role, id, domain) {
+    role = canonicalRole(role);
     const product = (Object.hasOwn(definitions, role) ? definitions[role] : [])
       .find(entry => entry.id === id && entry.domains.includes(domain));
     if (!product || product.destination) return '';
-    return `openclaw-${role}-presentation-${id}`;
+    return `openclaw-${originalOwners[id] || role}-presentation-${id}`;
   }
   function find(board) {
-    const role = String(board.agent_key || '').trim().toLowerCase().replace(/-life$/, '');
+    const role = canonicalRole(board.agent_key);
     const domain = board.metadata?.trust_domain;
     if (retiredWork(board)) return null;
     return (Object.hasOwn(definitions, role) ? definitions[role] : []).find(product => product.domains.includes(domain)
@@ -37,11 +44,22 @@
     return find(board)?.title || board.title || board.slug;
   }
   function resolveLink(role, boardSlug) {
-    return { role, slug: boardSlug };
+    return { role: canonicalRole(role), slug: boardSlug };
   }
   const retiredRoles = Object.freeze(['governance', 'mcp', 'hub', 'scout']);
   const privateOnlyRoles = Object.freeze(Object.keys(rows));
-  const externalRoles = Object.freeze(['curator', 'grid', 'hearth', 'forge', 'envoy']);
+  const externalRoles = Object.freeze(['forge']);
+  function externalBoard(board) {
+    return ['openclaw-grid-presentation-actions',
+      'openclaw-grid-presentation-infrastructure-pulse',
+      'openclaw-grid-presentation-graphs-insights',
+      'openclaw-sentinel-presentation-risk-assurance',
+      'openclaw-sentinel-presentation-boundary-watch',
+      'openclaw-curator-presentation-media-pulse',
+      'openclaw-hearth-presentation-household-pulse',
+      'openclaw-envoy-presentation-draft-queue'].includes(board?.slug)
+      || externalRoles.includes(canonicalRole(board?.agent_key));
+  }
   function retiredEngagement(board) {
     return ['openclaw-envoy-presentation-social-engagement', 'envoy-social-engagement']
       .includes(String(board?.slug || '').toLowerCase());
@@ -67,7 +85,7 @@
     }
     return retiredWork(board) ? 'Work boards and HUB products are retired; preserve their records without republishing them' : '';
   }
-  const api = Object.freeze({ definitions, retiredRoles, privateOnlyRoles, externalRoles, retiredWork, retiredEngagement, publicationError, slug, find, title, resolveLink });
+  const api = Object.freeze({ definitions, canonicalRole, retiredRoles, privateOnlyRoles, externalRoles, externalBoard, retiredWork, retiredEngagement, publicationError, slug, find, title, resolveLink });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXBoardProducts = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

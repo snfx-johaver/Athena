@@ -5,10 +5,15 @@ them; a role is not evidence that an agent or runtime is running. The current
 Boards UI, Council configuration, Executive / Markdown / History
 views remain available. Roles appear once, in architecture order; producer
 categories and the duplicate Recent Activity list are not separate products.
-All active boards are PRIVATE (OpenClaw). Frost is the sole identity; the twelve
-personas are lenses, not separate authorities. ECHO replaces active HUB, never
-its historical people records.
-Build is a private main-menu section directly after Media, available in Admin
+All active boards are PRIVATE (OpenClaw). Frost has six persona owners:
+GRID, HEARTH, ATLAS, NEXUS, FORGE and KEEPER.
+The [Frost v4 contract](architecture/frost-target-architecture.md) is binding.
+Legacy persona names in IDs, historical reports and protocol descriptions below
+remain compatibility identifiers, not additional active owners. All 16 site
+sections retain their names, icons, order, routes, pages, content and features.
+Only the agent behind SECURITY (GRID), MEDIA (HEARTH), COMMUNICATION and SOCIAL
+(ATLAS) changes; no section moves or merges.
+Build remains a private main-menu section in its installed position, available in Admin
 Pages & Order. One Build & Delivery page retains its existing Executive /
 Markdown / History renderer, layout, graphics and controls, incorporating
 missing Repository Status evidence without duplicate findings or KPIs.
@@ -24,7 +29,7 @@ Pages & Order; it is always authentication-only.
 The dated `private-only-council-v1` migration is not extended. Other retained
 Work/HUB records and receipts remain unchanged but hidden from active products;
 new Work, Scout and HUB publication is rejected, not relabelled as ECHO.
-CURATOR, GRID, HEARTH and ENVOY do not appear in Boards navigation.
+Section-backed products keep their existing destinations.
 Media, Home, **Grid > Actions**, and Social > Draft queue are their
 separate destinations. Social retains Scheduling and Social Insights
 (Overview, LinkedIn, Website and Articles). Draft queue retains Executive,
@@ -64,7 +69,7 @@ open their existing board review/approval flow; copying or opening a draft does
 not send a command. ENVOY draft links remain disabled unless server readiness is
 explicitly confirmed.
 FORGE opens the actual Forge section and merges both retained source previews
-into one Build & Delivery product. CURATOR opens Media and GRID opens Architecture Actions instead of reproducing
+into one Build & Delivery product. HEARTH's Media product opens Media and GRID's Actions product opens Architecture Actions instead of reproducing
 their reports. Saved widget IDs, rail/
 floating placement and minimization remain unchanged. Refresh rereads sources;
 it neither runs an automation nor makes a dated assessment fresh.
@@ -354,24 +359,23 @@ top-level site section. Other subsections are pages, not boards.
 |---|---|---|
 | Communication | NEXUS | Daily Brief + Tasks |
 | Build | FORGE | Build & Delivery |
-| Security | SENTINEL | Security Posture; Risk Watch |
+| Security | GRID | Security Posture; Risk Watch |
 | Grid | GRID | Actions |
-| Media | CURATOR | Overview; Operations |
+| Media | HEARTH | Media Ops (existing Overview and Operations pages) |
 | Home | HEARTH | Home |
-| Social | ENVOY | Draft queue |
+| Social | ATLAS | Draft Queue |
 | Boards | ATLAS | Research & Learning |
-| Boards | ECHO | AI Health |
+| Boards | GRID | AI Health |
 | Boards | KEEPER | Data, Models & Governance |
-| Boards | AUREUS | Wealth & Risk; AI Spend |
-| Boards | PULSE | Wellbeing Trends |
+| Boards | HEARTH | Wealth & Risk; AI Spend; Wellbeing |
 
 Stable IDs and exact titles are shared with `frost-core/automations.cjs` through
 the product catalogue. Historical HUB records keep their identity.
 NEXUS `daily-brief`
 now includes open loops; KEEPER `source-coverage` includes models, connections,
 schema evidence and the complete boundaries/policy register. Social Engagement
-is retired. ATLAS publishes `research-learning`; ECHO publishes
-`frost-health`. CURATOR opens Media. All new jobs ship disabled.
+is retired. ATLAS publishes `research-learning` and the existing Draft Queue;
+GRID publishes `frost-health`. HEARTH opens Media. All new jobs ship disabled.
 NEXUS's brief, Boards tab and widget are independent of optional Communication;
 family Mail, Calendar, OneDrive and To Do reads retain their own source gates.
 `nexus_brief_inspect {}` reads canonical private summaries with original dates
@@ -379,11 +383,20 @@ and explicit gaps, excluding itself and retired products. Task-ledger coverage
 is unavailable through this board-scoped credential, not an empty task list.
 `frost_health_inspect {}` reuses real infrastructure observations; voice latency,
 nightly evals and currency cost stay unavailable without measured sources.
-The ECHO widget also reads authenticated native task states and recorded task
+GRID's AI Health product also reads authenticated native task states and recorded task
 durations, and shows up to five identifiable sampled task records. These are
 task-ledger observations, not ECHO executions or voice-quality results; task
-durations are never presented as first-audio latency. SENTINEL
-queues suggested GRID fixes without becoming a blocking gate.
+durations are never presented as first-audio latency. GRID
+owns security findings and suggested fixes without becoming a blocking gate.
+
+`migrate/013_persona_ownership.sql` re-owns existing current rows once.
+It preserves board UUIDs, slugs, bodies, source paths, checksums, timestamps and
+all publication histories. Former persona registry rows are retained hidden;
+their tool display inventories join the surviving OpenClaw owner. Approved
+action envelopes, native task/session identities and historical receipts are
+not rewritten or replayed. Existing former-owner actions must be revalidated,
+not treated as newly authorized actions. Apply this migration after the base
+schema and register it in the deployment's explicit migration runner.
 
 Consolidated native publications carry `metadata.board_structure_version: 2`.
 Navigation lists each private catalogue product once, independently of

@@ -1,5 +1,45 @@
 # SNFX agent fabric
 
+## Frost v4 ownership and bindings
+
+The binding [v4 target contract](architecture/frost-target-architecture.md)
+supersedes earlier routing/model descriptions below. Stock OpenClaw binds
+ATHENA Chat and voice to `frost-voice`, which answers fast-path requests or
+hands off to `frost-mind`. ATHENA transports the original turn; it never
+classifies intent, chooses a persona or calls a model server.
+
+The six persona widgets and native owners are **GRID, HEARTH, ATLAS, NEXUS,
+FORGE, KEEPER**. `sentinel` and `echo` merge into `grid`; `curator`, `aureus`
+and `pulse` into `hearth`; `envoy` into `atlas`. Legacy board IDs, paths and
+receipt names remain compatibility identifiers, not additional active agents.
+Only HEARTH talks to Home Assistant. SECURITY stays in place under GRID;
+MEDIA under HEARTH; COMMUNICATION and SOCIAL under ATLAS. All 16 site sections
+retain their content, icons, routes, order and features.
+
+frost-voice uses `qwen3-4b-instruct-2507` on :8082; frost-mind and personas use
+`qwen3.8-27b` on :8081, except FORGE, which always uses frontier. The manual
+`local|frontier` switch affects all agents, never the local graph worker.
+Only frost-mind has session tools, with nesting depth two and a spawn allowlist
+of exactly the six personas. Lasting or security actions require `ask_user`
+approval in the app. Persona results are
+`{status, answer, facts:[{fact, source}], proposed_action, needs_approval}`.
+
+The Task Supervisor uses `live > task > board > graph`; at most one background
+call is admitted and none starts during a live turn. Background calls are capped
+at 1024 output tokens and 32k context, with reasoning `xhigh`; live uses `low`
+and frost-voice thinking is off. OpenClaw's PostgreSQL ledger owns task truth;
+Redis is only the ATLAS/Social post scheduler.
+
+Current-row app ownership moves once through
+`migrate/013_persona_ownership.sql`. Apply it transactionally after the base
+schema and before native publishers resume. Existing publication snapshots,
+board IDs, native session attribution and approved action envelopes are not
+rewritten or replayed; stale former-owner actions need fresh source validation.
+Migration runner registration is required separately from adding this SQL file.
+
+The remaining adapter notes document individual compatibility boundaries;
+where their older personas or routing differ, the v4 contract above wins.
+
 ## Official OpenClaw conversational adapter
 
 `SNFX_NATIVE_AGENT_MODE_ENABLED=true` selects the thin conversational adapter
@@ -956,9 +996,9 @@ boundary errors are never retried. Cross-domain work is returned as a named
 handoff to the contract owner rather than duplicated by the current agent.
 
 The site-owned board-action catalogue exposes only bounded OpenClaw operations
-for GRID runtime inspection, CURATOR media inspection, HEARTH channel
-readiness, KEEPER memory hygiene, AUREUS quotes, PULSE wellbeing signals and
-ENVOY private research preparation. Producer-supplied action metadata takes
+for GRID runtime inspection, HEARTH media inspection, channel
+readiness, quotes and wellbeing signals, KEEPER memory hygiene and
+ATLAS private research preparation. Producer-supplied action metadata takes
 precedence. Each action freezes both capability and exact operation, so another
 operation sharing a capability cannot inherit its authorization.
 
