@@ -35,7 +35,9 @@ COPY supervisord.conf /etc/frost/supervisord.conf
 COPY smoke.py /opt/frost/smoke.py
 RUN chmod 755 /usr/local/bin/start-model
 ENV FROST_27B_MODEL=/models/qwen3.8-27b-q4_k_m.gguf \
+    FROST_VOICE_MODEL_ID=qwen3-4b-instruct-2507 \
     FROST_4B_MODEL=/models/qwen3-4b-instruct-2507-q4_k_m.gguf \
+    FROST_8B_MODEL=/models/qwen3-8b-q4_k_m.gguf \
     FROST_EMBED_MODEL=/models/nomic-embed.gguf \
     FROST_27B_CACHE_TYPE_V=f16 \
     FROST_27B_UBATCH_SIZE=""

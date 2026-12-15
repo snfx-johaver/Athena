@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import os
 import time
 import urllib.request
 
@@ -27,6 +28,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--health-only", action="store_true")
     args = parser.parse_args()
+    voice_model = os.environ.get("FROST_VOICE_MODEL_ID", "qwen3-4b-instruct-2507")
+    require(voice_model in ("qwen3-4b-instruct-2507", "qwen3-8b"),
+            "Unsupported FROST_VOICE_MODEL_ID")
     for port in (8081, 8082, 8083):
         require(request(port, "/health", timeout=2).get("status") == "ok",
                 f"{port}: health is not ok")
@@ -34,7 +38,7 @@ def main():
         return
 
     for port, model in ((8081, "qwen3.8-27b"),
-                        (8082, "qwen3-4b-instruct-2507"),
+                        (8082, voice_model),
                         (8083, "nomic-embed")):
         models = request(port, "/v1/models")
         require(any(item["id"] == model for item in models["data"]),

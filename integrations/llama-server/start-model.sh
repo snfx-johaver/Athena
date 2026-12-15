@@ -17,9 +17,18 @@ case "${1:-}" in
             *) echo "FROST_27B_UBATCH_SIZE must be empty or 256" >&2; exit 1 ;;
         esac
         ;;
-    4b)
-        model="${FROST_4B_MODEL:?4B Instruct-2507 GGUF is required}"
-        set -- --port 8082 --alias qwen3-4b-instruct-2507 \
+    voice)
+        voice_model="${FROST_VOICE_MODEL_ID:-qwen3-4b-instruct-2507}"
+        case "$voice_model" in
+            qwen3-4b-instruct-2507)
+                model="${FROST_4B_MODEL:?4B Instruct-2507 GGUF is required}"
+                ;;
+            qwen3-8b)
+                model="${FROST_8B_MODEL:?8B fallback GGUF is required}"
+                ;;
+            *) echo "Unsupported FROST_VOICE_MODEL_ID" >&2; exit 1 ;;
+        esac
+        set -- --port 8082 --alias "$voice_model" \
             -np 2 --no-kv-unified -c 8192 -fa on \
             --chat-template-kwargs '{"enable_thinking":false}'
         ;;
@@ -28,7 +37,7 @@ case "${1:-}" in
         set -- --port 8083 --alias nomic-embed --embedding --pooling mean \
             -np 1 -c 2048 -b 2048 -ub 2048 -fa on
         ;;
-    *) echo "Expected 27b, 4b or embed" >&2; exit 1 ;;
+    *) echo "Expected 27b, voice or embed" >&2; exit 1 ;;
 esac
 
 case "$model" in

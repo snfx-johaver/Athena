@@ -72,7 +72,7 @@ warmer is used. Whisper and XTTS remain independently managed on the same GPU.
 | Port | OpenAI-compatible model ID | Runtime contract |
 | --- | --- | --- |
 | 8081 | `qwen3.8-27b` | Qwen3.8-27B 4-bit GGUF, no vision projector; `-np 2 --kv-unified -c 65536 -fa on --metrics`; full-precision KV |
-| 8082 | `qwen3-4b-instruct-2507` | Qwen3-4B-Instruct-2507 4-bit GGUF, thinking off; `-np 2 --no-kv-unified -c 8192 -fa on` (two 4k slots) |
+| 8082 | `qwen3-4b-instruct-2507` (default), or explicitly selected `qwen3-8b` | Actual selected 4-bit voice GGUF, thinking off; `-np 2 --no-kv-unified -c 8192 -fa on` (two 4k slots) |
 | 8083 | `nomic-embed` | Nomic embedding GGUF; `--embedding --pooling mean`, 2048-token context |
 
 Set `FROST_MODELS_PATH` privately to the **existing** model share (for example
@@ -82,6 +82,15 @@ or downloaded. Verify the GGUF metadata and upstream checksum: an alias does
 not turn a base/thinking 4B into Instruct-2507. Never rename an incompatible
 model to satisfy a filename. Keep model weights outside source/build contexts.
 
+The reusable default is `FROST_VOICE_MODEL_ID=qwen3-4b-instruct-2507`, using
+`FROST_4B_GGUF`. If the owner-directed routing threshold requires 8B, explicitly
+set `FROST_VOICE_MODEL_ID=qwen3-8b` and `FROST_8B_GGUF` to the verified
+Qwen3-8B 4-bit file, and change OpenClaw's voice model reference together.
+Only the selected voice model is loaded. The wrapper rejects unsupported IDs;
+it never serves 8B under the 4B alias. The smoke asserts the selected model ID,
+not whichever alias happens to answer. Qualify the final selected model in the
+same guarded GPU switch window; a 4B smoke does not qualify an 8B deployment.
+
 From the source checkout, with private Compose interpolation values available:
 
 ```sh
@@ -89,7 +98,7 @@ docker compose --profile frost-models build frost-models
 docker compose --profile frost-models up -d --no-deps frost-models
 docker compose exec frost-models python3 /opt/frost/smoke.py
 docker compose logs frost-models
-docker compose exec frost-models grep llama_kv_cache /tmp/frost-27b.log /tmp/frost-4b.log
+docker compose exec frost-models grep llama_kv_cache /tmp/frost-27b.log /tmp/frost-voice.log
 nvidia-smi --query-gpu=memory.total,memory.used,memory.free --format=csv
 ```
 
@@ -103,7 +112,7 @@ ATHENA never selects these models or calls their endpoints directly.
 Each process exposes `GET /health`; container health requires all three to
 return `{"status":"ok"}`. Startup logs must show the actual `llama_kv_cache`
 allocation for both chat models.
-Per-process stderr is retained in `/tmp/frost-27b.log`, `/tmp/frost-4b.log`
+Per-process stderr is retained in `/tmp/frost-27b.log`, `/tmp/frost-voice.log`
 and `/tmp/frost-embed.log` with 5 MiB rotation and one backup apiece.
 The bounded smoke checks exact served IDs,
 nonempty completions and embeddings, then sends the same long system prefix

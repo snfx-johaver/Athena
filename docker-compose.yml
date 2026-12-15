@@ -20,7 +20,9 @@
       "gpus": "all",
       "environment": {
         "FROST_27B_MODEL": "/models/${FROST_27B_GGUF:-qwen3.8-27b-q4_k_m.gguf}",
+        "FROST_VOICE_MODEL_ID": "${FROST_VOICE_MODEL_ID:-qwen3-4b-instruct-2507}",
         "FROST_4B_MODEL": "/models/${FROST_4B_GGUF:-qwen3-4b-instruct-2507-q4_k_m.gguf}",
+        "FROST_8B_MODEL": "/models/${FROST_8B_GGUF:-qwen3-8b-q4_k_m.gguf}",
         "FROST_EMBED_MODEL": "/models/${FROST_EMBED_GGUF:-nomic-embed.gguf}",
         "FROST_27B_CACHE_TYPE_V": "${FROST_27B_CACHE_TYPE_V:-f16}",
         "FROST_27B_UBATCH_SIZE": "${FROST_27B_UBATCH_SIZE:-}"
