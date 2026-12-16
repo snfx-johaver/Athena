@@ -133,7 +133,7 @@ const { createModelWarmer, loadOpenclawWarmupTarget } = require('./lib/modelWarm
 const { createLlamaExplorer, nativeConnection: nativeLlamaConnection } = require('./lib/llamaExplorer');
 const { createLlamaModelManager } = require('./lib/llamaModelManager');
 const { localModel: admitLocalNativeModel, applicationEndpoint, applicationKey,
-  applicationSettingsPatch, connectionBase, fetchLocalInference } = require('./lib/llamaConnection');
+  applicationSettingsPatch, connectionBase, fetchLocalInference, embeddingEndpoint, embeddingKey } = require('./lib/llamaConnection');
 const { resolveAiProviderName } = require('./lib/aiProvider');
 const {
   isOpenclawExclusive,
@@ -7882,11 +7882,18 @@ function getLocalAIKey() {
   return applicationKey(settings.integrations, process.env);
 }
 
+function getEmbeddingEndpoint() {
+  return embeddingEndpoint(readJSON('settings.json').integrations, process.env);
+}
+function getEmbeddingKey() {
+  return embeddingKey(readJSON('settings.json').integrations, process.env);
+}
+
 function getSiteRagConfig(settings = loadSocialSettings()) {
   return {
     db: dal.getPool(),
-    localaiUrl: getLocalAIBase(),
-    localaiKey: getLocalAIKey(),
+    baseUrl: getEmbeddingEndpoint(),
+    apiKey: getEmbeddingKey(),
     embeddingModel: settings.embeddings?.model,
     embeddingDimensions: settings.embeddings?.dimensions,
   };
@@ -7897,8 +7904,8 @@ function getKeeperEmbeddingConfig() {
   if (settings.embeddings?.enabled !== true) return null;
   return siteEmbeddings.resolveConfig({
     db: dal.getPool(),
-    baseUrl: getConfiguredLocalAIBase(),
-    apiKey: getLocalAIKey(),
+    baseUrl: getEmbeddingEndpoint(),
+    apiKey: getEmbeddingKey(),
     embeddingModel: settings.embeddings.model,
     embeddingDimensions: settings.embeddings.dimensions,
   });

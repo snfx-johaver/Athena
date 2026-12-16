@@ -24,6 +24,7 @@ async function main(args) {
   const source = JSON.parse(sourceText);
   const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
   await admitEndpoint(plan.targetProvider?.baseUrl, { configuredEndpoint: plan.configuredEndpoint });
+  if (plan.embeddingProvider) await admitEndpoint(plan.embeddingProvider.baseUrl, { configuredEndpoint: plan.configuredEmbeddingEndpoint });
   const result = migrateLlamaBundle(source, plan);
   const summary = summarizeLlamaMigration(source, result.bundle);
   if (apply) {

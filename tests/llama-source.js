@@ -6,7 +6,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { admitEndpoint, localModel, fetchLocalInference, applicationEndpoint, applicationKey,
-  applicationSettingsPatch } = require('../lib/llamaConnection');
+  applicationSettingsPatch, connectionBase, embeddingEndpoint, embeddingKey } = require('../lib/llamaConnection');
 const { migrateLlamaSettings, migrateLlamaBundle } = require('../lib/llamaSettingsMigration');
 const { applyLlamaBundle } = require('../lib/llamaSettingsApplicator');
 const { createLlamaExplorer } = require('../lib/llamaExplorer');
@@ -150,23 +150,36 @@ async function main() {
     payload: { model: 'previous/local-model' }, schedule: { cron: '0 12 * * *' }, enabled: false }] } };
   bundle.openclaw.memory = { search: { provider: 'openai', model: 'old-embedding',
     remote: { baseUrl: plan.legacyEndpoint, apiKey: 'fixture-memory-credential' }, fallback: 'none' } };
-  const mappedPlan = { ...plan, targetProvider: { ...provider, models: [{ id: 'served-chat' }, { id: 'served-embedding' }] },
-    modelMap: { 'previous/local-model': 'served-chat', 'previous/old-embedding': 'served-embedding' },
+  const embeddingProvider = { baseUrl: 'http://127.0.0.1:8082/v1', models: [{ id: 'served-embedding' }] };
+  const mappedPlan = { ...plan, targetProvider: { ...provider, models: [{ id: 'served-chat' }] },
+    embeddingProvider, embeddingModel: 'served-embedding',
+    modelMap: { 'previous/local-model': 'served-chat' },
     clearApplicationCredential: true, clearMemoryCredential: true };
   const bundleBefore = structuredClone(bundle);
   assert.throws(() => migrateLlamaBundle(bundle, { ...mappedPlan, clearMemoryCredential: false }), /credential_decision/);
   assert.throws(() => migrateLlamaBundle(bundle, { ...mappedPlan, clearApplicationCredential: false }), /credential_decision/);
   assert.throws(() => migrateLlamaBundle(bundle, { ...mappedPlan, modelMap: {} }), /model_mapping/);
+  // Embeddings must never resolve to the chat endpoint, and must be configured.
+  assert.throws(() => migrateLlamaBundle(bundle, { ...mappedPlan, embeddingProvider: undefined }), /embedding_provider_required/);
+  assert.throws(() => migrateLlamaBundle(bundle, { ...mappedPlan,
+    embeddingProvider: { ...embeddingProvider, baseUrl: provider.baseUrl } }), /embeddings_resolve_to_chat/);
+  assert.throws(() => migrateLlamaBundle(bundle, { ...mappedPlan, embeddingModel: 'missing' }), /memory_model_mapping/);
   const migratedBundle = migrateLlamaBundle(bundle, mappedPlan);
   assert.deepEqual(bundle, bundleBefore);
   assert.equal(migratedBundle.bundle.openclaw.agents.defaults.model.primary, 'llama/served-chat');
   assert.equal(migratedBundle.bundle.databaseRows[0].value.integrations.localaiChatModel, 'served-chat');
   assert.equal(migratedBundle.bundle.databaseRows[0].value.integrations.llamaUrl, 'http://127.0.0.1:8080');
+  assert.equal(migratedBundle.bundle.databaseRows[0].value.integrations.llamaEmbeddingUrl, 'http://127.0.0.1:8082');
   assert.equal(migratedBundle.bundle.databaseRows[1].value.localaiKey, undefined);
   assert.equal(migratedBundle.bundle.cron.jobs[0].payload.model, 'llama/served-chat');
   assert.equal(migratedBundle.bundle.cron.jobs[0].enabled, false);
   assert.deepEqual(migratedBundle.bundle.openclaw.memory.search, { provider: 'openai', model: 'served-embedding',
-    remote: { baseUrl: provider.baseUrl }, fallback: 'none' });
+    remote: { baseUrl: connectionBase(embeddingProvider.baseUrl) }, fallback: 'none' });
+  assert.notEqual(migratedBundle.bundle.openclaw.memory.search.remote.baseUrl, connectionBase(provider.baseUrl));
+  const migratedIntegrations = migratedBundle.bundle.databaseRows[0].value.integrations;
+  assert.equal(embeddingEndpoint(migratedIntegrations, { LLAMA_BASE_URL: 'http://127.0.0.1:8080' }), 'http://127.0.0.1:8082');
+  assert.equal(applicationEndpoint(migratedIntegrations, {}), 'http://127.0.0.1:8080');
+  assert.equal(embeddingKey({ ...migratedIntegrations, llamaKey: 'fixture' }, {}), '');
   assert.deepEqual(migrateLlamaBundle(migratedBundle.bundle, mappedPlan),
     { bundle: migratedBundle.bundle, changed: false });
 
