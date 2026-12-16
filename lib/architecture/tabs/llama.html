@@ -1,0 +1,37 @@
+<div class="arch-llama-manager">
+  <header class="arch-llama-heading">
+    <div><h2>llama-server catalogue</h2><div class="arch-llama-connection" role="status">Connecting...</div></div>
+    <button type="button" class="arch-llama-refresh" aria-label="Refresh model inventory">&#8635; Refresh</button>
+  </header>
+  <div class="arch-llama-kpis" aria-label="Model overview"></div>
+  <div class="arch-llama-metrics" aria-label="Shared resource utilization"></div>
+  <section class="arch-llama-download" aria-label="Download a model">
+    <div class="arch-llama-section-heading"><h3>Operator-managed models</h3></div>
+    <p>Downloads, aliases, deletion and residency are not exposed by the OpenAI-compatible API. Configure models on the llama-server host.</p>
+    <form class="arch-llama-download-form">
+      <label>Model &amp; tag<input class="arch-llama-download-name" name="model" maxlength="200" required placeholder="e.g. model:tag" autocomplete="off" /></label>
+      <button type="submit" class="arch-llama-primary" disabled>Not supported</button>
+    </form>
+    <div class="arch-llama-job" role="status" aria-live="polite"></div>
+  </section>
+  <section class="arch-llama-catalogue" aria-label="Served models">
+    <div class="arch-llama-section-heading"><h3>Models</h3><label class="arch-llama-filter"><span class="sr-only">Filter models</span><input type="search" class="arch-llama-search" maxlength="200" placeholder="Filter models" /></label></div>
+    <div class="arch-llama-models"></div>
+    <div class="arch-llama-details" role="status" aria-live="polite"></div>
+  </section>
+  <details class="arch-llama-policy"><summary>&#9432; Runtime protection</summary>
+    <p>This view reads only /v1/models. A listed model is not proof of residency, available memory or successful inference. Runtime changes require operator-managed maintenance.</p>
+    <p>Deletion requires confirmation and fresh checks: assigned and resident models are protected. Confirm that external clients no longer need the tag; these checks do not identify every consumer. Shared weights may remain on disk.</p>
+    <p>Load, unload, active replacement and GPU changes require coordinated maintenance. OpenClaw owns assignments; modelWarmer owns residency. Resident does not mean idle.</p>
+    <div class="arch-llama-operations"></div>
+  </details>
+  <dialog class="arch-llama-confirm" aria-label="Confirm model operation">
+    <form class="arch-llama-confirm-form">
+      <h3 class="arch-llama-confirm-title">Download model</h3>
+      <p class="arch-llama-confirm-summary"></p>
+      <label class="arch-llama-destination-label"><span class="arch-llama-destination-caption">New model &amp; tag</span><input class="arch-llama-destination" maxlength="200" required autocomplete="off" /></label>
+      <p class="arch-llama-confirm-note"></p>
+      <div class="arch-llama-confirm-buttons"><button type="button" class="arch-llama-dismiss">Cancel</button><button type="submit" class="arch-llama-primary">Confirm</button></div>
+    </form>
+  </dialog>
+</div>

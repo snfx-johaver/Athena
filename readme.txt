@@ -552,9 +552,10 @@ Browser snapshots include at most 80 visible interactive controls, prioritizing
 visible dialogs. Consequential clicks still require approval; references retain
 the observed DOM node so page reordering cannot redirect an approved action.
 The isolated worker's BROWSER_LLM_BASE_URL and BROWSER_LLM_MODEL select its own
-OpenAI-compatible planner, independently of global LocalAI and native agent routing.
-The endpoint is an origin without /v1; unset endpoint/key inherit LocalAI, while
-an explicitly empty BROWSER_LLM_API_KEY omits authentication. Planning uses the
+OpenAI-compatible local planner, independently of native agent routing.
+The endpoint is an origin without /v1; an unset endpoint inherits LLAMA_BASE_URL.
+Only the dedicated BROWSER_LLM_API_KEY is sent; an empty key omits authentication.
+Each request requires loopback/private addressing and rejects redirects. Planning uses the
 existing non-thinking request profile with a 1024-token output budget.
 Planner calls retain their 45-second bound, stop aborts in-flight planning, and
 responses must contain exactly one supported browser tool call, never prose-only
@@ -1696,15 +1697,19 @@ snfx-online/
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     elevenlabsSpeech.js       Bounded opt-in account-voice TTS and Scribe STT adapters
     azureSpeech.js            Opt-in bounded Azure Speech backup transcription and provider evidence
-    aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
+    aiChatOptions.js          Explicit compatible chat reasoning preference
     chatModelSelection.js     Provider-owned model selection and stale local-model reconciliation
     aiProvider.js             Resolves the configured AI provider display name
     aiResponsePolicy.js       Output constraints and vetted publisher authority
     globalRateLimitPolicy.js  Shared global AI request limiter policy and provider-aware retry timing
     writingAssistant.js       Bounded local-model editorial transformations
-    modelWarmer.js            Keeps the chat model resident; kills a 2.3s cold start
-    ollamaExplorer.js         Bounded native Ollama model inventory, residency and metadata; no runtime mutations or duplicate configuration
-    ollamaModelManager.js     Confirmed new-tag downloads/aliases with bounded progress, cancellation and a durable operation receipt
+    modelWarmer.js            Bounded health/slots/catalogue checks and one-token inference; never claims residency
+    llamaConnection.js        Endpoint-bound local model admission and canonical app endpoint/credential resolution
+    llamaRuntime.js           Read-only stock llama-server health and slot availability
+    llamaExplorer.js          Bounded served catalogue with explicitly unknown residency and metadata
+    llamaModelManager.js      Explicit unsupported model mutations; no upstream writes
+    llamaSettingsMigration.js Idempotent private OpenClaw, DB-export, memory and cron candidate migration
+    llamaSettingsApplicator.js Guarded maintenance-only file/DB application with backups and rollback
     frostActions.js           Validates and authorizes actionable board items
     frostActionStore.js       Durable queue, lease and outcome storage for board actions
     frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
@@ -2374,6 +2379,7 @@ snfx-online/
     uploads-durability.js     An absent mount refuses the write instead of losing it silently
     ai-chat-options.js        reasoning_effort is always sent; 'none' is not absent
     model-warmer.js           Warm-ups stay harmless when the model server is down
+    llama-source.js           Endpoint and credential admission, migration maps, guarded apply/rollback and stock protocol controls
     graceful-shutdown.js      The SIGTERM listener really registers, and a hook that never settles still exits 143 rather than hanging into a SIGKILL
     frost-reasoning-wiring.js server.js still calls the fix; no LAN leak; 0.85 default
     scene-loader-gating.js    Loader waits for the fox instead of a 400ms guess
@@ -2583,7 +2589,7 @@ snfx-online/
                              another. Asserted key by key across every provider, plus the
                              provider list is parsed out of server.js so adding a sixth
                              CHAT_PROVIDER without deciding its MCP stance turns it red
-    mcp-stream-tool-calls.js  Tool calls arrive differently on each backend: Ollama emits
+    mcp-stream-tool-calls.js  Tool calls arrive differently on each backend: Llama emits
                              one whole call in a single delta, OpenAI fragments the
                              arguments across many. Both must accumulate to the same call.
                              Splits a recorded stream at every one of its byte offsets,

@@ -26,7 +26,7 @@ function createIsolatedTalkProfile({ workspace, fixturePlugin, modelBaseUrl, por
     cron: { enabled: false, triggers: { enabled: false } },
     models: {
       providers: {
-        vllm: {
+        llama: {
           baseUrl: endpoint,
           apiKey: 'synthetic-local-test',
           api: 'openai-completions',
@@ -49,9 +49,9 @@ function createIsolatedTalkProfile({ workspace, fixturePlugin, modelBaseUrl, por
         skipBootstrap: true,
         skills: [],
         heartbeat: { every: '0m' },
-        model: { primary: 'vllm/local-fixture' },
+        model: { primary: 'llama/local-fixture' },
         models: {
-          'vllm/local-fixture': { params: { chat_template_kwargs: { enable_thinking: false } } },
+          'llama/local-fixture': { params: { chat_template_kwargs: { enable_thinking: false } } },
         },
         thinkingDefault: 'off',
         timeoutSeconds: 90,
@@ -73,7 +73,7 @@ function createIsolatedTalkProfile({ workspace, fixturePlugin, modelBaseUrl, por
     },
     tools: fixturePlugin ? { allow: ['synthetic_lookup'] } : { deny: ['*'] },
     plugins: {
-      allow: fixturePlugin ? ['vllm', 'snfx-talk-fixture'] : ['vllm'],
+      allow: fixturePlugin ? ['snfx-talk-fixture'] : [],
       slots: { memory: 'none' },
       ...(fixturePlugin ? { load: { paths: [fixturePlugin] } } : {}),
     },

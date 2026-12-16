@@ -33,7 +33,7 @@ function mcpFixture({ tools = [statusTool], status = 'Connected: Yes', respond =
 
 const hubGroup = id => ({ id, sourceKind: 'hub', url: 'https://hub.example.invalid/mcp', bearerToken: 'fixture-token' });
 const hubHealth = () => ({ status: 'ok', upstreams: [
-  { name: 'ollama', cluster: 'models', state: 'ready', tools: 3, lastConnectedAt: '2020-01-01T00:00:00.000Z' },
+  { name: 'llama', cluster: 'models', state: 'ready', tools: 3, lastConnectedAt: '2020-01-01T00:00:00.000Z' },
   { name: 'postgres', cluster: 'data', state: 'ready', tools: 9, lastConnectedAt: '2020-01-01T00:00:00.000Z' },
   { name: 'signal', cluster: 'communications', state: 'ready', tools: 8, lastConnectedAt: '2020-01-01T00:00:00.000Z' },
   { name: 'whatsapp', cluster: 'communications', state: 'ready', tools: 34, lastConnectedAt: '2020-01-01T00:00:00.000Z' },
@@ -206,7 +206,7 @@ async function main() {
       ]) {
         const lines = [], errors = [];
         await createConnectionCollector({ enabled: () => true,
-          readConfig: () => ({ groups: ['ollama', 'postgres', 'signal', 'whatsapp'].map(id => ({
+          readConfig: () => ({ groups: ['llama', 'postgres', 'signal', 'whatsapp'].map(id => ({
             id, url: 'https://proxy.example.invalid/mcp', multiplexed: true,
           })) }), emit: value => lines.push(value), logError: value => errors.push(value),
           fetchImpl: async () => { throw error; },
@@ -281,7 +281,7 @@ async function main() {
           }
         } });
       await createConnectionCollector({ enabled: () => true,
-        readConfig: () => ({ groups: ['ollama', 'postgres', 'signal', 'whatsapp'].map(hubGroup) }),
+        readConfig: () => ({ groups: ['llama', 'postgres', 'signal', 'whatsapp'].map(hubGroup) }),
         emit: value => lines.push(value), logError: value => errors.push(value),
         fetchImpl: async (url, options) => {
           requests.push(url);
@@ -296,7 +296,7 @@ async function main() {
         },
       }).poll();
       assert.deepEqual(errors, []);
-      for (const [id, count] of [['ollama', 3], ['postgres', 9], ['signal', 8], ['whatsapp', 34]]) {
+      for (const [id, count] of [['llama', 3], ['postgres', 9], ['signal', 8], ['whatsapp', 34]]) {
         const row = lines.find(value => value.includes(`group=${id} `));
         assert.match(row, new RegExp(`routes=${count} state=available detail=hub_ready observed_at=`));
         assert.match(row, /connected_at=2020-01-01T00:00:00.000Z/);
@@ -322,7 +322,7 @@ async function main() {
       ]) {
         const health = hubHealth();
         mutate(health);
-        await assert.rejects(probeMcpGroup(hubGroup('ollama'), {
+        await assert.rejects(probeMcpGroup(hubGroup('llama'), {
           fetchImpl: async () => healthResponse(health),
         }), { code: `hub_health_${code}` });
       }
@@ -347,14 +347,14 @@ async function main() {
         { Date: '' }, { Date: 'bad' }, { Date: new Date(Date.now() - 60000).toUTCString() },
         { Date: new Date(Date.now() + 60000).toUTCString() }, { Age: '1' }, { Age: 'bad' },
       ]) {
-        await assert.rejects(probeMcpGroup(hubGroup('ollama'), {
+        await assert.rejects(probeMcpGroup(hubGroup('llama'), {
           fetchImpl: async () => healthResponse(hubHealth(), headers),
         }), { code: 'hub_health_stale_evidence' });
       }
       // Equal Date seconds on separate fresh responses are valid; no invented changing revision control.
       const headers = { Date: new Date().toUTCString() };
       for (let count = 0; count < 2; count++) {
-        assert.equal((await probeMcpGroup(hubGroup('ollama'), {
+        assert.equal((await probeMcpGroup(hubGroup('llama'), {
           fetchImpl: async () => healthResponse(hubHealth(), headers),
         })).routes, 3);
       }
@@ -364,7 +364,7 @@ async function main() {
         [() => new Response('private-account'), 'bad_body'],
         [() => new Response('x'.repeat(1024 * 1024 + 1)), 'too_large'],
       ]) {
-        await assert.rejects(probeMcpGroup(hubGroup('ollama'), { fetchImpl: async () => response() }),
+        await assert.rejects(probeMcpGroup(hubGroup('llama'), { fetchImpl: async () => response() }),
           { code: `hub_health_${code}` });
       }
     });
@@ -393,7 +393,7 @@ async function main() {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(new DOMException('fixture', 'TimeoutError')), 20);
         try {
-          await assert.rejects(probeMcpGroup(hubGroup('ollama'), { signal: controller.signal,
+          await assert.rejects(probeMcpGroup(hubGroup('llama'), { signal: controller.signal,
             fetchImpl: async () => stalledBody
               ? new Response(new ReadableStream({ pull() { return new Promise(() => {}); } }))
               : new Promise(() => {}),
@@ -404,7 +404,7 @@ async function main() {
       const started = new Promise(resolve => { began = resolve; });
       const lines = [], errors = [];
       const collector = createConnectionCollector({ enabled: () => true,
-        readConfig: () => ({ groups: [hubGroup('ollama')] }), emit: value => lines.push(value),
+        readConfig: () => ({ groups: [hubGroup('llama')] }), emit: value => lines.push(value),
         logError: value => errors.push(value), fetchImpl: () => { began(); return new Promise(() => {}); },
       });
       collector.start();
@@ -446,7 +446,7 @@ async function main() {
         });
         const began = performance.now();
         await Promise.race([Promise.all([false, true].map(stalledBody =>
-          assert.rejects(probeMcpGroup(hubGroup('ollama'), {
+          assert.rejects(probeMcpGroup(hubGroup('llama'), {
             fetchImpl: async () => stalledBody
               ? new Response(new ReadableStream({ pull() { return new Promise(() => {}); } }))
               : new Promise(() => {}),
@@ -457,13 +457,13 @@ async function main() {
     await test('hub mode preserves selected Media but never probes it while its module is disabled', async () => {
       const lines = [], requests = [];
       await createConnectionCollector({ enabled: () => true, mediaEnabled: () => false,
-        readConfig: () => ({ groups: [hubGroup('media'), hubGroup('ollama')] }),
+        readConfig: () => ({ groups: [hubGroup('media'), hubGroup('llama')] }),
         emit: row => lines.push(row), logError: () => { throw new Error('Unexpected rejection'); },
         fetchImpl: async url => { requests.push(url); return healthResponse(); },
       }).poll();
       assert.equal(requests.length, 1);
       assert.equal(lines.length, 1);
-      assert(lines[0].includes('group=ollama routes=3'));
+      assert(lines[0].includes('group=llama routes=3'));
     });
     await test('persisted disable suppresses a failed in-flight Core probe without a stop hook', async () => {
       let available = true, began, fail;

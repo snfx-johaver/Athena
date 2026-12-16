@@ -229,14 +229,14 @@ function collectorSettingsCases() {
     mcpServers: [{ id: 'selected-hub', url: 'https://hub.example.test/mcp', enabled: true }],
     mcpBearerTokens: JSON.stringify({ 'selected-hub': { url: 'https://hub.example.test/mcp', token: 'fixture-token' } }),
   }, { connectionMonitoring: { enabled: true, sourceKind: 'hub', sourceServerId: 'selected-hub',
-    groupIds: ['ollama', 'postgres', 'signal', 'whatsapp'] } });
-  assert.deepEqual(connectionCollectorConfig(hub, {}).groups, ['ollama', 'postgres', 'signal', 'whatsapp'].map(id => ({
+    groupIds: ['llama', 'postgres', 'signal', 'whatsapp'] } });
+  assert.deepEqual(connectionCollectorConfig(hub, {}).groups, ['llama', 'postgres', 'signal', 'whatsapp'].map(id => ({
     id, sourceKind: 'hub', url: 'https://hub.example.test/mcp', bearerToken: 'fixture-token',
   })));
   assert.equal(applyCollectorSettings(hub, { connectionMonitoring: { intervalMs: 60000 } })
     .connectionMonitoring.sourceServerId, 'selected-hub', 'partial saves preserve the explicit mapping');
   const retained = applyCollectorSettings({
-    ...hub, connectionMonitoring: { enabled: true, groupIds: ['ollama', 'postgres', 'signal', 'whatsapp'],
+    ...hub, connectionMonitoring: { enabled: true, groupIds: ['llama', 'postgres', 'signal', 'whatsapp'],
       intervalMs: 45000, host: 'selected-label', signalEnabled: true, whatsappMultiplexed: true },
   }, { connectionMonitoring: { sourceKind: 'hub', sourceServerId: 'selected-hub' } });
   const retainedConfig = connectionCollectorConfig(retained, {
@@ -260,9 +260,9 @@ function collectorSettingsCases() {
     assert.throws(() => connectionCollectorConfig(value, {}), { code: 'COLLECTOR_INVALID_INPUT' });
   }
   for (const value of [
-    { sourceKind: 'automatic' }, { sourceKind: 'hub', groupIds: ['ollama'] },
+    { sourceKind: 'automatic' }, { sourceKind: 'hub', groupIds: ['llama'] },
     { sourceKind: 'hub', sourceServerId: 'selected-hub', groupIds: [] },
-    { sourceKind: 'hub', sourceServerId: 'selected-hub', groupIds: ['ollama', 'ollama'] },
+    { sourceKind: 'hub', sourceServerId: 'selected-hub', groupIds: ['llama', 'llama'] },
   ]) assert.throws(() => applyCollectorSettings({}, { connectionMonitoring: value }),
     { code: 'COLLECTOR_INVALID_INPUT' });
 }
@@ -536,7 +536,7 @@ function admissionCases(lifecycle) {
   assert.equal(policy('/api/curator/processing/history/action', 'POST', { action: 'clear-finished' }).installedOnly, true,
     'Disabled Media retains explicit history cleanup without enabling processing');
   assert.equal(policy('/api/architecture/topology').id, 'architecture');
-  assert.equal(policy('/api/architecture/ollama'), null);
+  assert.equal(policy('/api/architecture/llama'), null);
   assert.equal(policy('/api/admin/architecture/bindings/unifi'), null);
   assert.equal(policy('/api/frost/media/execute', 'POST'), null, 'native music must remain independent of library Media');
   for (const path of ['/api/frost/widgets/home-assistant', '/api/frost/widgets/control/audi',

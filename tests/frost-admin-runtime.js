@@ -164,7 +164,7 @@ async function main() {
     Option: class Option {
       constructor(text, value) { this.text = text; this.value = value; }
     },
-    readOllamaConnection: () => {},
+    readLlamaConnection: () => {},
     applyAdditionalCuratorFields: () => {}, collectAdditionalCuratorFields: () => {},
     fetch: async url => ({ ok: true, json: async () => url === '/api/frost/code/models'
       ? { models: [{ id: 'fixture-model', name: 'Fixture model' }] } : loadData }), headers: () => ({}),

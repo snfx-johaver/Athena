@@ -100,9 +100,9 @@ module.exports = async function architectureDiscoveryContracts() {
   });
   await check('fresh defaults never carry personal hosts, network facts or implicit endpoint probes', async () => {
     const service = createArchitectureService(options({
-      endpointsFromApp: () => ({ ollamaUrl: 'http://personal.invalid', xttsUrl: 'http://personal.invalid' }),
+      endpointsFromApp: () => ({ llamaUrl: 'http://personal.invalid', xttsUrl: 'http://personal.invalid' }),
     }));
-    assert.equal(service.getEndpoints().ollamaUrl, '');
+    assert.equal(service.getEndpoints().llamaUrl, '');
     assert.equal(service.getEndpoints().lokiUrl, '');
     const section = await service.getSection(false);
     assert.equal(section.topology.system.inventory, null);
@@ -128,7 +128,7 @@ module.exports = async function architectureDiscoveryContracts() {
       version: 1, instance: migrateLegacyInstance(topology.getTopology()),
       discovery: { unifi: true, portainer: false }, endpoints: { lokiUrl: 'http://retained.invalid' },
     };
-    stored.instance.tabs = ['now', 'flow', 'actions', 'agent-fabric', 'evidence', 'ollama'].map(id => ({
+    stored.instance.tabs = ['now', 'flow', 'actions', 'agent-fabric', 'evidence', 'llama'].map(id => ({
       id, label: 'Local ' + id, html: '<p>Local ' + id + ' body.</p>',
     }));
     stored.instance.tabs.push({ id: 'custom', label: 'Custom', html: '<p>Custom instance view.</p>' });
@@ -229,12 +229,12 @@ module.exports = async function architectureDiscoveryContracts() {
   await check('exact former shipped tabs upgrade while locally edited content remains instance-owned', async () => {
     // These historical bytes are matched by shipped revision hashes, not current model support.
     const imported = migrateLegacyInstance(topology.getTopology());
-    for (const tab of imported.tabs.filter(item => ['flow', 'evidence', 'now', 'agent-fabric'].includes(item.id))) {
+    for (const tab of imported.tabs.filter(item => ['now', 'agent-fabric'].includes(item.id))) {
       tab.html = fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'architecture-legacy-tabs', tab.id + '.html'), 'utf8');
     }
     const before = structuredClone(imported);
     const projected = topology.getTopology({ instance: imported });
-    for (const tab of before.tabs.filter(item => ['flow', 'evidence', 'now', 'agent-fabric'].includes(item.id))) {
+    for (const tab of before.tabs.filter(item => ['now', 'agent-fabric'].includes(item.id))) {
       assert.notEqual(projected.tabs.find(item => item.id === tab.id).html, tab.html, tab.id + ' refreshed');
       assert.equal(projected.tabs.find(item => item.id === tab.id).html,
         topology.getTopology().tabs.find(item => item.id === tab.id).html);
@@ -244,6 +244,23 @@ module.exports = async function architectureDiscoveryContracts() {
     const customized = topology.getTopology({ instance: imported });
     assert.equal(customized.tabs.find(tab => tab.id === 'now').html, imported.tabs.find(tab => tab.id === 'now').html);
     assert.match(customized.tabs.find(tab => tab.id === 'now').html, /Private catalogue amendment/);
+  });
+  await check('sanitized fixture copies are not mistaken for exact historical shipped revisions', async () => {
+    const imported = migrateLegacyInstance(topology.getTopology());
+    const alignment = /<!-- architecture-alignment:start -->[\s\S]*?<!-- architecture-alignment:end -->/g;
+    for (const tab of imported.tabs.filter(item => ['flow', 'evidence'].includes(item.id))) {
+      tab.html = fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'architecture-legacy-tabs', tab.id + '.html'), 'utf8');
+    }
+    const before = structuredClone(imported);
+    const projected = topology.getTopology({ instance: imported });
+    for (const tab of before.tabs.filter(item => ['flow', 'evidence'].includes(item.id))) {
+      const actual = projected.tabs.find(item => item.id === tab.id).html;
+      assert.equal(actual.replace(alignment, '').trim(), tab.html.replace(alignment, '').trim(),
+        tab.id + ' retains instance-owned content outside the platform amendment');
+      assert.deepEqual(actual.match(alignment),
+        topology.getTopology().tabs.find(item => item.id === tab.id).html.match(alignment));
+    }
+    assert.deepEqual(imported, before);
   });
   await check('endpoint migration retains explicit settings and existing stored defaults without inventing hosts', async () => {
     let stored;
@@ -745,16 +762,16 @@ module.exports = async function architectureDiscoveryContracts() {
     const limiter = () => {};
     let fail = false;
     let invalidations = 0;
-    let ollamaConnection;
+    let llamaConnection;
     const logs = [];
     const section = await createArchitectureService(options()).getSection(true);
     const context = {
       app: Object.fromEntries(['get', 'post', 'put'].map(method => [method, (route, ...handlers) =>
         routes.set(method + ' ' + route, handlers)])),
       requireAuth: auth, moduleAdministrator: admin, verifyCsrf: csrf, architectureRefreshLimiter: limiter,
-      createOllamaExplorer: options => {
-        ollamaConnection = options.resolveConnection;
-        return require('../../lib/ollamaExplorer').createOllamaExplorer(options);
+      createLlamaExplorer: options => {
+        llamaConnection = options.resolveConnection;
+        return require('../../lib/llamaExplorer').createLlamaExplorer(options);
       },
       readJSON: () => ({ integrations: { localaiChatModel: 'website:latest', localaiPipelineModel: 'pipeline:latest' } }),
       normalizeSettingsStore: value => ({ settings: value }),
@@ -762,7 +779,7 @@ module.exports = async function architectureDiscoveryContracts() {
       configuredModel: require('../../lib/chatModelSelection').configuredModel,
       getKeeperEmbeddingConfig: () => ({ model: 'planned-embedding:latest' }),
       getLocalAIBase: () => 'http://fixture.invalid', getLocalAIKey: () => '',
-      createOllamaModelManager: require('../../lib/ollamaModelManager').createOllamaModelManager,
+      createLlamaModelManager: require('../../lib/llamaModelManager').createLlamaModelManager,
       path, DATA_DIR: '/offline-fixture',
       createInventoryAdminHandler: require('../../lib/nativeInventoryBridge').createInventoryAdminHandler,
       nativeInventory: { manage: async () => { throw new Error('Unavailable synthetic native binding'); } },
@@ -780,7 +797,7 @@ module.exports = async function architectureDiscoveryContracts() {
     const body = source.slice(source.indexOf("app.get('/api/architecture/topology'"),
       source.indexOf("app.patch('/api/admin/frost/boards/"));
     vm.runInNewContext(headers + body, context);
-    const declaredModels = (await ollamaConnection()).assignments.map(row => row.model);
+    const declaredModels = (await llamaConnection()).assignments.map(row => row.model);
     assert.deepEqual(Array.from(declaredModels), ['website:latest', 'pipeline:latest', 'planned-embedding:latest']);
     function response() {
       return {

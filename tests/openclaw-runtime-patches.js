@@ -124,7 +124,7 @@ function checkCompactionThinkingOverride() {
   }
   assert.equal(helper({ ...params, provider: 'unknown' }, 'off', extras), undefined,
     'An unknown provider with even an explicit matching compatibility hint stays untouched');
-  assert.equal(helper({ ...params, provider: 'ollama' }, 'off', extras), undefined);
+  assert.equal(helper({ ...params, provider: 'llama' }, 'off', extras), undefined);
   assert.equal(helper({ ...params, effectiveModel: { ...model, provider: 'other' } }, 'off', extras), undefined);
   const aliases = helper(params, 'off', { chatTemplateKwargs: kwargs,
     extraBody: { service_tier: 'fixture', chat_template_kwargs: { enable_thinking: true, custom: 42 } } });

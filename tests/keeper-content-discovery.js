@@ -588,7 +588,7 @@ async function main() {
     const job = buildNativeContentDiscovery();
     assert.equal(job.enabled, false);
     assert(job.nativeArguments.includes('--agent') && job.nativeArguments.includes('main'));
-    assert(!/qwen|llama|ollama\//.test(job.nativeArguments.at(-1)));
+    assert(!/qwen|llama|llama\//.test(job.nativeArguments.at(-1)));
     assert.equal(nativeContentDiscoveryMessage(), job.nativeArguments.at(-1), 'the existing scheduled prompt remains unchanged');
     assert.match(nativeContentDiscoveryMessage({ manual: true }), /explicitly requested/);
     assert.match(nativeContentDiscoveryMessage({ manual: true }), /invoke the matching function directly as tool\(arguments\)/);
@@ -689,14 +689,14 @@ async function main() {
         if (savedToken === undefined) delete globalThis.process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
         else globalThis.process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = savedToken;
       }
-      onLifecycleEvent({ code: 'native_model_selected', model: 'ollama/fixture-policy-model' });
+      onLifecycleEvent({ code: 'native_model_selected', model: 'llama/fixture-policy-model' });
       return { ok: true, nativeSubmission: { runId, state: 'terminal' }, nativeTimings: { totalMs: 17 } };
     });
     assert.equal(manualRun.status, 'completed');
     assert.equal(manualExecutions, 1, 'one Admin action invokes one native-main turn');
     assert.equal(manualRun.agent_id, 'main');
     assert.equal(manualRun.background_ai, 'off');
-    assert.equal(manualRun.model, 'ollama/fixture-policy-model');
+    assert.equal(manualRun.model, 'llama/fixture-policy-model');
     assert.equal(manualRun.records_sent_to_model, null, 'offered records are not proof of model delivery');
     assert.equal(manualRun.model_responses, null, 'tool lifecycle events do not count model responses');
     assert.equal(manualRun.failure_counts_complete, false, 'native callbacks are not a complete audit');
@@ -827,14 +827,14 @@ async function main() {
       await assert.rejects(abortService.complete(abortOwner, currentBinding,
         { lease_id: batch.lease_id, candidates: [candidate(batch.records[0])] },
         { signal: controller.signal }), /disconnected before commit/);
-      onLifecycleEvent({ code: 'native_model_selected', model: 'ollama/fixture-policy-model' });
+      onLifecycleEvent({ code: 'native_model_selected', model: 'llama/fixture-policy-model' });
       onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'keeper_discovery_complete',
         toolFailure: { phase: 'execution', reason: 'aborted' } });
       return { ok: false, code: 'native_timeout', nativeSubmission: { state: 'submission_unknown' } };
     });
     assert.equal(aborted.status, 'uncertain');
     assert.equal(aborted.native_code, 'native_timeout');
-    assert.equal(aborted.model, 'ollama/fixture-policy-model');
+    assert.equal(aborted.model, 'llama/fixture-policy-model');
     assert.equal(aborted.failures, 1);
     assert.equal(aborted.completion_outcome, 'failure_observed');
     const abortedDiagnostic = diagnosticEvents.find(event => event.operation === 'candidate_complete');
@@ -890,14 +890,14 @@ async function main() {
       await racingService.complete(lateOwner, currentBinding,
         { lease_id: batch.lease_id, candidates: [candidate(batch.records[0])] }, { signal: lateController.signal });
       assert.equal(lateController.signal.aborted, true, 'disconnect races after the pre-commit check');
-      onLifecycleEvent({ code: 'native_model_selected', model: 'ollama/fixture-policy-model' });
+      onLifecycleEvent({ code: 'native_model_selected', model: 'llama/fixture-policy-model' });
       return { ok: false, code: 'native_timeout', nativeSubmission: { state: 'submission_unknown' } };
     });
     assert.equal(late.status, 'uncertain', 'a committed candidate does not turn a native timeout into success');
     assert.equal(late.completion_outcome, 'committed');
     assert.equal(late.receipt.candidates, 1);
     assert.equal(late.native_code, 'native_timeout');
-    assert.equal(late.model, 'ollama/fixture-policy-model');
+    assert.equal(late.model, 'llama/fixture-policy-model');
     await assert.rejects(service.runManual(lateOwner, async () => {}), /previous manual discovery run/);
     const failureOwner = 'manual-native-failure-fixture';
     await query('INSERT INTO keeper.owners(owner) VALUES($1)', [failureOwner]);

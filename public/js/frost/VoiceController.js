@@ -3256,7 +3256,7 @@ export class VoiceController {
       // slow stages stacked instead of overlapped, and several seconds of
       // silence in which Frost looked dead.
       speech = this._createStreamingSpeech({ syncText: this.conversationActive, timing });
-      let ollamaTimings = null;
+      let llamaTimings = null;
       let firstModelToken = false;
       const timingRuntime = res.headers?.get?.('X-SNFX-Runtime-Id');
       const parser = streamApi.createChatStreamParser({
@@ -3282,8 +3282,8 @@ export class VoiceController {
             this.onResponse(content);
           }
         },
-        onOllamaTimings: (durations) => {
-          if (timingRuntime === 'local') ollamaTimings = durations;
+        onLlamaTimings: (durations) => {
+          if (timingRuntime === 'local') llamaTimings = durations;
         },
       });
 
@@ -3295,8 +3295,8 @@ export class VoiceController {
       }
       parser.finish();
       if (timing) {
-        this._markVoiceTiming(timing, 'ollama_durations', ollamaTimings || {
-          load_duration: 'unavailable', prompt_eval_duration: 'unavailable',
+        this._markVoiceTiming(timing, 'llama_durations', llamaTimings || {
+          prompt_ms: 'unavailable', predicted_ms: 'unavailable',
         });
       }
 
@@ -3423,8 +3423,8 @@ export class VoiceController {
       },
     };
     this._nativeSpeech = handle;
-    if (voiceInput && timing) this._markVoiceTiming(timing, 'ollama_durations', {
-      load_duration: 'unavailable', prompt_eval_duration: 'unavailable',
+    if (voiceInput && timing) this._markVoiceTiming(timing, 'llama_durations', {
+      prompt_ms: 'unavailable', predicted_ms: 'unavailable',
     });
     return handle;
   }

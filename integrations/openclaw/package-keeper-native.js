@@ -10,7 +10,7 @@ const PLUGIN_FILES = ['index.mjs', 'board-facts.mjs', 'board-tools.mjs', 'opencl
 const PRESENTATION_FILES = [
   'presentation.mjs', 'pulse-refresh.mjs', 'widget-coordinator.cjs', 'widget-catalog.cjs',
   'frost-executive-metadata.cjs', 'envoy-draft-contract.cjs', 'envoy-preview-result.cjs',
-  'board-products.cjs',
+  'board-products.cjs', 'llama-connection.cjs',
 ];
 
 function keeperNativeSources(inputFiles) {

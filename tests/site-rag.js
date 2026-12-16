@@ -205,7 +205,7 @@ async function withFetch(fake, fn) {
   }, async () => {
     await assert.rejects(
       rag.generateEmbedding('hello', {
-        localaiUrl: 'https://localai.invalid',
+        localaiUrl: 'https://127.0.0.1:8080',
         localaiKey: 'api-secret',
         embeddingModel: 'model-a',
         embeddingDimensions: 3,
@@ -244,7 +244,7 @@ async function withFetch(fake, fn) {
     async () => response({ body: { data: [{ embedding: [0.1, 0.2, 0.3] }] } }),
     async () => rag.search('query', {
       db: searchDb,
-      localaiUrl: 'https://localai.invalid',
+      localaiUrl: 'https://127.0.0.1:8080',
       embeddingModel: 'model-a',
       embeddingDimensions: 3,
     }, {
@@ -386,7 +386,7 @@ async function withFetch(fake, fn) {
           visibility: 'private',
         }, {
           db: staleDb,
-          localaiUrl: 'https://localai.invalid',
+          localaiUrl: 'https://127.0.0.1:8080',
           embeddingModel: 'model-a',
           embeddingDimensions: 3,
         }),
@@ -549,7 +549,8 @@ async function withFetch(fake, fn) {
   assert.match(phase3, /ORDER BY bp\.id[\s\S]*LIMIT 500/);
   assert.match(phase3, /embedding_model, embedding_dimensions, visibility/);
   assert.match(phase3, /NOT EXISTS \(SELECT 1 FROM blog_posts/);
-  assert.match(migrationSource, /EMBEDDING_MODEL \|\| 'nomic-embed-text:latest'/);
+  assert.match(migrationSource, /EMBEDDING_MODEL \|\| ''/);
+  assert.match(migrationSource, /configure an explicitly served EMBEDDING_MODEL/);
   assert.match(migrationSource, /EMBEDDING_DIMENSIONS \|\| '768'/);
 
   console.log('site-rag: permission filters, framing, compatibility, stale cleanup, citations, and disabled gating verified');

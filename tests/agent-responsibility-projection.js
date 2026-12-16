@@ -89,7 +89,7 @@ check('projection schema is closed and keeps only approved categories', () => {
 check('operational delegation and excluded private terms do not become role summaries', () => {
   for (const prompt of [
     'Ask HEARTH to prepare a test message for review. Do not send it; require approval.',
-    'Ask GRID to use ollama list_models and report available model names. Perform a live tool call, read-only.',
+    'Ask GRID to use llama list_models and report available model names. Perform a live tool call, read-only.',
     'Ask ENVOY to research the official purpose of OpenClaw with no private-memory or messaging tools.',
     'Ask KEEPER to list PostgreSQL schemas and object counts using metadata tools only. Do not read row contents or modify anything.',
     'Translate "Nexus tools" into Dutch.',

@@ -9,7 +9,7 @@ const { isLocalDraftModel, validateSource, parseDraftResult } = require("../../.
 const { publicUrl } = require("../../../lib/envoyPreviewResult");
 const hash = text => createHash("sha256").update(text, "utf8").digest("hex");
 
-function admission(config) {
+async function admission(config, endpointOptions) {
   const agents = config?.agents;
   const named = agents?.entries?.envoy;
   const legacy = Array.isArray(agents?.list) && agents.list.find(value => value.id === "envoy");
@@ -20,13 +20,13 @@ function admission(config) {
   const provider = separator > 0 ? model.slice(0, separator) : "";
   const modelId = separator > 0 ? model.slice(separator + 1) : "";
   const policy = config?.plugins?.entries?.["snfx-board-publisher"]?.llm;
-  if (!isLocalDraftModel(provider, modelId) || policy?.allowAgentIdOverride !== true
+  if (!await isLocalDraftModel(provider, modelId, config, endpointOptions) || policy?.allowAgentIdOverride !== true
       || !Array.isArray(policy.allowedCompletionModels)
       || policy.allowedCompletionModels.length !== 1
       || policy.allowedCompletionModels[0] !== model) {
     throw new Error("ENVOY local isolated-completion admission is unavailable");
   }
-  return JSON.stringify({ model, policy });
+  return JSON.stringify({ model, policy, endpoint: config.models.providers.llama.baseUrl });
 }
 
 function searchProjection(search) {
@@ -51,6 +51,7 @@ export function createEnvoyDraftAdapter({
   runtime, read = readFile, voicePath,
   skillPath = fileURLToPath(new URL("./envoy-linkedin-SKILL.md", import.meta.url)),
   timeoutMs = 120000,
+  configuredEndpoint = process.env.LLAMA_BASE_URL, lookupImpl,
 }) {
   const prepare = async ({ action, source, signal, assertCurrent }) => {
     const input = validateSource(action, source);
@@ -61,7 +62,8 @@ export function createEnvoyDraftAdapter({
     if (!runtime?.webSearch?.search || !runtime?.llm?.complete || !runtime?.config?.current) {
       throw new Error("Native isolated ENVOY draft runtime is unavailable");
     }
-    const admitted = admission(runtime.config.current());
+    const endpointOptions = { configuredEndpoint, lookupImpl };
+    const admitted = await admission(runtime.config.current(), endpointOptions);
     const voice = await read(voicePath, "utf8");
     const skill = await read(skillPath, "utf8");
     if (typeof voice !== "string" || !voice.trim() || voice.length > 64000
@@ -74,7 +76,10 @@ export function createEnvoyDraftAdapter({
     const boundedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     const current = async () => {
       boundedSignal.throwIfAborted();
-      if (admission(runtime.config.current()) !== admitted) throw new Error("ENVOY completion admission changed");
+      let currentAdmission;
+      try { currentAdmission = await admission(runtime.config.current(), endpointOptions); }
+      catch (cause) { throw new Error("ENVOY completion admission changed", { cause }); }
+      if (currentAdmission !== admitted) throw new Error("ENVOY completion admission changed");
       await assertCurrent();
     };
     const abortable = promise => new Promise((resolve, reject) => {
@@ -157,7 +162,7 @@ export function createEnvoyDraftAdapter({
   };
   prepare.verifyBeforeAck = async ({ result }) => {
     const binding = result.draft_binding;
-    if (!binding || hash(admission(runtime.config.current())) !== binding.admission_sha256
+    if (!binding || hash(await admission(runtime.config.current(), { configuredEndpoint, lookupImpl })) !== binding.admission_sha256
         || hash(await read(voicePath, "utf8")) !== binding.voice_sha256
         || hash(await read(skillPath, "utf8")) !== binding.skill_sha256) {
       throw new Error("ENVOY admission or canonical guidance changed before acknowledgement");

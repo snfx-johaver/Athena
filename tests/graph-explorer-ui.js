@@ -228,7 +228,7 @@ async function checkDiscoveryAdminStatus() {
     { source_system: 'athena:content', status: 'current', content_intelligence: {
       reinforcing_candidate_records: 7, records_rejected_low_value: 3, promoted: 8, concept_support_records: 99,
     } }] };
-  const manualRun = { status: 'completed', model: 'ollama/fixture', elapsed_ms: 17, failures: 0,
+  const manualRun = { status: 'completed', model: 'llama/fixture', elapsed_ms: 17, failures: 0,
     receipt: { evaluated: 1, candidates: 1, promoted: 1 },
     candidate_records: [{ type: 'concept', label: '<img src=x>', promoted: true,
       evidence: [{ source: 'document', record_id: 'fixture-record', quote_hash: 'abc123',
@@ -254,7 +254,7 @@ async function checkDiscoveryAdminStatus() {
   assert.match(field('[data-kd="sync"]').textContent, /^AGE sync stale/);
   assert.equal(field('[data-kd="status"]').textContent, 'Source status refreshed. Unsaved controls were left unchanged.');
   const renderedManual = field('[data-kd="manual-run"]').innerHTML;
-  assert.match(renderedManual, /Manual run: completed.*ollama\/fixture.*Records: 1.*Candidates: 1.*Promoted: 1/);
+  assert.match(renderedManual, /Manual run: completed.*llama\/fixture.*Records: 1.*Candidates: 1.*Promoted: 1/);
   assert(renderedManual.includes('&lt;img src=x&gt;') && renderedManual.includes('&lt;script&gt;')
     && !renderedManual.includes('<script>'), 'manual candidate evidence is escaped before Admin rendering');
   overview = { sync: {}, sources: [] };

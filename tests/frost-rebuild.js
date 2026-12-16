@@ -81,16 +81,17 @@ check('direct-first guidance keeps autonomy and methods optional without hiding 
 
 check('private memory stays local, main-only and non-consolidating without changing action authority', () => {
   const source = structuredClone(fixture);
-  source.models.providers.ollama = { baseUrl: 'http://10.23.45.67:11434', apiKey: 'fixture-local' };
+  source.memory = { search: { model: 'embedding-fixture' } };
+  source.models.providers.llama = { baseUrl: 'http://10.23.45.67:8080', apiKey: 'fixture-local' };
   source.skills = { workshop: { autonomous: { mode: 'off' } }, load: { extraDirs: ['/private/methods'] } };
   source.tools.alsoAllow = ['existing-tool'];
   source.plugins.slots = { memory: 'none' };
   const before = structuredClone(source);
   const result = configurePrivateMemory(source);
   assert.deepEqual(source, before);
-  assert.equal(result.memory.search.provider, 'ollama');
+  assert.equal(result.memory.search.provider, 'openai');
   assert.equal(result.memory.search.fallback, 'none');
-  assert.equal(result.memory.search.remote.baseUrl, source.models.providers.ollama.baseUrl);
+  assert.equal(result.memory.search.remote.baseUrl, source.models.providers.llama.baseUrl + '/v1');
   assert.deepEqual(result.memory.search.extraPaths, []);
   assert.equal(result.memory.search.rememberAcrossConversations, false);
   assert.equal(result.agents.entries.main.memory.search.rememberAcrossConversations, true);
@@ -106,18 +107,18 @@ check('private memory stays local, main-only and non-consolidating without chang
   assert.deepEqual(result.tools.byProvider, source.tools.byProvider);
   assert.deepEqual(result.agents.entries.main.tools, source.agents.entries.main.tools);
   const unsafe = structuredClone(source);
-  unsafe.models.providers.ollama.baseUrl = 'https://embeddings.example.test';
+  unsafe.models.providers.llama.baseUrl = 'https://embeddings.example.test';
   assert.throws(() => configurePrivateMemory(unsafe), /local HTTP/);
   assert.throws(() => configurePrivateMemory(fixture), /requires/);
-  for (const endpoint of ['http://ollama:11434', 'https://embeddings.home.arpa:443', 'http://[::1]:11434']) {
+  for (const endpoint of ['http://llama:8080', 'https://embeddings.home.arpa:443', 'http://[::1]:8080']) {
     const local = structuredClone(source);
-    local.models.providers.ollama.baseUrl = endpoint;
-    assert.equal(configurePrivateMemory(local).memory.search.remote.baseUrl, new URL(endpoint).toString().replace(/\/$/, ''));
+    local.models.providers.llama.baseUrl = endpoint;
+    assert.equal(configurePrivateMemory(local).memory.search.remote.baseUrl, new URL(endpoint).toString().replace(/\/$/, '') + '/v1');
   }
-  for (const endpoint of ['', 'not-a-url', 'http://user:pass@ollama:11434', 'http://ollama/v1',
-    'http://ollama?key=secret', 'http://ollama/#fragment', 'http://8.8.8.8', 'file:///tmp/model', 'http://192.168.evil.test']) {
+  for (const endpoint of ['', 'not-a-url', 'http://user:pass@llama:8080', 'http://llama/invalid',
+    'http://llama?key=secret', 'http://llama/#fragment', 'http://8.8.8.8', 'file:///tmp/model', 'http://192.168.evil.test']) {
     const invalid = structuredClone(source);
-    invalid.models.providers.ollama.baseUrl = endpoint;
+    invalid.models.providers.llama.baseUrl = endpoint;
     assert.throws(() => configurePrivateMemory(invalid));
   }
 });
@@ -877,8 +878,7 @@ check('complete native target preserves connections but replaces active guidance
       useGenericGuidance: true,
     });
     assert.deepEqual(target.config.tools, { ...source.tools, profile: 'full', byProvider: {
-      ollama: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
-      vllm: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
+      llama: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
     } });
     assert.deepEqual(target.config.skills, source.skills);
     assert.equal(target.manifest.skillLearningPolicy,

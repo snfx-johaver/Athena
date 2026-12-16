@@ -46,7 +46,7 @@ function catalogueOf(prefix, heavyCount, smallCount) {
   return tools;
 }
 
-const tools = [...catalogueOf('network', 3, 10), ...catalogueOf('media', 1, 10), { name: 'ollama__list_models', description: 'List models' }];
+const tools = [...catalogueOf('network', 3, 10), ...catalogueOf('media', 1, 10), { name: 'llama__list_models', description: 'List models' }];
 const names = (list) => list.map((t) => t.function.name).sort();
 
 console.log('\nDirect Chat tool payload\n');
@@ -66,7 +66,7 @@ ok(JSON.stringify(again.tools) === JSON.stringify(built.tools),
 ok(JSON.stringify(buildDirectToolPayload([...tools].reverse()).tools) === JSON.stringify(built.tools),
   'tool payload order is stable regardless of catalogue order');
 ok(built.tools.every((t) => t.function.parameters && t.function.parameters.type === 'object'),
-  'every tool keeps an object parameters schema (Ollama rejects tools without one)');
+  'every tool keeps an object parameters schema (Llama rejects tools without one)');
 
 // --- the contract of a compact tool -----------------------------------------
 const compact = toCompactOpenAiTool({ name: 'x__y', description: prose, inputSchema: heavySchema }).function.parameters;
@@ -125,7 +125,7 @@ ok(Object.keys(stubFn).sort().join() === 'name,parameters' && JSON.stringify(stu
 ok(JSON.stringify(built.deferred.get('network__heavy_0').parameters.required) === '["start","end"]'
   && Object.keys(built.deferred.get('network__heavy_0').parameters.properties).length === 5,
 'its full compact definition, with required and every argument, is held for disclosure');
-ok(built.deferred.size === 24 && !built.deferred.has('ollama__list_models'),
+ok(built.deferred.size === 24 && !built.deferred.has('llama__list_models'),
   'every argument-taking tool is deferred; a no-argument tool has nothing to disclose');
 const payloadBytes = Buffer.byteLength(JSON.stringify(built.tools), 'utf8');
 ok(payloadBytes < tools.length * 130, 'the sent payload is bounded per tool and independent of schema size', String(payloadBytes));
@@ -201,7 +201,7 @@ async function drive(script, { payload, routes, history = [] }) {
   'every other tool is still a name-only stub on that round');
   ok(r.sent[0].tools !== r.sent[1].tools && JSON.stringify(r.sent[0].tools.map((t) => t.function.name)) === JSON.stringify(r.sent[1].tools.map((t) => t.function.name)),
     'promotion replaces the definition in place: same tools, same order');
-  ok(Object.keys(toolOf(1, 'ollama__list_models')).join() === 'name,parameters', 'an undisclosed tool is not promoted');
+  ok(Object.keys(toolOf(1, 'llama__list_models')).join() === 'name,parameters', 'an undisclosed tool is not promoted');
   ok(r.sent.length === 3 && r.sent.every((s) => s.tools.length === tools.length),
     'the full tool list is offered on every round');
   ok(r.outcome && r.outcome.ok === true && r.outcome.reason === 'complete', 'the loop ends complete after disclosure and execution', JSON.stringify(r.outcome));
@@ -236,7 +236,7 @@ async function drive(script, { payload, routes, history = [] }) {
     && r.outcome.iterations === MCP_MAX_TOOL_ITERATIONS,
     'each name runs only after its own disclosure round, and the loop still stops at the iteration cap', JSON.stringify({ n: r.executed.length, sent: r.sent.length, o: r.outcome }));
   // a no-argument tool is called immediately, no extra round
-  r = await drive([toolCallStream('ollama__list_models', '{}', 'c1'), textStream('ok')], { payload: buildDirectToolPayload(tools), routes });
+  r = await drive([toolCallStream('llama__list_models', '{}', 'c1'), textStream('ok')], { payload: buildDirectToolPayload(tools), routes });
   ok(r.executed.length === 1 && r.sent.length === 2, 'a no-argument tool runs on its first call');
 
   // a tool the grant never contained is still refused

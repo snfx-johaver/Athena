@@ -164,7 +164,7 @@
         "prototype.validate": { "capability": "investigation.run", "approval": "prepare" }
       },
       "tools": {
-        "openclaw": ["repository_inspect", "github", "postgres.read", "web_search", "ollama__*", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["repository_inspect", "github", "postgres.read", "web_search", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "openclaw": ["github", "gh-issues", "execution-contract"]
@@ -213,7 +213,7 @@
         "download.inspect": { "capability": "investigation.run", "approval": "observe" }
       },
       "tools": {
-        "openclaw": ["media__*", "web_search", "ollama__ask_model", "ollama__list_models", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["media__*", "web_search", "knowledge_search", "knowledge_get_document"]
       },
       "skills": { "openclaw": ["summarize", "execution-contract"] },
       "handoffs": [
@@ -231,7 +231,7 @@
         "service.change": { "capability": "infrastructure.write", "approval": "prepare" }
       },
       "tools": {
-        "openclaw": ["infrastructure_inspect", "postgres__*", "media__*", "unifi_network__read", "unifi_protect__read", "ollama__*", "web_search", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["infrastructure_inspect", "postgres__*", "media__*", "unifi_network__read", "unifi_protect__read", "web_search", "knowledge_search", "knowledge_get_document"]
       },
       "skills": { "openclaw": ["healthcheck", "visualize", "diagram-maker", "execution-contract"] },
       "handoffs": [
@@ -268,7 +268,7 @@
         "risk.analyze": { "capability": "investigation.run", "approval": "observe" },
         "decision.model": { "capability": "draft.create", "approval": "prepare" }
       },
-      "tools": { "openclaw": ["stock_quote", "web_search", "ollama__*", "knowledge_search", "knowledge_get_document"] },
+      "tools": { "openclaw": ["stock_quote", "web_search", "knowledge_search", "knowledge_get_document"] },
       "skills": { "openclaw": ["stock-tracker", "summarize", "execution-contract"] },
       "handoffs": [
         { "to": "sentinel", "when": "a connector, credential, account permission, or financial data export is involved" },
@@ -284,7 +284,7 @@
         "trend.analyze": { "capability": "investigation.run", "approval": "observe" },
         "habit.plan": { "capability": "draft.create", "approval": "prepare" }
       },
-      "tools": { "openclaw": ["homeassistant.read", "web_search", "ollama__*", "knowledge_search", "knowledge_get_document"] },
+      "tools": { "openclaw": ["homeassistant.read", "web_search", "knowledge_search", "knowledge_get_document"] },
       "skills": { "openclaw": ["summarize", "execution-contract"] },
       "handoffs": [
         { "to": "hearth", "when": "a safe household automation could support an approved habit" },
@@ -326,7 +326,7 @@
         "message.send": { "capability": "message.send", "approval": "execute" }
       },
       "tools": {
-        "openclaw": ["web_search", "ollama__*", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["web_search", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "openclaw": ["envoy-linkedin", "summarize", "execution-contract"]

@@ -211,7 +211,7 @@ check('general public ENVOY research requires actual native public search eviden
   const parsed = { text: 'Research result', receipt: { valid: true, status: 'completed' } };
   assert.strictEqual(validateExecutionGrounding(parsed, task.execution, []).receipt.error, 'missing_public_search_receipt');
   assert.strictEqual(validateExecutionGrounding(parsed, task.execution, [
-    { toolName: 'ollama__generate', action: 'tool.action.finished', status: 'succeeded' },
+    { toolName: 'llama__generate', action: 'tool.action.finished', status: 'succeeded' },
   ]).receipt.valid, false);
   assert.strictEqual(validateExecutionGrounding(parsed, task.execution, [
     { toolName: 'web_search', action: 'tool.action.finished', status: 'succeeded' },
@@ -239,7 +239,7 @@ check('public cited research recognizes tool identifiers and ordinary discovery 
     'Never perform a live public web_search. Summarize the supplied text.',
     'Research private records without web search.',
     'Summarize these official documentation excerpts.',
-    'Inspect ollama resources and report model status.',
+    'Inspect llama resources and report model status.',
   ]) {
     assert.strictEqual(executionRequestForTask('envoy', 'openclaw', objective).execution, null, objective);
   }
@@ -910,7 +910,7 @@ check('every tracked OpenClaw skill has strict canonical governance metadata', (
   assert.deepStrictEqual(linkedin.metadata.canonical_agents, ['envoy']);
   assert.deepStrictEqual(linkedin.metadata.trust_domains, ['private']);
   assert.deepStrictEqual(linkedin.metadata.allowed_capabilities, ['draft.create']);
-  assert.deepStrictEqual(linkedin.allowedTools, ['web_search', 'ollama__*']);
+  assert.deepStrictEqual(linkedin.allowedTools, ['web_search', 'llama__*']);
   assert.match(linkedin.body, /Do not modify, manually run, replay or repurpose/);
 });
 

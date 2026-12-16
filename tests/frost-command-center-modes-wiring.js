@@ -572,8 +572,8 @@ check(
 
 // This control used to assert the literal string `LocalAI`, with the rationale
 // "because it is true". It was not true. The peer session proved the endpoint at
-// LOCALAI_BASE_URL is an Ollama container -- /api/tags and /api/version answer in
-// Ollama's formats and /readyz, which LocalAI serves, 404s. The label was never
+// The local provider endpoint is operator-configured; health and catalogue answer in
+// Llama's formats and /readyz, which LocalAI serves, 404s. The label was never
 // derived from configuration; it was a hardcoded vendor name that happened to
 // look like a configuration fact, and it was wrong.
 //

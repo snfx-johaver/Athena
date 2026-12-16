@@ -325,7 +325,7 @@ async function main() {
   // ---------------------------------------------------------------------------
   // Tool conversion
   // ---------------------------------------------------------------------------
-  // `parameters` is load-bearing, not padding: Ollama rejects a tool without it,
+  // `parameters` is load-bearing, not padding: Llama rejects a tool without it,
   // and this hub ships tools that legitimately take no arguments —
   // homeassistant__get_version, the one verified end to end, is one of them.
   const converted = toOpenAiTool({ name: 'homeassistant__get_version', description: 'v' });

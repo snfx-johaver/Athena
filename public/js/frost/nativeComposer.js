@@ -195,7 +195,7 @@
       singleModel.title = selected?.title || '';
       const id = runtimeModel || (busy ? '' : modelSelect.value || effectiveModel || modelContext.autoModel);
       const entry = modelContext.models.find(model => model.id === id);
-      const local = entry?.dataBoundary === 'local' || /^(ollama|vllm)\//.test(id);
+      const local = entry?.dataBoundary === 'local' || /^(llama)\//.test(id);
       indicator.textContent = id ? local ? 'Local' : 'Frontier' : busy ? 'Routing...' : 'Pending';
       indicator.setAttribute('data-location', id ? local ? 'local' : 'frontier' : 'pending');
       indicator.title = id ? (runtimeModel ? 'Runtime model: ' : isManual ? 'Selected model: ' : 'Runtime model: ')

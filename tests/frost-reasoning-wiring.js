@@ -35,7 +35,7 @@ test('server.js imports the chat option builders', () => {
 
 test('the local chat request is built through buildLocalChatBody', () => {
   assert.match(serverSrc, /const chatBody = buildLocalChatBody\(/,
-    'the Ollama branch must build its body through the tested helper');
+    'the Llama branch must build its body through the tested helper');
 });
 
 test('no hand-rolled local chat body remains', () => {

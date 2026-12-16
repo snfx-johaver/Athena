@@ -569,7 +569,7 @@ check('explicit delegation retains intent before model routing and respects runt
     assert.ok(resolveRoute(text, 'agent', isExplicitAgentDelegation, personaWindow) instanceof Promise);
   }
   for (const [text, id] of [
-    ['Ask GRID to list Ollama models using live tools.', 'grid'],
+    ['Ask GRID to list Llama models using live tools.', 'grid'],
     ['Please ask the KEEPER agent to inspect PostgreSQL schemas.', 'keeper'],
     ['Ask ENVOY to research the official purpose of OpenClaw.', 'envoy'],
     ['Ask HEARTH to prepare a test message without sending.', 'hearth'],

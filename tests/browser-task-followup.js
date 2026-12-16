@@ -21,7 +21,7 @@ function loadWorker(env = {}) {
     URL, Map, Buffer, AbortController,
     Date: class extends Date { static now() { return 0; } },
     process: { env: {
-      BROWSER_LLM_BASE_URL: 'http://planner.invalid', BROWSER_LLM_MODEL: 'local-fixture',
+      BROWSER_LLM_BASE_URL: 'http://127.0.0.1:18000', BROWSER_LLM_MODEL: 'local-fixture',
       BROWSER_WORKER_TOKEN: 'test-token', ...env,
     }, once() {} },
     setTimeout(fn, ms) { const timer = { fn, ms }; timers.push(timer); return timer; },
@@ -41,6 +41,10 @@ function loadWorker(env = {}) {
       if (name === 'playwright') return { chromium: {} };
       if (name === './taskFlow') return require('../browser-worker/taskFlow');
       if (name === '../lib/aiChatOptions') return require('../lib/aiChatOptions');
+      if (name === '../lib/llamaConnection') return {
+        fetchLocalInference: (baseUrl, route, init) => require('../lib/llamaConnection')
+          .fetchLocalInference(baseUrl, route, init, { fetchImpl: (...args) => context.fetch(...args) }),
+      };
       if (name === './policy') return {
         ...policy,
         assertSafeUrl: url => policy.assertSafeUrl(url, async () => [{ address: '93.184.216.34' }]),
@@ -475,9 +479,9 @@ async function check(label, fn) {
   });
 
   await check('planner selects its explicit endpoint, non-thinking budget and independent authentication', async () => {
-    for (const [key, expected] of [[undefined, 'Bearer inherited'], ['', undefined], ['worker-key', 'Bearer worker-key']]) {
+    for (const [key, expected] of [[undefined, undefined], ['', undefined], ['worker-key', 'Bearer worker-key']]) {
       const env = {
-        BROWSER_LLM_BASE_URL: 'http://planner.invalid:18000/',
+        BROWSER_LLM_BASE_URL: 'http://127.0.0.1:18000/',
         BROWSER_LLM_MODEL: 'local-fixture', LOCALAI_API_KEY: 'inherited',
         ...(key === undefined ? {} : { BROWSER_LLM_API_KEY: key }),
       };
@@ -486,7 +490,7 @@ async function check(label, fn) {
       const action = await api.plan(job, { elements: [{ ref: 'e1', text: 'Accept fixture terms' }] });
       assert.strictEqual(action.type, 'click');
       assert.strictEqual(action.ref, 'e1');
-      assert.strictEqual(context.requestUrl, 'http://planner.invalid:18000/v1/chat/completions');
+      assert.strictEqual(context.requestUrl, 'http://127.0.0.1:18000/v1/chat/completions');
       assert.strictEqual(context.requestHeaders.Authorization, expected);
       assert.strictEqual(context.request.model, 'local-fixture');
       assert.strictEqual(context.request.max_tokens, 1024);
@@ -497,6 +501,15 @@ async function check(label, fn) {
       assert.strictEqual(context.request.reasoning_effort, 'none');
       assert.strictEqual(job.plannerController, null);
     }
+  });
+
+  await check('a public planner cannot receive browser snapshots or credentials', async () => {
+    const { api, context, job } = loadWorker({
+      BROWSER_LLM_BASE_URL: 'http://8.8.8.8', BROWSER_LLM_API_KEY: 'private-fixture-key',
+    });
+    context.fetch = () => assert.fail('Public planner must never receive a request');
+    await assert.rejects(api.plan(job, { text: 'Private fixture' }), /not_local/);
+    assert.strictEqual(job.plannerController, null);
   });
 
   await check('HTTP planner errors and malformed JSON are explicit and never fall back to another model', async () => {
@@ -518,13 +531,17 @@ async function check(label, fn) {
   await check('stopping an owned job aborts the actual in-flight planner without claiming timeout or success', async () => {
     const { api, context, job, timers } = loadWorker({ BROWSER_LLM_MODEL: 'local-fixture' });
     let signal;
+    let entered;
+    const ready = new Promise(resolve => { entered = resolve; });
     context.fetch = async (_url, request) => new Promise((_resolve, reject) => {
       signal = request.signal;
       signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      entered();
     });
     api.jobs.set('abc-1', job);
     const pending = api.plan(job, {});
     const rejected = assert.rejects(pending, /Task stopped/);
+    await ready;
     assert.strictEqual(signal.aborted, false);
     let status;
     await context.handler({

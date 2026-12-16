@@ -26,10 +26,10 @@ assert.match(worker, /no-new-privileges:true/);
 assert.match(worker, /pids_limit:/);
 assert.match(worker, /BROWSER_MAX_STEPS=/);
 assert.match(worker, /BROWSER_TASK_DEADLINE_MS=/);
-assert.ok(worker.includes('BROWSER_LLM_BASE_URL=${BROWSER_LLM_BASE_URL:-${LOCALAI_BASE_URL:?'),
+assert.ok(worker.includes('BROWSER_LLM_BASE_URL=${BROWSER_LLM_BASE_URL:-${LLAMA_BASE_URL:?'),
   'the browser planner endpoint must be independently overridable');
-assert.ok(worker.includes('BROWSER_LLM_API_KEY=${BROWSER_LLM_API_KEY-${LOCALAI_API_KEY:-}}'),
-  'an explicitly blank browser planner key must not inherit a different service key');
+assert.ok(worker.includes('BROWSER_LLM_API_KEY=${BROWSER_LLM_API_KEY:-}'),
+  'the browser planner key must never inherit a different service key');
 assert.match(worker, /BROWSER_LLM_MODEL=\$\{BROWSER_LLM_MODEL:\?/,
   'the planner model must be supplied by private deployment configuration');
 assert.match(worker, /BROWSER_WORKER_TOKEN=\$\{BROWSER_WORKER_TOKEN:\?/);
@@ -41,6 +41,7 @@ assert.match(dockerfile, /apt-get install -y --no-install-recommends iptables/);
 assert.match(dockerfile, /COPY browser-worker\/entrypoint\.sh browser-worker\/policy\.js browser-worker\/taskFlow\.js browser-worker\/worker\.js \.\//);
 assert.match(dockerfile, /COPY lib\/browserTaskUrl\.js \/app\/lib\/browserTaskUrl\.js/);
 assert.match(dockerfile, /COPY lib\/aiChatOptions\.js \/app\/lib\/aiChatOptions\.js/);
+assert.match(dockerfile, /COPY lib\/llamaConnection\.js \/app\/lib\/llamaConnection\.js/);
 assert.match(dockerfile, /ENTRYPOINT \["\/app\/browser-worker\/entrypoint\.sh"\]/);
 assert.match(entrypoint, /ESTABLISHED,RELATED/);
 assert.match(entrypoint, /BROWSER_LLM_BASE_URL did not resolve/);
@@ -142,6 +143,7 @@ try {
   }
   fs.copyFileSync(path.join(root, 'lib', 'browserTaskUrl.js'), path.join(libRoot, 'browserTaskUrl.js'));
   fs.copyFileSync(path.join(root, 'lib', 'aiChatOptions.js'), path.join(libRoot, 'aiChatOptions.js'));
+  fs.copyFileSync(path.join(root, 'lib', 'llamaConnection.js'), path.join(libRoot, 'llamaConnection.js'));
   fs.writeFileSync(
     path.join(playwrightRoot, 'index.js'),
     "'use strict'; module.exports = { chromium: { launch: async () => { throw new Error('not used at startup'); } } };\n"

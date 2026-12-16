@@ -2,13 +2,14 @@
 
 const { isIP } = require('node:net');
 
-function localEndpoint(value, { label, pathname = '/' }) {
+function localEndpoint(value, { label, pathname = '/', allowRoot = false }) {
   if (typeof value !== 'string' || !value || /[\s\\]/.test(value)) {
     throw new Error(`${label} requires an explicit local endpoint`);
   }
   let url;
   try { url = new URL(value); }
   catch { throw new Error(`${label} requires a valid local HTTP(S) endpoint`); }
+  if (allowRoot && url.pathname === '/') url.pathname = pathname;
   const host = url.hostname.replace(/^\[|\]$/g, '');
   const ip = isIP(host);
   const local = ip === 4

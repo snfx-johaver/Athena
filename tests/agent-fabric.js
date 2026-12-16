@@ -1,7 +1,14 @@
 'use strict';
 
 const assert = require('assert');
-const { createAgentFabric } = require('../lib/agentFabric');
+const { createAgentFabric: createFabric } = require('../lib/agentFabric');
+const { localModel } = require('../lib/llamaConnection');
+const createAgentFabric = options => createFabric({
+  resolveLocalModel: model => localModel(model, { valid: true, config: {
+    models: { providers: { llama: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:8080/v1',
+      models: [{ id: model.slice(6) }] } } },
+  } }), ...options,
+});
 const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
 const { CHAT_HANDOFF } = require('../lib/nativeAgentMode');
 const {
@@ -1345,23 +1352,24 @@ function memoryRepository() {
       repository,
       resolveQuickModel: async (owner, id) => {
         resolved.push([owner, id]);
-        return 'ollama/operator-configured-default';
+        return 'llama/operator-configured-default';
       },
       validateModel: async model => {
         resolved.push(model);
         return { ok: false, reason: 'model_unavailable' };
       },
     });
-    assert.equal(await service.nativeForegroundQueueKey(taskId), 'ollama/operator-configured-default');
-    assert.equal(await service.isNativeForegroundModelAvailable(taskId, 'ollama/operator-configured-default'), false);
+    assert.equal(await service.nativeForegroundQueueKey(taskId), 'llama/operator-configured-default');
+    assert.equal(await service.isNativeForegroundModelAvailable(taskId, 'llama/operator-configured-default'), false);
     task.repository_context.chatModel = 'vllm/operator-selected-model';
-    assert.equal(await service.nativeForegroundQueueKey(taskId), 'vllm/operator-selected-model');
+    assert.equal(await service.nativeForegroundQueueKey(taskId), null,
+      'An alternate provider is not admitted as local from its name');
     task.repository_context.chatModel = 'github-copilot/gpt-5.3-codex';
     assert.equal(await service.nativeForegroundQueueKey(taskId), null);
     assert.deepEqual(resolved[0], ['alice', conversationId]);
-    assert.equal(resolved.includes('ollama/operator-configured-default'), true);
+    assert.equal(resolved.includes('llama/operator-configured-default'), true);
 
-    const localModel = 'ollama/qwen3.8:27b-q4_K_M';
+    const localModel = 'llama/qwen3.8:27b-q4_K_M';
     for (const [index, agentId] of ['atlas', 'envoy', 'curator', 'nexus'].entries()) {
       const id = `00000000-0000-4000-8000-${String(index + 10).padStart(12, '0')}`;
       repository.tasks.set(id, {
@@ -1407,7 +1415,7 @@ function memoryRepository() {
     } });
     const result = await service.createTask({
       mode: 'native-agent', runtimeId: 'openclaw', conversationId: crypto.randomUUID(),
-      turnId: crypto.randomUUID(), experience: 'agent', model: 'ollama/operator-selected-model',
+      turnId: crypto.randomUUID(), experience: 'agent', model: 'llama/operator-selected-model',
       objective: 'Answer using the local model.',
     }, 'owner');
     assert.equal(result.ok, false);
@@ -1423,7 +1431,7 @@ function memoryRepository() {
   for (const { available, choice, chatOrigin } of modelChoiceScenarios) {
     await check(`local 27B available=${available} chatOrigin=${chatOrigin} preserves ${choice} routing authority`, async () => {
       const crypto = require('node:crypto');
-      const localModel = 'ollama/qwen3.8:27b-q4_K_M';
+      const localModel = 'llama/qwen3.8:27b-q4_K_M';
       const conversationId = crypto.randomUUID();
       const taskId = crypto.randomUUID();
       let task;
@@ -3393,7 +3401,7 @@ function memoryRepository() {
     require('vm').runInNewContext(source, context);
     const dispatcher = context.module.exports.createAgentDispatcher({ nativeQueuePollMs: 5, service: {
       async recoverStaleTasks() {},
-      async nativeForegroundQueueKey(id) { return id.startsWith('local-') ? 'ollama/qwen3.8:27b-q4_K_M' : null; },
+      async nativeForegroundQueueKey(id) { return id.startsWith('local-') ? 'llama/qwen3.8:27b-q4_K_M' : null; },
       async isNativeForegroundTask(id) { return id.startsWith('local-') || id === 'frontier'; },
       async isNativeForegroundModelAvailable(id) { return available && !unanswered.has(id); },
       async canDispatchTask() { return true; },
@@ -3419,7 +3427,7 @@ function memoryRepository() {
     assert.equal(dispatcher.queueState(waiting)?.kind, 'native-model',
       'a second lens remains queued behind the active local-model task');
     assert.equal(await dispatcher.enqueue('local-curator-session-three'), true);
-    assert.equal(dispatcher.queueState(waiting)?.model, 'ollama/qwen3.8:27b-q4_K_M',
+    assert.equal(dispatcher.queueState(waiting)?.model, 'llama/qwen3.8:27b-q4_K_M',
       'accepting another waiting task preserves the earlier task and its model');
     finishes.get(started.find(id => id.startsWith('local-')))();
     finishes.get('frontier')();
@@ -3478,7 +3486,7 @@ function memoryRepository() {
     dispatcher = context.module.exports.createAgentDispatcher({ nativeQueuePollMs: 5, service: {
       async recoverStaleTasks() {},
       async nativeForegroundQueueKey(id) {
-        return ['parent', 'child'].includes(id) ? 'ollama/qwen3.8:27b-q4_K_M' : null;
+        return ['parent', 'child'].includes(id) ? 'llama/qwen3.8:27b-q4_K_M' : null;
       },
       async isNativeForegroundTask(id) { return id === 'parent'; },
       async isNativeForegroundModelAvailable() { return true; },
@@ -3528,7 +3536,7 @@ function memoryRepository() {
     const dispatcher = context.module.exports.createAgentDispatcher({ nativeQueuePollMs: 5, service: {
       async recoverStaleTasks() {},
       async nativeForegroundQueueKey(id) {
-        return id === 'local-background' ? 'ollama/qwen3.8:27b-q4_K_M' : null;
+        return id === 'local-background' ? 'llama/qwen3.8:27b-q4_K_M' : null;
       },
       async isNativeForegroundTask() { return false; },
       async isNativeForegroundModelAvailable() { return true; },
@@ -3573,7 +3581,7 @@ function memoryRepository() {
       const dispatcher = createAgentDispatcher({ nativeQueuePollMs: 5, service: {
         async recoverStaleTasks() {},
         async nativeForegroundQueueKey(id) {
-          return id === 'local-background' ? 'ollama/qwen3.8:27b-q4_K_M' : null;
+          return id === 'local-background' ? 'llama/qwen3.8:27b-q4_K_M' : null;
         },
         async isNativeForegroundTask() { return false; },
         async canDispatchTask() { return true; },
@@ -3656,7 +3664,7 @@ function memoryRepository() {
       }
       const dispatcher = createAgentDispatcher({ nativeQueuePollMs: 60_000, service: {
         async recoverStaleTasks() {},
-        async nativeForegroundQueueKey() { return kind === 'local' ? 'ollama/shared-model' : null; },
+        async nativeForegroundQueueKey() { return kind === 'local' ? 'llama/shared-model' : null; },
         async isNativeForegroundTask() { return kind !== 'background'; },
         async canDispatchTask(id) { return gate === 'dispatch' ? waitForCheck(id) : true; },
         async isNativeForegroundModelAvailable(id) {
@@ -3719,7 +3727,7 @@ function memoryRepository() {
     let frontier = false;
     const dispatcher = createAgentDispatcher({ nativeQueuePollMs: 60_000, service: {
       async recoverStaleTasks() {},
-      async nativeForegroundQueueKey() { return frontier ? null : 'ollama/shared-model'; },
+      async nativeForegroundQueueKey() { return frontier ? null : 'llama/shared-model'; },
       async isNativeForegroundTask() { return true; },
       async canDispatchTask() {
         if (!frontier) return true;
@@ -3778,7 +3786,7 @@ function memoryRepository() {
       const wait = () => { checking(); return deferred; };
       const dispatcher = createAgentDispatcher({ service: {
         async recoverStaleTasks() {},
-        async nativeForegroundQueueKey() { return kind === 'local' ? 'ollama/shared-model' : null; },
+        async nativeForegroundQueueKey() { return kind === 'local' ? 'llama/shared-model' : null; },
         async isNativeForegroundTask() { return kind !== 'background'; },
         async canDispatchTask() { return gate === 'dispatch' ? wait() : true; },
         async isNativeForegroundModelAvailable() { return wait(); },
@@ -3805,7 +3813,7 @@ function memoryRepository() {
   for (const storageFailure of [false, true]) {
     await check(`recovery cannot reclaim the old local queue during choice persistence (storageFailure=${storageFailure})`, async () => {
       const { createAgentDispatcher } = require('../lib/jobs/agentDispatch');
-      const localModel = 'ollama/shared-model';
+      const localModel = 'llama/shared-model';
       const frontierModel = 'github-copilot/frontier-fixture';
       const task = { id: require('node:crypto').randomUUID(), owner: 'alice', status: 'queued',
         runtime_id: 'openclaw', agent_id: 'atlas', parent_task_id: null,
@@ -3905,7 +3913,7 @@ function memoryRepository() {
   await check('queued frontier routing uses an owner-scoped unclaimed task compare-and-set', async () => {
     const crypto = require('node:crypto');
     const taskId = crypto.randomUUID();
-    const localModel = 'ollama/qwen3.8:27b-q4_K_M';
+    const localModel = 'llama/qwen3.8:27b-q4_K_M';
     const frontierModel = 'github-copilot/gpt-5.3-codex';
     const task = { id: taskId, owner: 'alice', title: 'Queued Agent request', status: 'queued',
       runtime_id: 'openclaw', agent_id: 'main', parent_task_id: null,
@@ -4289,7 +4297,7 @@ function memoryRepository() {
     try {
       await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
       const repository = createAgentFabricRepository(db);
-      const localModel = 'ollama/qwen3.8:27b-q4_K_M';
+      const localModel = 'llama/qwen3.8:27b-q4_K_M';
       const sourceConversationId = crypto.randomUUID();
       const sourceRunId = crypto.randomUUID();
       const choiceSource = await repository.createTask({

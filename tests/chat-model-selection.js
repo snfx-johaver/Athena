@@ -21,7 +21,7 @@ const available = ['qwen3.8:27b-q4_K_M', 'local-fixture', 'llama3.2:latest'];
 const isChatCapable = model => !model.includes('embed');
 
 assert.equal(DEFAULT_MODELS.local, '');
-for (const configured of ['', 'qwen3.8:27b-q4_K_M', 'alternate-local-fixture', 'ollama/Qwen3.8:27b-q4_K_M']) {
+for (const configured of ['', 'qwen3.8:27b-q4_K_M', 'alternate-local-fixture', 'llama/Qwen3.8:27b-q4_K_M']) {
   assert.equal(configuredModel('local', { localaiChatModel: configured }), configured);
 }
 assert.equal(configuredModel('local', { localaiChatModel: 'llama3.2:latest' }), 'llama3.2:latest');
@@ -370,10 +370,10 @@ assert.ok(browserPickerFilter, 'the actual browser picker filter must be extract
 const filterBrowserModels = new Function('isChatCapableModelId', 'm', browserPickerFilter[1])
   .bind(null, isChatCapable);
 assert.deepEqual([
-  { id: 'qwen3.8:27b-q4_K_M' }, { id: 'ollama/qwen3.8:27b-q4_K_M' },
+  { id: 'qwen3.8:27b-q4_K_M' }, { id: 'llama/qwen3.8:27b-q4_K_M' },
   { id: 'local-fixture' }, { id: 'nomic-embed-text:latest' },
 ].filter(filterBrowserModels).map(model => model.id),
-['qwen3.8:27b-q4_K_M', 'ollama/qwen3.8:27b-q4_K_M', 'local-fixture'],
+['qwen3.8:27b-q4_K_M', 'llama/qwen3.8:27b-q4_K_M', 'local-fixture'],
 'the browser picker must admit installed chat models without a family blacklist');
 const pickerEntries = new Function('catalogue', 'isChatCapableModelId',
   `return ${localPickerFilter[1]};`)(
@@ -437,7 +437,7 @@ assert.match(admin, /data-model-state="unknown"/);
 assert.match(
   server,
   /if \(provider !== 'local'\) \{\s*return \{ ok: false, status: 400, chunks: null, label: '' \};/,
-  'MCP classification must not fall through from an unsupported provider to local Ollama'
+  'MCP classification must not fall through from an unsupported provider to local Llama'
 );
 
 async function runAtomicityControls() {
@@ -450,7 +450,7 @@ async function runAtomicityControls() {
     'getLocalAIBase', 'getLocalAIKey',
     'loadLocalChatModels', 'selectChatModel', 'isChatCapableModelId', 'validateOpenclawModel',
     `return async ${resolverSource};`
-  )(() => 'http://ollama:11434', () => 'ollama-key',
+  )(() => 'http://llama:8080', () => 'llama-key',
     async (signal, options) => {
       routeCalls.push(options);
       return { ok: true, models: liveModels };
@@ -465,19 +465,19 @@ async function runAtomicityControls() {
   assert.strictEqual((await resolveModel('openclaw', '', integrations)).model, '');
   const selectedLocal = await resolveModel('local', 'local-fixture', integrations);
   assert.strictEqual(selectedLocal.model, 'local-fixture');
-  assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
+  assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://llama:8080', apiKey: 'llama-key' });
   for (const config of [{ localaiChatModel: 'local-fixture' }]) {
     assert.strictEqual((await resolveModel('local', '', config)).model, 'local-fixture');
-    assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
+    assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://llama:8080', apiKey: 'llama-key' });
   }
   liveModels = ['qwen3.8:27b-q4_K_M'];
   assert.strictEqual((await resolveModel('local', 'qwen3.8:27b-q4_K_M', integrations)).model, 'qwen3.8:27b-q4_K_M');
-  assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
+  assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://llama:8080', apiKey: 'llama-key' });
   assert.strictEqual((await resolveModel('local', '', {})).reason, 'model_not_configured');
   routeCalls.pop();
   liveModels = ['llama3.2:latest'];
   assert.strictEqual((await resolveModel('local', 'llama3.2:latest', integrations)).model, 'llama3.2:latest');
-  assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
+  assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://llama:8080', apiKey: 'llama-key' });
   const missingLocal = await resolveModel('local', 'local-fixture', integrations);
   assert.strictEqual(missingLocal.ok, false);
   assert.strictEqual(missingLocal.reason, 'model_unavailable');

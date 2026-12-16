@@ -123,21 +123,21 @@ async function check(name, fn) {
 (async () => {
   console.log('\nDirect provider stream honesty\n');
 
-  await check('optional Ollama durations preserve stream semantics and are never invented', async () => {
+  await check('optional Llama durations preserve stream semantics and are never invented', async () => {
     const timings = [];
     let text = '';
     const parser = createChatStreamParser({
       onDelta: delta => { text += delta; },
-      onOllamaTimings: value => timings.push(value),
+      onLlamaTimings: value => timings.push(value),
     });
     parser.push(': keepalive\n\ndata: {"choices":[{"delta":{"content":"hi"},"finish_reason":null}]}\n\n');
     assert.equal(timings.length, 0);
-    parser.push('data: {"choices":[{"delta":{},"finish_reason":"stop"}],"load_duration":8600000000,"prompt_eval_duration":123}\n\ndata: [DONE]\n\n');
+    parser.push('data: {"choices":[{"delta":{},"finish_reason":"stop"}],"timings":{"prompt_ms":8600,"predicted_ms":123}}\n\ndata: [DONE]\n\n');
     parser.finish();
     assert.equal(text, 'hi');
-    assert.deepStrictEqual(timings, [{ load_duration: 8600000000, prompt_eval_duration: 123 }]);
-    const throwing = createChatStreamParser({ onDelta() {}, onOllamaTimings() { throw new Error('logger'); } });
-    throwing.push('data: {"choices":[{"delta":{"content":"hi"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}],"load_duration":1}\n\ndata: [DONE]\n\n');
+    assert.deepStrictEqual(timings, [{ prompt_ms: 8600, predicted_ms: 123 }]);
+    const throwing = createChatStreamParser({ onDelta() {}, onLlamaTimings() { throw new Error('logger'); } });
+    throwing.push('data: {"choices":[{"delta":{"content":"hi"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}],"timings":{"prompt_ms":1}}\n\ndata: [DONE]\n\n');
     assert.doesNotThrow(() => throwing.finish());
   });
 
@@ -161,7 +161,7 @@ async function check(name, fn) {
   await check('local content without a terminal marker is not accepted as success', async () => {
     const outcome = await relay([
       'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}\n\n',
-    ], { provider: 'local', serviceName: 'Ollama' });
+    ], { provider: 'local', serviceName: 'Llama' });
     assert.strictEqual(outcome.result.contentSeen, true);
     assert.strictEqual(outcome.result.terminalSeen, false);
     assert.strictEqual(outcome.result.error.reason, 'incomplete_stream');
@@ -586,7 +586,7 @@ async function check(name, fn) {
       "if (provider === 'openai')",
       "} else if (provider === 'anthropic')",
       "} else if (provider === 'hermes')",
-      '// Local: Ollama',
+      '// Local: Llama',
     ]) {
       const start = route.indexOf(marker);
       const next = route.indexOf('} else if (provider ===', start + marker.length);

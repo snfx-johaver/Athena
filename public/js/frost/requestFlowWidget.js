@@ -12,7 +12,7 @@ const ICONS = Object.freeze({
   agent: '\u25c7',
   homeassistant: '\u2302',
   local: '\u25c8',
-  ollama: '\u25c8',
+  llama: '\u25c8',
   response: '\u2713',
 });
 

@@ -2,21 +2,26 @@
 
 const { localEndpoint } = require('../local-endpoint.cjs');
 
-function configurePrivateMemory(source) {
-  if (!source.agents?.entries?.main || !source.models?.providers?.ollama?.baseUrl) {
-    throw new Error('Private memory requires the native main agent and a configured local Ollama provider');
+function configurePrivateMemory(source, { embeddingModel = source.memory?.search?.model } = {}) {
+  if (!source.agents?.entries?.main || !source.models?.providers?.llama?.baseUrl) {
+    throw new Error('Private memory requires the native main agent and a configured local Llama provider');
   }
-  const endpoint = localEndpoint(source.models.providers.ollama.baseUrl, { label: 'Private memory' });
+  if (typeof embeddingModel !== 'string' || !embeddingModel.trim()) {
+    throw new Error('Private memory requires an explicit served embedding model');
+  }
+  const endpoint = localEndpoint(source.models.providers.llama.baseUrl,
+    { label: 'Private memory', pathname: '/v1', allowRoot: true });
   const config = structuredClone(source);
   config.memory = {
     ...config.memory,
     search: {
       ...config.memory?.search,
       enabled: true,
-      provider: 'ollama',
-      model: 'nomic-embed-text:latest',
+      provider: 'openai',
+      model: embeddingModel,
       fallback: 'none',
-      remote: { baseUrl: endpoint, apiKey: 'ollama-local' },
+      remote: { baseUrl: endpoint, ...(source.models.providers.llama.apiKey
+        ? { apiKey: source.models.providers.llama.apiKey } : {}) },
       rememberAcrossConversations: false,
       sources: ['memory'],
       experimental: { sessionMemory: false },

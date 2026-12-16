@@ -27,14 +27,14 @@ async function main() {
       { id: 'github-copilot/gpt-5-mini', name: 'GPT-5 mini', dataBoundary: 'cloud' },
       { id: 'vllm/local-fixture', name: 'Local fixture', dataBoundary: 'runtime' },
       { id: 'vllm/other', name: 'Other', dataBoundary: 'runtime' },
-      { id: 'ollama/qwen3.8:27b-q4_K_M', name: 'Qwen3.8 27B', dataBoundary: 'runtime' },
+      { id: 'llama/qwen3.8:27b-q4_K_M', name: 'Qwen3.8 27B', dataBoundary: 'runtime' },
       { id: 'custom/model', name: 'Custom', dataBoundary: 'runtime' },
     ],
     window: { SNFXNativeAgentModeEnabled: true }, document: { createElement: () => ({}) },
   };
   vm.runInNewContext(`${shipped('renderChatModelOptions')}; renderChatModelOptions();`, pickerContext);
   assert.deepEqual(modelPicker.options.map(option => option.textContent), [
-    'Auto (default)', 'Cloud · GPT-5 mini', 'Local · Local fixture', 'Local · Other',
+    'Auto (default)', 'Cloud · GPT-5 mini', 'Runtime · Local fixture', 'Runtime · Other',
     'Local · Qwen3.8 27B', 'Runtime · Custom',
   ]);
   assert.equal(modelPicker.value, '');
@@ -392,14 +392,14 @@ async function main() {
     openclawModelEntries: [
       { id: 'vllm/local-fixture', dataBoundary: 'runtime' },
       { id: 'github-copilot/gpt-5-mini', dataBoundary: 'cloud' },
-      { id: 'ollama/qwen3.8:27b-q4_K_M', dataBoundary: 'runtime' },
+      { id: 'llama/qwen3.8:27b-q4_K_M', dataBoundary: 'runtime' },
       { id: 'custom/model', dataBoundary: 'runtime' },
     ],
     appendMessage: (_role, message) => refused.push(message),
   };
   vm.runInNewContext(dispatch, dispatchContext);
   for (const surface of ['text', 'voice']) {
-    for (const model of ['', 'vllm/local-fixture', 'ollama/qwen3.8:27b-q4_K_M', 'custom/model', 'github-copilot/gpt-5-mini']) {
+    for (const model of ['', 'vllm/local-fixture', 'llama/qwen3.8:27b-q4_K_M', 'custom/model', 'github-copilot/gpt-5-mini']) {
       dispatchContext.selectedOpenclawModel = model;
       assert.equal(await dispatchContext.doAgentTask('fixture', surface), model);
     }

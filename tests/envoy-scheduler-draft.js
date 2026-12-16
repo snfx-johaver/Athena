@@ -114,16 +114,18 @@ async function main() {
   const source = currentActionSource(action, { runtime: 'openclaw', workerId: action.claimed_by });
   assert.ok(source, 'actual source contract must admit the new direct action');
   const config = {
-    agents: { entries: { envoy: { model: 'vllm/local-fixture' } } },
+    models: { providers: { llama: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:8080/v1',
+      models: [{ id: 'local-fixture' }, { id: 'qwen3.8:27b-q4_K_M' }] } } },
+    agents: { entries: { envoy: { model: 'llama/local-fixture' } } },
     plugins: { entries: { 'snfx-board-publisher': { llm: {
-      allowAgentIdOverride: true, allowedCompletionModels: ['vllm/local-fixture'],
+      allowAgentIdOverride: true, allowedCompletionModels: ['llama/local-fixture'],
     } } } },
   };
   const completion = {
     text: JSON.stringify({ action_id: action.id, board_checksum: action.board_checksum,
       fingerprint: action.action_payload.fingerprint, title: 'Public data',
       final_preview: 'Public data foundations. draft-marker-123', sources: ['https://example.org/report'] }),
-    agentId: 'envoy', provider: 'vllm', model: 'local-fixture',
+    agentId: 'envoy', provider: 'llama', model: 'local-fixture',
     execution: { mode: 'isolated-agent-runtime', owner: { kind: 'harness', id: 'openclaw' } },
   };
   await require('./helpers/envoy-draft-bridge')({ source, row: action, config, completion, createEnvoyDraftAdapter });
@@ -162,7 +164,8 @@ async function main() {
       : 'Fixture canonical voice, not workspace or memory.';
   };
   let currentCalls = 0;
-  const execute = createEnvoyDraftAdapter({ runtime, read });
+  const execute = createEnvoyDraftAdapter({ runtime, read,
+    configuredEndpoint: config.models.providers.llama.baseUrl });
   const input = { action, source, assertCurrent: async () => { currentCalls++; } };
   for (const voicePath of [undefined, '', 'relative/VOICE.md', '/fixture/../other/VOICE.md', '/fixture/\u0000VOICE.md']) {
     const before = [reads, searches, models];
@@ -170,7 +173,7 @@ async function main() {
     assert.deepEqual([reads, searches, models], before);
   }
   const result = await execute(input);
-  const legacyConfig = { ...config, agents: { list: [{ id: 'envoy', model: { primary: 'vllm/local-fixture' } }] } };
+  const legacyConfig = { ...config, agents: { list: [{ id: 'envoy', model: { primary: 'llama/local-fixture' } }] } };
   assert.equal((await createEnvoyDraftAdapter({
     runtime: { ...runtime, config: { current: () => legacyConfig } }, read,
   })(input)).status, 'completed');
@@ -184,8 +187,8 @@ async function main() {
   assert.ok(reads >= 8 && searches === 2 && models === 2 && currentCalls >= 8);
   for (const patch of [
     { agentId: 'atlas' }, { provider: 'remote' }, { model: 'different' },
-    { provider: 'ollama', model: 'qwen3.8:27b-q4_K_M' },
-    { execution: { mode: 'direct-provider', owner: { kind: 'provider', id: 'vllm' } } },
+    { provider: 'llama', model: 'qwen3.8:27b-q4_K_M' },
+    { execution: { mode: 'direct-provider', owner: { kind: 'provider', id: 'llama' } } },
     { execution: { mode: 'isolated-agent-runtime', owner: { kind: 'harness', id: 'other' } } },
     { toolCalls: [{ name: 'send' }] }, { tool_calls: [{ name: 'publish' }] },
     { content: [{ type: 'toolCall' }] },
@@ -195,9 +198,9 @@ async function main() {
   }
   for (const [model, allowedCompletionModels] of [
     ['github-copilot/claude-sonnet-5.5', ['github-copilot/claude-sonnet-5.5']],
-    ['vllm/local-fixture', ['ollama/qwen3.8:27b-q4_K_M']],
-    ['vllm/local-fixture', ['vllm/local-fixture', 'ollama/qwen3.8:27b-q4_K_M']],
-    ['ollama/../invalid', ['ollama/../invalid']],
+    ['llama/local-fixture', ['llama/qwen3.8:27b-q4_K_M']],
+    ['llama/local-fixture', ['llama/local-fixture', 'llama/qwen3.8:27b-q4_K_M']],
+    ['llama/../invalid', ['llama/../invalid']],
   ]) {
     const denied = structuredClone(config);
     denied.agents.entries.envoy.model = model;
@@ -205,19 +208,19 @@ async function main() {
     const before = [reads, searches, models];
     await assert.rejects(createEnvoyDraftAdapter({
       runtime: { ...runtime, config: { current: () => denied } }, read,
-    })(input), /admission/);
+    })(input), /admission|configuration_invalid/);
     assert.deepEqual([reads, searches, models], before,
       'cloud, malformed, mismatched and widened model policies fail before guidance, search or completion');
   }
   const qwenConfig = structuredClone(config);
-  qwenConfig.agents.entries.envoy.model = 'ollama/qwen3.8:27b-q4_K_M';
-  qwenConfig.plugins.entries['snfx-board-publisher'].llm.allowedCompletionModels = ['ollama/qwen3.8:27b-q4_K_M'];
+  qwenConfig.agents.entries.envoy.model = 'llama/qwen3.8:27b-q4_K_M';
+  qwenConfig.plugins.entries['snfx-board-publisher'].llm.allowedCompletionModels = ['llama/qwen3.8:27b-q4_K_M'];
   const qwenAdapter = createEnvoyDraftAdapter({
     runtime: { ...runtime, config: { current: () => qwenConfig },
-      llm: { complete: async () => ({ ...completion, provider: 'ollama', model: 'qwen3.8:27b-q4_K_M' }) } }, read,
+      llm: { complete: async () => ({ ...completion, provider: 'llama', model: 'qwen3.8:27b-q4_K_M' }) } }, read,
   });
   const qwenResult = await qwenAdapter(input);
-  assert.equal(qwenResult.draft_binding.provider, 'ollama');
+  assert.equal(qwenResult.draft_binding.provider, 'llama');
   assert.equal(qwenResult.draft_binding.model, 'qwen3.8:27b-q4_K_M');
   await qwenAdapter.verifyBeforeAck({ result: qwenResult });
   assert.doesNotThrow(() => require('../lib/envoyDraftContract').validateDraftReceipt(
@@ -251,15 +254,27 @@ async function main() {
   }) } };
   await assert.rejects(createEnvoyDraftAdapter({ runtime: badSearch, read })(input), /public source/);
   const changedConfig = structuredClone(config);
-  changedConfig.agents.entries.envoy.model = 'ollama/different';
+  for (const endpoint of ['http://8.8.8.8/v1', 'http://mixed.example/v1']) {
+    const rejectedConfig = structuredClone(config);
+    rejectedConfig.models.providers.llama.baseUrl = endpoint;
+    await assert.rejects(createEnvoyDraftAdapter({
+      configuredEndpoint: endpoint,
+      runtime: { ...runtime, config: { current: () => rejectedConfig },
+        webSearch: { search: () => assert.fail('Endpoint rejection must precede public research') },
+        llm: { complete: () => assert.fail('Endpoint rejection must precede completion') } },
+      read: () => assert.fail('Endpoint rejection must precede private voice reads'),
+      lookupImpl: async () => [{ address: '127.0.0.1' }, { address: '8.8.8.8' }],
+    })(input), /not_local/);
+  }
+  changedConfig.agents.entries.envoy.model = 'llama/different';
   await assert.rejects(createEnvoyDraftAdapter({
     runtime: { ...runtime, config: { current: () => changedConfig } }, read,
-  })(input), /admission/);
+  })(input), /admission|configuration_invalid/);
   const midConfig = structuredClone(config);
   await assert.rejects(createEnvoyDraftAdapter({
     runtime: { ...runtime, config: { current: () => midConfig },
       llm: { complete: async () => {
-        midConfig.agents.entries.envoy.model = 'ollama/different';
+        midConfig.agents.entries.envoy.model = 'llama/different';
         return completion;
       } } }, read,
   })(input), /admission/);

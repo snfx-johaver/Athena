@@ -315,7 +315,7 @@ gate('security', 'the public flag payload is small',
   payloadText.length < 120, payloadText);
 
 // LAN addresses have already leaked to the browser once in this codebase.
-for (const leak of [/192\.168\.\d+\.\d+/, /:1002\d/, /:11434/]) {
+for (const leak of [/192\.168\.\d+\.\d+/, /:1002\d/, /:8080/]) {
   gate('security', `the public flag payload does not leak ${leak}`,
     !leak.test(payloadText));
 }

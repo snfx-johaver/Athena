@@ -474,7 +474,7 @@ The model parent must support Linux exclusive directory rename (`renameat2` with
 verified underlying filesystem rather than an unsafe overwrite fallback.
 
 The model mount is read-only and processors have no network. Missing models or
-language pairs fail explicitly; there is no Frost/Ollama/voice-service fallback.
+language pairs fail explicitly; there is no Frost/Llama/voice-service fallback.
 Cleanup is conservative, translation is CPU/int8, and synchronization is an
 algorithmic result, not proof of dialogue timing or subjective translation quality.
 Always review the held subtitle output before acceptance.

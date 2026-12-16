@@ -114,7 +114,7 @@ async function run() {
   assert.equal(history.messages[0].content, '');
   assert.equal(history.messages[0].metadata.replyMedia[0].artifactId, artifact.id);
   assert.equal(history.messages[0].metadata.nativeConversationId, conversationId);
-  modelProvider = 'ollama';
+  modelProvider = 'llama';
   assert.equal((await service.get('alice', conversationId)).messages[0].metadata.replyMedia[0].artifactId,
     artifact.id, 'Switching to a local model must not hide existing native attachments');
   historyMedia = false;

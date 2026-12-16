@@ -79,7 +79,7 @@
 
   let state = initialState();
   let pollTimer = null;
-  let ollamaJobTimer = null;
+  let llamaJobTimer = null;
   const universes = new Map();
   const graphExplorers = new Map();
   const routingViews = new Set();
@@ -156,7 +156,7 @@
     return {
       loaded: false, topology: null, status: null, tab: null, busy: false, deepLinkApplied: false, statusFilter: 'all',
       readings: {},
-      ollama: { data: null, pending: false, error: null, details: null, detailPending: false,
+      llama: { data: null, pending: false, error: null, details: null, detailPending: false,
         query: '', operation: null, operationError: null, submitting: false, edit: null },
       routing: { scope: 'system', mode: '3d', motion: true, angle: -20, tilt: 35, zoom: 1, fit: false, selected: null },
     };
@@ -365,7 +365,7 @@
         : '<div class="arch-list-v is-missing">— not measured</div>')
       + '</div>';
 
-    html += '<div class="arch-list"><div class="arch-list-k">Ollama models available</div>'
+    html += '<div class="arch-list"><div class="arch-list-k">Llama models available</div>'
       + (Array.isArray(live.models)
         ? '<div class="arch-list-v">' + live.models.map(m => pill(m.name)).join('') + '</div>'
         : '<div class="arch-list-v is-missing">— not measured</div>')
@@ -742,8 +742,8 @@
       add('Window', windowLabel(snapshot?.loki?.windowMs));
       add('Meaning', 'Log presence, not end-to-end service health; absence is unknown');
     }
-    if (node.id === 'ollama') add('Available models', snapshot?.live?.models?.map(model => model.name).join(', '));
-    if (['ollama', 'vllm'].includes(node.id)) {
+    if (node.id === 'llama') add('Available models', snapshot?.live?.models?.map(model => model.name).join(', '));
+    if (['llama'].includes(node.id)) {
       add('Athena configured local model', config?.providers?.local?.model);
       add('Athena default backend', config?.localBackend);
       add('Native / worker model selection', 'Separately owned; not inferred from the Athena default or local inventory');
@@ -1467,13 +1467,13 @@
       ? (value / (1024 ** 3)).toFixed(2) + ' GiB' : 'Not measured';
   }
 
-  function ollamaFacts(rows) {
+  function llamaFacts(rows) {
     return '<dl>' + rows.map(([label, value]) => '<div><dt>' + esc(label)
       + '</dt><dd>' + esc(value === null || value === undefined || value === '' ? 'Not measured' : value)
       + '</dd></div>').join('') + '</dl>';
   }
 
-  function ollamaBusy(view = state.ollama) {
+  function llamaBusy(view = state.llama) {
     return view.submitting || ['checking', 'running', 'cancel_requested'].includes(view.operation?.status);
   }
 
@@ -1481,7 +1481,7 @@
     const measured = typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
     const stale = checkedAt && Date.now() - checkedAt >= 90000;
     const caption = measured ? Math.round(value) + '%' : '\u2014';
-    return '<div class="arch-ollama-gauge" title="' + esc(checkedAt
+    return '<div class="arch-llama-gauge" title="' + esc(checkedAt
       ? 'Observed ' + window.SNFXTime.dateTime(checkedAt) : 'Not measured') + '">'
       + '<svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="32"/>'
       + '<circle cx="40" cy="40" r="32" stroke-dasharray="' + (measured ? value * 2.01 : 0) + ' 201"/></svg>'
@@ -1489,61 +1489,61 @@
       + (stale ? '<small>Stale</small>' : measured ? '' : '<small>Unmeasured</small>') + '</div></div>';
   }
 
-  const OLLAMA_ERRORS = {
+  const LLAMA_ERRORS = {
     target_is_assigned: 'That tag is configured for use. Reassign its consumers before deleting it, or choose a new tag for downloads.',
     target_is_resident: 'That tag is resident. Coordinate unloading before deleting it, or choose a new tag for downloads.',
     deletion_not_observed_in_inventory: 'Deletion could not be verified: the model is still listed.',
-    ollama_delete_error: 'Ollama rejected the deletion. Refresh inventory before retrying.',
+    llama_delete_error: 'Llama rejected the deletion. Refresh inventory before retrying.',
     target_already_exists_no_overwrite: 'That tag already exists. Choose a new tag; overwriting is protected.',
-    use_public_model_name_and_tag: 'Use an Ollama model:tag or namespace/model:tag, not a URL.',
+    use_public_model_name_and_tag: 'Use an Llama model:tag or namespace/model:tag, not a URL.',
     another_model_operation_is_running: 'Another model operation is running.',
     explicit_confirmation_required: 'Confirm the operation first.',
     request_stopped_outcome_unconfirmed: 'Transfer stopped. Server outcome unconfirmed; refresh inventory before retrying.',
     app_restarted_outcome_unknown: 'App restarted. Previous transfer outcome is unknown; refresh inventory.',
     download_ended_without_success: 'Transfer ended without a success receipt.',
-    ollama_download_error: 'Ollama rejected the download. Check the exact model and tag.',
+    llama_download_error: 'Llama rejected the download. Check the exact model and tag.',
     catalogue_changed_during_operation: 'The shared catalogue changed during this operation. Review inventory.',
     model_admission_unavailable: 'Fresh safety checks failed. No model operation was started.',
   };
-  function ollamaError(code) { return OLLAMA_ERRORS[code] || String(code).replace(/_/g, ' '); }
+  function llamaError(code) { return LLAMA_ERRORS[code] || String(code).replace(/_/g, ' '); }
 
-  function paintOllamaJob(root, view) {
+  function paintLlamaJob(root, view) {
     const job = view.operation;
-    const active = ollamaBusy(view);
-    root.querySelector('.arch-ollama-job').innerHTML = view.operationError
-      ? '<p class="arch-error">' + esc(ollamaError(view.operationError)) + '</p>'
-      : job ? '<div class="arch-ollama-job-line"><strong>'
+    const active = llamaBusy(view);
+    root.querySelector('.arch-llama-job').innerHTML = view.operationError
+      ? '<p class="arch-error">' + esc(llamaError(view.operationError)) + '</p>'
+      : job ? '<div class="arch-llama-job-line"><strong>'
         + (job.status === 'succeeded' ? '&#10003; ' : active ? '&#8595; ' : '&#9888; ') + esc(job.model)
         + '</strong><span>' + esc(job.status === 'succeeded' ? job.kind === 'delete' ? 'Deleted' : 'Installed' : job.reason
-          ? ollamaError(job.reason) : job.phase || job.status) + '</span>'
-        + (active && job.kind !== 'delete' ? '<button type="button" class="arch-ollama-cancel"' + (job.status === 'cancel_requested' ? ' disabled' : '')
+          ? llamaError(job.reason) : job.phase || job.status) + '</span>'
+        + (active && job.kind !== 'delete' ? '<button type="button" class="arch-llama-cancel"' + (job.status === 'cancel_requested' ? ' disabled' : '')
           + '>Stop transfer</button>' : '') + '</div>'
         + (active && job.kind !== 'delete' ? '<progress max="100"' + (job.total > 0 && typeof job.completed === 'number'
           ? ' value="' + Math.min(100, 100 * job.completed / job.total) + '"' : '')
           + ' aria-label="Current layer download progress"></progress>' : '')
         + (active && job.total > 0 ? '<small>' + esc(modelBytes(job.completed)) + ' / ' + esc(modelBytes(job.total))
           + ' \u00b7 current layer</small>' : '') : '';
-    root.querySelector('.arch-ollama-download-form button').disabled = active || view.data?.inventory?.state !== 'observed';
-    root.querySelector('.arch-ollama-confirm-form button[type="submit"]').disabled = view.submitting;
+    root.querySelector('.arch-llama-download-form button').disabled = true;
+    root.querySelector('.arch-llama-confirm-form button[type="submit"]').disabled = view.submitting;
   }
 
-  function paintOllama(host) {
-    const root = host.querySelector('[data-arch-tab="ollama"].arch-panel');
+  function paintLlama(host) {
+    const root = host.querySelector('[data-arch-tab="llama"].arch-panel');
     if (!root) return;
-    const view = state.ollama;
+    const view = state.llama;
     const data = view.data;
     const connection = data?.connection;
     const stale = data && Date.now() - data.attemptedAt >= data.ttlMs;
-    root.querySelector('.arch-ollama-connection').textContent = view.error
+    root.querySelector('.arch-llama-connection').textContent = view.error
       ? 'Read unavailable: ' + view.error + (data ? '. Previous observation retained with its original timestamp.' : '')
-      : connection ? 'Ollama ' + connection.version + ' \u00b7 ' + connection.origin + (stale ? ' \u00b7 Stale' : ' \u00b7 Connected')
+      : connection ? 'llama-server \u00b7 ' + connection.origin + (stale ? ' \u00b7 Stale' : ' \u00b7 Catalogue observed')
       : view.pending ? 'Connecting...' : 'Unavailable';
-    const refresh = root.querySelector('.arch-ollama-refresh');
+    const refresh = root.querySelector('.arch-llama-refresh');
     refresh.disabled = view.pending;
     refresh.textContent = view.pending ? 'Refreshing...' : '\u21bb Refresh';
     const inventory = data?.inventory;
     const residency = data?.residency;
-    root.querySelector('.arch-ollama-search').value = view.query;
+    root.querySelector('.arch-llama-search').value = view.query;
     const query = view.query.toLowerCase();
     const installed = inventory?.models || [];
     const resident = residency?.models || [];
@@ -1557,57 +1557,56 @@
       ? installed.reduce((sum, row) => sum + row.size, 0) : null;
     const vram = residency?.state === 'observed' && resident.every(row => typeof row.sizeVram === 'number')
       ? resident.reduce((sum, row) => sum + row.sizeVram, 0) : null;
-    root.querySelector('.arch-ollama-kpis').innerHTML = [
-      ['&#9638;', inventory?.state === 'observed' ? installed.length : '\u2014', 'Installed'],
+    root.querySelector('.arch-llama-kpis').innerHTML = [
+      ['&#9638;', inventory?.state === 'observed' ? installed.length : '\u2014', 'Served'],
       ['&#9679;', residency?.state === 'observed' ? resident.length : '\u2014', 'Resident'],
       ['&#9716;', disk === null ? '\u2014' : modelBytes(disk), 'Listed size \u00b7 not unique storage'],
       ['&#9636;', vram === null ? '\u2014' : modelBytes(vram), 'Resident VRAM'],
-    ].map(([icon, value, label]) => '<div class="arch-ollama-kpi"><span aria-hidden="true">' + icon
+    ].map(([icon, value, label]) => '<div class="arch-llama-kpi"><span aria-hidden="true">' + icon
       + '</span><strong>' + esc(value) + '</strong><small>' + esc(label) + '</small></div>').join('');
-    root.querySelector('.arch-ollama-models').innerHTML = warnings
-      + '<div class="arch-ollama-table-wrap"><table class="arch-ollama-table"><thead><tr>'
-      + '<th>Model</th><th class="arch-ollama-size-col">Size</th><th>Status</th>'
-      + '<th class="arch-ollama-vram-col">VRAM</th><th>Actions</th></tr></thead><tbody>'
+    root.querySelector('.arch-llama-models').innerHTML = warnings
+      + '<div class="arch-llama-table-wrap"><table class="arch-llama-table"><thead><tr>'
+      + '<th>Model</th><th class="arch-llama-size-col">Size</th><th>Status</th>'
+      + '<th class="arch-llama-vram-col">VRAM</th><th>Actions</th></tr></thead><tbody>'
       + filtered.map(model => {
           const loaded = resident.find(row => row.name === model.name);
-          const canonical = value => value.toLowerCase().replace(/^registry\.ollama\.ai\//, '').replace(/^library\//, '')
-            + (value.slice(value.lastIndexOf('/') + 1).includes(':') ? '' : ':latest');
+          const canonical = value => value;
           const assignments = data.assignments?.filter(row => canonical(row.model) === canonical(model.name)).map(row => row.owner);
           const deleteBlocked = assignments?.length ? 'Configured for use; reassign its consumers before deleting.'
             : resident.some(row => canonical(row.name) === canonical(model.name)) ? 'Resident; coordinate unloading before deleting.'
               : view.error || stale || data?.state === 'unavailable' || inventory?.state !== 'observed'
                 || residency?.state !== 'observed' ? 'Refresh inventory and residency before deleting.'
-                : ollamaBusy(view) ? 'Another model operation is running.'
+                : llamaBusy(view) ? 'Another model operation is running.'
                   : !names.has(model.name) ? 'Model is not in the installed inventory.' : '';
           const attrs = ' data-model="' + esc(model.name) + '"';
           return '<tr><td><strong>' + esc(model.name) + '</strong><small>'
             + esc([model.family, model.parameters, model.quantization].filter(Boolean).join(' \u00b7 ')) + '</small>'
-            + (assignments?.length ? '<span class="arch-ollama-badge is-protected" title="' + esc(assignments.join(', '))
+            + (assignments?.length ? '<span class="arch-llama-badge is-protected" title="' + esc(assignments.join(', '))
               + '">&#9670; Protected</span>' : '') + '</td>'
-            + '<td class="arch-ollama-size-col">' + esc(names.has(model.name) ? modelBytes(model.size) : '\u2014') + '</td>'
-            + '<td><span class="arch-ollama-badge' + (loaded ? ' is-resident' : '') + '" title="'
+            + '<td class="arch-llama-size-col">' + esc(names.has(model.name) ? modelBytes(model.size) : '\u2014') + '</td>'
+            + '<td><span class="arch-llama-badge' + (loaded ? ' is-resident' : '') + '" title="'
             + esc(loaded ? 'Resident, not proof of idle. Context: ' + (loaded.contextLength ?? 'Unknown')
               + '. Expires: ' + (loaded.expiresAt || 'Unknown') : 'Observed residency, not active-use detection')
             + '">' + (loaded ? '&#9679; Resident' : residency?.state === 'observed' ? 'On disk' : 'Unknown') + '</span></td>'
-            + '<td class="arch-ollama-vram-col">' + esc(loaded ? modelBytes(loaded.sizeVram) : '\u2014') + '</td>'
-            + '<td><div class="arch-ollama-actions">'
-            + (names.has(model.name) ? '<button type="button" class="arch-ollama-detail"' + attrs
+            + '<td class="arch-llama-vram-col">' + esc(loaded ? modelBytes(loaded.sizeVram) : '\u2014') + '</td>'
+            + '<td><div class="arch-llama-actions">'
+            + (names.has(model.name) ? '<button type="button" class="arch-llama-detail"' + attrs
               + (view.detailPending ? ' disabled' : '') + ' title="Model details" aria-label="Details for ' + esc(model.name) + '">&#9432;</button>'
-              + '<button type="button" class="arch-ollama-alias"' + attrs + (ollamaBusy(view) ? ' disabled' : '')
-              + ' title="Create a new alias">Alias</button>'
-              + '<button type="button" class="arch-ollama-stage"' + attrs + (ollamaBusy(view) ? ' disabled' : '')
-              + ' title="Download a replacement alongside this model">New version</button>' : '')
-            + '<button type="button" class="arch-ollama-delete"' + attrs + (deleteBlocked ? ' disabled' : '')
-            + ' title="' + esc(deleteBlocked || 'Delete model') + '" aria-label="' + esc(deleteBlocked
-              ? 'Delete blocked: ' + deleteBlocked : 'Delete ' + model.name) + '">&#128465;</button>'
+              + '<button type="button" class="arch-llama-alias"' + attrs + ' disabled'
+              + ' title="Not exposed by this API">Alias</button>'
+              + '<button type="button" class="arch-llama-stage"' + attrs + ' disabled'
+              + ' title="Operator-managed">New version</button>' : '')
+            + '<button type="button" class="arch-llama-delete"' + attrs + ' disabled'
+            + ' title="Not supported" aria-label="' + esc(deleteBlocked
+              ? 'Delete blocked: ' + deleteBlocked : 'Delete unsupported for ' + model.name) + '">&#128465;</button>'
             + '</div></td></tr>';
         }).join('') + '</tbody></table></div>'
       + (!models.length && inventory?.state === 'observed' ? '<p>No installed models in this observation.</p>' : '')
       + (models.length && !filtered.length ? '<p>No models match this filter.</p>' : '');
     const details = view.details;
-    root.querySelector('.arch-ollama-details').innerHTML = view.detailPending ? '<p>Reading model metadata...</p>'
+    root.querySelector('.arch-llama-details').innerHTML = view.detailPending ? '<p>Reading model metadata...</p>'
       : details?.error ? '<p class="arch-error">' + esc(details.error) + '</p>'
-      : details ? '<h3>' + esc(details.name) + '</h3>' + ollamaFacts([
+      : details ? '<h3>' + esc(details.name) + '</h3>' + llamaFacts([
         ['Capabilities', details.capabilities?.join(', ')],
         ['Family', details.family], ['Parameters', details.parameters], ['Quantization', details.quantization],
         ['Architecture context (not runtime)', details.contextLimits.map(row => row.value.toLocaleString()).join(', ')],
@@ -1619,16 +1618,16 @@
       ]) : '';
     const readings = state.readings.widgets;
     const { metrics, checkedAt } = infrastructureReading(readings, 'unraid');
-    root.querySelector('.arch-ollama-metrics').innerHTML =
+    root.querySelector('.arch-llama-metrics').innerHTML =
       modelGauge('GPU utilization', metrics?.gpuPercent, checkedAt)
       + modelGauge('GPU memory', metrics?.gpuMemoryPercent, checkedAt);
-    root.querySelector('.arch-ollama-operations').innerHTML = (data?.operations || []).map(operation =>
-      '<div class="arch-ollama-operation"><strong>' + esc(operation.id)
+    root.querySelector('.arch-llama-operations').innerHTML = (data?.operations || []).map(operation =>
+      '<div class="arch-llama-operation"><strong>' + esc(operation.id)
       + '</strong> \u00b7 ' + esc(operation.reason) + '</div>').join('');
-    paintOllamaJob(root, view);
+    paintLlamaJob(root, view);
   }
 
-  async function readOllamaJSON(url, options = {}) {
+  async function readLlamaJSON(url, options = {}) {
     const response = await fetch(url, { cache: 'no-store', credentials: 'same-origin',
       signal: AbortSignal.timeout(30000), ...options });
     const data = await response.json();
@@ -1636,18 +1635,18 @@
     return data;
   }
 
-  async function readOllama(host, force = false) {
+  async function readLlama(host, force = false) {
     const current = state;
-    const view = current.ollama;
+    const view = current.llama;
     if (view.pending || !force && view.data && Date.now() - view.data.attemptedAt < view.data.ttlMs) {
-      paintOllama(host);
-      if (!view.pending) await readOllamaOperation(host);
+      paintLlama(host);
+      if (!view.pending) await readLlamaOperation(host);
       return;
     }
     view.pending = true;
-    paintOllama(host);
+    paintLlama(host);
     try {
-      const data = await readOllamaJSON('/api/architecture/ollama');
+      const data = await readLlamaJSON('/api/architecture/llama');
       if (state !== current) return;
       if (data.attemptedAt !== view.data?.attemptedAt) view.details = null;
       view.data = data;
@@ -1657,108 +1656,90 @@
       view.error = error.message;
     } finally {
       view.pending = false;
-      if (state === current) hosts().forEach(paintOllama);
+      if (state === current) hosts().forEach(paintLlama);
     }
-    if (state === current) await readOllamaOperation(host);
+    if (state === current) await readLlamaOperation(host);
   }
 
-  async function readOllamaOperation(host) {
+  async function readLlamaOperation(host) {
     const current = state;
     try {
-      const { operation } = await readOllamaJSON('/api/architecture/ollama/operation');
+      const { operation } = await readLlamaJSON('/api/architecture/llama/operation');
       if (state !== current) return;
-      const wasBusy = ollamaBusy();
-      current.ollama.operation = operation;
-      current.ollama.operationError = null;
-      if (wasBusy && !ollamaBusy()) {
-        current.ollama.details = null;
+      const wasBusy = llamaBusy();
+      current.llama.operation = operation;
+      current.llama.operationError = null;
+      if (wasBusy && !llamaBusy()) {
+        current.llama.details = null;
         // The server invalidates inventory after every completed or failed operation.
-        current.ollama.data = null;
-        if (!current.ollama.pending) await readOllama(host, true);
+        current.llama.data = null;
+        if (!current.llama.pending) await readLlama(host, true);
       }
     } catch (error) {
-      if (state === current) current.ollama.operationError = 'Operation status unavailable: ' + error.message;
+      if (state === current) current.llama.operationError = 'Operation status unavailable: ' + error.message;
     }
     if (state !== current) return;
-    hosts().forEach(paintOllama);
-    clearTimeout(ollamaJobTimer);
-    if (ollamaBusy() && current.tab === 'ollama' && !document.hidden) {
-      ollamaJobTimer = setTimeout(() => {
-        if (state === current && current.tab === 'ollama' && !document.hidden) readOllamaOperation(host);
+    hosts().forEach(paintLlama);
+    clearTimeout(llamaJobTimer);
+    if (llamaBusy() && current.tab === 'llama' && !document.hidden) {
+      llamaJobTimer = setTimeout(() => {
+        if (state === current && current.tab === 'llama' && !document.hidden) readLlamaOperation(host);
       }, 2000);
     }
   }
 
-  function confirmOllama(host, kind, source = null, name = '') {
-    if (ollamaBusy()) return;
-    const root = host.querySelector('[data-arch-tab="ollama"].arch-panel');
-    const dialog = root.querySelector('.arch-ollama-confirm');
-    state.ollama.edit = { kind, source };
-    dialog.querySelector('.arch-ollama-confirm-title').textContent =
-      kind === 'delete' ? 'Delete model' : kind === 'copy' ? 'Create alias' : source ? 'Stage replacement' : 'Download model';
-    dialog.querySelector('.arch-ollama-confirm-summary').textContent = source
-      ? (kind === 'copy' ? 'Source: ' : 'Current model: ') + source : 'Add a model to the existing Ollama service.';
-    dialog.querySelector('.arch-ollama-confirm-note').textContent = kind === 'delete'
-      ? 'Permanently removes this installed tag. Confirm that no external client needs it; assignments and residency do not identify every consumer. Shared weights may remain. Fresh safety checks run before deletion.'
-      : kind === 'copy'
-      ? 'Creates a new tag for the same weights. Existing tags and runtime assignments stay unchanged.'
-      : source ? 'Downloads alongside the current model. Does not switch Frost/OpenClaw or delete the current model. Uses shared disk and network.'
-        : 'Downloads weights only. No loading, generation or runtime switch. Uses shared disk and network; free storage is not measured.';
-    dialog.querySelector('.arch-ollama-destination').value = kind === 'delete' ? source : name;
-    dialog.querySelector('.arch-ollama-destination').readOnly = kind === 'delete';
-    dialog.querySelector('.arch-ollama-destination-caption').textContent = kind === 'delete'
-      ? 'Model to delete' : 'New model & tag';
-    dialog.showModal();
-    dialog.querySelector('.arch-ollama-destination').focus();
+  function confirmLlama(host) {
+    state.llama.operationError = 'model_management_not_supported';
+    paintLlama(host);
   }
 
-  async function startOllamaOperation(host, name) {
+  async function startLlamaOperation(host, name) {
     const current = state;
-    const view = current.ollama;
-    if (ollamaBusy(view) || !view.edit) return;
+    const view = current.llama;
+    if (llamaBusy(view) || !view.edit) return;
     const edit = view.edit;
     view.submitting = true;
     view.operationError = null;
-    paintOllama(host);
+    paintLlama(host);
     try {
-      const result = await readOllamaJSON('/api/architecture/ollama/operation', {
+      const result = await readLlamaJSON('/api/architecture/llama/operation', {
         method: 'POST', headers: await postHeaders(),
         body: JSON.stringify({ kind: edit.kind, model: edit.kind === 'delete' ? edit.source : name,
           source: edit.kind === 'copy' ? edit.source : undefined, confirmed: true }),
       });
       if (state !== current) return;
       view.operation = result.operation;
-      host.querySelector('.arch-ollama-confirm').close();
+      host.querySelector('.arch-llama-confirm').close();
     } catch (error) {
       if (state !== current) return;
       view.operationError = error.message;
-      host.querySelector('.arch-ollama-confirm-note').textContent = ollamaError(error.message);
+      host.querySelector('.arch-llama-confirm-note').textContent = llamaError(error.message);
     } finally {
       view.submitting = false;
       if (state === current) {
-        hosts().forEach(paintOllama);
-        if (view.operation && !view.operationError) await readOllamaOperation(host);
+        hosts().forEach(paintLlama);
+        if (view.operation && !view.operationError) await readLlamaOperation(host);
       }
     }
   }
 
-  async function readOllamaDetails(host, name) {
+  async function readLlamaDetails(host, name) {
     const current = state;
-    const snapshot = current.ollama.data?.attemptedAt;
-    if (current.ollama.detailPending) return;
-    current.ollama.detailPending = true;
-    paintOllama(host);
+    const snapshot = current.llama.data?.attemptedAt;
+    if (current.llama.detailPending) return;
+    current.llama.detailPending = true;
+    paintLlama(host);
     try {
-      const details = await readOllamaJSON('/api/architecture/ollama/details', {
+      const details = await readLlamaJSON('/api/architecture/llama/details', {
         method: 'POST', headers: await postHeaders(), body: JSON.stringify({ model: name }),
       });
-      if (state === current) current.ollama.details = snapshot === current.ollama.data?.attemptedAt
+      if (state === current) current.llama.details = snapshot === current.llama.data?.attemptedAt
         ? details : { error: 'The inventory changed during this read. Read model details again.' };
     } catch (error) {
-      if (state === current) current.ollama.details = { error: 'Model details unavailable: ' + error.message };
+      if (state === current) current.llama.details = { error: 'Model details unavailable: ' + error.message };
     } finally {
-      current.ollama.detailPending = false;
-      if (state === current) hosts().forEach(paintOllama);
+      current.llama.detailPending = false;
+      if (state === current) hosts().forEach(paintLlama);
     }
   }
 
@@ -1832,7 +1813,7 @@
     paintDots(host);
     paintEndpoints(host);
     paintStack(host);
-    if (tab.id === 'ollama') readOllama(host);
+    if (tab.id === 'llama') readLlama(host);
   }
 
   function updateExpandControl(host) {
@@ -1862,7 +1843,7 @@
       paintLists(host);
       const panel = host.querySelector('.arch-panel');
       if (!panel || panel.dataset.archTab !== state.tab || panel.dataset.archRevision !== (state.topology?.revision || '')) paintTab(host);
-      else { paintDots(host); paintEndpoints(host); paintRouting(host); paintStack(host); paintOllama(host); }
+      else { paintDots(host); paintEndpoints(host); paintRouting(host); paintStack(host); paintLlama(host); }
     });
   }
 
@@ -1917,7 +1898,7 @@
       if (state !== current) return;
       Object.assign(state, section, { error: null });
       await readOperationalData(current);
-      if (state === current && current.tab === 'ollama') await readOllama(host, true);
+      if (state === current && current.tab === 'llama') await readLlama(host, true);
       if (state === current && current.tab === 'actions') {
         const actions = host.querySelector('[data-architecture-actions]');
         if (actions && window.mountArchitectureActions) await window.mountArchitectureActions(actions, true);
@@ -1951,18 +1932,18 @@
     let drag = null;
     let suppressClick = false;
     host.addEventListener('input', event => {
-      if (event.target.matches('.arch-ollama-search')) {
-        state.ollama.query = event.target.value;
-        paintOllama(host);
+      if (event.target.matches('.arch-llama-search')) {
+        state.llama.query = event.target.value;
+        paintLlama(host);
       }
     });
     host.addEventListener('submit', async event => {
-      if (event.target.matches('.arch-ollama-download-form')) {
+      if (event.target.matches('.arch-llama-download-form')) {
         event.preventDefault();
-        if (!ollamaBusy()) confirmOllama(host, 'pull', null, event.target.querySelector('input').value.trim());
-      } else if (event.target.matches('.arch-ollama-confirm-form')) {
+        if (!llamaBusy()) confirmLlama(host, 'pull', null, event.target.querySelector('input').value.trim());
+      } else if (event.target.matches('.arch-llama-confirm-form')) {
         event.preventDefault();
-        await startOllamaOperation(host, event.target.querySelector('.arch-ollama-destination').value.trim());
+        await startLlamaOperation(host, event.target.querySelector('.arch-llama-destination').value.trim());
       }
     });
     host.addEventListener('toggle', e => {
@@ -2047,30 +2028,30 @@
       node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     host.addEventListener('click', async (e) => {
-      if (e.target.closest('.arch-ollama-refresh')) { await readOllama(host, true); return; }
-      if (e.target.closest('.arch-ollama-dismiss')) { host.querySelector('.arch-ollama-confirm').close(); return; }
-      const alias = e.target.closest('.arch-ollama-alias');
-      if (alias) { confirmOllama(host, 'copy', alias.dataset.model); return; }
-      const stage = e.target.closest('.arch-ollama-stage');
-      if (stage) { confirmOllama(host, 'pull', stage.dataset.model); return; }
-      const deletion = e.target.closest('.arch-ollama-delete');
-      if (deletion && !deletion.disabled) { confirmOllama(host, 'delete', deletion.dataset.model); return; }
-      if (e.target.closest('.arch-ollama-cancel')) {
+      if (e.target.closest('.arch-llama-refresh')) { await readLlama(host, true); return; }
+      if (e.target.closest('.arch-llama-dismiss')) { host.querySelector('.arch-llama-confirm').close(); return; }
+      const alias = e.target.closest('.arch-llama-alias');
+      if (alias) { confirmLlama(host, 'copy', alias.dataset.model); return; }
+      const stage = e.target.closest('.arch-llama-stage');
+      if (stage) { confirmLlama(host, 'pull', stage.dataset.model); return; }
+      const deletion = e.target.closest('.arch-llama-delete');
+      if (deletion && !deletion.disabled) { confirmLlama(host, 'delete', deletion.dataset.model); return; }
+      if (e.target.closest('.arch-llama-cancel')) {
         try {
-          const result = await readOllamaJSON('/api/architecture/ollama/operation/cancel', {
-            method: 'POST', headers: await postHeaders(), body: JSON.stringify({ id: state.ollama.operation?.id }),
+          const result = await readLlamaJSON('/api/architecture/llama/operation/cancel', {
+            method: 'POST', headers: await postHeaders(), body: JSON.stringify({ id: state.llama.operation?.id }),
           });
-          state.ollama.operation = result.operation;
+          state.llama.operation = result.operation;
         } catch (error) {
-          state.ollama.operationError = error.message;
-          hosts().forEach(paintOllama);
+          state.llama.operationError = error.message;
+          hosts().forEach(paintLlama);
           return;
         }
-        await readOllamaOperation(host);
+        await readLlamaOperation(host);
         return;
       }
-      const modelDetails = e.target.closest('.arch-ollama-detail');
-      if (modelDetails) { await readOllamaDetails(host, modelDetails.dataset.model); return; }
+      const modelDetails = e.target.closest('.arch-llama-detail');
+      if (modelDetails) { await readLlamaDetails(host, modelDetails.dataset.model); return; }
       const state = currentState();
       const stackComponent = e.target.closest('[data-arch-component]');
       if (stackComponent) {
@@ -2273,7 +2254,7 @@
         ]);
         if (state !== current) return;
         Object.assign(state, sectionSnapshot(status), { error: null });
-        if (current.tab === 'ollama') await readOllama(Array.from(hosts())[0]);
+        if (current.tab === 'llama') await readLlama(Array.from(hosts())[0]);
         if (state !== current) return;
         synchronizeArchitecture({ topology: state.topology, status: state.status }, state.readings, current);
       } catch (err) {

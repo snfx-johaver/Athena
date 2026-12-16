@@ -70,6 +70,11 @@ function packageBoardPublisher(destination) {
   files.set('envoy-draft-contract.cjs', Buffer.from(replaceOnce(
     fs.readFileSync(path.join(__dirname, '..', '..', 'lib', 'envoyDraftContract.js'), 'utf8'),
     "require('./envoyPreviewResult')", "require('./envoy-preview-result.cjs')")));
+  files.set('envoy-draft-contract.cjs', Buffer.from(replaceOnce(
+    files.get('envoy-draft-contract.cjs').toString('utf8'),
+    "require('./llamaConnection')", "require('./llama-connection.cjs')")));
+  files.set('llama-connection.cjs', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'lib', 'llamaConnection.js')));
   files.set('envoy-preview-result.cjs', fs.readFileSync(
     path.join(__dirname, '..', '..', 'lib', 'envoyPreviewResult.js')));
   files.set('presentation.mjs', Buffer.from(replaceOnce(replaceOnce(

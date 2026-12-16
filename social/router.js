@@ -147,10 +147,11 @@ function loadSocialSettings(strict = false) {
 }
 
 function embeddingConfig(settings = loadSocialSettings(), db) {
+  const { applicationEndpoint, applicationKey } = require('../lib/llamaConnection');
   return {
     db,
-    localaiUrl: process.env.LOCALAI_BASE_URL,
-    localaiKey: process.env.LOCALAI_API_KEY,
+    baseUrl: applicationEndpoint({}, process.env),
+    apiKey: applicationKey({}, process.env),
     embeddingModel: settings.embeddings?.model,
     embeddingDimensions: settings.embeddings?.dimensions,
   };

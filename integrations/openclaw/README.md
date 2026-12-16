@@ -729,7 +729,7 @@ completion was 579 ms. These are model-request measurements, not browser,
 voice or production end-to-end guarantees, nor proof of arbitrary external
 tool reliability. No speech, GPU, serving-capacity or architecture changes
 were required by that candidate. This is historical evidence for the retired
-model, not qualification of the current Ollama model.
+model, not qualification of the current Llama model.
 
 Production tool reliability remains unqualified. A later owned weather trace
 showed successful discovery followed by a bare `web_search` call in tools mode,
@@ -794,9 +794,9 @@ artifact API is advertised.
 Unavailable media and failed discovery are displayed explicitly, not silently
 replaced by captions.
 
-Local-model mode (Ollama/vLLM) does not offer media-generation services. Native
+Local-model mode (llama-server) does not offer media-generation services. Native
 candidates deny `image_generate`, `music_generate`, `video_generate` and `tts`
-for those providers, including existing exact-model policy overrides; frontier
+for that provider, including existing exact-model policy overrides; frontier
 policies and other tools remain unchanged. Guidance also avoids offering document
 generation services in local mode or switching to cloud automatically.
 Confirmed local text replies and text-only local history skip artifact discovery,
@@ -1608,7 +1608,7 @@ build17c8d17: `agents.entries` is an object keyed by agent ID, **not**
 `agents.list`. `main` must already exist.
 
 The candidate preserves all identities, model/provider definitions (including
-Ollama/vLLM and native GitHub Copilot runtime mappings), auth profiles, MCP
+existing native provider and GitHub Copilot runtime mappings), auth profiles, MCP
 connections, Signal/WhatsApp channels, plugin configuration/credentials and
 native transport settings. It preserves native tool profiles,
 allow/alsoAllow/deny/provider/sender controls and subagent allowlists. Without
@@ -1820,9 +1820,9 @@ Existing installed jobs retain their actual cadence/time zone; do not recreate
 them from generic defaults during an upgrade.
 
 `configurePrivateMemory` takes its endpoint only from the explicitly configured
-`models.providers.ollama.baseUrl`; no installation IP or port is supplied.
+`models.providers.llama.baseUrl`; no installation IP or port is supplied.
 `createIsolatedTalkProfile` now requires `modelBaseUrl` explicitly. Both use
-`local-endpoint.cjs`: HTTP(S), no embedded credentials/query/fragment, an Ollama
+`local-endpoint.cjs`: HTTP(S), no embedded credentials/query/fragment, an Llama
 origin or Talk `/v1` path respectively, and a local literal address or local
 service name. Loopback, RFC1918, IPv6 ULA, Docker single-label names and
 `.local`/`.internal`/`.home.arpa`/`.localhost` names are supported. This syntax
@@ -1857,7 +1857,7 @@ GRID tools and the authenticated SNFX result path.
 
 ## Local model configuration
 
-Local chat and writing use their explicit Admin settings and Ollama endpoint;
+Local chat and writing use their explicit Admin settings and Llama endpoint;
 browser planning uses its deployment environment. Native model selection uses
 the Gateway catalogue. No separate model-specific endpoint or catalogue entry
 is injected by SNFX, and an unavailable explicit model never silently switches
@@ -1887,9 +1887,11 @@ The picker neither hides installed models nor injects models absent from the
 native catalogue. An unavailable explicit choice remains unavailable rather
 than silently switching models.
 
+#### Historical retired-backend observations (not llama-server qualification)
+
 The 2026-10-27 deployment selected the retired local reasoning model for all eleven
 native agents, the utility route and ENVOY draft inference. Direct chat,
-writing and the legacy browser worker also select that installed Ollama tag.
+writing and the legacy browser worker also selected that retired served model.
 Existing fallback policies were preserved, including specialists'
 explicit empty fallback lists. Whisper returned to CUDA/float16. The
 retired service is not an active model route; retained transcripts,
@@ -1901,7 +1903,7 @@ The legacy browser worker now requires an explicit `BROWSER_LLM_MODEL` in privat
 deployment configuration; it has no built-in served-model selection.
 
 The same day's latency review found that chat and memory embeddings shared an
-Ollama instance limited to one loaded model. Repeated model loads discarded
+retired backend instance limited to one loaded model. Repeated model loads discarded
 cached prompts, and the bounded request queue eventually rejected new requests
 with HTTP 503. The private deployment now permits two resident models, keeping
 the same image, 32K chat context, quantization, single-request parallelism,
@@ -1918,7 +1920,7 @@ or establish an end-to-end speedup for every question.
 
 The deployed native OpenClaw default was the then-configured local model for every configured
 agent, with no automatic model fallback. The prior model family was removed from OpenClaw's
-configured provider catalogue; this does not delete Ollama model files or
+configured provider catalogue; this did not delete model files or
 change the separate SNFX Direct/local and Scout/work-agent configurations.
 Explicit native Copilot selections remain available. That local model deployment
 was measured on 2026-10-23 with a 32768-token context and an 8192-token output
@@ -3204,7 +3206,7 @@ metadata:
   `github-copilot` auth profile, or a supported token environment reference.
   No token belongs in this repository or `openclaw.json`;
 - supported providers: canonical `github-copilot`, plus distinct custom public
-  HTTPS BYOK providers using supported OpenAI/Anthropic/Azure/Ollama-compatible
+  HTTPS BYOK providers using supported OpenAI/Anthropic/Azure/Llama-compatible
   API shapes. Native provider ids and LAN/local endpoints stay on their native
   OpenClaw runtimes;
 - permissions: bridged tools pass through OpenClaw policy/hooks/approvals.

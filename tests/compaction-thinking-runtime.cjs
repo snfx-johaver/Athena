@@ -125,7 +125,7 @@ function providerModule(file, bindings) {
     assert.equal(await summary(changedPrepare, level), await summary(originalPrepare, level));
   }
   for (const candidate of [
-    { ...model, provider: 'unknown' }, { ...model, provider: 'ollama' },
+    { ...model, provider: 'unknown' }, { ...model, provider: 'llama' },
     { ...model, compat: { thinkingFormat: 'qwen' } }, { ...model, reasoning: false },
   ]) assert.equal(await summary(changedPrepare, 'off', extras, candidate),
     await summary(originalPrepare, 'off', extras, candidate));

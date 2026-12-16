@@ -741,25 +741,25 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     console.log = (...args) => { if (args[0] === '[Frost] latency') logs.push(JSON.parse(args[1])); };
     try {
       await fixture({ deltaEvents: [
-        { state: 'delta', deltaText: 'answer', message: { role: 'assistant', provider: 'ollama', model: 'fixture' },
+        { state: 'delta', deltaText: 'answer', message: { role: 'assistant', provider: 'llama', model: 'fixture' },
           usage: { load_duration: 0, prompt_eval_duration: 1000000, firstTokenMs: 1 } },
         { state: 'delta', sessionKey: 'foreign', message: { role: 'assistant', provider: 'foreign', model: 'not-owned' } },
         { state: 'delta', agentId: 'foreign', message: { role: 'assistant', provider: 'foreign', model: 'not-owned' } },
         { state: 'delta', message: { role: 'user', provider: 'foreign', model: 'not-owned' } },
       ], mutateChat: value => ({ ...value, usage: { load_duration: 4, prompt_eval_duration: 5, firstTokenMs: 6 } }) }).run();
-      assert.deepEqual(logs.filter(row => row.event === 'native_model_selected').map(row => row.model), ['ollama/fixture']);
-      assert.equal(logs.find(row => row.event === 'native_returned').model, 'ollama/fixture');
+      assert.deepEqual(logs.filter(row => row.event === 'native_model_selected').map(row => row.model), ['llama/fixture']);
+      assert.equal(logs.find(row => row.event === 'native_returned').model, 'llama/fixture');
       const provider = logs.find(row => row.event === 'native_provider_metrics');
       assert.equal(provider.status, 'unavailable');
       assert.deepEqual([provider.loadMs, provider.prefillMs, provider.firstTokenMs], [null, null, null]);
       assert.doesNotMatch(JSON.stringify(logs), /not-owned|load_duration|prompt_eval_duration/);
     } finally { console.log = previous; }
   });
-  await check('only an owned final Ollama diagnostic reports combined processing, never invented substages', async () => {
+  await check('only an owned final Llama diagnostic reports combined processing, never invented substages', async () => {
     const previous = console.log, logs = [];
     console.log = (...args) => { if (args[0] === '[Frost] latency') logs.push(JSON.parse(args[1])); };
     const diagnostic = value => ({ type: 'provider_timing', details: { processingMs: value } });
-    const message = { role: 'assistant', provider: 'ollama', model: 'fixture',
+    const message = { role: 'assistant', provider: 'llama', model: 'fixture',
       content: [{ type: 'text', text: 'answer' }] };
     try {
       for (const processingMs of [0, 1234.5]) {
@@ -806,15 +806,15 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     const previous = console.log, logs = [];
     console.log = (...args) => { if (args[0] === '[Frost] latency') logs.push(JSON.parse(args[1])); };
     const diagnostic = value => ({ type: 'provider_timing', details: { processingMs: value } });
-    const first = { role: 'assistant', provider: 'ollama', model: 'first',
+    const first = { role: 'assistant', provider: 'llama', model: 'first',
       content: [{ type: 'text', text: 'first generation' }], diagnostics: [diagnostic(100)] };
     try {
       for (const item of [
-        { message: { ...first, diagnostics: undefined }, expected: null, model: 'ollama/first' },
-        { message: { ...first, diagnostics: [diagnostic(-1)] }, expected: null, model: 'ollama/first' },
-        { message: { ...first, diagnostics: [diagnostic(25)] }, expected: 25, model: 'ollama/first' },
+        { message: { ...first, diagnostics: undefined }, expected: null, model: 'llama/first' },
+        { message: { ...first, diagnostics: [diagnostic(-1)] }, expected: null, model: 'llama/first' },
+        { message: { ...first, diagnostics: [diagnostic(25)] }, expected: 25, model: 'llama/first' },
         { message: { ...first, provider: 'other', model: 'second' }, expected: null, model: 'other/second' },
-        { message: { ...first, model: 'second', diagnostics: undefined }, expected: null, model: 'ollama/second' },
+        { message: { ...first, model: 'second', diagnostics: undefined }, expected: null, model: 'llama/second' },
       ]) {
         logs.length = 0;
         const result = await fixture({ deltaEvents: [{ state: 'final', message: first }],
@@ -851,7 +851,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
   });
   await check('local text replies skip optional generation discovery using the confirmed model selection', async () => {
     const key = sessionKeyFor('official-fixture');
-    for (const provider of ['ollama', 'vllm']) {
+    for (const provider of ['llama']) {
       for (const model of [`${provider}/local-fixture`, '']) {
         const f = fixture({ artifacts: [], failure: 'artifacts.list',
           preference: { ok: true, key, entry: { sessionId: 'physical-session' },
@@ -867,7 +867,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       }
     }
     const cloud = fixture({ artifacts: [],
-      describe: { session: { key, sessionId: 'physical-session', modelProvider: 'ollama' } },
+      describe: { session: { key, sessionId: 'physical-session', modelProvider: 'llama' } },
       preference: { ok: true, key, entry: { sessionId: 'physical-session' },
         resolved: { modelProvider: 'github-copilot', model: 'frontier-fixture' } } });
     const result = await runConversation({ ...cloud.options, model: 'github-copilot/frontier-fixture',
