@@ -8,7 +8,7 @@
 //
 //     LocalAI unreachable
 //
-// while ollama was up on the NAS the entire time, answering 200 and serving
+// while llama was up on the NAS the entire time, answering 200 and serving
 // three models. They isolated it by changing only the auth state and touching
 // nothing on the NAS:
 //
@@ -285,7 +285,7 @@ check(
 // This check used to require the 502 message to name "LocalAI", on the reasoning
 // that a genuine gateway failure IS about that component and naming it helps.
 // The peer session then proved the endpoint is not LocalAI at all -- it is an
-// Ollama container, and getCloudProvider() shows the backend is configurable
+// Llama container, and getCloudProvider() shows the backend is configurable
 // with a live OpenAI path besides. So the check was pinning a vendor name that
 // was already false and would go false again on the next switch.
 //
@@ -312,7 +312,7 @@ check(
 );
 check(
   'a gateway failure names no vendor',
-  !/(localai|ollama|openai)/i.test(chat502),
+  !/(localai|llama|openai)/i.test(chat502),
   'a hardcoded vendor is correct only until the backend changes, and nothing '
   + `detects the drift. 502 produced "${chat502}"`
 );

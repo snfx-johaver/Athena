@@ -160,7 +160,7 @@ check('HA eligibility excludes unrelated work but includes devices and contextua
     'Translate hello into Dutch.',
     'List my calendar events tomorrow.',
     'Ask HEARTH to prepare a test message. Do not send it.',
-    'Ask GRID to list available Ollama models using tools.',
+    'Ask GRID to list available Llama models using tools.',
   ]) {
     assert.strictEqual(shouldClassifyHomeAssistantTurn(prompt), false, prompt);
   }
@@ -985,11 +985,16 @@ async function executionControls() {
         requests.push(JSON.parse(options.body));
         return { ok: true, status: 200 };
       },
+      fetchLocalInference: (baseUrl, route, init) => require('../lib/llamaConnection')
+        .fetchLocalInference(baseUrl, route, init, { fetchImpl: async (_url, options) => {
+          requests.push(JSON.parse(options.body));
+          return { ok: true, status: 200 };
+        } }),
       mcpUpstreamChunks: () => null,
       logMcpLocalLifecycle() {},
       buildLocalChatBody,
       stripReasoningEffort,
-      getLocalAIBase: () => 'http://offline.invalid',
+      getLocalAIBase: () => 'http://127.0.0.1:8080',
       getLocalAIKey: () => '',
       getReasoningEffort: () => 'high',
       console: { log() {} },

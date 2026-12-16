@@ -26,10 +26,10 @@ async function main() {
   const { F: installGuards } = await load('attempt-system-prompt-prepare-CPDfxUUf.mjs');
   const { r: MidTurnPrecheckSignal } = await load('messages-DtvCZA06.mjs');
   const systemPrompt = 's'.repeat(21660);
-  const model = { id: 'offline-fixture', provider: 'ollama', api: 'ollama',
+  const model = { id: 'offline-fixture', provider: 'llama', api: 'openai-completions',
     contextWindow: 32768, maxTokens: 8192, input: ['text'], compat: {} };
   const start = [{ role: 'user', content: [{ type: 'text', text: 'Read evidence, then publish.' }], timestamp: 0 }];
-  const call = tokens => ({ role: 'assistant', api: 'ollama', provider: 'ollama', model: model.id,
+  const call = tokens => ({ role: 'assistant', api: 'openai-completions', provider: 'llama', model: model.id,
     content: [{ type: 'toolCall', id: 'effect-1', name: 'fixture_write', arguments: { slug: 'fixture' } }],
     usage: { input: 1, output: 100, cacheRead: tokens - 101, cacheWrite: 0,
       totalTokens: tokens, contextUsage: { state: 'available', promptTokens: tokens - 100, totalTokens: tokens } },

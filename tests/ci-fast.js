@@ -100,9 +100,9 @@ function checkWorkflow(ci, regression, release) {
   assert(releaseSteps[uploaded].with.files.includes('release-output/athena-app.tar.gz'));
   assert(releaseSteps[uploaded].with.files.includes('release-output/athena-operator.tar.gz'));
   assert.equal(pkg.scripts['ci:fast'], 'node scripts/ci-fast.js');
-  assert.deepEqual(checks, ['build', 'check:server-js', 'lint', 'test:fast', 'validate:schema', 'scan:secrets', 'test:ci-fast-controls']);
+  assert.deepEqual(checks, ['build', 'check:server-js', 'lint', 'test:fast', 'validate:schema', 'scan:secrets', 'test:ci-fast-controls', 'check:model-source']);
   assert.equal(pkg.scripts['test:ci-fast-controls'], 'node tests/ci-fast.js --fast');
-  assert.equal(pkg.scripts['test:ci-controls'], 'node tests/ci-fast.js && node tests/cross-spawn-backport.js');
+  assert.equal(pkg.scripts['test:ci-controls'], 'node tests/llama-source.js && node tests/ci-fast.js && node tests/cross-spawn-backport.js');
   assert.equal(CI_BUDGET_MS, 240000, 'Leave one minute of the five-minute job for setup and PR-only guards');
 }
 

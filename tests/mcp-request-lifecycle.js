@@ -54,7 +54,11 @@ function lifecycleHarness(source = server, fetchImpl = async () => {
     + '\n({ logMcpLocalLifecycle, bindMcpDownstreamLifecycle, mcpUpstreamRequest })', {
     ...require('../lib/aiChatOptions'),
     fetch: fetchImpl,
-    getLocalAIBase: () => 'http://offline.invalid',
+    fetchLocalInference: (baseUrl, route, init) => require('../lib/llamaConnection')
+      .fetchLocalInference(baseUrl, route, init, {
+        fetchImpl, lookupImpl: async () => [{ address: '127.0.0.1' }],
+      }),
+    getLocalAIBase: () => 'http://127.0.0.1:8080',
     getLocalAIKey: () => '',
     getReasoningEffort: () => 'none',
     mcpUpstreamChunks() { throw new Error('stub should not replace source parser'); },
@@ -209,7 +213,7 @@ async function main() {
       };
     }, {
       getLocalAIKey: () => 'PRIVATE_CREDENTIAL',
-      getLocalAIBase: () => 'http://PRIVATE_URL_TOKEN@offline.invalid/private',
+      getLocalAIBase: () => 'http://PRIVATE_URL_TOKEN.invalid',
     });
     const controller = new AbortController();
     const requestSignal = controller.signal;

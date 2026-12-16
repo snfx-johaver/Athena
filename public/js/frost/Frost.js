@@ -19,15 +19,15 @@ import { initializeVisualMode } from './visualMode.js?v=1';
 import { createInfrastructureRenderer } from './infrastructureWidget.js?v=8';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=12';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=9';
-import { createVisualWidgets } from './visualWidgets.js?v=29';
+import { createVisualWidgets } from './visualWidgets.js?v=30';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=55';
 import './widgetCoordinator.js?v=36';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=410';
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
-import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=11';
-import { VoiceController } from './VoiceController.js?v=400';
+import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=12';
+import { VoiceController } from './VoiceController.js?v=401';
 import { createEchoMonitor } from './echoMonitor.js?v=410';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=22';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
@@ -193,10 +193,10 @@ async function setupVoice() {
   // provider name stays because it is a real configuration fact" -- and that
   // was wrong in the same way, one layer down. It is not a configuration fact;
   // it is a hardcoded literal that happens to be shaped like one. It was also
-  // simply false: LOCALAI_BASE_URL points at an Ollama container, proven by
-  // /api/tags and /api/version answering and /readyz returning 404.
+  // simply false: LOCALAI_BASE_URL points at an Llama container, proven by
+  // the configured provider connection; catalogue is not a residency measurement.
   //
-  // The name is not replaced with "Ollama". getCloudProvider() shows the
+  // The name is not replaced with "Llama". getCloudProvider() shows the
   // backend is configurable and there is a live OpenAI path, so a second
   // hardcoded vendor is the identical defect in a new colour -- correct today,
   // false the next time it is switched, with nothing to detect the drift.
@@ -204,9 +204,9 @@ async function setupVoice() {
   // It is described by what it IS rather than who makes it. Same reasoning as
   // describeProbeFailure: a name that cannot be wrong beats a name that
   // happens to be right.
-  let providerName = window.frostProviderName || 'Ollama';
-  const IDLE_STATUS_TEXT = 'Ollama models';
-  const idleStatusText = () => providerName === 'Ollama'
+  let providerName = window.frostProviderName || 'Llama';
+  const IDLE_STATUS_TEXT = 'Llama models';
+  const idleStatusText = () => providerName === 'Llama'
     ? IDLE_STATUS_TEXT
     : `${providerName} models`;
 
@@ -615,7 +615,7 @@ async function setupVoice() {
       uptime: row('Uptime'),
       build: row('Build'),
       // Labelled by function, not by vendor. See IDLE_STATUS_TEXT above: this
-      // row said "LocalAI" while the endpoint was an Ollama container, so the
+      // row said "LocalAI" while the endpoint was an Llama container, so the
       // rail was reporting a true status under a false component name.
       provider: row(`${providerName} models`),
       network: row('Network'),
@@ -5125,7 +5125,7 @@ async function setupVoice() {
   //
   // The first version of this rail did `if (!res.ok) throw` and rendered every
   // non-2xx as "unreachable". A colleague then expired their session against a
-  // running backend and the rail reported `LocalAI unreachable` while ollama
+  // running backend and the rail reported `LocalAI unreachable` while llama
   // was up the whole time, serving three models. They proved it by changing
   // only the auth state: 401 -> "unreachable", 200 -> "reachable, 3 models",
   // with `/api/health` returning 200 throughout and nothing touched on the NAS.
@@ -5771,7 +5771,7 @@ async function setupVoice() {
         if (window._frostSetSpeaking) window._frostSetSpeaking(false);
         if (window._frostSetListening) window._frostSetListening(false);
       } else {
-        setStatus(providerName === 'Ollama' ? IDLE_STATUS_TEXT : idleStatusText());
+        setStatus(providerName === 'Llama' ? IDLE_STATUS_TEXT : idleStatusText());
         if (mic) mic.classList.remove('active');
         setMicIcon(micIcon, false);
         if (window._frostSetSpeaking) window._frostSetSpeaking(false);
@@ -6037,7 +6037,7 @@ async function setupVoice() {
         // Not 'Online': stopping a conversation says nothing about whether the
         // backend is up. The provider label is the honest resting state, and
         // the command-center left rail carries the actual reachability.
-        setStatus(providerName === 'Ollama' ? IDLE_STATUS_TEXT : idleStatusText());
+        setStatus(providerName === 'Llama' ? IDLE_STATUS_TEXT : idleStatusText());
         const micIcon = micBtn.querySelector('.frost-mic-icon');
         setMicIcon(micIcon, false);
         micBtn.classList.remove('active');
@@ -6156,7 +6156,7 @@ async function setupVoice() {
         const micIcon = micBtn.querySelector('.frost-mic-icon');
         setMicIcon(micIcon, false);
       }
-      setStatus(providerName === 'Ollama' ? IDLE_STATUS_TEXT : idleStatusText());
+      setStatus(providerName === 'Llama' ? IDLE_STATUS_TEXT : idleStatusText());
       // Leaving the command centre is an explicit dismissal. Without this the
       // request flag survives the close and the next wake word reopens into a
       // full-screen view the user just dismissed.

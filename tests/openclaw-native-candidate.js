@@ -17,7 +17,7 @@ const source = {
     exec: { host: 'sandbox', ask: 'off', security: 'full' },
     github: { authProfile: 'existing' } },
   auth: { profiles: { copilot: { provider: 'github-copilot', mode: 'oauth' } } },
-  models: { providers: { ollama: { baseUrl: 'http://local.invalid' }, vllm: { baseUrl: 'http://local.invalid/v1' } } },
+  models: { providers: { llama: { baseUrl: 'http://local.invalid' }, vllm: { baseUrl: 'http://local.invalid/v1' } } },
   channels: { signal: { account: 'fixture' }, whatsapp: { enabled: true } },
   mcp: { servers: { m365: { command: 'existing', approval: 'always' } } },
   plugins: { allow: ['snfx-unifi', 'copilot'], entries: {
@@ -56,8 +56,7 @@ assert.deepEqual(candidate.agents.entries.grid.identity, source.agents.entries.g
 assert.deepEqual(candidate.agents.entries.main.tools, source.agents.entries.main.tools);
 assert.deepEqual(candidate.agents.entries.grid.tools, source.agents.entries.grid.tools);
 const localGenerationPolicies = {
-  ollama: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
-  vllm: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
+  llama: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
 };
 assert.deepEqual(candidate.tools.byProvider, { ...source.tools.byProvider, ...localGenerationPolicies });
 assert.equal(candidate.tools.profile, source.tools.profile);
@@ -107,20 +106,20 @@ assert.deepEqual(candidate.plugins.entries['snfx-unifi'].config,
   { ...source.plugins.entries['snfx-unifi'].config, authorityMode: 'frost-primary' });
 assert.deepEqual(buildNativeCandidate(candidate), candidate, 'candidate reset is idempotent');
 const local = structuredClone(source);
-local.models.providers.ollama.models = [{
+local.models.providers.llama.models = [{
   id: 'qwen3.8:27b-q4_K_M', reasoning: true, maxTokens: 4096, contextWindow: 32768,
   compat: { supportsStore: false },
 }, { id: 'other-model', reasoning: false, maxTokens: 512 }];
-local.agents.defaults.models['ollama/qwen3.8:27b-q4_K_M'] = { alias: 'local', params: {
+local.agents.defaults.models['llama/qwen3.8:27b-q4_K_M'] = { alias: 'local', params: {
   temperature: 0.6, chat_template_kwargs: { enable_thinking: false, fixture: true },
 } };
 local.agents.defaults.model = {
-  primary: 'ollama/qwen3.8:27b-q4_K_M', fallbacks: ['github-copilot/gpt-5-mini'],
+  primary: 'llama/qwen3.8:27b-q4_K_M', fallbacks: ['github-copilot/gpt-5-mini'],
 };
 const localBefore = structuredClone(local);
 for (const thinking of [undefined, 'off', 'high']) {
   const configured = structuredClone(local);
-  if (thinking) configured.agents.defaults.models['ollama/qwen3.8:27b-q4_K_M'].params.thinking = thinking;
+  if (thinking) configured.agents.defaults.models['llama/qwen3.8:27b-q4_K_M'].params.thinking = thinking;
   const rebuilt = buildNativeCandidate(configured);
   assert.deepEqual(rebuilt.models, configured.models, 'Provider models and output budgets are not rewritten');
   assert.deepEqual(rebuilt.agents.defaults, configured.agents.defaults,
@@ -129,17 +128,17 @@ for (const thinking of [undefined, 'off', 'high']) {
 }
 assert.deepEqual(local, localBefore, 'source model configuration is untouched');
 const scoped = structuredClone(source);
-scoped.tools.byProvider['ollama/local-fixture'] = { allow: ['read', 'image_generate'], deny: ['exec'] };
+scoped.tools.byProvider['llama/local-fixture'] = { allow: ['read', 'image_generate'], deny: ['exec'] };
 scoped.tools.byProvider['github-copilot/frontier-fixture'] = { allow: ['image_generate'] };
 const scopedCandidate = buildNativeCandidate(scoped);
-assert.deepEqual(scopedCandidate.tools.byProvider['ollama/local-fixture'], {
+assert.deepEqual(scopedCandidate.tools.byProvider['llama/local-fixture'], {
   allow: ['read', 'image_generate'], deny: ['exec', 'image_generate', 'music_generate', 'video_generate', 'tts'],
 }, 'Exact-model overrides must not reoffer generation to local models');
 assert.deepEqual(scopedCandidate.tools.byProvider['github-copilot/frontier-fixture'],
   scoped.tools.byProvider['github-copilot/frontier-fixture'], 'Frontier tool authority is unchanged');
 assert.deepEqual(buildNativeCandidate(scopedCandidate), scopedCandidate);
 assert.throws(() => buildNativeCandidate({ ...source, tools: { byProvider: [] } }));
-assert.throws(() => buildNativeCandidate({ ...source, tools: { byProvider: { ollama: { deny: 'exec' } } } }));
+assert.throws(() => buildNativeCandidate({ ...source, tools: { byProvider: { llama: { deny: 'exec' } } } }));
 const graph = structuredClone(source);
 graph.plugins.entries['microsoft-graph'] = { enabled: true, config: {
   enabled: true, warningApprovalsRequired: true, policy: {

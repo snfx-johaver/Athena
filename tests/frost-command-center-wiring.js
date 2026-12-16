@@ -126,7 +126,7 @@ test('the version endpoint leaks no internal topology', () => {
   // this release's audit. A new public endpoint must not repeat it.
   const start = src.indexOf("app.get('/api/version'");
   const route = src.slice(start, src.indexOf('});', start));
-  for (const token of ['process.env', 'ollama', 'Url', 'host', '192.168', 'path']) {
+  for (const token of ['process.env', 'llama', 'Url', 'host', '192.168', 'path']) {
     assert.strictEqual(route.includes(token), false,
       `the version endpoint must not expose ${token}`);
   }

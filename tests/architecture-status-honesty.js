@@ -59,7 +59,7 @@ const siteTime = require('../public/utils/siteTime');
 const ROOT = path.join(__dirname, '..');
 const status = require('../lib/architectureStatus');
 const topology = require('../lib/architecture/topology');
-const { createOllamaExplorer, nativeConnection, connectionBase } = require('../lib/ollamaExplorer');
+const { createLlamaExplorer, nativeConnection, connectionBase } = require('../lib/llamaExplorer');
 
 let checks = 0;
 function check(label, fn) {
@@ -116,7 +116,7 @@ function rendererHarness(mutate = source => source, environment = {}) {
   vm.runInNewContext(mutate(source).replace(/\}\)\(\);\s*$/, `
     window.test = {
       initialState, compactArchitecturePanel, compactMetrics, routingPoint, paintRouting, paintStack, routingEvidence, wire,
-      paintExecutive, paintCounts, componentStatus, statusChip, renderTabContent, paintOllama, confirmOllama,
+      paintExecutive, paintCounts, componentStatus, statusChip, renderTabContent, paintLlama, confirmLlama,
       toggleAllSections, updateExpandControl, shell, routingShell, readOperationalData,
       synchronizeArchitecture, watchRoutingSnapshot, clearGraphExplorers,
       componentEndpoints, endpointLabel, paintEndpoints,
@@ -673,7 +673,7 @@ async function main() {
 
   check('routing is second without a redundant framework tab', () => {
     assert.deepStrictEqual(topology.TABS.map(tab => tab.id),
-      ['now', 'flow', 'graph-explorer', 'actions', 'ollama', 'agent-fabric', 'evidence']);
+      ['now', 'flow', 'graph-explorer', 'actions', 'llama', 'agent-fabric', 'evidence']);
   });
 
   check('Graph Explorer synchronization is governed by Architecture, not its optional Frost widget', () => {
@@ -731,7 +731,7 @@ async function main() {
       const before = structuredClone(instance);
       const projected = topology.getTopology({ instance });
       assert.deepStrictEqual(projected.tabs.map(tab => tab.id),
-        ['agent-fabric', 'evidence', 'actions', 'ollama', 'graph-explorer']);
+        ['agent-fabric', 'evidence', 'actions', 'llama', 'graph-explorer']);
       assert.match(projected.tabs[0].html, /Local capacity note/);
       if (includeFabric) assert.match(projected.tabs[0].html, /Local execution note/);
       else assert.match(projected.tabs[0].html, /Operating constraints/);
@@ -813,13 +813,13 @@ async function main() {
     assert.doesNotMatch(sources, /Retired services|Open WebUI|MCPO/);
     const linkwatchEdges = model.system.edges.filter(edge => edge.from === 'linkwatch');
     assert.deepStrictEqual(linkwatchEdges.map(edge => edge.to).sort(),
-      ['homeassistant-tool', 'media-tool', 'ollama-tool', 'postgres-tool', 'signal-tool', 'whatsapp-tool']);
+      ['homeassistant-tool', 'media-tool', 'postgres-tool', 'signal-tool', 'whatsapp-tool']);
     assert.ok(linkwatchEdges.every(edge => edge.kind === 'request' && edge.label.includes('not a tool grant')));
     const { nodes, edges } = model.routing;
     const ids = new Set(nodes.map(node => node.id));
     assert.strictEqual(ids.size, nodes.length);
     assert.ok(edges.every(edge => ids.has(edge.from) && ids.has(edge.to)));
-    const upstreams = ['postgres', 'ollama', 'homeassistant', 'media', 'signal', 'whatsapp'];
+    const upstreams = ['postgres', 'homeassistant', 'media', 'signal', 'whatsapp'];
     for (const upstream of upstreams) {
       assert.ok(edges.some(edge => edge.from === 'hub' && edge.to === upstream + '-tool'));
     }
@@ -828,6 +828,7 @@ async function main() {
       assert.ok(!edges.some(edge => edge.from === 'hub' && edge.to === domain + '-tool'));
     }
     assert.ok(!nodes.some(node => node.id === 'searxng-tool'));
+    assert.ok(!nodes.some(node => node.id === 'llama-tool'), 'stock inference does not invent an MCP adapter');
     assert.ok(edges.some(edge => edge.label.includes('/api/ai/openclaw/realtime')));
     assert.ok(!edges.some(edge => edge.from === 'scout' && edge.to === 'agent'),
       'standby Copilot task transport must not be drawn as implemented');
@@ -1162,7 +1163,7 @@ async function main() {
     assert.deepStrictEqual(graph.nodes.filter(node => node.layer === 'athena-backend')
       .map(node => node.id).filter(id => ['local', 'openai', 'anthropic', 'hermes'].includes(id)),
     ['local', 'openai', 'anthropic', 'hermes']);
-    assert.strictEqual(graph.nodes.filter(node => node.upstream).length, 6);
+    assert.strictEqual(graph.nodes.filter(node => node.upstream).length, 5);
     assert.strictEqual(graph.nodes.find(node => node.id === 'openclaw').layer, 'openclaw-gateway');
     assert.strictEqual(graph.nodes.find(node => node.id === 'native-main').layer, 'frost-core');
     assert.strictEqual(graph.nodes.find(node => node.id === 'personas').layer, 'personas-workers');
@@ -1357,7 +1358,7 @@ async function main() {
     const ids = new Set(graph.nodes.map(node => node.id));
     const containers = graph.nodes.map(node => node.container).filter(Boolean);
     assert.strictEqual(ids.size, graph.nodes.length);
-    assert.strictEqual(new Set(containers).size, 42);
+    assert.strictEqual(new Set(containers).size, 41);
     assert.strictEqual(graph.layers.length, 12);
     assert.ok(graph.edges.every(edge => ids.has(edge.from) && ids.has(edge.to)));
     for (const node of graph.nodes) {
@@ -1958,12 +1959,12 @@ async function main() {
     const errors = [];
     const service = createArchitectureService({
       readSettings: () => ({ integrations: { localaiUrl: url } }), resolveMcpServers: () => [], env: {},
-      endpointsFromApp: () => ({ ollamaUrl: url }),
+      endpointsFromApp: () => ({ llamaUrl: url }),
       logError: message => errors.push(message),
       probeAll: async ({ now }) => {
         sweeps++;
         if (fail) throw new Error('fixture sweep failure');
-        return { checkedAt: now, probes: { ollama: { state: 'live' } } };
+        return { checkedAt: now, probes: { llama: { state: 'live' } } };
       },
     });
     const first = await service.getSnapshot(false);
@@ -2004,9 +2005,9 @@ async function main() {
       ] }),
       architecture: {
         getSection: async () => ({ topology: topology.getTopology({ configuration: context.architectureConfiguration() }) }),
-        getEndpoints: () => ({ ollamaUrl: secretUrl }),
+        getEndpoints: () => ({ llamaUrl: secretUrl }),
         describeEndpoints: () => ({
-          ollamaUrl: { origin: 'http://example.test', source: 'application runtime' },
+          llamaUrl: { origin: 'http://example.test', source: 'application runtime' },
           searxngUrl: { origin: null, source: 'application runtime' },
           sttUrl: { origin: null, source: 'application runtime' },
           xttsUrl: { origin: null, source: 'application runtime' },
@@ -2037,7 +2038,7 @@ async function main() {
     await pending;
     assert.strictEqual(payload.configuration.providers.local.model, 'model-test');
     assert.strictEqual(payload.configuration.providers.local.websiteMcp, true);
-    assert.strictEqual(payload.configuration.origins.ollama, 'http://example.test');
+    assert.strictEqual(payload.configuration.origins.llama, 'http://example.test');
     assert.strictEqual(payload.configuration.origins.kokoro, 'http://example.test');
     assert.deepStrictEqual(JSON.parse(JSON.stringify(payload.configuration.addresses)), {
       postgres: { host: 'database.test', port: 5432 }, redis: { host: 'queue.test', port: 6379 },
@@ -2049,7 +2050,7 @@ async function main() {
     ]);
     assert.doesNotMatch(JSON.stringify(payload), /SECRET/);
     assert.strictEqual(payload.configuration.voice.browserTalkEnabled, false);
-    assert.strictEqual(payload.configuration.localBackend, 'ollama');
+    assert.strictEqual(payload.configuration.localBackend, 'llama');
     for (const [enabled, env, expected] of [
       [true, 'true', true], [false, 'true', false], [true, 'false', false], [true, '1', false],
     ]) {
@@ -2058,15 +2059,15 @@ async function main() {
       vm.runInNewContext(source.slice(start, end), context);
       await pending;
       assert.strictEqual(payload.configuration.voice.browserTalkEnabled, expected);
-      assert.strictEqual(payload.configuration.localBackend, 'ollama');
-      assert.strictEqual(payload.configuration.origins.ollama, 'http://example.test');
+      assert.strictEqual(payload.configuration.localBackend, 'llama');
+      assert.strictEqual(payload.configuration.origins.llama, 'http://example.test');
       assert.doesNotMatch(JSON.stringify(payload), /SECRET/);
     }
   });
 
   check('both current graphs omit a disabled relay and undeployed HA proposal without inventing health', () => {
-    const configuration = { checkedAt: Date.now(), localBackend: 'ollama',
-      origins: { ollama: 'http://model.invalid' }, voice: { browserTalkEnabled: false } };
+    const configuration = { checkedAt: Date.now(), localBackend: 'llama',
+      origins: { llama: 'http://model.invalid' }, voice: { browserTalkEnabled: false } };
     const top = topology.getTopology({ configuration });
     const snapshot = topology.describeSnapshot({ checkedAt: Date.now(), probes: {},
       loki: { ok: true, containers: ['openclaw', 'snfx-online'], windowMs: 600000 } }, configuration);
@@ -2078,7 +2079,7 @@ async function main() {
       assert.ok(graph.nodes.some(node => node.id === 'native-state' && /native|runtime/i.test(node.detail)));
       assert.ok(graph.nodes.some(node => node.id === 'vault' && /read-only/i.test(node.detail)));
       const local = graph === top.routing ? 'local' : 'direct';
-      assert.strictEqual(graph.edges.find(edge => edge.from === local && edge.to === 'ollama').state, 'implemented');
+      assert.strictEqual(graph.edges.find(edge => edge.from === local && edge.to === 'llama').state, 'implemented');
       assert.ok(!graph.nodes.some(node => node.id === 'vllm'), 'Removed backend is not projected as a current service');
       assert.ok(!graph.edges.some(edge => edge.from === 'hub' && ['network-tool', 'protect-tool'].includes(edge.to)));
       assert.ok(!graph.edges.some(edge => edge.from === 'gateway' && edge.to === 'hub'));
@@ -2092,7 +2093,7 @@ async function main() {
     assert.ok(!top.routing.nodes.some(node => node.id === 'talk'),
       'projection must not mutate shared catalogue or previous response');
     assert.strictEqual(topology.getTopology({ configuration: { ...configuration, origins: {} } })
-      .routing.edges.find(edge => edge.from === 'gateway' && edge.to === 'ollama').state, 'implemented',
+      .routing.edges.find(edge => edge.from === 'gateway' && edge.to === 'llama').state, 'implemented',
     'SNFX endpoint configuration cannot disable the independently owned native provider');
     assert.strictEqual(top.routing.edges.find(edge => edge.from === 'agent' && edge.to === 'scout').state, 'standby');
     assert.strictEqual(top.routing.edges.find(edge => edge.from === 'scout' && edge.to === 'boards').state, 'implemented');
@@ -2109,7 +2110,7 @@ async function main() {
       for (const id of ['local', 'openai', 'anthropic', 'hermes', 'hermes-api', 'openai-api', 'anthropic-api', 'policy', 'talk', 'ha-control']) {
         assert.ok(!graph.nodes.some(node => node.id === id), id + ' is not a current route');
       }
-      assert.ok(graph.nodes.some(node => node.id === 'ollama'), 'Native inference remains');
+      assert.ok(graph.nodes.some(node => node.id === 'llama'), 'Native inference remains');
       assert.ok(graph.nodes.some(node => node.id === 'native-browser'), 'Native Browser is current');
       const ids = new Set(graph.nodes.map(node => node.id));
       assert.ok(graph.edges.every(edge => ids.has(edge.from) && ids.has(edge.to)), 'No dangling routes');
@@ -2525,73 +2526,53 @@ async function main() {
   });
 
   await require('./helpers/architecture-discovery')();
-  await require('./helpers/ollama-manager')();
+  await require('./helpers/llama-manager')();
 
-  check('Ollama explorer projects native assignments without guessing or exposing credentials', () => {
-    const config = { models: { providers: { ollama: {
-      baseUrl: 'http://models.invalid/prefix/v1', apiKey: 'private-test-key',
-    } } }, agents: { defaults: { model: { primary: 'ollama/main:latest',
-      fallbacks: ['cloud/other', 'ollama/backup:latest'] } },
-    entries: { main: {}, keeper: { model: 'ollama/embed:latest' } } } };
-    const original = structuredClone(config);
-    const target = nativeConnection({ valid: true, config });
-    assert.equal(target.baseUrl, 'http://models.invalid/prefix');
-    assert.ok(target.assignments.some(row => row.owner === 'keeper' && row.model === 'embed:latest'));
-    assert.ok(target.assignments.some(row => row.model === 'backup:latest'));
-    assert.deepEqual(config, original);
-    assert.throws(() => nativeConnection({ valid: false, config }), /native_config_unavailable/);
-    for (const key of ['__OPENCLAW_REDACTED__', '${PRIVATE_KEY}', { source: 'env', id: 'KEY' }]) {
-      config.models.providers.ollama.apiKey = key;
-      assert.throws(() => nativeConnection({ valid: true, config }), /credential_unavailable/);
-    }
-    assert.throws(() => connectionBase('http://user:password@models.invalid'), /invalid_ollama/);
-  });
-
-  check('redacted native credentials reuse only the exact configured application service', () => {
-    const config = { models: { providers: { ollama: {
-      baseUrl: 'http://models.invalid/prefix/v1', apiKey: '__OPENCLAW_REDACTED__',
-    } } }, agents: { defaults: { model: 'ollama/main:latest' } } };
+  check('llama-server native credentials and model assignments remain endpoint-bound', () => {
+    const config = { models: { providers: { llama: {
+      baseUrl: 'http://127.0.0.1:8080/v1', api: 'openai-completions', apiKey: '__OPENCLAW_REDACTED__',
+    } } }, agents: { defaults: { model: { primary: 'llama/main',
+      fallbacks: ['cloud/other', 'llama/backup'] } },
+    entries: { main: {}, keeper: { model: 'llama/embedding' } } } };
     const original = structuredClone(config);
     const target = nativeConnection({ valid: true, config },
-      { baseUrl: 'http://models.invalid/prefix/', apiKey: 'fixture-app-key' });
-    assert.equal(target.apiKey, 'fixture-app-key');
-    assert.equal(target.assignments[0].model, 'main:latest');
+      { baseUrl: 'http://127.0.0.1:8080', apiKey: 'fixture-private-key' });
+    assert.equal(target.baseUrl, 'http://127.0.0.1:8080/v1');
+    assert.ok(target.assignments.some(row => row.owner === 'keeper' && row.model === 'embedding'));
+    assert.ok(target.assignments.some(row => row.model === 'backup'));
     assert.deepEqual(config, original);
-    for (const baseUrl of ['http://other.invalid/prefix', 'http://models.invalid/other']) {
-      assert.throws(() => nativeConnection({ valid: true, config },
-        { baseUrl, apiKey: 'fixture-app-key' }), /connection_mismatch/);
-    }
+    assert.throws(() => nativeConnection({ valid: false, config }), /native_config_unavailable/);
+    assert.throws(() => nativeConnection({ valid: true, config }), /credential_unavailable/);
     assert.throws(() => nativeConnection({ valid: true, config },
-      { baseUrl: 'http://models.invalid/prefix', apiKey: '__OPENCLAW_REDACTED__' }), /credential_unavailable/);
-    assert.throws(() => nativeConnection({ valid: false, config },
-      { baseUrl: 'http://models.invalid/prefix', apiKey: 'fixture-app-key' }), /config_unavailable/);
+      { baseUrl: 'http://127.0.0.2:8080', apiKey: 'fixture-private-key' }), /credential_unavailable/);
+    assert.throws(() => connectionBase('http://user:password@localhost'), /endpoint_invalid/);
   });
 
-  await checkAsync('Ollama inspection is single-flight, bounded, cached and has no inference or mutation request', async () => {
+  await checkAsync('llama-server inspection is bounded, single-flight, cached and never infers residency', async () => {
     let now = 100000;
     let resolutions = 0;
     const calls = [];
-    const row = { name: 'main:latest', digest: 'digest', size: 1024,
-      details: { family: 'qwen', parameter_size: '1B', quantization_level: 'Q4' } };
-    const service = createOllamaExplorer({
+    const service = createLlamaExplorer({
       clock: () => now,
-      resolveConnection: async () => { resolutions++; return { baseUrl: 'http://models.invalid',
-        source: 'native', apiKey: 'private-test-key', assignments: [{ owner: 'main', model: row.name }] }; },
+      resolveConnection: async () => { resolutions++; return { baseUrl: 'http://127.0.0.1:8080',
+        source: 'native', apiKey: 'fixture-private-key', assignments: [] }; },
       fetchImpl: async (url, init) => {
         calls.push({ url, init });
         assert.equal(init.redirect, 'error');
-        assert.equal(init.headers.Authorization, 'Bearer private-test-key');
-        if (url.endsWith('/api/version')) return new Response('{"version":"0.40.15"}');
-        return Response.json({ models: [{ ...row, ...(url.endsWith('/api/ps') ? { size_vram: 0, context_length: 4096 } : {}) }] });
+        assert.equal(init.headers.Authorization, 'Bearer fixture-private-key');
+        if (url.endsWith('/health')) return Response.json({ status: 'ok' });
+        if (url.endsWith('/slots')) return Response.json([{ id: 0, is_processing: false }]);
+        return Response.json({ data: [{ id: 'served' }] });
       },
     });
     const [first, second] = await Promise.all([service.getOverview(), service.getOverview()]);
     assert.equal(resolutions, 1);
     assert.equal(calls.length, 3);
-    assert.equal(first.residency.models[0].sizeVram, 0);
-    assert.equal(first.state, 'observed');
-    assert.doesNotMatch(JSON.stringify(first), /private-test-key|apiKey/);
-    assert.ok(first.operations.every(operation => operation.allowed === false && operation.reason));
+    assert.equal(first.residency.models, null);
+    assert.equal(first.residency.state, 'unavailable');
+    assert.equal(first.health.status, 'ok');
+    assert.equal(first.slots.available, 1);
+    assert.doesNotMatch(JSON.stringify(first), /fixture-private-key|apiKey/);
     first.inventory.models.length = 0;
     assert.equal(second.inventory.models.length, 1);
     await service.getOverview();
@@ -2599,103 +2580,58 @@ async function main() {
     now += 60000;
     await service.getOverview();
     assert.equal(calls.length, 6);
-    assert.ok(calls.every(call => call.init.method === 'GET'));
+    assert.ok(calls.every(call => !call.init.method || call.init.method === 'GET'));
     assert.deepEqual(calls.slice(0, 3).map(call => new URL(call.url).pathname).sort(),
-      ['/api/ps', '/api/tags', '/api/version']);
+      ['/health', '/slots', '/v1/models']);
+    const details = await service.getDetails('served');
+    assert.deepEqual(details.contextLimits, []);
+    assert.equal(details.reason, 'metadata_not_exposed');
+    await assert.rejects(service.getDetails('not-served'), /model_not_served/);
+    assert.equal(calls.length, 6, 'metadata must not invoke a native model-information endpoint');
   });
 
-  await checkAsync('Ollama partial and failed reads never manufacture empty inventories or change backends', async () => {
-    const service = createOllamaExplorer({
-      resolveConnection: async () => ({ baseUrl: 'http://models.invalid', source: 'native' }),
-      fetchImpl: async url => url.endsWith('/api/version') ? Response.json({ version: '0.40.15' })
-        : url.endsWith('/api/tags') ? Response.json({ models: [] }) : Response.json({ unexpected: [] }),
+  await checkAsync('llama-server invalid inventory and configuration failures stay unavailable without backend fallback', async () => {
+    const service = createLlamaExplorer({
+      resolveConnection: async () => ({ baseUrl: 'http://127.0.0.1:8080' }),
+      fetchImpl: async () => Response.json({ unexpected: [] }),
     });
-    const partial = await service.getOverview();
-    assert.equal(partial.state, 'partial');
-    assert.deepEqual(partial.inventory.models, []);
-    assert.equal(partial.residency.models, null);
-    assert.equal(partial.residency.checkedAt, null);
-    assert.equal(partial.residency.reason, 'invalid_model_inventory');
-    let reads = 0;
-    const unavailable = createOllamaExplorer({
-      resolveConnection: async () => { throw new Error('secret URL and key must not leave the server'); },
-      fetchImpl: async () => { reads++; throw new Error('must not fetch'); },
+    const invalid = await service.getOverview();
+    assert.equal(invalid.state, 'unavailable');
+    assert.equal(invalid.inventory, null);
+    assert.equal(invalid.reason, 'invalid_model_inventory');
+    const unavailable = createLlamaExplorer({
+      resolveConnection: async () => { throw new Error('fixture-private-config'); },
+      fetchImpl: () => assert.fail('Failed native disclosure must not select another backend'),
     });
-    const result = await unavailable.getOverview();
-    assert.equal(result.state, 'unavailable');
-    assert.equal(result.reason, 'connection_resolution_failed');
-    assert.equal(reads, 0);
-    assert.doesNotMatch(JSON.stringify(result), /secret URL/);
-    const wrongService = createOllamaExplorer({
-      resolveConnection: async () => ({ baseUrl: 'http://wrong.invalid' }),
-      fetchImpl: async () => { reads++; return Response.json({ data: [] }); },
+    const failed = await unavailable.getOverview();
+    assert.equal(failed.state, 'unavailable');
+    assert.doesNotMatch(JSON.stringify(failed), /fixture-private-config/);
+    const oversized = createLlamaExplorer({
+      resolveConnection: async () => ({ baseUrl: 'http://127.0.0.1:8080' }),
+      fetchImpl: async () => new Response('x'.repeat(1024 * 1024 + 1)),
     });
-    assert.equal((await wrongService.getOverview()).reason, 'endpoint_not_verified_as_ollama');
-    assert.equal(reads, 1, 'a non-Ollama service must not receive inventory calls');
+    assert.equal((await oversized.getOverview()).state, 'unavailable');
   });
 
-  await checkAsync('Ollama details whitelist metadata, reject uninstalled models and never return model prompts', async () => {
-    const calls = [];
-    const service = createOllamaExplorer({
-      resolveConnection: async () => ({ baseUrl: 'http://models.invalid', source: 'native' }),
-      fetchImpl: async (url, init) => {
-        calls.push({ url, init });
-        if (url.endsWith('/api/version')) return Response.json({ version: '0.40.15' });
-        if (url.endsWith('/api/show')) {
-          assert.deepEqual(JSON.parse(init.body), { model: 'main:latest', verbose: false });
-          return Response.json({ details: { family: 'qwen' }, capabilities: ['completion'],
-            system: 'private-system-prompt', modelfile: 'private-modelfile', template: 'private-template',
-            model_info: { 'qwen.context_length': 131072, 'tokenizer.ggml.tokens': ['private-token'] } });
-        }
-        return Response.json({ models: [{ name: 'main:latest' }] });
-      },
-    });
-    const result = await service.getDetails('main:latest');
-    assert.deepEqual(result.contextLimits, [{ key: 'qwen.context_length', value: 131072 }]);
-    assert.doesNotMatch(JSON.stringify(result), /private-/);
-    await service.getDetails('main:latest');
-    assert.equal(calls.filter(call => call.url.endsWith('/api/show')).length, 1);
-    await assert.rejects(service.getDetails('../not-a-model'), /invalid_model_name/);
-    await assert.rejects(service.getDetails('not-installed:latest'), /model_not_installed/);
-    assert.deepEqual(calls.filter(call => call.init.method !== 'GET').map(call => new URL(call.url).pathname), ['/api/show']);
-  });
-
-  await checkAsync('Ollama response limits and body deadlines fail explicitly', async () => {
-    for (const oversized of [false, true]) {
-      const service = createOllamaExplorer({
-        timeoutMs: 10,
-        resolveConnection: async () => ({ baseUrl: 'http://models.invalid' }),
-        fetchImpl: async (_url, init) => {
-          if (oversized) return new Response('x'.repeat(1024 * 1024 + 1));
-          return { ok: true, json: () => new Promise((_resolve, reject) =>
-            init.signal.addEventListener('abort', () => reject(new Error('aborted body')))) };
-        },
-      });
-      const result = await service.getOverview();
-      assert.equal(result.state, 'unavailable');
-      assert.equal(result.reason, oversized ? 'ollama_read_failed' : 'ollama_timeout');
-    }
-  });
-
-  check('Ollama native tab is projected on existing instances without overwriting stored content', () => {
+  check('Llama native tab is projected on existing instances without overwriting stored content', () => {
     const base = topology.getTopology();
     const instance = { profile: 'custom', system: base.system, routing: base.routing,
       tabs: [{ id: 'now', label: 'Local note', html: '<p>Private note</p>' }] };
     const before = structuredClone(instance);
     const projected = topology.getTopology({ instance, snapshot: { revision: 'test-revision' } });
-    assert.equal(projected.tabs.filter(tab => tab.id === 'ollama').length, 1);
-    assert.equal(projected.tabs.find(tab => tab.id === 'ollama').revision, 'test-revision');
+    assert.equal(projected.tabs.filter(tab => tab.id === 'llama').length, 1);
+    assert.equal(projected.tabs.find(tab => tab.id === 'llama').revision, 'test-revision');
     assert.equal(projected.tabs[0].html, '<p>Private note</p>');
     assert.deepEqual(instance, before);
   });
 
-  check('real Ollama renderer escapes metadata, preserves unknown residency and shows blocked operations', () => {
+  check('real Llama renderer escapes metadata, preserves unknown residency and shows blocked operations', () => {
     const { api, element } = rendererHarness();
     const state = api.initialState();
-    state.ollama.data = { attemptedAt: Date.now(), ttlMs: 60000, connection: { source: 'Native',
+    state.llama.data = { attemptedAt: Date.now(), ttlMs: 60000, connection: { source: 'Native',
       origin: 'http://models.invalid', version: '0.40.15', verifiedAt: Date.now() },
     inventory: { state: 'observed', models: [{ name: 'test:latest', family: '<img src=x>', size: 0 }] },
-    residency: { state: 'unavailable', reason: 'ollama_http_503' }, assignments: [],
+    residency: { state: 'unavailable', reason: 'llama_http_503' }, assignments: [],
     operations: [{ id: 'load', reason: 'No coordinated maintenance authority.' }] };
     api.setState(state);
     const nodes = new Map();
@@ -2704,81 +2640,57 @@ async function main() {
       if (!nodes.has(selector)) nodes.set(selector, { value: '', innerHTML: '', textContent: '' });
       return nodes.get(selector);
     };
-    api.paintOllama({ querySelector: () => root });
-    const html = nodes.get('.arch-ollama-models').innerHTML;
+    api.paintLlama({ querySelector: () => root });
+    const html = nodes.get('.arch-llama-models').innerHTML;
     assert.match(html, /&lt;img src=x&gt;/);
     assert.doesNotMatch(html, /<img src=x>/);
     assert.match(html, /Unknown/);
     assert.match(html, /0\.00 GiB/);
-    assert.match(nodes.get('.arch-ollama-operations').innerHTML, /No coordinated maintenance/);
-    assert.match(nodes.get('.arch-ollama-metrics').innerHTML, /Unmeasured/);
-    state.ollama.query = 'missing-model';
-    api.paintOllama({ querySelector: () => root });
-    assert.match(nodes.get('.arch-ollama-models').innerHTML, /No models match this filter/);
-    state.ollama.query = '';
-    state.ollama.data.inventory = { state: 'unavailable', reason: 'failed' };
-    state.ollama.data.residency = { state: 'observed', models: [{ name: 'resident-only', size: 1024 ** 3 }] };
-    api.paintOllama({ querySelector: () => root });
-    const residentOnly = nodes.get('.arch-ollama-models').innerHTML;
+    assert.match(nodes.get('.arch-llama-operations').innerHTML, /No coordinated maintenance/);
+    assert.match(nodes.get('.arch-llama-metrics').innerHTML, /Unmeasured/);
+    state.llama.query = 'missing-model';
+    api.paintLlama({ querySelector: () => root });
+    assert.match(nodes.get('.arch-llama-models').innerHTML, /No models match this filter/);
+    state.llama.query = '';
+    state.llama.data.inventory = { state: 'unavailable', reason: 'failed' };
+    state.llama.data.residency = { state: 'observed', models: [{ name: 'resident-only', size: 1024 ** 3 }] };
+    api.paintLlama({ querySelector: () => root });
+    const residentOnly = nodes.get('.arch-llama-models').innerHTML;
     assert.match(residentOnly, /Resident/);
-    assert.match(residentOnly, /class="arch-ollama-size-col">—/);
-    assert.doesNotMatch(residentOnly, /class="arch-ollama-detail"/);
+    assert.match(residentOnly, /class="arch-llama-size-col">—/);
+    assert.doesNotMatch(residentOnly, /class="arch-llama-detail"/);
   });
 
-  check('Ollama routes enforce existing authentication, CSRF and metadata-only boundaries', () => {
+  check('Llama routes enforce existing authentication, CSRF and metadata-only boundaries', () => {
     const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-    assert.match(server, /app\.get\('\/api\/architecture\/ollama', requireAuth,/);
-    assert.match(server, /app\.post\('\/api\/architecture\/ollama\/details', requireAuth, architectureRefreshLimiter, verifyCsrf,/);
-    assert.match(server, /app\.post\('\/api\/architecture\/ollama\/operation', requireAuth, architectureRefreshLimiter, verifyCsrf,/);
-    assert.match(server, /app\.post\('\/api\/architecture\/ollama\/operation\/cancel', requireAuth, architectureRefreshLimiter, verifyCsrf,/);
-    const explorer = fs.readFileSync(path.join(ROOT, 'lib/ollamaExplorer.js'), 'utf8');
+    assert.match(server, /app\.get\('\/api\/architecture\/llama', requireAuth,/);
+    assert.match(server, /app\.post\('\/api\/architecture\/llama\/details', requireAuth, architectureRefreshLimiter, verifyCsrf,/);
+    assert.match(server, /app\.post\('\/api\/architecture\/llama\/operation', requireAuth, architectureRefreshLimiter, verifyCsrf,/);
+    assert.match(server, /app\.post\('\/api\/architecture\/llama\/operation\/cancel', requireAuth, architectureRefreshLimiter, verifyCsrf,/);
+    const explorer = fs.readFileSync(path.join(ROOT, 'lib/llamaExplorer.js'), 'utf8');
     assert.doesNotMatch(explorer, /\/api\/(?:generate|chat|pull|copy|delete)\b/);
-    assert.match(server, /scopes: \['operator.read'\], clientDisplayName: 'Athena Ollama explorer/);
+    assert.match(server, /scopes: \['operator.read'\],\s+clientDisplayName: 'Athena llama-server explorer/);
   });
-  check('Delete is enabled only for fresh unassigned nonresident models and confirms the exact tag', () => {
+  check('model mutation controls remain disabled even for a fresh catalogue', () => {
     const { api } = rendererHarness();
     const state = api.initialState();
-    state.ollama.data = { attemptedAt: Date.now(), ttlMs: 60000,
-      inventory: { state: 'observed', models: [{ name: 'unused:latest', digest: 'digest' }] },
-      residency: { state: 'observed', models: [] }, assignments: [] };
+    state.llama.data = { attemptedAt: Date.now(), ttlMs: 60000,
+      inventory: { state: 'observed', models: [{ name: 'served' }] },
+      residency: { state: 'unavailable', models: null }, assignments: [] };
     api.setState(state);
     const nodes = new Map();
     const root = { querySelector(selector) {
-      if (!nodes.has(selector)) nodes.set(selector, { value: '', innerHTML: '', textContent: '', focus() {},
-        showModal() { this.open = true; }, querySelector: child => root.querySelector(child) });
+      if (!nodes.has(selector)) nodes.set(selector, { value: '', innerHTML: '', textContent: '' });
       return nodes.get(selector);
     } };
     const host = { querySelector: () => root };
-    const deletionButton = () => {
-      api.paintOllama(host);
-      return nodes.get('.arch-ollama-models').innerHTML.match(/<button[^>]*class="arch-ollama-delete"[^>]*>/)[0];
-    };
-    assert.doesNotMatch(deletionButton(), / disabled/);
-    state.ollama.data.assignments = [{ model: 'registry.ollama.ai/library/unused', owner: 'Native default' }];
-    assert.match(deletionButton(), / disabled.*Configured for use/);
-    state.ollama.data.assignments = [];
-    state.ollama.data.residency.models = [{ name: 'library/unused:latest' }];
-    assert.match(deletionButton(), / disabled.*Resident/);
-    state.ollama.data.residency.models = [];
-    state.ollama.data.attemptedAt -= 60001;
-    assert.match(deletionButton(), / disabled.*Refresh/);
-    state.ollama.data.attemptedAt = Date.now();
-    state.ollama.data.residency.state = 'unavailable';
-    assert.match(deletionButton(), / disabled.*Refresh/);
-    state.ollama.data.residency.state = 'observed';
-    state.ollama.operation = { kind: 'pull', status: 'running' };
-    assert.match(deletionButton(), / disabled.*Another model operation/);
-    state.ollama.operation = { kind: 'delete', model: 'unused:latest', status: 'succeeded' };
-    api.paintOllama(host);
-    assert.match(nodes.get('.arch-ollama-job').innerHTML, /Deleted/);
-    assert.doesNotMatch(nodes.get('.arch-ollama-job').innerHTML, /Installed/);
-    api.confirmOllama(host, 'delete', 'unused:latest');
-    assert.equal(nodes.get('.arch-ollama-confirm-title').textContent, 'Delete model');
-    assert.equal(nodes.get('.arch-ollama-destination').value, 'unused:latest');
-    assert.equal(nodes.get('.arch-ollama-destination').readOnly, true);
-    assert.match(nodes.get('.arch-ollama-confirm-note').textContent, /external client/);
-    api.confirmOllama(host, 'pull', null, 'new:latest');
-    assert.equal(nodes.get('.arch-ollama-destination').readOnly, false);
+    api.paintLlama(host);
+    const html = nodes.get('.arch-llama-models').innerHTML;
+    assert.match(html, /class="arch-llama-delete"[^>]* disabled/);
+    assert.match(html, /class="arch-llama-alias"[^>]* disabled/);
+    assert.equal(nodes.get('.arch-llama-download-form button').disabled, true);
+    api.confirmLlama(host, 'delete', 'served');
+    assert.equal(state.llama.operationError, 'model_management_not_supported');
   });
   console.log('\n  ' + checks + ' checks passed');
 }

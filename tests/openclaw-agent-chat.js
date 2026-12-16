@@ -381,7 +381,7 @@ async function httpTurnFixture(options = {}) {
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const marker = "} else if (provider === 'openclaw') {";
   const start = source.indexOf(marker);
-  const end = source.indexOf('} else {\n      // Local: Ollama', start);
+  const end = source.indexOf('} else {\n      // Local: Llama', start);
   assert(start !== -1 && end > start, 'must execute the actual OpenClaw HTTP branch');
   const body = source.slice(start + marker.length, end);
   const modelMessages = [{ role: 'user', content: 'what ios the time' }];
@@ -1661,13 +1661,13 @@ async function httpTurnFixture(options = {}) {
     assert.deepStrictEqual(execution.allowedTools, ['web_search']);
     const scenario = {
       effectiveTools: { agentId: 'envoy', groups: [{ tools: [
-        { id: 'web_search' }, { id: 'ollama__resources_read' },
+        { id: 'web_search' }, { id: 'llama__resources_read' },
       ] }] },
       agentEvents: [
         { stream: 'tool', data: { phase: 'start', toolName: 'web_search', toolCallId: 'search' } },
         { stream: 'tool', data: { phase: 'result', toolName: 'web_search', toolCallId: 'search',
           result: { results: [{ url: 'https://docs.example.org/canonical' }] } } },
-        { stream: 'tool', data: { phase: 'start', toolName: 'ollama__resources_read', toolCallId: 'foreign' } },
+        { stream: 'tool', data: { phase: 'start', toolName: 'llama__resources_read', toolCallId: 'foreign' } },
       ],
       waitPromise: new Promise(() => {}),
     };
@@ -1680,7 +1680,7 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(result.code, 'tool_policy_violation');
     assert(scenario.sessionAbortParams.runId);
     assert.match(scenario.agentParams.extraSystemPrompt, /\["web_search"\]/);
-    assert.doesNotMatch(scenario.agentParams.extraSystemPrompt, /ollama__resources_read/);
+    assert.doesNotMatch(scenario.agentParams.extraSystemPrompt, /llama__resources_read/);
     const task = {
       id: 'public-research', agent_id: 'envoy', runtime_id: 'openclaw',
       objective, repository_context: { execution },

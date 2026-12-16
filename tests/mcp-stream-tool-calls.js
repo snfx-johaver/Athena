@@ -16,7 +16,7 @@
 //           "arguments":"{}"}}]}
 //   delta: {} finish_reason:"tool_calls"
 //
-// Ollama emits the ENTIRE call in ONE chunk — id, name and complete arguments.
+// Llama emits the ENTIRE call in ONE chunk — id, name and complete arguments.
 // Write the accumulator against that and it is four lines, it works, and it is
 // wrong: OpenAI fragments `arguments` across many deltas and sends
 // `function.name` only in the first one. An implementation that assumes the
@@ -81,27 +81,27 @@ function drain(rawChunks) {
 }
 
 // ---------------------------------------------------------------------------
-// The Ollama shape — verbatim from the live measurement
+// The Llama shape — verbatim from the live measurement
 // ---------------------------------------------------------------------------
-const OLLAMA = [
+const LLAMA = [
   'data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":"Okay"},"finish_reason":null}]}\n\n',
   'data: {"choices":[{"index":0,"delta":{"content":"","tool_calls":[{"id":"call_hl9lwbzb","index":0,"type":"function","function":{"name":"homeassistant__get_version","arguments":"{}"}}]},"finish_reason":null}]}\n\n',
   'data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n',
   'data: [DONE]\n\n',
 ].join('');
 
-const ollama = drain([OLLAMA]);
-ok(ollama.calls.length === 1, 'the single-chunk (Ollama) shape yields one call', JSON.stringify(ollama.calls));
-ok(ollama.calls[0].name === 'homeassistant__get_version', 'the name survives');
-ok(ollama.calls[0].arguments === '{}', 'the arguments survive', ollama.calls[0].arguments);
-ok(ollama.calls[0].id === 'call_hl9lwbzb', 'the id survives');
-ok(ollama.finishReason === 'tool_calls', 'finish_reason is read');
+const llama = drain([LLAMA]);
+ok(llama.calls.length === 1, 'the single-chunk (Llama) shape yields one call', JSON.stringify(llama.calls));
+ok(llama.calls[0].name === 'homeassistant__get_version', 'the name survives');
+ok(llama.calls[0].arguments === '{}', 'the arguments survive', llama.calls[0].arguments);
+ok(llama.calls[0].id === 'call_hl9lwbzb', 'the id survives');
+ok(llama.finishReason === 'tool_calls', 'finish_reason is read');
 
 // The `reasoning` field the then-configured local reasoning model ships alongside `content` must be ignored
 // rather than treated as text. A parser that assumed a closed delta shape would
 // break on a model this site already runs, and would do it by emitting the
 // model's private thinking into the chat.
-ok(ollama.content === '', 'the `reasoning` field is not rendered as content', JSON.stringify(ollama.content));
+ok(llama.content === '', 'the `reasoning` field is not rendered as content', JSON.stringify(llama.content));
 
 // ---------------------------------------------------------------------------
 // The OpenAI shape — name once, arguments in fragments
@@ -133,7 +133,7 @@ ok(parsedArgs && parsedArgs.query === 'mars', 'the reassembled arguments parse t
 // their fragments interleaved; an accumulator keyed by position concatenates
 // one tool's arguments onto the other's.
 const INTERLEAVED = [
-  'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"ollama__list_models","arguments":"{"}}]}}]}\n\n',
+  'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"llama__list_models","arguments":"{"}}]}}]}\n\n',
   'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"b","function":{"name":"searxng__search","arguments":"{\\"query\\":"}}]}}]}\n\n',
   'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]}}]}\n\n',
   'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"\\"mars\\"}"}}]}}]}\n\n',
@@ -142,7 +142,7 @@ const INTERLEAVED = [
 
 const interleaved = drain([INTERLEAVED]);
 ok(interleaved.calls.length === 2, 'two interleaved calls stay two calls', JSON.stringify(interleaved.calls));
-ok(interleaved.calls[0].name === 'ollama__list_models' && interleaved.calls[0].arguments === '{}',
+ok(interleaved.calls[0].name === 'llama__list_models' && interleaved.calls[0].arguments === '{}',
   'the first call is assembled from its own fragments only',
   JSON.stringify(interleaved.calls[0]));
 ok(interleaved.calls[1].name === 'searxng__search' && interleaved.calls[1].arguments === '{"query":"mars"}',

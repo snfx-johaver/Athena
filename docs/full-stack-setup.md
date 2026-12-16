@@ -60,57 +60,113 @@ plugin code, an enabled widget, or a configured URL does not provision its
 service or authorize an account. Do not start schedules, imports, playback,
 publishing, device actions or media processing merely to demonstrate setup.
 
-For an independently managed Ollama serving `qwen3.8:27b-q4_K_M`, the operator
-must set `OLLAMA_KEEP_ALIVE=-1` on the Ollama service itself. A single chat
-model plus one embedding model uses `OLLAMA_MAX_LOADED_MODELS=2`; a separately
-selected fast chat model, depth model and embedding model requires capacity
-for three residents and `OLLAMA_MAX_LOADED_MODELS=3`. Verify actual memory
-capacity and configured contexts/concurrency before loading another model;
-the count alone does not establish that they fit. This repository does not
-provision that service.
-In the private OpenClaw configuration, set any `keep_alive` override for that
-model to `-1` or remove it; preserve all other model settings. When that model
-is the configured OpenClaw primary, the Athena startup warmer requests it with
-`keep_alive: -1` after its Ollama residency check succeeds. Other primaries
-explicitly configured with `keep_alive: -1` are also refreshed on startup,
-even when already resident, using their own configured context/load options.
-Other unpinned primaries retain their configured lifetime and are only warmed
-if absent. Routine checks do not generate answers for resident models. The model name,
-`num_ctx`, `num_batch` and other configured native load options come from the
-active OpenClaw configuration, including main-agent overrides. The warmer
-requires explicit numeric context and batch settings; it skips with a warning
-if those cannot be resolved, rather than loading at Ollama's environment
-defaults or the model's advertised context window. Only its output bound is
-reduced to one token. Its bounded attempt runs independently of server startup.
-The warmer's short-lived paired Gateway connection reads only `config.get`
-with `operator.admin`: stock `operator.read` configuration and `models.list`
-intentionally omit the provider endpoint and native load parameters. It requires
-an existing cached admin grant and verifies the server's granted scope; it does
-not create an identity or change pairing/grants. Other Gateway clients retain
-their own scopes. Missing authorization or unresolved settings fail closed before any Ollama request.
-When the provider credential is redacted by `config.get`, an operator may
-privately configure `ATHENA_OLLAMA_WARMER_API_KEY` and
-`ATHENA_OLLAMA_WARMER_BASE_URL` in the Athena environment. The URL must match
-the configured Ollama provider URL (an optional trailing `/v1` is equivalent);
-otherwise the warmer fails closed. Use a credential authorized for that
-provider and protect it as a secret. The warmer sends it to the matched
-provider for residency checks and warm-up, without following redirects.
-Without that private credential, redacted credentials still fail closed.
-Config snapshots and credentials are never included in warmer logs or status.
+## Local inference: stock llama-server
 
-For an explicitly selected fast/depth arrangement, configure the stock
-`agents.entries.main.model.primary` as the fast model and
-`agents.entries.main.subagents.model.primary` as the depth model; their normal
-provider catalogue entries and tool grants must also be present. Set explicit
-per-model context, batch and `keep_alive: -1` parameters; main-agent overrides
-must match the fast model rather than retaining the depth model's load sizes.
-Stock `subagents.delegationMode: "prefer"` guides native `sessions_spawn`;
-it is not a deterministic depth pass or an error fallback. Confirm the actual
-accepted child model and native parent/run ownership, not just these defaults.
-The Athena warmer targets only the configured main primary: it does not pin,
-infer settings for, or periodically exercise depth/embedding models. Their
-residency remains with the separately managed provider/native configuration.
-Keep a single-model installation unchanged unless this arrangement is selected.
+The local provider ID is `llama`, using stock `llama-server` with
+`api: "openai-completions"` and a private `baseUrl` ending in `/v1`.
+Configure explicit served model IDs; do not infer GGUF paths, aliases,
+context, batch size or memory capacity from retired backend settings.
+llama-server owns model loading, context and concurrency. Athena does not
+download, alias, delete, load or unload models through a native management API.
+Native private-memory search uses the stock `openai` embedding adapter and
+an explicitly selected served embedding model at the same compatible endpoint.
+
+Local admission requires a resolved `models.providers.llama` record with a
+unique matching model, the OpenAI-compatible API, and an endpoint resolving
+entirely to loopback/RFC1918 addresses. An exact match to the operator's
+canonical Admin `llamaUrl` or `LLAMA_BASE_URL` never exempts that locality check
+(origin and optional trailing `/v1` are equivalent). Admin settings take precedence over environment.
+Provider names, single-label DNS names and model names alone prove nothing.
+Redirects, embedded credentials, query strings and alternate paths are rejected.
+Keep API keys in private configuration; never put them in a URL.
+Direct app chat, catalogues, writing, browser planning and embeddings use the
+same locality check before every request, including compatibility retries.
+The stock Undici connector pins each request to its admitted addresses, without
+a second DNS lookup. The original authority is retained for HTTP Host and normal
+HTTPS SNI/certificate verification; redirects remain disabled.
+Browser planning sends only its dedicated `BROWSER_LLM_API_KEY`; it never
+inherits another service's credential.
+`LLAMA_API_KEY` and saved `llamaKey` are endpoint-bound. The old `localaiUrl`,
+`localaiKey`, `LOCALAI_BASE_URL` and `LOCALAI_API_KEY` names are migration aliases,
+not independent backends. Before migration, they can supply the one compatible
+endpoint. After the migration marker is saved, a canonical endpoint is required
+and any retained URL aliases must match it exactly; conflicting aliases fail.
+Changing an endpoint never forwards the previous endpoint's credential.
+STT and TTS retain their explicit speech services, without the inference key.
+Realtime uses only `REALTIME_BASE_URL` / `REALTIME_API_KEY`; it never falls back
+to llama-server. The voice chat turn itself uses `/v1/chat/completions`.
+
+The startup warmer retains its pre-existing cached `operator.admin` grant with
+`requireExistingScopes: true`, reads only `config.get`, and does not change
+pairing/grants. Explorer and task admission retain `operator.read`; if the
+stock projection omits the endpoint/model mapping, they report unavailable or
+reject rather than widening scope or inferring locality. This is a deliberate
+fail-closed limitation, not evidence that the service is down.
+
+The bounded warmer reads `/health`, `/slots` and `/v1/models` before a
+one-token `/v1/chat/completions` request. Busy/unavailable slots prevent the
+request. Catalogue presence and successful inference never claim model
+residency or a permanent lifetime. Periodic attempts use the same checks.
+Optional private `ATHENA_LLAMA_WARMER_BASE_URL` and
+`ATHENA_LLAMA_WARMER_API_KEY` may supply redacted credentials only for
+the exact same configured endpoint; no redirect or provider fallback is used.
+
+### Existing private settings migration
+
+Do not run an apply against production state merely to install source.
+Keep all exports, plans, candidates and backups private and outside the checkout.
+The source bundle is `{openclaw, databaseRows, cron: {jobs: [...]}}`, with resolved
+OpenClaw configuration, exported `instance_settings` rows
+(`scope`, `setting_key`, parsed JSON `value`) and the native cron store. Include
+the single `system/settings` row and, when present, `secrets/integrations`.
+Never decrypt or print exported credentials.
+
+Run `node integrations/openclaw/migrate-llama-settings.cjs --preview SOURCE PLAN`
+first. It writes nothing and reports the source SHA-256 and a value-free diff
+summary of native records, settings fields, memory, credential rows and cron jobs,
+not configuration values. The private plan contains `legacyEndpoint`, optional
+explicit `configuredEndpoint` (which never exempts locality validation), and
+`targetProvider: {baseUrl, api: "openai-completions", models: [...]}`.
+The source provider is selected only by an exact normalized endpoint match.
+There must be exactly one source match (or an already-identical llama target).
+For renamed models, provide `modelMap: {"previous-provider/old-id": "served-id"}`;
+every target must exist in the explicit served catalogue. Unchanged IDs may map
+identically. Missing mappings, ambiguity, unresolved includes, conflicting
+aliases and reference-key collisions fail closed, never guess aliases.
+Native agent/subagent/fallback refs, model-settings and provider-policy keys,
+Athena chat/pipeline settings, memory-search endpoint/model and cron model fields
+are migrated. Memory retains the stock `openai` API selector; a separate explicit
+`embeddingModel` may select a served embedding ID. Endpoint changes require
+`clearApplicationCredential: true` and/or `clearMemoryCredential: true` when old
+credentials exist; only those old credentials are removed from the candidate.
+Unrelated state, prose, permissions, schedules and enabled flags are preserved.
+
+`--candidate SOURCE PLAN NEW_OUTPUT --expect-source SHA256` writes only a new
+mode-0600 candidate, refuses existing files and rejects source drift. Review the
+candidate and validate it with the installed stock OpenClaw before activation.
+Repeating the transformation on its output is a no-op.
+
+The deployment owner may explicitly use
+`--apply SOURCE PLAN PRIVATE_TARGETS --expect-source SHA256`. It always prints
+the preview before attempting writes. `PRIVATE_TARGETS` must contain absolute
+`openclawPath`, `cronPath`, a **new** `backupDirectory`, and `servicesStopped: true`.
+This is the owner's maintenance attestation, not an automatic quiescence check:
+stop Athena and OpenClaw writers and verify custody separately first. The command
+does not stop/restart services, change pairing/scopes, deploy llama-server or
+execute cron. It requires explicit private `PG_HOST`, `PG_PORT`, `PG_DATABASE`
+and `PG_USER` configuration; credentials remain in the existing private PG setup.
+It locks its target files, checks current file contents and locked DB rows against
+the source, writes private backups, updates only the two supported settings rows
+in a serializable transaction, atomically replaces each file and verifies readback
+before committing, then reads committed DB values and file bytes back before
+printing a persistence receipt (`persistenceApplied`, `runtimeActivated: false`).
+This is not a service-health or activation receipt. A detected pre-commit failure rolls
+back DB changes and restores only files still matching this operation's candidate;
+external changes are not overwritten. Cross-resource application is not globally
+atomic: a process/host crash or uncertain commit requires private backup inspection
+and owner-led reconciliation, not a blind retry. Automatic rollback failures
+also preserve backups and fail explicitly. No production apply is implied by
+source tests or candidate generation.
 
 For Home Automation, install/configure ATHENA Companion through the HA
 environment's own guarded update process. Select its Home, Lights, Energy,

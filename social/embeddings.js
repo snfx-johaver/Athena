@@ -1,6 +1,7 @@
 'use strict';
 
 const { getPool } = require('./db');
+const { applicationEndpoint, applicationKey, fetchLocalInference } = require('../lib/llamaConnection');
 const {
   DEFAULT_EMBEDDING_DIMENSIONS,
   DEFAULT_EMBEDDING_MODEL,
@@ -33,14 +34,17 @@ function positiveInteger(value, fallback) {
 }
 
 function resolveConfig(config = {}) {
+  const endpointSettings = config.baseUrl
+    ? { ...config, llamaUrl: config.llamaUrl || config.baseUrl, llamaKey: config.llamaKey ?? config.apiKey }
+    : config;
   const model = String(config.embeddingModel || config.model || DEFAULT_MODEL).trim().slice(0, 200);
   const dimensions = positiveInteger(config.embeddingDimensions || config.dimensions, DEFAULT_DIMENSIONS);
   if (!model) throw new Error('Embedding model is required');
   if (dimensions > 65535) throw new Error('Embedding dimensions exceed pgvector limits');
   return {
     db: config.db || getPool(),
-    baseUrl: String(config.localaiUrl || config.baseUrl || process.env.LOCALAI_BASE_URL || '').replace(/\/+$/, ''),
-    apiKey: String(config.localaiKey || config.apiKey || process.env.LOCALAI_API_KEY || ''),
+    baseUrl: applicationEndpoint(endpointSettings, process.env),
+    apiKey: applicationKey(endpointSettings, process.env),
     model,
     dimensions,
   };
@@ -64,14 +68,14 @@ async function generateEmbedding(text, config, { signal } = {}) {
   const resolved = resolveConfig(config);
   const input = String(text || '').slice(0, MAX_INPUT_CHARS).trim();
   if (!input) throw new Error('Embedding input is empty');
-  if (!resolved.baseUrl) throw new Error('LocalAI URL is not configured');
+  if (!resolved.baseUrl) throw new Error('llama-server URL is not configured');
 
   const headers = { 'Content-Type': 'application/json' };
   if (resolved.apiKey) headers.Authorization = `Bearer ${resolved.apiKey}`;
 
   const timeoutSignal = AbortSignal.timeout(15000);
   const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-  const resp = await fetch(`${resolved.baseUrl}/v1/embeddings`, {
+  const resp = await fetchLocalInference(resolved.baseUrl, '/embeddings', {
     method: 'POST',
     headers,
     body: JSON.stringify({ input, model: resolved.model }),

@@ -24,13 +24,13 @@ console.log('openclaw-searxng-plugin');
 
 check('search migration preserves unrelated permissions and deny-only agents', () => {
   const agents = {
-    envoy: { tools: { allow: ['searxng__search', 'ollama__*', 'web_search'], deny: ['message.send'] } },
+    envoy: { tools: { allow: ['searxng__search', 'llama__*', 'web_search'], deny: ['message.send'] } },
     nexus: { tools: { allow: [], deny: ['*'] } },
     fresh: { tools: { allow: ['web_search'] } },
   };
   assert.deepStrictEqual(script.searchAllowlistUpdates(agents), [{
     path: 'agents.entries.envoy.tools.allow',
-    value: ['web_search', 'ollama__*'],
+    value: ['web_search', 'llama__*'],
   }]);
   assert.deepStrictEqual(agents.envoy.tools.deny, ['message.send']);
   assert.deepStrictEqual(agents.nexus.tools.allow, []);
@@ -45,25 +45,25 @@ mustThrow('unsafe agent identifiers cannot become configuration paths',
 check('native search migration keeps sibling web tools and unrelated models denied', () => {
   const agents = {
     envoy: {
-      model: { primary: 'ollama/qwen3.8:27b-q4_K_M', fallbacks: ['ollama/fallback-fixture'] },
+      model: { primary: 'llama/qwen3.8:27b-q4_K_M', fallbacks: ['llama/fallback-fixture'] },
       tools: { allow: ['web_search'] },
     },
     privateOnly: { model: 'private/model', tools: { allow: ['postgres__*'] } },
   };
   const providers = {
-    'ollama/qwen3.8:27b-q4_K_M': { deny: ['group:web', 'browser', 'exec'], profile: 'minimal' },
-    'ollama/fallback-fixture': { deny: ['group:web', 'web_search', 'browser'] },
+    'llama/qwen3.8:27b-q4_K_M': { deny: ['group:web', 'browser', 'exec'], profile: 'minimal' },
+    'llama/fallback-fixture': { deny: ['group:web', 'web_search', 'browser'] },
     'private/model': { deny: ['group:web'] },
   };
   const update = script.searchProviderPolicyUpdate(agents, providers);
   assert.strictEqual(update.path, 'tools.byProvider');
-  assert.deepStrictEqual(update.value['ollama/qwen3.8:27b-q4_K_M'], {
+  assert.deepStrictEqual(update.value['llama/qwen3.8:27b-q4_K_M'], {
     deny: ['web_fetch', 'x_search', 'browser', 'exec'], profile: 'minimal',
   });
-  assert.deepStrictEqual(update.value['ollama/fallback-fixture'].deny,
+  assert.deepStrictEqual(update.value['llama/fallback-fixture'].deny,
     ['web_fetch', 'x_search', 'web_search', 'browser']);
   assert.deepStrictEqual(update.value['private/model'], providers['private/model']);
-  assert.deepStrictEqual(providers['ollama/qwen3.8:27b-q4_K_M'].deny, ['group:web', 'browser', 'exec']);
+  assert.deepStrictEqual(providers['llama/qwen3.8:27b-q4_K_M'].deny, ['group:web', 'browser', 'exec']);
   assert.strictEqual(script.searchProviderPolicyUpdate(agents, update.value), null);
 });
 
@@ -152,7 +152,7 @@ check('the runbook requires the direct JSON GET API rather than an MCP endpoint'
 
 check('activation removes MCP only after official runtime inspection succeeds', () => {
   const calls = [];
-  let agents = { envoy: { tools: { allow: ['searxng__search', 'ollama__*'] } } };
+  let agents = { envoy: { tools: { allow: ['searxng__search', 'llama__*'] } } };
   const official = JSON.stringify({
     plugin: { id: 'searxng', packageName: '@openclaw/searxng-plugin' },
   });
@@ -189,7 +189,7 @@ check('activation removes MCP only after official runtime inspection succeeds', 
       labels.indexOf('config unset mcp.servers.searxng')
   );
   assert.ok(labels.includes('gateway status --deep --require-rpc'));
-  assert.deepStrictEqual(agents.envoy.tools.allow, ['web_search', 'ollama__*']);
+  assert.deepStrictEqual(agents.envoy.tools.allow, ['web_search', 'llama__*']);
   assert.ok(labels.findIndex(label => label.startsWith('config set --batch-json')) <
     labels.indexOf('config unset mcp.servers.searxng'));
 });
@@ -213,10 +213,10 @@ mustThrow('a successful model-policy write with unchanged deny rules cannot pass
     if (args[0] === '--version') return { status: 0, stdout: '2026.7.1' };
     if (args[0] === 'plugins') return { status: 0, stdout: official };
     if (args.join(' ') === 'config get agents.entries --json') {
-      return { status: 0, stdout: '{"envoy":{"model":"ollama/fallback-fixture","tools":{"allow":["web_search"]}}}' };
+      return { status: 0, stdout: '{"envoy":{"model":"llama/fallback-fixture","tools":{"allow":["web_search"]}}}' };
     }
     if (args.join(' ') === 'config get tools --json') {
-      return { status: 0, stdout: '{"byProvider":{"ollama/fallback-fixture":{"deny":["group:web","browser"]}}}' };
+      return { status: 0, stdout: '{"byProvider":{"llama/fallback-fixture":{"deny":["group:web","browser"]}}}' };
     }
     return { status: 0, stdout: '{}' };
   };

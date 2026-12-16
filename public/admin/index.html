@@ -808,10 +808,10 @@
             </details>
           </div>
           <div class="content-block" data-integration-section="assistant">
-            <h4>Ollama model explorer</h4>
-            <p class="block-desc">Architecture &gt; Explore views &gt; Ollama models uses your existing service. With OpenClaw enabled, its Ollama provider settings take precedence. A failed native lookup does not switch servers.</p>
-            <p id="int-ollama-connection" role="status" aria-live="polite">Effective connection has not been checked.</p>
-            <button type="button" class="btn" id="int-ollama-read">Read effective connection</button>
+            <h4>Llama model explorer</h4>
+            <p class="block-desc">Architecture &gt; Explore views &gt; Llama models uses your existing service. With OpenClaw enabled, its Llama provider settings take precedence. A failed native lookup does not switch servers.</p>
+            <p id="int-llama-connection" role="status" aria-live="polite">Effective connection has not been checked.</p>
+            <button type="button" class="btn" id="int-llama-read">Read effective connection</button>
             <p class="form-hint">This check reads the effective connection; it does not change models or GPU state. Edit native provider settings in OpenClaw. Credentials stay server-side; model maintenance requires separate authorization.</p>
           </div>
 
@@ -867,9 +867,9 @@
           <div class="content-block" id="int-section-writing" data-integration-section="assistant">
             <h3>AI writing service</h3>
             <details class="report-field-help"><summary aria-label="Help: Writing service setup">i</summary><div>
-              <ol><li>Serve a text model with <a href="https://docs.vllm.ai/en/latest/serving/openai_compatible_server/" target="_blank" rel="noopener noreferrer">vLLM</a> or <a href="https://docs.ollama.com/openai" target="_blank" rel="noopener noreferrer">Ollama's OpenAI-compatible API</a>.</li><li>Enter its origin, the exact served model ID and its key if required. Save integrations before using the writing editor.</li></ol>
+              <ol><li>Serve a text model with <a href="https://github.com/ggml-org/llama.cpp/tree/master/tools/server" target="_blank" rel="noopener noreferrer">llama-server's OpenAI-compatible API</a>.</li><li>Enter its origin, the exact served model ID and its key if required. Save integrations before using the writing editor.</li></ol>
             </div></details>
-            <p class="block-desc">Connect a local OpenAI-compatible service such as vLLM or Ollama. This is a direct, text-only connection with reasoning disabled: no tools, agent history or publishing access. Changes remain unsaved drafts.</p>
+            <p class="block-desc">Connect your llama-server OpenAI-compatible endpoint. This is a direct, text-only connection with reasoning disabled: no tools, agent history or publishing access. Changes remain unsaved drafts.</p>
             <div class="form-group">
               <label for="int-writing-url">Writing service URL</label>
               <input type="url" id="int-writing-url" class="input" placeholder="http://model-server:8000" />
@@ -1725,7 +1725,7 @@
           <!-- pgvector -->
           <div class="content-block" data-integration-section="assistant">
             <h3>🧠 pgvector (AI Memory)</h3>
-            <p class="block-desc">Opt-in retrieval for <span data-assistant-name>Frost</span> across blog posts, site sections, Curator content, <span data-assistant-name>Frost</span> boards, Grid documentation, and approved Markdown files. Enabling or changing the model validates LocalAI first, then rebuilds the permission-aware site index automatically.</p>
+            <p class="block-desc">Opt-in retrieval for <span data-assistant-name>Frost</span> across blog posts, site sections, Curator content, <span data-assistant-name>Frost</span> boards, Grid documentation, and approved Markdown files. Enabling or changing the model validates llama-server first, then rebuilds the permission-aware site index automatically.</p>
             <div class="integration-status" id="db-emb-status"></div>
             <div class="form-group">
               <label class="toggle-row">
@@ -2656,7 +2656,7 @@
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=5"></script>
   <script src="/js/frost/forgeBoard.js?v=2"></script>
-  <script src="/js/admin.js?v=189"></script>
+  <script src="/js/admin.js?v=190"></script>
   <script src="/js/keeper-discovery-admin.js?v=7"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=5"></script>
   <script src="/js/platform-updates.js?v=7"></script>

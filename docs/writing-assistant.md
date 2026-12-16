@@ -2,8 +2,11 @@
 
 SNFX exposes one authenticated writing transformation endpoint:
 `POST /api/admin/writing/transform`. It uses the explicitly configured local
-OpenAI-compatible writing endpoint and served model identifier, including vLLM
-or Ollama. No particular model is required and there is no automatic fallback. It never
+llama-server OpenAI-compatible writing endpoint and served model identifier.
+Every catalogue and generation request requires loopback/private addressing
+(all DNS answers must qualify), rejects redirects, and never treats an explicit
+endpoint setting as proof of locality.
+No particular model is required and there is no automatic fallback. It never
 uses the Frost provider picker, cloud providers, OpenClaw, MCP, browser tasks,
 or tools.
 

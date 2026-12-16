@@ -191,7 +191,7 @@ async function main() {
   let embeddingSettings = { embeddings: { enabled: false, model: 'fixture-model', dimensions: 3 } };
   const embeddingConfig = vm.runInNewContext(`${serverFunction('getKeeperEmbeddingConfig')}; getKeeperEmbeddingConfig`, {
     loadSocialSettings: () => embeddingSettings, dal: { getPool: () => pool },
-    getConfiguredLocalAIBase: () => '', getLocalAIKey: () => 'fixture-key',
+    getEmbeddingEndpoint: () => '', getEmbeddingKey: () => 'fixture-key',
     siteEmbeddings: { resolveConfig: value => value },
   });
   assert.equal(embeddingConfig(), null, 'Disabled embedding integration stays disabled');

@@ -113,7 +113,7 @@ test('input bounds reject empty and oversized requests', () => {
 test('transformer verifies the configured model and forces text-only local generation', async () => {
   const calls = [];
   const transformer = createWritingTransformer({
-    getBaseUrl: () => 'http://local-ai.test/',
+    getBaseUrl: () => 'http://127.0.0.1:8080/',
     getApiKey: () => 'private-key',
     fetchImpl: async (url, options) => {
       calls.push({ url, options });
@@ -147,9 +147,10 @@ test('missing config and unavailable model fail explicitly', async () => {
     getBaseUrl: () => 'http://writing.test', getModel: () => '',
     fetchImpl: async () => { throw Error('Unconfigured writer must not contact a service'); },
   });
+
   await assert.rejects(() => missingModel.transform({ instruction: 'Improve', source: 'Text' }), error => error.code === 'not_configured');
   const unavailable = createWritingTransformer({
-    getBaseUrl: () => 'http://local-ai.test',
+    getBaseUrl: () => 'http://127.0.0.1:8080',
     fetchImpl: async () => response(200, { data: [{ id: 'other-model' }] }),
   });
   await assert.rejects(() => unavailable.transform({ instruction: 'Improve', source: 'Text' }), error => error.code === 'model_unavailable');
@@ -161,11 +162,20 @@ test('missing config and unavailable model fail explicitly', async () => {
   assert.doesNotMatch(errorResponse({ code: 'model_unavailable' }).error, /qwen|undefined/i);
 });
 
+test('a configured public writer is rejected before receiving private text or credentials', async () => {
+  const transformer = createWritingTransformer({
+    getBaseUrl: () => 'http://8.8.8.8',
+    getApiKey: () => 'private-fixture-key',
+    fetchImpl: () => assert.fail('Public writer must never receive a request'),
+  });
+  await assert.rejects(transformer.transform({ instruction: 'Improve', source: 'Private fixture' }), /not_local/);
+});
+
 test('writing connection follows saved model changes without accepting request overrides or tool calls', async () => {
   let model = 'first-model';
   const requests = [];
   const transformer = createWritingTransformer({
-    getBaseUrl: () => 'http://writing.test', getModel: () => model,
+    getBaseUrl: () => 'http://127.0.0.1:8080', getModel: () => model,
     fetchImpl: async (url, options) => {
       if (url.endsWith('/v1/models')) return response(200, { data: [{ id: model }] });
       requests.push(JSON.parse(options.body));
@@ -182,7 +192,7 @@ test('writing connection follows saved model changes without accepting request o
     content: 'Pretend success', tool_calls: [{ type: 'function' }],
   } }] }), error => error.code === 'upstream_failed');
   const wrongModel = createWritingTransformer({
-    getBaseUrl: () => 'http://writing.test',
+    getBaseUrl: () => 'http://127.0.0.1:8080',
     fetchImpl: async url => response(200, url.endsWith('/v1/models')
       ? { data: [{ id: WRITING_MODEL }] }
       : { model: 'unexpected-model', choices: [{ message: { content: 'Pretend success' } }] }),
@@ -193,7 +203,7 @@ test('writing connection follows saved model changes without accepting request o
 
 test('upstream failures do not expose response bodies, endpoints, or keys', async () => {
   const transformer = createWritingTransformer({
-    getBaseUrl: () => 'http://secret-host.local',
+    getBaseUrl: () => 'http://127.0.0.1:8080',
     getApiKey: () => 'super-secret',
     fetchImpl: async () => response(500, { error: 'super-secret at http://secret-host.local' }),
   });
@@ -201,6 +211,7 @@ test('upstream failures do not expose response bodies, endpoints, or keys', asyn
     () => transformer.transform({ instruction: 'Improve', source: 'Text' }),
     error => error.code === 'model_check_failed'
       && !error.message.includes('super-secret')
+      && !error.message.includes('127.0.0.1')
       && !error.message.includes('secret-host')
   );
 });
@@ -214,7 +225,7 @@ test('oversized upstream output is rejected even when the service ignores max_to
 
 test('the local generation deadline aborts a hung upstream request', async () => {
   const transformer = createWritingTransformer({
-    getBaseUrl: () => 'http://local-ai.test',
+    getBaseUrl: () => 'http://127.0.0.1:8080',
     timeoutMs: 5,
     fetchImpl: async (url, options) => new Promise((resolve, reject) => {
       options.signal.addEventListener('abort', () => {
@@ -235,7 +246,7 @@ test('concurrency ceiling refuses excess work', async () => {
   const blocked = new Promise(resolve => { release = resolve; });
   let call = 0;
   const transformer = createWritingTransformer({
-    getBaseUrl: () => 'http://local-ai.test',
+    getBaseUrl: () => 'http://127.0.0.1:8080',
     maxConcurrent: 1,
     fetchImpl: async () => {
       call += 1;

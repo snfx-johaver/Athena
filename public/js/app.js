@@ -8360,7 +8360,7 @@
           (experience === 'code' ? codeModelEntries : openclawModelEntries).forEach(function(entry) {
             var option = document.createElement('option');
             option.value = entry.id;
-            var localModel = /^(ollama|vllm)\//.test(entry.id);
+            var localModel = /^(llama)\//.test(entry.id);
             option.textContent = nativeModels
               ? (entry.dataBoundary === 'cloud' ? 'Cloud · ' : localModel ? 'Local · ' : 'Runtime · ') + entry.name
               : entry.name + (entry.dataBoundary === 'cloud' ? ' (Cloud)' : '');
@@ -8545,7 +8545,7 @@
           '<div class="frost-history-list" role="listbox" aria-label="Saved conversations"></div>' +
         '</aside>' +
         '<div class="frost-panel-mid">' +
-          '<div class="frost-header-status">Ollama models</div>' +
+          '<div class="frost-header-status">Llama models</div>' +
           '<div class="frost-messages">' +
             '<div class="frost-msg frost-msg-assistant" data-frost-greeting><span data-site-greeting>' +
               escapeHtml(window.FrostPersona.greeting()) + '</span>' + (wakePhraseMarkup
@@ -10990,7 +10990,7 @@
             var frontierModels = Array.isArray(openclawModelEntries)
               ? openclawModelEntries.filter(function(entry) {
                 var provider = String(entry.owned_by || String(entry.id || '').split('/')[0]).toLowerCase();
-                return entry.runtime === 'openclaw' && !['ollama', 'vllm'].includes(provider);
+                return entry.runtime === 'openclaw' && !['llama'].includes(provider);
               }) : [];
             var selector = null;
             var frontierButton = null;
@@ -11164,7 +11164,7 @@
         var taskRuntime = detail.runtimeId || currentProvider;
         var providerLabel = PROVIDER_LABELS[currentProvider] || currentProvider || 'Selected model';
         var providerPaths = {
-          local: [['local', 'Local provider'], ['ollama', providerLabel]],
+          local: [['local', 'Local provider'], ['llama', providerLabel]],
           openai: [['openai', 'OpenAI provider'], ['openai-api', providerLabel]],
           anthropic: [['anthropic', 'Anthropic provider'], ['anthropic-api', providerLabel]],
           hermes: [['hermes', 'Hermes provider'], ['hermes-api', providerLabel]],
@@ -13530,7 +13530,7 @@
               var frontierModels = Array.isArray(openclawModelEntries)
                 ? openclawModelEntries.filter(function(entry) {
                   var provider = String(entry.owned_by || String(entry.id || '').split('/')[0]).toLowerCase();
-                  return entry.runtime === 'openclaw' && !['ollama', 'vllm'].includes(provider);
+                  return entry.runtime === 'openclaw' && !['llama'].includes(provider);
                 }) : [];
               if (!frontierModels.length) {
                 var unavailable = document.createElement('p');
@@ -14288,7 +14288,7 @@
       // A failed chat request must not diagnose someone else's infrastructure.
       //
       // This used to be one unconditional sentence: "Sorry, I couldn't reach
-      // LocalAI. Make sure it's running." A colleague was shown it while ollama
+      // LocalAI. Make sure it's running." A colleague was shown it while llama
       // was up and serving three models -- their session had simply expired, so
       // the proxy answered 401 and `!response.ok` turned that into a claim about
       // a container. The instruction was not merely unhelpful, it was wrong: it

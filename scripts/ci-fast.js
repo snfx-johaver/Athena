@@ -4,7 +4,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
 
 const CI_BUDGET_MS = 240000;
-const checks = ['build', 'check:server-js', 'lint', 'test:fast', 'validate:schema', 'scan:secrets', 'test:ci-fast-controls'];
+const checks = ['build', 'check:server-js', 'lint', 'test:fast', 'validate:schema', 'scan:secrets', 'test:ci-fast-controls', 'check:model-source'];
 
 async function runChecks(commands, budgetMs) {
   const start = performance.now();

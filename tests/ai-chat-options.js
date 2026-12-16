@@ -98,7 +98,7 @@ assert.doesNotThrow(() => buildLocalChatBody());
 
 const stripped = stripReasoningEffort(body);
 assert.ok(!('reasoning_effort' in stripped),
-  'the fallback path must remove the field an older Ollama may reject');
+  'the fallback path must remove the field an older Llama may reject');
 assert.strictEqual(stripped.model, 'qwen3.8:27b-q4_K_M', 'everything else survives');
 assert.deepStrictEqual(stripped.messages, messages);
 assert.strictEqual(stripped.stream, true);
@@ -116,8 +116,8 @@ assert.match(
   /function startStreamingAiResponse\(res\) \{[\s\S]*?res\.flushHeaders\(\)/
 );
 const localBranch = server.slice(
-  server.lastIndexOf('// Local: Ollama'),
-  server.indexOf('} catch (e) {', server.lastIndexOf('// Local: Ollama'))
+  server.lastIndexOf('// Local: Llama'),
+  server.indexOf('} catch (e) {', server.lastIndexOf('// Local: Llama'))
 );
 assert.match(
   localBranch,
@@ -167,7 +167,7 @@ assert.deepStrictEqual(contractMessages.map(message => message.content), [
 
 const localContractBody = buildLocalChatBody({ model: 'fixture', messages: contractMessages });
 assert.deepStrictEqual(localContractBody.messages, contractMessages,
-  'the Local/Ollama transport preserves mid-conversation system contracts');
+  'the Local/Llama transport preserves mid-conversation system contracts');
 
 const anthropicStart = server.indexOf(
   "const systemText = responseModelMessages.filter(m => m.role === 'system').map(m => m.content).join('\\n\\n');"

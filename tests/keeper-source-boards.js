@@ -17,11 +17,11 @@ async function main() {
     source: 'fixture', scope, value, observed_at: observed,
   });
   const config = {
-    agents: { defaults: { model: { primary: 'ollama/fixture', fallbacks: ['fixture/fallback'] } } },
+    agents: { defaults: { model: { primary: 'llama/fixture', fallbacks: ['fixture/fallback'] } } },
     plugins: { entries: { 'snfx-board-publisher': { enabled: true,
       config: { endpoint: 'https://snfx.invalid/api/frost/boards', privateSecret: 'never-project-this' } } } },
     channels: { fixture: { enabled: false, token: 'never-project-this' } },
-    models: { providers: { ollama: { apiKey: 'never-project-this',
+    models: { providers: { llama: { apiKey: 'never-project-this',
       models: [{ id: 'fixture', contextTokens: 32768, contextWindow: 262144, maxTokens: 8192 }] } } },
   };
   const observations = { retrieval: 'keyword', observations: [{

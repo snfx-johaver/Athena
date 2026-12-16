@@ -127,9 +127,9 @@ asyncTest('voice timing records actual playback and native deltas once without r
   queued.forEach(fn => fn());
   const records = logs.filter(row => row[0] === '[Frost] voice timing').map(row => row[1]);
   assert.deepStrictEqual(records.map(row => row.event),
-    ['recording_ended', 'transcript_ready', 'first_audio_played', 'ollama_durations', 'first_model_token']);
+    ['recording_ended', 'transcript_ready', 'first_audio_played', 'llama_durations', 'first_model_token']);
   assert(records.every(row => row.turn === 'turn-1'));
-  assert.equal(records.find(row => row.event === 'ollama_durations').load_duration, 'unavailable');
+  assert.equal(records.find(row => row.event === 'llama_durations').prompt_ms, 'unavailable');
   assert.equal(records.find(row => row.event === 'first_model_token').nativeRun, '12345678-1234-1234-1234-123456789abc');
   assert(records.every(row => row.clock === 'browser'));
   assert(!JSON.stringify(records).includes('blob:fixture'));

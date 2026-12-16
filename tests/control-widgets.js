@@ -114,7 +114,7 @@ async function main() {
     source.cacheStatus = { status: 'fresh', cachedFiles: 15, pendingFiles: 0, staleFiles: 0, refreshedAt: now - 3600000 };
     source.totals.totalCost = 0;
     source.totals.missingCostEntries = 0;
-    source.aggregates.byProvider = [{ provider: 'ollama', totals: { totalCost: 0, missingCostEntries: 0 } }];
+    source.aggregates.byProvider = [{ provider: 'llama', totals: { totalCost: 0, missingCostEntries: 0 } }];
     const report = models.nativeUsage(source, 'month', settings, now);
     assert.equal(report.dataFreshness.state, 'current');
     assert.equal(report.dataFreshness.observedAt, new Date(now).toISOString());

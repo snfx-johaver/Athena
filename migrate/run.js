@@ -379,15 +379,20 @@ async function migratePhase3() {
     return stats;
   }
 
-  // Attempt to generate embeddings via LocalAI
-  const localaiUrl = process.env.LOCALAI_BASE_URL || '';
+  const { applicationEndpoint, applicationKey, fetchLocalInference } = require('../lib/llamaConnection');
+  const localaiUrl = applicationEndpoint({}, process.env);
   if (!localaiUrl) {
     stats.skipped += postsWithout.length;
-    warn('  Embeddings not generated: configure LOCALAI_BASE_URL for this instance');
+    warn('  Embeddings not generated: configure LLAMA_BASE_URL for this instance');
     return stats;
   }
-  const localaiKey = process.env.LOCALAI_API_KEY || '';
-  const embeddingModel = process.env.EMBEDDING_MODEL || 'nomic-embed-text:latest';
+  const localaiKey = applicationKey({}, process.env);
+  const embeddingModel = process.env.EMBEDDING_MODEL || '';
+  if (!embeddingModel) {
+    stats.skipped += postsWithout.length;
+    warn('  Embeddings not generated: configure an explicitly served EMBEDDING_MODEL');
+    return stats;
+  }
   const embeddingDimensions = parseInt(process.env.EMBEDDING_DIMENSIONS || '768', 10);
 
   for (const post of postsWithout) {
@@ -399,7 +404,7 @@ async function migratePhase3() {
     }
 
     try {
-      const resp = await fetch(`${localaiUrl}/v1/embeddings`, {
+      const resp = await fetchLocalInference(localaiUrl, '/embeddings', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

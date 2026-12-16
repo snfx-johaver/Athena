@@ -503,7 +503,7 @@ actual token/finish metadata.
 
 #### Historical local-model blocker and corrected execution-path evidence
 
-The following records an earlier Ollama deployment (retired model identity redacted), not a qualification of
+The following records a retired-backend deployment (model identity redacted), not a qualification of
 the current model's wire behavior. Historical receipts and the separate preview
 cron are unchanged; later model migrations do not replay them.
 
@@ -525,7 +525,7 @@ which exports `host-prepared-isolated-completion-gyLjX_hO.mjs`; that calls
 `simple-completion-execution-BUiGo_su.mjs`, then `completeSimple` in
 `stream-ZQ6dsG3P.mjs` and the provider's simple-completion dispatch.
 The provider loader's simple-completion wrapper invokes only
-`wrapSimpleCompletionStreamFn`. The shipped Ollama provider declares
+`wrapSimpleCompletionStreamFn`. That retired provider declared
 `createStreamFn` and `wrapStreamFn`, but not that simple-completion hook.
 Its raw native stream maps the maximum-token option to `num_predict` and derives
 `think` from model parameters, not the request's reasoning option. The
@@ -538,7 +538,7 @@ effective `think`, terminal stop reason or token counts for the failures.
 Reasoning-only token exhaustion remains an unverified hypothesis. Another
 budget/model/control change or model trial is not justified by these findings.
 
-The minimum supported upstream investigation is an official Ollama
+The proposed upstream investigation for that retired provider was an official
 simple-completion hook that honors the documented request-level reasoning
 control, plus privacy-safe metadata on empty-output rejection: effective
 thinking control, requested token bound, terminal stop reason, visible/thinking

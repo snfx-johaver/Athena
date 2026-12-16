@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { chromium } = require('playwright');
 const { assertSafeUrl, classifyAction } = require('./policy');
 const { buildLocalChatBody } = require('../lib/aiChatOptions');
+const { fetchLocalInference } = require('../lib/llamaConnection');
 const {
   resumeBrowserTask,
   runBrowserTaskSteps,
@@ -14,7 +15,7 @@ const {
 const PORT = Number(process.env.PORT || 3210);
 const WORKER_TOKEN = String(process.env.BROWSER_WORKER_TOKEN || '');
 const LLM_BASE_URL = String(process.env.BROWSER_LLM_BASE_URL || '').replace(/\/+$/, '');
-const LLM_API_KEY = String(process.env.BROWSER_LLM_API_KEY ?? process.env.LOCALAI_API_KEY ?? '');
+const LLM_API_KEY = String(process.env.BROWSER_LLM_API_KEY || '');
 const LLM_MODEL = String(process.env.BROWSER_LLM_MODEL || '').trim();
 const MAX_STEPS = Math.max(5, Math.min(50, Number(process.env.BROWSER_MAX_STEPS || 30)));
 const TASK_DEADLINE_MS = Math.max(60_000, Math.min(15 * 60_000, Number(process.env.BROWSER_TASK_DEADLINE_MS || 600_000)));
@@ -234,7 +235,7 @@ async function plan(job, pageSnapshot) {
   job.plannerController = controller;
   const timer = setTimeout(() => controller.abort(), 45_000);
   try {
-    const response = await fetch(`${LLM_BASE_URL}/v1/chat/completions`, {
+    const response = await fetchLocalInference(LLM_BASE_URL, '/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

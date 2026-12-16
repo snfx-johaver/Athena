@@ -66,114 +66,44 @@ search configuration and execution belong to OpenClaw, not this inventory.
 The SearXNG address also remains available to the retained non-native website
 search route; relocating the field does not activate that route for native Frost.
 
-## Ollama model manager
+## llama-server catalogue and availability
 
-**Explore views > Ollama models** provides a compact model manager adapted from
-the supplied Ollama Model Manager package without installing its Flask app,
-second Ollama daemon/model volume, NVML sidecar or GPU recreation script.
-The archive provides no license or upstream attribution; no bundled source is
-copied. Its registry HTML scraping and disk-size-based VRAM fit estimates are
-not runtime evidence and are not used.
+**Explore views > Llama models** reads the existing `llama` provider using
+`GET /api/architecture/llama`. When OpenClaw is enabled, its resolved native
+provider is authoritative; a failed `operator.read` lookup never falls back
+to another endpoint or acquires administrator scope. If the stock projection
+omits endpoints, the view is unavailable until an authorized configuration
+source is provided. Otherwise the saved local service connection is reused.
+Redacted credentials may use the app credential only for the exact same service.
+Local endpoints must resolve to loopback/RFC1918 or exactly match the explicit
+operator-configured `LLAMA_BASE_URL`. Native assignments are configuration
+facts, not evidence of use.
 
-The authenticated `GET /api/architecture/ollama` reads the existing native
-`models.providers.ollama` through the paired Gateway with `operator.read` when
-OpenClaw is enabled. Otherwise it reuses the saved local service URL/key.
-A native lookup failure never selects a different backend. Native unresolved
-or redacted credentials use the existing application URL/key only when its
-normalized service URL exactly matches the native provider. Missing matching
-configuration or a different endpoint fails explicitly; native state and model
-assignments are unchanged. `GET /api/version` verifies the
-Ollama protocol before inventory is accepted. `GET /api/tags` and `GET /api/ps`
-then report installed models and residency independently; a missing/invalid
-source is unavailable, not an empty success. Shared digests are not labelled
-parent/alias relationships.
+`/v1/models` is the served catalogue, not installed files or residency.
+Read-only `/health` and `/slots` report availability with independent states.
+Only `status: "ok"` and a bounded slot array with unique numeric IDs and
+boolean `is_processing` fields are accepted. Missing/disabled/invalid slots
+are unavailable, never zero or idle. No supported slot field establishes a
+particular model's residency, so residency remains explicitly unknown.
+Inference readiness is measured separately by the warmer, not by this read.
 
-Hub health probes reuse each resolved MCP server's existing ID/URL-bound
-credential for that server's origin only. Credentials stay server-side and
-redirects are not followed; anonymous failures are not treated as an empty
-successful registry.
+Reads retain the demand-driven 60-second single-flight cache, four-second
+request/body deadline, one-MiB body bound and 512-model/slot limits. Redirects
+are rejected and credentials stay server-side. The details route returns only
+catalogue identity and explicit unknown metadata; it never calls a native
+model-information endpoint or exposes prompts/configuration.
 
-`POST /api/architecture/ollama/details` is an authenticated, CSRF-protected,
-rate-limited metadata read of an installed model using Ollama `/api/show`.
-Only whitelisted metadata and architecture context limits leave the server,
-not Modelfiles, templates, system prompts or raw provider configuration.
-Context limits are not runtime context settings. Declared native model
-assignments are not active-use evidence.
+Downloads, aliases, deletion, load/unload and GPU allocation are not provided
+by the OpenAI-compatible API. Their UI controls remain disabled and operation
+requests return HTTP 501 without sending an upstream mutation or creating
+success receipts. Model storage and runtime changes are operator-managed.
+GPU readings are shared infrastructure metrics, not model-specific measurements.
 
-Reads share a demand-driven 60-second single-flight cache; there is no new
-background poller. Upstream requests reject redirects, cover body reads with
-a four-second timeout and reuse the Architecture one-MiB response limit.
-Installed/resident lists are limited to 512 entries. Host GPU metrics reuse
-the existing infrastructure reading, not NVML. Per-GPU attribution remains
-explicitly unavailable. Admin > Integrations > Assistant shows the effective
-origin, source and observation time using the same read; there are no new
-settings or secret prefills, and no DB/deployment configuration delta.
-
-The view prioritizes resource gauges, installed/resident/VRAM totals, a compact
-model table and a download bar. Metadata and runtime protections live behind
-details controls rather than repeating technical prose for every row. Aggregate
-GPU metrics are not labelled as individual GPUs; summed file sizes are not
-deduplicated storage or available disk headroom.
-
-Authenticated, CSRF-protected, rate-limited `POST /api/architecture/ollama/operation`
-accepts explicitly confirmed `pull` (download), `copy` (new alias) and `delete` operations.
-The browser can browse the official Ollama library, enter an exact public model
-and tag, create an alias, or download a new version alongside a selected model.
-It does not scrape a registry catalogue or predict VRAM fit. A fresh native
-configuration, verified Ollama version, installed catalogue and residency read
-are required before every operation. Existing, assigned or resident download/alias destinations
-are rejected, including implicit `:latest` and official `library/` equivalents.
-The configured backend/credential are reused server-side; redirects and
-user-selected registry hosts/URLs are rejected. Only one operation runs at once
-in the application. No inference, load, keep-alive or native configuration call
-is involved.
-
-Download progress is read from the real Ollama NDJSON stream, with bounded
-frames/output, a two-hour overall deadline and a two-minute no-progress deadline.
-Only a terminal success followed by a fresh catalogue/digest verification is
-reported as installed. Aliases must match the source digest, and every prior
-installed digest must remain present and unchanged. Ollama provides no atomic
-create-only precondition or lock against other clients: concurrent external
-catalogue edits cannot be excluded. A changed catalogue fails verification;
-there is no automatic rollback that might undo somebody else's work.
-
-The latest operation is saved atomically under `data/ollama-manager/operation.json`
-(no credentials or provider URLs). `GET /api/architecture/ollama/operation`
-reattaches the UI after navigation. While visible and a transfer is active, the
-browser reads this local progress receipt every two seconds, not the Ollama
-service. Authenticated/CSRF-protected `POST .../operation/cancel` aborts the
-request. Cancellation, connection loss, timeout or app restart never implies
-server rollback: the receipt explicitly marks an unconfirmed/interrupted
-outcome; partial Ollama blobs can remain. Restart never replays a transfer.
-Downloads share the existing service's network and storage, whose headroom is
-not measured. This is not a guarantee of zero shared-resource pressure.
-
-Deletion is available for installed, unassigned, nonresident tags. The confirmation
-identifies the exact tag and warns that external clients are not fully observable.
-Assigned, resident, stale or unavailable observations disable Delete with a specific
-reason; the server independently rereads configuration, inventory and residency
-before admission. The operation calls Ollama `DELETE /api/delete`, verifies the tag
-is absent and checks that every other installed digest remains unchanged before
-reporting **Deleted**. Shared blobs may remain; listed model size is not a promise
-of reclaimed disk space. External catalogue edits and new consumers cannot be
-atomically excluded; a failed check reports an unconfirmed outcome, not rollback.
-
-Overwrite, active-model replacement, load/unload and GPU allocation
-remain blocked without established cross-consumer maintenance authority.
-**New version** stages weights alongside the current model; it does not switch
-Frost/OpenClaw assignments or remove the current version. Neither `/api/ps`,
-declared assignments nor operator confirmation proves that all consumers are
-idle. Loading can evict active models; GPU changes restart the shared daemon.
-The existing modelWarmer remains authoritative for residency. No additional
-settings, components, native grants or production configuration changes are
-required.
-
-SearXNG supplies search results; it is not needed to monitor other services.
-An authorized Portainer source reports container state; UniFi reports network
-health; Loki/Alloy report log observations. Those are distinct from
-application functionality: a running container or recent logs do not prove
-that search works. The existing SearXNG HTTP probe establishes reachability,
-not a successful search query.
+The source gate scans all tracked and nonignored untracked source paths/content.
+Only `docs/`, root `CHANGELOG.md` and the checker implementation itself
+(`scripts/check-model-source.cjs`, to avoid self-matching its literal) are
+excluded. Migration code, tests, fixtures and workflow names have no exemptions.
+An offline planted-copy control proves ordinary source cannot reuse the literal.
 
 ## Snapshot contract
 

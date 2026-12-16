@@ -130,8 +130,10 @@ const {
   PRE_LISTENER_SOURCE,
 } = require('./lib/preListener');
 const { createModelWarmer, loadOpenclawWarmupTarget } = require('./lib/modelWarmer');
-const { createOllamaExplorer, nativeConnection: nativeOllamaConnection } = require('./lib/ollamaExplorer');
-const { createOllamaModelManager } = require('./lib/ollamaModelManager');
+const { createLlamaExplorer, nativeConnection: nativeLlamaConnection } = require('./lib/llamaExplorer');
+const { createLlamaModelManager } = require('./lib/llamaModelManager');
+const { localModel: admitLocalNativeModel, applicationEndpoint, applicationKey,
+  applicationSettingsPatch, connectionBase, fetchLocalInference, embeddingEndpoint, embeddingKey } = require('./lib/llamaConnection');
 const { resolveAiProviderName } = require('./lib/aiProvider');
 const {
   isOpenclawExclusive,
@@ -428,6 +430,7 @@ const agentFabricService = createAgentFabric({
   resolveQuickModel: (owner, id, targetAgentId) => targetAgentId
     ? nativeConversations.configuredAgentModel(owner, id, targetAgentId)
     : nativeConversations.conversationModel(owner, id),
+  resolveLocalModel: resolveNativeLocalModel,
   persistNativeAnswers: (owner, id) => createChatHistoryRepository(dal.getPool()).recoverNativeAnswers(owner, id),
   validateModel: validateOpenclawModel,
   downloadMedia: (raw, options) => downloadReplyMedia(raw, getGatewayEnv().OPENCLAW_GATEWAY_URL, options),
@@ -796,8 +799,8 @@ function postGalleryRejection(resolved) {
 
 function defaultIntegrations(settings = {}) {
   return {
-    localaiUrl: process.env.LOCALAI_BASE_URL || '',
-    localaiKey: process.env.LOCALAI_API_KEY || '',
+    localaiUrl: applicationEndpoint({}, process.env),
+    localaiKey: applicationKey({}, process.env),
     writingUrl: process.env.WRITING_BASE_URL || '',
     writingModel: process.env.WRITING_MODEL || '',
     writingApiKey: process.env.WRITING_API_KEY || '',
@@ -4045,7 +4048,7 @@ const architecture = architectureService.createArchitectureService({
   runtime: { appVersion: pkg.version, nodeVersion: process.version },
   resolveMcpServers,
   endpointsFromApp: () => ({
-    ollamaUrl: getLocalAIBase(),
+    llamaUrl: getLocalAIBase(),
     searxngUrl: getSearxngBase(),
     sttUrl: getSttBase(),
     xttsUrl: getCoquiTtsUrl(),
@@ -4101,8 +4104,8 @@ function architectureConfiguration() {
         openclaw: provider('openclaw', null),
       },
       origins: {
-        local: origin(endpoints.ollamaUrl),
-        ollama: origin(endpoints.ollamaUrl),
+        local: origin(endpoints.llamaUrl),
+        llama: origin(endpoints.llamaUrl),
         search: origin(endpoints.searxngUrl),
         whisper: origin(endpoints.sttUrl),
         xtts: origin(endpoints.xttsUrl),
@@ -4124,7 +4127,7 @@ function architectureConfiguration() {
         redis: { host: redis.host, port: redis.port },
       },
       endpointSources: {
-        ollama: endpointEvidence.ollamaUrl.source,
+        llama: endpointEvidence.llamaUrl.source,
         search: endpointEvidence.searxngUrl.source,
         whisper: endpointEvidence.sttUrl.source,
         xtts: endpointEvidence.xttsUrl.source,
@@ -4139,7 +4142,7 @@ function architectureConfiguration() {
         origin: origin(server.url),
       })),
       hubCandidates: (endpoints.hubOrigins || []).map(origin).filter(Boolean),
-      localBackend: 'ollama',
+      localBackend: 'llama',
       links: readInfraLinks().links.filter(link => link.name && origin(link.url))
         .map(link => ({ name: link.name, origin: origin(link.url),
           state: /^(open ?web ?ui|mcpo)$/i.test(link.name.trim()) ? 'retired-reference' : 'configured' })),
@@ -4188,7 +4191,8 @@ app.post('/api/architecture/status/refresh', requireAuth, architectureRefreshLim
   }
 });
 
-const ollamaExplorer = createOllamaExplorer({
+const llamaExplorer = createLlamaExplorer({
+  configuredEndpoint: getLocalAIBase,
   resolveConnection: async () => {
     const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
     const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
@@ -4200,10 +4204,11 @@ const ollamaExplorer = createOllamaExplorer({
     if (integrations.openclawEnabled === true) {
       const connection = await connectGateway({
         env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
-        scopes: ['operator.read'], clientDisplayName: 'Athena Ollama explorer (read only)',
+        scopes: ['operator.read'],
+        clientDisplayName: 'Athena llama-server explorer (read only)',
       });
       try {
-        const target = nativeOllamaConnection(await connection.request('config.get', {}, 4000),
+        const target = nativeLlamaConnection(await connection.request('config.get', {}, 4000),
           { baseUrl: getLocalAIBase(), apiKey: getLocalAIKey() });
         target.assignments.push(...declared);
         return target;
@@ -4215,60 +4220,59 @@ const ollamaExplorer = createOllamaExplorer({
   },
 });
 
-const ollamaModelManager = createOllamaModelManager({
-  explorer: ollamaExplorer, stateFile: path.join(DATA_DIR, 'ollama-manager', 'operation.json'),
-  onEvent: event => logger.info('app', 'Ollama model operation', event),
+const llamaModelManager = createLlamaModelManager({
+  explorer: llamaExplorer, stateFile: path.join(DATA_DIR, 'llama-manager', 'operation.json'),
+  onEvent: event => logger.info('app', 'Llama model operation', event),
 });
 
-app.get('/api/architecture/ollama', requireAuth, async (req, res) => {
+app.get('/api/architecture/llama', requireAuth, async (req, res) => {
   architectureHeaders(res);
-  const result = await ollamaExplorer.getOverview();
-  if (result.state === 'unavailable') logger.warn('app', 'Ollama explorer unavailable', { reason: result.reason });
+  const result = await llamaExplorer.getOverview();
+  if (result.state === 'unavailable') logger.warn('app', 'Llama explorer unavailable', { reason: result.reason });
   res.status(result.state === 'unavailable' ? 503 : 200).json(result);
 });
 
-// Ollama's show operation uses POST but is metadata-only; never return templates,
-// Modelfiles, system prompts or raw provider configuration to the browser.
-app.post('/api/architecture/ollama/details', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
+// Only catalogue metadata is exposed; no native provider configuration is returned.
+app.post('/api/architecture/llama/details', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
   architectureHeaders(res);
   try {
-    res.json(await ollamaExplorer.getDetails(req.body?.model));
+    res.json(await llamaExplorer.getDetails(req.body?.model));
   } catch (error) {
-    logger.warn('app', 'Ollama model details unavailable', { reason: error.code || 'details_failed' });
+    logger.warn('app', 'Llama model details unavailable', { reason: error.code || 'details_failed' });
     res.status(error.status || 503).json({ error: error.code || 'details_failed' });
   }
 });
 
-app.get('/api/architecture/ollama/operation', requireAuth, async (req, res) => {
+app.get('/api/architecture/llama/operation', requireAuth, async (req, res) => {
   architectureHeaders(res);
-  try { res.json({ operation: await ollamaModelManager.status() }); }
+  try { res.json({ operation: await llamaModelManager.status() }); }
   catch (error) {
-    logger.error('app', 'Ollama operation state unavailable', { code: error.code || 'read_failed' });
+    logger.error('app', 'Llama operation state unavailable', { code: error.code || 'read_failed' });
     res.status(503).json({ error: 'model_operation_state_unavailable' });
   }
 });
 
-app.post('/api/architecture/ollama/operation', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
+app.post('/api/architecture/llama/operation', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
   architectureHeaders(res);
   try {
-    const operation = await ollamaModelManager.start(req.body);
-    dal.audit.log(req.session.username, 'architecture.ollama.' + operation.kind,
+    const operation = await llamaModelManager.start(req.body);
+    dal.audit.log(req.session.username, 'architecture.llama.' + operation.kind,
       { operationId: operation.id, model: operation.model, source: operation.source }, req.ip);
     res.status(202).json({ operation });
   } catch (error) {
-    logger.warn('app', 'Ollama model operation rejected', { code: error.code || 'admission_failed' });
+    logger.warn('app', 'Llama model operation rejected', { code: error.code || 'admission_failed' });
     res.status(error.status || 503).json({ error: error.code || 'model_admission_unavailable' });
   }
 });
 
-app.post('/api/architecture/ollama/operation/cancel', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
+app.post('/api/architecture/llama/operation/cancel', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
   architectureHeaders(res);
   try {
-    const operation = await ollamaModelManager.cancel(req.body?.id);
-    dal.audit.log(req.session.username, 'architecture.ollama.cancel', { operationId: operation.id }, req.ip);
+    const operation = await llamaModelManager.cancel(req.body?.id);
+    dal.audit.log(req.session.username, 'architecture.llama.cancel', { operationId: operation.id }, req.ip);
     res.json({ operation });
   } catch (error) {
-    logger.warn('app', 'Ollama cancellation rejected', { code: error.code || 'cancel_failed' });
+    logger.warn('app', 'Llama cancellation rejected', { code: error.code || 'cancel_failed' });
     res.status(error.status || 503).json({ error: error.code || 'cancel_failed' });
   }
 });
@@ -7331,6 +7335,7 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
   const redisConfig = getSavedRedisConfig();
   // Mask API keys — only show last 4 chars
   const masked = { ...integrations };
+  if (masked.llamaKey) masked.llamaKey = '••••';
   const elevenlabsConfig = elevenlabsSpeech.configuration(integrations);
   masked.elevenlabsApiKey = elevenlabsConfig.apiKey ? '••••' : '';
   masked.azureSpeechApiKey = azureSpeech.configuration(integrations).apiKey ? '••••' : '';
@@ -7432,17 +7437,8 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
   if ('aiProviderName' in body) {
     updated.aiProviderName = String(body.aiProviderName || '').slice(0, 80).trim();
   }
-  if ('localaiUrl' in body) {
-    const url = String(body.localaiUrl || '').slice(0, 300).trim();
-    updated.localaiUrl = url && /^https?:\/\//i.test(url) ? url : '';
-  }
-  if ('localaiKey' in body) {
-    const key = String(body.localaiKey || '').slice(0, 500).trim();
-    // Only update if user provided a new key (not the masked placeholder)
-    if (key && !key.startsWith('••')) {
-      updated.localaiKey = key;
-    }
-  }
+  try { Object.assign(updated, applicationSettingsPatch(updated, body, process.env)); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
   if ('localaiChatModel' in body) updated.localaiChatModel = String(body.localaiChatModel || '').slice(0, 200).trim();
   // Not free text: an unrecognised value is dropped to '' so it falls through
   // to the safe default rather than being forwarded to the model server.
@@ -7682,8 +7678,8 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
       isChatCapable: isChatCapableModelId,
       loadCatalogue: () => {
         return loadLocalChatModels(undefined, {
-          baseUrl: updated.localaiUrl || process.env.LOCALAI_BASE_URL || '',
-          apiKey: updated.localaiKey || process.env.LOCALAI_API_KEY || '',
+          baseUrl: applicationEndpoint(updated, process.env),
+          apiKey: applicationKey(updated, process.env),
         });
       },
     });
@@ -7757,11 +7753,11 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
 app.post('/api/admin/integrations/test-localai', requireAuth, async (req, res) => {
   const settings = readJSON('settings.json');
   const integrations = settings.integrations || {};
-  const baseUrl = integrations.localaiUrl || process.env.LOCALAI_BASE_URL || '';
+  const baseUrl = applicationEndpoint(integrations, process.env);
   if (!baseUrl) return res.status(424).json({ ok: false, error: 'Local model service is not configured', reason: 'not_configured' });
-  const apiKey = integrations.localaiKey || process.env.LOCALAI_API_KEY || '';
+  const apiKey = applicationKey(integrations, process.env);
   try {
-    const resp = await fetch(baseUrl + '/v1/models', {
+    const resp = await fetchLocalInference(baseUrl, '/models', {
       headers: apiKey ? { 'Authorization': `Bearer ${apiKey}` } : {},
       signal: AbortSignal.timeout(5000),
     });
@@ -7875,22 +7871,29 @@ app.post('/api/admin/integrations/test-redis', requireAuth, async (req, res) => 
 // Dynamic getters — pick integrations config or fall back to env
 function getLocalAIBase() {
   const settings = readJSON('settings.json');
-  return (settings.integrations && settings.integrations.localaiUrl) || process.env.LOCALAI_BASE_URL || '';
+  return applicationEndpoint(settings.integrations, process.env);
 }
 function getConfiguredLocalAIBase() {
   const settings = readJSON('settings.json');
-  return (settings.integrations && settings.integrations.localaiUrl) || process.env.LOCALAI_BASE_URL || '';
+  return applicationEndpoint(settings.integrations, process.env);
 }
 function getLocalAIKey() {
   const settings = readJSON('settings.json');
-  return (settings.integrations && settings.integrations.localaiKey) || process.env.LOCALAI_API_KEY || '';
+  return applicationKey(settings.integrations, process.env);
+}
+
+function getEmbeddingEndpoint() {
+  return embeddingEndpoint(readJSON('settings.json').integrations, process.env);
+}
+function getEmbeddingKey() {
+  return embeddingKey(readJSON('settings.json').integrations, process.env);
 }
 
 function getSiteRagConfig(settings = loadSocialSettings()) {
   return {
     db: dal.getPool(),
-    localaiUrl: getLocalAIBase(),
-    localaiKey: getLocalAIKey(),
+    baseUrl: getEmbeddingEndpoint(),
+    apiKey: getEmbeddingKey(),
     embeddingModel: settings.embeddings?.model,
     embeddingDimensions: settings.embeddings?.dimensions,
   };
@@ -7901,8 +7904,8 @@ function getKeeperEmbeddingConfig() {
   if (settings.embeddings?.enabled !== true) return null;
   return siteEmbeddings.resolveConfig({
     db: dal.getPool(),
-    baseUrl: getConfiguredLocalAIBase(),
-    apiKey: getLocalAIKey(),
+    baseUrl: getEmbeddingEndpoint(),
+    apiKey: getEmbeddingKey(),
     embeddingModel: settings.embeddings.model,
     embeddingDimensions: settings.embeddings.dimensions,
   });
@@ -8157,17 +8160,17 @@ const checkXttsHealth = createXttsHealthChecker({
 // per-request queue would serialise nothing. Every XTTS synthesis in this
 // process passes through it, whichever client asked for it.
 const xttsSynthesisQueue = createSingleFlightQueue();
-// Keeps the native OpenClaw primary Ollama model resident without assuming
-// which model or Ollama endpoint this installation uses.
+// Bounded inference proves response readiness, not residency or model lifetime.
 const modelWarmer = createModelWarmer({
+  configuredEndpoint: getLocalAIBase,
   resolveTarget: () => loadOpenclawWarmupTarget(options => connectGateway({
     ...options,
     env: getGatewayEnv(),
     dataDir: DATA_DIR,
     clientVersion: pkg.version,
   }), {
-    baseUrl: process.env.ATHENA_OLLAMA_WARMER_BASE_URL,
-    apiKey: process.env.ATHENA_OLLAMA_WARMER_API_KEY,
+    baseUrl: process.env.ATHENA_LLAMA_WARMER_BASE_URL || getLocalAIBase(),
+    apiKey: process.env.ATHENA_LLAMA_WARMER_API_KEY || getLocalAIKey(),
   }),
   onResult: (r) => {
     const report = {
@@ -8475,7 +8478,7 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // Off by default is the right default here specifically because streaming
     // is not free: measured on the production GPU, one active stream pins an
     // RTX PRO 4500 at 95-100% and ~118W (against 0% and 4.67W idle) and adds
-    // ~200ms p50 to concurrent XTTS synthesis, because Ollama, XTTS and
+    // ~200ms p50 to concurrent XTTS synthesis, because Llama, XTTS and
     // faster-whisper share the one device. Worth it for the latency it buys,
     // but not something to switch on underneath an operator who did not ask.
     sttStreaming: int.sttStreaming === true && getSttRoute() === 'local',
@@ -8547,7 +8550,7 @@ async function loadLocalChatModels(signal, options = {}) {
     const apiKey = Object.prototype.hasOwnProperty.call(options, 'apiKey')
       ? options.apiKey
       : getLocalAIKey();
-    const resp = await fetch(baseUrl + '/v1/models', {
+    const resp = await fetchLocalInference(baseUrl, '/models', {
       headers: apiKey ? { 'Authorization': `Bearer ${apiKey}` } : {},
       signal: combinedSignal,
     });
@@ -8568,7 +8571,8 @@ async function loadLocalChatModels(signal, options = {}) {
     return {
       ok: false,
       status: 0,
-      reason: combinedSignal.aborted ? 'model_catalog_timeout' : 'model_catalog_unavailable',
+      reason: combinedSignal.aborted ? 'model_catalog_timeout'
+        : error.message?.startsWith('llama_endpoint_') ? error.message : 'model_catalog_unavailable',
     };
   }
 }
@@ -8606,6 +8610,17 @@ async function resolveRequestChatModel(provider, requestedModel, integrations, s
   });
 }
 
+async function resolveNativeLocalModel(model) {
+  const connection = await connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+    scopes: ['operator.read'], clientDisplayName: 'Athena local model endpoint admission',
+  });
+  try {
+    return await admitLocalNativeModel(model, await connection.request('config.get', {}),
+      { configuredEndpoint: getLocalAIBase() });
+  } finally { await connection.stop(); }
+}
+
 async function validateOpenclawModel(model, agentId = 'main', signal, requirements = {}) {
   try {
     openclawModelRoute(model);
@@ -8613,6 +8628,7 @@ async function validateOpenclawModel(model, agentId = 'main', signal, requiremen
     return { ok: false, status: 422, error: 'Select an available OpenClaw model', reason: 'model_unavailable' };
   }
   try {
+    if (model.startsWith('llama/')) await resolveNativeLocalModel(model);
     const models = await loadOpenclawModels({ env: getGatewayEnv(), agentId, signal });
     return validateModelCatalogue(models, model, requirements);
   } catch (error) {
@@ -8662,7 +8678,7 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
     const LOCALAI_BASE = getLocalAIBase();
     if (!LOCALAI_BASE) return res.status(424).json({ error: 'Local model service is not configured', reason: 'not_configured' });
     const LOCALAI_API_KEY = getLocalAIKey();
-    const resp = await fetch(LOCALAI_BASE + '/v1/models', {
+    const resp = await fetchLocalInference(LOCALAI_BASE, '/models', {
       headers: LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {},
     });
     if (!resp.ok) {
@@ -8844,7 +8860,7 @@ async function mcpUpstreamRequest(provider, options) {
     return { ok: false, status: 400, chunks: null, label: '' };
   }
 
-  // Local: Ollama.
+  // Local: Llama.
   const localModel = model || configuredModel('local');
   const LOCALAI_BASE = getLocalAIBase();
   const LOCALAI_API_KEY = getLocalAIKey();
@@ -8877,15 +8893,13 @@ async function mcpUpstreamRequest(provider, options) {
   lifecycle('fetch_start');
   let resp;
   try {
-    resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', init);
+    resp = await fetchLocalInference(LOCALAI_BASE, '/chat/completions', init);
   } catch (error) {
     lifecycle('fetch_error', signal && signal.aborted ? 'aborted' : 'error');
     throw error;
   }
   lifecycle('headers', resp.status);
-  // Same single retry the non-MCP local branch performs: an Ollama build older
-  // than 0.33 may reject `reasoning_effort` outright, and losing the whole turn
-  // over a latency optimisation is the wrong trade.
+  // Retained compatibility retry for servers rejecting the optional effort field.
   const strippedReasoningEffort = resp.status === 400;
   if (strippedReasoningEffort) {
     lifecycle('body_not_read', 'http_error');
@@ -8893,7 +8907,7 @@ async function mcpUpstreamRequest(provider, options) {
     attemptStarted = Date.now();
     lifecycle('fetch_start');
     try {
-      resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
+      resp = await fetchLocalInference(LOCALAI_BASE, '/chat/completions', {
         ...init,
         body: JSON.stringify(stripReasoningEffort(chatBody)),
       });
@@ -9981,7 +9995,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           onToolCalls(calls) {
             const nodes = [...new Set(calls.map(call => {
               const namespace = String(call && call.name || '').split('__')[0].toLowerCase();
-              return ['searxng', 'postgres', 'ollama', 'homeassistant', 'media', 'signal', 'whatsapp', 'network', 'protect']
+              return ['searxng', 'postgres', 'llama', 'homeassistant', 'media', 'signal', 'whatsapp', 'network', 'protect']
                 .includes(namespace)
                 ? namespace + '-tool'
                 : '';
@@ -10413,14 +10427,12 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       return res.end();
 
     } else {
-      // Local: Ollama
+      // Local: Llama
       const localModel = model || configuredModel('local');
       const LOCALAI_BASE = getLocalAIBase();
       const LOCALAI_API_KEY = getLocalAIKey();
       res.setHeader('X-SNFX-AI-Label', localModel);
-      // Reasoning is disabled by default. See lib/aiChatOptions.js for the
-      // measurements: it costs ~1.9 s of silence before the first spoken word
-      // and produces text that no client in this codebase ever reads.
+      // Do not emit reasoning through the user-facing content stream.
       const chatBody = buildLocalChatBody({
         model: localModel,
         messages: responseModelMessages,
@@ -10436,13 +10448,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         body: JSON.stringify(chatBody),
         signal: chatRequestSignal,
       };
-      let resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', localInit);
-      // Ollama builds older than 0.33 do not know `reasoning_effort`. They
-      // should ignore an unknown field, but if one is strict enough to reject
-      // the call outright we would be trading the whole chat feature for a
-      // latency optimisation. Retry once without it instead of failing.
+      let resp = await fetchLocalInference(LOCALAI_BASE, '/chat/completions', localInit);
+      // Retained compatibility retry for servers rejecting the optional effort field.
       if (resp.status === 400) {
-        resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
+        resp = await fetchLocalInference(LOCALAI_BASE, '/chat/completions', {
           ...localInit,
           body: JSON.stringify(stripReasoningEffort(chatBody)),
         });
@@ -10547,8 +10556,7 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
       if (!STT_BASE) throw Object.assign(new Error('Transcription service is not configured'), { code: 'not_configured', status: 424 });
       targetUrl = STT_BASE + '/v1/audio/transcriptions';
       modelName = String(model || 'Systran/faster-whisper-large-v3').slice(0, 200);
-      const LOCALAI_API_KEY = getLocalAIKey();
-      authHeaders = LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {};
+      authHeaders = {};
     }
 
     const parts = [
@@ -10941,8 +10949,6 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
 
     // Local / Anthropic: use Coqui or Kokoro
     const ttsUrl = (int.localaiTtsUrl || '').replace(/\/$/, '');
-    const LOCALAI_BASE = getLocalAIBase();
-    const LOCALAI_API_KEY = getLocalAIKey();
 
     const voiceName = String(voice || 'frost').slice(0, 50);
 
@@ -10953,7 +10959,7 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
     // flag means XTTS is never contacted at all.
     const frostEnabled = getFrostEnabled();
     const coquiBase = getCoquiTtsUrl();
-    if (!coquiBase && !ttsUrl && !getKokoroTtsUrl() && !LOCALAI_BASE) {
+    if (!coquiBase && !ttsUrl && !getKokoroTtsUrl()) {
       return res.status(424).json({ error: 'Speech synthesis service is not configured', reason: 'not_configured' });
     }
     let selection;
@@ -11076,7 +11082,7 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
         return res.status(502).json({ error: 'TTS failed: ' + err.slice(0, 200) });
       }
     } else {
-      // Fallback: Kokoro or the configured local AI provider TTS
+      // Speech endpoints are independent of the inference endpoint.
       const isKokoro = ttsUrl && ttsUrl.includes(':5001');
       // A Frost request that got here was degraded away from XTTS, so it goes
       // to Kokoro explicitly rather than to LocalAI. A request that was never
@@ -11084,7 +11090,7 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
       const targetUrl = ttsUrl
         || (selection.fellBack
           ? getKokoroTtsUrl() && getKokoroTtsUrl().replace(/\/$/, '') + '/v1/audio/speech'
-          : LOCALAI_BASE && LOCALAI_BASE + '/v1/audio/speech');
+          : null);
       if (!targetUrl) return res.status(424).json({ error: 'Selected speech synthesis service is not configured', reason: 'not_configured' });
       // "frost" is an XTTS speaker name; Kokoro would reject it.
       const outboundVoice = selection.fellBack ? getTtsFallbackVoice() : voiceName;
@@ -11109,7 +11115,6 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(!isKokoro && LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
         },
         body: JSON.stringify(requestBody),
       });
@@ -11721,18 +11726,18 @@ initData().then(async () => {
 
   function openRealtimeProxy(req, socket, head, url, clientIp) {
     wss.handleUpgrade(req, socket, head, (clientWs) => {
-      if (!getLocalAIBase()) {
-        clientWs.close(1013, 'Local model service is not configured');
+      let wsBase;
+      try { wsBase = connectionBase(process.env.REALTIME_BASE_URL).replace(/^http/, 'ws'); }
+      catch {
+        clientWs.close(1013, 'Dedicated realtime service is not configured');
         wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
         return;
       }
       const model = url.searchParams.get('model') || 'gpt-realtime';
-      const wsBase = getLocalAIBase().replace(/^http/, 'ws');
-      const LOCALAI_API_KEY = getLocalAIKey();
-      const targetUrl = `${wsBase}/v1/realtime?model=${encodeURIComponent(model)}`;
+      const targetUrl = `${wsBase}/realtime?model=${encodeURIComponent(model)}`;
 
       const upstream = new WebSocket(targetUrl, {
-        headers: LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {},
+        headers: process.env.REALTIME_API_KEY ? { 'Authorization': `Bearer ${process.env.REALTIME_API_KEY}` } : {},
       });
 
       upstream.on('open', () => {
@@ -12038,7 +12043,7 @@ initData().then(async () => {
       corpus: "logs table, category 'voice', message 'whisper-turn' -- survives a container recreate, which docker logs does not",
     });
 
-    // Ollama may evict an idle model. Check residency at boot and on a slow
+    // Llama may evict an idle model. Check residency at boot and on a slow
     // timer; the warmer only sends a bounded request when the native primary is absent.
     // Failures are reported as bounded status codes; the warmer never logs request contents.
     modelWarmer.warmOnce('startup');
@@ -12053,7 +12058,7 @@ initData().then(async () => {
       hooks: [
         { name: 'keeperGraphSync', fn: () => keeperGraphSync?.stop() },
         { name: 'modelWarmer', fn: () => modelWarmer.stop() },
-        { name: 'ollamaModelManager', fn: () => ollamaModelManager.stop() },
+        { name: 'llamaModelManager', fn: () => llamaModelManager.stop() },
         { name: 'agentDispatcher', fn: () => agentDispatcher.close() },
         { name: 'copilotAuth', fn: () => copilotAuthManager.stop() },
         { name: 'signalCorpusConnector', fn: () => signalCorpusSupervisor.stop() },

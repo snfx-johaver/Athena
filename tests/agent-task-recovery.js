@@ -81,7 +81,7 @@ async function main() {
   }
   {
     let context = { accountScope: 'owner', conversationId: 'agent-chat', generation: 1, experience: 'agent' };
-    const choice = { taskId: 'child', correlationId: 'turn', targetAgentId: '7research', localModel: 'ollama/local' };
+    const choice = { taskId: 'child', correlationId: 'turn', targetAgentId: '7research', localModel: 'llama/local' };
     const cursor = '00000000-0000-4000-8000-000000000001';
     function fixture(beforeResponse = async () => {}) {
       const offered = [], scheduled = [], reads = [];
@@ -222,7 +222,7 @@ async function main() {
         cursors.push(cursor);
         return { ok: true, json: async () => ({
           choices: [{ taskId: cursor ? 'old-choice' : 'new-choice', correlationId: 'correlation',
-            targetAgentId: 'nexus', localModel: 'ollama/fixture' }],
+            targetAgentId: 'nexus', localModel: 'llama/fixture' }],
           reports: [{ taskId: 'report', correlationId: 'report', status: 'completed' }],
           coverage: { nextCursor: cursor ? null : nextCursor },
         }) };
@@ -271,7 +271,7 @@ async function main() {
       return { poller, choices, callbacks, setReady(value) { ready = value; } };
     }
     const payload = { choices: [{ taskId: 'choice', correlationId: 'correlation',
-      targetAgentId: 'nexus', localModel: 'ollama/fixture' }],
+      targetAgentId: 'nexus', localModel: 'llama/fixture' }],
       reports: [{ taskId: 'report', correlationId: 'report', status: 'completed' }] };
     let releaseMutedFetch;
     const muted = tab(false, () => new Promise(resolve => { releaseMutedFetch = resolve; }));
@@ -547,7 +547,7 @@ async function main() {
     const context = { accountScope: 'account-a', conversationId: 'conversation-a',
       generation: 1, paused: true };
     const choice = { taskId: 'choice-task', correlationId: 'choice-correlation',
-      targetAgentId: 'nexus', localModel: 'ollama/qwen3.8:27b-q4_K_M' };
+      targetAgentId: 'nexus', localModel: 'llama/qwen3.8:27b-q4_K_M' };
     const report = { taskId: 'task-a', correlationId: 'correlation-a',
       status: 'completed', targetAgentId: 'nexus', resultSummary: 'Done' };
     let reads = 0;
@@ -1453,7 +1453,7 @@ async function main() {
       nativeModelChoiceDismissed: false,
       nativeModelChoiceSubmitted: false,
       openclawModelEntries: [
-        { id: 'ollama/qwen3.8:27b-q4_K_M', owned_by: 'ollama', runtime: 'openclaw', name: 'Local 27B' },
+        { id: 'llama/qwen3.8:27b-q4_K_M', owned_by: 'llama', runtime: 'openclaw', name: 'Local 27B' },
         { id: 'github-copilot/gpt-5.3-codex', owned_by: 'github-copilot', runtime: 'openclaw', name: 'Frontier' },
       ],
       document: { createElement: tag => new Element(tag) },
@@ -1605,7 +1605,7 @@ async function main() {
       browserConversationGeneration: context.generation,
       messagesEl: new Element('messages'),
       openclawModelEntries: [
-        { id: 'ollama/qwen3.8:27b-q4_K_M', owned_by: 'ollama', runtime: 'openclaw', name: 'Local 27B' },
+        { id: 'llama/qwen3.8:27b-q4_K_M', owned_by: 'llama', runtime: 'openclaw', name: 'Local 27B' },
         { id: 'github-copilot/gpt-5.3-codex', owned_by: 'github-copilot', runtime: 'openclaw', name: 'Frontier' },
       ],
       openclawModelError: '',
@@ -1622,7 +1622,7 @@ async function main() {
     vm.runInContext(`${source}\nrenderChatHandoffChoices`, vmContext);
     const choice = { taskId: selectedTask.id, correlationId: 'corr-1',
       targetAgentId: choiceExperience === 'agent' ? nativeAgentId || 'main' : 'nexus',
-      taskSummary: 'Read <script>literal text</script> safely', localModel: 'ollama/qwen3.8:27b-q4_K_M' };
+      taskSummary: 'Read <script>literal text</script> safely', localModel: 'llama/qwen3.8:27b-q4_K_M' };
     vmContext.renderChatHandoffChoices([choice], context, { complete: true });
     if (choiceExperience === 'chat') {
       assert.equal(vmContext.messagesEl.children.length, 0, 'Chat never renders a local/frontier queue question');

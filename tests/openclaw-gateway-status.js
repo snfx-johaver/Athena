@@ -710,7 +710,7 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
       /provider === 'anthropic'[\s\S]{0,1500}X-SNFX-AI-Label/,
       /provider === 'hermes'[\s\S]{0,1500}X-SNFX-AI-Label/,
       /provider === 'openclaw'[\s\S]{0,300}X-SNFX-AI-Label/,
-      /\/\/ Local: Ollama[\s\S]{0,300}X-SNFX-AI-Label/,
+      /\/\/ Local: Llama[\s\S]{0,300}X-SNFX-AI-Label/,
     ]) {
       assert.match(route, marker, `a provider branch is missing its X-SNFX-AI-Label (pattern: ${marker})`);
     }

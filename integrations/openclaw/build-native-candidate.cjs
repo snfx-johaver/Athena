@@ -57,8 +57,8 @@ function buildNativeCandidate(source) {
   candidate.tools.profile ??= 'full';
   candidate.tools.toolSearch = { enabled: true, mode: 'tools', ...candidate.tools.toolSearch };
   const byProvider = object(candidate.tools.byProvider ?? {}, 'tools.byProvider');
-  const localKeys = new Set(['ollama', 'vllm', ...Object.keys(byProvider)
-    .filter(key => /^(?:ollama|vllm)(?:\/|$)/i.test(key))]);
+  const localKeys = new Set(['llama', ...Object.keys(byProvider)
+    .filter(key => /^llama(?:\/|$)/i.test(key))]);
   for (const key of localKeys) {
     const policy = object(byProvider[key] ?? {}, `tools.byProvider.${key}`);
     if (policy.deny !== undefined && (!Array.isArray(policy.deny)

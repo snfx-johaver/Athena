@@ -34,7 +34,7 @@
  *   - a peer's "idle and confirming are visually identical" finding was correct:
  *     confirmation had a CSS rule but no producer, so the one moment needing
  *     attention could never reach the UI
- *   - a planned experiment to stop `ollama` in production to reach `degraded`
+ *   - a planned experiment to stop `llama` in production to reach `degraded`
  *     would have caused an outage and produced `idle`, and the wrong cause
  *     would have been recorded
  *

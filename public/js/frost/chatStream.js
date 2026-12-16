@@ -55,14 +55,14 @@ function createChatStreamParser(options) {
     }
 
     const choice = event && event.choices && event.choices[0];
-    if (choice && choice.finish_reason != null && typeof opts.onOllamaTimings === 'function'
-        && (Number.isFinite(event.load_duration) || Number.isFinite(event.prompt_eval_duration))) {
+    if (choice && choice.finish_reason != null && typeof opts.onLlamaTimings === 'function'
+        && (Number.isFinite(event.timings?.prompt_ms) || Number.isFinite(event.timings?.predicted_ms))) {
       try {
-        opts.onOllamaTimings({
-          load_duration: Number.isFinite(event.load_duration) && event.load_duration >= 0
-            ? event.load_duration : 'unavailable',
-          prompt_eval_duration: Number.isFinite(event.prompt_eval_duration) && event.prompt_eval_duration >= 0
-            ? event.prompt_eval_duration : 'unavailable',
+        opts.onLlamaTimings({
+          prompt_ms: Number.isFinite(event.timings.prompt_ms) && event.timings.prompt_ms >= 0
+            ? event.timings.prompt_ms : 'unavailable',
+          predicted_ms: Number.isFinite(event.timings.predicted_ms) && event.timings.predicted_ms >= 0
+            ? event.timings.predicted_ms : 'unavailable',
         });
       } catch { /* telemetry must not affect the stream */ }
     }

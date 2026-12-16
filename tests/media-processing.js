@@ -1252,7 +1252,7 @@ async function main() {
       const before = launchCount;
       await assert.rejects(gpu.start(input, owner), /1280 MiB/);
       assert.equal(launchCount, before);
-      assert(!calls.some(call => call.args.includes('ollama') || call.args.includes('restart')));
+      assert(!calls.some(call => call.args.includes('llama') || call.args.includes('restart')));
       const lowMemory = createWorker(config, { command, launch, memoryAvailable: async () => 1024 ** 3 });
       await assert.rejects(lowMemory.start(input, owner), /8 GiB/);
       assert.equal(launchCount, before);

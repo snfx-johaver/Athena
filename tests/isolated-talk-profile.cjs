@@ -5,7 +5,7 @@ const { createIsolatedTalkProfile } = require('../integrations/openclaw/isolated
 
 const modelBaseUrl = 'http://talk-model:8000/v1';
 const profile = createIsolatedTalkProfile({ workspace: '/tmp/snfx-talk-test/workspace', modelBaseUrl });
-assert.equal(profile.models.providers.vllm.baseUrl, modelBaseUrl);
+assert.equal(profile.models.providers.llama.baseUrl, modelBaseUrl);
 assert.equal(profile.gateway.bind, 'loopback');
 assert.notEqual(profile.gateway.port, 18789);
 assert.equal(profile.agents.defaults.heartbeat.every, '0m');
@@ -13,8 +13,8 @@ assert.equal(profile.cron.enabled, false);
 assert.equal(profile.cron.triggers.enabled, false);
 assert.equal(profile.plugins.slots.memory, 'none');
 assert.deepEqual(profile.tools, { deny: ['*'] });
-assert.equal(profile.models.providers.vllm.models[0].contextWindow, 8192);
-assert.equal(profile.agents.defaults.models['vllm/local-fixture'].params.chat_template_kwargs.enable_thinking, false);
+assert.equal(profile.models.providers.llama.models[0].contextWindow, 8192);
+assert.equal(profile.agents.defaults.models['llama/local-fixture'].params.chat_template_kwargs.enable_thinking, false);
 assert.equal(profile.agents.defaults.compaction.qualityGuard.enabled, true);
 assert.equal(profile.agents.defaults.compaction.identifierPolicy, 'strict');
 assert.equal(profile.agents.defaults.compaction.midTurnPrecheck.enabled, true);
@@ -41,5 +41,5 @@ for (const modelBaseUrl of [undefined, '', 'http://public.example.test/v1', 'htt
 }
 assert.equal(createIsolatedTalkProfile({
   workspace: '/tmp/snfx-talk-test/workspace', modelBaseUrl: 'https://10.23.45.68:8443/v1/',
-}).models.providers.vllm.baseUrl, 'https://10.23.45.68:8443/v1');
+}).models.providers.llama.baseUrl, 'https://10.23.45.68:8443/v1');
 console.log('isolated-talk-profile: isolation, fixed context, scheduler, memory, fixture and invalid-input controls passed');

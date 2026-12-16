@@ -72,7 +72,7 @@ async function nativeSourceControls() {
     sources: ['https://example.org/report'], approval_required: true, scheduled_at: null, published: false,
   };
   const evidence = {
-    runtimeId: 'openclaw', agentId: 'envoy', provider: 'ollama', model: 'qwen3.8:27b-q4_K_M',
+    runtimeId: 'openclaw', agentId: 'envoy', provider: 'llama', model: 'qwen3.8:27b-q4_K_M',
     toolCalls: [{ id: 'search-1', name: 'web_search' }],
     toolResults: [{
       toolCallId: 'search-1', toolName: 'web_search', isError: false, text: 'https://example.org/report',
