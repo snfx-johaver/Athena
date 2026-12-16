@@ -1,50 +1,6 @@
 {
   "name": "athena-${ATHENA_INSTANCE:-local}",
   "services": {
-    "frost-models": {
-      "profiles": ["frost-models"],
-      "build": {
-        "context": "./integrations/llama-server",
-        "args": {"CUDA_ARCHITECTURES": "${FROST_CUDA_ARCHITECTURES:-120}"}
-      },
-      "image": "athena-frost-models:source",
-      "container_name": "frost-models",
-      "labels": {
-        "org.athena.product": "athena",
-        "org.athena.component": "models",
-        "net.unraid.docker.icon": "file://${ATHENA_ICON_PATH:?Install the bundled Athena fox PNG locally}"
-      },
-      "restart": "unless-stopped",
-      "init": true,
-      "stop_grace_period": "45s",
-      "gpus": "all",
-      "environment": {
-        "FROST_27B_MODEL": "/models/${FROST_27B_GGUF:-qwen3.8-27b-q4_k_m.gguf}",
-        "FROST_VOICE_MODEL_ID": "${FROST_VOICE_MODEL_ID:-qwen3-4b-instruct-2507}",
-        "FROST_4B_MODEL": "/models/${FROST_4B_GGUF:-qwen3-4b-instruct-2507-q4_k_m.gguf}",
-        "FROST_8B_MODEL": "/models/${FROST_8B_GGUF:-qwen3-8b-q4_k_m.gguf}",
-        "FROST_EMBED_MODEL": "/models/${FROST_EMBED_GGUF:-nomic-embed.gguf}",
-        "FROST_27B_CACHE_TYPE_V": "${FROST_27B_CACHE_TYPE_V:-q8_0}",
-        "FROST_27B_UBATCH_SIZE": "${FROST_27B_UBATCH_SIZE:-256}",
-        "FROST_27B_AUTORESTART": "${FROST_27B_AUTORESTART:-true}",
-        "FROST_27B_START_RETRIES": "${FROST_27B_START_RETRIES:-3}"
-      },
-      "ports": [
-        "127.0.0.1:8081:8081",
-        "127.0.0.1:8082:8082",
-        "127.0.0.1:8083:8083"
-      ],
-      "volumes": [
-        {
-          "type": "bind",
-          "source": "${FROST_MODELS_PATH:-./state/models}",
-          "target": "/models",
-          "read_only": true,
-          "bind": {"create_host_path": false}
-        }
-      ],
-      "networks": ["application"]
-    },
     "app": {
       "build": ".",
       "image": "athena-local:source",

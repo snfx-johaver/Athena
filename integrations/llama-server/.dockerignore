@@ -1,5 +1,0 @@
-**
-!Dockerfile
-!start-model.sh
-!supervisord.conf
-!smoke.py
