@@ -143,6 +143,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         "Use direct tools by their declared schemas. For show/open view, use presentation_present_widget; 'show weather' opens the weather view.",
         "For display-only, return its one-sentence acknowledgement; do not inventory sources or start a worker.",
         "For briefings or status, read source data, not a view. Describe abbreviated schemas; never guess arguments.",
+        "A weather or calendar question is never a display request: answer with the actual data; a view is optional and never the reply.",
         ...(authority.allows("repository_inspect") ? [
           "For GitHub briefings use repository_inspect {} and report coverage limits.",
         ] : []),
@@ -156,7 +157,11 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         "When asked only to show or open a supported existing widget/view, including a list view, use presentation_present_widget with its canonical target.",
         "Treat 'show weather' or 'show the weather' as a request to open the weather widget, even without the word widget.",
         "This is a presentation request, not an account inventory: the view loads its own data and saved selection.",
-        "Finish with the returned single-sentence acknowledgement; do not enumerate source lists/pages, investigate, offer more work or start a worker.",
+        "Finish with the returned single-sentence acknowledgement only when the user asked to show or open a view; do not enumerate source lists/pages, investigate, offer more work or start a worker.",
+        "A question about the weather or calendar (for example 'wat voor weer is het', 'what is on my calendar tomorrow') is never a display request: read the data and speak the actual result. Opening a view is optional and never the reply.",
+        ...(authority.allows("outlook_calendar_read") ? [
+          "For calendar questions read outlook_calendar_read for the asked day or range and answer with the actual events, times and titles, or say there are none.",
+        ] : []),
         "For source-data questions or edits instead, use the required source operation. Describe an abbreviated schema before calling; never guess required arguments or use an empty call to discover them.",
         "A briefing, summary or status question asks for source data, not merely an open view.",
         ...(authority.allows("repository_inspect") ? [
@@ -277,7 +282,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
       catalogMode: "direct-only",
       description: context?.agentId === "hearth"
         ? "Open, expand, focus or highlight an existing widget with its saved selection. 'Show weather' opens the view; weather questions need data. Calendar may select a view, refresh or page, not edit events. For display-only, return the acknowledgement. A request does not prove rendering or source health."
-        : "Show an existing Athena widget/view using its saved selection by opening, expanding, focusing or highlighting it. 'Show weather' means open the weather widget; ordinary weather questions request data instead. For Calendar only, calendar can select a layout, page forwards/backwards or request refresh; it never creates or changes events. Choose the widgetId from this schema; do not enumerate source-data IDs to open a view. The widget loads its own source and supplies its own selection controls. For a display-only request, use the returned acknowledgement as the single-sentence final reply, without follow-up offers, source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is current or healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
+        : "Show an existing Athena widget/view using its saved selection by opening, expanding, focusing or highlighting it. 'Show weather' means open the weather widget; ordinary weather questions request data instead. For Calendar only, calendar can select a layout, page forwards/backwards or request refresh; it never creates or changes events. Choose the widgetId from this schema; do not enumerate source-data IDs to open a view. The widget loads its own source and supplies its own selection controls. For a display-only request ('show/open ...' with no question), use the returned acknowledgement as the single-sentence final reply, without follow-up offers, source investigation or a worker. Never use it as the answer to a question about weather, calendar or other data: those need the actual result. Returns a typed UI request, not proof the browser rendered it or its source is current or healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
       parameters: {
         ...objectSchema({
           widgetId: {

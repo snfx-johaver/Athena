@@ -918,7 +918,15 @@ async function main() {
   assert.match(guidance.appendContext, /'show weather' or 'show the weather'.*open the weather widget/);
   assert.match(guidance.appendContext, /directly available tool.*never through dispatch_action/);
   assert.match(guidance.appendContext, /not an account inventory/);
-  assert.match(guidance.appendContext, /single-sentence acknowledgement/);
+  assert.match(guidance.appendContext, /single-sentence acknowledgement only when the user asked to show or open a view/);
+  assert.match(guidance.appendContext, /weather or calendar \(for example 'wat voor weer is het', 'what is on my calendar tomorrow'\) is never a display request/);
+  assert.match(guidance.appendContext, /Opening a view is optional and never the reply/);
+  const calendarGuidance = promptHook(privateTripwire, { toolAuthority: {
+    allows: name => ['presentation_present_widget', 'outlook_calendar_read'].includes(name), assertActive() {},
+  } });
+  assert.match(calendarGuidance.appendContext, /outlook_calendar_read.*actual events, times and titles/);
+  assert.match(registered.presentation_present_widget.description,
+    /Never use it as the answer to a question about weather, calendar/);
   assert.match(guidance.appendContext, /briefing, summary or status question asks for source data/);
   assert.doesNotMatch(guidance.appendContext, /read repository_inspect/,
     'Presentation authority alone must not suggest an unavailable repository operation');
@@ -952,7 +960,7 @@ async function main() {
     allows: () => true, assertActive() { throw Error('revoked'); },
   } }), /revoked/);
   assert.equal(requests.length, 0, 'Prompt guidance must not inspect source data or fetch a catalogue');
-  assert.equal(Object.keys(registered).length, 12);
+  assert.equal(Object.keys(registered).length, 13);
   assert.deepEqual((await registered.weather_inspect.execute('fixture', {})).details, weatherEvidenceFixture);
   assert.equal(requests.at(-1).url, 'https://snfx.invalid/api/frost/presentation/weather');
   assert.equal(registered.weather_inspect.catalogMode, 'direct-only');

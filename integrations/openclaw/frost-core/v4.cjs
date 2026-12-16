@@ -119,8 +119,11 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
       if (id === 'frost-mind') {
         tools.allow = union([tools.allow, SESSION_TOOLS, ['ask_user']]);
         tools.deny = tools.deny.filter(name => name !== 'group:sessions');
+        const mindProvider = tools.byProvider?.[localMind] || {};
         tools.byProvider = { ...tools.byProvider, 'llama-voice': { deny: ['*'] },
-          [localVoice]: { deny: ['*'] } };
+          [localVoice]: { deny: ['*'] },
+          [localMind]: { ...mindProvider, alsoAllow: union([mindProvider.alsoAllow,
+            ['weather_inspect', 'outlook_calendar_read', 'presentation_present_widget']]) } };
       }
       else tools.deny = union([tools.deny, SESSION_TOOLS]);
       if (id !== 'hearth') tools.deny = union([tools.deny,
