@@ -504,6 +504,7 @@ function fakeXtts({ up = true } = {}) {
     {
       const runId = '00000000-0000-4000-8000-000000000001';
       const r = await invokeTts({ voice: 'private-tripwire', xtts: 'up',
+        integrations: { localaiTtsUrl: 'http://192.168.1.5:10000/v1/audio/speech' },
         wakeTrace: { runId, mode: 'briefing', kind: 'briefing', text: 'private-tripwire' } });
       const wake = r.logs.filter(row => row[0].startsWith('[WAKE]'));
       eq(wake.length, 2, 'wake synthesis records request and response');
@@ -634,7 +635,12 @@ function fakeXtts({ up = true } = {}) {
 
     // ---- non-Frost voices are untouched by any of this ----
     {
-      const r = await invokeTts({ voice: 'af_heart', xtts: 'up' });
+      const none = await invokeTts({ voice: 'af_heart', xtts: 'up' });
+      eq(none.statusCode, 424, 'a non-Frost voice with no speech service configured is not sent to the inference endpoint');
+      ok(!none.urls.some(u => u.startsWith('http://192.168.1.5:10000')),
+        'the inference endpoint is never used as a speech fallback');
+      const r = await invokeTts({ voice: 'af_heart', xtts: 'up',
+        integrations: { localaiTtsUrl: 'http://192.168.1.5:10000/v1/audio/speech' } });
       ok(!r.urls.some(u => u.startsWith(COQUI_BASE)), 'a non-Frost voice never touches XTTS');
       ok(r.urls.some(u => u.startsWith('http://192.168.1.5:10000')),
         'a non-Frost voice keeps its existing LocalAI routing',
