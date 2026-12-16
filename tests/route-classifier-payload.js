@@ -15,8 +15,9 @@ const root = path.join(__dirname, '..');
 const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const appSource = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
 const routeStart = serverSource.indexOf("app.post('/api/ai/chat'");
+const chatRouteEnd = serverSource.indexOf("\napp.post('/api/frost/voice/events'", routeStart);
 const routeEnd = serverSource.indexOf('\nconst taskVoiceResponses', routeStart);
-assert.ok(routeStart > 0 && routeEnd > routeStart);
+assert.ok(routeStart > 0 && chatRouteEnd > routeStart && routeEnd > chatRouteEnd);
 assert.doesNotMatch(serverSource, /NO_MCP_TOOL|classifyMcpTurn|classifyHomeAssistantTurn|\/v1\/chat\/completions/);
 assert.doesNotMatch(serverSource, /modelWarmer/);
 assert.doesNotMatch(appSource, /doAgentTask\(|fetch\('\/api\/ai\/route'/);
@@ -59,6 +60,8 @@ async function openclaw(options) {
         session = { key: params.key, sessionId: crypto.randomUUID(), agentId: params.agentId };
         return { ok: true, key: params.key, sessionId: session.sessionId, runStarted: false };
       }
+      if (method === 'sessions.patch') return { ok: true, key: params.key,
+        entry: { sessionId: session.sessionId } };
       if (method === 'sessions.messages.subscribe') return {
         subscribed: true, key: params.key, agentId: params.agentId,
         approvalReplay: { sessionKey: params.key, approvals: [], truncated: false },
@@ -98,7 +101,7 @@ async function main() {
     req.sessionID = 'owned-test-session'; req.session = { username: 'owner' }; next();
   });
   const pass = (_req, _res, next) => next();
-  vm.runInNewContext(serverSource.slice(routeStart, routeEnd), {
+  vm.runInNewContext(serverSource.slice(routeStart, chatRouteEnd), {
     app, aiLimiter: pass, requireAuth: pass, AbortController, AbortSignal, crypto,
     DIRECT_CHAT_TIMEOUT_MS: 1000, console, setInterval, clearInterval,
     getGatewayEnv: () => ({}), pkg: { version: 'test' },

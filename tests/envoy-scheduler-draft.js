@@ -28,7 +28,7 @@ const brief = 'ENVOY, create a LinkedIn draft about public data. Marker: draft-m
 
 function claimed(prepared, id = '12345678-1234-4234-9234-123456789abc') {
   return {
-    id, board_slug: board.slug, board_checksum: board.checksum, agent_key: 'envoy',
+    id, board_slug: board.slug, board_checksum: board.checksum, agent_key: prepared.agentKey,
     runtime: 'openclaw', item_id: prepared.itemId, item_label: prepared.itemLabel,
     action_payload: prepared.actionPayload, action_type: 'send',
     authorization_mode: 'prepare', capability: 'linkedin.scheduler.draft',
@@ -116,7 +116,7 @@ async function main() {
   const config = {
     models: { providers: { llama: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:8080/v1',
       models: [{ id: 'local-fixture' }, { id: 'qwen3.8:27b-q4_K_M' }] } } },
-    agents: { entries: { envoy: { model: 'llama/local-fixture' } } },
+    agents: { entries: { atlas: { model: 'llama/local-fixture' } } },
     plugins: { entries: { 'snfx-board-publisher': { llm: {
       allowAgentIdOverride: true, allowedCompletionModels: ['llama/local-fixture'],
     } } } },
@@ -125,7 +125,7 @@ async function main() {
     text: JSON.stringify({ action_id: action.id, board_checksum: action.board_checksum,
       fingerprint: action.action_payload.fingerprint, title: 'Public data',
       final_preview: 'Public data foundations. draft-marker-123', sources: ['https://example.org/report'] }),
-    agentId: 'envoy', provider: 'llama', model: 'local-fixture',
+    agentId: 'atlas', provider: 'llama', model: 'local-fixture',
     execution: { mode: 'isolated-agent-runtime', owner: { kind: 'harness', id: 'openclaw' } },
   };
   await require('./helpers/envoy-draft-bridge')({ source, row: action, config, completion, createEnvoyDraftAdapter });
@@ -144,11 +144,11 @@ async function main() {
     } },
     llm: { async complete(input) {
       models++;
-      assert.equal(input.agentId, 'envoy');
+      assert.equal(input.agentId, 'atlas');
       assert.equal(input.execution.mode, 'isolated-agent-runtime');
       assert.equal(input.execution.timeoutMs, 90000);
       assert.equal(input.maxTokens, 1024);
-      assert.equal(input.reasoning, 'off');
+      assert.equal(input.reasoning, 'xhigh');
       assert.equal(input.messages.length, 1);
       assert.equal(input.messages[0].role, 'user');
       assert.equal(input.tools, undefined);
@@ -173,7 +173,7 @@ async function main() {
     assert.deepEqual([reads, searches, models], before);
   }
   const result = await execute(input);
-  const legacyConfig = { ...config, agents: { list: [{ id: 'envoy', model: { primary: 'llama/local-fixture' } }] } };
+  const legacyConfig = { ...config, agents: { list: [{ id: 'atlas', model: { primary: 'llama/local-fixture' } }] } };
   assert.equal((await createEnvoyDraftAdapter({
     runtime: { ...runtime, config: { current: () => legacyConfig } }, read,
   })(input)).status, 'completed');
@@ -186,7 +186,7 @@ async function main() {
   assert.equal(result.status, 'completed');
   assert.ok(reads >= 8 && searches === 2 && models === 2 && currentCalls >= 8);
   for (const patch of [
-    { agentId: 'atlas' }, { provider: 'remote' }, { model: 'different' },
+    { agentId: 'envoy' }, { provider: 'remote' }, { model: 'different' },
     { provider: 'llama', model: 'qwen3.8:27b-q4_K_M' },
     { execution: { mode: 'direct-provider', owner: { kind: 'provider', id: 'llama' } } },
     { execution: { mode: 'isolated-agent-runtime', owner: { kind: 'harness', id: 'other' } } },
@@ -203,7 +203,7 @@ async function main() {
     ['llama/../invalid', ['llama/../invalid']],
   ]) {
     const denied = structuredClone(config);
-    denied.agents.entries.envoy.model = model;
+    denied.agents.entries.atlas.model = model;
     denied.plugins.entries['snfx-board-publisher'].llm.allowedCompletionModels = allowedCompletionModels;
     const before = [reads, searches, models];
     await assert.rejects(createEnvoyDraftAdapter({
@@ -213,7 +213,7 @@ async function main() {
       'cloud, malformed, mismatched and widened model policies fail before guidance, search or completion');
   }
   const qwenConfig = structuredClone(config);
-  qwenConfig.agents.entries.envoy.model = 'llama/qwen3.8:27b-q4_K_M';
+  qwenConfig.agents.entries.atlas.model = 'llama/qwen3.8:27b-q4_K_M';
   qwenConfig.plugins.entries['snfx-board-publisher'].llm.allowedCompletionModels = ['llama/qwen3.8:27b-q4_K_M'];
   const qwenAdapter = createEnvoyDraftAdapter({
     runtime: { ...runtime, config: { current: () => qwenConfig },
@@ -243,7 +243,7 @@ async function main() {
     let calls = 0;
     const bad = { ...runtime, llm: { complete: async request => {
       calls++;
-      assert.equal(request.reasoning, 'off');
+      assert.equal(request.reasoning, 'xhigh');
       return { ...completion, ...empty };
     } } };
     await assert.rejects(createEnvoyDraftAdapter({ runtime: bad, read })(input), /JSON|result/);
@@ -266,7 +266,7 @@ async function main() {
       lookupImpl: async () => [{ address: '127.0.0.1' }, { address: '8.8.8.8' }],
     })(input), /not_local/);
   }
-  changedConfig.agents.entries.envoy.model = 'llama/different';
+  changedConfig.agents.entries.atlas.model = 'llama/different';
   await assert.rejects(createEnvoyDraftAdapter({
     runtime: { ...runtime, config: { current: () => changedConfig } }, read,
   })(input), /admission|configuration_invalid/);
@@ -274,11 +274,11 @@ async function main() {
   await assert.rejects(createEnvoyDraftAdapter({
     runtime: { ...runtime, config: { current: () => midConfig },
       llm: { complete: async () => {
-        midConfig.agents.entries.envoy.model = 'llama/different';
+        midConfig.agents.entries.atlas.model = 'llama/different';
         return completion;
       } } }, read,
   })(input), /admission/);
-  await assert.rejects(execute({ ...input, action: { ...action, agent_key: 'atlas' } }), /source/);
+  await assert.rejects(execute({ ...input, action: { ...action, agent_key: 'envoy' } }), /source/);
   await assert.rejects(execute({ ...input, action: { ...action, runtime: 'scout' } }), /source/);
   await assert.rejects(execute({ ...input, source: { ...source, board: {
     ...source.board, metadata: { action_runtime: 'openclaw', trust_domain: 'work' },
@@ -663,7 +663,7 @@ async function main() {
     };
     const options = {
       endpoint: 'https://snfx.invalid/api/frost/actions', token: 'x'.repeat(32),
-      workerId: action.claimed_by, agentIds: ['envoy'], capabilities: ['linkedin.scheduler.draft'],
+      workerId: action.claimed_by, agentIds: ['atlas'], capabilities: ['linkedin.scheduler.draft'],
       spoolPath: path.join(spoolDir, 'receipts.jsonl'), prepareLinkedinDraft: authenticatedAdapter,
       execute: async () => { throw new Error('generic subagent drafting is prohibited'); },
       logger: { error: message => errors.push(message) },
