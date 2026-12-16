@@ -1162,6 +1162,39 @@ function memoryRepository() {
     assert.doesNotMatch(JSON.stringify(repository.events), /Private prompt|MUST_NOT_PERSIST/);
   });
 
+  await check('a native turn left unreconciled releases input for the next turn after a grace period', async () => {
+    const crypto = require('crypto');
+    const repository = memoryRepository();
+    repository.getActiveNativeConversationTask = async (owner, conversationId) => [...repository.tasks.values()]
+      .reverse().find(task => task.owner === owner && task.repository_context.nativeAgent.conversationId === conversationId
+        && ['queued', 'running', 'cancellation_requested'].includes(task.status)) || null;
+    const service = createAgentFabric({
+      env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+      readConversation: async () => ({ mode: 'agent' }),
+      adapters: new Map([['openclaw', {
+        capabilities: {}, admitNativeTurn: async () => ({ ok: true }),
+        startNativeTurn: async task => ({ ok: false, code: 'native_timeout', summary: 'Native outcome unknown',
+          nativeSubmission: { runId: task.repository_context.nativeAgent.runId, state: 'submission_unknown' } }),
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const conversationId = crypto.randomUUID();
+    const input = () => ({ mode: 'native-agent', runtimeId: 'openclaw', objective: 'hello',
+      conversationId, turnId: crypto.randomUUID() });
+    const first = await service.createTask(input(), 'alice');
+    await service.executeTask(first.task.id);
+    const stored = repository.tasks.get(first.task.id);
+    assert.equal(stored.status, 'running');
+    stored.updated_at = new Date().toISOString();
+    const early = await service.createTask(input(), 'alice');
+    assert.equal(early.code, 'native_conversation_busy', 'a fresh unknown outcome still blocks the conversation');
+    stored.updated_at = new Date(Date.now() - 60000).toISOString();
+    const next = await service.createTask(input(), 'alice');
+    assert.equal(next.ok, true, 'a stale unknown outcome must not deadlock the conversation');
+    assert.equal(stored.status, 'failed');
+    assert.equal(stored.error_code, 'native_turn_released');
+  });
+
   await check('native answer deltas are task-scoped transient SSE events, never persisted or wildcard-broadcast', async () => {
     const crypto = require('crypto');
     const repository = memoryRepository();
