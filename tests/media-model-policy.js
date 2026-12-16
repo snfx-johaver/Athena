@@ -79,7 +79,7 @@ test('must-fail mutation controls detect fabricated vision and ignored tool refu
 test('server model admission always loads authoritative catalogue and fails closed on errors', async () => {
   const source = fs.readFileSync(require.resolve('../server'), 'utf8');
   const start = source.indexOf('async function validateOpenclawModel(');
-  const end = source.indexOf('\nfunction sendChatModelSelectionError', start);
+  const end = source.indexOf("\napp.get('/api/ai/models'", start);
   assert.ok(start >= 0 && end > start);
   let calls = 0;
   let catalogue = normalizeModels({ models: [row('selected', { input: ['text'] })] });

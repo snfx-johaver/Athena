@@ -715,6 +715,7 @@ export class VoiceController {
     };
     Promise.resolve(this.speak(queued.text, {
       voiceInput: false, confirmPlayback: true, isCurrent,
+      onSpeechOwner: owner => { playback.owner = owner; },
     })).then((confirmed) => {
       playback.complete(!isCurrent() ? 'stale' : confirmed === true ? 'spoken' : 'failed');
     }, (error) => {
@@ -4106,9 +4107,11 @@ export class VoiceController {
 
   async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null, wakeTrace = null,
     maxPlaybackMs = 0, followUpSeconds, confirmPlayback = false, isCurrent = () => true,
+    onSpeechOwner = () => {},
     language = timing ? timing.language : this._speechLanguage } = {}) {
     if (!text) return;
     await this._ackPlayback;
+    if (confirmPlayback && !isCurrent()) return false;
     const audioItemId = 'answer-' + (timing ? (timing.audioItems = (timing.audioItems || 0) + 1) : 1);
     this._audioEvent(timing, 'answer', 'end-of-speech', audioItemId);
     const generation = this._speechGeneration || 0;
@@ -4140,6 +4143,7 @@ export class VoiceController {
     if (!wakeTrace && !voiceInput && !syncText && text.length > 220
         && typeof window !== 'undefined' && window.FrostSpeechChunker && window.FrostSpeechPipeline) {
       const handle = this._createStreamingSpeech({ voiceInput: false, confirmPlayback, isCurrent, language });
+      onSpeechOwner(this._speechOwner);
       handle.feed(text);
       const completed = await handle.finish();
       if (confirmPlayback) return completed === true && generation === (this._speechGeneration || 0)
@@ -4149,6 +4153,7 @@ export class VoiceController {
 
     const speechOwner = {};
     this._speechOwner = speechOwner;
+    onSpeechOwner(speechOwner);
     try {
       this._ttsProviderPin = '';
       this._ttsReportedDegradation = false;

@@ -452,7 +452,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
             : `${params.persona} has no private board publication targets; use its existing Media or Scout destination`);
         }
         const title = target.title;
-        const slug = boardSlug(params.persona, params.boardId);
+        const slug = boardSlug(params.persona, params.boardId, "private");
         const receipt = await request("/boards", {
           ...(params.validate_only === true ? { validate_only: true } : {}), boards: [{
           slug, agent_key: params.persona, title, summary, body_md: body,

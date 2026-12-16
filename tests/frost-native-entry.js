@@ -51,7 +51,7 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
   const nativeAudits = [];
   const taskReads = [];
   const localModel = 'llama/qwen3.8:27b-q4_K_M';
-  const sourceAgentId = handoffSource ? 'hearth' : 'main';
+  const sourceAgentId = handoffSource ? 'frost-mind' : 'main';
   const sourceSessionKey = `agent:${sourceAgentId}:fixture`;
   const sourceSessionId = `physical-${sourceAgentId}-session`;
   const env = { SNFX_NATIVE_AGENT_MODE_ENABLED: String(enabled) };
@@ -464,7 +464,7 @@ async function voiceTransportControl(source, native) {
         current_activity: 'Waiting for local model slot', repository_context: {
           chatModel: 'llama/fixture', nativeAgent: { modelChoice: 'pending',
             envelope: { experience: 'agent' }, chatHandoff: {
-              sourceAgentId: 'hearth', sourceExperience: 'chat', conversationId, targetAgentId: 'nexus',
+              sourceAgentId: 'frost-mind', sourceExperience: 'chat', conversationId, targetAgentId: 'frost-mind',
             } },
         },
       });
@@ -500,12 +500,13 @@ async function voiceTransportControl(source, native) {
   });
   await check('native task tool starts isolated durable work through the actual API and never routes UI intent', async () => {
     const { registerTaskTools } = await import('../integrations/openclaw/snfx-board-publisher/task-tools.mjs');
-    const f = routeFixture();
-    const parent = (await f.post(nativeInput('Do some long research, and keep talking'))).task;
+    const f = routeFixture({ handoffSource: true });
+    const parent = (await f.post({ ...nativeInput('Do some long research, and keep talking'),
+      agentId: 'frost-mind' })).task;
     f.tasks.get(parent.id).status = 'running';
     const native = parent.repository_context.nativeAgent;
     let current = true;
-    const context = { agentId: 'main', sessionKey: native.sessionKey, sessionId: 'physical-parent',
+    const context = { agentId: 'frost-mind', sessionKey: native.sessionKey, sessionId: 'physical-parent',
       assertInvocationCurrent() { if (!current) throw new Error('Revoked'); } };
     const hookContext = { ...context, runId: native.runId };
     let factory;
