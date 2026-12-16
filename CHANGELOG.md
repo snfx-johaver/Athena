@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.121.6](https://github.com/snfx-johaver/Athena/compare/v5.121.5...v5.121.6) (2026-12-16)
+
+
+### Fixed
+
+* **tests:** align regression fixtures with llama-server ([f8b6a72](https://github.com/snfx-johaver/Athena/commit/f8b6a72d19f1bb06ba6c939143fbd149693a180a))
+* **tts:** test speech routing without inference-endpoint fallback ([d9d1e11](https://github.com/snfx-johaver/Athena/commit/d9d1e111156e2bbea6f161d57f90656067afc732))
+
 ## [5.121.5](https://github.com/snfx-johaver/Athena/compare/v5.121.4...v5.121.5) (2026-12-14)
 
 
