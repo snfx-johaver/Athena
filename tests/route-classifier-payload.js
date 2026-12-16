@@ -149,17 +149,22 @@ async function main() {
       assert.match(await response.text(), /Stub Frost answer/);
       assert.equal(gatewayCalls - before, 1, `${surface}: exactly one OpenClaw call`);
       assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
-      assert.equal(lastOptions.agentId, 'frost-voice');
+      assert.equal(lastOptions.agentId, 'frost-mind');
       assert.equal(lastOptions.model, undefined);
       assert.deepEqual(JSON.parse(JSON.stringify(lastOptions.messages)), messages);
       assert.equal(modelServerCalls, 0);
     }
     const physicalKeys = rpc.filter(call => call.method === 'chat.send').map(call => call.params.sessionKey);
     assert.equal(new Set(physicalKeys).size, 2, 'Chat and voice receive fresh physical contexts');
-    assert.ok(physicalKeys.every(key => key.startsWith('agent:frost-voice:')));
-    assert.equal(rpc.filter(call => ['chat.history', 'sessions.patch'].includes(call.method)).length, 0);
-    assert.ok(leases.every(lease => lease.ended && lease.readyCount > 0 && lease.hold === false));
-
+    assert.ok(physicalKeys.every(key => key.startsWith('agent:frost-mind:')));
+    assert.equal(rpc.filter(call => call.method === 'chat.history').length, 0,
+      'fresh Chat turns never read prior native history');
+    const modelResets = rpc.filter(call => call.method === 'sessions.patch');
+    assert.equal(modelResets.length, 2, 'each fresh frost-mind session resets its model preference');
+    assert.ok(modelResets.every(call => call.params.agentId === 'frost-mind'
+      && call.params.key.startsWith('agent:frost-mind:')
+      && typeof call.params.expectedSessionId === 'string'
+      && call.params.model === null));
     const callsBeforeInvalid = gatewayCalls;
     const invalid = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ messages: [{ role: 'system', content: 'Old tool results.' }] }) });
@@ -176,8 +181,17 @@ async function main() {
     const unknown = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ messages: [{ role: 'user', content: 'Unknown outcome control.' }] }) });
     assert.match(await unknown.text(), /native_submission_unknown/);
-    assert.equal(leases.at(-1).hold, true, 'unknown native custody retains the shared lease');
     assert.equal(gatewayCalls, callsBeforeInvalid + 2, 'lost transport is never replayed');
+
+    failAcceptance = 'lost';
+    const leaseControl = await openclaw({
+      agentId: 'frost-voice', reservedRunId: crypto.randomUUID(),
+      sessionId: 'voice-lease-control', liveRequestKey: 'voice-lease-control',
+      messages: [{ role: 'user', content: 'Unknown outcome lease control.' }],
+    });
+    assert.equal(leaseControl.reason, 'native_submission_unknown');
+    assert.equal(leases.at(-1).input.priority, 'live');
+    assert.equal(leases.at(-1).hold, true, 'unknown native custody retains the shared lease');
 
     const voiceUrl = url.replace('/api/ai/chat', `/api/frost/tasks/${taskId}/voice-response`);
     const voiceBody = { conversationId: voiceTask.repository_context.nativeAgent.conversationId,
@@ -200,8 +214,8 @@ async function main() {
   } finally { await new Promise(resolve => listener.close(resolve)); }
 
   const conversationId = crypto.randomUUID();
-  const logical = { mode: 'agent', native_agent_id: 'frost-voice',
-    native_session_key: sessionKeyFor('logical', 'frost-voice'), native_session_id: 'logical-physical',
+  const logical = { mode: 'agent', native_agent_id: 'frost-mind',
+    native_session_key: sessionKeyFor('logical', 'frost-mind'), native_session_id: 'logical-physical',
     dialogue: Array.from({ length: 16 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: `Dialogue ${index}` })) };
   const makeContext = turnId => nativeAgentContext({
     objective: 'Current unchanged request.', mode: 'native-agent', experience: 'chat', conversationId, turnId,
@@ -209,7 +223,7 @@ async function main() {
   const first = (await makeContext(crypto.randomUUID())).context.nativeAgent;
   const second = (await makeContext(crypto.randomUUID())).context.nativeAgent;
   assert.ok(validNativeBinding(first));
-  assert.equal(first.agentId, 'frost-voice');
+  assert.equal(first.agentId, 'frost-mind');
   assert.notEqual(first.sessionKey, logical.native_session_key);
   assert.notEqual(first.sessionKey, second.sessionKey);
   assert.equal(first.conversationId, conversationId);
@@ -251,7 +265,7 @@ async function main() {
     const before = gatewayCalls;
     assert.equal((await realtime.runAgentTurn({ messages: [{ role: 'user', content: `Voice ${turn}` }] })).ok, true);
     assert.equal(gatewayCalls - before, 1);
-    assert.equal(lastOptions.agentId, 'frost-voice');
+    assert.equal(lastOptions.agentId, 'frost-mind');
     assert.equal(lastOptions.messages.length, 2 * turn + 1);
     assert.equal(lastOptions.liveRequestKey, 'realtime-logical');
     realtimeKeys.push(lastOptions.sessionId);
