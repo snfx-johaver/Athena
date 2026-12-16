@@ -61,6 +61,11 @@ async function main() {
   const explicitNewKey = applicationSettingsPatch(changedEndpoint, { llamaKey: 'fixture-new-key' }, {});
   assert.equal(applicationKey(explicitNewKey, {}), 'fixture-new-key');
   assert.throws(() => applicationEndpoint({ ...configured, localInferenceProvider: 'llama' }, {}), /alias_mismatch/);
+  const stored = { llamaUrl: 'http://models.example:8080', localInferenceProvider: 'llama' };
+  assert.equal(applicationEndpoint(stored, { LOCALAI_BASE_URL: 'http://old.example:9000' }), 'http://models.example:8080',
+    'a stale legacy environment alias must not override the stored canonical endpoint');
+  assert.throws(() => applicationEndpoint({ localInferenceProvider: 'llama', llamaUrl: '' },
+    { LLAMA_BASE_URL: 'http://models.example:8080', LOCALAI_BASE_URL: 'http://old.example:9000' }), /alias_mismatch/);
   const configuredPublic = structuredClone(resolved);
   configuredPublic.config.models.providers.llama.baseUrl = applicationEndpoint(configured, {});
   assert.equal(await localModel('llama/local-model', configuredPublic,
