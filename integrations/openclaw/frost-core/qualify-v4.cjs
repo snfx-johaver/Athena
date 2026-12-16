@@ -84,6 +84,7 @@ async function offlineControls() {
     echo: { skills: ['voice-quality'] }, curator: { tools: { allow: ['media__get_library'] } },
     envoy: { skills: ['envoy-linkedin'] },
   } }, models: { providers: {} }, tools: { toolSearch: { mode: 'directory' } },
+  plugins: { entries: { 'snfx-board-publisher': { config: { greetingModelRouting: true } } } },
   bindings: [{ agentId: 'main', match: { channel: 'signal' } }] };
   const options = { mindUrl: 'http://127.0.0.1:8081/v1', voiceUrl: 'http://127.0.0.1:8082/v1',
     embeddingUrl: 'http://127.0.0.1:8083/v1', frontierModel: 'github-copilot/gpt-5.3-codex' };
@@ -102,6 +103,10 @@ async function offlineControls() {
   assert.deepEqual(local.tools.toolSearch, source.tools.toolSearch,
     'a voice profile must not disable shared Gateway catalog discovery');
   assert.equal(local.agents.entries['frost-mind'].thinkingDefault, 'off');
+  assert.deepEqual(local.agents.entries['frost-mind'].model,
+    { primary: 'llama/qwen3.8-27b', fallbacks: [] });
+  assert.equal(local.models.providers.llama.models[0].compat.thinkingFormat, 'qwen-chat-template');
+  assert.equal(local.plugins.entries['snfx-board-publisher'].config.greetingModelRouting, false);
   assert.equal(local.agents.defaults.subagents.thinking, 'high');
   assert.deepEqual(local.agents.entries['frost-mind'].tools.byProvider['llama-voice'], { deny: ['*'] });
   assert.throws(() => configureV4(local, { ...options, mode: 'frontier' }));
@@ -127,6 +132,13 @@ async function offlineControls() {
     logger: { error() {}, info(message) { greetingLogs.push(message); } } });
   const greetingContext = { agentId: 'frost-mind', trigger: 'user',
     runId: 'greeting', sessionKey: 'agent:frost-mind:original', sessionId: 'original' };
+  const fallbackHooks = {};
+  registerVoiceProfile({ runtime: { config: { current: () => local } },
+    on(name, handler) { fallbackHooks[name] = handler; }, logger: { error() {} } });
+  assert.equal(fallbackHooks.before_model_resolve({ prompt: 'hoi Frost' }, greetingContext), undefined);
+  assert.equal(fallbackHooks.before_prompt_build({ prompt: 'hoi Frost', messages: [] }, greetingContext), undefined);
+  assert.equal(fallbackHooks.before_model_request({ provider: 'llama', model: 'qwen3.8-27b',
+    runtime: 'embedded', requestKind: 'turn', payload: {} }, greetingContext), undefined);
   for (const phrase of [' Hoi Frost! ', 'HELLO', 'dankjewel', 'how are you']) {
     assert(greetingPhrase(phrase));
   }
