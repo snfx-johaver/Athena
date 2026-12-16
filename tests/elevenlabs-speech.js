@@ -9,7 +9,10 @@ const speech = require('../lib/elevenlabsSpeech');
 const azure = require('../lib/azureSpeech');
 const { resolveEffectiveTtsRoute, resolveEffectiveSttRoute, speechLatencyMetadata } = require('../lib/ttsProvider');
 const { bindClientAbandonment } = require('../lib/clientAbandonment');
-const { transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage } = require('../lib/transcriptionLanguage');
+const {
+  transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage,
+  detectedSpeechLanguage, ttsLanguage,
+} = require('../lib/transcriptionLanguage');
 const { assessTranscription } = require('../lib/speechEvidence');
 const { sanitiseAcoustics, sanitiseTurnSource } = require('../lib/turnAcoustics');
 const root = path.resolve(__dirname, '..');
@@ -35,6 +38,7 @@ function route(method, url, additions = {}) {
     Buffer, AbortController, AbortSignal, performance, speechLatencyMetadata, process: { env: {} },
     elevenlabsSpeech: speech, azureSpeech: azure, bindClientAbandonment,
     STT_TIMEOUT_MS: 30000, transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage,
+    detectedSpeechLanguage, ttsLanguage,
     assessTranscription, sanitiseAcoustics, sanitiseTurnSource,
     previewText: text => text, logger: { info() {}, withoutVoiceText: require('../lib/logger').withoutVoiceText },
     console: { log() {}, error() {}, warn() {} },
