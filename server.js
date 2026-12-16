@@ -8169,8 +8169,8 @@ const modelWarmer = createModelWarmer({
     dataDir: DATA_DIR,
     clientVersion: pkg.version,
   }), {
-    baseUrl: process.env.ATHENA_LLAMA_WARMER_BASE_URL,
-    apiKey: process.env.ATHENA_LLAMA_WARMER_API_KEY,
+    baseUrl: process.env.ATHENA_LLAMA_WARMER_BASE_URL || getLocalAIBase(),
+    apiKey: process.env.ATHENA_LLAMA_WARMER_API_KEY || getLocalAIKey(),
   }),
   onResult: (r) => {
     const report = {
