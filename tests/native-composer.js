@@ -249,8 +249,8 @@ async function main() {
   assert.equal(thinking.hidden, true, 'A fixed reasoning level is not a dropdown choice');
   assert.equal(thinkingPicker.hidden, true);
   const modelOptions = [
-    ['', 'Auto'], ['vllm/first', 'Local first'], ['github-copilot/frontier', 'Frontier'],
-    ['vllm/second', 'Local second'],
+    ['', 'Auto'], ['llama/first', 'Local first'], ['github-copilot/frontier', 'Frontier'],
+    ['llama/second', 'Local second'],
   ].map(([value, name]) => Object.assign(node('option', ''), { value, textContent: name, title: value }));
   select.append(...modelOptions);
   select.value = '';
@@ -269,7 +269,7 @@ async function main() {
   composer.setEffectiveModel('github-copilot/frontier');
   assert.equal(indicator.textContent, 'Frontier');
   manual.click();
-  assert.equal(select.value, 'vllm/first');
+  assert.equal(select.value, 'llama/first');
   assert.equal(indicator.textContent, 'Local');
   assert.equal(modelPicker.hidden, false);
   const modelTrigger = panel.querySelector('.frost-model-trigger');
@@ -289,13 +289,13 @@ async function main() {
   select.dispatchEvent(escape);
   assert.equal(select.hidden, true);
   assert.equal(doc.activeElement, modelTrigger);
-  select.value = 'vllm/second';
+  select.value = 'llama/second';
   composer.syncModels();
   auto.click();
   assert.equal(select.value, '');
   assert.equal(modelPicker.hidden, true);
   manual.click();
-  assert.equal(select.value, 'vllm/second', 'Manual restores the last available model in this experience');
+  assert.equal(select.value, 'llama/second', 'Manual restores the last available model in this experience');
   select.value = '';
   composer.syncModels({ experience: 'code', autoModel: '' });
   composer.setEffectiveModel('');
@@ -313,7 +313,7 @@ async function main() {
   assert.equal(manual.disabled, true);
   assert.equal(auto.disabled, true);
   composer.setBusy(false);
-  assert.deepEqual(modelChanges, ['vllm/first', 'github-copilot/frontier', '', 'vllm/second'],
+  assert.deepEqual(modelChanges, ['llama/first', 'github-copilot/frontier', '', 'llama/second'],
     'Auto/Manual routes through the existing canonical model change event');
   select.replaceChildren(modelOptions[0]);
   select.value = '';
@@ -340,24 +340,24 @@ async function main() {
   modelOptions[1].disabled = false;
   select.replaceChildren(...modelOptions);
   select.value = '';
-  composer.setEffectiveModel('vllm/second');
+  composer.setEffectiveModel('llama/second');
   composer.syncModels({ accountScope: 'second', error: '' });
   assert.equal(indicator.textContent, 'Pending', 'A different account cannot inherit the last runtime model indicator');
   manual.click();
-  assert.equal(select.value, 'vllm/first', 'A different account cannot inherit remembered manual selections');
+  assert.equal(select.value, 'llama/first', 'A different account cannot inherit remembered manual selections');
   select.replaceChildren(modelOptions[0]);
   select.value = '';
   composer.syncModels({ error: '' });
-  select.value = 'vllm/first';
+  select.value = 'llama/first';
   composer.syncModels({ models: [{ id: 'private/local', name: 'Private model', dataBoundary: 'local' }] });
-  composer.setEffectiveModel('vllm/second');
+  composer.setEffectiveModel('llama/second');
   composer.setBusy(true);
   assert.equal(indicator.textContent, 'Routing...', 'A new request cannot inherit a previously reported model');
   const routing = (model, sequence, overrides = {}) => composer.applyRuntimeProgress({
     code: 'native_model_selected', purpose: 'interactive_chat', callerComponent: 'openclawConversation',
     runtimeRunId: 'current-run', correlationId: 'current-run', modelSequence: sequence, model, ...overrides,
   }, 'current-run');
-  routing('vllm/first', 0);
+  routing('llama/first', 0);
   assert.equal(indicator.textContent, 'Local', 'The running request updates before any final reply');
   assert.equal(indicator.getAttribute('data-location'), 'local');
   composer.setBusy(true);
@@ -369,13 +369,13 @@ async function main() {
   for (const overrides of [
     { runtimeRunId: 'foreign-run' }, { correlationId: 'foreign-run' },
     { purpose: 'background' }, { callerComponent: 'untrusted' }, { code: 'tool_started' },
-    { model: 'not-qualified' }, { model: 'vllm/bad\nmodel' }, { modelSequence: 0 },
+    { model: 'not-qualified' }, { model: 'llama/bad\nmodel' }, { modelSequence: 0 },
     { modelSequence: 1 }, { modelSequence: -1 }, { modelSequence: undefined },
   ]) {
-    routing('vllm/first', 2, overrides);
+    routing('llama/first', 2, overrides);
     assert.equal(indicator.textContent, 'Frontier', 'Foreign, malformed and stale updates cannot claim local execution');
   }
-  composer.setEffectiveModel('vllm/first');
+  composer.setEffectiveModel('llama/first');
   assert.equal(indicator.textContent, 'Frontier', 'Conversation metadata cannot overwrite live runtime routing');
   routing('private/local', 2);
   assert.equal(indicator.textContent, 'Local', 'Explicit local catalogue boundaries remain supported');

@@ -287,7 +287,7 @@ function harness(responses, options = {}) {
       getLocalAIBase: () => 'http://offline.invalid', getLocalAIKey: () => '',
       getReasoningEffort: () => 'high', mcpUpstreamChunks: () => null,
       console: { log: value => optionLogs.push(value) },
-      fetch: async (_url, init) => {
+      fetchLocalInference: async (_base, _route, init) => {
         requests.push(JSON.parse(init.body));
         const response = { ok: status === 200, status };
         status = 200;

@@ -22,10 +22,12 @@ function shippedFunction(source, name, indent = '') {
   return match[0];
 }
 
+const llamaConnection = require('../lib/llamaConnection');
+
 function endpointContract(source) {
   const integrations = {};
   const env = {};
-  const context = vm.createContext({ readJSON: () => ({ integrations }), process: { env } });
+  const context = vm.createContext({ readJSON: () => ({ integrations }), process: { env }, applicationEndpoint: llamaConnection.applicationEndpoint });
   const endpoints = [
     ['getLocalAIBase', 'localaiUrl', 'LOCALAI_BASE_URL'],
     ['getConfiguredLocalAIBase', 'localaiUrl', 'LOCALAI_BASE_URL'],
@@ -131,7 +133,7 @@ async function main() {
     let handler;
     const context = vm.createContext({
       app: { [method]: (...args) => { handler = args.at(-1); } },
-      requireAuth() {}, aiLimiter() {}, transcribeLimiter() {},
+      requireAuth() {}, aiLimiter() {}, transcribeLimiter() {}, ...llamaConnection,
       getLocalAIBase: () => '', getLocalAIKey: () => '', getSearxngBase: () => '',
       getSttBase: () => '', getCoquiTtsUrl: () => '', getKokoroTtsUrl: () => '',
       getSttRoute: () => speechMode || 'local', getTtsRoute: () => speechMode || 'coqui',

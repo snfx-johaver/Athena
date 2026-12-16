@@ -167,7 +167,7 @@ async function main() {
       { source_type: 'frost_board', source_id: 'old-work', visibility: 'private',
         metadata: { agent_key: 'atlas', producer: ' SCOUT ' } },
     ];
-    const config = { localaiUrl: 'https://embedding.invalid', embeddingModel: 'fixture', embeddingDimensions: 3,
+    const config = { localaiUrl: 'http://127.0.0.1:8080', embeddingModel: 'fixture', embeddingDimensions: 3,
       db: { async query(sql) {
         assert.match(sql, /source_type <> 'frost_board'/);
         return { rows: stored };
