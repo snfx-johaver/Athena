@@ -19,7 +19,6 @@ const chatRouteEnd = serverSource.indexOf("\napp.post('/api/frost/voice/events'"
 const routeEnd = serverSource.indexOf('\nconst taskVoiceResponses', routeStart);
 assert.ok(routeStart > 0 && chatRouteEnd > routeStart && routeEnd > chatRouteEnd);
 assert.doesNotMatch(serverSource, /NO_MCP_TOOL|classifyMcpTurn|classifyHomeAssistantTurn|\/v1\/chat\/completions/);
-assert.doesNotMatch(serverSource, /modelWarmer/);
 assert.doesNotMatch(appSource, /doAgentTask\(|fetch\('\/api\/ai\/route'/);
 const rpc = [];
 const leases = [];

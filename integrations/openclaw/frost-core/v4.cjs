@@ -49,7 +49,7 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
   if (mode !== 'local') throw new Error('The v4 release candidate requires local mode with FORGE on explicit frontier');
   if (voiceModel !== 'qwen3-4b-instruct-2507') throw new Error('Recovery requires Qwen3-4B-Instruct-2507');
   if (typeof frontierModel !== 'string' || !/^[a-z0-9_-]+\/[^/\s]+$/i.test(frontierModel)
-      || /^(?:ollama|llama|llama-voice|llama-embed|vllm)\//i.test(frontierModel)) {
+      || /^(?:llama|llama-voice|llama-embed|vllm)\//i.test(frontierModel)) {
     throw new Error('An explicit configured frontier provider/model is required');
   }
   const config = structuredClone(source);

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { posix } from "node:path";
 
 const require = createRequire(import.meta.url);
-const { validateSource, parseDraftResult } = require("../../../lib/envoyDraftContract");
+const { isLocalDraftModel, validateSource, parseDraftResult } = require("../../../lib/envoyDraftContract");
 const { publicUrl } = require("../../../lib/envoyPreviewResult");
 const hash = text => createHash("sha256").update(text, "utf8").digest("hex");
 
