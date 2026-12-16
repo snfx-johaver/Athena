@@ -8608,6 +8608,17 @@ async function loadLocalChatModels(signal, options = {}) {
   }
 }
 
+async function resolveNativeLocalModel(model) {
+  const connection = await connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+    scopes: ['operator.read'], clientDisplayName: 'Athena local model endpoint admission',
+  });
+  try {
+    return await admitLocalNativeModel(model, await connection.request('config.get', {}),
+      { configuredEndpoint: getLocalAIBase() });
+  } finally { await connection.stop(); }
+}
+
 async function validateOpenclawModel(model, agentId = 'main', signal, requirements = {}) {
   try {
     openclawModelRoute(model);
