@@ -54,11 +54,60 @@ function readPrivateJson(file) {
   }
 }
 
-function check(root = path.resolve(__dirname, '..'), configPath, optionsPath) {
+function readRetirementJson(file) {
+  try {
+    const text = fs.readFileSync(file, 'utf8');
+    return { text, value: JSON.parse(text) };
+  } catch {
+    throw new Error('Cannot read private retirement configuration');
+  }
+}
+
+function assertRetirementInputs(config, options, composePaths, envPaths) {
+  const contents = [config.text, JSON.stringify(config.value)];
+  if (options) contents.push(options.text, JSON.stringify(options.value));
+  const yaml = require('yaml');
+  for (const file of composePaths) {
+    let content;
+    try { content = fs.readFileSync(file, 'utf8'); }
+    catch { throw new Error('Cannot read a private retirement input'); }
+    if (!content.trim()) throw new Error('A private retirement input is empty');
+    contents.push(content);
+    try {
+      const parsed = yaml.parse(content);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+          || !parsed.services || typeof parsed.services !== 'object' || Array.isArray(parsed.services)
+          || !Object.keys(parsed.services).length) throw new Error('Invalid Compose services');
+      contents.push(JSON.stringify(parsed));
+    } catch {
+      throw new Error('Invalid private retirement Compose input');
+    }
+  }
+  for (const file of envPaths) {
+    let content;
+    try { content = fs.readFileSync(file, 'utf8'); }
+    catch { throw new Error('Cannot read a private retirement input'); }
+    if (!content.trim()) throw new Error('A private retirement input is empty');
+    contents.push(content);
+  }
+  if (contents.some(content => forbidden.test(content))) {
+    throw new Error('Retired backend reference found in private retirement inputs');
+  }
+}
+
+function check(root = path.resolve(__dirname, '..'), configPath, optionsPath, retirement) {
   assertControls();
   if (configPath) {
-    const options = optionsPath ? readPrivateJson(optionsPath) : {};
-    assertModelSources(readPrivateJson(configPath), options.modelSources);
+    if (retirement) {
+      const config = readRetirementJson(configPath);
+      const options = optionsPath ? readRetirementJson(optionsPath) : null;
+      assertRetirementInputs(config, options, retirement.compose, retirement.env);
+      try { assertModelSources(config.value, options?.value?.modelSources); }
+      catch { throw new Error('Invalid private model-source configuration'); }
+    } else {
+      const options = optionsPath ? readPrivateJson(optionsPath) : {};
+      assertModelSources(readPrivateJson(configPath), options.modelSources);
+    }
   }
   const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
     { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
@@ -71,17 +120,32 @@ function check(root = path.resolve(__dirname, '..'), configPath, optionsPath) {
     });
   const failures = inspect(records);
   if (failures.length) throw new Error('Retired backend references remain in: ' + failures.join(', '));
-  console.log('Model source gate passed; only docs/, CHANGELOG.md and checker self are excluded.');
+  console.log('Model source gate passed; only docs/, CHANGELOG.md and checker self are excluded.'
+    + (retirement ? ' Supplied private retirement inputs passed.' : ' Private retirement inputs were not checked.'));
 }
 
 if (require.main === module) {
   try {
     const args = process.argv.slice(2);
-    if (args.length && !((args.length === 2 || args.length === 4) && args[0] === '--config'
-        && (args.length !== 4 || args[2] === '--options'))) {
-      throw new Error('Usage: check-model-source.cjs [--config private-config.json [--options private-options.json]]');
+    let config, options, retirement = false;
+    const compose = [], env = [];
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
+      if (arg === '--retirement' && !retirement) { retirement = true; continue; }
+      if (!['--config', '--options', '--compose', '--env'].includes(arg)
+          || !args[i + 1] || args[i + 1].startsWith('--')) throw new Error('Invalid model-source arguments');
+      const value = args[++i];
+      if (arg === '--config' && !config) config = value;
+      else if (arg === '--options' && !options) options = value;
+      else if (arg === '--compose') compose.push(value);
+      else if (arg === '--env') env.push(value);
+      else throw new Error('Invalid model-source arguments');
     }
-    check(undefined, args[1], args[3]);
+    if ((options && !config) || (retirement && (!config || !compose.length || !env.length))
+        || (!retirement && (compose.length || env.length))) {
+      throw new Error('Invalid model-source arguments');
+    }
+    check(undefined, config, options, retirement ? { compose, env } : null);
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
 
