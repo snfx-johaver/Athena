@@ -146,7 +146,9 @@ node integrations/openclaw/frost-core/target.cjs resolved-private.json private-o
 Run on the host that can read the original workspaces. Options explicitly name
 `runtimeRoot` (a new `/home/node/.openclaw/frost-native-*` directory), `mindUrl`,
 `voiceUrl`, `embeddingUrl` (OpenAI-compatible `/v1` URLs), `frontierModel`,
-`mode` (`local` or `frontier`), optional explicit `voiceModel`
+`modelCatalogs` (the private JSON output of `openclaw models list --all
+--agent <id> --json`, keyed by agent ID), optional `modelSources` per-agent
+choices, `mode` (`local`), optional explicit `voiceModel`
 (`qwen3-4b-instruct-2507` only), and either private `guidance` containing both
 `FROST.md`/`VOICE.md` or `useGenericGuidance: true`. Keep all options, generated
 configuration and manifests private; generation is not activation. Native auth
@@ -157,6 +159,20 @@ Stale skill collisions fail instead of silently choosing a version.
 and `llama-embed/nomic-embed`. Voice has a **4096-token** model context (the
 8192 server context is shared across two slots); 27B requests have a 32768-token
 configured context. Per-agent native `params.maxTokens` is 1024, voice 512.
+FORGE's primary and utility use the same explicit frontier model, validated
+against the available models in the FORGE catalog. The provider may use native
+auth profiles rather than a `models.providers` entry. Other agents default to
+local models. An owner may manually set a frontier primary or utility and opt
+that agent in using `modelSources: { "<agent-id>": "frontier" }` in the
+private options file. Keep that file for regeneration: the generator preserves
+the selection only when the opt-in remains present and that agent's catalog
+lists the model as available. This separate option is necessary because stock
+OpenClaw rejects unknown `modelSource` fields. Existing native model allowlists
+alone never opt an agent in or switch its model. Frontier fallbacks are rejected.
+`npm run check:model-source -- --config <private-config.json> --options
+<private-options.json>` checks a candidate without printing its contents.
+Legacy `main` retains its configured native memory-search setting, including an
+explicitly disabled setting.
 Background thinking is `xhigh`, live thinking `low`, voice always `off`.
 Installed stock 2026.12.5 rejects `agents.defaults.contextTokens` and per-agent
 `subagents.maxSpawnDepth`; do not add them. Depth 2 belongs under
@@ -171,8 +187,9 @@ registers an ATHENA model-admission handler or calls the
 `before_model_request` hook remains responsible only for bounded greeting
 payloads; it does not coordinate or queue model calls.
 
-Only the administrator changes global mode. Every agent uses the selected
-frontier model in frontier mode; FORGE always uses it. No automatic fallback.
+Only the administrator changes an agent's model choice. FORGE always uses
+frontier; all other agents require the explicit per-agent policy above.
+No automatic frontier fallback.
 The graph worker's independently owned extraction/embedding settings stay local.
 The before-tool hook blocks delegation model/provider overrides. Voice may
 spawn only `frost-mind`; mind may spawn only the six personas. Other agents have

@@ -87,7 +87,8 @@ async function offlineControls() {
   plugins: { entries: { 'snfx-board-publisher': { config: { greetingModelRouting: true } } } },
   bindings: [{ agentId: 'main', match: { channel: 'signal' } }] };
   const options = { mindUrl: 'http://127.0.0.1:8081/v1', voiceUrl: 'http://127.0.0.1:8082/v1',
-    embeddingUrl: 'http://127.0.0.1:8083/v1', frontierModel: 'github-copilot/gpt-5.3-codex' };
+    embeddingUrl: 'http://127.0.0.1:8083/v1', frontierModel: 'github-copilot/gpt-5.3-codex',
+    modelCatalogs: { forge: { models: [{ key: 'github-copilot/gpt-5.3-codex', available: true }] } } };
   const local = configureV4(source, options);
   assert.equal(Object.keys(local.agents.entries).length, 13);
   assert.equal(Object.keys(source.agents.entries).length, 7, 'source must not be mutated');
@@ -107,7 +108,7 @@ async function offlineControls() {
     { primary: 'llama/qwen3.8-27b', fallbacks: [] });
   assert.equal(local.models.providers.llama.models[0].compat.thinkingFormat, 'qwen-chat-template');
   assert.equal(local.plugins.entries['snfx-board-publisher'].config.greetingModelRouting, false);
-  assert.equal(local.agents.defaults.subagents.thinking, 'high');
+  assert.equal(local.agents.defaults.subagents.thinking, 'off');
   assert.deepEqual(local.agents.entries['frost-mind'].tools.byProvider['llama-voice'], { deny: ['*'] });
   assert.throws(() => configureV4(local, { ...options, mode: 'frontier' }));
   assert.throws(() => configureV4(source, { ...options, mode: 'auto' }));

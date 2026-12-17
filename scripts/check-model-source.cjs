@@ -3,6 +3,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { assertModelSources } = require('../integrations/openclaw/frost-core/model-sources.cjs');
+const { configureV4 } = require('../integrations/openclaw/frost-core/v4.cjs');
 
 const forbidden = /ollama|:\s*11434\b|\b[\w-]*port["']?\s*[:=]\s*["']?11434\b/i;
 const self = 'scripts/check-model-source.cjs';
@@ -26,10 +28,38 @@ function assertControls() {
   assert.deepEqual(inspect([{ file: 'lib/control.js', content: 'http://localhost:8080/v1' },
     { file: 'mesh.json', content: '[11434,0.11434,1]' },
     { file: 'integrity.lock', content: 'abcdef11434fedcba' }]), []);
+
+  const ref = 'github-copilot/coding-fixture';
+  const generated = configureV4({ agents: { defaults: {}, entries: { main: {}, grid: {} } },
+    models: { providers: {} } }, {
+    mindUrl: 'http://127.0.0.1:8081/v1', voiceUrl: 'http://127.0.0.1:8082/v1',
+    embeddingUrl: 'http://127.0.0.1:8083/v1', frontierModel: ref,
+    modelCatalogs: { forge: { models: [{ key: ref, available: true }] } },
+  });
+  assertModelSources(generated);
+  const bad = structuredClone(generated);
+  bad.agents.entries.grid.model = { primary: ref };
+  bad.agents.entries.grid.modelPolicy = { allow: [ref] };
+  assert.throws(() => assertModelSources(bad), /requires an explicit manual/);
+  assertModelSources(bad, { grid: 'frontier' });
+  bad.agents.entries.forge.utilityModel = { primary: 'frontier/placeholder' };
+  assert.throws(() => assertModelSources(bad, { grid: 'frontier' }), /Invalid model reference/);
 }
 
-function check(root = path.resolve(__dirname, '..')) {
+function readPrivateJson(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (error) {
+    if (error instanceof SyntaxError) throw new Error('Invalid private config JSON');
+    throw error;
+  }
+}
+
+function check(root = path.resolve(__dirname, '..'), configPath, optionsPath) {
   assertControls();
+  if (configPath) {
+    const options = optionsPath ? readPrivateJson(optionsPath) : {};
+    assertModelSources(readPrivateJson(configPath), options.modelSources);
+  }
   const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
     { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
   if (!files.length) throw new Error('Source enumeration is empty');
@@ -45,7 +75,14 @@ function check(root = path.resolve(__dirname, '..')) {
 }
 
 if (require.main === module) {
-  try { check(); } catch (error) { console.error(error.message); process.exitCode = 1; }
+  try {
+    const args = process.argv.slice(2);
+    if (args.length && !((args.length === 2 || args.length === 4) && args[0] === '--config'
+        && (args.length !== 4 || args[2] === '--options'))) {
+      throw new Error('Usage: check-model-source.cjs [--config private-config.json [--options private-options.json]]');
+    }
+    check(undefined, args[1], args[3]);
+  } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
 
 module.exports = { check, inspect, assertControls };

@@ -36,6 +36,26 @@ const { pathToFileURL } = require('node:url');
   assert.equal(withContext.handled, true, 'appended working context does not defeat the template');
   const tagged = await handler({ cleanedBody: 'wat voor weer is het qa-5122' }, ctx);
   assert.equal(tagged.handled, true, 'a trailing test tag does not defeat the template');
+  for (const text of [
+    'Wat voor weer is het? qa-5122',
+    'Wat voor weer is het qa-5122?',
+    'What is the weather? QA-5122 run-42!',
+  ]) {
+    const result = await handler({ cleanedBody: text }, ctx);
+    assert.equal(result?.handled, true, `punctuation and trailing tags are accepted: ${text}`);
+  }
+  const fetchesBeforeNegativeCases = fetches;
+  for (const text of [
+    'what is the weather tomorrow qa-5122?',
+    'what is the weather qa-5122 in London?',
+    'what is the weather qa-5122extra?',
+    'what is the weather forecasting-5122?',
+    'what is the weather qa-5122? tomorrow',
+  ]) {
+    assert.equal(await handler({ cleanedBody: text }, ctx), undefined,
+      `non-tag or substantive trailing text goes to the model: ${text}`);
+  }
+  assert.equal(fetches, fetchesBeforeNegativeCases, 'unmatched questions do not fetch weather');
 
   assert.equal(await handler({ cleanedBody: "what's on my calendar tomorrow" }, ctx), undefined,
     'calendar questions go to the model, which reads outlook_calendar_read');

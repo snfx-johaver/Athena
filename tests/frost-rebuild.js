@@ -35,7 +35,8 @@ const PREVIOUS_NEXUS_COMMUNICATION_GUIDANCE = [
 ].join(' ');
 
 const V4_OPTIONS = { mindUrl: 'http://mind.example.test:8081/v1', voiceUrl: 'http://voice.example.test:8082/v1',
-  embeddingUrl: 'http://embed.example.test:8083/v1', frontierModel: 'cloud/frontier-fixture' };
+  embeddingUrl: 'http://embed.example.test:8083/v1', frontierModel: 'cloud/frontier-fixture',
+  modelCatalogs: { forge: { models: [{ key: 'cloud/frontier-fixture', available: true }] } } };
 
 const fixture = {
   gateway: { port: 18789, auth: { token: 'fixture-old-gateway-token' } },
@@ -782,6 +783,7 @@ check('complete native target preserves connections but replaces active guidance
   assert.equal(target.config.agents.entries['frost-voice'].model.primary, 'llama-voice/qwen3-4b-instruct-2507');
   assert.equal(target.config.agents.entries['frost-mind'].model.primary, 'llama/qwen3.8-27b');
   assert.equal(target.config.agents.entries.forge.model.primary, V4_OPTIONS.frontierModel);
+  assert.equal(target.config.agents.entries.forge.utilityModel.primary, V4_OPTIONS.frontierModel);
   assert.deepEqual(target.config.agents.defaults.model.fallbacks, [], 'No automatic frontier fallback');
   assert.equal(target.config.talk.agentId, 'frost-mind');
   assert.equal(target.config.talk.provider, 'existing-voice');
@@ -805,8 +807,8 @@ check('complete native target preserves connections but replaces active guidance
   assert.equal(target.config.memory.search.remote.baseUrl, V4_OPTIONS.embeddingUrl);
   assert.equal(target.config.plugins.slots.memory, source.plugins.slots.memory);
   assert.deepEqual(target.config.agents.entries['frost-mind'].memory.search.enabled, true);
-  assert.equal(target.config.agents.entries.main.memory.search.enabled, false,
-    'Only frost-mind keeps native memory search');
+  assert.equal(target.config.agents.entries.main.memory.search.enabled, true,
+    'Legacy main retains its configured native memory search');
   assert.deepEqual(target.config.plugins.entries['snfx-private-instruction-guidance'],
     source.plugins.entries['snfx-private-instruction-guidance']);
   assert.equal(target.config.plugins.entries['existing-integration'].config.credential, 'fixture-plugin-credential');
