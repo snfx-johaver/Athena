@@ -64,7 +64,7 @@ const { createChatHistoryRepository } = require('../migrate/chatHistoryRepositor
     const create = async (service, conversationId) => {
       if (!conversationId) conversationId = (await history.create('alice', { mode: 'agent', provider: 'openclaw' })).id;
       const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
-        conversationId, turnId: crypto.randomUUID(), objective: 'Original user intent' }, 'alice');
+        conversationId, experience: 'agent', turnId: crypto.randomUUID(), objective: 'Original user intent' }, 'alice');
       assert.equal(created.ok, true, JSON.stringify(created));
       return created.task;
     };

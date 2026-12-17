@@ -11,24 +11,28 @@ const { spawnSync } = require('node:child_process');
 const { PGlite } = require('@electric-sql/pglite');
 const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
 
-function plant(moduleName, before, after) {
+function plant(moduleName, ...edits) {
   const file = require.resolve(moduleName);
-  const source = fs.readFileSync(file, 'utf8');
-  assert.equal(source.split(before).length, 2, 'Continuity mutation must match exactly once');
+  let source = fs.readFileSync(file, 'utf8');
+  for (const [before, after] of edits) {
+    assert.equal(source.split(before).length, 2, 'Continuity mutation must match exactly once');
+    source = source.replace(before, after);
+  }
   require(file);
-  require.cache[file].exports = vm.compileFunction(source.replace(before, after) + '\nreturn module.exports;',
+  require.cache[file].exports = vm.compileFunction(source + '\nreturn module.exports;',
     ['require', 'module', '__dirname', '__filename'])(
     createRequire(file), { exports: {} }, path.dirname(file), file);
 }
 
 async function phase(stage, directory, mutation) {
   if (mutation === 'yield') plant('../lib/nativeAgentProjection',
-    'if (outcome.yielded === true) {', 'if (false) {');
-  if (mutation === 'replay') plant('../lib/agentFabric',
+    ['if (outcome.yielded === true) {', 'if (false) {'],
+    ['&& (outcome.yielded === true && continuation.status !== \'visible\'', '&& (false']);
+  if (mutation === 'replay') plant('../lib/agentFabric', [
     'return adapter.reconcileNativeTurn(task);',
     `const replay = await repository.readNativeContinuity(task.id, task.owner);
 await adapter.startNativeTurn({ ...task, objective: replay.goal });
-return adapter.reconcileNativeTurn(task);`);
+return adapter.reconcileNativeTurn(task);`]);
   const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
   const { createChatHistoryRepository } = require('../migrate/chatHistoryRepository');
   const { createAgentFabric } = require('../lib/agentFabric');
@@ -76,13 +80,15 @@ return adapter.reconcileNativeTurn(task);`);
         if (method === 'sessions.describe') {
           const physical = fixture.sessions[params.key]?.physical || `physical-${Object.keys(fixture.sessions).length}`;
           fixture.sessions[params.key] ||= { physical };
-          return { session: { key: params.key, agentId: 'main', sessionId: physical,
+          return { session: { key: params.key, agentId: String(params.key || params.sessionKey).split(':')[1], sessionId: physical,
             lifecycleRevision: 'birth', sessionModelRevision: 'model', hasActiveRun: false,
             activeRunIds: [], lastRunId: fixture.sessions[params.key].runId } };
         }
+        if (method === 'chat.history') return { sessionKey: params.sessionKey, sessionId: fixture.sessions[params.sessionKey].physical,
+          messages: [], totalMessages: 0, hasMore: false };
         if (method === 'sessions.patch') return { ok: true, key: params.key,
           entry: { sessionId: fixture.sessions[params.key].physical } };
-        if (method === 'sessions.messages.subscribe') return { subscribed: true, key: params.key, agentId: 'main',
+        if (method === 'sessions.messages.subscribe') return { subscribed: true, key: params.key, agentId: String(params.key || params.sessionKey).split(':')[1],
           approvalReplay: { sessionKey: params.key, approvals: [], truncated: false } };
         if (method === 'agent.wait') {
           waitReads++;
@@ -116,7 +122,7 @@ return adapter.reconcileNativeTurn(task);`);
         }
         for (const [index, phase] of ['start', 'result'].entries()) {
           this.options.onEvent({ event: 'agent', payload: { runId: params.idempotencyKey,
-            sessionKey: params.sessionKey, sessionId: session.physical, agentId: 'main',
+            sessionKey: params.sessionKey, sessionId: session.physical, agentId: String(params.key || params.sessionKey).split(':')[1],
             seq: index + 1, stream: 'tool', data: { phase, name: 'inert_completed_effect',
               toolCallId: 'synthetic-effect', isError: false, args: { password: 'DO_NOT_COPY_TOOL_BODY' },
               result: { secret: 'DO_NOT_COPY_TOOL_BODY' } } } });
@@ -141,7 +147,7 @@ return adapter.reconcileNativeTurn(task);`);
     if (stage === 'seed') {
       for (const suffix of ['yielded', 'interrupted', 'continued']) {
         const conversation = await history.create('alice', { mode: 'agent', provider: 'openclaw' });
-        const input = { mode: 'native-agent', runtimeId: 'openclaw', conversationId: conversation.id,
+        const input = { mode: 'native-agent', experience: 'agent', runtimeId: 'openclaw', conversationId: conversation.id,
           turnId: crypto.randomUUID(), objective: `Goal ${suffix}: retain progress; do not repeat the completed effect.` };
         const created = await service.createTask(input, 'alice');
         assert.equal(created.ok, true, JSON.stringify(created));
@@ -170,7 +176,7 @@ return adapter.reconcileNativeTurn(task);`);
     unknownSession.unknown = false;
     const root = await service.readTask(yielded.id, 'alice');
     assert.equal(root.status, 'running', 'A yielded root acknowledgment must not complete the task');
-    assert.equal(root.native_projection.turn.reason, 'native_continuation_unavailable');
+    assert.equal(root.native_projection.turn.reason, 'native_continuation_pending');
     assert.equal(root.continuity.handoff.status, 'pending');
     assert.equal(root.continuity.goal, yielded.goal);
     assert.equal(root.continuity.nextSteps[0].kind, 'reconcile_native_run');
