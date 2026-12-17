@@ -65,5 +65,8 @@ function effective(agent, provider) {
   assert.equal(ownsUnifi('main', unifi), true);
   assert.equal(ownsUnifi('frost-voice', unifi), false);
 
+  assert.ok(config.agents.defaults.timeoutSeconds <= 90, 'per-turn runtime is capped at 90 s');
+  assert.ok(config.agents.defaults.params.maxTokens <= 1024, 'per-turn tokens are capped');
+
   console.log('Frost v4 authority parity: frost-mind retains every main tool, grant and authority binding');
 })().catch(error => { console.error(error); process.exit(1); });

@@ -98,6 +98,7 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
   defaults.utilityModel = { ...defaults.model };
   defaults.thinkingDefault = 'high';
   defaults.params = { ...defaults.params, maxTokens: 1024 };
+  defaults.timeoutSeconds = Math.min(Number(defaults.timeoutSeconds) || 90, 90);
   defaults.subagents = { ...defaults.subagents, thinking: 'high',
     maxSpawnDepth: 2, maxConcurrent: 1, allowAgents: [], requireAgentId: true };
   if (defaults.systemAgent === undefined) defaults.systemAgent = { agentId: 'frost-mind' };
