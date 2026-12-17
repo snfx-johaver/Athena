@@ -35,8 +35,8 @@ function asyncTest(name, fn) { pending.push({ name, fn }); }
 console.log('frost-streaming-speech-wiring');
 
 test('long text readouts reuse the bounded pipeline without rewriting visible text', () => {
-  assert.match(src, /!voiceInput && !syncText && text\.length > 220/);
-  assert.match(src, /const handle = this\._createStreamingSpeech\(\{ voiceInput: false, confirmPlayback, isCurrent \}\)/);
+  assert.match(src, /!wakeTrace && !voiceInput && !syncText && text\.length > 220/);
+  assert.match(src, /const handle = this\._createStreamingSpeech\(\{ voiceInput: false, confirmPlayback, isCurrent, language \}\)/);
   assert.match(src, /handle\.feed\(text\);\s*const completed = await handle\.finish\(\);/);
   assert.match(src, /if \(confirmPlayback\) return completed === true/,
     'confirmed readouts must retain the measured playback result');
@@ -95,24 +95,27 @@ asyncTest('voice timing records actual playback and native deltas once without r
     console: { log: (...args) => logs.push(args), warn() {}, error() {} },
     performance: { now: () => 110 },
     setTimeout: fn => queued.push(fn),
-    window: { dispatchEvent: event => logs.push(['event', event]) },
+    window: { dispatchEvent: event => logs.push(['event', event]), snfxCsrfFetch: async () => ({ ok: true }) },
   };
   vm.createContext(context);
   const Controller = vm.runInContext(raw.slice(raw.indexOf('export class VoiceController'))
     .replace('export class', 'class') + '\nVoiceController;', context);
   const controller = Object.create(Controller.prototype);
   controller._backgroundSpeechQueue = [];
-  const timing = { id: 'turn-1', start: 100, events: new Set() };
+  controller.onError = () => {};
+  const timing = { id: 'turn-1', start: 100, endOfSpeechAt: 100, events: new Set() };
   controller._markVoiceTiming(timing, 'recording_ended');
   controller._markVoiceTiming(timing, 'transcript_ready');
   const playback = controller._playSynthesized({ url: 'blob:fixture', blob: { size: 1 } }, null, timing);
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(timing.events.has('first_audio_played'), false, 'play() alone is not playback');
   audio.listeners.playing();
   audio.listeners.playing();
   audio.onended();
   await playback;
-  const interruptedTiming = { id: 'interrupted', start: 100, events: new Set() };
+  const interruptedTiming = { id: 'interrupted', start: 100, endOfSpeechAt: 100, events: new Set() };
   const interruptedPlayback = controller._playSynthesized({ url: 'blob:fixture', blob: { size: 1 } }, null, interruptedTiming);
+  await new Promise(resolve => setImmediate(resolve));
   audio.paused = true;
   audio.listeners.playing();
   audio.onended();
@@ -133,7 +136,7 @@ asyncTest('voice timing records actual playback and native deltas once without r
   assert.equal(records.find(row => row.event === 'first_model_token').nativeRun, '12345678-1234-1234-1234-123456789abc');
   assert(records.every(row => row.clock === 'browser'));
   assert(!JSON.stringify(records).includes('blob:fixture'));
-  assert.equal(logs.filter(row => row[0] === 'event')
+  assert.equal(logs.filter(row => row[0] === 'event' && row[1].type !== 'frost:audio-event')
     .every(row => row[1].type === 'frost:voice-timing'), true);
   context.console.log = () => { throw new Error('logger failed'); };
   controller._markVoiceTiming({ id: 'turn-2', start: 100, events: new Set() }, 'recording_ended');
@@ -262,9 +265,9 @@ test('the stream is closed and awaited', () => {
 
 test('synthesis and playback are separable', () => {
   // The pipeline can only overlap them if they are distinct operations.
-  assert.match(src, /_synthesizeSpeech\(text, latency = null\)/, 'synthesis must be callable on its own');
+  assert.match(src, /_synthesizeSpeech\(text, latency = null, language = this\._speechLanguage\)/, 'synthesis must be callable on its own');
   assert.match(src, /_playSynthesized\(handle/, 'playback must be callable on its own');
-  assert.match(src, /await this\._synthesizeSpeech\(this\._cleanForSpeech\(text\), latency\)/);
+  assert.match(src, /await this\._synthesizeSpeech\(this\._cleanForSpeech\(text\), latency, language\)/);
   assert.match(src, /play: \(handle, text\) => this\._playSynthesized/);
 });
 

@@ -88,12 +88,10 @@ check('unrelated, combined and named-location questions stay on the normal route
   }
   assert.equal(currentTimeAnswer([], amsterdam), null);
 });
-check('typed and spoken turns use the site zone and the server reads authoritative settings', () => {
-  assert.match(app, /timeZone:\s*window\.SNFXTime\.preferences\.siteTimeZone/);
+check('spoken turns carry the site zone; server chat no longer answers the clock itself', () => {
   assert.match(voice, /timeZone:\s*window\.SNFXTime\.preferences\.siteTimeZone/);
-  assert.match(server, /siteTime\.resolve\(readJSON\('settings\.json'\)\)/);
-  assert.match(server, /buildClockContext\(/);
-  assert.match(server, /currentTimeAnswer\(clean, clock\)/);
+  assert.doesNotMatch(server, /currentTimeAnswer\(clean|clock = buildClockContext\(/,
+    'v5.122.0 chat is bound to native frost-voice, which owns time and date');
 });
 check('live clock answers respect the site AM/PM format, including midnight', () => {
   const clock = buildClockContext('Europe/Amsterdam', instant, '12');
@@ -146,8 +144,9 @@ check('explicit time-widget commands open the Clock locally instead of reaching 
     'The example says "collapse all widgets".',
     'Close all browser tabs.',
   ]) assert.equal(module.exports.parseWidgetCommand(text), null, text);
-  assert.match(app, /window\.SNFXHandleWidgetCommand/);
-  assert.match(app, /if \(widgetHandled\) \{[\s\S]*?widgetResult\.message/);
+  const widgetFrost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(widgetFrost, /window\.SNFXHandleWidgetCommand = handleWidgetCommand/);
+  assert.match(widgetFrost, /tryWidgetTask: \(text\) => \{[\s\S]*?result\?\.handled[\s\S]*?result\.message/);
 });
 check('Clock coordinator intent handles direct requests but rejects negation quotations and unrelated time', () => {
   const module = { exports: {} };
@@ -813,16 +812,12 @@ check('voice search and live weather use the same server-side evidence path', ()
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
   assert.match(voice, /const webSearchRequested = !conversationOnly && !sourcePolicy\.researchDenied && !privateRoutedTurn && typeof window[^]*SNFXFrostSearchEnabled === true/);
   assert.match(voice, /webSearch:\s*webSearchRequested[^]*grounding:\s*webSearchRequested \? 'web-search' : undefined/);
-  assert.match(server, /req\.body\.webSearch === true[^]*searchSearxng/);
-  assert.match(server, /loadWeatherForecast\(req\.ip\)[^]*use it instead of claiming real-time weather is unavailable/);
+  assert.match(server, /app\.post\('\/api\/ai\/search'[^]*searchSearxng/);
+  assert.match(server, /async function loadWeatherForecast\(ip, destination, signal\)/);
 });
-check('explicit browser work wins over Agent routing instead of becoming an ordinary prompt', () => {
-  const browser = app.indexOf(
-    '} else if (isExplicitBrowserTask(text)) {',
-    app.indexOf('function sendMessage()'),
-  );
-  const agent = app.indexOf("doAgentTask(text, 'text');", browser);
-  assert.ok(browser >= 0 && agent > browser);
-  assert.match(app.slice(browser, agent), /unavailableBrowserTask\(text, 'text'\)/);
+check('explicit browser work stays out of the typed chat path and reaches the native agent', () => {
+  const send = app.slice(app.indexOf('function sendMessage()'));
+  assert.doesNotMatch(send.slice(0, send.indexOf('function appendMessage')), /unavailableBrowserTask|doChat\(|doSearchThenChat\(/);
+  assert.match(send, /doOpenclawTurn\(objective, 'text', 'openclaw', null, nativeInput\)/);
 });
 console.log(`\n${checks} clock checks passed`);

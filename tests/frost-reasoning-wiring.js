@@ -33,11 +33,6 @@ test('server.js imports the chat option builders', () => {
   assert.match(serverSrc, /stripReasoningEffort/, 'stripReasoningEffort must be imported');
 });
 
-test('the local chat request is built through buildLocalChatBody', () => {
-  assert.match(serverSrc, /const chatBody = buildLocalChatBody\(/,
-    'the Llama branch must build its body through the tested helper');
-});
-
 test('no hand-rolled local chat body remains', () => {
   // The exact shape that shipped in 4.24.0 and caused the defect.
   assert.doesNotMatch(
@@ -45,13 +40,6 @@ test('no hand-rolled local chat body remains', () => {
     /JSON\.stringify\(\{\s*model:\s*localModel,\s*messages:\s*clean,\s*stream:\s*true\s*\}\)/,
     'the old inline body omitted reasoning_effort and must not come back',
   );
-});
-
-test('there is a fallback for servers that reject reasoning_effort', () => {
-  assert.match(serverSrc, /resp\.status === 400/,
-    'a 400 must trigger the retry rather than kill the chat feature');
-  assert.match(serverSrc, /stripReasoningEffort\(chatBody\)/,
-    'the retry must send the body without the unsupported field');
 });
 
 test('the effort is resolved from settings, not hardcoded', () => {
@@ -97,15 +85,6 @@ test('the wake-word threshold default matches the client default', () => {
   // mismatch here silently loosens detection for every user.
   assert.match(serverSrc, /parseFloat\(int\.localaiWakewordThreshold\) \|\| 0\.85/,
     'the served default must be 0.85, not the old 0.5');
-});
-
-test('the chat model is kept warm', () => {
-  assert.match(serverSrc, /require\(['"]\.\/lib\/modelWarmer['"]\)/,
-    'server.js must require lib/modelWarmer');
-  assert.match(serverSrc, /modelWarmer\.warmOnce\('startup'\)/,
-    'boot must label the initial residency check as a startup warm-up');
-  assert.match(serverSrc, /modelWarmer\.start\(\)/,
-    'the periodic warm-up must be started');
 });
 
 if (process.exitCode) {

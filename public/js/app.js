@@ -14618,7 +14618,7 @@
               tokensSinceTick++;
               tokenCount++;
               if (turn.speech) {
-                if (!info?.buffered && (!requestMcpEnabled || info?.modelDelta)) turn.speech.modelDelta();
+                if (!info?.buffered) turn.speech.modelDelta();
                 turn.speech.update(assistantText);
                 return;
               }

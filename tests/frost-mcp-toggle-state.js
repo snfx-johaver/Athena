@@ -250,16 +250,10 @@ const HANDLER = HANDLER_MATCH ? HANDLER_MATCH[0] : '';
   const body = /fetch\('\/api\/ai\/chat'[\s\S]*?body:\s*JSON\.stringify\(\{([\s\S]*?)\}\),\s*\n\s*\}\)/.exec(APP_JS);
   ok(body !== null, 'found the chat request body');
   const BODY = body ? body[1] : '';
-  ok(/mcp: requestMcpEnabled/.test(BODY)
-      && /var requestMcpEnabled = routedMcpTurn && routedMcpTurn\.route === 'conversation'\s*\? false : !!\(routedMcpTurn \|\| isHomeControlRequest\) \|\| isMcpEnabled/.test(APP_JS),
-    'the chat request sends the effective per-turn MCP state, not a constant',
-    'ordinary turns must still follow the visible toggle; only a validated\n      '
-    + 'live-catalogue MCP route or Home Assistant control route may arm MCP for that explicit command');
-  ok(/capabilityProfiles:\s*turnCapabilityProfiles/.test(BODY)
-      && /if \(requestMcpEnabled && directCapabilityDefaults\.length\)/.test(APP_JS),
-    'the selected bounded capability profile is sent only with enabled tools');
+  ok(!/\bmcp:|capabilityProfiles:|requestMcpEnabled/.test(BODY) && /surface:/.test(BODY),
+    'the v5.122.0 native chat request carries dialogue and surface only; MCP state is no longer client-selected',
+    'private tool selection moved to the native frost-mind agent');
 }
-
 // ---------------------------------------------------------------------------
 // 6. Its classes are its own
 // ---------------------------------------------------------------------------

@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const { bindClientAbandonment } = require('../lib/clientAbandonment');
 const { searchSearxng } = require('../lib/searxngSearch');
-const { transcriptionLanguage, allowedTranscriptionLanguages } = require('../lib/transcriptionLanguage');
+const { transcriptionLanguage, allowedTranscriptionLanguages, ttsLanguage } = require('../lib/transcriptionLanguage');
 const { initialSiteContent } = require('../lib/initialSiteContent');
 const { sanitizeContent } = require('../lib/contentSections');
 const { speechLatencyMetadata } = require('../lib/ttsProvider');
@@ -138,7 +138,7 @@ async function main() {
       getSttBase: () => '', getCoquiTtsUrl: () => '', getKokoroTtsUrl: () => '',
       getSttRoute: () => speechMode || 'local', getTtsRoute: () => speechMode || 'coqui',
       getOpenAIKey: () => '', getFrostEnabled: () => true,
-      transcriptionLanguage, allowedTranscriptionLanguages, previewText: () => 'fixture',
+      transcriptionLanguage, allowedTranscriptionLanguages, ttsLanguage, previewText: () => 'fixture',
       AbortController, AbortSignal, bindClientAbandonment, performance, speechLatencyMetadata,
       elevenlabsSpeech: require('../lib/elevenlabsSpeech'),
       azureSpeech: require('../lib/azureSpeech'),
