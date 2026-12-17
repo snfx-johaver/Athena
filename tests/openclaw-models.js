@@ -131,19 +131,19 @@ const row = {
   assert.ok(routeStart >= 0 && routeEnd > routeStart);
   const routeSource = app.slice(routeStart, routeEnd);
   for (const fixture of [
-    { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', calls: 1 },
-    { mode: 'agent', provider: 'openclaw', model: 'vllm/local-fixture', calls: 1 },
-    { mode: 'agent', provider: 'openclaw', model: '', calls: 1 },
-    { mode: 'agent', provider: 'openclaw', model: '', publicOnly: true, calls: 0, route: 'agent' },
-    { mode: 'direct', provider: 'local', model: '', publicOnly: true, calls: 0 },
-    { mode: 'agent', provider: 'openclaw', model: '', delegation: true, calls: 0 },
-    { mode: 'agent', provider: 'openclaw', model: '', noRouter: true, calls: 0, route: 'agent' },
-    { mode: 'direct', provider: 'local', model: 'qwen3.8:27b-q4_K_M', calls: 1 },
-    { mode: 'agent', provider: 'copilot', model: '', calls: 1 },
-    { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', telemetry: true, calls: 1 },
-    { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', homeControl: true, calls: 1 },
-    { mode: 'agent', provider: 'openclaw', model: '', telemetry: true, calls: 1 },
-    { mode: 'agent', provider: 'openclaw', model: '', homeControl: true, calls: 1 },
+    { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini' },
+    { mode: 'agent', provider: 'openclaw', model: 'vllm/local-fixture' },
+    { mode: 'agent', provider: 'openclaw', model: '' },
+    { mode: 'agent', provider: 'openclaw', model: '', publicOnly: true },
+    { mode: 'direct', provider: 'local', model: '', publicOnly: true },
+    { mode: 'agent', provider: 'openclaw', model: '', delegation: true },
+    { mode: 'agent', provider: 'openclaw', model: '', noRouter: true },
+    { mode: 'direct', provider: 'local', model: 'qwen3.8:27b-q4_K_M' },
+    { mode: 'agent', provider: 'copilot', model: '' },
+    { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', telemetry: true },
+    { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', homeControl: true },
+    { mode: 'agent', provider: 'openclaw', model: '', telemetry: true },
+    { mode: 'agent', provider: 'openclaw', model: '', homeControl: true },
   ]) {
     let calls = 0;
     const route = await vm.runInNewContext(routeSource + '; resolveMcpTurnRoute("fixture")', {
@@ -159,18 +159,14 @@ const row = {
       resolveMcpRoutingProvider: () => fixture.noRouter ? '' : 'local',
       isMcpRoutingFailure: () => false,
       AbortController, setTimeout, clearTimeout,
-      fetch: async (_url, request) => {
-        calls++;
-        assert.equal(JSON.parse(request.body).model,
-          fixture.mode === 'agent' ? 'qwen3.8:27b-q4_K_M' : fixture.model);
-        return { ok: true, json: async () => ({ route: 'mcp', capabilityProfiles: ['fixture'] }) };
-      },
+      fetch: async () => { calls++; throw new Error('the browser must not run a routing model'); },
     });
-    assert.equal(calls, fixture.calls, JSON.stringify(fixture));
-    assert.equal(route && route.route, fixture.calls ? 'mcp' : fixture.route || null);
+    assert.equal(calls, 0, JSON.stringify(fixture));
+    assert.deepEqual(JSON.parse(JSON.stringify(route)), { route: 'agent', provider: 'openclaw', agentId: 'frost-mind' },
+      'every turn binds to native frost-mind without a client routing call: ' + JSON.stringify(fixture));
   }
   assert.match(server, /validateModel: validateOpenclawModel/);
-  assert.match(server, /modelVisibility\.privacyLabel = 'Copilot cloud via OpenClaw'/);
+  assert.match(server, /setHeader\('X-SNFX-AI-Label', 'OpenClaw \/ frost-mind'\)/);
   assert.match(server, /copilotAuthManager\.cancelOwner\(req\.sessionID\)/);
   assert.match(server, /name: 'copilotAuth', fn: \(\) => copilotAuthManager\.stop\(\)/);
   console.log('OpenClaw model catalogue, failures, cancellation and routing controls passed');

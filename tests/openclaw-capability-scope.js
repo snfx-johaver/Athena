@@ -412,6 +412,7 @@ async function check(name, run) {
         // the official adapter, which correctly refuses this retired contract.
         const historicalTurn = (task, extra = {}) => {
           const options = { ...f.options, sessionId: task.repository_context.nativeAgent.sessionSeed,
+            agentId: task.repository_context.nativeAgent.agentId,
             reservedRunId: task.repository_context.nativeAgent.runId, ...extra };
           if (!options.capabilityScope) delete options.capabilityScope;
           return runOpenclawAgentTurn(options);
@@ -543,6 +544,7 @@ async function check(name, run) {
       const childAdapter = {
         reconcileNativeTurn(task, context) {
           return runOpenclawAgentTurn({ ...childFixture.options, sessionId: native.sessionSeed,
+            agentId: native.agentId,
             reservedRunId: native.runId, nativeAction: { kind: 'snapshot' },
             capabilityScope: task.repository_context.nativeAgent.capabilityScope,
             nativeScopeEvidence: context.nativeScopeEvidence });

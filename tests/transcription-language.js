@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage } = require('../lib/transcriptionLanguage');
+const { transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage, detectedSpeechLanguage } = require('../lib/transcriptionLanguage');
 const { parseTranscript } = require('../lib/openclawRealtime');
 
 for (const value of [undefined, null, '', 'auto']) assert.equal(transcriptionLanguage(value), null);
@@ -77,7 +77,7 @@ async function requestBatch(source, route, language, filtered = false, failure =
   vm.runInNewContext(source, {
     app: { post(_path, _limiter, _auth, fn) { handler = fn; } },
     transcribeLimiter: null, requireAuth: null,
-    transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage,
+    transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage, detectedSpeechLanguage,
     assessTranscription, sanitiseAcoustics, sanitiseTurnSource,
     elevenlabsSpeech: require('../lib/elevenlabsSpeech'),
     azureSpeech: require('../lib/azureSpeech'),
@@ -185,7 +185,7 @@ async function checkBatchVad(source) {
     const messages = [], activity = [];
     let sent = 0, parsed = 0;
     await vm.runInNewContext(app.slice(micStart, micEnd), {
-      base64: 'offline', transcribeStarted: 0, performance: { now: () => 1 },
+      window: {}, base64: 'offline', transcribeStarted: 0, performance: { now: () => 1 },
       console: { error() {} }, inputEl: { value: '' },
       fetch: async () => ({ ok: status === 200, status, json: async () => {
         parsed++;
