@@ -919,7 +919,7 @@ const nativeChatRoute = () => {
 check('native Chat is tool-free and never loads household, board or site context itself', () => {
   const route = nativeChatRoute();
   assert.match(route, /agentId: 'frost-mind'/);
-  assert.match(route, /X-SNFX-AI-Label', 'OpenClaw \/ frost-mind'/);
+  assert.match(route, /X-SNFX-AI-Label', greeting \? 'Athena \/ greeting template' : 'OpenClaw \/ frost-mind'/);
   assert.doesNotMatch(route, /classifyHomeAssistantTurn|HOME_ASSISTANT_|withAgentBoardContext|withSiteRag|listMcpToolsCached|\btools:/,
     'household turns are answered by the native agent, not by pre-routing in the site');
 });

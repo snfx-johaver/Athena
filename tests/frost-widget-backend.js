@@ -577,7 +577,7 @@ check('browser routes are separate from chat and preserve request-scoped provide
     server.indexOf("app.post('/api/frost/voice/events'"));
   assert.doesNotMatch(chatRoute, /'provider' in req\.body|req\.body\??\.provider/,
     'native Chat ignores request-scoped provider selection');
-  assert.match(chatRoute, /setExecutionVisibilityHeaders\(res, executionVisibility\('openclaw', 'native-binding'\)\)/);
+  assert.match(chatRoute, /setExecutionVisibilityHeaders\(res, greeting \? \{[^]*?runtimeId: 'athena-template'[^]*?\} : executionVisibility\('openclaw', 'native-binding'\)\)/);
 });
 
 check('browser task creation rejects invalid initial URLs before ownership lookup or worker dispatch', () => {
