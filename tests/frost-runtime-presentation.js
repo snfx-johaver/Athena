@@ -1211,26 +1211,23 @@ async function main() {
   delete withoutExecutive.executive;
   assert.equal(validatePublication(withoutExecutive), false);
   await assert.rejects(invoke('presentation_publish_board', withoutExecutive), /Executive headline/);
-  // Quarantined (tests/known-failures.json): v4 merged ENVOY into atlas, whose only canonical board is
-  // research-learning, so the draft-queue preview path cannot be published. Tracked as a Lane 2 follow-up.
-  if (process.env.FROST_RUN_QUARANTINED === '1') {
+  // ENVOY was merged into ATLAS: its draft queue is the canonical atlas/draft-queue board.
   const preview = { agent: 'envoy', status: 'preview', title: 'A public-source candidate',
     body: 'A bounded public learning, not protected work context.', sources: ['https://example.org/report'],
     approval_required: true, scheduled_at: null, published: false };
-  const candidateBoard = { ...board, persona: 'envoy', boardId: 'draft-queue', draft_previews: [preview] };
+  const candidateBoard = { ...board, persona: 'atlas', boardId: 'draft-queue', draft_previews: [preview] };
   assert.equal(validatePublication(candidateBoard), true);
   await invoke('presentation_publish_board', candidateBoard);
   const candidatePayload = JSON.parse(requests.at(-1).body).boards[0];
   assert.equal(candidatePayload.metadata.action_items.length, 1);
   assert.equal(candidatePayload.metadata.action_items[0].capability, 'linkedin.scheduler.draft');
-  assert.equal(candidatePayload.source_path, 'openclaw:presentation:envoy:draft-queue');
+  assert.equal(candidatePayload.source_path, 'openclaw:presentation:atlas:draft-queue');
   assert.equal(candidatePayload.metadata.action_items[0].immediate, false);
   await assert.rejects(invoke('presentation_publish_board', { ...candidateBoard, persona: 'grid' }), /private ENVOY draft queue/);
   await assert.rejects(invoke('presentation_publish_board', { ...candidateBoard,
     draft_previews: [{ ...preview, published: true }] }), /Invalid or duplicate/);
   await assert.rejects(invoke('presentation_publish_board', { ...candidateBoard,
     draft_previews: [preview, preview] }), /Invalid or duplicate/);
-  }
   await assert.rejects(invoke('presentation_publish_board', { ...board, persona: 'scout' }), /Unknown Council/);
   await assert.rejects(invoke('presentation_publish_board', { ...board, visibility: 'public' }), /Invalid/);
   await assert.rejects(invoke('presentation_publish_board', { ...board, executive: {
