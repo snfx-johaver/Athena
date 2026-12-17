@@ -185,7 +185,8 @@ Stock subagents inherit a restrictive requester's effective allowlist as their
 tool ceiling. `tools.subagents.tools.alsoAllow` cannot restore a tool already
 removed by that ceiling, and `delegateToolsTo` intentionally rejects
 restrictive requesters rather than widening them. The generated `frost-mind`
-allowlist therefore carries `hearth_assist` into the inherited ceiling, while
+allowlist and local-model provider allowance therefore carry `hearth_assist`
+through restrictive provider profiles into the inherited ceiling, while
 the wrapper itself fails closed unless its current native invocation belongs to
 HEARTH. HEARTH's child policy retains the wrapper, but unknown future tools and
 raw HA MCP names remain excluded by the parent's exact allowlist and the

@@ -205,6 +205,15 @@ function assertModelRouting() {
   assert.ok(Array.isArray(mindEntry.tools.allow), 'frost-mind remains an exact restrictive allowlist');
   assert.equal(mindEntry.subagents.delegateToolsTo, undefined);
   assert.ok(mind.has('hearth_assist'), 'frost-mind carries HEARTH authority into the child inheritance ceiling');
+  assert.ok(mindEntry.tools.byProvider[MAIN_PROVIDER].alsoAllow.includes('hearth_assist'),
+    'restrictive provider profiles retain the HEARTH inheritance carrier');
+  assert.equal(mindEntry.tools.byProvider[MAIN_PROVIDER].profile, 'minimal',
+    'the existing provider profile remains restrictive');
+  const deniedInput = source();
+  deniedInput.agents.entries.main.tools.byProvider[MAIN_PROVIDER].deny.push('hearth_assist');
+  const deniedMind = configureV4(deniedInput, options).agents.entries['frost-mind'];
+  assert.ok(deniedMind.tools.byProvider[MAIN_PROVIDER].deny.includes('hearth_assist'),
+    'an explicit provider denial remains in force');
   assert.ok(!mind.has('future_new_mcp__unknown'), 'unknown future tools remain unavailable to frost-mind');
   assert.ok(config.agents.entries.hearth.tools.allow.includes('hearth_assist'),
     'HEARTH retains its delegated Home Assistant tool');

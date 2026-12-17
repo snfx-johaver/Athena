@@ -170,7 +170,7 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
         tools.byProvider = { ...tools.byProvider, 'llama-voice': { deny: ['*'] },
           [localVoice]: { deny: ['*'] },
           [localMind]: { ...mindProvider, alsoAllow: union([mindProvider.alsoAllow,
-            ['weather_inspect', 'outlook_calendar_read', 'presentation_present_widget']]) } };
+            ['weather_inspect', 'outlook_calendar_read', 'presentation_present_widget', 'hearth_assist']]) } };
       }
       else tools.deny = union([tools.deny, SESSION_TOOLS]);
       if (id !== 'hearth') tools.deny = union([tools.deny, [
