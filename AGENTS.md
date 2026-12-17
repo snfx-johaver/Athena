@@ -128,6 +128,7 @@ v24.20.0 does not reproduce it (measured 0/300).
 
 ## Before you open a PR
 
+- Never hand-bump package.json; the release job owns versioning.
 - **Read the file you are about to change before designing the change.** This
   sounds too obvious to write down, and it is the step that keeps failing —
   including a ceiling designed across several messages that the file had
