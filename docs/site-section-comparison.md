@@ -60,6 +60,43 @@ so the number of stored records alone does not establish the surface count.
 The release regression runs this comparator's isolated contract tests; those
 tests do not compare a deployment or establish G7 acceptance.
 
+## Private stored-section source inventory
+
+Run `node scripts/map-site-section-sources.js CONTENT.json OUTPUT.json` against
+a privately obtained content document to inventory every stored section ID and
+template alongside known source references. The command writes no content,
+labels, account values or credentials, but IDs and templates remain private.
+It refuses to overwrite output and deliberately exits nonzero even after writing
+an inventory: **every row and the report remain incomplete**, and an unknown
+template is explicitly marked `unrecognized-section-renderer`. It does not
+export source values, decide G7 membership or authorize exceptions.
+
+The inventory follows Admin's editor classification: known self-rendering
+templates take precedence, followed by built-in IDs, then editable templates.
+Admin groups communication subsections when displaying Pages & Order; the
+inventory intentionally preserves the individual stored records. Rendering
+also depends on module enablement and authentication, so neither the inventory
+row count nor a template-card count identifies the 16 requested surfaces.
+
+| Admin type | Known data references; additional sources remain unverified |
+| --- | --- |
+| About, Shop, Contact, editable pages | `content.json:sections[id]`; referenced uploads may supply assets. |
+| Blog | `content.json:sections[id]`, `blog_posts` (`id`, `slug`), `/api/posts`. |
+| Systems | `content.json:sections[id].links`, `/api/infra`. |
+| Social | `social_posts` (`id`), `social_accounts` (`id`, metadata only); provider state is external. |
+| TinyTubeQR | `short_links` (`slug`); downloads and external services are not covered. |
+| Boards and Forge | `frost_boards` (`id`, `slug`), `frost_agents` (`key`), `athena_board_settings`, `/api/frost/boards`. |
+| Media | `/api/kometa/*` and external media providers. |
+| Home | `/api/frost/widgets/home-assistant` and external Home Assistant. |
+| Architecture | `lib/architecture/`, `/api/architecture/topology`, `/api/architecture/status` and live sources. |
+| Communication and subsections | Communication APIs, external providers and the communication corpus tables. Account and message contents must not be read for this inventory. |
+
+All rows also depend on `instance_settings` key `(modules, selection)` through
+the server's module filter. This is a dependency inventory, not evidence that
+the listed data was captured or compared; assets, hero/SEO and owner exceptions
+remain unsupported. Checkpoint archive verification does not make the inventory
+an atomic database-and-files snapshot.
+
 Generate a fresh random 32-byte key in private storage, protect it with
 appropriate filesystem permissions or ACLs, and keep the same key for the
 pair. Never commit or publish the key, manifest, source content or snapshots.

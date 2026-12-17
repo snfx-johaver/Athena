@@ -6,6 +6,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
 const { snapshot, compare } = require('../scripts/compare-site-sections');
+const { mapSections } = require('../scripts/map-site-section-sources');
 
 const key = Buffer.alloc(32, 7);
 const makeContent = () => ({
@@ -100,6 +101,29 @@ test('authenticated snapshots reject altered data, different keys and different 
   assert.throws(() => compare(original, snapshot(makeContent(), manifest, key), key), /manifests differ/);
 });
 
+test('source inventory maps known Admin paths and leaves G7 unsupported', () => {
+  const content = { sections: [
+    { id: 'blog', template: 'builtin', body: 'private fixture' },
+    { id: 'page-1', template: 'heart', email: 'private fixture' },
+    { id: 'page-2', template: 'communication-contacts' },
+    { id: 'page-3', template: 'unknown' },
+  ] };
+  const report = mapSections(content);
+  assert.equal(report.status, 'incomplete');
+  assert.ok(report.unsupported.includes('authoritative-16-surface-membership'));
+  assert.ok(report.unsupported.includes('owner-field-exceptions'));
+  assert.ok(report.rows[0].sources.includes('blog_posts:id,slug'));
+  assert.ok(report.rows[1].sources.includes('/api/frost/widgets/home-assistant'));
+  assert.ok(report.rows[2].sources.includes('/api/communication/contacts'));
+  assert.ok(report.rows[3].unsupported.includes('unrecognized-section-renderer'));
+  assert.ok(report.rows.every(row => row.unsupported.includes('complete-surface-dependencies')));
+  assert.ok(!JSON.stringify(report).includes('private fixture'));
+  assert.equal(mapSections({ sections: [{ id: 'page', template: '' }] }).rows[0].kind, 'editable');
+  assert.throws(() => mapSections({ sections: [content.sections[0], content.sections[0]] }), /Duplicate/);
+  assert.throws(() => mapSections({ sections: [{ id: 'ok', template: {} }] }), /Invalid section template/);
+  assert.throws(() => mapSections({}), /Invalid content sections/);
+});
+
 test('CLI reports matching and changed projections and refuses overwrite', () => {
   const root = path.join(__dirname, '..', '.tmp');
   fs.mkdirSync(root, { recursive: true });
@@ -131,6 +155,17 @@ test('CLI reports matching and changed projections and refuses overwrite', () =>
     assert.match(invalid.stderr, /Invalid JSON in content/);
     assert.ok(!invalid.stderr.includes('secret fixture'));
     assert.equal(run('not-a-mode').status, 1);
+    const mapper = path.join(__dirname, '..', 'scripts', 'map-site-section-sources.js');
+    const map = spawnSync(process.execPath, [mapper, path.join(dir, 'content.json'), path.join(dir, 'map.json')],
+      { encoding: 'utf8' });
+    assert.equal(map.status, 1, 'incomplete inventory must not pass a release gate');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'map.json'))).status, 'incomplete');
+    assert.ok(!map.stdout.includes('Private fixture'));
+    const overwrite = spawnSync(process.execPath, [mapper, path.join(dir, 'content.json'), path.join(dir, 'map.json')],
+      { encoding: 'utf8' });
+    assert.equal(overwrite.status, 1);
+    assert.match(overwrite.stderr, /Cannot create source inventory output/);
+    assert.ok(!overwrite.stderr.includes(dir));
   } finally {
     fs.rmSync(dir, { recursive: true });
   }
