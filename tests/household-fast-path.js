@@ -93,6 +93,9 @@ function fake(entities, states = {}) {
     assert.strictEqual(parseIntent('wat is de temperatuur in de living', aliases).area, 'wrong');
     assert.strictEqual(parseIntent('wat is de temperatuur in the living roomy', aliases), null);
     assert.strictEqual(parseIntent('wat is de temperatuur in de denmark', aliases).area, 'denmark');
+    const long = { 'a b c d e': 'Long Alpha' };
+    assert.strictEqual(parseIntent('wat is de temperatuur in a b c d e', long).area, 'long alpha');
+    assert.strictEqual(parseIntent('wat is de temperatuur in a b c d e f', long), null);
     assert.strictEqual(parseIntent('wat is de temperatuur in the living room', { 'living room': 'Lounge Alpha' }, { lamp: 'X' }).area, 'lounge alpha');
     assert.strictEqual(parseIntent('zet de lamp aan in the living room', { 'living room': 'Lounge Alpha' }, { lamp: 'X' }), null);
   });
