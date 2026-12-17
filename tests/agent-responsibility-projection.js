@@ -77,10 +77,13 @@ check('projection schema is closed and keeps only approved categories', () => {
   assert.ok(projection.capabilityClasses.includes('Messaging'));
   assert.ok(!projection.integrationClasses.includes('Work integration'));
   assert.throws(() => projectAgentResponsibility('hub'), /Unknown agent responsibility/);
-  assert.match(projectAgentResponsibility('echo').domain, /Voice, performance and quality/);
-  assert.deepStrictEqual(detectAgentResponsibilityRequest('What can ECHO do?'), {
-    agentIds: ['echo'], requestsForbiddenDetails: false,
+  assert.match(projectAgentResponsibility('grid').domain, /Infrastructure and service operations/);
+  assert.deepStrictEqual(detectAgentResponsibilityRequest('What can GRID do?'), {
+    agentIds: ['grid'], requestsForbiddenDetails: false,
   });
+  // v5.122.0: ECHO is retired from the executable contract roster.
+  assert.throws(() => projectAgentResponsibility('echo'), /Unknown agent responsibility/);
+  assert.strictEqual(detectAgentResponsibilityRequest('What can ECHO do?'), null);
   assert.ok(projection.integrationClasses.includes('Private agent runtime'));
   assert.ok(projection.approvalBoundaries.includes('Execution only with explicit approval'));
   assertNoForbiddenValues(projection);
@@ -109,7 +112,7 @@ check('every registered agent projects extended execution contracts without expo
     assert.deepStrictEqual(Object.keys(projection).sort(), [...SAFE_PROJECTION_KEYS].sort(), id);
     assertNoForbiddenValues(projection);
   }
-  assert.match(responsibilitySummary('Describe ENVOY responsibilities.'), /\*\*ENVOY\*\*/);
+  assert.match(responsibilitySummary('Describe GRID responsibilities.'), /\*\*GRID\*\*/);
   assert.match(responsibilitySummary('Describe KEEPER responsibilities.'), /\*\*KEEPER\*\*/);
   assert.throws(() => validateResponsibilitySource({
     runtimes: ['openclaw'],
@@ -230,17 +233,13 @@ check('isolated private-detail requests fail closed before board or model contex
   }
 });
 
-check('server returns the deterministic projection before retrieval or model routing', () => {
+check('the native chat route leaves responsibility questions to OpenClaw instead of classifying them', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  const projectionIndex = server.indexOf('const exactResponsibilityAnswer = responsibilitySummary');
-  const boardIndex = server.indexOf('const boardMessages = directToolRequirement');
-  const providerIndex = server.indexOf("if ('provider' in req.body)");
-  assert.ok(projectionIndex > 0);
-  assert.ok(projectionIndex < providerIndex);
-  assert.ok(projectionIndex < boardIndex);
-  assert.match(server, /X-SNFX-Board-Context', 'not_requested'/);
-  assert.match(server, /X-SNFX-Agent-Task-Context', 'not_requested'/);
-  assert.match(server, /setSiteRagHeaders\(res, 'agent_responsibility'\)/);
+  const route = server.slice(server.indexOf("app.post('/api/ai/chat'"),
+    server.indexOf("app.post('/api/frost/voice/events'"));
+  assert.ok(route.length > 200, 'actual native chat route extracted');
+  assert.doesNotMatch(route, /responsibilitySummary|detectAgentResponsibilityRequest/);
+  assert.match(route, /runOpenclawConversation\(\{[\s\S]*agentId: 'frost-mind'/);
 });
 
 check('50 consecutive production-shaped prompts remain clean', () => {

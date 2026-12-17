@@ -487,11 +487,14 @@ async function withFetch(fake, fn) {
   ]);
   assert.strictEqual(dedupedContext.sources.length, 1,
     'duplicate and materially irrelevant sources must not reach citation headers');
-  assert.match(serverSource, /const boardMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*clean\s*:\s*await withAgentBoardContext\(clean, req, res\);\s*if \(stopIfChatRequestEnded\(\)\) return undefined;\s*const modelMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*boardMessages\s*:\s*await withSiteRag\(boardMessages, req, res\)/);
-  assert.match(serverSource, /const responseModelMessages = withResponsePolicyDetails\(modelMessages, responsePolicyDetails\);/);
-  assert.match(serverSource, /withMcpToolInstructions\(modelMessages/);
-  assert.match(serverSource, /runOpenclawAgentTurn\(\{[\s\S]*messages: responseModelMessages/);
-  assert.match(serverSource, /surface \|\| ''\)\.trim\(\)\.toLowerCase\(\) === 'voice'/);
+  // v5.122.0: the native chat route no longer classifies intent or injects site RAG itself.
+  const nativeChatRoute = serverSource.slice(serverSource.indexOf("app.post('/api/ai/chat'"),
+    serverSource.indexOf("app.post('/api/frost/voice/events'"));
+  assert.ok(nativeChatRoute.length > 200, 'actual native chat route extracted');
+  assert.match(nativeChatRoute, /runOpenclawConversation\(\{[\s\S]*agentId: 'frost-mind'/);
+  assert.doesNotMatch(nativeChatRoute, /withSiteRag\(|withAgentBoardContext\(|withMcpToolInstructions\(/,
+    'site references are not injected into the native Chat turn by ATHENA');
+  assert.match(serverSource, /async function withSiteRag\(messages, req, res\)/);
 
   assert.match(appSource, /function appendRagCitations/);
   const citationFunction = appSource.slice(

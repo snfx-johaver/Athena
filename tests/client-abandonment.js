@@ -91,19 +91,14 @@ async function main() {
     serverSource.indexOf("app.post('/api/ai/transcribe'"),
   );
   const relaySource = fs.readFileSync(path.join(__dirname, '..', 'lib', 'aiStreamRelay.js'), 'utf8');
-  assert.match(chatRoute, /const unbindClientAbandonment = bindClientAbandonment\(req, res, abort\)/);
-  assert.match(chatRoute, /if \(abort\.signal\.aborted \|\| res\.destroyed\) return/);
+  assert.match(chatRoute, /const unbind = bindClientAbandonment\(req, res, abort\)/);
+  assert.match(chatRoute, /AbortSignal\.any\(\[abort\.signal, AbortSignal\.timeout\(DIRECT_CHAT_TIMEOUT_MS\)\]\)/);
+  assert.match(chatRoute, /if \(res\.destroyed \|\| res\.writableEnded \|\| abort\.signal\.aborted\) return/);
   assert.doesNotMatch(chatRoute, /req\.on\('close'/,
-    'normal request-body completion must never cancel a chat provider or MCP turn');
-  assert.match(chatRoute, /const chatRequestAbort = new AbortController\(\)/);
-  assert.match(chatRoute, /bindClientAbandonment\(req, res, chatRequestAbort\)/);
-  assert.match(chatRoute, /const chatRequestSignal = AbortSignal\.any\(/);
-  assert.strictEqual(
-    (chatRoute.match(/signal: chatRequestSignal/g) || []).length,
-    7,
-    'direct provider fetches, relays and the native UniFi turn must share the request-scoped abort deadline',
-  );
-  assert.match(chatRoute, /runUnifiTurn\(\{[^]*?signal: chatRequestSignal/);
+    'normal request-body completion must never cancel the native Chat turn');
+  assert.match(chatRoute, /runOpenclawConversation\(\{[^]*?signal,/,
+    'the native frost-mind turn must share the abandonment-aware deadline');
+  assert.match(chatRoute, /finally \{\s*clearInterval\(keepalive\);\s*unbind\(\);/);
   assert.match(relaySource, /while \(!isCancelled\(\)/);
   assert.match(relaySource, /signal\.addEventListener\('abort', cancelReader/);
   assert.match(relaySource, /await reader\.cancel\(\)/,
