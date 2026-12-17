@@ -860,6 +860,35 @@ function harness(responses, options = {}) {
       'a mismatched post-action state is an error, not success-shaped text');
   }
 
+  {
+    const server = sourceAtRef('server.js');
+    const start = server.indexOf("app.post('/api/ai/chat'");
+    const end = server.indexOf("\n});\n\napp.post('/api/frost/voice/events'", start);
+    if (start < 0 || end <= start) throw new Error('actual native chat route anchors missing');
+    for (const [name, reason] of [['hub unreachable', 'hub_unreachable'], ['tool error', 'tool_error']]) {
+      const frames = [];
+      let turns = 0, handler;
+      const res = {
+        writableEnded: false, destroyed: false, setHeader() {}, flushHeaders() {},
+        status(value) { this.statusCode = value; return this; }, json(value) { this.jsonBody = value; },
+        write(frame) { frames.push(frame); }, end() { this.writableEnded = true; },
+      };
+      vm.runInNewContext(server.slice(start, end) + '\n});', {
+        app: { post: (_url, _limiter, _auth, fn) => { handler = fn; } },
+        aiLimiter: null, requireAuth: null, crypto: require('crypto'), DIRECT_CHAT_TIMEOUT_MS: 1000,
+        AbortController, AbortSignal, executionVisibility: () => ({}), setExecutionVisibilityHeaders() {},
+        startStreamingAiResponse() {}, bindClientAbandonment: () => () => {},
+        setInterval: () => ({ unref() {} }), clearInterval() {}, getGatewayEnv: () => ({}),
+        pkg: { version: 'fixture' }, console: silent, mcpContentChunk: text => text,
+        runOpenclawConversation: async () => { turns++; return { ok: false, summary: name, reason }; },
+      });
+      await handler({ body: { messages: [{ role: 'user', content: 'check the hub' }] }, sessionID: 's' }, res);
+      const projected = frames.join('');
+      ok(turns === 1 && res.writableEnded && projected.includes('"status":424')
+        && projected.includes('"reason":"' + reason + '"') && projected.endsWith('data: [DONE]\n\n'),
+      `CONTRACT: ${name} native chat projection is one terminal 424 error frame without a retry`);
+    }
+  }
   console.log(`\npassed ${pass}   failed ${fail}\n`);
   process.exit(fail === 0 ? 0 : 1);
 })();

@@ -100,4 +100,17 @@ check('server-side voice search declares the same boundary', () => {
   assert.match(voice, /webSearch:\s*webSearchRequested/);
 });
 
+const nativeChatRoute = () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const start = src.indexOf("app.post('/api/ai/chat'");
+  const end = src.indexOf("\napp.post('/api/frost/voice/events'", start);
+  assert.ok(start !== -1 && end > start, 'native chat route must exist');
+  return src.slice(start, end);
+};
+check('native Chat cannot let typed or searched text widen private-tool authority', () => {
+  const route = nativeChatRoute();
+  assert.doesNotMatch(route, /resolveMcpTrustBoundary|grounding:|webSearch:|searchSearxng|systemPrompt|messages\.unshift|role: 'system'/,
+    'the site neither merges search data into policy nor selects a trust boundary for the native agent');
+  assert.match(route, /agentId: 'frost-mind'/);
+});
 console.log(`\n  ${checks} checks passed\n`);

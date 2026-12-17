@@ -95,6 +95,19 @@ async function drive(rounds, responses, options = {}) {
 }
 
 async function main() {
+  await check('native chat route has no routed preflight: grants, web grounding and capability markers cannot reach it', () => {
+    const start = server.indexOf("app.post('/api/ai/chat'");
+    const end = server.indexOf("\napp.post('/api/ai/transcribe'", start);
+    assert.ok(start >= 0 && end > start);
+    const chat = server.slice(start, end);
+    for (const forbidden of ['capabilityProfiles', 'webSearch', 'routedReadToolRequirement',
+      'connectorTelemetryToolRequirement', 'listMcpToolsCached', 'requiredTelemetryPreflight']) {
+      assert.ok(!chat.includes(forbidden), 'native route must not consume ' + forbidden);
+    }
+    assert.match(chat, /req\.body\?\.messages/);
+    assert.match(chat, /agentId: 'frost-mind'/);
+    assert.ok(!/requireCapabilityEvidence/.test(app), 'the client no longer marks routed private MCP turns');
+  });
   await check('server-derived read profiles still deny writes when the client omits its evidence marker', async () => {
     const namespaces = readOnlyNamespacesForProfiles(['media-read', 'web-research', 'unknown']);
     assert.deepStrictEqual(namespaces, ['media']);

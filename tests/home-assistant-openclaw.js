@@ -909,6 +909,20 @@ check('the legacy ATHENA Home Assistant classifier and HEARTH branch no longer e
   assert.doesNotMatch(server, /homeAssistantOpenclawCutoverEnabled|isHomeAssistantOpenclawCutoverEnabled/);
 });
 
+const nativeChatRoute = () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const start = src.indexOf("app.post('/api/ai/chat'");
+  const end = src.indexOf("\napp.post('/api/frost/voice/events'", start);
+  assert.ok(start !== -1 && end > start, 'native chat route must exist');
+  return src.slice(start, end);
+};
+check('native Chat is tool-free and never loads household, board or site context itself', () => {
+  const route = nativeChatRoute();
+  assert.match(route, /agentId: 'frost-mind'/);
+  assert.match(route, /X-SNFX-AI-Label', 'OpenClaw \/ frost-mind'/);
+  assert.doesNotMatch(route, /classifyHomeAssistantTurn|HOME_ASSISTANT_|withAgentBoardContext|withSiteRag|listMcpToolsCached|\btools:/,
+    'household turns are answered by the native agent, not by pre-routing in the site');
+});
 if (failed) {
   console.error(`\n${failed} failed, ${passed} passed`);
   process.exitCode = 1;
