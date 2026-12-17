@@ -54,6 +54,7 @@ try {
       _frostSetSpeaking() {},
       _frostSetAudioLevel() {},
       SNFXTime: { preferences: { siteTimeZone: 'UTC' } },
+      dispatchEvent() { return true; },
     };
     globalThis.self = globalThis.window;
     globalThis.WebSocket = { OPEN: 1 };
@@ -713,6 +714,7 @@ try {
       url: URL.createObjectURL(new Blob(['audio'])),
       blob: new Blob(['audio']),
     }, null);
+    for (let index = 0; index < 5; index += 1) await Promise.resolve();
     assert(playbackAudio, 'the cancellation control must start actual playback');
     playback._interruptHttpSpeech();
     await Promise.race([
@@ -838,6 +840,7 @@ try {
     let releaseSynthesis;
     delayed._fetchWithRetry = () => new Promise(resolve => { releaseSynthesis = resolve; });
     const delayedSpeech = delayed.speak('A buffered response cancelled before audio arrives.');
+    for (let index = 0; index < 10; index++) await Promise.resolve();
     assert.strictEqual(typeof releaseSynthesis, 'function',
       'The control must reach the actual pending synthesis request');
     delayed.stopResponse();
@@ -1448,7 +1451,7 @@ assert.equal(spokenOptions[1].text, 'Typed while voice is armed. C# issue #42: 3
   'typed completion must retain comparisons and identifiers while removing markup');
 
 function appHarness(source, cancellationFails = false, nativePlayback = false) {
-  const agentStart = source.indexOf('      function doAgentTask(');
+  const agentStart = source.indexOf('      function doOpenclawTurn(');
   const agentEnd = source.indexOf('      function showTyping()', agentStart);
   const chatStart = source.indexOf('      var chatInFlight = false;');
   const chatEnd = source.indexOf('      // ---- VOICE SYSTEM', chatStart);
@@ -1548,6 +1551,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
     backgroundPhrase: (_request, _kind, phase) => phase === 'complete' ? 'Done. Details are in Activity.'
       : phase === 'failed' ? 'Task failed. Details are in Activity.' : "I'm on it.",
     explicitAgentTaskExecution: () => null,
+    taskVoiceResponse: async () => 'Done. Details are in Activity.',
     ensureConversation: async () => 'conversation',
     publishRequestPath: () => ({ id: 'request' }),
     updateRequestPath() {}, showTyping() {}, hideTyping() {},
@@ -1733,7 +1737,7 @@ async function appPendingControls(source) {
     for (const tool of ['browser', 'web_search', 'web_fetch', 'x_search',
       'code_execution', 'apply_patch', 'edit', 'sessions_spawn']) {
       const native = appHarness(source, false, true);
-      const started = native.sandbox.doAgentTask('Use a tool.', surface, 'openclaw');
+      const started = native.sandbox.doOpenclawTurn('Use a tool.', surface, 'openclaw');
       await settle();
       native.requests[0].resolve({ ok: true, json: async () => ({ task: {
         id: 'tool-task', status: 'running', repository_context: { nativeAgent: { runId: 'owned-run' } },
@@ -1745,11 +1749,20 @@ async function appPendingControls(source) {
         } });
       progress(tool, 'foreign-run');
       progress(tool, 'owned-run', 'invalid id');
-      assert(!native.messages.some(message => message.textContent === "I'm on it."),
+      assert(!native.messages.some(message => message.textContent === "Request received."),
         'foreign or invalid tool events cannot acknowledge a task');
       progress(tool);
       native.advance(1000);
-      assert(native.messages.some(message => message.textContent === "I'm on it."),
+      if (surface === 'voice') {
+        native.advance(3000);
+        assert.equal(native.sandbox.chatInFlight, true, 'native voice stays one in-flight turn');
+        native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: 'Real tool result.',
+          repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+        await started;
+        assert.equal(native.requests.length, 1);
+        continue;
+      }
+      assert(native.messages.some(message => message.textContent === "Request received."),
         `${tool} must reuse the admission acknowledgement after its one-second grace`);
       assert.equal(native.sandbox.chatInFlight, false,
         `${tool} must promote its existing owned task after the admission grace`);
@@ -1757,19 +1770,21 @@ async function appPendingControls(source) {
       if (surface === 'voice') assert.equal((await started).backgroundPending, true);
       progress(tool);
       native.advance(3000);
-      assert.equal(native.messages.filter(message => message.textContent === "I'm on it.").length, 1);
+      assert.equal(native.messages.filter(message => message.textContent === "Request received.").length, 1);
       native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: 'Real tool result.',
         repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
       await started;
       assert.equal(native.messages[0].innerHTML, 'Real tool result.');
-      assert.equal(native.events.filter(event => event.detail?.text === 'Real tool result.').length, 1);
+      assert.equal(native.events.filter(event => event.detail?.backgroundTask === true
+        && event.detail.text === 'Done. Details are in Activity.').length, 1,
+      'a promoted task speaks its phrased completion exactly once');
       assert.equal(native.requests.length, 1);
     }
   }
 
   for (const surface of ['text', 'voice']) {
     const native = appHarness(source, false, true);
-    const started = native.sandbox.doAgentTask('Use several tools.', surface, 'openclaw');
+    const started = native.sandbox.doOpenclawTurn('Use several tools.', surface, 'openclaw');
     await settle();
     native.requests[0].resolve({ ok: true, json: async () => ({ task: {
       id: 'tool-task', status: 'running', repository_context: { nativeAgent: { runId: 'owned-run' } },
@@ -1785,11 +1800,20 @@ async function appPendingControls(source) {
     event('tool_started', 'memory_search', 'tool_call:parent:0123456789abcdef01234567:memory_search:1', 'parent');
     event('tool_result_received', 'exec', 'parent');
     event('tool_started', 'exec', 'parent');
-    assert(!native.messages.some(message => message.textContent === "I'm on it."),
+    assert(!native.messages.some(message => message.textContent === "Request received."),
       'wrappers and a replayed logical call must not count as multiple steps');
     event('tool_started', 'exec', 'second-exec');
     native.advance(1000);
-    assert(native.messages.some(message => message.textContent === "I'm on it."),
+    if (surface === 'voice') {
+      native.advance(3000);
+      assert.equal(native.sandbox.chatInFlight, true, 'native voice is never promoted to background work');
+      assert.equal(native.requests.length, 1);
+      native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: 'Real result.',
+        repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+      await started;
+      continue;
+    }
+    assert(native.messages.some(message => message.textContent === "Request received."),
       'multi-step work reuses the admission acknowledgement without another dispatch');
     assert.equal(native.sandbox.chatInFlight, false,
       'a second distinct logical tool must promote multi-step work after admission');
@@ -1803,7 +1827,7 @@ async function appPendingControls(source) {
   for (const phase of ['initial', 'reconnect']) {
     for (const outcome of ['active', 'finished', 'terminal', 'truncated']) {
       const native = appHarness(source, false, true);
-      const started = native.sandbox.doAgentTask('Use a tool.', 'text', 'openclaw');
+      const started = native.sandbox.doOpenclawTurn('Use a tool.', 'text', 'openclaw');
       await settle();
       native.requests[0].resolve({ ok: true, json: async () => ({ task: {
         id: 'tool-task', status: 'running', repository_context: { nativeAgent: { runId: 'owned-run' } },
@@ -1815,7 +1839,7 @@ async function appPendingControls(source) {
         metadata: { code, tool: 'browser', toolCallId: 'tool-1', runtimeRunId: 'owned-run' },
       }, true);
       event('tool_started');
-      assert(!native.messages.some(message => message.textContent === "I'm on it."),
+      assert(!native.messages.some(message => message.textContent === "Request received."),
         'a replayed start alone must not acknowledge before the replay boundary');
       if (outcome === 'active') {
         native.advance(1000);
@@ -1825,11 +1849,11 @@ async function appPendingControls(source) {
       if (['finished', 'terminal'].includes(outcome)) event('tool_result_received');
       if (outcome === 'terminal') native.recovery.onEvent('task.completed', {}, true);
       native.recovery.onReplayComplete({ complete: outcome !== 'truncated' });
-      assert.equal(native.messages.some(message => message.textContent === "I'm on it."), outcome === 'active',
+      assert.equal(native.messages.some(message => message.textContent === "Request received."), outcome === 'active',
         outcome === 'active' ? 'Admission acknowledgement deadline is one second'
           : 'tool replay does not bypass the admission grace');
       native.advance(3000);
-      assert.equal(native.messages.some(message => message.textContent === "I'm on it."), outcome !== 'terminal',
+      assert.equal(native.messages.some(message => message.textContent === "Request received."), outcome !== 'terminal',
         'only a terminal reply suppresses the accepted-request acknowledgement');
       assert.equal(native.sandbox.chatInFlight, outcome !== 'active',
         'only a complete replay with an active tool may detach the existing task');
@@ -1843,7 +1867,7 @@ async function appPendingControls(source) {
 
   {
     const native = appHarness(source, false, true);
-    const started = native.sandbox.doAgentTask('Use several tools.', 'text', 'openclaw');
+    const started = native.sandbox.doOpenclawTurn('Use several tools.', 'text', 'openclaw');
     await settle();
     native.requests[0].resolve({ ok: true, json: async () => ({ task: {
       id: 'tool-task', status: 'running', repository_context: { nativeAgent: { runId: 'owned-run' } },
@@ -1861,7 +1885,7 @@ async function appPendingControls(source) {
     replay('tool_started', 'exec', 'second');
     native.recovery.onReplayComplete({ complete: true });
     native.advance(1000);
-    assert(native.messages.some(message => message.textContent === "I'm on it."),
+    assert(native.messages.some(message => message.textContent === "Request received."),
       'an active second distinct exec must be acknowledged after replay, not counted as a nested alias');
     assert.equal(native.requests.length, 1);
     native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: 'Real result.',
@@ -1871,7 +1895,7 @@ async function appPendingControls(source) {
 
   for (const surface of ['text', 'voice']) {
     const native = appHarness(source);
-    const started = native.sandbox.doAgentTask('A native question.', surface, 'openclaw');
+    const started = native.sandbox.doOpenclawTurn('A native question.', surface, 'openclaw');
     await settle();
     native.requests[0].resolve({ ok: true,
       json: async () => ({ task: { id: 'spoken-task', status: 'queued' } }) });
@@ -1889,7 +1913,7 @@ async function appPendingControls(source) {
     for (const outcome of ['completed', 'failed', 'reconnect', 'interrupted', 'conversation-changed']) {
       const native = appHarness(source, false, true);
       let settled = false;
-      const started = native.sandbox.doAgentTask('A native question.', surface, 'openclaw')
+      const started = native.sandbox.doOpenclawTurn('A native question.', surface, 'openclaw')
         .then(result => { settled = true; return result; });
       await settle();
       native.requests[0].resolve({ ok: true, json: async () => ({ task: {
@@ -1948,7 +1972,7 @@ async function appPendingControls(source) {
     for (const outcome of ['fast', 'completed', 'failed']) {
       const slow = outcome !== 'fast';
       const native = appHarness(source, false, true);
-      const started = native.sandbox.doAgentTask('Use a tool.', surface, 'openclaw');
+      const started = native.sandbox.doOpenclawTurn('Use a tool.', surface, 'openclaw');
       await settle();
       native.requests[0].resolve({ ok: true, json: async () => ({ task: {
         id: 'tool-task', status: 'running', repository_context: { nativeAgent: { runId: 'owned-run' } },
@@ -2017,7 +2041,7 @@ async function appPendingControls(source) {
         'Done. Details are in Activity.'],
     ]) {
       const native = appHarness(source, false, true);
-      const started = native.sandbox.doAgentTask('A question.', surface, 'openclaw');
+      const started = native.sandbox.doOpenclawTurn('A question.', surface, 'openclaw');
       await settle();
       native.requests[0].resolve({ ok: true, json: async () => ({ task: {
         id: 'tool-task', status: 'running', repository_context: { nativeAgent: { runId: 'owned-run' } },
@@ -2041,7 +2065,7 @@ async function appPendingControls(source) {
   for (const stop of ['disabled', 'foreign', 'missing-run', 'invalid', 'reconnect', 'interrupted', 'terminal', 'unconfirmed']) {
     const native = appHarness(source, false, true);
     if (stop === 'disabled') native.sandbox.backgroundTasksEnabled = false;
-    const started = native.sandbox.doAgentTask('Use a tool.', 'text', 'openclaw');
+    const started = native.sandbox.doOpenclawTurn('Use a tool.', 'text', 'openclaw');
     await settle();
     native.requests[0].resolve({ ok: true, json: async () => ({ task: {
       id: 'tool-task', status: 'running',
@@ -2071,7 +2095,7 @@ async function appPendingControls(source) {
 
   for (const fastFinal of [true, false]) {
     const native = appHarness(source, false, true);
-    const pending = native.sandbox.doAgentTask('Find two points from the Node.js LTS docs.', 'text', 'openclaw');
+    const pending = native.sandbox.doOpenclawTurn('Find two points from the Node.js LTS docs.', 'text', 'openclaw');
     await settle();
     native.advance(2000);
     assert.equal(native.messages.length, 1, 'No acknowledgement precedes actual request admission');
@@ -2119,7 +2143,7 @@ async function appPendingControls(source) {
       native.sandbox.backgroundPhrase = (request, kind, phase) =>
         selector.select({ request, kind, phase, name: 'Taylor' });
       const start = performance.now();
-      const pending = native.sandbox.doAgentTask(objective, 'text', 'openclaw', null, { backgroundTask: true });
+      const pending = native.sandbox.doOpenclawTurn(objective, 'text', 'openclaw', null, { backgroundTask: true });
       assert(performance.now() - start < 1000, 'a known background task must show its acknowledgement within one second');
       const ack = native.messages[0].textContent;
       assert.equal(pending.acknowledgement, ack);
@@ -2144,7 +2168,7 @@ async function appPendingControls(source) {
   {
     const native = appHarness(source, false, true);
     const abort = new AbortController();
-    const started = native.sandbox.doAgentTask('A native question.', 'voice', 'openclaw', abort.signal);
+    const started = native.sandbox.doOpenclawTurn('A native question.', 'voice', 'openclaw', abort.signal);
     await settle();
     native.requests[0].resolve({ ok: true, json: async () => ({ task: {
       id: 'timeout-task', status: 'queued', repository_context: { nativeAgent: { runId: 'owned-run' } },
@@ -2179,7 +2203,7 @@ async function appPendingControls(source) {
   {
     const native = appHarness(source, false, true);
     native.sandbox.window.Frost.voiceController.outputMuted = true;
-    const started = native.sandbox.doAgentTask('A native question.', 'text', 'openclaw');
+    const started = native.sandbox.doOpenclawTurn('A native question.', 'text', 'openclaw');
     await settle();
     native.requests[0].resolve({ ok: true, json: async () => ({ task: {
       id: 'muted-task', status: 'queued', repository_context: { nativeAgent: { runId: 'owned-run' } },
@@ -2221,7 +2245,7 @@ async function appPendingControls(source) {
 
   for (const cancellationFails of [false, true]) {
     const delegated = appHarness(source, cancellationFails);
-    const creation = delegated.sandbox.doAgentTask('Research a topic.', 'voice', 'openclaw');
+    const creation = delegated.sandbox.doOpenclawTurn('Research a topic.', 'voice', 'openclaw');
     assert.strictEqual(delegated.voiceTurns[0].inputOptions.voiceInput, true,
       'explicit voice delegation must retain spoken interruption');
     await settle();
@@ -2260,7 +2284,7 @@ async function appPendingControls(source) {
   }
 
   const activeAgent = appHarness(source);
-  const created = activeAgent.sandbox.doAgentTask('Research a topic.', 'text', 'openclaw');
+  const created = activeAgent.sandbox.doOpenclawTurn('Research a topic.', 'text', 'openclaw');
   assert.strictEqual(activeAgent.voiceTurns[0].inputOptions.voiceInput, false,
     'typed Agent task must not own a microphone monitor');
   await settle();
@@ -2288,7 +2312,7 @@ async function appPendingControls(source) {
 
   for (const interrupted of [false, true]) {
     const failedAgent = appHarness(source);
-    const failedCreation = failedAgent.sandbox.doAgentTask('Research a topic.', 'text', 'openclaw');
+    const failedCreation = failedAgent.sandbox.doOpenclawTurn('Research a topic.', 'text', 'openclaw');
     await settle();
     if (interrupted) failedAgent.voiceTurns[0].cancel();
     failedAgent.requests[0].resolve({ ok: false, json: async () => ({
@@ -2309,7 +2333,7 @@ async function appPendingControls(source) {
 
   const normalAgent = appHarness(source);
   normalAgent.sandbox.resolveAgentTaskOwner = () => ({ id: 'keeper', name: 'Keeper' });
-  const normalCreation = normalAgent.sandbox.doAgentTask('Research a topic.', 'text', 'openclaw');
+  const normalCreation = normalAgent.sandbox.doOpenclawTurn('Research a topic.', 'text', 'openclaw');
   assert.strictEqual(normalAgent.messages[0].metadata.agentId, 'keeper',
     'pending delegated turn must visibly retain its requested owner');
   assert.strictEqual(normalAgent.messages[0].metadata.requested, true,
@@ -2379,16 +2403,16 @@ async function runAppControls() {
     appSource.match(new RegExp(`      function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
   vm.createContext(routeContext);
   vm.runInContext(routeFunctions, routeContext);
-  const unavailable = await routeContext.resolveMcpTurnRoute('Check my WhatsApp messages');
-  assert.strictEqual(unavailable.capability, 'message-read',
-    'route failure must preserve the unavailable capability, not just connector status');
+  let routeFetches = 0;
+  routeContext.fetch = async () => { routeFetches++; throw new Error('the native route must not classify in the browser'); };
+  const nativeRoute = await routeContext.resolveMcpTurnRoute('Check my WhatsApp messages');
+  assert.deepStrictEqual({ route: nativeRoute.route, provider: nativeRoute.provider, agentId: nativeRoute.agentId },
+    { route: 'agent', provider: 'openclaw', agentId: 'frost-mind' });
+  assert.strictEqual(routeFetches, 0, 'v5.122.0 routes every turn natively without a browser classifier call');
+  const unavailable = { label: 'WhatsApp', capability: 'message-read' };
   const failureCopy = routeContext.renderRequiredTelemetryUnavailable(unavailable);
   assert(failureCopy.includes('No message summary has been verified.'));
   assert(!failureCopy.includes('connection status'), 'message read failure must not become status-only copy');
-  routeContext.fetch = async () => { throw new Error('synthetic route transport failure'); };
-  const noRoute = await routeContext.resolveMcpTurnRoute('Show my latest WhatsApp messages');
-  assert.strictEqual(noRoute.capability, 'message-read');
-  assert(routeContext.renderRequiredTelemetryUnavailable(noRoute).includes('No message summary'));
   assert.strictEqual(routeContext.requiredConnectorTelemetryLabel('Is WhatsApp connected now?'), 'WhatsApp');
   assert(routeContext.renderRequiredTelemetryUnavailable({ label: 'WhatsApp' })
     .includes('No connection status is being asserted.'));

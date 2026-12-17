@@ -8734,7 +8734,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     if (res.destroyed || res.writableEnded || abort.signal.aborted) return;
     if (!result.ok) {
       res.write('data: ' + JSON.stringify({ error: result.summary || 'OpenClaw is unavailable',
-        provider: 'openclaw', reason: result.reason || result.code || 'upstream_error' }) + '\n\n');
+        status: 424, provider: 'openclaw', reason: result.reason || result.code || 'upstream_error' }) + '\n\n');
     } else {
       res.write(mcpContentChunk(result.text));
     }
@@ -8744,7 +8744,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     console.error('[OpenClaw] Chat failed:', error.message);
     if (!res.destroyed && !res.writableEnded) {
       res.write('data: ' + JSON.stringify({ error: 'OpenClaw is unavailable',
-        provider: 'openclaw', reason: signal.aborted ? 'timeout' : 'upstream_error' }) + '\n\n');
+        status: 424, provider: 'openclaw', reason: signal.aborted ? 'timeout' : 'upstream_error' }) + '\n\n');
       res.write('data: [DONE]\n\n');
       res.end();
     }

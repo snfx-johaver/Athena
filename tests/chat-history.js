@@ -406,14 +406,14 @@ async function testClearAndCancelControls() {
 }
 
 async function testVoiceAgentLifetime(app) {
-  const source = app.match(/^      function doAgentTask\([^]*?^      \}/m)[0];
+  const source = app.match(/^      function doOpenclawTurn\([^]*?^      \}/m)[0];
   for (const outcome of ['completed', 'failed', 'cancelled', 'interrupted', 'creation-failed', 'text', 'native']) {
     const calls = [];
     let savedMessages = 0;
     let recovery;
     let interrupted;
-    const task = { id: 'owned-task', status: 'queued', agent_id: 'main', runtime_id: 'openclaw' };
-    if (outcome === 'native') task.repository_context = { nativeAgent: { origin: 'openclaw-native-v1' } };
+    const task = { id: 'owned-task', status: 'queued', agent_id: 'main', runtime_id: 'openclaw',
+      repository_context: { nativeAgent: { origin: 'openclaw-native-v1' } } };
     const node = () => ({ appendChild() {}, replaceChildren() {}, append() {},
       innerHTML: '', textContent: '' });
     const context = {
@@ -436,6 +436,7 @@ async function testVoiceAgentLifetime(app) {
       publishRequestPath: () => ({ id: 'request' }), updateRequestPath() {},
       formatMarkdown: value => value, createAgentTaskCancelControl: node,
       persistDurableMessage() { savedMessages++; },
+      createNativeTurnId: () => 'turn-id', nativeComposer: { commit() {} }, inputEl: { value: '', style: {} },
       beginClientTurn(cancel) {
         const turn = { interrupted: false };
         interrupted = () => { turn.interrupted = true; cancel(); };
@@ -443,6 +444,8 @@ async function testVoiceAgentLifetime(app) {
       },
       endChatTurn() { context.chatInFlight = false; },
       window: {
+        SNFXNativeAgentModeEnabled: true, SNFXNativeReplyMedia: { append() {} },
+        SNFXNativeExecutionDetails: { append: () => ({ finishLive() {}, appendChild() {} }) },
         SNFXChatHistoryState: { buildAgentTaskObjective: (_history, objective) => objective },
         snfxCsrfToken: () => 'csrf',
         async snfxCsrfFetch(url, init) {
@@ -457,7 +460,7 @@ async function testVoiceAgentLifetime(app) {
         } },
       },
     };
-    vm.runInNewContext(`${source}\nthis.run = doAgentTask;`, context);
+    vm.runInNewContext(`${source}\nthis.run = doOpenclawTurn;`, context);
     let settled = false;
     const pending = context.run('Public read-only fixture', outcome === 'text' ? 'text' : 'voice',
       'openclaw', undefined).then(() => { settled = true; });
@@ -480,8 +483,7 @@ async function testVoiceAgentLifetime(app) {
         recovery.onTerminal({ ...task, status: outcome === 'native' ? 'completed' : outcome });
         await pending;
         assert.strictEqual(calls.length, 1, 'Terminal completion must not request cancellation');
-        assert.strictEqual(savedMessages, outcome === 'native' ? 0 : 1,
-          'native history is server-owned; legacy terminal history remains browser-persisted');
+        assert.strictEqual(savedMessages, 0, 'native history is server-owned; the browser persists nothing');
       }
       assert.strictEqual(settled, true);
       assert.strictEqual(context.chatInFlight, false);
@@ -527,39 +529,23 @@ async function testAgentWidgetCancellation() {
 function testLateRouting(app) {
   const source = app.match(/^      function sendMessage\(\) \{[^]*?^      \}/m)[0];
   for (const mode of ['agent', 'direct']) {
-    for (const cleared of [false, true]) {
-      let resolveRoute;
+    for (const blocked of ['none', 'clearing', 'streaming']) {
       const dispatches = [];
       const context = {
-        historyClearGeneration: 0, historyClearing: false, isStreaming: false,
-        window: { FrostPersona: { simpleCommandKind: () => null },
-          FrostSourcePolicy: require('../public/js/frost/sourcePolicy') },
+        historyClearing: blocked === 'clearing', isStreaming: blocked === 'streaming',
         inputEl: { value: 'Look up information', style: {} }, sendBtn: {},
-        currentProvider: 'copilot', interactionMode: mode, chatHistory: [],
-        appendMessage() {}, persistDurableMessage() {}, boundSearchContext() {},
-        activeBrowserTask: null, isExplicitBrowserTask: () => false,
-        isExplicitAgentDelegation: () => false, isExplicitHomeAssistantControlRequest: () => false,
-        isAgentInformationRequest: () => false, isAgentStatusRequest: () => false,
-        isSearchEnabled: true, isMcpEnabled: false,
-        resolveMcpTurnRoute: () => ({ then(callback) { resolveRoute = callback; } }),
-        isMcpRoutingFailure: () => false, publishRequestPath() {},
-        doAgentTask: () => dispatches.push('agent'),
-        doSearchThenChat: () => dispatches.push('search'),
+        interactionMode: mode, chatHistory: [], experience: 'chat',
+        nativeComposer: { prepare: () => [] }, beginHandoffChatSubmission: () => () => {},
+        appendMessage() {}, persistDurableMessage() {},
+        doOpenclawTurn: (...args) => { dispatches.push(args.slice(0, 3)); return Promise.resolve(); },
       };
       vm.runInNewContext(`${source}\nthis.send = sendMessage;`, context);
       context.send();
-      if (cleared) {
-        context.historyClearGeneration++;
-        context.isStreaming = true;
-      }
-      resolveRoute(null);
-      assert.deepStrictEqual(dispatches, cleared ? [] : [mode === 'agent' ? 'agent' : 'search']);
-      if (cleared) assert.strictEqual(context.isStreaming, true,
-        'Late routing must not dispatch or unlock a newer post-clear turn');
+      assert.deepStrictEqual(dispatches, blocked === 'none' ? [['Look up information', 'text', 'openclaw']] : [],
+        'A typed turn is exactly one native dispatch and never starts during a clear or another turn');
     }
   }
 }
-
 function testLateVoiceResponses() {
   const frost = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js'), 'utf8');
   const source = frost.slice(frost.indexOf('    onTranscript: (text) => {'),

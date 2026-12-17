@@ -39,8 +39,11 @@ check('explicit agent status requests select the canonical agent', () => {
   );
   assert.strictEqual(detectAgentBoardRequest('Open Google.com in a browser.'), null);
   assert.strictEqual(detectAgentBoardRequest('What does nexus mean?'), null);
-  for (const agent of ['nexus', 'echo', 'atlas', 'sentinel', 'forge', 'keeper',
-    'curator', 'grid', 'hearth', 'aureus', 'pulse', 'envoy']) {
+  // v5.122.0: the executable roster is frost-mind's six personas.
+  for (const retired of ['echo', 'sentinel', 'curator', 'aureus', 'pulse', 'envoy']) {
+    assert.strictEqual(detectAgentBoardRequest(`Open the ${retired} board and summarize its current briefing.`), null, retired);
+  }
+  for (const agent of ['nexus', 'atlas', 'forge', 'keeper', 'grid', 'hearth']) {
     for (const surface of ['widget', 'board', 'briefing']) {
       const intent = detectAgentBoardRequest(`Open the ${agent} ${surface} and summarize its current briefing.`);
       assert.deepStrictEqual(intent, { agentKeys: [agent], allAgents: false });
@@ -252,7 +255,7 @@ check('specific agent status excludes unrelated task details', () => {
   assert.doesNotMatch(context.message.content, /KEEPER: Govern memory/);
 });
 
-check('server injects board and live task context before RAG for both OpenClaw modes', () => {
+check('the native chat route no longer injects board or live task context itself', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   assert.match(server, /agentFabricRepository\.listTasks\(owner, \{ limit: 20 \}\)/);
   assert.match(
@@ -263,10 +266,11 @@ check('server injects board and live task context before RAG for both OpenClaw m
   assert.match(server, /X-SNFX-Agent-Task-Source-Count/);
   assert.doesNotMatch(server, /X-SNFX-Board-Sources/);
   assert.doesNotMatch(server, /X-SNFX-Agent-Task-Sources/);
-  assert.match(server, /const boardMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*clean\s*:\s*await withAgentBoardContext\(clean, req, res\);\s*if \(stopIfChatRequestEnded\(\)\) return undefined;\s*const modelMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*boardMessages\s*:\s*await withSiteRag\(boardMessages, req, res\);/);
-  assert.match(server, /const responseModelMessages = withResponsePolicyDetails\(modelMessages, responsePolicyDetails\);/);
-  assert.match(server, /\(model \|\| conversationOnly \? runOpenclawAgentTurn : runOpenclawTalkTurn\)\(\{[\s\S]*?messages: responseModelMessages,/);
-  assert.match(server, /runOpenclawAgentTurn\(\{[\s\S]*?messages: responseModelMessages,/);
+  const route = server.slice(server.indexOf("app.post('/api/ai/chat'"),
+    server.indexOf("app.post('/api/frost/voice/events'"));
+  assert.ok(route.length > 200, 'actual native chat route extracted');
+  assert.doesNotMatch(route, /withAgentBoardContext\(|withSiteRag\(|boardMessages|modelMessages/);
+  assert.match(route, /runOpenclawConversation\(\{[\s\S]*?messages: messages\.slice\(-13\)/);
 });
 
 check('OpenClaw receives task grounding inside its dispatched user turn', () => {

@@ -116,8 +116,7 @@ const nonChatSelection = selectChatModel({
 check('chat rejects a non-chat model with an honest client error before upstream',
   nonChatSelection.ok === false
     && nonChatSelection.status === 422
-    && nonChatSelection.reason === 'model_not_chat_capable'
-    && /sendChatModelSelectionError\(res, selection\)/.test(serverSrc));
+    && nonChatSelection.reason === 'model_not_chat_capable');
 check('the picker keeps the configured model unless the user touched it, and reconciles state',
   /function resolveChatModelState\([^]*?touched && current\) return current;[^]*?configured \|\| current/.test(appSrc)
     && /reconcileChatModelState\(\)/.test(appSrc));

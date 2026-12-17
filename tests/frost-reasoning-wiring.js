@@ -33,11 +33,6 @@ test('server.js imports the chat option builders', () => {
   assert.match(serverSrc, /stripReasoningEffort/, 'stripReasoningEffort must be imported');
 });
 
-test('the local chat request is built through buildLocalChatBody', () => {
-  assert.match(serverSrc, /const chatBody = buildLocalChatBody\(/,
-    'the Llama branch must build its body through the tested helper');
-});
-
 test('no hand-rolled local chat body remains', () => {
   // The exact shape that shipped in 4.24.0 and caused the defect.
   assert.doesNotMatch(
@@ -47,13 +42,21 @@ test('no hand-rolled local chat body remains', () => {
   );
 });
 
-test('there is a fallback for servers that reject reasoning_effort', () => {
-  assert.match(serverSrc, /resp\.status === 400/,
-    'a 400 must trigger the retry rather than kill the chat feature');
-  assert.match(serverSrc, /stripReasoningEffort\(chatBody\)/,
-    'the retry must send the body without the unsupported field');
+test('the chat route is wired through the native frost-mind conversation, not a hand-built local body', () => {
+  const start = serverSrc.indexOf("app.post('/api/ai/chat'");
+  const end = serverSrc.indexOf("\napp.post('/api/ai/transcribe'", start);
+  assert.ok(start !== -1 && end > start, 'native chat route must exist');
+  const chat = serverSrc.slice(start, end);
+  assert.match(chat, /runOpenclawConversation\(\{[\s\S]*agentId: 'frost-mind'/,
+    'the route must hand the turn to the native frost-mind agent');
+  assert.doesNotMatch(chat, /buildLocalChatBody\(|reasoning_effort|stripReasoningEffort|resp\.status === 400/,
+    'the route sends no model body, so there is no reasoning field to build or retry without');
 });
 
+test('the retired chat-model warm-up loop is not started', () => {
+  assert.doesNotMatch(serverSrc, /modelWarmer\.(start|warmOnce)\(/,
+    'the native 4B/27B agents own residency; the site must not run a second warm-up loop');
+});
 test('the effort is resolved from settings, not hardcoded', () => {
   assert.match(serverSrc, /function getReasoningEffort\(\)/,
     'the value must be configurable so the decision stays reversible');
@@ -97,15 +100,6 @@ test('the wake-word threshold default matches the client default', () => {
   // mismatch here silently loosens detection for every user.
   assert.match(serverSrc, /parseFloat\(int\.localaiWakewordThreshold\) \|\| 0\.85/,
     'the served default must be 0.85, not the old 0.5');
-});
-
-test('the chat model is kept warm', () => {
-  assert.match(serverSrc, /require\(['"]\.\/lib\/modelWarmer['"]\)/,
-    'server.js must require lib/modelWarmer');
-  assert.match(serverSrc, /modelWarmer\.warmOnce\('startup'\)/,
-    'boot must label the initial residency check as a startup warm-up');
-  assert.match(serverSrc, /modelWarmer\.start\(\)/,
-    'the periodic warm-up must be started');
 });
 
 if (process.exitCode) {

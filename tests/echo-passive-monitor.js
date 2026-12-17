@@ -50,7 +50,7 @@ async function gridToolHarness(options = {}) {
   const trustedDeviceId = 'a'.repeat(64);
   const runId = crypto.randomUUID();
   const context = {
-    agentId: 'echo', sessionKey: 'agent:echo:fixture', sessionId: crypto.randomUUID(),
+    agentId: 'grid', sessionKey: 'agent:grid:fixture', sessionId: crypto.randomUUID(),
     assertInvocationCurrent() {},
   };
   const hookContext = { ...context, runId };
@@ -131,7 +131,7 @@ async function testGridTool() {
     'ECHO must invoke GRID directly without authorizing discovery or a dispatcher');
   await assert.rejects(h.tool.execute('call', h.params), /not current/);
   assert.throws(() => h.definition.create({ ...h.context, agentId: 'main' })
-    .prepareBeforeToolCallParams(h.params, { toolCallId: 'call', hookContext: h.hookContext }), /ECHO invocation/);
+    .prepareBeforeToolCallParams(h.params, { toolCallId: 'call', hookContext: h.hookContext }), /GRID invocation/);
   assert.throws(() => h.prepare(h.params, { ...h.hookContext, runId: 'forged' }), /source or parameters/);
   assert.throws(() => h.prepare({ ...h.params, idempotencyKey: crypto.randomUUID() }), /source or parameters/);
   const prepared = h.prepare();
@@ -264,7 +264,7 @@ async function testGridFindings() {
     })).status, 403, 'bearer alone cannot create a finding session when no native proof exists');
     assert.equal((await fetch(base.replace('/findings', '/session'), {
       method: 'POST', headers, body: JSON.stringify({ proof: '0'.repeat(64),
-        agentId: 'echo', runId: crypto.randomUUID(), requested_by: 'two' }),
+        agentId: 'grid', runId: crypto.randomUUID(), requested_by: 'two' }),
     })).status, 400, 'model-supplied identity does not authorize service sessions');
     let captured;
     const wrapper = await gridToolHarness({
@@ -294,7 +294,7 @@ async function testGridFindings() {
             assert.equal((await fetch(new URL(route, base), { method, headers: init.headers,
               ...(method === 'POST' ? { body: '{}' } : {}) })).status, 403, route);
           }
-          const scope = { agentId: 'echo', expiresAt: Date.now() + 1000 };
+          const scope = { agentId: 'grid', expiresAt: Date.now() + 1000 };
           assert.equal(sessionGuard.evaluateSession({ method: 'POST', url: '/api/frost/grid/findings',
             headers: { upgrade: 'websocket' }, session: { authenticated: true, gridFindingScope: scope } }),
           sessionGuard.SESSION_UNAUTHENTICATED, 'upgrades never admit a service session');
@@ -353,15 +353,14 @@ async function main() {
   assert.match(frost, /frost:voice-timing/);
   assert.match(voice, /window\.dispatchEvent\(\s*new CustomEvent\('frost:voice-timing'/);
   assert.match(voice, /setTimeout\(\(\) => \{/);
-  assert.equal(contracts.agents.echo.runtimes.length, 0);
-  assert.deepEqual(Object.keys(contracts.agents.echo.operations), []);
-  assert.equal(contracts.agents.frost.handoffs.some(item => item.to === 'echo'), false);
+  assert.equal(contracts.agents.echo, undefined, 'ECHO has no execution contract');
+  assert.equal(contracts.agents['frost-mind'].handoffs.some(item => item.to === 'echo'), false);
   assert.equal(contracts.agents.nexus.handoffs.some(item => item.to === 'echo'), false);
-  assert.deepEqual(contracts.agents.echo.handoffs.map(item => item.to), ['grid']);
   assert.equal(operationFor('grid', 'openclaw', 'infrastructure.inspect').policy.approval, 'observe');
   assert.equal(operationFor('forge', 'openclaw', 'implementation.plan').policy.approval, 'observe');
-  assert.match(personas.PERSONAS.find(item => item.id === 'echo').method, /Never speak, answer, gate, or delay/);
-  assert.throws(() => personas.personaContext(['echo']), /passive monitor/);
+  assert.equal(personas.PERSONAS.some(item => item.id === 'echo'), false);
+  assert.equal(personas.MERGED_OWNERS.echo, 'grid');
+  assert.throws(() => personas.personaContext(['echo']), /Unknown persona/);
 
   const deferred = [];
   const requests = [];

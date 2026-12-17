@@ -95,7 +95,7 @@ export function createPulseRefreshTool({ context, store, readFacts, publisher, n
             pulseSourceFacts: { sha256: facts.facts_sha256, checked_at: facts.checkedAt, scope: facts.scope } })
             .execute(callId, { ...payload, persona: 'hearth' });
           if (receipt.details?.status !== 'persisted'
-              || receipt.details.slug !== `openclaw-pulse-presentation-${payload.boardId}`
+              || receipt.details.slug !== `openclaw-hearth-presentation-${payload.boardId}`
               || receipt.details.agent_key !== 'hearth' || receipt.details.visibility !== 'private') {
             throw new Error('PULSE did not receive the exact canonical persistence receipt');
           }
@@ -103,7 +103,7 @@ export function createPulseRefreshTool({ context, store, readFacts, publisher, n
           current();
         } catch (error) {
           state.status = 'uncertain';
-          throw new Error(`PULSE publication interrupted; confirmed ${state.receipts.length}/${targets.length}: ${state.receipts.map(receipt => receipt.slug).join(', ') || 'none'}. Unconfirmed: openclaw-pulse-presentation-${payload.boardId}. Write outcome may be uncertain; do not retry. ${error.message}`, { cause: error });
+          throw new Error(`PULSE publication interrupted; confirmed ${state.receipts.length}/${targets.length}: ${state.receipts.map(receipt => receipt.slug).join(', ') || 'none'}. Unconfirmed: openclaw-hearth-presentation-${payload.boardId}. Write outcome may be uncertain; do not retry. ${error.message}`, { cause: error });
         }
       }
       state.status = 'persisted';

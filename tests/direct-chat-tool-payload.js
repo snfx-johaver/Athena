@@ -222,9 +222,6 @@ async function drive(script, { payload, routes, history = [] }) {
   ok(!includesDeferred(plain) && includesDeferred(deferredTurn)
     && /\{\}/.test(MCP_DEFERRED_TOOL_INSTRUCTIONS) && /not run/.test(MCP_DEFERRED_TOOL_INSTRUCTIONS),
   'the call-with-{} disclosure instruction is added only on deferred turns');
-  ok(/deferredTools: !!\(directPayload && directPayload\.deferred\.size\)/.test(fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8')),
-    'server.js passes deferredTools only when something was deferred');
-
   // a model that discloses forever is still stopped by the unchanged iteration cap
   const { MCP_MAX_TOOL_ITERATIONS } = require('../lib/mcpToolLoop');
   r = await drive([toolCallStream('network__heavy_0', '{}', 'c1'), toolCallStream('network__heavy_1', '{}', 'c2')], { payload: buildDirectToolPayload(tools), routes });
@@ -267,11 +264,8 @@ async function drive(script, { payload, routes, history = [] }) {
 
   // --- wiring ----------------------------------------------------------------
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  ok(/buildDirectToolPayload\(catalogue\.tools\)/.test(server)
-    && /toolRequirement\.mode !== 'required'/.test(server)
-    && /deferredSchemas: directPayload \? directPayload\.deferred : null/.test(server),
-  'server.js sends the compact payload, passes deferred schemas to the loop, and leaves required-telemetry turns whole');
-  ok(!/narrowAmbientDirectProfiles|X-SNFX-MCP-Tool-Scope/.test(server), 'no keyword gate remains in the chat handler');
+  ok(!/buildDirectToolPayload\(|directPayload|deferredSchemas/.test(server),
+    'the compact-payload wiring lived in the removed direct-MCP chat route; the native route never builds tool payloads');  ok(!/narrowAmbientDirectProfiles|X-SNFX-MCP-Tool-Scope/.test(server), 'no keyword gate remains in the chat handler');
 
   console.log(`\n${pass} passed, ${fail} failed\n`);
   process.exit(fail ? 1 : 0);

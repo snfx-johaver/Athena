@@ -83,9 +83,11 @@ async function main() {
   const { createEnvoyDraftAdapter } = await import(pathToFileURL(path.join(__dirname, '..',
     'integrations', 'openclaw', 'snfx-board-publisher', 'envoy-draft.mjs')).href);
   const config = {
-    agents: { entries: { atlas: { model: 'vllm/local-fixture' } } },
+    models: { providers: { llama: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:8080',
+      models: [{ id: 'local-fixture' }] } } },
+    agents: { entries: { atlas: { model: 'llama/local-fixture' } } },
     plugins: { entries: { 'snfx-board-publisher': { llm: {
-      allowAgentIdOverride: true, allowedCompletionModels: ['vllm/local-fixture'],
+      allowAgentIdOverride: true, allowedCompletionModels: ['llama/local-fixture'],
     } } } },
   };
   let activeAction = action;
@@ -96,7 +98,7 @@ async function main() {
     llm: { complete: async request => {
       assert.equal(request.agentId, 'atlas');
       return {
-        agentId: 'atlas', provider: 'vllm', model: 'local-fixture',
+        agentId: 'atlas', provider: 'llama', model: 'local-fixture',
         execution: { mode: 'isolated-agent-runtime', owner: { kind: 'harness', id: 'openclaw' } },
         text: JSON.stringify({ action_id: activeAction.id, board_checksum: activeAction.board_checksum,
           fingerprint: activeAction.action_payload.fingerprint, title: 'Public data',

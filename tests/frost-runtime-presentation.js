@@ -1109,7 +1109,8 @@ async function main() {
   assert(Buffer.byteLength(JSON.stringify(keeperCatalog)) < 1500, 'Scoped catalogue must stay bounded');
   const nexusCatalog = (await invoke('presentation_catalog', { persona: 'nexus' })).details;
   assert.deepEqual(nexusCatalog.boards.targets.map(target => target.id), ['daily-brief']);
-  assert.deepEqual((await invoke('presentation_catalog', { persona: 'hearth' })).details.boards.targets, []);
+  assert.deepEqual((await invoke('presentation_catalog', { persona: 'hearth' })).details.boards.targets.map(target => target.id),
+    ['wealth-risk', 'ai-spend', 'wellbeing-trends']);
   await assert.rejects(invoke('presentation_catalog', { persona: 'invented' }), /Unknown Council persona/);
   for (const widgetId of ['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']) {
     const shown = await invoke('presentation_present_widget', { widgetId, behavior: ['open', 'highlight'] });

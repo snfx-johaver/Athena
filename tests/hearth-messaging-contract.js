@@ -59,7 +59,7 @@ check('communication authority moves to NEXUS, not HEARTH or work Scout', () => 
     assert.equal(operationFor('nexus', 'scout', operation), null);
   }
   assert.equal(Object.hasOwn(contracts.agents.nexus.tools, 'scout'), false);
-  for (const tool of ['signal', 'whatsapp']) {
+  for (const tool of ['communication_read', 'outlook_mail_write']) {
     assert(contracts.agents.nexus.tools.openclaw.includes(tool));
     assert(!contracts.agents.hearth.tools.openclaw.includes(tool));
   }

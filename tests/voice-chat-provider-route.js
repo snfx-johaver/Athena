@@ -215,78 +215,35 @@ console.log('\n2. the server actually calls the resolver (structural)');
 // two defences for one defect are individually unobservable, so at least one
 // needs a structural assertion.
 
-const VOICE_BRANCH = (() => {
-  const start = SERVER_JS.indexOf("} else if (String(req.body.surface || '')");
-  if (start < 0) return '';
-  const end = SERVER_JS.indexOf('\n  } else {', start);
-  return end < 0 ? '' : SERVER_JS.slice(start, end);
+// v5.122.0: the provider/surface branches were removed. Chat and voice both
+// bind to the native frost-voice/frost-mind agents, so the guarantee is that no
+// ATHENA-side provider or surface selection exists on the route.
+const NATIVE_CHAT_ROUTE = (() => {
+  const start = SERVER_JS.indexOf("app.post('/api/ai/chat'");
+  const end = SERVER_JS.indexOf("app.post('/api/frost/voice/events'", start);
+  return start < 0 || end < start ? '' : SERVER_JS.slice(start, end);
 })();
 
-ok(VOICE_BRANCH.length > 0,
-  'the `surface === "voice"` branch exists in the shipped /api/ai/chat handler',
+ok(NATIVE_CHAT_ROUTE.length > 200,
+  'the native /api/ai/chat route exists in the shipped handler',
   'the anchor no longer matches -- every assertion below would test nothing');
 
-ok(/\.surface\b/.test(VOICE_BRANCH) && /=== 'voice'/.test(VOICE_BRANCH),
-  'the branch keys off a DECLARED surface, not an absent provider key',
-  'inferring voice from a missing `provider` is correct only by coincidence\n      '
-  + 'and would capture the next caller that omits it');
+ok(!/\.surface\b|'provider' in req\.body|getVoiceChatRoute|getCloudProvider|VOICE_CHAT_PROVIDERS|openclaw-talk/
+  .test(NATIVE_CHAT_ROUTE),
+  'the native route has no provider, surface or Talk branching',
+  'a retained branch would reintroduce the legacy 37.56 s routed path');
 
-ok(/getVoiceChatRoute\(\)/.test(VOICE_BRANCH),
-  'the voice branch resolves through getVoiceChatRoute()',
-  'the whole change is inert if the branch calls getCloudProvider() instead');
+ok(/runOpenclawConversation\(\{[^]*?agentId: 'frost-mind'/.test(NATIVE_CHAT_ROUTE),
+  'every turn binds to the native frost-mind conversation');
 
-ok(!/getCloudProvider\(\)/.test(VOICE_BRANCH),
-  'the voice branch does NOT fall back to getCloudProvider()',
-  'a fallback here would quietly restore the 37.56 s path');
-
-{
-  const providerBranch = SERVER_JS.indexOf("if ('provider' in req.body) {");
-  const voiceBranch = SERVER_JS.indexOf("} else if (String(req.body.surface || '')");
-  ok(providerBranch > 0 && voiceBranch > providerBranch,
-    'an EXPLICIT provider is tested BEFORE the voice surface',
-    'order is the whole guarantee that a request-scoped choice still wins;\n      '
-    + 'swap these and `surface: "voice"` would override an explicit provider');
-}
-
-ok(/VOICE_CHAT_PROVIDERS/.test(VOICE_BRANCH)
-  && /isVoiceChatProviderUsable/.test(VOICE_BRANCH),
-  'the spoken branch accepts Talk without adding it to typed chat providers');
-
-ok(/provider === 'openclaw-talk'/.test(SERVER_JS)
-  && /runOpenclawTalkTurn/.test(SERVER_JS)
-  && /onDelta: emitDelta/.test(SERVER_JS),
-  'the Talk provider streams Gateway deltas into the existing SSE voice path');
-
-{
-  const talkStart = SERVER_JS.indexOf("else if (provider === 'openclaw-talk')");
-  const talkEnd = SERVER_JS.indexOf("else if (provider === 'openclaw')", talkStart);
-  ok(talkStart !== -1 && talkEnd > talkStart, 'Talk lifecycle checks inspect the actual dispatch branch');
-  const talkBranch = SERVER_JS.slice(talkStart, talkEnd);
-  ok(/res\.on\('close'/.test(talkBranch)
-    && /if \(!res\.writableEnded\) talkAbort\.abort\(\)/.test(talkBranch)
-    && !/req\.on\('close'/.test(talkBranch),
-    'Talk aborts only when the unfinished RESPONSE closes',
-    'request completion is not a client disconnect and must not cancel the live Gateway run');
-  ok(/startStream\(\);\s*res\.write\(': openclaw-talk connected\\n\\n'\)/.test(talkBranch)
-    && /setInterval\([^]*?: keepalive\\n\\n[^]*?,\s*4000\)/.test(talkBranch)
-    && /clearInterval\(keepalive\)/.test(talkBranch),
-    'Talk opens SSE immediately and keeps an otherwise healthy model wait alive',
-    'waiting silently for the first model delta lets the front proxy abort the turn');
-}
+ok(!/runOpenclawTalkTurn|provider === 'openclaw-talk'/.test(SERVER_JS),
+  'the legacy Talk dispatch branch no longer exists in server.js');
 
 {
   const providerList = /const CHAT_PROVIDERS = \[([^\]]+)\]/.exec(SERVER_JS);
   ok(providerList && !/openclaw-talk/.test(providerList[1]),
     'OpenClaw Talk is NOT added to the typed chat provider picker',
     'the requested third path is spoken-only; typed Local and OpenClaw must remain unchanged');
-}
-
-{
-  const notConfigured = (VOICE_BRANCH.match(/reason: 'not_configured'/g) || []).length;
-  eq(notConfigured, 2,
-    'the voice branch carries BOTH 424s: unknown provider id, and unusable provider',
-    'the first is only reachable via "auto" mirroring an unknown cloudProvider.\n      '
-    + 'Collapsing them loses the distinction between a typo and a missing key');
 }
 
 ok(/getVoiceChatRoute\b/.test(SERVER_JS)
@@ -303,30 +260,10 @@ ok(/getVoiceChatRoute\b/.test(SERVER_JS)
 }
 
 // ---------------------------------------------------------------------------
-console.log('\n3. X-SNFX-AI-Label reports the provider ACTUALLY used');
+console.log('\n3. X-SNFX-AI-Label reports the backend actually used');
 // ---------------------------------------------------------------------------
-// PR 1 adds no new response branch, so this pins existing behaviour rather
-// than new behaviour. It is here because the header has been left unset on a
-// branch before, and the cost of noticing that late is a debugging session
-// spent trusting a label that was reporting the wrong backend.
-
-{
-  const tryStart = SERVER_JS.indexOf("    if (provider === 'openai') {");
-  const region = SERVER_JS.slice(tryStart, tryStart + 40000);
-  const labels = (region.match(/res\.setHeader\('X-SNFX-AI-Label'/g) || []).length;
-  ok(labels >= 6,
-    'every provider arm of /api/ai/chat sets X-SNFX-AI-Label (' + labels + ' sites)',
-    'one unlabelled arm and the client reports the previous turn\'s provider');
-
-  // The other side: a label that is a hardcoded constant on every arm would
-  // also satisfy a count. Assert the labels actually DIFFER per provider.
-  const values = (region.match(/res\.setHeader\('X-SNFX-AI-Label', ([^)]+)\)/g) || []);
-  const distinct = new Set(values);
-  ok(distinct.size >= 5,
-    'the label EXPRESSIONS are distinct across arms, not one shared constant',
-    'a single constant would pass the count above while reporting the same\n      '
-    + 'provider for every backend');
-}
+ok(/res\.setHeader\('X-SNFX-AI-Label', 'OpenClaw \/ frost-mind'\)/.test(NATIVE_CHAT_ROUTE),
+  'the native route labels its response as OpenClaw / frost-mind');
 
 // ---------------------------------------------------------------------------
 console.log('\n4. native Admin retains speech but retires legacy voice chat selection');

@@ -79,7 +79,7 @@ console.log('tts-single-flight-queue');
     const start = source.indexOf("logLatency('tts_queue_admitted'");
     const end = source.indexOf('const resp = relayed.resp;', start);
     assert(start >= 0 && end > start, 'the real queue/relay block must be found');
-    const relay = new Function('xttsSynthesisQueue', 'logLatency', 'fetch', 'endpoint', 'input', 'voiceName', 'res', 'req',
+    const relay = new Function('xttsSynthesisQueue', 'logLatency', 'fetch', 'endpoint', 'input', 'voiceName', 'res', 'req', 'language',
       'return (async () => {' + source.slice(start, end) + '; return relayed; })();');
     for (const failedBody of [false, true]) {
       const events = [], queue = createSingleFlightQueue();
@@ -101,7 +101,7 @@ console.log('tts-single-flight-queue');
           destroy() { destroyed = true; events.push('response_destroyed'); },
           status(code) { statusCode = code; return this; },
           json() { ended = true; events.push('response_json'); },
-        }, { on() {} });
+        }, { on() {} }, 'en');
       assert.equal(events[0], 'tts_queue_admitted');
       assert.equal(events[1], 'tts_synthesis_started');
       assert.equal(events.includes('tts_synthesis_complete'), !failedBody);

@@ -1686,6 +1686,7 @@ snfx-online/
     frostActionSource.js      Lease-bound current source for exact native ENVOY draft requests
     envoyPreviewResult.js     Strict public-source preview validation with explicit fence normalization
     frostBoardActionCatalog.js Site-owned bounded actions for measured private board capabilities
+     frostTurnLedger.js        Durable received/acknowledged turn lifecycle ledger
     frostCalendar.js          Read-only native Outlook and Google calendar adapters
     frostCalls.js             Authenticated reviewed outbound call and report projection adapter
     frostExecutiveMetadata.js Bounded executive items, KPIs, source links and narration filtering
@@ -1753,6 +1754,7 @@ snfx-online/
     openclawAgent.js          Paired OpenClaw agent turns and device-token storage
     openclawPreflightDiagnostic.js Allowlisted native admission failure diagnostics
     openclawCapabilityScope.js Exact native applied-scope receipt correlation (dormant)
+     householdFastPath.js      Foreground household, time and weather template fast path
     homeAssistantOpenclaw.js  Fail-closed HEARTH routing, structured HA receipts and follow-up entity context
     unifiOpenclaw.js          GRID-only direct UniFi routing and audited execution receipts
     unifiCameraWidget.js      Validated native Protect camera widget and snapshot receipts
@@ -2059,6 +2061,7 @@ snfx-online/
     openclaw-native-tool-progress.js Native tool progress
     conversation-model-modes.js Native model selection and persistence
     envoy-scheduler-draft.js ENVOY scheduler drafts
+     envoy-draft-executor.js ENVOY draft executor native binding
     exec-policy-rebuild.js   Native execution policy rebuild
     frost-admin-runtime.js   Admin runtime load/save controls
     frost-background-tasks-flag.js Background task setting defaults and resolution
@@ -2072,6 +2075,9 @@ snfx-online/
     frost-rebuild.js        Native guidance and staging
     frost-request-journey.js Native request journey projection
     frost-runtime-presentation.js Native widget presentation
+     household-fast-path.js  Household fast path template and receipt controls
+     frost-ingress-weather.js Native weather ingress admission
+     frost-v4-parity.js      Native v4 route and fast-path parity controls
     frost-visual-audio.js   Visual audio projection
     graph-explorer-ui.js    Stable six-perspective geometry and bounded visual evidence
     installation-defaults.js Generic installation defaults and missing configuration

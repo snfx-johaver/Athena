@@ -575,24 +575,22 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     assert.doesNotMatch(route, /openclawUrl|openclawPassword|hermesUrl|hermesApiKey/);
   });
 
-  await check('Hermes chat provider routes through the authenticated OpenAI-compatible endpoint', () => {
-    assert.match(serverJs, /provider === 'hermes'/);
-    assert.match(serverJs, /cfg\.baseUrl \+ '\/v1\/chat\/completions'/);
-    assert.match(serverJs, /missing_api_key/);
-    assert.match(serverJs, /auth_failed/);
+  await check('Hermes is no longer a routed chat provider; native Chat always binds to OpenClaw frost-mind', () => {
+    const route = serverJs.slice(serverJs.indexOf("app.post('/api/ai/chat'"),
+      serverJs.indexOf("app.post('/api/frost/voice/events'"));
+    assert.ok(route.length > 200);
+    assert.doesNotMatch(route, /provider === 'hermes'|cfg\.baseUrl \+ '\/v1\/chat\/completions'/);
+    assert.match(route, /agentId: 'frost-mind'/);
   });
 
-  await check('OpenClaw chat provider uses paired agent RPC without local fallback', () => {
-    assert.match(serverJs, /provider === 'openclaw'/);
-    assert.match(serverJs, /runOpenclawAgentTurn\(\{/);
-    assert.match(serverJs, /X-SNFX-AI-Label/);
-    assert.match(serverJs, /pairingRequestId/);
-    const start = serverJs.indexOf("} else if (provider === 'openclaw') {");
-    const end = serverJs.indexOf('\n    } else {', start + 1);
-    assert.ok(start >= 0 && end > start, 'the actual OpenClaw chat branch must be bounded');
-    assert.doesNotMatch(serverJs.slice(start, end), /LOCALAI_BASE/);
+  await check('OpenClaw chat uses the paired native conversation RPC without local fallback', () => {
+    const route = serverJs.slice(serverJs.indexOf("app.post('/api/ai/chat'"),
+      serverJs.indexOf("app.post('/api/frost/voice/events'"));
+    assert.ok(route.length > 200, 'the actual OpenClaw chat route must be bounded');
+    assert.match(route, /runOpenclawConversation\(\{/);
+    assert.match(route, /X-SNFX-AI-Label/);
+    assert.doesNotMatch(route, /LOCALAI_BASE/);
   });
-
   // -------------------------------------------------------------------------
   // Runtime provider switching (picker + localStorage persistence).
   //
@@ -674,48 +672,27 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     assert.strictEqual(runIsChatProviderUsable('not-a-real-provider', {}), false);
   });
 
-  await check('/api/ai/chat: an unrecognised provider is rejected with 400, before any usability check', () => {
+  await check('/api/ai/chat: there is no provider selection to reject; the route binds to frost-mind only', () => {
     const start = serverJs.indexOf("app.post('/api/ai/chat'");
-    const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/ai/transcribe'", start));
-    assert.match(route, /if \(!CHAT_PROVIDERS\.includes\(requested\)\)/);
-    assert.match(route, /res\.status\(400\)\.json\(\{ error: 'Invalid provider' \}\)/);
+    const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/frost/voice/events'", start));
+    assert.ok(route.length > 200);
+    assert.doesNotMatch(route, /CHAT_PROVIDERS|isChatProviderUsable|req\.body\??\.provider/);
+    assert.match(route, /agentId: 'frost-mind'/);
   });
 
-  await check('/api/ai/chat: a valid but unconfigured provider is an honest 424, never a silent fallback', () => {
+  await check('/api/ai/chat: an unavailable OpenClaw is an honest terminal error frame, never a silent fallback', () => {
     const start = serverJs.indexOf("app.post('/api/ai/chat'");
-    const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/ai/transcribe'", start));
-    assert.match(route, /if \(!isChatProviderUsable\(requested, int\)\)/);
-    assert.match(route, /res\.status\(424\)\.json\(\{/);
-    assert.match(route, /reason: 'not_configured'/);
-    // The 424 branch must `return` -- if it fell through, `provider` would
-    // later be assigned from the (rejected) requested value and the request
-    // would proceed against an unconfigured backend instead of stopping.
-    const rejectIdx = route.indexOf("reason: 'not_configured'");
-    assert.match(route.slice(Math.max(0, rejectIdx - 200), rejectIdx + 50), /return res\.status\(424\)/);
+    const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/frost/voice/events'", start));
+    assert.match(route, /error: 'OpenClaw is unavailable'/);
+    assert.match(route, /reason: signal\.aborted \? 'timeout' : 'upstream_error'/);
+    assert.doesNotMatch(route, /LOCALAI_BASE|fetchLocalInference/);
   });
 
-  await check('/api/ai/chat: every one of the 5 provider branches sets X-SNFX-AI-Label', () => {
+  await check('/api/ai/chat: the native route labels its response as OpenClaw / frost-mind', () => {
     const start = serverJs.indexOf("app.post('/api/ai/chat'");
-    const end = serverJs.indexOf("app.post('/api/ai/transcribe'", start);
-    const route = serverJs.slice(start, end);
-    const labelCount = (route.match(/X-SNFX-AI-Label/g) || []).length;
-    // One assignment per branch (openai, anthropic, hermes, openclaw x2 --
-    // an initial optimistic label plus the real agent-name label once the
-    // turn resolves --, local) is the shipped shape; this asserts there are
-    // enough distinct label sites that no branch was skipped, rather than
-    // pinning an exact count that a harmless refactor could break.
-    assert.ok(labelCount >= 5, `expected at least 5 X-SNFX-AI-Label sites (one per provider branch), found ${labelCount}`);
-    for (const marker of [
-      /provider === 'openai'[\s\S]{0,1500}X-SNFX-AI-Label/,
-      /provider === 'anthropic'[\s\S]{0,1500}X-SNFX-AI-Label/,
-      /provider === 'hermes'[\s\S]{0,1500}X-SNFX-AI-Label/,
-      /provider === 'openclaw'[\s\S]{0,300}X-SNFX-AI-Label/,
-      /\/\/ Local: Llama[\s\S]{0,300}X-SNFX-AI-Label/,
-    ]) {
-      assert.match(route, marker, `a provider branch is missing its X-SNFX-AI-Label (pattern: ${marker})`);
-    }
+    const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/frost/voice/events'", start));
+    assert.match(route, /X-SNFX-AI-Label', 'OpenClaw \/ frost-mind'/);
   });
-
   await check('/api/ai/config exposes configuredProviders as the single source of truth for the picker', () => {
     assert.match(serverJs, /configuredProviders: CHAT_PROVIDERS\.filter\(\(p\) => isChatProviderUsable\(p, int\)\)/);
   });

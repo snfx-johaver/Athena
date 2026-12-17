@@ -35,6 +35,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { previewText } = require('../lib/logPreview');
+const { ttsLanguage } = require('../lib/transcriptionLanguage');
+const { bindClientAbandonment } = require('../lib/clientAbandonment');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -423,7 +425,7 @@ function fakeXtts({ up = true } = {}) {
 
     const sandbox = {
       console: { log(...args) { logs.push(args); }, warn() {}, error() {} },
-      performance, speechLatencyMetadata,
+      performance, speechLatencyMetadata, ttsLanguage, bindClientAbandonment, AbortController,
       Buffer,
       URL,
       process: { env },

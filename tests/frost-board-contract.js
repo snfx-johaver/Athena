@@ -243,7 +243,7 @@ const knownTabKeys = new Set([...INSTANCE_AGENT_KEYS, ...STATIC_TAB_KEYS,
 // side of the agreement, so it must NOT be derived from our own source, or the
 // two would drift together and agree all the way into production.
 const CONTRACT_AGENT_KEYS = [
-  'nexus', 'echo', 'atlas', 'sentinel', 'forge', 'keeper', 'curator', 'grid',
+  'nexus', 'atlas', 'sentinel', 'forge', 'keeper', 'curator', 'grid',
   'hearth', 'aureus', 'pulse', 'envoy',
   'mcp', 'governance', 'council-map', 'overview',
 ];
@@ -268,7 +268,7 @@ check('MUST-FAIL CONTROL: an orphan key is actually detected', () => {
 // ---------------------------------------------------------------------------
 
 const CURRENT_SLUGS = [
-  'openclaw-echo-presentation-frost-health',
+  'openclaw-grid-presentation-frost-health',
   'openclaw-atlas-presentation-research-learning',
   'openclaw-envoy-presentation-draft-queue',
 ];

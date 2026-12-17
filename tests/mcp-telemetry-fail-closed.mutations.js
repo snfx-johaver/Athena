@@ -68,48 +68,6 @@ const mutations = [
     replacement: '      tools,',
   },
   {
-    name: 'route classification calls a model before applying the required telemetry contract',
-    target: 'server',
-    anchor: 'const toolRequirement = connectorTelemetryToolRequirement(text);',
-    replacement: "const toolRequirement = { mode: 'optional', namespaces: [], evidence: null };",
-  },
-  {
-    name: 'direct chat ignores required telemetry unless the MCP toggle is enabled',
-    target: 'server',
-    anchor: "const mcpRequested = req.body.mcp === true || directToolRequirement.mode === 'required';",
-    replacement: 'const mcpRequested = req.body.mcp === true;',
-  },
-  {
-    name: 'direct chat performs model selection before required telemetry preflight',
-    target: 'server',
-    anchor: "const connectorRequirement = connectorTelemetryToolRequirement(\n    conversationOnly || mcpBoundary.reason === 'public-source-request' ? '' : latestUserText);",
-    replacement: "const connectorRequirement = { mode: 'optional', namespaces: [], evidence: null };",
-  },
-  {
-    name: 'client routing discards required telemetry failure and delegates to an agent',
-    target: 'app',
-    anchor: 'if (!response.ok && body && body.requiredTelemetryUnavailable === true) {',
-    replacement: 'if (false) {',
-  },
-  {
-    name: 'client routing treats telemetry preflight transport failure as permission to delegate',
-    target: 'app',
-    anchor: 'if (requiredTelemetryLabel) {',
-    replacement: 'if (false) {',
-  },
-  {
-    name: 'Search-enabled dispatch drops the explicit private read route',
-    target: 'app',
-    anchor: "return profile !== 'web-research' && profile !== 'conversation-basic';",
-    replacement: 'return false;',
-  },
-  {
-    name: 'Search-enabled dispatch only honors messaging and drops other private profiles',
-    target: 'app',
-    anchor: "return profile !== 'web-research' && profile !== 'conversation-basic';",
-    replacement: "return profile === 'communications-read' || profile === 'whatsapp-message-read';",
-  },
-  {
     name: 'routed reads accept documentation as concrete evidence',
     target: 'contract',
     routed: true,
@@ -152,6 +110,19 @@ const mutations = [
     replacement: '&& true',
   },
   {
+    name: 'native chat route consumes client capability grants like the retired routed preflight',
+    target: 'server',
+    routed: true,
+    anchor: "env: getGatewayEnv(), agentId: 'frost-mind', reservedRunId: runId,",
+    replacement: "env: getGatewayEnv(), agentId: 'frost-mind', capabilityProfiles: req.body.capabilityProfiles, reservedRunId: runId,",
+  },
+  {
+    name: 'native chat route leaves frost-mind and runs an unrestricted agent',
+    target: 'server',
+    routed: true,
+    anchor: "env: getGatewayEnv(), agentId: 'frost-mind', reservedRunId: runId,",
+    replacement: "env: getGatewayEnv(), agentId: 'main', reservedRunId: runId,",
+  },  {
     name: 'routed round diagnostics omit stopped native calls',
     target: 'loop',
     routed: true,

@@ -9,12 +9,12 @@ const { generateInstall } = require('../scripts/athena-install');
 const { prepareBoards, applyBoards, checkBrowser } = require('../scripts/frost-onboarding.cjs');
 
 async function main() {
-  const options = { personas: 'grid,pulse', cron: '0 8 * * *', timeZone: 'UTC' };
+  const options = { personas: 'grid,hearth', cron: '0 8 * * *', timeZone: 'UTC' };
   const jobs = prepareBoards(options);
-  assert.deepEqual(jobs.map(job => job.persona), ['grid', 'pulse']);
+  assert.deepEqual(jobs.map(job => job.persona), ['grid', 'hearth']);
   assert(jobs.every(job => !job.enabled && job.nativeArguments.includes('--disabled') && job.nativeArguments.includes('--no-deliver')));
-  assert(jobs.every(job => job.actingAgent === 'main'
-    && job.nativeArguments[job.nativeArguments.indexOf('--agent') + 1] === 'main'));
+  assert(jobs.every(job => job.actingAgent === job.persona
+    && job.nativeArguments[job.nativeArguments.indexOf('--agent') + 1] === job.persona));
   assert.match(jobs[1].nativeArguments.at(-1), /pulse_boards_refresh/);
   assert.match(prepareBoards({ ...options, personas: 'keeper' })[0].nativeArguments.at(-1), /keeper_board_snapshot/);
   assert.doesNotMatch(jobs[0].nativeArguments.at(-1), /^Read current FROST\.md, VOICE\.md/m);
@@ -23,13 +23,13 @@ async function main() {
     '0 8 * * 8', '0 8 * * 5-1', '*/0 * * * *', '0 8 * * *\n--announce']) {
     assert.throws(() => prepareBoards({ ...options, cron }), /cron/);
   }
-  for (const personas of ['', 'grid,grid', 'unknown', 'hub', 'curator']) {
+  for (const personas of ['', 'grid,grid', 'unknown', 'hub', 'curator', 'pulse', 'aureus', 'envoy', 'sentinel']) {
     assert.throws(() => prepareBoards({ ...options, personas }));
   }
   const [atlas] = prepareBoards({ ...options, personas: 'atlas' });
   assert.equal(atlas.persona, 'atlas');
   assert.equal(atlas.enabled, false);
-  assert.equal(atlas.nativeArguments[atlas.nativeArguments.indexOf('--agent') + 1], 'main');
+  assert.equal(atlas.nativeArguments[atlas.nativeArguments.indexOf('--agent') + 1], 'atlas');
   assert(atlas.nativeArguments.includes('--disabled'));
   for (const personas of ['echo', 'grid,echo']) {
     assert.throws(() => prepareBoards({ ...options, personas }), /ECHO passive monitoring has no scheduled board automation/);
@@ -109,7 +109,7 @@ async function main() {
     await assert.rejects(() => checkBrowser(root, browserRun), /managed fresh installation/);
 
     const cli = spawnSync(process.execPath, [path.resolve(__dirname, '..', 'scripts', 'frost-onboarding.cjs'),
-      'boards', '--personas', 'grid,pulse', '--cron', '0 8 * * *', '--time-zone', 'UTC'], { encoding: 'utf8' });
+      'boards', '--personas', 'grid,hearth', '--cron', '0 8 * * *', '--time-zone', 'UTC'], { encoding: 'utf8' });
     assert.equal(cli.status, 0, cli.stderr);
     const plan = JSON.parse(cli.stdout);
     assert.equal(plan.applied, false);

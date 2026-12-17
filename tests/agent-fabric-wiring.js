@@ -27,12 +27,12 @@ console.log('Agent fabric wiring\n');
 check('visible widget context does not prescribe native tool work for unrelated requests', () => {
   const vm = require('node:vm');
   const app = read('public/js/app.js');
-  const source = app.match(/if \(nativeTurn && window\._frostNavigatorContext\) \{[\s\S]*?\n          \}/);
+  const source = app.match(/if \(nativeTurn && taskExperience !== 'chat' && surface !== 'voice' && window\._frostNavigatorContext\) \{[\s\S]*?\n          \}/);
   assert.ok(source, 'Execute the shipped visible-context enrichment');
   const visible = { widgetInstanceId: 'fixture-widget', selectedRouteId: 'fixture-route' };
   for (const objective of ['What is the weather today?', 'How long is the selected route?']) {
     let reads = 0;
-    const context = { nativeTurn: true, objective, contextualObjective: objective,
+    const context = { nativeTurn: true, taskExperience: 'agent', surface: 'text', objective, contextualObjective: objective,
       uiContext: null, conversationId: 'fixture-conversation',
       window: { SNFXFrostExperiences: require('../public/js/frost/experienceEnvelope'),
         _frostNavigatorContext(id) {
@@ -46,7 +46,7 @@ check('visible widget context does not prescribe native tool work for unrelated 
     assert.deepStrictEqual(context.uiContext, objective.includes('selected route') ? visible : null);
   }
   for (const nativeTurn of [true, false]) {
-    const context = { nativeTurn, objective: 'Original request', contextualObjective: 'Original request',
+    const context = { nativeTurn, taskExperience: 'agent', surface: 'text', objective: 'Original request', contextualObjective: 'Original request',
       uiContext: null, conversationId: 'fixture-conversation',
       window: { SNFXFrostExperiences: require('../public/js/frost/experienceEnvelope'),
         _frostNavigatorContext() {
@@ -55,6 +55,14 @@ check('visible widget context does not prescribe native tool work for unrelated 
       } } };
     vm.runInNewContext(source[0], context);
     assert.equal(context.contextualObjective, 'Original request');
+    assert.equal(context.uiContext, null);
+  }
+  for (const [taskExperience, surface] of [['chat', 'text'], ['agent', 'voice']]) {
+    const context = { nativeTurn: true, taskExperience, surface, objective: 'Original request',
+      contextualObjective: 'Original request', uiContext: null, conversationId: 'fixture-conversation',
+      window: { SNFXFrostExperiences: require('../public/js/frost/experienceEnvelope'),
+        _frostNavigatorContext() { throw new Error('Chat and voice turns never read widget context'); } } };
+    vm.runInNewContext(source[0], context);
     assert.equal(context.uiContext, null);
   }
 });
@@ -236,8 +244,8 @@ check('production native admission is wired to runtime hello qualification, not 
   assert.match(server, /nativeAgentAdmission: createNativeAgentAdmission\(\{/);
   assert.match(server, /persistNativeAnswers: \(owner, id\) => createChatHistoryRepository\(dal\.getPool\(\)\)\.recoverNativeAnswers\(owner, id\)/);
   assert.match(adapters, /checkNativeAdmission: hello => options\.nativeAgentAdmission\(task, \{ hello \}\)/);
-  assert.ok(read('lib/nativeAgentMode.js').includes("SNFX_NATIVE_AGENT_MODE_ENABLED === 'true'"),
-    'production callback does not implicitly turn native mode on');
+  assert.ok(server.includes("nativeAgentModeEnabled: process.env.SNFX_NATIVE_AGENT_MODE_ENABLED !== 'false'"),
+    'native mode is the default and can only be disabled explicitly');
 });
 
 check('schema block contains every durable entity and boot applies the block', () => {
@@ -309,16 +317,12 @@ check('Direct and Agent modes are explicit and persisted independently', () => {
   assert.ok(app.includes("interactionMode === 'agent'"));
   assert.ok(app.includes("fetch('/api/frost/capabilities'"));
   assert.ok(app.includes('class="frost-capability-select"'));
-  assert.ok(app.includes('capabilityProfiles: turnCapabilityProfiles'));
   assert.ok(router.includes('directSelectable: DIRECT_TOOL_SELECTABLE'));
   assert.ok(app.includes('isExplicitHomeAssistantControlRequest'));
   assert.ok(app.includes('resolveHomeAssistantControlProvider'));
-  assert.ok(app.includes("turnCapabilityProfiles.push('home-control')"));
-  assert.ok(/if \(isHomeControlRequest\s*&& turnCapabilityProfiles\.indexOf\('home-control'\) === -1\)/.test(app));
-  assert.ok(app.includes("fetch('/api/ai/route'"));
-  assert.ok(app.includes('pendingMcpTurnRoute = route'));
-  assert.ok(app.includes('provider: requestProvider'));
-  assert.ok(app.includes('mcp: requestMcpEnabled'));
+  assert.ok(!app.includes("fetch('/api/ai/route'"), 'the browser has no model-routing request in v5.122.0');
+  assert.ok(!app.includes('capabilityProfiles: turnCapabilityProfiles') && !app.includes('mcp: requestMcpEnabled'),
+    'the native chat body carries only messages and surface');
   assert.ok(app.includes('Live updates interrupted; reconnecting.'));
   assert.ok(app.includes("agentId: task.agent_id || ''"));
   assert.ok(app.includes("'/images/agents/' + id + '.png'"));
@@ -359,11 +363,10 @@ async function nativeDispatchControls(app, surfaces = ['text', 'voice']) {
       'Ask HEART to read WhatsApp', 'ask grid on the status of my network devices',
       'Research the latest news using public sources only.']) {
       const calls = [];
-      const browserRequest = text === 'Open https://example.com in the browser';
       const context = {
         historyClearGeneration: 0, historyClearing: false, isStreaming: false,
         browserConversationGeneration: 0, nativeComposer: { prepare: () => [] },
-        backgroundTasksEnabled: browserRequest,
+        backgroundTasksEnabled: true,
         interactionMode: 'agent', experience: 'agent', forgeCodePath: 'deliver',
         currentProvider: 'openclaw', activeBrowserTask: null,
         chatHistory: [], inputEl: { value: text, style: {} }, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }, window: {
@@ -378,7 +381,7 @@ async function nativeDispatchControls(app, surfaces = ['text', 'voice']) {
         acknowledgeBackgroundTask: task => task,
         isAgentStatusRequest() { throw new Error('Legacy status classifier called'); },
         isBrowserFollowUp: () => false,
-        doAgentTask: (...args) => { calls.push(args); return Promise.resolve({}); },
+        doOpenclawTurn: (...args) => { calls.push(args); return Promise.resolve({}); },
         resolveMcpTurnRoute() { throw new Error('Direct classifier called'); },
         isExplicitAgentDelegation() { throw new Error('Legacy specialist parser called'); },
         doChat() { throw new Error('Direct model called'); },
@@ -391,7 +394,7 @@ async function nativeDispatchControls(app, surfaces = ['text', 'voice']) {
       assert.equal(calls[0][0], text);
       assert.equal(calls[0][1], surface);
       assert.equal(calls[0][2], 'openclaw');
-      if (browserRequest) assert.equal(calls[0][4].backgroundTask, true, 'browser work uses a task-owned background run');
+      assert.notEqual(calls[0][4].backgroundTask, true, 'the shared bridge never classifies browser work client-side; the native runtime owns it');
       if (surface === 'voice') assert.equal(calls[0][4].draftText, undefined, 'voice admission must not consume a typed draft');
     }
   }
@@ -403,15 +406,14 @@ async function checkNativeDispatch() {
     await nativeDispatchControls(app);
     const marker = "window.SNFXNativeAgentModeEnabled === true";
     assert.ok(app.includes(marker));
-    const browserDispatch = "doAgentTask(text, taskSurface, 'openclaw', signal || null, { backgroundTask: true })";
-    assert.ok(app.includes(browserDispatch));
+    const typed = "return Promise.resolve(doOpenclawTurn(objective, 'text', 'openclaw', null, nativeInput)).finally(finish);";
+    assert.ok(app.includes(typed));
     for (const surface of ['text', 'voice']) {
-      await assert.rejects(nativeDispatchControls(app.replaceAll(marker, 'false'), [surface]),
+      await assert.rejects(nativeDispatchControls(surface === 'text'
+        ? app.replace(typed, 'return Promise.resolve(doChat()).finally(finish);')
+        : app.replace("Promise.resolve(doOpenclawTurn(text, 'voice'", "Promise.resolve(doChat(text, 'voice'"), [surface]),
         /Legacy .* classifier called|Legacy specialist parser called|Widget classifier called|Direct classifier called|Direct model called/,
         `CONTROL: disabling native ${surface} admission must fail`);
-      await assert.rejects(nativeDispatchControls(app.replace(browserDispatch, browserDispatch.replace('true', 'false')), [surface]),
-        /browser work uses a task-owned background run/,
-        `CONTROL: ${surface} browser dispatch must use a background task`);
     }
     const controller = read('public/js/frost/VoiceController.js');
     assert.ok(controller.includes('sourcePolicy.publicOnly && !nativeAgentTurn ? null'),
@@ -556,17 +558,12 @@ check('explicit delegation retains intent before model routing and respects runt
   const resolveOwner = text => owner(text, explicitAgentTaskId, 'openclaw', 'openclaw',
     { data: { tabs: agents.map(id => ({ key: id, name: id, runtimes: ['openclaw'] })) } },
     data => data.tabs, tab => tab.key, require('../public/js/frost/persona').displayText);
-  const resolveRoute = Function('text', 'interactionMode', 'isExplicitAgentDelegation', 'window',
-    extract('resolveMcpTurnRoute'));
-  const personaWindow = { FrostPersona: require('../public/js/frost/persona'),
-    FrostSourcePolicy: require('../public/js/frost/sourcePolicy') };
   for (const id of [
     'nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper', 'curator',
     'grid', 'hearth', 'aureus', 'pulse', 'envoy',
   ]) {
     const text = `Ask ${id.toUpperCase()} to perform a bounded read-only task.`;
     assert.strictEqual(resolveOwner(text, explicitAgentTaskId).id, id);
-    assert.ok(resolveRoute(text, 'agent', isExplicitAgentDelegation, personaWindow) instanceof Promise);
   }
   for (const [text, id] of [
     ['Ask GRID to list Llama models using live tools.', 'grid'],
@@ -587,8 +584,6 @@ check('explicit delegation retains intent before model routing and respects runt
     assert.deepStrictEqual(explicitExecution(text, explicitAgentTaskId),
       id === 'main' ? { operation: 'task.route', approvalMode: 'prepare' } : null,
       'explicit lead handoffs must not complete as a conversational answer');
-    // Any attempt to consult routing provider state throws in this isolated control.
-    assert.ok(resolveRoute(text, 'agent', isExplicitAgentDelegation, personaWindow) instanceof Promise, text);
   }
   assert.strictEqual(explicitAgentTaskId('What is the current GRID board?'), '');
   for (const text of [
@@ -615,7 +610,6 @@ check('explicit delegation retains intent before model routing and respects runt
   }
   assert.strictEqual(explicitExecution('Ask Frost to rewrite this sentence.', explicitAgentTaskId), null);
   assert.match(app, /execution: explicitAgentTaskExecution\(objective\)/);
-  assert.match(app, /isExplicitHomeAssistantControlRequest\(text\) && !isExplicitAgentDelegation\(text\)/);
 });
 
 check('Command Centre exposes durable agent task state', () => {
@@ -658,24 +652,22 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
         currentProvider: mode === 'direct' ? 'local' : 'openclaw',
         currentModel: 'qwen3.8:27b-q4_K_M',
         interactionMode: mode,
-        chatHistory: [],
-        appendMessage() {}, persistDurableMessage() {}, boundSearchContext() {},
-        activeBrowserTask: null,
-        isBrowserFollowUp: () => false,
-        isExplicitBrowserTask: () => false,
-        doAgentTask: (...args) => { calls.push(args); return Promise.resolve(null); },
+        chatHistory: [], experience: 'chat',
+        nativeComposer: { prepare: () => [] }, beginHandoffChatSubmission: () => () => {},
+        appendMessage() {}, persistDurableMessage() {},
+        doOpenclawTurn: (...args) => { calls.push(args); return Promise.resolve(null); },
       };
       const providerBefore = context.currentProvider;
       vm.runInNewContext(`${helpers}\n${surface === 'text' ? send + '\nsendMessage();'
         : voice + '\nwindow._frostTryAgentTask(' + JSON.stringify(text) + ');'}`, context);
-      assert.deepStrictEqual(calls, [[text, surface, 'openclaw', ...(surface === 'voice' ? [undefined] : [])]], `${mode}/${surface}`);
+      assert.deepStrictEqual(calls.map(call => call.slice(0, 3)), [[text, surface, 'openclaw']], `${mode}/${surface}`);
       assert.strictEqual(context.currentProvider, providerBefore);
       assert.strictEqual(context.currentModel, 'qwen3.8:27b-q4_K_M');
       assert.strictEqual(context.chatHistory[0].channel, 'agent');
       }
     }
   }
-  assert.match(app, /function doAgentTask\(objective, surface, runtimeId, signal, nativeInput, voiceTiming\)[\s\S]*?var taskRuntime = runtimeId \|\| currentProvider;[\s\S]*?runtimeId: taskRuntime/);
+  assert.match(app, /function doOpenclawTurn\(objective, surface, runtimeId, signal, nativeInput, voiceTiming\)[\s\S]*?var taskRuntime = runtimeId \|\| currentProvider;[\s\S]*?runtimeId: taskRuntime/);
   const requestBody = app.match(/return window\.snfxCsrfFetch\(forgeEndpoint \|\| '\/api\/frost\/tasks'[\s\S]*?body: JSON\.stringify\(([\s\S]*?)\),\n          \}\);/);
   assert.ok(requestBody, 'durable task request body must be readable');
   assert.match(app, /var forgeEndpoint = forgeTask && \(forgeTask\.action === 'draft'\s*\? '\/api\/frost\/forge\/draft' : forgeTask\.action === 'confirm' \? '\/api\/frost\/forge\/confirm' : ''\)/);
@@ -698,7 +690,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
     'contextualObjective', 'conversationId', 'taskModel', 'explicitAgentTaskExecution',
     'nativeTurn = false', 'nativeTurnId', 'window', 'nativeInput',
     'taskExperience = "agent"', 'uiContext = null', 'codeWorkspace = null',
-    'forgeEndpoint = null', 'forgeTask = null',
+    'forgeEndpoint = null', 'forgeTask = null', 'surface = "text"',
     `return (${requestBody[1]});`);
   const issueDraft = buildPayload('openclaw', null, '', '', '', '', explicitExecution,
     false, null, null, null, 'agent', null, null, '/api/frost/forge/draft',
@@ -769,8 +761,6 @@ check('native provider account remains visible while retired work-agent inputs s
 async function conversationRoutingControls() {
   const vm = require('node:vm');
   const app = read('public/js/app.js');
-  const helpers = ['explicitAgentTaskIntent', 'explicitAgentTaskId', 'isExplicitAgentDelegation', 'isAgentInformationRequest']
-    .map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
   const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
   const voice = app.match(/window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/)[0];
   for (const mode of ['direct', 'agent']) {
@@ -780,46 +770,28 @@ async function conversationRoutingControls() {
         'Do not ask FORGE to prepare a plan.',
         'Explain the phrase "Ask GRID to inspect the fixture".',
         '"Have FORGE produce a plan."',
-        'Using only this fixture, do not have FORGE produce a plan.',
-        'Using only "have FORGE produce a plan", explain the wording.',
-        'Using only the fixture; ignore that, have FORGE produce a plan.']) {
+        'Using only this fixture, do not have FORGE produce a plan.']) {
         const calls = [];
-        const work = text.startsWith('Perform');
         const context = {
-          historyClearGeneration: 0, historyClearing: false,
-          window: { FrostPersona: require('../public/js/frost/persona'),
-            FrostSourcePolicy: require('../public/js/frost/sourcePolicy') },
+          historyClearGeneration: 0, historyClearing: false, window: {},
           inputEl: { value: text, style: {} }, sendBtn: { disabled: false },
-          isStreaming: false, currentProvider: 'openclaw', interactionMode: mode,
-          chatHistory: [], activeBrowserTask: null, isMcpEnabled: false, isSearchEnabled: false,
-          appendMessage() {}, persistDurableMessage() {}, boundSearchContext() {},
-          isExplicitBrowserTask: () => false, isBrowserFollowUp: () => false,
-          isExplicitHomeAssistantControlRequest: () => false,
-          isAgentStatusRequest: () => false, shouldUseWebSearch: () => false,
-          publishRequestPath() {},
-          resolveMcpTurnRoute: async () => work ? { route: 'agent' }
-            : text.includes('lights') ? { route: 'homeassistant', capabilityProfiles: ['home-read'] }
-            : { route: 'conversation', capabilityProfiles: [] },
-          isMcpRoutingFailure: () => false,
-          doAgentTask: () => { calls.push('task'); return Promise.resolve(); },
+          isStreaming: false, interactionMode: mode, experience: 'chat', chatHistory: [],
+          nativeComposer: { prepare: () => [] }, beginHandoffChatSubmission: () => () => {},
+          appendMessage() {}, persistDurableMessage() {},
+          doOpenclawTurn: (...args) => { calls.push(args.slice(0, 3)); return Promise.resolve(); },
           doChat: () => { calls.push('chat'); return Promise.resolve(); },
         };
-        vm.runInNewContext(`${helpers}\n${surface === 'text' ? send : voice}`, context);
-        if (surface === 'text') context.sendMessage();
-        else {
-          const routed = context.window._frostTryAgentTask(text);
-          if (routed) await routed;
-          else await context.doChat();
-        }
-        await new Promise(resolve => setImmediate(resolve));
-        assert.deepStrictEqual(calls, [work && mode === 'agent' ? 'task' : 'chat'], `${mode}/${surface}: ${text}`);
+        vm.runInNewContext(surface === 'text' ? send : voice, context);
+        if (surface === 'text') await context.sendMessage();
+        else await context.window._frostTryAgentTask(text);
+        assert.deepStrictEqual(calls, [[text, surface, 'openclaw']],
+          `${mode}/${surface}: every turn is one native OpenClaw turn and never a browser-side classification: ${text}`);
       }
     }
   }
   passed++;
-  console.log('  ok  text/voice conversation avoids receipt tasks, home reads retain their owner, unsupported Agent work stays a task');
+  console.log('  ok  text/voice conversation is always one native OpenClaw turn');
 }
-
 checkNativeDispatch().then(conversationRoutingControls).then(() => {
   if (failed) {
     console.error(`\n${failed} failed, ${passed} passed`);

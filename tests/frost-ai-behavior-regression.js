@@ -171,17 +171,16 @@ for (const required of [
   assert.ok(covered.has(required), `missing ${required} scenario coverage`);
 }
 
-assert.match(app, /fetch\('\/api\/ai\/route'/,
-  'semantic MCP scenarios use the live-catalogue route classifier');
+assert.doesNotMatch(app, /fetch\('\/api\/ai\/route'/,
+  'v5.122.0: ATHENA no longer classifies semantic MCP turns; frost-mind owns routing');
+assert.doesNotMatch(server, /app\.post\('\/api\/ai\/route'/,
+  'the model-classified route endpoint is gone from the server');
 assert.match(homeAssistant, /Call route_home_assistant exactly once/,
   'Home Assistant classification uses a non-executing dedicated route tool');
 assert.match(homeAssistant, /provider:\s*'openclaw'[\s\S]*capabilityProfiles:/,
   'classified Home Assistant turns enter the authoritative OpenClaw path');
-assert.match(server, /agentId:\s*HOME_ASSISTANT_AGENT_ID/,
-  'Home Assistant execution is pinned to HEARTH');
-assert.match(server, /parseHomeAssistantReceipt\(result\.text\)/,
-  'Home Assistant execution fails closed unless HEARTH returns structured evidence');
-assert.match(toolLoop, /entity ID in data\.entity_id instead of calling entities one by one/,
+assert.doesNotMatch(server, /parseHomeAssistantReceipt\(result\.text\)/,
+  'ATHENA no longer executes Home Assistant turns itself; HEARTH runs natively under OpenClaw');assert.match(toolLoop, /entity ID in data\.entity_id instead of calling entities one by one/,
   'room controls batch verified entities instead of consuming one round per light');
 assert.match(toolLoop, /expectedBrightness[\s\S]*Math\.round\(\(snapshot\.brightness \/ 255\) \* 100\)/,
   'brightness controls verify observed Home Assistant attributes');

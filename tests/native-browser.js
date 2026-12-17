@@ -1161,15 +1161,13 @@ test('explicit voice and text browser commands open and close the window without
   assert.equal(context.tryNativeBrowserNavigation('Open the browser and search for cats'), null);
 });
 
-test('shipped native text and voice route simple URLs, browser tasks and attachments to their owners', async () => {
+test('shipped native text and voice send every turn, including browser-shaped ones, to one native OpenClaw turn', async () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
   const voiceStart = source.indexOf('      window._frostTryAgentTask = function(text, options) {');
   const voiceEnd = source.indexOf('\n      function openNativeBrowser(', voiceStart);
   const textStart = source.indexOf('      function sendMessage() {');
-  const textEnd = source.indexOf('\n        if (!text) return;\n        var publicSources', textStart);
-  const browserIntent = source.match(/      function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/);
-  const browserTask = source.match(/      function startNativeBrowserTask\(text, surface, signal\) \{[\s\S]*?\n      \}/);
-  assert(voiceStart > 0 && voiceEnd > voiceStart && textStart > 0 && textEnd > textStart && browserIntent && browserTask);
+  const textEnd = source.indexOf('\n      sendBtn.addEventListener(\'click\', sendMessage);', textStart);
+  assert(voiceStart > 0 && voiceEnd > voiceStart && textStart > 0 && textEnd > textStart);
   const controls = [];
   const modelTurns = [];
   const presentations = [];
@@ -1177,55 +1175,43 @@ test('shipped native text and voice route simple URLs, browser tasks and attachm
   const context = vm.createContext({
     window: { SNFXNativeAgentModeEnabled: true, dispatchEvent: event => presentations.push(event.detail) },
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
-    experience: 'agent', interactionMode: 'agent', backgroundTasksEnabled: false,
+    experience: 'agent', interactionMode: 'agent', backgroundTasksEnabled: true,
     historyClearGeneration: 0, browserConversationGeneration: 1,
     historyClearing: false, isStreaming: false, chatHistory: [],
     sendBtn: { disabled: false }, inputEl: { value: '', style: {} },
     nativeComposer: { prepare: () => attachments, report: message => { throw new Error(message); } },
     appendMessage() {}, persistDurableMessage() {},
     publishRequestPath: () => ({ id: 'fixture' }),
-    acknowledgeBackgroundTask: task => task,
-    queueNativeBrowserNavigation: () => null,
-    tryNativeBrowserNavigation: text => {
-      const url = ui.navigationUrl(text);
-      if (!url) return null;
-      controls.push(url);
-      return Promise.resolve({ status: 'completed', surface: 'native-browser' });
-    },
-    doAgentTask: (...args) => { modelTurns.push(args); return Promise.resolve({ status: 'completed' }); },
+    tryNativeBrowserNavigation: text => { controls.push(text); return Promise.resolve({ status: 'completed' }); },
+    startNativeBrowserTask: text => { controls.push(text); return Promise.resolve({ status: 'completed' }); },
+    doOpenclawTurn: (...args) => { modelTurns.push(args); return Promise.resolve({ status: 'completed' }); },
   });
-  vm.runInContext(browserIntent[0] + '\n' + browserTask[0] + '\n'
-    + source.match(/function beginHandoffChatSubmission\(\) \{[\s\S]*?\n      \}/)[0] + '\n'
-    + source.slice(voiceStart, voiceEnd) + source.slice(textStart, textEnd) + '\n}', context);
-  context.inputEl.value = 'Open a browser to example.com.';
-  await context.sendMessage();
-  assert.equal(controls.length, 1);
-  assert.equal(modelTurns.length, 0, 'A direct browser control cannot also launch a model turn');
-  assert.equal(context.inputEl.value, '');
-  await context.window._frostTryAgentTask('Open https://fixture.invalid/');
-  assert.equal(controls.length, 2);
-  assert.equal(modelTurns.length, 0);
-  const complex = 'Open https://example.com and search for documentation';
-  context.backgroundTasksEnabled = true;
-  context.inputEl.value = complex;
-  await context.sendMessage();
-  assert.equal(modelTurns.length, 1);
-  assert.equal(modelTurns[0][0], complex);
-  assert.equal(modelTurns[0][4].backgroundTask, true, 'Compound browser work requires a task-owned run');
-  await context.window._frostTryAgentTask(complex);
-  assert.equal(modelTurns.length, 2);
-  assert.equal(modelTurns[1][1], 'voice');
-  assert.equal(modelTurns[1][4].backgroundTask, true);
+  vm.runInContext(source.match(/function beginHandoffChatSubmission\(\) \{[\s\S]*?\n      \}/)[0] + '\n'
+    + source.slice(voiceStart, voiceEnd) + source.slice(textStart, textEnd), context);
+  const typed = ['Open a browser to example.com.', 'Open https://example.com and search for documentation',
+    'What time is it?'];
+  for (const text of typed) {
+    context.inputEl.value = text;
+    await context.sendMessage();
+    const turn = modelTurns.at(-1);
+    assert.equal(turn[0], text);
+    assert.deepEqual(turn.slice(1, 4), ['text', 'openclaw', null]);
+    assert.notEqual(turn[4].backgroundTask, true, 'the browser does not decide background ownership');
+  }
+  for (const text of ['Open https://fixture.invalid/', 'Open https://example.com and search for documentation']) {
+    await context.window._frostTryAgentTask(text);
+    const turn = modelTurns.at(-1);
+    assert.equal(turn[0], text);
+    assert.deepEqual(turn.slice(1, 3), ['voice', 'openclaw']);
+    assert.notEqual(turn[4].backgroundTask, true);
+  }
+  assert.equal(modelTurns.length, typed.length + 2, 'every turn is exactly one native dispatch');
+  assert.equal(controls.length, 0, 'no browser-side URL or browser classification may intercept a turn');
   assert.equal(presentations.length, 0, 'Native objectives cannot infer browser-side widget presentation');
-  context.backgroundTasksEnabled = false;
-  context.inputEl.value = 'What time is it?';
-  await context.sendMessage();
-  assert.equal(modelTurns.length, 3);
-  assert.equal(presentations.length, 0, 'Native widget choice remains with the authoritative model turn');
   attachments = [{ fileName: 'fixture.txt' }];
   context.inputEl.value = 'Open https://example.com';
   await context.sendMessage();
-  assert.equal(controls.length, 2);
-  assert.equal(modelTurns.length, 4, 'Attached objectives must retain their files and model transport');
+  assert.equal(modelTurns.length, typed.length + 3, 'Attached objectives must retain their files and model transport');
   assert.equal(modelTurns.at(-1)[4].attachments, attachments);
+  assert.equal(controls.length, 0);
 });

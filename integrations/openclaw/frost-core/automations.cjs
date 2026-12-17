@@ -199,4 +199,5 @@ function buildNativeContentDiscovery({ cron = '*/15 * * * *', timeZone = 'UTC' }
 
 module.exports = { AUTOMATIONS, buildNativeAutomation, buildNativeContentDiscovery, nativeContentDiscoveryMessage,
   NEXUS_SOURCE_GUIDANCE, DOMAIN_SOURCE_GUIDANCE,
+  INSTALLED_NEXUS_COMMUNICATION_GUIDANCE: LEGACY_DOMAIN_SOURCE_GUIDANCE.nexus,
   GRID_ACTIONS_CRON, gridActionsCronPatch, verifyGridActionsCronReadback };

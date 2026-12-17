@@ -22,9 +22,11 @@ async function main() {
   const voice = Object.create(Controller.prototype);
   voice.onResponse = chunk => revealed.push(chunk);
   voice.outputMuted = true;
+  const tick = () => new Promise(resolve => setImmediate(resolve));
   const play = text => voice._playSynthesized({ url: 'blob:fixture', blob: { size: 1 } }, text);
 
   const first = play('First sentence.');
+  await tick();
   const audio = instances.at(-1);
   assert.equal(audio.muted, true);
   assert.deepEqual(revealed, [], 'play() is not proof that audio is playing');
@@ -34,17 +36,20 @@ async function main() {
   await first;
 
   const second = play('Second sentence.');
+  await tick();
   instances.at(-1).listeners.playing();
   instances.at(-1).onended();
   await second;
   assert.equal(revealed.join(''), 'First sentence. Second sentence.');
 
   const failed = play('Readable on error.');
+  await tick();
   instances.at(-1).onerror();
   await assert.rejects(failed, /Audio playback error/);
   assert.equal(revealed.join(''), 'First sentence. Second sentence. Readable on error.');
 
   const interrupted = play('Stale sentence.');
+  await tick();
   voice._speechGeneration = 1;
   instances.at(-1).listeners.playing();
   instances.at(-1).onended();

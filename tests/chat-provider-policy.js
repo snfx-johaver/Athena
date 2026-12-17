@@ -52,20 +52,12 @@ const integrations = { ...openclawInstall, openclawEnabled: true, hermesEnabled:
 for (const provider of ['local', 'openai', 'anthropic', 'hermes']) {
   assert.equal(context.isChatProviderUsable(provider, integrations), false);
 }
-const begin = server.indexOf('  let provider;\n  let routingReason;', server.indexOf("app.post('/api/ai/chat'"));
-const end = server.indexOf('\n  const connectorRequirement', begin);
-assert.ok(begin > 0 && end > begin, 'Extract actual chat request provider gate');
-const route = new Function('req', 'res', 'readJSON', 'CHAT_PROVIDERS', 'VOICE_CHAT_PROVIDERS',
-  'isChatProviderUsable', 'isVoiceChatProviderUsable', 'getVoiceChatRoute', 'getCloudProvider',
-  server.slice(begin, end) + '\nreturn {provider,routingReason};');
-for (const provider of ['local', 'openai', 'anthropic', 'hermes']) {
-  const res = { status(code) { this.code = code; return this; }, json(body) { return { code: this.code, body }; } };
-  const result = route({ body: { provider } }, res, () => ({ integrations }),
-    ['local', 'openai', 'anthropic', 'hermes', 'openclaw'], ['openclaw', 'openclaw-talk'],
-    context.isChatProviderUsable, context.isVoiceChatProviderUsable, () => 'openclaw', () => 'openclaw');
-  assert.equal(result.code, 424, provider + ' rejected before inference');
-}
-const selectionBegin = client.indexOf('        interactionMode = window.SNFXNativeAgentModeEnabled === true || openclawExclusive');
+// v5.122.0: the native Chat route has no provider gate; it always binds to frost-mind.
+const chatRoute = server.slice(server.indexOf("app.post('/api/ai/chat'"),
+  server.indexOf("app.post('/api/frost/voice/events'"));
+assert.ok(chatRoute.length > 200, 'Extract actual native chat route');
+assert.doesNotMatch(chatRoute, /'provider' in req\.body|req\.body\??\.provider|isChatProviderUsable/);
+assert.match(chatRoute, /agentId: 'frost-mind'/);const selectionBegin = client.indexOf('        interactionMode = window.SNFXNativeAgentModeEnabled === true || openclawExclusive');
 const selectionEnd = client.indexOf('        renderInteractionMode();', selectionBegin);
 assert.ok(selectionBegin > 0 && selectionEnd > selectionBegin);
 for (const stored of ['local', 'hermes', 'copilot']) {
