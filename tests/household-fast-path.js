@@ -57,8 +57,8 @@ function fake(entities, states = {}) {
 
   await check('settings device aliases map a spoken phrase to one exact device and keep ambiguity safe', async () => {
     const devices = { 'bureau lamp': 'Desk Alpha' };
-    assert.strictEqual(parseIntent('zet de bureau lamp aan', {}, devices).area, 'desk alpha');
-    assert.strictEqual(parseIntent('zet de bureau lamp aan', {}, {}).area, '');
+    assert.strictEqual(parseIntent('zet de bureau lamp aan', {}, devices).device, 'desk alpha');
+    assert.strictEqual(parseIntent('zet de bureau lamp aan', {}, {}).device, undefined);
     const { options, calls } = fake([{ entity_id: 'light.desk_alpha', friendly_name: 'Desk Alpha' }, { entity_id: 'light.desk_beta', friendly_name: 'Desk Beta' }]);
     const hit = await createHouseholdFastPath({ ...options, deviceAliases: () => devices })('zet de bureau lamp aan');
     assert.strictEqual(hit.entityId, 'light.desk_alpha');
@@ -66,6 +66,25 @@ function fake(entities, states = {}) {
     const ambiguous = fake([{ entity_id: 'light.a', friendly_name: 'Desk' }, { entity_id: 'light.b', friendly_name: 'Desk' }]);
     assert.strictEqual(await createHouseholdFastPath({ ...ambiguous.options, deviceAliases: () => ({ 'bureau lamp': 'Desk' }) })('zet de bureau lamp aan'), null);
     assert.ok(!ambiguous.calls.some(([name]) => name === 'ha_call_service'));
+  });
+
+  await check('device aliases fail closed without calling a service', async () => {
+    const devices = { 'bureau lamp': 'Desk Alpha' };
+    const run = async (entities, text, deviceAliases = devices) => {
+      const f = fake(entities);
+      const hit = await createHouseholdFastPath({ ...f.options, deviceAliases: () => deviceAliases })(text);
+      assert.strictEqual(hit, null, text);
+      assert.ok(!f.calls.some(([name]) => name === 'ha_call_service'), text);
+    };
+    // search returns only an unrelated sole device
+    await run([{ entity_id: 'light.other', friendly_name: 'Other' }], 'zet de bureau lamp aan');
+    // no result at all
+    await run([], 'zet de bureau lamp aan');
+    // conflicting explicit area
+    await run([{ entity_id: 'light.desk_alpha', friendly_name: 'Desk Alpha' }], 'zet de bureau lamp aan in het kantoor');
+    // two phrases naming different devices
+    await run([{ entity_id: 'light.desk_alpha', friendly_name: 'Desk Alpha' }, { entity_id: 'light.desk_beta', friendly_name: 'Desk Beta' }],
+      'zet de bureau lamp aan', { 'bureau lamp': 'Desk Alpha', lamp: 'Desk Beta' });
   });
 
   await check('light on calls exactly one service on the single matched entity', async () => {
