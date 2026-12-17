@@ -80,12 +80,17 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
   const model = (id, contextWindow, reasoning) => ({
     id, name: id, input: ['text'], reasoning, contextWindow, maxTokens: 1024,
   });
-  providers.llama = { baseUrl: endpoint(mindUrl), api: 'openai-completions',
+  // Keep the existing local-provider auth and request timeout: stock OpenClaw needs a key for every provider.
+  const keep = {};
+  for (const field of ['apiKey', 'timeoutSeconds']) {
+    if (providers.llama?.[field] !== undefined) keep[field] = structuredClone(providers.llama[field]);
+  }
+  providers.llama = { baseUrl: endpoint(mindUrl), api: 'openai-completions', ...keep,
     models: [model('qwen3.8-27b', 32768, true)] };
   providers.llama.models[0].compat = { thinkingFormat: 'qwen-chat-template' };
-  providers['llama-voice'] = { baseUrl: endpoint(voiceUrl), api: 'openai-completions',
+  providers['llama-voice'] = { baseUrl: endpoint(voiceUrl), api: 'openai-completions', ...keep,
     models: [model(voiceModel, 4096, false)] };
-  providers['llama-embed'] = { baseUrl: endpoint(embeddingUrl), api: 'openai-completions',
+  providers['llama-embed'] = { baseUrl: endpoint(embeddingUrl), api: 'openai-completions', ...keep,
     models: [model('nomic-embed', 8192, false)] };
   const localMind = 'llama/qwen3.8-27b';
   const localVoice = `llama-voice/${voiceModel}`;

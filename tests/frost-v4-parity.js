@@ -18,7 +18,7 @@ function source() {
           alsoAllow: ['group:web', 'weather_inspect', 'keeper_board_snapshot'], deny: ['github_publish'] } } } },
       grid: {}, hearth: { tools: { allow: ['hearth_assist'] } }, sentinel: {}, echo: {}, curator: {}, envoy: {},
     } },
-    models: { providers: {} },
+    models: { providers: { llama: { baseUrl: 'http://old/v1', apiKey: 'local-test', timeoutSeconds: 120, models: [] } } },
     plugins: { entries: {
       'snfx-unifi': { config: { authorityMode: 'frost-primary', enableWrites: false } },
       'microsoft-graph': { config: { policy: { services: {
@@ -56,6 +56,11 @@ function effective(agent, provider) {
   assert.deepEqual(services.onedrive.allowed_roots[0].agents['frost-mind'],
     services.onedrive.allowed_roots[0].agents.main);
   assert.ok(services.calendar.agents.main, 'legacy main grant is retained for cron');
+
+  for (const name of ['llama', 'llama-voice', 'llama-embed']) {
+    assert.equal(config.models.providers[name].apiKey, 'local-test', `${name} keeps provider auth`);
+  }
+  assert.equal(config.models.providers.llama.timeoutSeconds, 120, 'llama keeps its request timeout');
 
   const unifi = config.plugins.entries['snfx-unifi'].config;
   assert.equal(unifi.authorityMode, 'frost-primary', 'UniFi authority mode is preserved');
