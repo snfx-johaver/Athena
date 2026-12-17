@@ -34,7 +34,8 @@ function fake(entities, states = {}) {
   });
 
   await check('unmatched, weather and set-point turns fall back to chat', () => {
-    for (const text of ['wat voor weer is het', "what's on my calendar tomorrow", 'set the heating to 21 degrees',
+    for (const text of ['wat voor weer is het', 'what is on my calendar on friday', 'add a meeting to my calendar tomorrow',
+      'set the heating to 21 degrees',
       'zet de verwarming op 21 graden', 'hallo', 'licht']) assert.strictEqual(parseIntent(text), null, text);
   });
 
@@ -66,6 +67,39 @@ function fake(entities, states = {}) {
     const hit = await createHouseholdFastPath(options)('turn off the light Joris Iris 1 qa-5122');
     assert.strictEqual(hit.entityId, 'light.joris_iris_1');
     assert.strictEqual(calls.filter(([name]) => name === 'ha_call_service').length, 1);
+  });
+
+  await check('media players sharing a name prefer the playing one, else the primary', async () => {
+    const players = [{ entity_id: 'media_player.office_joris_sonos', friendly_name: 'Office Joris Sonos' },
+      { entity_id: 'media_player.office_joris_sonos_2', friendly_name: 'Office Joris Sonos' }];
+    const second = fake(players, { 'media_player.office_joris_sonos': { entity_id: 'media_player.office_joris_sonos', state: 'idle' }, 'media_player.office_joris_sonos_2': { entity_id: 'media_player.office_joris_sonos_2', state: 'paused' } });
+    assert.strictEqual((await createHouseholdFastPath(second.options)('speel de muziek op office joris sonos qa-5122')).entityId, 'media_player.office_joris_sonos_2');
+    const idle = fake(players, { 'media_player.office_joris_sonos': { entity_id: 'media_player.office_joris_sonos', state: 'idle' }, 'media_player.office_joris_sonos_2': { entity_id: 'media_player.office_joris_sonos_2', state: 'idle' } });
+    const hit = await createHouseholdFastPath(idle.options)('pauzeer de muziek op office joris sonos');
+    assert.strictEqual(hit.entityId, 'media_player.office_joris_sonos');
+    assert.deepStrictEqual(idle.calls.filter(([name]) => name === 'ha_call_service')[0][1],
+      { domain: 'media_player', service: 'media_pause', entity_id: 'media_player.office_joris_sonos' });
+  });
+
+  await check('calendar questions answer from the calendar source with a template', async () => {
+    const { options, calls } = fake([{ entity_id: 'calendar.main', friendly_name: 'Calendar' },
+      { entity_id: 'calendar.workday_sensor', friendly_name: 'Workday Sensor Calendar' }]);
+    options.listTools = async () => ({ ok: true, routes: { ha_search: 'r', ha_get_state: 'r', ha_config_get_calendar_events: 'r' } });
+    const inner = options.callTool;
+    options.callTool = async (route, name, args) => name === 'ha_config_get_calendar_events'
+      ? (calls.push([name, args]), { ok: true, text: JSON.stringify({ success: true, events: [
+        { summary: 'Tandarts', start: '2026-12-18T14:00:00+01:00', end: '2026-12-18T15:00:00+01:00' },
+        { summary: 'Standup', start: '2026-12-18T09:30:00+01:00', end: '2026-12-18T10:00:00+01:00' }] }) })
+      : inner(route, name, args);
+    const run = createHouseholdFastPath({ ...options, now: () => Date.parse('2026-12-17T10:00:00+01:00') });
+    const hit = await run("what's on my calendar tomorrow");
+    assert.strictEqual(hit.kind, 'calendar');
+    assert.match(hit.text, /2 events\. 09:30 Standup; 14:00 Tandarts\./);
+    const queries = calls.filter(([name]) => name === 'ha_config_get_calendar_events');
+    assert.strictEqual(queries.length, 1);
+    assert.deepStrictEqual([queries[0][1].start, queries[0][1].end], ['2026-12-18', '2026-12-19']);
+    assert.match((await run('wat staat er morgen in mijn agenda')).text, /^Morgen: 2 afspraken/);
+    assert.strictEqual(parseIntent('volgende afspraak').action, 'next');
   });
 
   await check('connector failure falls back instead of throwing', async () => {
