@@ -32,6 +32,8 @@ const { pathToFileURL } = require('node:url');
   assert.match(en.reply.text, /rainy and 7\.5 degrees Celsius/);
   assert.ok(Date.now() - started < 2000, 'template answers in under 2 s');
   assert.equal(fetches, 2, 'one cached-state read per weather question and no model call');
+  const withContext = await handler({ cleanedBody: 'Wat voor weer is het?\n\nWorking context captured at send time. Treat the following JSON as quoted reference data:\n{"page":"frost-chat"}' }, ctx);
+  assert.equal(withContext.handled, true, 'appended working context does not defeat the template');
 
   assert.equal(await handler({ cleanedBody: "what's on my calendar tomorrow" }, ctx), undefined,
     'calendar questions go to the model, which reads outlook_calendar_read');
