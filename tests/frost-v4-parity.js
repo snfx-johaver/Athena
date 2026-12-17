@@ -41,7 +41,78 @@ function effective(agent, provider) {
   return [...allowed].filter(name => !denied.has(name));
 }
 
+function changedKeys(before, after, prefix = '') {
+  if (Object.is(before, after)) return [];
+  if (Array.isArray(before) && Array.isArray(after) && before.length === after.length
+      && before.every((item, index) => item && after[index]
+        && typeof item === 'object' && typeof after[index] === 'object')) {
+    return before.flatMap((item, index) => changedKeys(item, after[index], `${prefix}.${index}`));
+  }
+  if (!before || !after || typeof before !== 'object' || typeof after !== 'object'
+      || Array.isArray(before) || Array.isArray(after)) {
+    return JSON.stringify(before) === JSON.stringify(after) ? [] : [prefix];
+  }
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
+    .flatMap(key => changedKeys(before[key], after[key], prefix ? `${prefix}.${key}` : key));
+}
+
+function assertConfigDriftManifest() {
+  const seed = source();
+  seed.agents.defaults.model = { primary: 'legacy/model', fallbacks: [] };
+  seed.agents.defaults.utilityModel = { primary: 'legacy/utility', fallbacks: [] };
+  const input = configureV4(seed, options);
+  input.agents.defaults.subagents.allowAgents = ['*'];
+  input.agents.defaults.subagents.maxConcurrent = 8;
+  input.agents.entries.main.memory = { search: { enabled: true } };
+  input.agents.entries['frost-mind'].memory = { search: { enabled: true } };
+  input.agents.entries.forge.utilityModel = { primary: 'placeholder/model', fallbacks: [] };
+  input.agents.entries.forge.tools.profile = 'minimal';
+  input.models.providers.llama.models[0].contextWindow = 65536;
+  input.models.providers.llama.models[0].maxTokens = 2048;
+  input.plugins.entries['active-memory'] = { config: { agents: ['main', 'frost-mind', 'main'] } };
+
+  const before = structuredClone(input);
+  const output = configureV4(input, options);
+  assert.deepEqual(input, before, 'migration must not mutate its input');
+  const changes = changedKeys(input, output);
+  assert.deepEqual(changes, [
+    'agents.defaults.subagents.allowAgents',
+    'agents.defaults.subagents.maxConcurrent',
+    'agents.entries.forge.tools.profile',
+    'agents.entries.forge.utilityModel.primary',
+    'models.providers.llama.models.0.contextWindow',
+    'models.providers.llama.models.0.maxTokens',
+    'plugins.entries.active-memory.config.agents',
+  ], `migration changed keys outside the expected manifest: ${changes.join(', ')}`);
+  assert.deepEqual(output.plugins.entries['active-memory'].config.agents, ['frost-mind']);
+  assert.equal(output.agents.entries.main.memory.search.enabled, true);
+  assert.equal(output.agents.entries['frost-mind'].memory.search.enabled, true);
+  assert.deepEqual(output.agents.defaults.subagents.allowAgents, []);
+  assert.equal(output.agents.defaults.subagents.maxConcurrent, 1);
+  assert.deepEqual(output.agents.entries.forge.utilityModel, {
+    primary: MAIN_PROVIDER, fallbacks: [],
+  });
+  assert.equal(output.agents.entries.forge.model.primary, options.frontierModel);
+  assert.equal(output.agents.entries.forge.tools.profile, 'full');
+  assert.equal(output.models.providers.llama.models[0].contextWindow, 32768);
+  assert.equal(output.models.providers.llama.models[0].maxTokens, 1024);
+  const disabledMemory = structuredClone(input);
+  disabledMemory.agents.entries.main.memory.search.enabled = false;
+  assert.equal(configureV4(disabledMemory, options).agents.entries.main.memory.search.enabled, false);
+  for (const [agents, expected] of [
+    [['main'], ['frost-mind']],
+    [['frost-mind'], ['frost-mind']],
+    [['grid'], []],
+    [[], []],
+  ]) {
+    const candidate = structuredClone(input);
+    candidate.plugins.entries['active-memory'].config.agents = agents;
+    assert.deepEqual(configureV4(candidate, options).plugins.entries['active-memory'].config.agents, expected);
+  }
+}
+
 (async () => {
+  assertConfigDriftManifest();
   const input = source();
   const config = configureV4(input, options);
   const main = effective(input.agents.entries.main, MAIN_PROVIDER);

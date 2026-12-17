@@ -157,6 +157,14 @@ Stale skill collisions fail instead of silently choosing a version.
 and `llama-embed/nomic-embed`. Voice has a **4096-token** model context (the
 8192 server context is shared across two slots); 27B requests have a 32768-token
 configured context. Per-agent native `params.maxTokens` is 1024, voice 512.
+FORGE's utility model uses the local 27B; its primary remains the explicit
+frontier model. The generator requires that model and writes it to both
+`agents.defaults.models` and `agents.entries.forge.model.primary`. This conflicts
+with the owner-reported Run 9 production decision requiring no frontier
+reference in `openclaw.json`; the execution contract and that decision remain
+unreconciled. Generation is not evidence that the production configuration agrees.
+Legacy `main` retains its configured native memory-search setting, including an
+explicitly disabled setting.
 Background thinking is `xhigh`, live thinking `low`, voice always `off`.
 Installed stock 2026.12.5 rejects `agents.defaults.contextTokens` and per-agent
 `subagents.maxSpawnDepth`; do not add them. Depth 2 belongs under
