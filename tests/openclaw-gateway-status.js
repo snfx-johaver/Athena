@@ -688,10 +688,10 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     assert.doesNotMatch(route, /LOCALAI_BASE|fetchLocalInference/);
   });
 
-  await check('/api/ai/chat: the native route labels its response as OpenClaw / frost-mind', () => {
+  await check('/api/ai/chat: native and template responses have distinct labels', () => {
     const start = serverJs.indexOf("app.post('/api/ai/chat'");
     const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/frost/voice/events'", start));
-    assert.match(route, /X-SNFX-AI-Label', 'OpenClaw \/ frost-mind'/);
+    assert.match(route, /X-SNFX-AI-Label', greeting \? 'Athena \/ greeting template' : 'OpenClaw \/ frost-mind'/);
   });
   await check('/api/ai/config exposes configuredProviders as the single source of truth for the picker', () => {
     assert.match(serverJs, /configuredProviders: CHAT_PROVIDERS\.filter\(\(p\) => isChatProviderUsable\(p, int\)\)/);

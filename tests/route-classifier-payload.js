@@ -150,6 +150,7 @@ async function main() {
     assert.equal(greeting.headers.get('x-snfx-execution-class'), 'template');
     assert.equal(greeting.headers.get('x-snfx-data-boundary'), 'local');
     assert.equal(greeting.headers.get('x-snfx-routing-reason'), 'greeting');
+    assert.equal(greeting.headers.get('x-snfx-ai-label'), 'Athena / greeting template');
     assert.match(await greeting.text(), /Hallo!/);
     assert.equal(gatewayCalls, 0, 'pure greeting does not submit a native turn');
     for (const surface of ['text', 'voice']) {
@@ -161,6 +162,7 @@ async function main() {
         body: JSON.stringify({ surface, messages, provider: 'local', model: 'must-not-select-this',
           mcp: true, webSearch: true }) });
       assert.equal(response.status, 200);
+      assert.equal(response.headers.get('x-snfx-ai-label'), 'OpenClaw / frost-mind');
       assert.match(await response.text(), /Stub Frost answer/);
       assert.equal(gatewayCalls - before, 1, `${surface}: exactly one OpenClaw call`);
       assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
