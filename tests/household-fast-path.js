@@ -55,6 +55,19 @@ function fake(entities, states = {}) {
     assert.strictEqual(hit.entityId, 'climate.office_joris');
   });
 
+  await check('settings device aliases map a spoken phrase to one exact device and keep ambiguity safe', async () => {
+    const devices = { 'bureau lamp': 'Desk Alpha' };
+    assert.strictEqual(parseIntent('zet de bureau lamp aan', {}, devices).area, 'desk alpha');
+    assert.strictEqual(parseIntent('zet de bureau lamp aan', {}, {}).area, '');
+    const { options, calls } = fake([{ entity_id: 'light.desk_alpha', friendly_name: 'Desk Alpha' }, { entity_id: 'light.desk_beta', friendly_name: 'Desk Beta' }]);
+    const hit = await createHouseholdFastPath({ ...options, deviceAliases: () => devices })('zet de bureau lamp aan');
+    assert.strictEqual(hit.entityId, 'light.desk_alpha');
+    assert.strictEqual(calls.filter(([name]) => name === 'ha_call_service').length, 1);
+    const ambiguous = fake([{ entity_id: 'light.a', friendly_name: 'Desk' }, { entity_id: 'light.b', friendly_name: 'Desk' }]);
+    assert.strictEqual(await createHouseholdFastPath({ ...ambiguous.options, deviceAliases: () => ({ 'bureau lamp': 'Desk' }) })('zet de bureau lamp aan'), null);
+    assert.ok(!ambiguous.calls.some(([name]) => name === 'ha_call_service'));
+  });
+
   await check('light on calls exactly one service on the single matched entity', async () => {
     const { options, calls } = fake([{ entity_id: 'light.desk', friendly_name: 'Desk' }]);
     const hit = await createHouseholdFastPath(options)('turn the light on');
