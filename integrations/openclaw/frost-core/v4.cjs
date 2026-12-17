@@ -2,6 +2,7 @@
 
 const { PERSONAS, MERGED_OWNERS } = require('./personas.cjs');
 const { VOICE_PROMPT } = require('../snfx-board-publisher/voice-profile.cjs');
+const { assertAvailable, assertModelSources, isLocal } = require('./model-sources.cjs');
 
 const MIND_PROMPT = `You are Frost's reasoning body, frost-mind. ATHENA owns auth, transport and experience; stock OpenClaw owns reasoning, sessions, tools and execution.
 Live source > Keeper fact > recall. Native memory never writes to Keeper. Read relevant Keeper context first; unavailable knowledge is unknown, not an empty world. Maintain the goal and constraints, make a short plan, use direct tools for lookups, then answer directly when evidence suffices or spawn only GRID, HEARTH, ATLAS, NEXUS, FORGE or KEEPER for owned domains or long work using their exact configured agent IDs.
@@ -60,21 +61,23 @@ function union(values) {
   return [...new Set(values.flatMap(value => value || []))].sort();
 }
 
-function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl, embeddingUrl,
+function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, modelSources = {}, mindUrl, voiceUrl, embeddingUrl,
   voiceModel = 'qwen3-4b-instruct-2507' } = {}) {
   record(source, 'Native configuration');
   resolved(source);
   if (mode !== 'local') throw new Error('The v4 release candidate requires local mode with FORGE on explicit frontier');
   if (voiceModel !== 'qwen3-4b-instruct-2507') throw new Error('Recovery requires Qwen3-4B-Instruct-2507');
-  if (typeof frontierModel !== 'string' || !/^[a-z0-9_-]+\/[^/\s]+$/i.test(frontierModel)
-      || /^(?:llama|llama-voice|llama-embed|vllm)\//i.test(frontierModel)) {
-    throw new Error('An explicit configured frontier provider/model is required');
-  }
+  assertAvailable(frontierModel, modelCatalogs?.forge, 'forge');
   const config = structuredClone(source);
   const old = record(config.agents?.entries, 'agents.entries');
   const known = new Set(['main', 'frost-voice', 'frost-mind', ...PERSONAS.map(p => p.id), ...Object.keys(MERGED_OWNERS)]);
   if (Object.keys(old).some(id => !known.has(id))) {
     throw new Error('Unknown native agent: inventory and explicitly assign its assets before migration');
+  }
+  if (!modelSources || typeof modelSources !== 'object' || Array.isArray(modelSources)
+      || Object.entries(modelSources).some(([id, value]) => !known.has(id)
+        || id === 'forge' || !['local', 'frontier'].includes(value))) {
+    throw new Error('Invalid per-agent model source settings');
   }
   const providers = record(config.models?.providers, 'models.providers');
   const model = (id, contextWindow, reasoning) => ({
@@ -95,9 +98,6 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
   const localMind = 'llama/qwen3.8-27b';
   const localVoice = `llama-voice/${voiceModel}`;
   const defaults = record(config.agents.defaults, 'agents.defaults');
-  const legacyDefaultModel = defaults.model === undefined ? undefined : structuredClone(defaults.model);
-  const legacyDefaultUtilityModel = defaults.utilityModel === undefined
-    ? legacyDefaultModel : structuredClone(defaults.utilityModel);
   const legacyDefaultWorkspace = defaults.workspace;
   defaults.model = { primary: localMind, fallbacks: [] };
   defaults.utilityModel = { ...defaults.model };
@@ -109,8 +109,19 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
   if (defaults.systemAgent === undefined) defaults.systemAgent = { agentId: 'frost-mind' };
   delete defaults.promptCacheKeepWarm;
   defaults.models ||= {};
+  delete defaults.models['frontier/placeholder'];
   for (const modelId of [localMind, localVoice, frontierModel]) defaults.models[modelId] ||= {};
   const entries = {};
+  function selectedModel(id, entry, field, local) {
+    const model = entry?.[field];
+    if (model === undefined) return { primary: local, fallbacks: [] };
+    const primary = typeof model === 'string' ? model : model?.primary;
+    if (typeof primary !== 'string' || isLocal(primary) || modelSources[id] !== 'frontier') {
+      return { primary: local, fallbacks: [] };
+    }
+    assertAvailable(primary, modelCatalogs?.[id], id);
+    return { primary, fallbacks: [] };
+  }
   for (const id of ['frost-voice', 'frost-mind', ...PERSONAS.map(persona => persona.id)]) {
     const donors = Object.entries(old).filter(([owner]) => owner === id || MERGED_OWNERS[owner] === id
       || id === 'frost-mind' && owner === 'main')
@@ -118,9 +129,10 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
     const entry = structuredClone(old[id] || (id === 'frost-mind' ? old.main : null) || {});
     if (!old[id]) delete entry.agentDir;
     entry.name = id.startsWith('frost-') ? 'Frost' : id.toUpperCase();
-    entry.model = { primary: id === 'forge' ? frontierModel
-      : id === 'frost-voice' ? localVoice : localMind, fallbacks: [] };
-    entry.utilityModel = { ...entry.model };
+    entry.model = id === 'forge' ? { primary: frontierModel, fallbacks: [] }
+      : selectedModel(id, old[id], 'model', id === 'frost-voice' ? localVoice : localMind);
+    entry.utilityModel = id === 'forge' ? { primary: frontierModel, fallbacks: [] }
+      : selectedModel(id, old[id], 'utilityModel', id === 'frost-voice' ? localVoice : localMind);
     entry.params = { ...entry.params, maxTokens: id === 'frost-voice' ? 512 : 1024 };
     // Local 27B with a 1024-token cap: thinking consumes the budget and stalls delegated tool loops.
     entry.thinkingDefault = id === 'forge' ? 'high' : 'off';
@@ -164,12 +176,8 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
   for (const id of ['main', ...Object.keys(MERGED_OWNERS)]) {
     if (!old[id] || entries[id]) continue;
     const entry = structuredClone(record(old[id], 'Legacy job agent'));
-    if (entry.model === undefined && legacyDefaultModel !== undefined) {
-      entry.model = structuredClone(legacyDefaultModel);
-    }
-    if (entry.utilityModel === undefined && legacyDefaultUtilityModel !== undefined) {
-      entry.utilityModel = structuredClone(legacyDefaultUtilityModel);
-    }
+    entry.model = selectedModel(id, old[id], 'model', localMind);
+    entry.utilityModel = selectedModel(id, old[id], 'utilityModel', localMind);
     if (entry.workspace === undefined && typeof legacyDefaultWorkspace === 'string') {
       entry.workspace = legacyDefaultWorkspace;
     }
@@ -212,16 +220,17 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
       fallback: 'none', remote: { baseUrl: providers['llama-embed'].baseUrl, apiKey: 'local-llama' } };
   }
   for (const [id, entry] of Object.entries(entries)) {
-    if (entry.memory?.search) {
+    if (id !== 'main' && entry.memory?.search) {
       entry.memory.search = { ...entry.memory.search,
         enabled: id === 'frost-mind' && entry.memory.search.enabled !== false };
     }
   }
   const activeMemory = config.plugins?.entries?.['active-memory'];
   if (activeMemory?.config?.agents) {
-    activeMemory.config.agents = activeMemory.config.agents.map(id => id === 'main' ? 'frost-mind' : id)
-      .filter(id => id === 'frost-mind');
+    activeMemory.config.agents = [...new Set(activeMemory.config.agents
+      .map(id => id === 'main' ? 'frost-mind' : id).filter(id => id === 'frost-mind'))];
   }
+  assertModelSources(config, modelSources);
   return config;
 }
 module.exports = { configureV4, VOICE_PROMPT, MIND_PROMPT, SESSION_TOOLS };

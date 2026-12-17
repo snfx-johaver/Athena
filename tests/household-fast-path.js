@@ -55,6 +55,59 @@ function fake(entities, states = {}) {
     assert.strictEqual(hit.entityId, 'climate.office_joris');
   });
 
+  await check('settings device aliases map a spoken phrase to one exact device and keep ambiguity safe', async () => {
+    const devices = { 'bureau lamp': 'Desk Alpha' };
+    assert.strictEqual(parseIntent('zet de bureau lamp aan', {}, devices).device, 'desk alpha');
+    assert.strictEqual(parseIntent('zet de bureau lamp aan', {}, {}).device, undefined);
+    const { options, calls } = fake([{ entity_id: 'light.desk_alpha', friendly_name: 'Desk Alpha' }, { entity_id: 'light.desk_beta', friendly_name: 'Desk Beta' }]);
+    const hit = await createHouseholdFastPath({ ...options, deviceAliases: () => devices })('zet de bureau lamp aan');
+    assert.strictEqual(hit.entityId, 'light.desk_alpha');
+    assert.strictEqual(calls.filter(([name]) => name === 'ha_call_service').length, 1);
+    const ambiguous = fake([{ entity_id: 'light.a', friendly_name: 'Desk' }, { entity_id: 'light.b', friendly_name: 'Desk' }]);
+    assert.strictEqual(await createHouseholdFastPath({ ...ambiguous.options, deviceAliases: () => ({ 'bureau lamp': 'Desk' }) })('zet de bureau lamp aan'), null);
+    assert.ok(!ambiguous.calls.some(([name]) => name === 'ha_call_service'));
+  });
+
+  await check('device aliases fail closed without calling a service', async () => {
+    const devices = { 'bureau lamp': 'Desk Alpha' };
+    const run = async (entities, text, deviceAliases = devices) => {
+      const f = fake(entities);
+      const hit = await createHouseholdFastPath({ ...f.options, deviceAliases: () => deviceAliases })(text);
+      assert.strictEqual(hit, null, text);
+      assert.ok(!f.calls.some(([name]) => name === 'ha_call_service'), text);
+    };
+    // search returns only an unrelated sole device
+    await run([{ entity_id: 'light.other', friendly_name: 'Other' }], 'zet de bureau lamp aan');
+    // no result at all
+    await run([], 'zet de bureau lamp aan');
+    // conflicting explicit area
+    await run([{ entity_id: 'light.desk_alpha', friendly_name: 'Desk Alpha' }], 'zet de bureau lamp aan in het kantoor');
+    // two phrases naming different devices
+    await run([{ entity_id: 'light.desk_alpha', friendly_name: 'Desk Alpha' }, { entity_id: 'light.desk_beta', friendly_name: 'Desk Beta' }],
+      'zet de bureau lamp aan', { 'bureau lamp': 'Desk Alpha', lamp: 'Desk Beta' });
+  });
+
+  await check('multiword area aliases use the longest whole-word phrase and ignore unrelated prefixes', () => {
+    const aliases = { 'living room': 'Lounge Alpha', living: 'Wrong', 'den': 'Den Beta' };
+    assert.strictEqual(parseIntent('wat is de temperatuur in the living room', aliases).area, 'lounge alpha');
+    assert.strictEqual(parseIntent('wat is de temperatuur in de living', aliases).area, 'wrong');
+    assert.strictEqual(parseIntent('wat is de temperatuur in the living roomy', aliases), null);
+    assert.strictEqual(parseIntent('wat is de temperatuur in de denmark', aliases).area, 'denmark');
+    const long = { 'a b c d e': 'Long Alpha' };
+    assert.strictEqual(parseIntent('wat is de temperatuur in a b c d e', long).area, 'long alpha');
+    assert.strictEqual(parseIntent('wat is de temperatuur in a b c d e f', long), null);
+    assert.strictEqual(parseIntent('wat is de temperatuur in the living room', { 'living room': 'Lounge Alpha' }, { lamp: 'X' }).area, 'lounge alpha');
+    assert.strictEqual(parseIntent('zet de lamp aan in the living room', { 'living room': 'Lounge Alpha' }, { lamp: 'X' }), null);
+  });
+
+  await check('a configured area alias with an unrecognised trailing area fails closed without a service call', async () => {
+    const f = fake([{ entity_id: 'light.office_joris', friendly_name: 'Office Joris' }]);
+    const run = createHouseholdFastPath({ ...f.options, areaAliases: () => ({ kantoor: 'Office Joris' }) });
+    assert.strictEqual(await run('zet het licht aan in het kantoor boven'), null);
+    assert.ok(f.calls.length === 0 || !f.calls.some(([name]) => name === 'ha_call_service'));
+    assert.strictEqual((await run('zet het licht aan in het kantoor')).entityId, 'light.office_joris');
+  });
+
   await check('light on calls exactly one service on the single matched entity', async () => {
     const { options, calls } = fake([{ entity_id: 'light.desk', friendly_name: 'Desk' }]);
     const hit = await createHouseholdFastPath(options)('turn the light on');
@@ -113,6 +166,30 @@ function fake(entities, states = {}) {
     assert.deepStrictEqual([queries[0][1].start, queries[0][1].end], ['2026-12-18', '2026-12-19']);
     assert.match((await run('wat staat er morgen in mijn agenda')).text, /^Morgen: 2 afspraken/);
     assert.strictEqual(parseIntent('volgende afspraak').action, 'next');
+  });
+
+  await check('calendar fast path projects synthetic Graph events on a non-empty day', async () => {
+    const { options, calls } = fake([{ entity_id: 'calendar.main', friendly_name: 'Calendar' }]);
+    options.listTools = async () => ({ ok: true, routes: { ha_search: 'r', ha_get_state: 'r', ha_config_get_calendar_events: 'r' } });
+    const graphEvent = { id: 'synthetic-1', subject: 'Fixture meeting', isAllDay: false, isCancelled: false,
+      start: { dateTime: '2026-12-18T08:30:00.0000000', timeZone: 'UTC' },
+      end: { dateTime: '2026-12-18T09:30:00.0000000', timeZone: 'UTC' } };
+    let events = [graphEvent, { ...graphEvent, id: 'synthetic-2', subject: 'Fixture all day', isAllDay: true,
+      originalStartTimeZone: 'W. Europe Standard Time', originalEndTimeZone: 'W. Europe Standard Time',
+      start: { dateTime: '2026-12-17T23:00:00.0000000', timeZone: 'UTC' },
+      end: { dateTime: '2026-12-18T23:00:00.0000000', timeZone: 'UTC' } },
+    { ...graphEvent, id: 'synthetic-3', subject: 'Cancelled fixture', isCancelled: true }];
+    const inner = options.callTool;
+    options.callTool = async (route, name, args) => name === 'ha_config_get_calendar_events'
+      ? (calls.push([name, args]), { ok: true, text: JSON.stringify({ success: true, events }) })
+      : inner(route, name, args);
+    const run = createHouseholdFastPath({ ...options, now: () => Date.parse('2026-12-17T10:00:00Z') });
+    assert.strictEqual((await run("what's on my calendar tomorrow")).text,
+      'Tomorrow: 2 events. all day Fixture all day; 09:30 Fixture meeting.');
+    assert.deepStrictEqual(calls.find(([name]) => name === 'ha_config_get_calendar_events')[1],
+      { entity_id: 'calendar.main', start: '2026-12-18', end: '2026-12-19', max_results: 20 });
+    events = [{ ...graphEvent, start: { dateTime: '2026-12-18T08:30:00', timeZone: 'unknown' } }];
+    assert.strictEqual(await run("what's on my calendar tomorrow"), null);
   });
 
   await check('connector failure falls back instead of throwing', async () => {

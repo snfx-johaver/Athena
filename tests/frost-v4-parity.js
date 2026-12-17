@@ -1,13 +1,18 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { pathToFileURL } = require('url');
 const { configureV4 } = require('../integrations/openclaw/frost-core/v4.cjs');
+const { assertModelSources } = require('../integrations/openclaw/frost-core/model-sources.cjs');
 
 const MAIN_PROVIDER = 'llama/qwen3.8-27b';
 const options = { mindUrl: 'http://127.0.0.1:8081/v1', voiceUrl: 'http://127.0.0.1:8082/v1',
-  embeddingUrl: 'http://127.0.0.1:8083/v1', frontierModel: 'github-copilot/gpt-5.3-codex' };
+  embeddingUrl: 'http://127.0.0.1:8083/v1', frontierModel: 'github-copilot/gpt-5.3-codex',
+  modelCatalogs: { forge: { models: [{ key: 'github-copilot/gpt-5.3-codex', available: true }] } } };
 
 function source() {
   return {
@@ -41,7 +46,155 @@ function effective(agent, provider) {
   return [...allowed].filter(name => !denied.has(name));
 }
 
+function changedKeys(before, after, prefix = '') {
+  if (Object.is(before, after)) return [];
+  if (Array.isArray(before) && Array.isArray(after) && before.length === after.length
+      && before.every((item, index) => item && after[index]
+        && typeof item === 'object' && typeof after[index] === 'object')) {
+    return before.flatMap((item, index) => changedKeys(item, after[index], `${prefix}.${index}`));
+  }
+  if (!before || !after || typeof before !== 'object' || typeof after !== 'object'
+      || Array.isArray(before) || Array.isArray(after)) {
+    return JSON.stringify(before) === JSON.stringify(after) ? [] : [prefix];
+  }
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
+    .flatMap(key => changedKeys(before[key], after[key], prefix ? `${prefix}.${key}` : key));
+}
+
+function assertConfigDriftManifest() {
+  const seed = source();
+  seed.agents.defaults.model = { primary: 'legacy/model', fallbacks: [] };
+  seed.agents.defaults.utilityModel = { primary: 'legacy/utility', fallbacks: [] };
+  const input = configureV4(seed, options);
+  input.agents.defaults.subagents.allowAgents = ['*'];
+  input.agents.defaults.subagents.maxConcurrent = 8;
+  input.agents.entries.main.memory = { search: { enabled: true } };
+  input.agents.entries['frost-mind'].memory = { search: { enabled: true } };
+  input.agents.entries.forge.utilityModel = { primary: 'placeholder/model', fallbacks: [] };
+  input.agents.entries.forge.tools.profile = 'minimal';
+  input.models.providers.llama.models[0].contextWindow = 65536;
+  input.models.providers.llama.models[0].maxTokens = 2048;
+  input.plugins.entries['active-memory'] = { config: { agents: ['main', 'frost-mind', 'main'] } };
+
+  const before = structuredClone(input);
+  const output = configureV4(input, options);
+  assert.deepEqual(input, before, 'migration must not mutate its input');
+  const changes = changedKeys(input, output);
+  assert.deepEqual(changes, [
+    'agents.defaults.subagents.allowAgents',
+    'agents.defaults.subagents.maxConcurrent',
+    'agents.entries.forge.tools.profile',
+    'agents.entries.forge.utilityModel.primary',
+    'models.providers.llama.models.0.contextWindow',
+    'models.providers.llama.models.0.maxTokens',
+    'plugins.entries.active-memory.config.agents',
+  ], `migration changed keys outside the expected manifest: ${changes.join(', ')}`);
+  assert.deepEqual(output.plugins.entries['active-memory'].config.agents, ['frost-mind']);
+  assert.equal(output.agents.entries.main.memory.search.enabled, true);
+  assert.equal(output.agents.entries['frost-mind'].memory.search.enabled, true);
+  assert.deepEqual(output.agents.defaults.subagents.allowAgents, []);
+  assert.equal(output.agents.defaults.subagents.maxConcurrent, 1);
+  assert.deepEqual(output.agents.entries.forge.utilityModel, {
+    primary: options.frontierModel, fallbacks: [],
+  });
+  assert.equal(output.agents.entries.forge.model.primary, options.frontierModel);
+  assert.equal(output.agents.entries.forge.tools.profile, 'full');
+  assert.equal(output.models.providers.llama.models[0].contextWindow, 32768);
+  assert.equal(output.models.providers.llama.models[0].maxTokens, 1024);
+  const disabledMemory = structuredClone(input);
+  disabledMemory.agents.entries.main.memory.search.enabled = false;
+  assert.equal(configureV4(disabledMemory, options).agents.entries.main.memory.search.enabled, false);
+  for (const [agents, expected] of [
+    [['main'], ['frost-mind']],
+    [['frost-mind'], ['frost-mind']],
+    [['grid'], []],
+    [[], []],
+  ]) {
+    const candidate = structuredClone(input);
+    candidate.plugins.entries['active-memory'].config.agents = agents;
+    assert.deepEqual(configureV4(candidate, options).plugins.entries['active-memory'].config.agents, expected);
+  }
+}
+
+function assertModelRouting() {
+  const generated = configureV4(source(), options);
+  assert.equal(generated.agents.entries.forge.model.primary, options.frontierModel);
+  assert.equal(generated.agents.entries.forge.utilityModel.primary, options.frontierModel);
+  for (const [id, entry] of Object.entries(generated.agents.entries)) {
+    if (id === 'forge') continue;
+    assert.match(entry.model.primary, /^llama(?:-voice|-embed)?\//, id);
+    assert.match(entry.utilityModel.primary, /^llama(?:-voice|-embed)?\//, id);
+  }
+  assert.throws(() => configureV4(source(), { ...options, modelCatalogs: {} }), /models list/);
+  assert.throws(() => configureV4(source(), { ...options,
+    modelCatalogs: { forge: { models: [{ key: options.frontierModel, available: false }] } } }), /models list/);
+  assert.throws(() => configureV4(source(), { ...options, frontierModel: 'frontier/placeholder',
+    modelCatalogs: { forge: { models: [{ key: 'frontier/placeholder', available: true }] } } }), /models list/);
+
+  const manual = structuredClone(generated);
+  manual.agents.entries.grid.model = { primary: options.frontierModel, fallbacks: [] };
+  manual.agents.entries.grid.modelPolicy = { allow: [options.frontierModel] };
+  assert.throws(() => assertModelSources(manual), /requires an explicit manual/);
+  assertModelSources(manual, { grid: 'frontier' });
+  const manualOptions = { ...options, modelSources: { grid: 'frontier' }, modelCatalogs: {
+    ...options.modelCatalogs, grid: options.modelCatalogs.forge,
+  } };
+  const preserved = configureV4(manual, manualOptions);
+  assert.equal(preserved.agents.entries.grid.model.primary, options.frontierModel);
+  assert.deepEqual(preserved.agents.entries.grid.modelPolicy, manual.agents.entries.grid.modelPolicy);
+  assert.equal(preserved.agents.entries.grid.utilityModel.primary, MAIN_PROVIDER);
+  assert.deepEqual(configureV4(preserved, manualOptions), preserved,
+    'an opted-in route survives repeated regeneration');
+  assert.throws(() => configureV4(manual, { ...options, modelSources: { grid: 'frontier' } }), /models list/);
+  assert.equal(configureV4(manual, options).agents.entries.grid.model.primary, MAIN_PROVIDER,
+    'an allowlist alone never opts an agent in');
+  const unavailable = structuredClone(generated);
+  unavailable.agents.entries.forge.utilityModel.primary = MAIN_PROVIDER;
+  assert.throws(() => assertModelSources(unavailable), /FORGE utilityModel must be frontier/);
+  unavailable.agents.entries.forge.utilityModel.primary = 'frontier/placeholder';
+  assert.throws(() => assertModelSources(unavailable), /Invalid model reference/);
+  const fallback = structuredClone(generated);
+  fallback.agents.entries.grid.model.fallbacks = [options.frontierModel];
+  assert.throws(() => assertModelSources(fallback), /frontier fallback/);
+  const forgeFallback = structuredClone(generated);
+  forgeFallback.agents.entries.forge.model.fallbacks = [MAIN_PROVIDER];
+  assert.throws(() => assertModelSources(forgeFallback), /must not fall back/);
+  const badCatalog = structuredClone(generated);
+  badCatalog.models.providers.llama.models[0].id = 'placeholder';
+  assert.throws(() => assertModelSources(badCatalog), /provider catalog/);
+  const stale = source();
+  stale.agents.defaults.models = { 'frontier/placeholder': {} };
+  assert.equal(Object.hasOwn(configureV4(stale, options).agents.defaults.models, 'frontier/placeholder'), false);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-model-gate-'));
+  const file = path.join(dir, 'config.json');
+  const policyFile = path.join(dir, 'options.json');
+  try {
+    const gate = path.join(__dirname, '..', 'scripts', 'check-model-source.cjs');
+    fs.writeFileSync(file, JSON.stringify(generated));
+    const good = spawnSync(process.execPath, [gate, '--config', file], { encoding: 'utf8' });
+    assert.equal(good.status, 0, good.stderr);
+    fs.writeFileSync(file, JSON.stringify(unavailable));
+    const bad = spawnSync(process.execPath, [gate, '--config', file], { encoding: 'utf8' });
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr, /Invalid model reference/);
+    fs.writeFileSync(file, JSON.stringify(preserved));
+    const noOptIn = spawnSync(process.execPath, [gate, '--config', file], { encoding: 'utf8' });
+    assert.notEqual(noOptIn.status, 0);
+    assert.match(noOptIn.stderr, /requires an explicit manual/);
+    fs.writeFileSync(policyFile, JSON.stringify({ modelSources: { grid: 'frontier' } }));
+    const optedIn = spawnSync(process.execPath, [gate, '--config', file, '--options', policyFile], { encoding: 'utf8' });
+    assert.equal(optedIn.status, 0, optedIn.stderr);
+  } finally {
+    fs.rmSync(file, { force: true });
+    fs.rmSync(policyFile, { force: true });
+    fs.rmdirSync(dir);
+  }
+}
+
 (async () => {
+  assertConfigDriftManifest();
+  assertModelRouting();
   const input = source();
   const config = configureV4(input, options);
   const main = effective(input.agents.entries.main, MAIN_PROVIDER);
