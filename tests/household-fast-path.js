@@ -75,9 +75,14 @@ function fake(entities, states = {}) {
     const second = fake(players, { 'media_player.office_joris_sonos': { entity_id: 'media_player.office_joris_sonos', state: 'idle' }, 'media_player.office_joris_sonos_2': { entity_id: 'media_player.office_joris_sonos_2', state: 'paused' } });
     assert.strictEqual((await createHouseholdFastPath(second.options)('speel de muziek op office joris sonos qa-5122')).entityId, 'media_player.office_joris_sonos_2');
     const idle = fake(players, { 'media_player.office_joris_sonos': { entity_id: 'media_player.office_joris_sonos', state: 'idle' }, 'media_player.office_joris_sonos_2': { entity_id: 'media_player.office_joris_sonos_2', state: 'idle' } });
-    const hit = await createHouseholdFastPath(idle.options)('pauzeer de muziek op office joris sonos');
+    const none = await createHouseholdFastPath(idle.options)('pauzeer de muziek op office joris sonos');
+    assert.strictEqual(none.entityId, 'media_player.office_joris_sonos');
+    assert.match(none.text, /speelt niets af/);
+    assert.ok(!idle.calls.some(([name]) => name === 'ha_call_service'));
+    const live = fake(players, { 'media_player.office_joris_sonos': { entity_id: 'media_player.office_joris_sonos', state: 'playing' }, 'media_player.office_joris_sonos_2': { entity_id: 'media_player.office_joris_sonos_2', state: 'idle' } });
+    const hit = await createHouseholdFastPath(live.options)('pauzeer de muziek op office joris sonos');
     assert.strictEqual(hit.entityId, 'media_player.office_joris_sonos');
-    assert.deepStrictEqual(idle.calls.filter(([name]) => name === 'ha_call_service')[0][1],
+    assert.deepStrictEqual(live.calls.filter(([name]) => name === 'ha_call_service')[0][1],
       { domain: 'media_player', service: 'media_pause', entity_id: 'media_player.office_joris_sonos' });
   });
 
