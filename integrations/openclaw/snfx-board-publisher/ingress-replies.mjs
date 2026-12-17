@@ -118,7 +118,7 @@ export function registerIngressReplies(api, { now = () => new Date(), fetchImpl 
     const settings = config.plugins?.entries?.["snfx-board-publisher"];
     if (settings?.enabled !== true || settings.config?.ingressReplies !== true) return;
     const phrase = typeof event.cleanedBody === "string"
-      ? event.cleanedBody.split(/\n\nWorking context captured at send time\./, 1)[0].trim().toLowerCase().replace(/[.!?]+$/, "").trim() : "";
+      ? event.cleanedBody.split(/\n\nWorking context captured at send time\./, 1)[0].trim().toLowerCase().replace(/(?:\s+[a-z]{1,8}-\d+)+\s*$/, "").replace(/[.!?]+$/, "").trim() : "";
     const selected = phrases.get(phrase);
     if (!selected) return;
     const [language, kind] = selected;

@@ -478,6 +478,7 @@ const agentFabricService = createAgentFabric({
       }),
       listTools: (...args) => listMcpToolsCached(...args),
       callTool: (...args) => callMcpTool(...args),
+      areaAliases: () => readJSON('settings.json')?.householdAreaAliases,
     }),
     dataDir: DATA_DIR,
     clientVersion: pkg.version,

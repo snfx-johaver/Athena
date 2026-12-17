@@ -47,6 +47,14 @@ function fake(entities, states = {}) {
     assert.ok(!calls.some(([name]) => name === 'ha_call_service'));
   });
 
+  await check('settings aliases map a Dutch area name to the exact Home Assistant area', async () => {
+    assert.strictEqual(parseIntent('wat is de temperatuur in het kantoor', { kantoor: 'Office Joris' }).area, 'office joris');
+    const { options } = fake([{ entity_id: 'climate.office_joris', friendly_name: 'Office Joris' }, { entity_id: 'climate.office', friendly_name: 'Office' }],
+      { 'climate.office_joris': { entity_id: 'climate.office_joris', state: 'auto', attributes: { current_temperature: 19 } } });
+    const hit = await createHouseholdFastPath({ ...options, areaAliases: () => ({ kantoor: 'Office Joris' }) })('wat is de temperatuur in het kantoor');
+    assert.strictEqual(hit.entityId, 'climate.office_joris');
+  });
+
   await check('light on calls exactly one service on the single matched entity', async () => {
     const { options, calls } = fake([{ entity_id: 'light.desk', friendly_name: 'Desk' }]);
     const hit = await createHouseholdFastPath(options)('turn the light on');
