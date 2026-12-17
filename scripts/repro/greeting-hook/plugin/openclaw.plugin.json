@@ -1,0 +1,7 @@
+{
+  "id": "greeting-hook-repro",
+  "name": "Greeting hook repro",
+  "description": "Isolated model resolution hook probe.",
+  "activation": { "onStartup": true },
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}
