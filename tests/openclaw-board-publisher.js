@@ -19,11 +19,19 @@ async function testHearthClock() {
       hooks: { allowConversationAccess: true }, config: { hearthClock: true },
     } } },
   };
+  const tools = [];
   const api = { config, runtime: { config: { current: () => config } },
+    registerTool(definition, registration) { tools.push({ definition, registration }); },
     on(name, handler) { assert.equal(name, 'before_prompt_build'); hook = handler; } };
   registerHearthClock(api, { now: () => new Date(instant) });
+  assert.deepEqual(tools.map(tool => tool.registration), [{ optional: true, names: ['time'] }]);
+  const timeTool = tools[0].definition.create({ agentId: 'frost-voice', assertInvocationCurrent() {} });
+  const observed = await timeTool.execute('call', {});
+  assert.equal(observed.details.timeZone, 'Europe/Amsterdam');
+  await assert.rejects(tools[0].definition.create({ agentId: 'nexus', assertInvocationCurrent() {} }).execute('call', {}), /frost-voice/);
+  await assert.rejects(timeTool.execute('call', { zone: 'UTC' }), /empty arguments/);
   const event = new Proxy({}, { get() { throw new Error('conversation must not be read'); } });
-  const hearth = { agentId: 'hearth', sessionKey: 'agent:hearth:main' };
+  const hearth = { agentId: 'frost-voice', sessionKey: 'agent:frost-voice:main' };
   const clock = () => {
     const result = hook(event, hearth);
     assert.deepEqual(Object.keys(result), ['appendContext'], 'Clock must not alter the prompt prefix or system context');
@@ -43,8 +51,8 @@ async function testHearthClock() {
   assert.match(clock(), /Monday 14 December 2026, 02:50:00 GMT\+5:45 \(UTC\+5:45\) \[Asia\/Kathmandu\]/);
   config.agents.defaults.userTimezone = 'Europe/Amsterdam';
   assert.equal(hook(event, { agentId: 'nexus', sessionKey: 'agent:nexus:main' }), undefined);
-  assert.equal(hook(event, { agentId: 'hearth', sessionKey: 'agent:nexus:main' }), undefined);
-  assert.equal(hook(event, { agentId: 'hearth' }), undefined);
+  assert.equal(hook(event, { agentId: 'frost-voice', sessionKey: 'agent:nexus:main' }), undefined);
+  assert.equal(hook(event, { agentId: 'frost-voice' }), undefined);
   config.plugins.entries['snfx-board-publisher'].config.hearthClock = false;
   assert.equal(hook(event, hearth), undefined);
   config.plugins.entries['snfx-board-publisher'].config.hearthClock = true;
@@ -57,7 +65,7 @@ async function testHearthClock() {
     { allowConversationAccess: true, allowPromptModification: false },
   ]) {
     let registered = false;
-    registerHearthClock({ ...api, config: { plugins: { entries: {
+    registerHearthClock({ ...api, registerTool() {}, config: { plugins: { entries: {
       'snfx-board-publisher': { hooks: policy },
     } } }, on() { registered = true; } });
     assert.equal(registered, false, 'Clock must not bypass native hook permissions');
@@ -631,7 +639,7 @@ async function main() {
         assert.equal(entry.default.id, 'snfx-board-publisher');
         assert.equal(typeof consumer.createActionConsumer, 'function');
         assert.equal(consumer.testing.executionPermission({
-          agent_key: 'curator', capability: 'media.read', authorization_mode: 'execute',
+          agent_key: 'hearth', capability: 'media.read', authorization_mode: 'execute',
           action_payload: { target: { operation: 'media.search' } },
         }).ok, true);
         for (const nativePrimary of [false, true]) {
@@ -651,7 +659,7 @@ async function main() {
           assert.equal(tools.includes('hearth_assist'), nativePrimary);
           assert.equal(tools.includes('knowledge_search'), !nativePrimary);
           assert.equal(tools.includes('knowledge_get_document'), !nativePrimary);
-          assert.equal(hooks.includes('agent_end'), false, 'Retired activity boards must not be recreated');
+          assert.equal(hooks.filter(name => name === 'agent_end').length, 1, 'Only the voice-profile turn cleanup may observe agent_end; retired activity boards must not be recreated');
           assert.equal(hooks.includes('before_tool_call'), true);
           assert.equal(services.length, nativePrimary ? 2 : 3);
           assert.equal(methods.length, 2, 'site drafting and native ECHO proof verifier are retained');
@@ -668,9 +676,9 @@ async function main() {
           registerTool() {}, registerService() {}, registerGatewayMethod() {},
           on(name, handler) { if (name === 'before_prompt_build') clockHooks.push(handler); },
         });
-        assert.ok(clockHooks.some(hook => hook({}, { agentId: 'hearth',
-          sessionKey: 'agent:hearth:main' })?.appendContext?.includes('[UTC]')),
-        'The packaged entry must register the enabled HEARTH clock hook');
+        assert.ok(clockHooks.some(hook => hook({}, { agentId: 'frost-voice',
+          sessionKey: 'agent:frost-voice:main' })?.appendContext?.includes('[UTC]')),
+        'The packaged entry must register the enabled frost-voice clock hook');
         const expected = ${JSON.stringify(CATALOG.map(({ id, title }) => ({ id, title })))};
         const catalog = {
           version: 1, catalog: expected.map(widget => ({ ...widget, enabled: true })),
@@ -1249,9 +1257,10 @@ async function main() {
     'frost_health_inspect',
     'nexus_brief_inspect',
     'weather_inspect',
+    'weather',
+    'time',
     'frost_tasks',
     'frost_tasks_read',
-    'agent_handoff',
     'hearth_assist',
     'grid_finding_submit',
   ]);
@@ -1289,6 +1298,15 @@ async function main() {
     )).href))
     .replace('"./presentation.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'presentation.mjs'
+    )).href))
+    .replace('"./v4-policy.mjs"', JSON.stringify(pathToFileURL(path.join(
+      path.dirname(pluginPath), 'v4-policy.mjs'
+    )).href))
+    .replace('"./voice-profile.cjs"', JSON.stringify(pathToFileURL(path.join(
+      path.dirname(pluginPath), 'voice-profile.cjs'
+    )).href))
+    .replace('"./ingress-replies.mjs"', JSON.stringify(pathToFileURL(path.join(
+      path.dirname(pluginPath), 'ingress-replies.mjs'
     )).href))));
   const registeredHooks = [];
   const services = [];
@@ -1301,7 +1319,7 @@ async function main() {
       knowledgeManifestPath: path.join(path.dirname(pluginPath), 'knowledge-manifest.json'),
     },
     on: (event, callback) => {
-      assert.ok(['agent_end', 'before_tool_call'].includes(event));
+      assert.ok(['agent_end', 'before_tool_call', 'before_prompt_build', 'before_agent_reply', 'before_model_resolve', 'before_model_request'].includes(event), event);
       assert.strictEqual(typeof callback, 'function');
       registeredHooks.push(event);
     },
@@ -1318,7 +1336,6 @@ async function main() {
   assert(services.some(service => service.id === 'snfx-board-action-consumer'));
   assert(services.some(service => service.id === 'snfx-knowledge-sync'));
   assert.deepStrictEqual(tools.map(tool => tool.name).sort(), [
-    'agent_handoff',
     'envoy_queue_inspect',
     'frost_health_inspect',
     'frost_tasks',
@@ -1335,6 +1352,8 @@ async function main() {
     'presentation_update_widget',
     'pulse_boards_refresh',
     'repository_inspect',
+    'time',
+    'weather',
     'weather_inspect',
   ]);
   assert.deepStrictEqual(loaded.testing.projectMessagingStatus({
@@ -1356,7 +1375,7 @@ async function main() {
       errorCode: 'probe_failed',
     },
   });
-  assert(!registeredHooks.includes('agent_end'), 'No completed turn may recreate retired activity boards');
+  assert.equal(registeredHooks.filter(name => name === 'agent_end').length, 1, 'Only the voice-profile turn cleanup may observe agent_end; no completed turn may recreate retired activity boards');
   const originalFetch = global.fetch;
 
   assert.strictEqual(actionTesting.safeWorkerId('openclaw:nas:snfx-board-publisher'),
@@ -1566,9 +1585,9 @@ async function main() {
   const { ACTIONS } = require('../lib/frostBoardActionCatalog');
   const { prepareActionRequest } = require('../lib/frostActions');
   const owners = {
-    'openclaw-grid-runtime': 'grid', 'openclaw-curator-library': 'curator',
+    'openclaw-grid-runtime': 'grid', 'openclaw-curator-library': 'hearth',
     'openclaw-keeper-memory': 'keeper',
-    'aureus-mandate': 'aureus', 'pulse-mandate': 'pulse', 'envoy-private-mandate': 'envoy',
+    'aureus-mandate': 'hearth', 'pulse-mandate': 'hearth', 'envoy-private-mandate': 'atlas',
   };
   let inspectionCase = 0;
   for (const [slug, entries] of Object.entries(ACTIONS)) {
@@ -1646,7 +1665,7 @@ async function main() {
     board_checksum: 'a'.repeat(64),
     item_id: 'follow-up-1',
     item_label: 'Send the agreed reminder',
-    agent_key: 'envoy',
+    agent_key: 'atlas',
     action_type: 'do_now',
     capability: 'message.send',
     action_payload: {
@@ -1696,16 +1715,16 @@ async function main() {
     workerId: 'openclaw:test:snfx-board-publisher',
     pollMs: 300000,
     spoolPath,
-    agentIds: ['envoy'],
+    agentIds: ['atlas'],
     execute: async ({ agentId, message }) => {
       executeCalls++;
-      assert.strictEqual(agentId, 'envoy');
+      assert.strictEqual(agentId, 'atlas');
       assert.match(message, /Operation: message\.send/);
       assert.match(message, /Authorization mode: execute/);
       assert.match(message, /Approved message target: Joris/);
       assert.match(
         message,
-        /Contract tools: \["web_search","knowledge_search","knowledge_get_document"\]/
+        /Contract tools: \["web_search",.*"messaging_send",.*"knowledge_get_document"\]/
       );
       return {
         text: '{"schemaVersion":1,"operation":"message.send","status":"completed","summary":"Sent once.","evidence":[{"messageId":"m1"}],"changes":["message sent"],"validation":["message read back"],"handoffs":[],"errors":[]}',
@@ -1716,7 +1735,7 @@ async function main() {
   try {
     await consumer.start();
     assert.strictEqual(executeCalls, 1);
-    assert.ok(consumerLogs.some(text => /acknowledgement returned HTTP 503/.test(text)));
+    assert.ok(consumerLogs.some(text => /acknowledgement returned HTTP 503/.test(text)), JSON.stringify(consumerLogs));
     await consumer.tick();
     assert.strictEqual(executeCalls, 1, 'reclaimed action executed twice instead of replaying its spool');
     assert.strictEqual(claimCalls, 2);

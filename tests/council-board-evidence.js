@@ -177,23 +177,23 @@ async function main() {
     assert.equal((await get('hearth', 'communication')).status, 404);
     assert.equal((await get('nexus', 'communication')).status, 404,
       'The separate Communication board evidence product is retired');
-    const pulse = await get('pulse', 'wellbeing-trends');
+    const pulse = await get('hearth', 'wellbeing-trends');
     assert.deepEqual(homeOptions, { environmentOnly: true });
     assert.equal(pulse.body.kpis[0].value, '0');
     executive(pulse);
     observed = now - 120000;
-    assert.equal((await get('pulse', 'wellbeing-trends')).body.sections[0].state, 'stale');
-    assert.equal((await get('pulse', 'wellbeing-trends')).body.kpis[0].measured_at, new Date(observed).toISOString());
+    assert.equal((await get('hearth', 'wellbeing-trends')).body.sections[0].state, 'stale');
+    assert.equal((await get('hearth', 'wellbeing-trends')).body.kpis[0].measured_at, new Date(observed).toISOString());
     observed = now;
     homeConnected = false;
-    assert.deepEqual((await get('pulse', 'wellbeing-trends')).body.kpis, []);
+    assert.deepEqual((await get('hearth', 'wellbeing-trends')).body.kpis, []);
     homeConnected = true;
-    const envoy = await get('envoy', 'draft-queue');
+    const envoy = await get('atlas', 'draft-queue');
     assert.equal(envoy.body.kpis[0].value, '0');
     assert.equal(envoy.body.sections[0].state, 'available');
     executive(envoy);
     draftRows = [{ id: 'fixture-id', content: 'PRIVATE POST MUST NOT LEAK' }];
-    const oneDraft = await get('envoy', 'draft-queue');
+    const oneDraft = await get('atlas', 'draft-queue');
     assert.equal(oneDraft.body.kpis[0].value, '1');
     assert(!JSON.stringify(oneDraft.body).includes('PRIVATE POST'));
     const before = architectureReads;
@@ -231,8 +231,8 @@ async function main() {
     fail = true;
     assert.equal((await get('grid', 'infrastructure-pulse')).status, 503);
     assert.equal((await get('keeper', 'database-health')).status, 503);
-    assert.equal((await get('pulse', 'wellbeing-trends')).status, 503);
-    assert.equal((await get('envoy', 'draft-queue')).status, 503);
+    assert.equal((await get('hearth', 'wellbeing-trends')).status, 503);
+    assert.equal((await get('atlas', 'draft-queue')).status, 503);
     assert.equal(logs.length, 4);
     console.log('Council evidence: authenticated bounded reads, role/runtime guards, exact executive shape, stale/error controls and no cross-domain substitution passed');
   } finally {
