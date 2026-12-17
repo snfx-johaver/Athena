@@ -1950,7 +1950,7 @@
 
   function frostRenderOverview(data) {
     const boards = window.SNFXExecutiveBoards.visibleBoards(data.boards || []).filter(board =>
-      !window.SNFXCommunication.requiresModule(board) && !window.SNFXBoardProducts.externalBoard(board));
+      !window.SNFXCommunication.requiresModule(board) && !window.SNFXBoardProducts.externalRoles.includes(frostTabOf(board)));
     // ONE TILE PER ROLE. Split roles are two agent rows sharing one banner, so
     // rendering per row produced two pixel-identical tiles; the four pairs
     // collapse here and the five unsplit agents are unaffected.

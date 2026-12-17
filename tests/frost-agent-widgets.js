@@ -536,10 +536,9 @@ const snapshot = {
     assert.equal(statusTone('Degraded'), 'issue');
   });
 
-  await check('all 12 canonical agents have catalogue and persistent-layout identities', () => {
+  await check('all 6 canonical agents have catalogue and persistent-layout identities', () => {
     const keys = require('../integrations/openclaw/frost-core/personas.cjs').PERSONAS.map(role => role.id);
-    assert.equal(keys.length, 12);
-    assert.deepEqual(keys.slice(-4), ['aureus', 'pulse', 'envoy', 'keeper']);
+    assert.deepEqual(keys, ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
     assert.ok(!keys.some(key => key.endsWith('-life')));
     for (const key of keys) {
       const item = CATALOG.find(entry => entry.agentKey === key);
@@ -868,11 +867,11 @@ const snapshot = {
     second.slug = 'openclaw-grid-presentation-graphs-insights';
     second.metadata.executive.items.push({ id: 'topology', type: 'issue', title: 'Review topology', status: 'blocked' });
     const result = agentBoardSummary('grid', { boards: { boards: [first, second] } }, now);
-    assert.equal(result.products.length, 1);
+    assert.deepEqual(Array.from(result.products, product => product.title), ['Actions', 'AI Health']);
     assert.equal(result.reports.length, 1);
     assert.equal(result.reports[0].board.slug, 'openclaw-grid-presentation-actions');
     assert.equal(result.open, 2);
-    assert.equal(result.missing, 0);
+    assert.equal(result.missing, 1, 'the unpublished AI Health product is the only missing one');
     assert.equal(result.reports[0].sources, 1);
   });
   await check('merged GRID widget follow-ups retain real source identities, checksums and bound action navigation', async () => {
