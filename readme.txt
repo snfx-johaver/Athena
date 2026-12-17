@@ -1610,6 +1610,7 @@ snfx-online/
     envoyDraftContract.js     ENVOY draft contract
     envoyQueueEvidence.js     Owner-bound native saved-draft evidence and Admin reader binding
     execPolicyRebuild.js      Native execution policy rebuild
+    frostGreetingTemplate.js  Local standalone greeting answers without native submission
     frostPresentation.js      Native presentation projection
     frostBackgroundTasks.js   Background task feature flag resolution
     instanceMedia.js          Instance media
