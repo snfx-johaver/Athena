@@ -3,6 +3,101 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.122.0](https://github.com/snfx-johaver/Athena/compare/v5.121.6...v5.122.0) (2026-12-17)
+
+
+### Added
+
+* **frost-core:** enable no-model weather and clock ingress replies for frost-mind ([b01807d](https://github.com/snfx-johaver/Athena/commit/b01807d6c45712320c31545c0af7a9f54bbc5f22))
+* **frost:** configure v4 native agent boundary ([5139b20](https://github.com/snfx-johaver/Athena/commit/5139b20d3c8e37a7133f51ec3e75749a82598677))
+* **frost:** household fast path and 20 s foreground turn cap ([9babe47](https://github.com/snfx-johaver/Athena/commit/9babe473e417572822ca42b5f15753f9bdd02aec))
+* **frost:** household fast path answers calendar reads and disambiguates media players ([aa44f6f](https://github.com/snfx-johaver/Athena/commit/aa44f6f56ca253036c715443e7a53358a3d098df))
+* **frost:** persist turn lifecycle and prerecorded acknowledgement audio ([d704c4d](https://github.com/snfx-johaver/Athena/commit/d704c4deb64b72256199697baaefb0b8452094b8))
+* **household:** configurable device alias map for fast path ([#624](https://github.com/snfx-johaver/Athena/issues/624)) ([53887c1](https://github.com/snfx-johaver/Athena/commit/53887c11532035da749a2227c109afa30fff16d5))
+* **household:** support safe device and area aliases [skip release] ([826f91d](https://github.com/snfx-johaver/Athena/commit/826f91d0a11d84ff03b02baa7a41b90f57b610e7)), closes [#624](https://github.com/snfx-johaver/Athena/issues/624)
+* **openclaw:** route social turns to tool-free 4b within mind ([378b45e](https://github.com/snfx-johaver/Athena/commit/378b45e60b556b4dfbbca3c40eb6fe2289f6cf56))
+* **openclaw:** stage native voice fallback with failed qualification ([4361da6](https://github.com/snfx-johaver/Athena/commit/4361da6c096d0c071e6d88738f61fb9a33f65229))
+* **openclaw:** stage safe v4 ingress policy and report selector blocker ([5cd4e8f](https://github.com/snfx-johaver/Athena/commit/5cd4e8f1ffb5f2e432f950c6d96a9d49faf754e8))
+* **release:** prepare v5.122.0 candidate ([acb7bfe](https://github.com/snfx-johaver/Athena/commit/acb7bfe936e3c789984760abd95dbd9952432ec5))
+* **runtime:** add Frost v4 llama-server GPU runtime ([e8c26c0](https://github.com/snfx-johaver/Athena/commit/e8c26c02a971e1af23c0168ffdca6d0b41b1d7b9))
+* **runtime:** support explicit truthful 8B voice selection ([49d0606](https://github.com/snfx-johaver/Athena/commit/49d06062e64df5c79f395e28d5e0bfa163644998))
+
+
+### Fixed
+
+* **agent-fabric:** release stale unreconciled native turns so input is not deadlocked ([55dca69](https://github.com/snfx-johaver/Athena/commit/55dca69eb492cff9726bdf11e008b2d5f33ca556))
+* **boards:** publish the v5.122.0 automation boards under their current owners ([0515392](https://github.com/snfx-johaver/Athena/commit/0515392874989d2d7a3d882558589ce22960d26e))
+* distinguish native hook identifiers ([411e9c9](https://github.com/snfx-johaver/Athena/commit/411e9c979af23488aa3cac3a810460682879cb3f))
+* **fabric:** release native_continuation_* tasks on the next turn ([66786bc](https://github.com/snfx-johaver/Athena/commit/66786bc62786ec7b5d56d9f206bff5712c921d5e))
+* **frost-core:** cap per-turn runtime at 90 s ([722be48](https://github.com/snfx-johaver/Athena/commit/722be48c19afffbca0711c7372f35c955d8905bf))
+* **frost-core:** mirror main authority grants to frost-mind and baseline v4.1 test regressions ([aee427e](https://github.com/snfx-johaver/Athena/commit/aee427ebb9b236cb473105fb62ea6168116217ee))
+* **frost:** accept receiptless hook-handled replies for live frost-mind chat ([70d07d8](https://github.com/snfx-johaver/Athena/commit/70d07d858e19129397aa8ddf951cc00252a8bbf5))
+* **frost:** acknowledge native turns before admission waits ([2e07f3c](https://github.com/snfx-johaver/Athena/commit/2e07f3cf8695c62872797490a7e20604049d8a15))
+* **frost:** align embedding context with provider ([c275ba2](https://github.com/snfx-johaver/Athena/commit/c275ba2420529fc47d80a0ad7adacab3afc1dff3))
+* **frost:** answer weather and calendar questions with data, not a view acknowledgement ([2e2ef2e](https://github.com/snfx-johaver/Athena/commit/2e2ef2e4056e162e13f755f26f144efbc80e5ece))
+* **frost:** expose native kv allocation logs ([7688292](https://github.com/snfx-johaver/Athena/commit/7688292996b38e7cb795e7720a3d243f57b61b47))
+* **frost:** guard manual frontier model routing ([b1e2b49](https://github.com/snfx-johaver/Athena/commit/b1e2b49d3ff24f12fd43fc7a2e60db0c9b850f39))
+* **frost:** guard manual frontier model routing [skip release] ([e5370a1](https://github.com/snfx-johaver/Athena/commit/e5370a1bb7c6f759c5ffd6854a3ff041c4f5a88b))
+* **frost:** guard partial configuration drift [skip release] ([e394468](https://github.com/snfx-johaver/Athena/commit/e394468cc3de1e02a7c013b59bed4ec4fead2c51))
+* **frost:** guard v4 configuration drift ([5bc101a](https://github.com/snfx-johaver/Athena/commit/5bc101a6609a82fbd125456133520c0b0ffac2d4))
+* **frost:** household fast path matches named devices with extra words ([0e031b3](https://github.com/snfx-johaver/Athena/commit/0e031b373f5dbaf17a26ba104752c3c4bfcb13b7))
+* **frost:** household fast path waits for HA service calls and answers idle media pauses ([22ba032](https://github.com/snfx-johaver/Athena/commit/22ba0321777621567a7edd3ecea3c0a7bc3dcaa6))
+* **frost:** match ingress templates despite appended working context ([1eeea4e](https://github.com/snfx-johaver/Athena/commit/1eeea4e87a5eaffca875f19e4d9a168b5c9351e3))
+* **frost:** prepare bounded 4b runtime recovery ([f5b3415](https://github.com/snfx-johaver/Athena/commit/f5b3415181791a453c5e8b922f4b7a43e35559c1))
+* **frost:** preserve legacy recall and local utility ([516b27e](https://github.com/snfx-johaver/Athena/commit/516b27e03782513be662b17c6fd8db90d4a33c55))
+* **frost:** register native runs for per-call admission ([2739fa1](https://github.com/snfx-johaver/Athena/commit/2739fa1de7386d55d9b3cbd2c6c7c6f23f5a5936))
+* **frost:** settings-driven Dutch area aliases and tag-tolerant ingress templates ([a098fdc](https://github.com/snfx-johaver/Athena/commit/a098fdcca7e55b3aa576baeff2acd12519ee3e73))
+* **frost:** thinking off for persona agents, direct HEARTH delegation, release test ([8bc8cd1](https://github.com/snfx-johaver/Athena/commit/8bc8cd11c3bf6644744d6c8e2362e59933746679))
+* handle Graph events in calendar fast path ([345e4b3](https://github.com/snfx-johaver/Athena/commit/345e4b3d2e83f60274b4ada4a5aa6e1dba8b3c73))
+* handle punctuation after weather tags ([0b16bfb](https://github.com/snfx-johaver/Athena/commit/0b16bfbd788a9e9c0e881fe9de565e2418d1a915))
+* handle punctuation after weather tags [skip release] ([bdce288](https://github.com/snfx-johaver/Athena/commit/bdce2883e46a988a842a97463e5f45a8f5b1a803))
+* **household:** check all alias prefixes for trailing area words ([#624](https://github.com/snfx-johaver/Athena/issues/624)) ([ef7d0f9](https://github.com/snfx-johaver/Athena/commit/ef7d0f94f0dcddeaa891baa033bb4843e503bc35))
+* **household:** fail closed on device alias conflicts and non-exact matches ([#624](https://github.com/snfx-johaver/Athena/issues/624)) ([ad150d9](https://github.com/snfx-johaver/Athena/commit/ad150d9d5e4ce952bad1488f32e9215533638dd0))
+* **household:** match multiword area aliases by longest whole-word phrase ([#624](https://github.com/snfx-johaver/Athena/issues/624)) ([a3ec1ee](https://github.com/snfx-johaver/Athena/commit/a3ec1eef65a968472c5ae84ef1bdb3661c85fb90))
+* **household:** require full spoken area to match configured alias ([#624](https://github.com/snfx-johaver/Athena/issues/624)) ([5cbdc2e](https://github.com/snfx-johaver/Athena/commit/5cbdc2e444853619e3ef06021c83dd03f6f15edb))
+* **openclaw:** instrument greeting hooks and align fixtures ([f1ba2bb](https://github.com/snfx-johaver/Athena/commit/f1ba2bba480503c0098b98d727a7d6918126e274))
+* **openclaw:** isolate candidate mind workspace ([ea49b95](https://github.com/snfx-johaver/Athena/commit/ea49b95e66db07ec8004fd19f11727d1b46d95e3))
+* **openclaw:** isolate renamed mind agent database ([6146883](https://github.com/snfx-johaver/Athena/commit/61468838c2381f363b388a20a350c2f15cfb4f4c))
+* **openclaw:** keep local provider auth and timeout in v4 config ([fa21d0e](https://github.com/snfx-johaver/Athena/commit/fa21d0e0167032a973b356b6058b205a56bb3aab))
+* **openclaw:** minimize recovery voice and simplify admission ([34debb5](https://github.com/snfx-johaver/Athena/commit/34debb5bce5448a1d37a42d39d4ecfb0f739e75c))
+* **openclaw:** preserve existing system agent ([958501a](https://github.com/snfx-johaver/Athena/commit/958501a77f6139a62e2b4b4175c29309f5e858f1))
+* **openclaw:** preserve legacy job routing in v5.122.0 ([b80f0f3](https://github.com/snfx-johaver/Athena/commit/b80f0f3a4d1d0156b6eaf1fdcd14881f4dcd558a))
+* **openclaw:** remove custom model admission path ([1ea98a6](https://github.com/snfx-johaver/Athena/commit/1ea98a6dbb1bd3f56af0452512a190f9550efc55))
+* **openclaw:** retain original turns through stock child completion ([32ac117](https://github.com/snfx-johaver/Athena/commit/32ac117961fd8b81e083c49e2a303f1b53480985))
+* **openclaw:** separate grounded time routing from tool fidelity ([59084a6](https://github.com/snfx-johaver/Athena/commit/59084a6e0a44e4ec094478cd28818c80b59b92a8))
+* project Graph events in calendar fast path [skip release] ([c20d7de](https://github.com/snfx-johaver/Athena/commit/c20d7de81000161e4dedf81a4d64866f86a1bd9b))
+* **public:** bump app.js and boardProducts.js cache versions ([fb49463](https://github.com/snfx-johaver/Athena/commit/fb4946344b3d990453a8d417d0fe6dc6daad2514))
+* reconcile rebase onto 5.121.6 (envoy import, model-source gate, cache keys, warmer test) ([0345ca7](https://github.com/snfx-johaver/Athena/commit/0345ca78dcea3a64421c512f4a35063c4898af8b))
+* **release:** restore v5.121.6 version baseline ([8edad91](https://github.com/snfx-johaver/Athena/commit/8edad9171c7f8d1995f2acf60fa82cee90b331ac))
+* **release:** restore v5.121.6 version baseline [skip release] ([43c9755](https://github.com/snfx-johaver/Athena/commit/43c9755d8168d36835f9a4559229c3918330e316))
+* restore resolveNativeLocalModel dropped in rebase ([9fc0eb3](https://github.com/snfx-johaver/Athena/commit/9fc0eb36a24fe0c6e7b4cee309e6c84e37e7ea48))
+* retain local model for frost greetings ([8158ac1](https://github.com/snfx-johaver/Athena/commit/8158ac16b540062ee470a5ee567560fb6da81228))
+* **runtime:** preserve license and exact model load settings ([67881cf](https://github.com/snfx-johaver/Athena/commit/67881cfede454395d10c372802aabc076f052223))
+* **tests:** align guidance-sync and frost-rebuild with v4 native target ([ce47cde](https://github.com/snfx-johaver/Athena/commit/ce47cde09a8ef54f623c7d0baf138bc8c4f34cae))
+* **tests:** align regression fixtures with llama-server ([3d5a1ae](https://github.com/snfx-johaver/Athena/commit/3d5a1aeb1d430d3e824d0a5e343d67b5bad7d138))
+* **tests:** align STT, model-route and capability-scope tests with v5.122.0 ([6bb92c2](https://github.com/snfx-johaver/Athena/commit/6bb92c2d403cf38ba5c6d8218055231875d542ce))
+* **tests:** give wake greet fixtures the timing and end hooks speak() now calls ([0ab2fde](https://github.com/snfx-johaver/Athena/commit/0ab2fde2b6bdb76c55895e43ec576ee0d5a44194))
+* **tests:** rebind native task fixtures to frost-mind live-chat sessions ([c62a49b](https://github.com/snfx-johaver/Athena/commit/c62a49bb2674468d8c8424da80da2d7040b08d1e))
+* **tests:** restore stale-actions schema and readme layout coverage ([e3c2de0](https://github.com/snfx-johaver/Athena/commit/e3c2de0fba60ad0bd2ba0fcd685ffc489fa216d2))
+* **ui:** restore Overview external-role filter and align widget tests ([c7d6fc1](https://github.com/snfx-johaver/Athena/commit/c7d6fc17e2673fda843e6d3bce5bee14424b7096))
+* **voice:** preserve detected Dutch and English for XTTS ([33587f7](https://github.com/snfx-johaver/Athena/commit/33587f7afce28ae0b656cd7737df47a97c2cb4ab))
+
+
+### Changed
+
+* **frost:** bind chat and voice to native frost-voice ([29f9ea7](https://github.com/snfx-johaver/Athena/commit/29f9ea7cb4387b5b4a7e173727d23fa71108a414))
+
+
+### Documentation
+
+* **frost:** document candidate 600ms window and S7 telemetry ([5d1d208](https://github.com/snfx-johaver/Athena/commit/5d1d208f17ce8130ff38a29454cd2a7e40bb2ca1))
+
+
+### Maintenance
+
+* remove integrated frost-models runtime that conflicts with stock llama containers ([ef00024](https://github.com/snfx-johaver/Athena/commit/ef000248bae9f2446c2afd1c5df4fe4c4e15f89e))
+* retain upstream branch history ([9f83ae2](https://github.com/snfx-johaver/Athena/commit/9f83ae2e9c477e8fe71b143660d31d81b56915a0))
+
 ## [5.121.6](https://github.com/snfx-johaver/Athena/compare/v5.121.5...v5.121.6) (2026-12-16)
 
 
