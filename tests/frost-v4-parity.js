@@ -36,7 +36,6 @@ function source() {
 function effective(agent, provider) {
   const tools = agent.tools || {};
   const scoped = tools.byProvider?.[provider] || {};
-  if (tools.allow === undefined) return [];
   const allowed = new Set([...(tools.allow || []), ...(tools.alsoAllow || []), ...(scoped.alsoAllow || [])]);
   const denied = new Set([...(tools.deny || []), ...(scoped.deny || [])]);
   return [...allowed].filter(name => !denied.has(name));
@@ -47,17 +46,13 @@ function effective(agent, provider) {
   const config = configureV4(input, options);
   const main = effective(input.agents.entries.main, MAIN_PROVIDER);
   const mindEntry = config.agents.entries['frost-mind'];
-  const mindDenied = new Set([
-    ...(mindEntry.tools.deny || []),
-    ...(mindEntry.tools.byProvider?.[MAIN_PROVIDER]?.deny || []),
-  ]);
-  const missing = main.filter(name => mindDenied.has(name));
-  assert.deepEqual(missing, [], `frost-mind denies a main live-turn tool: ${missing.join(', ')}`);
-  assert.equal(mindEntry.tools.allow, undefined,
-    'delegateToolsTo requires a deny-only requester policy, not a restrictive allowlist');
-  assert.deepEqual(mindEntry.subagents.delegateToolsTo,
-    ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
-  assert.ok(mindDenied.has('hearth_assist'), 'frost-mind cannot call HEARTH directly');
+  const mind = new Set(effective(mindEntry, MAIN_PROVIDER));
+  const missing = main.filter(name => !mind.has(name));
+  assert.deepEqual(missing, [], `frost-mind lacks main's live-turn tools: ${missing.join(', ')}`);
+  assert.ok(Array.isArray(mindEntry.tools.allow), 'frost-mind remains an exact restrictive allowlist');
+  assert.equal(mindEntry.subagents.delegateToolsTo, undefined);
+  assert.ok(mind.has('hearth_assist'), 'frost-mind carries HEARTH authority into the child inheritance ceiling');
+  assert.ok(!mind.has('future_new_mcp__unknown'), 'unknown future tools remain unavailable to frost-mind');
   assert.ok(config.agents.entries.hearth.tools.allow.includes('hearth_assist'),
     'HEARTH retains its delegated Home Assistant tool');
 

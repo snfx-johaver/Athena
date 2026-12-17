@@ -42,8 +42,14 @@ async function qualify(nativeRoot) {
       defaults: { subagents: { maxSpawnDepth: 2 } },
       entries: {
         'frost-mind': {
-          tools: { profile: 'full', allow: ['keeper_semantic_search'] },
-          subagents: { allowAgents: ['hearth'], delegateToolsTo: ['hearth'] },
+          tools: {
+            profile: 'full',
+            allow: ['keeper_semantic_search', 'hearth_assist'],
+            byProvider: {
+              llama: { alsoAllow: ['weather_inspect'] },
+            },
+          },
+          subagents: { allowAgents: ['hearth'] },
         },
         hearth: {
           tools: { profile: 'full', allow: ['hearth_assist', 'pulse_boards_refresh'] },
@@ -57,56 +63,55 @@ async function qualify(nativeRoot) {
     tool('keeper_semantic_search'),
     tool('hearth_assist'),
     tool('haassist__HassLightSet'),
+    tool('future_new_mcp__unknown'),
+    tool('weather_inspect'),
   ];
-  const restrictiveCeiling = filterToolsByPolicy(tools, { allow: ['keeper_semantic_search'] });
-  const afterAttemptedSubagentAddition = filterToolsByPolicy(restrictiveCeiling, { deny: [] });
+  const oldRestrictiveCeiling = filterToolsByPolicy(tools, { allow: ['keeper_semantic_search'] });
+  assert.deepEqual(oldRestrictiveCeiling.map(entry => entry.name), ['keeper_semantic_search']);
+  const afterAttemptedSubagentAddition = filterToolsByPolicy(oldRestrictiveCeiling, {
+    alsoAllow: ['hearth_assist'],
+  });
   assert.deepEqual(afterAttemptedSubagentAddition.map(entry => entry.name), ['keeper_semantic_search'],
     'A later subagent addition cannot restore a tool removed by the inherited ceiling');
+
+  config.agents.entries['frost-mind'].subagents.delegateToolsTo = ['hearth'];
   assert.throws(() => selectDelegatedToolPolicy({
     config,
     requesterSessionKey,
     requesterAgentId: 'frost-mind',
     targetAgentId: 'hearth',
-    inheritedToolAllowlist: ['keeper_semantic_search'],
+    inheritedToolAllowlist: ['keeper_semantic_search', 'hearth_assist'],
     inheritedToolDenylist: [],
     floor: { policyAgentId: 'frost-mind', deny: [] },
   }), /requires a host-prepared deny-only policy/);
-
-  delete config.agents.entries['frost-mind'].tools.allow;
-  config.agents.entries['frost-mind'].tools.deny = ['hearth_assist', 'haassist__*'];
-  const delegated = selectDelegatedToolPolicy({
-    config,
-    requesterSessionKey,
-    requesterAgentId: 'frost-mind',
-    targetAgentId: 'hearth',
-    inheritedToolAllowlist: [],
-    inheritedToolDenylist: [],
-    floor: { policyAgentId: 'frost-mind', deny: [] },
-  });
-  assert.deepEqual(delegated, {
-    requesterSessionKey,
-    targetAgentId: 'hearth',
-    deny: [],
-    requesterDeny: [],
-  });
+  delete config.agents.entries['frost-mind'].subagents.delegateToolsTo;
 
   const parentVisible = filterToolsByPolicy(tools, config.agents.entries['frost-mind'].tools);
-  assert.deepEqual(parentVisible.map(entry => entry.name), ['keeper_semantic_search']);
+  assert.deepEqual(parentVisible.map(entry => entry.name), [
+    'keeper_semantic_search', 'hearth_assist',
+  ]);
+  const providerVisible = filterToolsByPolicy(parentVisible,
+    config.agents.entries['frost-mind'].tools.byProvider.llama);
+  assert.deepEqual(providerVisible.map(entry => entry.name), [
+    'keeper_semantic_search', 'hearth_assist',
+  ], 'Provider alsoAllow must not widen a restrictive agent allowlist');
+  assert.equal(providerVisible.some(entry => entry.name === 'future_new_mcp__unknown'), false,
+    'An absent future tool remains unavailable through agent and provider policy');
   const childVisible = filterToolsByPolicy(
     filterToolsByPolicy(tools, config.agents.entries.hearth.tools),
-    { deny: delegated.deny },
+    { allow: parentVisible.map(entry => entry.name) },
   );
-  assert.deepEqual(childVisible.map(entry => entry.name), ['hearth_assist', 'pulse_boards_refresh'].filter(name =>
-    tools.some(entry => entry.name === name)));
+  assert.deepEqual(childVisible.map(entry => entry.name), ['hearth_assist']);
   assert.equal(childVisible.some(entry => entry.name === 'haassist__HassLightSet'), false,
-    'The delegated child receives its HEARTH policy, not arbitrary raw MCP tools');
+    'The HEARTH child receives its own tool plus the parent ceiling, not arbitrary raw MCP');
+  assert.equal(childVisible.some(entry => entry.name === 'future_new_mcp__unknown'), false);
 
   return {
     qualified: true,
     openclaw: packageInfo.version,
-    checks: 8,
-    expected: 'HEARTH child retains hearth_assist through a deny-only delegated ceiling; raw HA MCP stays excluded',
-    actual: 'restrictive requester ceiling drops hearth_assist; alsoAllow cannot restore it; deny-only delegation passes',
+    checks: 10,
+    expected: 'HEARTH child retains hearth_assist while unknown and raw MCP tools remain absent',
+    actual: 'restrictive parent ceiling carries explicitly allowed hearth_assist; stock delegation widening is rejected',
     modelCalls: 0,
     networkCalls: 0,
     configWrites: 0,
