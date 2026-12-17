@@ -148,53 +148,50 @@ check('shared turn resolution admits conversation, handoff and blocked outcomes 
     { changes: ['sent a message'] }, { validation: ['unverified'] }, { errors: ['failed'] },
     { handoffs: [{ grantId: 'sentinel:boundary.audit' }] }, { approved: true },
   ]) assert.equal(parse(bad).receipt.valid, false, JSON.stringify(bad));
-  assert.equal(operationFor('sentinel', 'openclaw', 'turn.resolve'), null);
+  assert.equal(operationFor('grid', 'openclaw', 'turn.resolve'), null);
   assert.equal(operationFor('main', 'scout', 'turn.resolve'), null);
 });
 
 check('every canonical Council agent has a bounded execution contract', () => {
   const canonical = [
-    'nexus', 'echo', 'atlas', 'sentinel', 'forge', 'keeper',
-    'curator', 'grid', 'hearth', 'aureus', 'pulse', 'envoy',
+    'frost-voice', 'frost-mind', 'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper',
   ];
   assert.deepStrictEqual(canonical.filter((id) => !contracts.agents[id]), []);
   for (const id of canonical) {
     const contract = contracts.agents[id];
     assert.ok(contract.mandate);
     assert.ok(contract.decisionBoundary);
-    assert.ok(contract.handoffs.length);
-    if (id === 'echo') {
-      assert.deepStrictEqual(contract.runtimes, []);
-      assert.deepStrictEqual(Object.keys(contract.operations), []);
-      assert.deepStrictEqual(contract.tools, {});
-    } else assert.ok(Object.keys(contract.operations).length);
+    assert.ok(Array.isArray(contract.handoffs));
+    assert.ok(Object.keys(contract.operations).length);
   }
 });
 
 check('runtime aliases resolve without creating duplicate identities', () => {
   assert.strictEqual(contractFor('keeper-life', 'openclaw').id, 'keeper');
-  assert.strictEqual(contractFor('main', 'openclaw').id, 'frost');
-  assert.strictEqual(contractFor('sentinel', 'copilot'), null);
+  assert.strictEqual(contractFor('main', 'openclaw').id, 'frost-mind');
+  assert.strictEqual(contractFor('grid', 'copilot'), null);
   assert.strictEqual(contractFor('hub', 'openclaw'), null);
   assert.strictEqual(contractFor('hub', 'copilot'), null);
-  assert.strictEqual(contractFor('echo', 'openclaw'), null, 'ECHO is a passive monitor, not an execution target');
+  for (const retired of ['echo', 'sentinel', 'curator', 'aureus', 'pulse', 'envoy']) {
+    assert.strictEqual(contractFor(retired, 'openclaw'), null, `${retired} is retired and not an execution target`);
+  }
   assert.strictEqual(contractFor('nexus', 'copilot'), null, 'Nexus no longer admits a work runtime');
   assert.strictEqual(contractFor('nexus', 'openclaw').id, 'nexus');
 });
 
-check('SENTINEL integration audits require the owning namespace rather than unrelated HA probes', () => {
-  const result = executionRequestForTask('sentinel', 'openclaw', 'Inspect UniFi Protect readiness');
+check('GRID integration inspections require the owning namespace rather than unrelated HA probes', () => {
+  const result = executionRequestForTask('grid', 'openclaw', 'Inspect UniFi Protect readiness');
   assert.ifError(result.error);
-  assert.strictEqual(result.execution.operation, 'boundary.audit');
+  assert.strictEqual(result.execution.operation, 'infrastructure.inspect');
   assert.deepStrictEqual(result.execution.grounding.allowedToolPrefixes, ['unifi_protect__']);
-  const unrelated = executionRequestForTask('sentinel', 'openclaw', 'Review authorization boundaries');
+  const unrelated = executionRequestForTask('grid', 'openclaw', 'Review authorization boundaries');
   assert.strictEqual(unrelated.execution, null, 'general security questions are not forced into a specific integration');
 });
 check('structured execution rejects foreign operations without trusting client approval flags', () => {
-  assert.match(normaliseExecutionRequest('aureus', 'openclaw', {
-    operation: 'home.control', approvalMode: 'execute', approved: true,
+  assert.match(normaliseExecutionRequest('hearth', 'openclaw', {
+    operation: 'message.send', approvalMode: 'execute', approved: true,
   }).error, /not allowed/);
-  const message = normaliseExecutionRequest('envoy', 'openclaw', {
+  const message = normaliseExecutionRequest('atlas', 'openclaw', {
     operation: 'message.send', approvalMode: 'execute', approved: true,
     approval: { target: 'signal:recipient', content: 'Do not trust this flag' },
   });
@@ -204,7 +201,7 @@ check('structured execution rejects foreign operations without trusting client a
 });
 
 check('general public ENVOY research requires actual native public search evidence', () => {
-  const task = executionRequestForTask('envoy', 'openclaw', 'Research the official project purpose');
+  const task = executionRequestForTask('atlas', 'openclaw', 'Research the official project purpose');
   assert.ifError(task.error);
   assert.strictEqual(task.execution.operation, 'public.research');
   assert.deepStrictEqual(task.execution.allowedTools, ['web_search']);
@@ -228,7 +225,7 @@ check('public cited research recognizes tool identifiers and ordinary discovery 
     'Research official documentation. Do not use private tools.',
     'Research public documentation; no official publisher verification is needed.',
   ]) {
-    const task = executionRequestForTask('envoy', 'openclaw', objective);
+    const task = executionRequestForTask('atlas', 'openclaw', objective);
     assert.ifError(task.error);
     assert.strictEqual(task.execution.operation, 'public.research', objective);
     assert.deepStrictEqual(task.execution.allowedTools, ['web_search']);
@@ -241,15 +238,15 @@ check('public cited research recognizes tool identifiers and ordinary discovery 
     'Summarize these official documentation excerpts.',
     'Inspect llama resources and report model status.',
   ]) {
-    assert.strictEqual(executionRequestForTask('envoy', 'openclaw', objective).execution, null, objective);
+    assert.strictEqual(executionRequestForTask('atlas', 'openclaw', objective).execution, null, objective);
   }
   assert.strictEqual(executionRequestForTask('grid', 'openclaw', 'Use web_search for official documentation').execution, null);
-  const explicit = executionRequestForTask('envoy', 'openclaw', 'Research public documentation',
+  const explicit = executionRequestForTask('atlas', 'openclaw', 'Research public documentation',
     { operation: 'relationship.research', approvalMode: 'observe' });
   assert.strictEqual(explicit.execution.operation, 'relationship.research', 'explicit contracts remain explicit');
 });
 check('structured execution freezes bounded context but leaves approval to the tool boundary', () => {
-  const result = normaliseExecutionRequest('envoy', 'openclaw', {
+  const result = normaliseExecutionRequest('atlas', 'openclaw', {
     operation: 'message.send',
     approvalMode: 'execute',
     contextRefs: ['contact:friend'],
@@ -340,11 +337,11 @@ check('GRID resource routing handles negation and ambiguity without cross-integr
 
 check('execution prompt includes mandate, boundary, operation, and receipt schema', () => {
   const task = {
-    agent_id: 'pulse',
+    agent_id: 'hearth',
     runtime_id: 'openclaw',
     objective: 'Review the measured recovery trend',
     repository_context: {
-      execution: normaliseExecutionRequest('pulse', 'openclaw', {
+      execution: normaliseExecutionRequest('hearth', 'openclaw', {
         operation: 'trend.analyze',
         approvalMode: 'observe',
       }).execution,
@@ -358,14 +355,14 @@ check('execution prompt includes mandate, boundary, operation, and receipt schem
 });
 
 check('handoff prompt uses server-derived bounded grants without creating dispatch authority', () => {
-  const execution = normaliseExecutionRequest('frost', 'openclaw', {
+  const execution = normaliseExecutionRequest('frost-mind', 'openclaw', {
     operation: 'task.route',
     approvalMode: 'prepare',
     handoffGrants: [{ id: 'unvalidated-client-grant' }],
   }).execution;
   assert.strictEqual(execution.handoffGrants, undefined);
   const task = {
-    agent_id: 'frost',
+    agent_id: 'frost-mind',
     runtime_id: 'openclaw',
     objective: 'Route the bounded household readiness request',
     repository_context: { execution },
@@ -400,7 +397,7 @@ check('handoff prompt uses server-derived bounded grants without creating dispat
 });
 
 check('handoff serialization shares repeated scope losslessly without altering stored grants', () => {
-  const execution = normaliseExecutionRequest('frost', 'openclaw', {
+  const execution = normaliseExecutionRequest('frost-mind', 'openclaw', {
     operation: 'turn.resolve', approvalMode: 'prepare',
   }).execution;
   const objective = 'LONG_OBJECTIVE_CANARY '.repeat(200);
@@ -410,7 +407,7 @@ check('handoff serialization shares repeated scope losslessly without altering s
     contextRefs: [], constraints: ['Read only. Never send or mutate.'],
   }));
   const original = structuredClone(grants);
-  const task = { agent_id: 'frost', runtime_id: 'openclaw', objective,
+  const task = { agent_id: 'frost-mind', runtime_id: 'openclaw', objective,
     repository_context: { execution: { ...execution, handoffGrants: grants } } };
   const encoded = () => {
     const line = executionPrompt(task).split('\n')
@@ -438,12 +435,12 @@ check('handoff serialization shares repeated scope losslessly without altering s
 });
 
 check('server receipt serialization promotes no objective, context, grants, or client authority', () => {
-  const execution = normaliseExecutionRequest('sentinel', 'openclaw', {
+  const execution = normaliseExecutionRequest('grid', 'openclaw', {
     operation: 'permission.review', approvalMode: 'observe',
     contextRefs: ['PRIVATE_CONTEXT_CANARY'], constraints: ['USER_CONSTRAINT_CANARY'],
   }).execution;
   const task = {
-    agent_id: 'sentinel', runtime_id: 'openclaw', objective: 'USER_OBJECTIVE_CANARY',
+    agent_id: 'grid', runtime_id: 'openclaw', objective: 'USER_OBJECTIVE_CANARY',
     repository_context: { execution: { ...execution,
       handoffGrants: [{ id: 'GRANT_CANARY', objective: 'GRANT_OBJECTIVE_CANARY' }] } },
   };
@@ -565,19 +562,19 @@ check('KEEPER hygiene receipts discard private prose and preserve only aggregate
 
 check('ENVOY public protocol research freezes public-only tools and forbids private dispatch', () => {
   const execution = boundedExecutionForTask(
-    'envoy',
+    'atlas',
     'openclaw',
     'Research the current MCP protocol version on the public web; do not use private MCP or send externally.',
   );
   assert.strictEqual(execution.operation, 'public.protocol_research');
-  const normalized = normaliseExecutionRequest('envoy', 'openclaw', execution).execution;
+  const normalized = normaliseExecutionRequest('atlas', 'openclaw', execution).execution;
   assert.deepStrictEqual(normalized.allowedTools, ['web_search', 'public.web']);
   assert.deepStrictEqual(
     normalized.forbiddenTools,
     ['knowledge_search', 'knowledge_get_document', 'message.send'],
   );
   const prompt = executionPrompt({
-    agent_id: 'envoy',
+    agent_id: 'atlas',
     runtime_id: 'openclaw',
     objective: 'Research the current MCP protocol version on the public web.',
     repository_context: { execution: normalized },
@@ -823,28 +820,27 @@ check('completed sends require verified delivery evidence', () => {
 
 check('board actions are constrained by agent ownership and authorization', () => {
   assert.strictEqual(
-    boardActionPermission('envoy', 'scout', 'linkedin.scheduler.draft', 'prepare').ok,
+    boardActionPermission('atlas', 'scout', 'linkedin.scheduler.draft', 'prepare').ok,
     false,
   );
   assert.match(
     boardActionPermission('atlas', 'scout', 'linkedin.scheduler.draft', 'prepare').error,
     /runtime is not allowed/,
   );
-  assert.strictEqual(contracts.agents.atlas.operations['linkedin.draft'], undefined);
-  assert.ok(contracts.agents.atlas.handoffs.some(handoff => handoff.to === 'envoy'));
-  assert.ok(contracts.agents.envoy.skills.openclaw.includes('envoy-linkedin'));
+  assert.ok(contracts.agents['frost-mind'].handoffs.some(handoff => handoff.to === 'atlas'));
+  assert.ok(contracts.agents.atlas.skills.openclaw.includes('envoy-linkedin'));
   assert.strictEqual(
-    boardActionPermission('envoy', 'openclaw', 'linkedin.scheduler.draft', 'prepare').ok,
+    boardActionPermission('atlas', 'openclaw', 'linkedin.scheduler.draft', 'prepare').ok,
     true,
   );
-  assert.ok(operationFor('envoy', 'openclaw', 'linkedin.draft'));
-  assert.strictEqual(operationFor('envoy', 'copilot', 'linkedin.draft'), null);
+  assert.ok(operationFor('atlas', 'openclaw', 'linkedin.draft'));
+  assert.strictEqual(operationFor('atlas', 'copilot', 'linkedin.draft'), null);
   assert.strictEqual(
-    publicContract('envoy', ['openclaw']).operations.some(operation => operation.id === 'linkedin.draft'),
+    publicContract('atlas', ['openclaw']).operations.some(operation => operation.id === 'linkedin.draft'),
     true,
   );
   assert.strictEqual(
-    publicContract('envoy', ['scout']).operations.some(operation => operation.id === 'linkedin.draft'),
+    publicContract('atlas', ['scout']).operations.some(operation => operation.id === 'linkedin.draft'),
     false,
   );
   assert.match(
@@ -852,7 +848,7 @@ check('board actions are constrained by agent ownership and authorization', () =
     /runtime is not allowed/,
   );
   assert.match(
-    boardActionPermission('envoy', 'openclaw', 'message.send', 'prepare').error,
+    boardActionPermission('atlas', 'openclaw', 'message.send', 'prepare').error,
     /requires execute/,
   );
   assert.match(
@@ -861,17 +857,15 @@ check('board actions are constrained by agent ownership and authorization', () =
     ).error,
     /not owned/,
   );
-  assert.strictEqual(boardActionPermission('curator', 'openclaw', 'media.read', 'execute', 'media.search').ok, true);
-  assert.strictEqual(boardActionPermission('curator', 'openclaw', 'media.read', 'prepare', 'media.search').ok, true);
-  assert.strictEqual(boardActionPermission('curator', 'openclaw', 'media.read', 'observe', 'media.search').ok, true);
-  assert.strictEqual(boardActionPermission('curator', 'openclaw', 'media.read', 'invalid', 'media.search').ok, false);
-  assert.strictEqual(boardActionPermission('curator', 'openclaw', 'media.request', 'observe', 'media.request').ok, false);
-  assert.strictEqual(boardActionPermission('curator', 'openclaw', 'media.request', 'prepare', 'media.request').ok, true);
+  assert.strictEqual(boardActionPermission('hearth', 'openclaw', 'media.read', 'execute', 'media.search').ok, true);
+  assert.strictEqual(boardActionPermission('hearth', 'openclaw', 'media.read', 'prepare', 'media.search').ok, true);
+  assert.strictEqual(boardActionPermission('hearth', 'openclaw', 'media.read', 'observe', 'media.search').ok, true);
+  assert.strictEqual(boardActionPermission('hearth', 'openclaw', 'media.read', 'invalid', 'media.search').ok, false);
+  assert.strictEqual(boardActionPermission('hearth', 'openclaw', 'media.request', 'observe', 'media.request').ok, false);
+  assert.strictEqual(boardActionPermission('hearth', 'openclaw', 'media.request', 'prepare', 'media.request').ok, true);
 });
 
 check('personal mail/calendar declaration belongs to NEXUS without moving other Graph scopes', () => {
-  assert.ok(contracts.agents.nexus.tools.openclaw.includes('frost_tasks_read'));
-  assert.ok(!contracts.agents.nexus.tools.openclaw.includes('frost_tasks'));
   const mailCalendar = [
     'outlook_mail_read', 'outlook_mail_write', 'outlook_calendar_read', 'outlook_calendar_write',
   ];
@@ -882,19 +876,19 @@ check('personal mail/calendar declaration belongs to NEXUS without moving other 
   for (const tool of ['onedrive_read', 'onedrive_update', 'microsoft_todo_read', 'microsoft_todo_write']) {
     assert.strictEqual(contracts.agents.nexus.tools.openclaw.includes(tool), false);
   }
-  assert.match(contracts.agents.nexus.decisionBoundary, /family Mail, Calendar, OneDrive and To Do/);
   assert.ok(contracts.agents.nexus.tools.openclaw.includes('communication_read'));
-  assert.match(contracts.agents.nexus.decisionBoundary, /Exact mail-send approval/);
-  const routes = new Map(contracts.agents.frost.handoffs.map(handoff => [handoff.to, handoff.when]));
-  assert.match(routes.get('nexus'), /family Mail, Calendar, OneDrive, To Do/);
-  assert.match(routes.get('atlas'), /research, learning or personal growth/);
-  assert.strictEqual(routes.has('echo'), false, 'the main conversational route never invokes ECHO');
-  assert.match(routes.get('envoy'), /private social drafts/);
+  assert.match(contracts.agents.nexus.decisionBoundary, /lasting actions need app approval/);
+  const routes = new Map(contracts.agents['frost-mind'].handoffs.map(handoff => [handoff.to, handoff.when]));
+  assert.match(routes.get('nexus'), /executive tasks and brief/);
+  assert.match(routes.get('atlas'), /research, communication or social/);
+  for (const retired of ['echo', 'sentinel', 'curator', 'aureus', 'pulse', 'envoy']) {
+    assert.strictEqual(routes.has(retired), false, `${retired} is retired and never a route target`);
+  }
 });
 
 check('public contracts omit tool internals while exposing decisions and handoffs', () => {
   const value = publicContract('keeper', ['scout', 'openclaw']);
-  assert.strictEqual(value.mandate.includes('memory and knowledge'), true);
+  assert.strictEqual(value.mandate.includes('knowledge, memory and provenance'), true);
   assert.strictEqual(value.operations.some((item) => item.id === 'memory.write_approved'), true);
   assert.strictEqual(Object.prototype.hasOwnProperty.call(value, 'tools'), false);
 });
@@ -907,7 +901,7 @@ check('every tracked OpenClaw skill has strict canonical governance metadata', (
   assert.strictEqual(validated.find((skill) => skill.name === 'homeassistant-authoritative')
     .metadata.capability_approvals['home.control'], 'prepare');
   const linkedin = validated.find((skill) => skill.name === 'envoy-linkedin');
-  assert.deepStrictEqual(linkedin.metadata.canonical_agents, ['envoy']);
+  assert.deepStrictEqual(linkedin.metadata.canonical_agents, ['atlas']);
   assert.deepStrictEqual(linkedin.metadata.trust_domains, ['private']);
   assert.deepStrictEqual(linkedin.metadata.allowed_capabilities, ['draft.create']);
   assert.deepStrictEqual(linkedin.allowedTools, ['web_search', 'llama__*']);
