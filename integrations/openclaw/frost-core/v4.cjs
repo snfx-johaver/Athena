@@ -192,6 +192,7 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
   const publisher = config.plugins?.entries?.['snfx-board-publisher'];
   if (publisher) {
     publisher.config = { ...publisher.config, greetingModelRouting: false,
+      ingressReplies: publisher.config?.ingressReplies !== false,
       agentIds: PERSONAS.map(persona => persona.id) };
     publisher.hooks = { ...publisher.hooks, allowConversationAccess: true,
       allowModelRequest: true, allowPromptModification: true,
