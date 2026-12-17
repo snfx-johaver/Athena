@@ -63,6 +63,7 @@ COPY lib/ ./lib/
 COPY social/ ./social/
 COPY migrate/ ./migrate/
 COPY scripts/athena-module-seed.cjs ./scripts/athena-module-seed.cjs
+COPY scripts/keeper-embedding-stage.js ./scripts/keeper-embedding-stage.js
 COPY public/ ./public/
 
 # Create data directory (will be mounted as volume)

@@ -777,7 +777,7 @@ module.exports = async function architectureDiscoveryContracts() {
       normalizeSettingsStore: value => ({ settings: value }),
       defaultIntegrations: () => ({}),
       configuredModel: require('../../lib/chatModelSelection').configuredModel,
-      getKeeperEmbeddingConfig: () => ({ model: 'planned-embedding:latest' }),
+      getWebsiteEmbeddingModel: () => 'planned-embedding:latest',
       getLocalAIBase: () => 'http://fixture.invalid', getLocalAIKey: () => '',
       createLlamaModelManager: require('../../lib/llamaModelManager').createLlamaModelManager,
       path, DATA_DIR: '/offline-fixture',

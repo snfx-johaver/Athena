@@ -2,10 +2,18 @@
 
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+const path = require('node:path');
 const { createKeeperExtensions, revisionContent, INDEX_BUDGET_MS } = require('../../lib/keeperExtensions');
 const { fingerprint } = require('../../lib/keeperKnowledge');
+const { keeperEmbeddingTarget, activeKeeperEmbeddingTarget } = require('../../lib/keeperEmbeddingTarget');
 
 async function keeperIndexControls(pool) {
+  const refusal = spawnSync(process.execPath, [path.join(__dirname, '..', '..', 'scripts', 'keeper-embedding-stage.js')], {
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot }, encoding: 'utf8', timeout: 5000,
+  });
+  assert.equal(refusal.status, 1, 'staging without explicit target and confirmation must fail');
+  assert.match(refusal.stderr, /STAGE_CONFIG_REQUIRED/);
   // Exercise real selection/transaction SQL with JSON vectors, not pgvector acceptance.
   await pool.query(`CREATE TABLE keeper.revision_embeddings (
     owner text, observation_id uuid, revision integer, embedding jsonb,
@@ -22,8 +30,9 @@ async function keeperIndexControls(pool) {
     VALUES($1,'athena:content','hidden-index-fixture',$2,now())`, [owner, hidden]);
   let onQuery = () => {};
   const query = async (sql, params) => {
-    onQuery(sql);
+    await onQuery(sql, params);
     if (sql.includes('FROM pg_extension')) return { rows: [{ extname: 'vector', nspname: 'public' }] };
+    if (sql.includes('OPERATOR(public.<=>)')) return { rows: [] };
     if (sql.includes('INSERT INTO keeper.revision_embeddings')) {
       assert(sql.includes('$4::public.vector'), 'the canonical indexer owns vector writes');
       sql = sql.replace('$4::public.vector', '$4::jsonb');
@@ -37,7 +46,7 @@ async function keeperIndexControls(pool) {
     embeddingConfig: () => config,
     generateEmbedding: async (content, resolved) => {
       calls++;
-      await onEmbed(JSON.parse(content));
+      await onEmbed(content.startsWith('{') ? JSON.parse(content) : content);
       return Array(resolved.dimensions).fill(1);
     },
   });
@@ -158,6 +167,71 @@ async function keeperIndexControls(pool) {
     onEmbed = async () => {};
     assert.equal((await service.reconcileIndex(owner)).indexed.length, 2,
       'configuration changes apply next cycle without mixing model/dimension coverage within one receipt');
+
+    await reset();
+    const stagedId = await observation();
+    config = { baseUrl: 'http://fixture.invalid', model: 'same-provider-model', dimensions: 3 };
+    await service.reconcileIndex(owner);
+    const legacy = await pool.query('SELECT embedding,content_sha256 FROM keeper.revision_embeddings WHERE owner=$1 AND observation_id=$2', [owner, stagedId]);
+    await assert.rejects(service.stageIndex(owner), /dedicated generation identity/);
+    const env = {
+      KEEPER_EMBEDDING_TARGET_ENABLED: 'true', KEEPER_EMBEDDING_TARGET_URL: 'http://127.0.0.1:1234',
+      KEEPER_EMBEDDING_TARGET_MODEL: 'same-provider-model', KEEPER_EMBEDDING_TARGET_DIMENSIONS: '3',
+      KEEPER_EMBEDDING_TARGET_GENERATION: 'fixture-v1',
+    };
+    config = keeperEmbeddingTarget(env);
+    assert.equal(activeKeeperEmbeddingTarget(env), null, 'staging configuration alone does not activate searches');
+    assert.deepEqual(activeKeeperEmbeddingTarget({ ...env, KEEPER_EMBEDDING_TARGET_ACTIVATE: 'true' }), config);
+    assert.throws(() => activeKeeperEmbeddingTarget({ KEEPER_EMBEDDING_TARGET_ACTIVATE: 'true' }), /configuration_invalid/);
+    assert.match(config.indexIdentity, /^keeper-generation:[a-f0-9]{64}$/);
+    assert.notEqual(config.indexIdentity, keeperEmbeddingTarget({ ...env, KEEPER_EMBEDDING_TARGET_GENERATION: 'fixture-v2' }).indexIdentity);
+    assert.equal(keeperEmbeddingTarget({ ...env, KEEPER_EMBEDDING_TARGET_ENABLED: 'false' }), null);
+    assert.throws(() => keeperEmbeddingTarget({ ...env, KEEPER_EMBEDDING_TARGET_DIMENSIONS: '3x' }), /configuration_invalid/);
+    await pool.query("CREATE TEMP TABLE embeddings (content text); INSERT INTO embeddings VALUES ('site fixture')");
+    let ownerLocked = false;
+    let searchIdentity;
+    onQuery = (sql, params) => {
+      if (sql === 'BEGIN') ownerLocked = false;
+      if (sql === 'SELECT owner FROM keeper.owners WHERE owner=$1 FOR UPDATE') ownerLocked = true;
+      if (sql === 'COMMIT' || sql === 'ROLLBACK') ownerLocked = false;
+      if (sql.includes('OPERATOR(public.<=>)')) searchIdentity = params[1];
+      assert(!/^\s*(DELETE FROM|UPDATE|INSERT INTO)\s+(public\.)?embeddings\b/i.test(sql),
+        'Keeper staging must never mutate Site RAG embeddings');
+    };
+    onEmbed = async () => assert(ownerLocked, 'staged generation must hold the owner lock');
+    const staged = await service.stageIndex(owner);
+    assert.equal(staged.indexed.length, 1);
+    assert.equal((await service.stageIndex(owner)).indexed.length, 0);
+    const stagedRows = await pool.query('SELECT embedding_model,embedding,content_sha256 FROM keeper.revision_embeddings WHERE owner=$1 AND observation_id=$2 ORDER BY embedding_model', [owner, stagedId]);
+    assert.equal(stagedRows.rows.length, 2);
+    const retained = stagedRows.rows.find(row => row.embedding_model === 'same-provider-model');
+    assert.deepEqual({ embedding: retained.embedding, content_sha256: retained.content_sha256 }, legacy.rows[0]);
+    assert(stagedRows.rows.some(row => row.embedding_model === config.indexIdentity));
+    onEmbed = async () => {};
+    await service.search(owner, { query: 'fixture' });
+    assert.equal(searchIdentity, config.indexIdentity, 'target searches use the staged identity, not the provider model');
+    const competingId = await observation();
+    const callsBeforeCompeting = calls;
+    let injected = false;
+    onQuery = async sql => {
+      if (!injected && sql === 'SELECT owner FROM keeper.owners WHERE owner=$1 FOR UPDATE') {
+        injected = true;
+        await pool.query(`INSERT INTO keeper.revision_embeddings
+          (owner,observation_id,revision,embedding,embedding_model,embedding_dimensions,content_sha256)
+          VALUES($1,$2,1,'[1,1,1]',$3,3,$4)`,
+        [owner, competingId, config.indexIdentity, 'a'.repeat(64)]);
+      }
+    };
+    assert.equal((await service.stageIndex(owner)).indexed.length, 0,
+      'a vector committed before the lock is not reported as newly indexed');
+    assert.equal(calls, callsBeforeCompeting, 'the locked recheck avoids a redundant provider request');
+    const failedId = await observation();
+    onQuery = () => {};
+    onEmbed = async () => { throw new Error('staged provider failed'); };
+    await assert.rejects(service.stageIndex(owner), /staged provider failed/);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM keeper.revision_embeddings WHERE owner=$1 AND observation_id=$2', [owner, failedId])).rows[0].n, 0);
+    assert.deepEqual((await pool.query('SELECT content FROM embeddings')).rows, [{ content: 'site fixture' }]);
+    await pool.query('DROP TABLE embeddings');
 
     for (const race of ['revision', 'retraction', 'visibility']) {
       await reset();

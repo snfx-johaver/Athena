@@ -4241,7 +4241,7 @@ const llamaExplorer = createLlamaExplorer({
     const declared = [
       ['Website chat', configuredModel('local', integrations)],
       ['Website pipeline', integrations.localaiPipelineModel || 'AIpipeline'],
-      ['Website embeddings', getKeeperEmbeddingConfig()?.model],
+      ['Website embeddings', getWebsiteEmbeddingModel()],
     ].filter(([, model]) => typeof model === 'string' && model).map(([owner, model]) => ({ owner, model }));
     if (integrations.openclawEnabled === true) {
       const connection = await connectGateway({
@@ -7941,7 +7941,14 @@ function getSiteRagConfig(settings = loadSocialSettings()) {
   };
 }
 
+function getWebsiteEmbeddingModel() {
+  const settings = loadSocialSettings();
+  return settings.embeddings?.enabled ? siteEmbeddings.resolveConfig(getSiteRagConfig(settings)).model : null;
+}
+
 function getKeeperEmbeddingConfig() {
+  const target = require('./lib/keeperEmbeddingTarget').activeKeeperEmbeddingTarget();
+  if (target) return target;
   const settings = loadSocialSettings();
   if (settings.embeddings?.enabled !== true) return null;
   return siteEmbeddings.resolveConfig({
