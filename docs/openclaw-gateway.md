@@ -182,12 +182,14 @@ also require the task supervisor's request admission; local server capacities
 are not frontier limits.
 
 Stock subagents inherit a restrictive requester's effective allowlist as their
-tool ceiling. `tools.subagents.tools.alsoAllow` is not an escape hatch for tools
-already removed by that ceiling. The generated `frost-mind` requester therefore
-uses a deny-only agent policy and the stock
-`agents.entries.frost-mind.subagents.delegateToolsTo` grant. That lets a native
-HEARTH child apply HEARTH's own allowlist (`hearth_assist` included) while
-global restrictions and the child's policy still exclude raw HA MCP tools.
+tool ceiling. `tools.subagents.tools.alsoAllow` cannot restore a tool already
+removed by that ceiling, and `delegateToolsTo` intentionally rejects
+restrictive requesters rather than widening them. The generated `frost-mind`
+allowlist therefore carries `hearth_assist` into the inherited ceiling, while
+the wrapper itself fails closed unless its current native invocation belongs to
+HEARTH. HEARTH's child policy retains the wrapper, but unknown future tools and
+raw HA MCP names remain excluded by the parent's exact allowlist and the
+child's own exact allowlist.
 Run the no-I/O stock qualification with:
 
 ```text

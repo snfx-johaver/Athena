@@ -132,9 +132,6 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
     assertAvailable(primary, modelCatalogs?.[id], id);
     return { primary, fallbacks: [] };
   }
-  const knownGrantedTools = union(Object.values(old).flatMap(entry =>
-    [entry?.tools?.allow, entry?.tools?.alsoAllow, ...Object.values(entry?.tools?.byProvider || {})
-      .flatMap(policy => [policy?.allow, policy?.alsoAllow])]));
   for (const id of ['frost-voice', 'frost-mind', ...PERSONAS.map(persona => persona.id)]) {
     const donors = Object.entries(old).filter(([owner]) => owner === id || MERGED_OWNERS[owner] === id
       || id === 'frost-mind' && owner === 'main')
@@ -167,8 +164,8 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
         codeMode: { enabled: false } };
     } else {
       if (id === 'frost-mind') {
-        tools.allow = union([tools.allow, SESSION_TOOLS, ['ask_user']]);
-        tools.deny = tools.deny.filter(name => name !== 'group:sessions');
+        tools.allow = union([tools.allow, SESSION_TOOLS, ['ask_user', 'hearth_assist']]);
+        tools.deny = tools.deny.filter(name => !['group:sessions', 'hearth_assist'].includes(name));
         const mindProvider = tools.byProvider?.[localMind] || {};
         tools.byProvider = { ...tools.byProvider, 'llama-voice': { deny: ['*'] },
           [localVoice]: { deny: ['*'] },
@@ -176,8 +173,10 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
             ['weather_inspect', 'outlook_calendar_read', 'presentation_present_widget']]) } };
       }
       else tools.deny = union([tools.deny, SESSION_TOOLS]);
-      if (id !== 'hearth') tools.deny = union([tools.deny,
-        ['hearth_assist', 'haassist', 'homeassistant', 'haassist__*', 'homeassistant__*']]);
+      if (id !== 'hearth') tools.deny = union([tools.deny, [
+        ...(id === 'frost-mind' ? [] : ['hearth_assist']),
+        'haassist', 'homeassistant', 'haassist__*', 'homeassistant__*',
+      ]]);
       entry.tools = tools;
       if (donors.some(donor => donor.skills !== undefined)) {
         entry.skills = union(donors.map(donor => donor.skills ?? defaults.skills));
@@ -199,14 +198,6 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
   for (const [id, names] of Object.entries(DOMAIN_TOOLS)) {
     entries[id].tools.allow = union([entries[id].tools.allow, names]);
   }
-  const mind = entries['frost-mind'];
-  const mindAllowed = new Set(union([mind.tools.allow,
-    ...Object.values(mind.tools.byProvider || {}).flatMap(policy => [policy?.allow, policy?.alsoAllow])]));
-  mind.tools.deny = union([mind.tools.deny,
-    union([knownGrantedTools, ...Object.values(DOMAIN_TOOLS)])
-      .filter(name => !mindAllowed.has(name))]);
-  delete mind.tools.allow;
-  mind.subagents.delegateToolsTo = PERSONAS.map(persona => persona.id);
   config.agents.entries = entries;
   config.agents.ownership = 'explicit';
   config.bindings = (config.bindings || []).map(binding => ({
