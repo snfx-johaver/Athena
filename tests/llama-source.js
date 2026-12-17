@@ -185,6 +185,50 @@ async function main() {
   assert.equal(embeddingEndpoint(migratedIntegrations, { LLAMA_BASE_URL: 'http://127.0.0.1:8080' }), 'http://127.0.0.1:8082');
   assert.equal(applicationEndpoint(migratedIntegrations, {}), 'http://127.0.0.1:8080');
   assert.equal(embeddingKey({ ...migratedIntegrations, llamaKey: 'fixture' }, {}), '');
+  const dedicatedEnv = { LLAMA_BASE_URL: 'http://127.0.0.1:8080', LLAMA_API_KEY: 'fixture-chat-key',
+    ATHENA_DEDICATED_EMBEDDING_URL: 'http://127.0.0.1:8083/v1' };
+  assert.equal(embeddingEndpoint({}, dedicatedEnv), 'http://127.0.0.1:8080');
+  assert.equal(embeddingKey({}, dedicatedEnv), 'fixture-chat-key');
+  assert.equal(embeddingEndpoint(migratedIntegrations, dedicatedEnv), 'http://127.0.0.1:8082');
+  assert.equal(embeddingEndpoint({}, { ...dedicatedEnv, LLAMA_EMBEDDING_BASE_URL: 'http://127.0.0.1:8084' }),
+    'http://127.0.0.1:8084');
+  const optedIn = { ...dedicatedEnv, ATHENA_DEDICATED_EMBEDDING_ENABLED: 'true' };
+  assert.equal(embeddingEndpoint(migratedIntegrations, optedIn), 'http://127.0.0.1:8083');
+  assert.equal(embeddingEndpoint({}, optedIn), 'http://127.0.0.1:8083');
+  assert.equal(embeddingKey({}, optedIn), '', 'chat credentials must not follow the dedicated endpoint');
+  assert.throws(() => embeddingEndpoint({}, { ...optedIn, ATHENA_DEDICATED_EMBEDDING_URL: '' }),
+    /dedicated_embedding_endpoint_required/);
+  assert.throws(() => embeddingKey({}, { ...optedIn, ATHENA_DEDICATED_EMBEDDING_URL: '' }),
+    /dedicated_embedding_endpoint_required/);
+  assert.throws(() => embeddingEndpoint({}, { ...optedIn, ATHENA_DEDICATED_EMBEDDING_URL: 'http://127.0.0.1:8080/v1' }),
+    /dedicated_embedding_endpoint_matches_chat/);
+  assert.throws(() => embeddingEndpoint({}, { ...optedIn, ATHENA_DEDICATED_EMBEDDING_URL: 'http://127.0.0.1/model' }),
+    /llama_endpoint_invalid/);
+  const embeddingTransport = require('../social/embeddings');
+  const savedEmbeddingFetch = globalThis.fetch;
+  const savedLlamaUrl = process.env.LLAMA_BASE_URL;
+  const savedLlamaKey = process.env.LLAMA_API_KEY;
+  try {
+    process.env.LLAMA_BASE_URL = optedIn.ATHENA_DEDICATED_EMBEDDING_URL;
+    process.env.LLAMA_API_KEY = 'fixture-stale-chat-key';
+    globalThis.fetch = async (url, init) => {
+      assert.equal(url, 'http://127.0.0.1:8083/v1/embeddings');
+      assert.equal(init.headers.Authorization, undefined);
+      assert.deepEqual(JSON.parse(init.body), { input: 'fixture', model: 'nomic-fixture' });
+      return { ok: true, json: async () => ({ data: [{ embedding: [1, 0, 0] }] }) };
+    };
+    for (const settings of [migratedIntegrations, {}]) {
+      const config = { db: {}, baseUrl: embeddingEndpoint(settings, optedIn),
+        apiKey: embeddingKey(settings, optedIn), model: 'nomic-fixture', dimensions: 3 };
+      assert.deepEqual(await embeddingTransport.generateEmbedding('fixture', config), [1, 0, 0]);
+    }
+  } finally {
+    globalThis.fetch = savedEmbeddingFetch;
+    if (savedLlamaUrl === undefined) delete process.env.LLAMA_BASE_URL;
+    else process.env.LLAMA_BASE_URL = savedLlamaUrl;
+    if (savedLlamaKey === undefined) delete process.env.LLAMA_API_KEY;
+    else process.env.LLAMA_API_KEY = savedLlamaKey;
+  }
   assert.deepEqual(migrateLlamaBundle(migratedBundle.bundle, mappedPlan),
     { bundle: migratedBundle.bundle, changed: false });
 
