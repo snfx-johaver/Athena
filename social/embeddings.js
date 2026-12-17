@@ -34,8 +34,10 @@ function positiveInteger(value, fallback) {
 }
 
 function resolveConfig(config = {}) {
+  const explicitKey = config.llamaKey ?? config.apiKey;
   const endpointSettings = config.baseUrl
-    ? { ...config, llamaUrl: config.llamaUrl || config.baseUrl, llamaKey: config.llamaKey ?? config.apiKey }
+    ? { ...config, llamaUrl: config.llamaUrl || config.baseUrl, llamaKey: explicitKey,
+      llamaKeyCleared: config.llamaKeyCleared === true || explicitKey === '' }
     : config;
   const model = String(config.embeddingModel || config.model || DEFAULT_MODEL).trim().slice(0, 200);
   const dimensions = positiveInteger(config.embeddingDimensions || config.dimensions, DEFAULT_DIMENSIONS);
