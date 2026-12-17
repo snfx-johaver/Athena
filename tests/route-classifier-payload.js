@@ -153,6 +153,11 @@ async function main() {
     assert.equal(greeting.headers.get('x-snfx-ai-label'), 'Athena / greeting template');
     assert.match(await greeting.text(), /Hallo!/);
     assert.equal(gatewayCalls, 0, 'pure greeting does not submit a native turn');
+    const namedGreeting = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Hoi Frost' }] }) });
+    assert.equal(namedGreeting.headers.get('x-snfx-runtime-id'), 'athena-template');
+    assert.match(await namedGreeting.text(), /Hallo!/);
+    assert.equal(gatewayCalls, 0, 'a named greeting does not submit a native turn');
     for (const surface of ['text', 'voice']) {
       const before = gatewayCalls;
       const sends = rpc.filter(call => call.method === 'chat.send').length;

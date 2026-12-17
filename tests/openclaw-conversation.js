@@ -163,7 +163,17 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.deepEqual(result.nativeSubmission, { runId: native.runId, state: 'not_submitted' });
     assert.equal(f.calls.length, 0);
 
-    for (const objective of ['Hallo, wat is de tijd?', 'Hallo frost', 'hello there']) {
+    for (const [objective, answer] of [['Hoi Frost', 'Hallo!'], ['Good morning', 'Hello!']]) {
+      const greeting = fixture({ agentId: 'frost-mind' });
+      Object.assign(greeting.task.repository_context.nativeAgent, {
+        binding: 'native-chat-turn-v1', agentId: 'frost-mind', envelope: { experience: 'chat' },
+      });
+      greeting.task.objective = objective;
+      assert.equal((await greeting.run()).text, answer);
+      assert.equal(greeting.calls.length, 0, objective);
+    }
+
+    for (const objective of ['Hallo, wat is de tijd?', 'Hallo frost, hoe gaat het?', 'hello there']) {
       const other = fixture({ agentId: 'frost-mind' });
       Object.assign(other.task.repository_context.nativeAgent, {
         binding: 'native-chat-turn-v1', agentId: 'frost-mind', envelope: { experience: 'chat' },

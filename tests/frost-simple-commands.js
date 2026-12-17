@@ -10,7 +10,7 @@ const persona = require('../public/js/frost/persona');
 const root = path.join(__dirname, '..');
 const app = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
-const phrases = ['Hoi Frost', 'Who are you?', 'What time is it?', 'What is the weather today?',
+const phrases = ['Hoi Frost, hoe gaat het?', 'Who are you?', 'What time is it?', 'What is the weather today?',
   'Why is the sky blue?'];
 
 function extract(source, start, end) {
