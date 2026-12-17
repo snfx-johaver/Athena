@@ -932,7 +932,8 @@ test('wake never starts acknowledgement audio while briefing loads', async () =>
       config: { TTS_ENDPOINT: '/tts', TTS_MODEL: 'test', VOICE_ID: 'test', SPEECH_SPEED: 1 },
       beginConversation() { this.conversationActive = true; },
       _pauseTriggerSources() { calls.push('pause'); },
-      _setState() {}, _noteTtsEngine() {}, _cancelHttpBargeInMonitor() {},
+      _setState() {}, _noteTtsEngine() {}, _cancelHttpBargeInMonitor() {}, _audioEvent() {},
+      _markVoiceTiming() {},
       _afterSpeaking() { calls.push('follow-up'); }, _endConversation() { calls.push('end'); },
       _speechText() { return { sanitizeForSpeech: text => text, hasSpeakableText: text => !!text }; },
       _createStreamingSpeech() { throw new Error('wake speech must retain its trace'); },
@@ -1018,7 +1019,7 @@ test('wake playback stays within thirty seconds with bounded timer delay and kee
     const controller = {
       ...methods, config: {}, outputMuted: muted, beginConversation() { this.conversationActive = true; },
       _pauseTriggerSources() {}, _setState() {}, _noteTtsEngine() {}, _cancelHttpBargeInMonitor() {},
-      _armHttpBargeIn() {},
+      _armHttpBargeIn() {}, _audioEvent() {}, _markVoiceTiming() {}, _endConversation() {},
       onError(message) { assert.fail(message); },
       _afterSpeaking(seconds) { followUp = seconds; },
       _speechText() { return { sanitizeForSpeech: text => text, hasSpeakableText: () => true }; },
