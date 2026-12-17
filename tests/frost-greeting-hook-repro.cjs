@@ -28,7 +28,8 @@ const input = { agents: { defaults: {}, entries: { main: {}, grid: {}, hearth: {
 plugins: { entries: { 'snfx-board-publisher': { config: { greetingModelRouting: true } } } } };
 const release = configureV4(input, { mindUrl: 'http://127.0.0.1:8081/v1',
   voiceUrl: 'http://127.0.0.1:8082/v1', embeddingUrl: 'http://127.0.0.1:8083/v1',
-  frontierModel: 'github-copilot/gpt-5.3-codex' });
+  frontierModel: 'github-copilot/gpt-5.3-codex',
+  modelCatalogs: { forge: { models: [{ key: 'github-copilot/gpt-5.3-codex', available: true }] } } });
 assert.equal(release.plugins.entries['snfx-board-publisher'].config.greetingModelRouting, false);
 assert.equal(release.agents.entries['frost-mind'].model.primary, 'llama/qwen3.8-27b');
 
