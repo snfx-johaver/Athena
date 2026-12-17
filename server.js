@@ -348,6 +348,7 @@ const { applyCopilotSettings, maskCopilotSecrets } = require('./lib/copilotInteg
 const { createAgentFabricRepository } = require('./migrate/agentFabricRepository');
 const { createFrostTurnLedger } = require('./lib/frostTurnLedger');
 const { createRuntimeAdapters, createNativeAgentAdmission } = require('./lib/agentRuntimeAdapters');
+const { createHouseholdFastPath } = require('./lib/householdFastPath');
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter, createNativeTaskRouter } = require('./lib/agentRouter');
@@ -469,6 +470,14 @@ const agentFabricService = createAgentFabric({
   adapters: createRuntimeAdapters({
     nativeAgentAdmission: createNativeAgentAdmission({
       dataDir: DATA_DIR, clientVersion: pkg.version, env: process.env,
+    }),
+    householdFastPath: createHouseholdFastPath({
+      resolveMcp: () => resolveHomeAssistantTelemetryConfig({
+        settings: normalizeSettingsStore(readJSON('settings.json')).settings,
+        env: process.env, decrypt, resolveMcpServers,
+      }),
+      listTools: (...args) => listMcpToolsCached(...args),
+      callTool: (...args) => callMcpTool(...args),
     }),
     dataDir: DATA_DIR,
     clientVersion: pkg.version,

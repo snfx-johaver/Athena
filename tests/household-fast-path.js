@@ -1,0 +1,70 @@
+'use strict';
+
+const assert = require('assert');
+const { createHouseholdFastPath, parseIntent } = require('../lib/householdFastPath');
+
+let failed = 0;
+async function check(name, fn) {
+  try { await fn(); console.log(`ok ${name}`); } catch (error) { failed++; console.log(`FAIL ${name}\n${error.stack}`); }
+}
+
+function fake(entities, states = {}) {
+  const calls = [];
+  return {
+    calls,
+    options: {
+      resolveMcp: () => ({ servers: [{ id: 'ha', url: 'http://example.invalid/x', enabled: true }] }),
+      listTools: async () => ({ ok: true, routes: { ha_search: 'r', ha_get_state: 'r', ha_call_service: 'r' } }),
+      callTool: async (_route, name, args) => {
+        calls.push([name, args]);
+        if (name === 'ha_search') return { ok: true, text: JSON.stringify({ results: entities.filter(e => e.entity_id.startsWith(`${args.domain_filter}.`)) }) };
+        if (name === 'ha_get_state') return { ok: true, text: JSON.stringify({ data: states[args.entity_id] }) };
+        return { ok: true, text: JSON.stringify({ success: true }) };
+      },
+    },
+  };
+}
+
+(async () => {
+  await check('intents cover Dutch and English reads and switches', () => {
+    assert.deepStrictEqual(parseIntent('Wat is de temperatuur in het kantoor?'), { kind: 'climate', action: 'state', area: 'office' });
+    assert.strictEqual(parseIntent('zet het licht aan in het kantoor').action, 'on');
+    assert.strictEqual(parseIntent('turn the lights off').action, 'off');
+    assert.strictEqual(parseIntent('pause the music').action, 'pause');
+  });
+
+  await check('unmatched, weather and set-point turns fall back to chat', () => {
+    for (const text of ['wat voor weer is het', "what's on my calendar tomorrow", 'set the heating to 21 degrees',
+      'zet de verwarming op 21 graden', 'hallo', 'licht']) assert.strictEqual(parseIntent(text), null, text);
+  });
+
+  await check('a temperature read answers from state without a model', async () => {
+    const { options, calls } = fake([{ entity_id: 'climate.office', friendly_name: 'Office' }],
+      { 'climate.office': { entity_id: 'climate.office', state: 'auto', attributes: { current_temperature: 21.5 } } });
+    const hit = await createHouseholdFastPath(options)('wat is de temperatuur in het kantoor');
+    assert.match(hit.text, /Office is 21\.5/);
+    assert.ok(!calls.some(([name]) => name === 'ha_call_service'));
+  });
+
+  await check('light on calls exactly one service on the single matched entity', async () => {
+    const { options, calls } = fake([{ entity_id: 'light.desk', friendly_name: 'Desk' }]);
+    const hit = await createHouseholdFastPath(options)('turn the light on');
+    assert.match(hit.text, /Desk is now on/);
+    assert.deepStrictEqual(calls.filter(([name]) => name === 'ha_call_service')[0][1],
+      { domain: 'light', service: 'turn_on', entity_id: 'light.desk' });
+  });
+
+  await check('ambiguous targets never act and fall back', async () => {
+    const { options, calls } = fake([{ entity_id: 'light.a' }, { entity_id: 'light.b' }]);
+    assert.strictEqual(await createHouseholdFastPath(options)('zet het licht uit'), null);
+    assert.ok(!calls.some(([name]) => name === 'ha_call_service'));
+  });
+
+  await check('connector failure falls back instead of throwing', async () => {
+    const { options } = fake([]);
+    options.listTools = async () => { throw new Error('down'); };
+    assert.strictEqual(await createHouseholdFastPath(options)('turn the light on'), null);
+  });
+
+  process.exit(failed ? 1 : 0);
+})();
