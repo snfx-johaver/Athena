@@ -115,6 +115,30 @@ function fake(entities, states = {}) {
     assert.strictEqual(parseIntent('volgende afspraak').action, 'next');
   });
 
+  await check('calendar fast path projects synthetic Graph events on a non-empty day', async () => {
+    const { options, calls } = fake([{ entity_id: 'calendar.main', friendly_name: 'Calendar' }]);
+    options.listTools = async () => ({ ok: true, routes: { ha_search: 'r', ha_get_state: 'r', ha_config_get_calendar_events: 'r' } });
+    const graphEvent = { id: 'synthetic-1', subject: 'Fixture meeting', isAllDay: false, isCancelled: false,
+      start: { dateTime: '2026-12-18T08:30:00.0000000', timeZone: 'UTC' },
+      end: { dateTime: '2026-12-18T09:30:00.0000000', timeZone: 'UTC' } };
+    let events = [graphEvent, { ...graphEvent, id: 'synthetic-2', subject: 'Fixture all day', isAllDay: true,
+      originalStartTimeZone: 'W. Europe Standard Time', originalEndTimeZone: 'W. Europe Standard Time',
+      start: { dateTime: '2026-12-17T23:00:00.0000000', timeZone: 'UTC' },
+      end: { dateTime: '2026-12-18T23:00:00.0000000', timeZone: 'UTC' } },
+    { ...graphEvent, id: 'synthetic-3', subject: 'Cancelled fixture', isCancelled: true }];
+    const inner = options.callTool;
+    options.callTool = async (route, name, args) => name === 'ha_config_get_calendar_events'
+      ? (calls.push([name, args]), { ok: true, text: JSON.stringify({ success: true, events }) })
+      : inner(route, name, args);
+    const run = createHouseholdFastPath({ ...options, now: () => Date.parse('2026-12-17T10:00:00Z') });
+    assert.strictEqual((await run("what's on my calendar tomorrow")).text,
+      'Tomorrow: 2 events. all day Fixture all day; 09:30 Fixture meeting.');
+    assert.deepStrictEqual(calls.find(([name]) => name === 'ha_config_get_calendar_events')[1],
+      { entity_id: 'calendar.main', start: '2026-12-18', end: '2026-12-19', max_results: 20 });
+    events = [{ ...graphEvent, start: { dateTime: '2026-12-18T08:30:00', timeZone: 'unknown' } }];
+    assert.strictEqual(await run("what's on my calendar tomorrow"), null);
+  });
+
   await check('connector failure falls back instead of throwing', async () => {
     const { options } = fake([]);
     options.listTools = async () => { throw new Error('down'); };
