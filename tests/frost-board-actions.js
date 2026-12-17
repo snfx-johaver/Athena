@@ -10,6 +10,7 @@ const actions = require('../lib/frostActions');
 const { createAgentRouter } = require('../lib/agentRouter');
 const { ACTIONS, CANONICAL_ACTIONS, catalogActionItems } = require('../lib/frostBoardActionCatalog');
 const { createFrostActionStore } = require('../lib/frostActionStore');
+const { MERGED_OWNERS } = require('../integrations/openclaw/frost-core/personas.cjs');
 const {
   FLAG_ENV,
   isKeeperKnowledgeWorkflowEnabled,
@@ -239,7 +240,7 @@ check('canonical catalogues preserve strict role/runtime ownership and operation
       assert.strictEqual(params[0], slug);
       assert.strictEqual(stored.authorization_mode, prepared.action.authorizationMode);
       assert.strictEqual(stored.action_payload.target.operation, actionItem.target.operation);
-      const envelope = { agent_key: agentKey, capability: actionItem.capability,
+      const envelope = { agent_key: MERGED_OWNERS[agentKey] || agentKey, capability: actionItem.capability,
         authorization_mode: prepared.action.authorizationMode, action_payload: stored.action_payload };
       assert.strictEqual(consumer.strictAgentOperation(envelope), actionItem.target.operation);
       assert.strictEqual(consumer.executionPermission(envelope).ok, true);
@@ -263,13 +264,13 @@ check('canonical catalogues preserve strict role/runtime ownership and operation
 check('catalogue read actions execute only through their strict operation schema', () => {
   const actionItem = catalogActionItems({
     slug: 'pulse-mandate',
-    agent_key: 'pulse',
+    agent_key: 'hearth',
     metadata: { action_runtime: 'openclaw' },
   })[0];
   const prepared = actions.prepareActionRequest({
     board: board({
       slug: 'pulse-mandate',
-      agent_key: 'pulse',
+      agent_key: 'hearth',
       metadata: { action_runtime: 'openclaw' },
     }),
     item: actionItem,
@@ -301,7 +302,7 @@ check('catalogue read actions execute only through their strict operation schema
       idempotency_key: '10000000-0000-4000-8000-000000000002',
       correlation_id: '10000000-0000-4000-8000-000000000003',
       source_task_id: '10000000-0000-4000-8000-000000000004',
-      source_agent: 'aureus',
+      source_agent: 'hearth',
       source_runtime: 'openclaw',
       source_trust_domain: 'private',
       target_agent: 'keeper',
@@ -322,7 +323,7 @@ check('catalogue read actions execute only through their strict operation schema
       id: normalized.workflow.sourceTaskId,
       correlation_id: '20000000-0000-4000-8000-000000000001',
       runtime_id: 'openclaw',
-      agent_id: 'aureus',
+      agent_id: 'hearth',
       result_summary: 'Measured risk evidence.',
       completed_at: '2026-10-08T20:00:00.000Z',
     });
@@ -341,7 +342,7 @@ check('catalogue read actions execute only through their strict operation schema
       idempotency_key: '10000000-0000-4000-8000-000000000002',
       correlation_id: '10000000-0000-4000-8000-000000000003',
       source_task_id: '10000000-0000-4000-8000-000000000004',
-      source_agent: 'aureus',
+      source_agent: 'hearth',
       source_runtime: 'openclaw',
       source_trust_domain: 'private',
       target_agent: 'keeper',
@@ -371,7 +372,7 @@ check('catalogue read actions execute only through their strict operation schema
       idempotency_key: '50000000-0000-4000-8000-000000000003',
       correlation_id: '50000000-0000-4000-8000-000000000004',
       source_task_id: sourceTaskId,
-      source_agent: 'aureus',
+      source_agent: 'hearth',
       source_runtime: 'openclaw',
       source_trust_domain: 'private',
       target_agent: 'keeper',
@@ -392,7 +393,7 @@ check('catalogue read actions execute only through their strict operation schema
         owner: 'owner@example.com',
         status: 'completed',
         runtime_id: 'openclaw',
-        agent_id: 'aureus',
+        agent_id: 'hearth',
         correlation_id: '50000000-0000-4000-8000-000000000005',
         sensitivity: 'private',
         result_summary: 'Measured private evidence that must not enter the workflow envelope.',
@@ -466,9 +467,9 @@ check('catalogue read actions execute only through their strict operation schema
 check('all bounded inspection actions use operation authority rather than button intent', () => {
   const { ACTIONS } = require('../lib/frostBoardActionCatalog');
   const owners = {
-    'openclaw-grid-runtime': 'grid', 'openclaw-curator-library': 'curator',
+    'openclaw-grid-runtime': 'grid', 'openclaw-curator-library': 'hearth',
     'openclaw-keeper-memory': 'keeper',
-    'aureus-mandate': 'aureus', 'pulse-mandate': 'pulse', 'envoy-private-mandate': 'envoy',
+    'aureus-mandate': 'hearth', 'pulse-mandate': 'hearth', 'envoy-private-mandate': 'atlas',
   };
   for (const [slug, entries] of Object.entries(ACTIONS)) {
     for (const entry of entries) {
@@ -551,7 +552,7 @@ check('Do it now freezes exact scope and preserves the user comment', () => {
   const prepared = actions.prepareActionRequest({
     board: board({
       slug: 'openclaw-envoy-activity',
-      agent_key: 'envoy',
+      agent_key: 'atlas',
       metadata: { action_runtime: 'openclaw' },
     }),
     item: item({
@@ -660,7 +661,7 @@ check('message.send rejects producer fields outside its exact schema', () => {
   const prepared = actions.prepareActionRequest({
     board: board({
       slug: 'openclaw-envoy-activity',
-      agent_key: 'envoy',
+      agent_key: 'atlas',
       metadata: { action_runtime: 'openclaw' },
     }),
     item: item({
@@ -737,7 +738,7 @@ check('immediate execution is refused when producer or capability did not allow 
 
 check('agent contracts reject capabilities owned by another specialist', () => {
   const prepared = actions.prepareActionRequest({
-    board: board({ agent_key: 'atlas',
+    board: board({ agent_key: 'grid',
       metadata: { producer: 'openclaw', action_runtime: 'openclaw', trust_domain: 'private' } }),
     item: item({ capability: 'message.send' }),
     actionType: 'send',

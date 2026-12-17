@@ -3,7 +3,7 @@
   const rows = {
     sentinel: [['risk-assurance', 'Security Posture', 'private'], ['boundary-watch', 'Risk Watch', 'private']],
     curator: [['media-pulse', 'Overview', 'private']],
-    grid: [['actions', 'Actions', 'private']],
+    grid: [['actions', 'Actions', 'private'], ['frost-health', 'AI Health', 'private']],
     hearth: [['household-pulse', 'Home', 'private']],
     atlas: [['research-learning', 'Research & Learning', 'private']],
     nexus: [['daily-brief', 'Daily Brief + Tasks', 'private']],

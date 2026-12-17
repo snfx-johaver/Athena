@@ -275,7 +275,7 @@ async function main() {
       markers: ['A016-MARKER'],
     });
     assert.ifError(prepared.error);
-    assert.strictEqual(prepared.action.agentKey, 'envoy');
+    assert.strictEqual(prepared.action.agentKey, 'atlas');
     assert.strictEqual(prepared.action.runtime, 'openclaw');
     assert.strictEqual(prepared.action.authorizationMode, 'prepare');
     assert.strictEqual(prepared.action.actionType, 'send');
@@ -331,10 +331,8 @@ async function main() {
         reason: 'no_authorized_linkedin_publish_or_schedule_action',
       },
     });
-    assert.match(
-      serverSource,
-      /sentinelLinkedinResponseMetadata\(sentinelLinkedin\)[\s\S]*?snfx: sentinelMetadata/,
-    );
+    assert.doesNotMatch(serverSource, /sentinelLinkedinResponseMetadata\(sentinelLinkedin\)/,
+      'the native frost-mind chat route no longer emits SENTINEL LinkedIn metadata');
   });
 
   await check('emits the no-authority metadata for every handled external outcome', async () => {
@@ -541,20 +539,11 @@ async function main() {
     assert.strictEqual(BOARD_SLUG, 'envoy-linkedin-prompt-drafts');
     assert.doesNotMatch(schemaSource, /INSERT INTO frost_boards/,
       'startup must not manufacture or replace instance-owned draft boards');
-    assert.match(serverSource, /routeSentinelLinkedinDraft/);
-    assert.match(serverSource, /routingReason: 'sentinel-linkedin-draft'/);
+    assert.doesNotMatch(serverSource, /routingReason: 'sentinel-linkedin-draft'/,
+      'the native chat route must not classify or queue LinkedIn drafts');
+    assert.strictEqual(contractSource.agents.sentinel, undefined, 'SENTINEL is retired into GRID');
     assert.strictEqual(
-      Object.prototype.hasOwnProperty.call(
-        contractSource.agents.sentinel.operations,
-        'linkedin.draft',
-      ),
-      false,
-    );
-    assert.ok(contractSource.agents.sentinel.handoffs.some(handoff =>
-      handoff.to === 'grid' && /queued.*remediation task/.test(handoff.when)));
-    assert.strictEqual(contractSource.agents.atlas.operations['linkedin.draft'], undefined);
-    assert.strictEqual(
-      contractSource.agents.envoy.operations['linkedin.draft'].approval,
+      contractSource.agents.atlas.operations['linkedin.draft'].approval,
       'prepare',
     );
   });
