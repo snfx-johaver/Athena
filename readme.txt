@@ -1624,6 +1624,7 @@ snfx-online/
     keeperChatContext.js      Selective deadline-bounded private Keeper recall for Chat
     keeperContentDiscovery.js Bounded native content candidates, canonical promotion and Off staging gates
     keeperContentSources.js   Authorized retained content, source fingerprints and exact contact resolution
+    keeperEmbeddingTarget.js  Dedicated Keeper embedding generation identity and activation
     keeperExtensions.js       Keeper graph and vector extensions
     keeperGraphExplorer.js    Bounded private graph exploration
     keeperGraphSyncService.js Scheduled Keeper graph projection synchronization
