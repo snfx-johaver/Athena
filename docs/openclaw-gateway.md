@@ -74,7 +74,8 @@ turn. It never rewrites protected model/tool fields.
 
 For greeting requests only, that supported content-replacement boundary sends
 exactly the small greeting system message and the normalized current phrase,
-with at most **256 output tokens**. Old dialogue, tool results and additional
+with at most **256 output tokens**, capped in either `max_tokens` or
+`max_completion_tokens` when supplied. Old dialogue, tool results and additional
 prompt contributions are excluded from the outgoing 4B request, not deleted
 from the stored conversation. The offline long-history control uses 400,000
 characters of prior content and yields **609 UTF-8 bytes** for `hoi frost`.

@@ -103,6 +103,40 @@ deterministically enforced or that live model behavior has been verified.
 
 ## Model compatibility and lifecycle
 
+Athena Keeper and site RAG can select a dedicated OpenAI-compatible embedding
+server with `ATHENA_DEDICATED_EMBEDDING_ENABLED=true` and
+`ATHENA_DEDICATED_EMBEDDING_URL` in the private application runtime environment.
+The flag defaults off; the new URL is ignored while off. When enabled, the URL
+is required and must differ from the configured chat URL. Local-inference
+network admission still applies and chat credentials are never forwarded.
+This only selects a provider: the existing embedding enablement and model
+settings remain separate. It does not configure OpenClaw-managed memory.
+
+For compatibility, the existing explicit `llamaEmbeddingUrl` setting or
+`LLAMA_EMBEDDING_BASE_URL` environment variable continues to select its
+legacy route even when the new flag is off; absent either, the prior chat
+endpoint fallback remains. The flag therefore does not disable a grandfathered
+route. The new flag and URL take precedence when enabled. Site RAG's social
+admin path historically reads the legacy environment URL, not the stored
+`llamaEmbeddingUrl`; the new environment-based opt-in applies to both paths.
+
+### Migration and reindex plan
+
+Changing the endpoint does not itself migrate data or prove vector compatibility.
+Before any authorized cutover, inventory both stores and preserve a restorable
+backup. In an isolated environment, verify the served model, dimensions and
+representative old/new vector parity, and verify owner and visibility filtering.
+If parity is established to the operator's acceptance criteria, retain existing
+vectors; otherwise do not mix vectors under the same model/dimension identity.
+Keeper's revision embeddings are immutable for that identity and reindexing
+uses `ON CONFLICT DO NOTHING`. Site RAG's existing rebuild replaces source
+chunks and may delete them on provider failure; it is not a parallel index.
+For non-parity, design a versioned model/index identity and isolated staging
+projection for each store, populate and validate it, and obtain approval for a
+separate cutover and rollback plan. The current contracts do not provide a
+non-destructive parallel site index or an independent Keeper index-version key,
+so this change neither implements nor runs that migration or a production reindex.
+
 Admin settings retain the existing `enabled` and `model` fields and add an
 explicit `dimensions` field (default `768`). The repository default is
 `nomic-embed-text:latest`, overridable with `EMBEDDING_MODEL` and
