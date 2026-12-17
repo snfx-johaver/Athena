@@ -38,7 +38,7 @@ async function backend() {
     const query = (sql, params) => db.query(sql, params);
     const repository = createChatHistoryRepository({ query, connect: async () => ({ query, release() {} }) });
     const old = await repository.create('alice', { title: 'Old local title', mode: 'agent', provider: 'openclaw' });
-    const oldKey = sessionKeyFor(JSON.stringify([ORIGIN, 'alice', old.id, 'openclaw']));
+    const oldKey = sessionKeyFor(JSON.stringify([ORIGIN, 'alice', old.id, 'openclaw']), 'main');
     const row = (agentId, key, extra = {}) => ({ agentId, key, sessionId: crypto.randomUUID(),
       displayName: `${agentId} conversation`, classification: 'direct', archived: false,
       hasActiveRun: false, lastInteractionAt: 10,
@@ -49,6 +49,7 @@ async function backend() {
       row('main', 'agent:main:signal:dm:fixture', { channel: 'signal', lastInteractionAt: 5 }),
       row('forge', 'agent:forge:subagent:worker', { classification: 'subagent' }),
       row('main', 'agent:main:cron:job', { classification: 'cron' }),
+      row('frost-mind', 'agent:frost-mind:fixture', { displayName: 'Frost Mind chat', lastInteractionAt: 15 }),
     ];
     const runId = crypto.randomUUID();
     const history = [
@@ -70,7 +71,7 @@ async function backend() {
       calls.push({ method, params });
       if (method === 'agents.list') return { defaultId: 'main',
         agents: [{ id: 'main', name: 'Frost', identity: { avatarUrl: 'PRIVATE_BLOB' } },
-          { id: 'forge', name: 'Forge' }, { id: 'hearth', name: 'HEARTH' },
+          { id: 'forge', name: 'Forge' }, { id: 'hearth', name: 'HEARTH' }, { id: 'frost-mind', name: 'Frost Mind' },
           { id: 'atlas', name: 'ATLAS' }, { id: 'envoy', name: 'ENVOY' },
           { id: 'curator', name: 'CURATOR' }, { id: 'nexus', name: 'NEXUS' }] };
       if (method === 'projects.list') return { projects: [{ id: 'workspace:fixture-main',
@@ -148,8 +149,11 @@ async function backend() {
       validateModel: async () => ({ ok: true }),
     });
     const list = await service.list('alice');
-    assert.equal(list.latestFrost.id, old.id, 'Adopt the exact existing local/native mapping, never clone a session');
-    assert.equal(list.conversations.length, 3);
+    assert.equal(list.latestFrost.agentId, 'frost-mind', 'The latest Frost chat belongs to the native frost-mind agent');
+    assert.equal(list.frostAgentId, 'frost-mind');
+    assert(list.conversations.some(value => value.id === old.id),
+      'Adopt the exact existing local/native mapping of a legacy main session, never clone it');
+    assert.equal(list.conversations.length, 4);
     assert.equal(list.conversations[0].agentId, 'forge', 'A newer persona must not replace the latest Frost default');
     assert.equal(list.conversations[0].isMain, true, 'Native main-session protection reaches the drawer');
     const patchesBeforeMain = calls.filter(call => call.method === 'sessions.patch').length;
@@ -164,7 +168,7 @@ async function backend() {
     rows[3].parentSessionKey = rows[1].key;
     rows[4].parentSessionKey = 'agent:main:parent-not-on-this-page';
     const background = await service.list('alice', { includeBackground: true });
-    assert.equal(background.conversations.length, 5);
+    assert.equal(background.conversations.length, 6);
     const rootProject = background.conversations.find(value => value.id === old.id);
     const siblingProject = background.conversations.find(value => value.channel === 'signal');
     assert.equal(rootProject.project.sourceName, 'fixture-repository');
@@ -203,7 +207,7 @@ async function backend() {
     const native = await nativeConversationBinding(old.id, 'alice', repository.getMetadata);
     assert(validNativeBinding(native));
     const ctx = await nativeAgentContext({ turnId: crypto.randomUUID(), conversationId: old.id,
-      objective: 'Only this new request', agentId: 'untrusted-client-agent' }, 'alice', repository.getMetadata);
+      objective: 'Only this new request', agentId: 'untrusted-client-agent', experience: 'agent' }, 'alice', repository.getMetadata);
     assert.equal(ctx.context.nativeAgent.agentId, 'main');
     assert.equal(ctx.context.nativeAgent.sessionKey, oldKey);
     assert.equal(ctx.context.nativeAgent.sessionId, rows[0].sessionId);
@@ -219,7 +223,7 @@ async function backend() {
     assert.equal((await service.get('alice', old.id, { offset: 3 })).hasMore, false);
     assert.equal((await service.trace('alice', old.id, runId)).status, 'available');
     assert.equal((await service.trace('alice', old.id, crypto.randomUUID())).status, 'unavailable');
-    const hearthRow = row('hearth', 'agent:hearth:fixture');
+    const hearthRow = row('frost-mind', 'agent:frost-mind:handoff-source');
     rows.push(hearthRow);
     const hearthConversation = await repository.bindNative('alice', {
       ...hearthRow, title: 'HEARTH Chat',
@@ -227,22 +231,22 @@ async function backend() {
     const source = { taskId: crypto.randomUUID(), runId, sessionKey: hearthRow.key,
       sessionId: hearthRow.sessionId, objective: 'The exact original request for this source run' };
     const historyReads = calls.filter(call => call.method === 'chat.history').length;
-    const handoffHistory = await service.readHandoffContext('alice', hearthConversation.id, 'atlas', source);
+    const handoffHistory = await service.readHandoffContext('alice', hearthConversation.id, 'frost-mind', source);
     assert.deepEqual(handoffHistory.messages, [{ role: 'user', content: source.objective }]);
     assert.equal(handoffHistory.sourceRunId, runId);
     assert.equal(handoffHistory.sourceTaskId, source.taskId);
     assert.equal(calls.filter(call => call.method === 'chat.history').length, historyReads,
       'unscoped later Chat history is never copied into an earlier source handoff');
-    assert.equal(handoffHistory.sourceAgentId, 'hearth');
+    assert.equal(handoffHistory.sourceAgentId, 'frost-mind');
     const longRequest = 'Keep this first constraint. ' + 'x'.repeat(2000) + ' Keep this final constraint.';
-    const longContext = await service.readHandoffContext('alice', hearthConversation.id, 'atlas',
+    const longContext = await service.readHandoffContext('alice', hearthConversation.id, 'frost-mind',
       { ...source, objective: longRequest });
     assert.equal(longContext.messages[0].content, longRequest, 'the entire accepted source request is preserved');
-    await assert.rejects(service.readHandoffContext('alice', hearthConversation.id, 'atlas',
+    await assert.rejects(service.readHandoffContext('alice', hearthConversation.id, 'frost-mind',
       { ...source, sessionId: 'subsequent-session' }), error => error.status === 409);
-    await assert.rejects(service.readHandoffContext('alice', hearthConversation.id, 'main'),
+    await assert.rejects(service.readHandoffContext('alice', hearthConversation.id, 'atlas'),
       error => error.status === 400);
-    await assert.rejects(service.readHandoffContext('alice', old.id, 'atlas'),
+    await assert.rejects(service.readHandoffContext('alice', old.id, 'frost-mind'),
       error => error.status === 409);
     assert.equal(await repository.append('alice', old.id, { role: 'user', content: 'Do not mirror this locally' }), null);
     assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_chat_messages')).rows[0].count, 0,
@@ -258,7 +262,7 @@ async function backend() {
     await assert.rejects(service.create('alice', { agentId: 'main', experience: 'code', creationId: crypto.randomUUID() }),
       error => error.status === 502 && /creation was not confirmed/.test(error.message));
     unexpectedStart = false;
-    const forge = await service.create('alice', { agentId: 'forge', creationId: crypto.randomUUID(),
+    const forge = await service.create('alice', { agentId: 'forge', experience: 'agent', creationId: crypto.randomUUID(),
       key: 'agent:main:client-forgery', owner: 'bob' });
     assert.equal(forge.agentId, 'forge');
     const directory = await service.projects('alice');
