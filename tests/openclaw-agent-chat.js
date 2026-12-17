@@ -112,7 +112,7 @@ function fakePackages(scenario = {}) {
         auth: { role: 'operator', scopes: ['operator.read', 'operator.write', 'operator.approvals'] },
         snapshot: {
           health: {
-            agents: [{ agentId: 'main', name: 'Frost', isDefault: true }],
+            agents: [{ agentId: 'main', name: 'Frost', isDefault: true }, { agentId: 'frost-mind', name: 'Frost' }],
           },
         },
       });
@@ -379,14 +379,12 @@ function fakePackages(scenario = {}) {
 async function httpTurnFixture(options = {}) {
   const proxyIdleMs = 500;
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  const marker = "} else if (provider === 'openclaw') {";
+  const marker = "app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {\n";
   const start = source.indexOf(marker);
-  const end = source.indexOf('} else {\n      // Local: Llama', start);
-  assert(start !== -1 && end > start, 'must execute the actual OpenClaw HTTP branch');
+  const end = source.indexOf("\n});\n\napp.post('/api/frost/voice/events'", start);
+  assert(start !== -1 && end > start, 'must execute the actual native chat route');
   const body = source.slice(start + marker.length, end);
   const modelMessages = [{ role: 'user', content: 'what ios the time' }];
-  const responsePolicyDetails = responsePolicyDetailsMessage(modelMessages[0].content);
-  const responseModelMessages = withResponsePolicyDetails(modelMessages, responsePolicyDetails);
   const timers = new Set();
   const calls = [];
   let cancelled = false;
@@ -394,22 +392,24 @@ async function httpTurnFixture(options = {}) {
   let settled;
   const finished = new Promise(resolve => { settled = resolve; });
   const dependencies = {
-    conversationOnly: options.conversationOnly === true,
-    routeSentinelLinkedinDraftSafely: async () => null,
-    latestUserText: 'what ios the time',
+    crypto,
+    DIRECT_CHAT_TIMEOUT_MS: 60000,
+    startStreamingAiResponse(res) {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders();
+    },
+    executionVisibility: () => ({}),
     setExecutionVisibilityHeaders: () => {},
-    sentinelLinkedinResponseMetadata: () => null,
-    mcpContentChunk: () => { throw new Error('Unexpected board route'); },
-    chatRequestStartedAt: Date.now(),
+    mcpContentChunk: require('../lib/mcpToolLoop').contentChunk,
+    aiLimiter: (req, res, next) => next(),
+    requireAuth: (req, res, next) => next(),
     bindClientAbandonment(req, res, controller) {
       const unbind = bindClientAbandonment(req, res, controller);
       return () => { unbound = true; unbind(); };
     },
     getGatewayEnv: () => ({}),
-    model: options.model || '',
-    modelMessages,
-    responsePolicyDetails,
-    responseModelMessages,
     pkg: { version: 'fixture' },
     setInterval(fn, ms) {
       assert.strictEqual(ms, 4000);
@@ -420,7 +420,7 @@ async function httpTurnFixture(options = {}) {
     },
     clearInterval(timer) { clearInterval(timer); timers.delete(timer); },
     console: { error: () => {} },
-    runOpenclawAgentTurn(turn) {
+    runOpenclawConversation(turn) {
       calls.push(turn);
       return new Promise((resolve, reject) => {
         const complete = () => {
@@ -445,6 +445,7 @@ async function httpTurnFixture(options = {}) {
     `return async function(req, res) { ${body} };`)(...Object.values(dependencies));
   const app = express();
   app.use(compression());
+  app.use(express.json());
   app.post('/', (req, res) => {
     req.sessionID = options.sessionId || 'new-conversation-cookie';
     handler(req, res).then(settled, settled);
@@ -459,7 +460,7 @@ async function httpTurnFixture(options = {}) {
     await new Promise(resolve => {
       const request = http.request({
         host: '127.0.0.1', port: server.address().port, method: 'POST',
-        headers: { 'Accept-Encoding': 'gzip' },
+        headers: { 'Accept-Encoding': 'gzip', 'Content-Type': 'application/json' },
       }, response => {
         headers = response.headers;
         status = response.statusCode;
@@ -472,7 +473,7 @@ async function httpTurnFixture(options = {}) {
       // Accelerated proxy clock: the turn lasts three idle windows.
       request.setTimeout(proxyIdleMs, () => request.destroy(new Error('fixture proxy idle timeout')));
       request.on('error', error => { transportError = error; resolve(); });
-      request.end();
+      request.end(JSON.stringify({ messages: modelMessages }));
     });
     const failure = await finished;
     if (failure instanceof Error) throw failure;
@@ -1154,13 +1155,13 @@ async function httpTurnFixture(options = {}) {
     });
     const result = await adapter.startTask({
       agent_id: 'main', runtime_id: 'openclaw', correlation_id: 'routing-tool-free',
-      objective: 'Hand off a read-only boundary review to Sentinel.',
+      objective: 'Hand off a read-only boundary review to GRID.',
       repository_context: { execution: {
         operation, capability: 'task.update', approvalMode: 'prepare',
         requireReceipt: true, timeoutMs: null, allowedTools: [], forbiddenTools: [],
-        handoffGrants: [{ id: 'sentinel:boundary.audit', agentId: 'sentinel',
+        handoffGrants: [{ id: 'grid:boundary.audit', agentId: 'grid',
           runtimeId: 'openclaw', operation: 'boundary.audit', approvalMode: 'observe',
-          objective: 'Hand off a read-only boundary review to Sentinel.', contextRefs: [], constraints: [] }],
+          objective: 'Hand off a read-only boundary review to GRID.', contextRefs: [], constraints: [] }],
       } },
     });
     assert.strictEqual(result.ok, true);
@@ -1186,12 +1187,12 @@ async function httpTurnFixture(options = {}) {
   }
 
   await check('specialist serialization is actually dispatched as system policy without promoting user authority', async () => {
-    const execution = normaliseExecutionRequest('sentinel', 'openclaw', {
+    const execution = normaliseExecutionRequest('grid', 'openclaw', {
       operation: 'permission.review', approvalMode: 'observe',
       contextRefs: ['PRIVATE_CONTEXT_CANARY'], constraints: ['USER_CONSTRAINT_CANARY'],
     }).execution;
     const task = {
-      agent_id: 'sentinel', runtime_id: 'openclaw', correlation_id: 'system-receipt-control',
+      agent_id: 'grid', runtime_id: 'openclaw', correlation_id: 'system-receipt-control',
       objective: 'Review supplied policy. USER_OBJECTIVE_CANARY',
       repository_context: { execution: { ...execution, handoffGrants: [] } },
     };
@@ -1222,7 +1223,7 @@ async function httpTurnFixture(options = {}) {
       'receipt repair must not retry the specialist or manufacture a receipt');
     const control = modelScenario();
     const oldBoundary = await runOpenclawAgentTurn(optionsFor(control, {
-      agentId: 'sentinel', messages: [{ role: 'user', content: executionPrompt(task) }],
+      agentId: 'grid', messages: [{ role: 'user', content: executionPrompt(task) }],
     }));
     assert.strictEqual(oldBoundary.ok, true, 'a completed model turn is not a fulfillment receipt');
     assert.strictEqual(parseExecutionResult(oldBoundary.text, execution).receipt, null,
@@ -1656,11 +1657,11 @@ async function httpTurnFixture(options = {}) {
 
   await check('inferred public cited research carries exact tool bounds into the durable adapter and aborts unrelated resource reads', async () => {
     const { executionRequestForTask } = require('../lib/agentExecutionContracts');
-    const objective = 'Ask ENVOY to perform a live public web_search for official documentation of Example Protocol. Cite the canonical URL actually found and provide a short summary. Read-only, do not change anything.';
-    const { execution } = executionRequestForTask('envoy', 'openclaw', objective);
+    const objective = 'Ask ATLAS to perform a live public web_search for official documentation of Example Protocol. Cite the canonical URL actually found and provide a short summary. Read-only, do not change anything.';
+    const { execution } = executionRequestForTask('atlas', 'openclaw', objective);
     assert.deepStrictEqual(execution.allowedTools, ['web_search']);
     const scenario = {
-      effectiveTools: { agentId: 'envoy', groups: [{ tools: [
+      effectiveTools: { agentId: 'atlas', groups: [{ tools: [
         { id: 'web_search' }, { id: 'llama__resources_read' },
       ] }] },
       agentEvents: [
@@ -1673,7 +1674,7 @@ async function httpTurnFixture(options = {}) {
     };
     const adapter = createOpenClawRuntimeAdapter(optionsFor(scenario));
     const result = await adapter.startTask({
-      id: 'public-research', agent_id: 'envoy', runtime_id: 'openclaw',
+      id: 'public-research', agent_id: 'atlas', runtime_id: 'openclaw',
       objective, repository_context: { execution },
     });
     assert.strictEqual(result.ok, false);
@@ -1682,7 +1683,7 @@ async function httpTurnFixture(options = {}) {
     assert.match(scenario.agentParams.extraSystemPrompt, /\["web_search"\]/);
     assert.doesNotMatch(scenario.agentParams.extraSystemPrompt, /llama__resources_read/);
     const task = {
-      id: 'public-research', agent_id: 'envoy', runtime_id: 'openclaw',
+      id: 'public-research', agent_id: 'atlas', runtime_id: 'openclaw',
       objective, repository_context: { execution },
     };
     for (const audited of [true, false]) {
@@ -2157,7 +2158,7 @@ async function httpTurnFixture(options = {}) {
           && Object.hasOwn(call.params, 'toolOverrides')), false,
           'native config defaults are not replaced with a legacy empty routing cap');
         scenario.agentError = new packages.GatewayClientRequestError(
-          `Session "${sessionKeyFor(seed)}" is archived. Restore it before starting new work.`,
+          `Session "${sessionKeyFor(seed, 'main')}" is archived. Restore it before starting new work.`,
           { code: 'INVALID_REQUEST' },
         );
         const archived = await adapter.startNativeTurn(task);
@@ -2933,7 +2934,7 @@ async function httpTurnFixture(options = {}) {
       const rotatedKey = scenario.agentCalls[1].sessionKey;
       assert.strictEqual(scenario.agentCalls[0].sessionKey, baseKey);
       assert.notStrictEqual(rotatedKey, baseKey);
-      assert.match(rotatedKey, /^agent:main:snfx-web-[a-f0-9]{32}-r-[a-f0-9]{32}$/);
+      assert.match(rotatedKey, /^agent:frost-mind:snfx-web-[a-f0-9]{32}-r-[a-f0-9]{32}$/);
 
       const later = await runOpenclawAgentTurn(options);
       assert.strictEqual(later.ok, true);
@@ -3020,7 +3021,7 @@ async function httpTurnFixture(options = {}) {
     const client = scenario.clients[0];
     assert.deepStrictEqual(client.options.scopes, ['operator.read', 'operator.write']);
     assert.strictEqual(client.options.mode, 'backend');
-    assert.strictEqual(scenario.agentParams.agentId, 'main');
+    assert.strictEqual(scenario.agentParams.agentId, 'frost-mind');
     assert.strictEqual(scenario.agentParams.message, 'Say hello.');
     assert.strictEqual(scenario.agentParams.extraSystemPrompt, 'Be concise.');
     assert.strictEqual(scenario.agentParams.sessionKey, sessionKeyFor('session-cookie-value'));
@@ -4321,13 +4322,14 @@ async function httpTurnFixture(options = {}) {
     assert.doesNotMatch(outcome.output, /measured reply|\[DONE\]/);
   });
 
-  await check('conversation dispatch is tool-free and isolated without requiring an execution receipt', async () => {
-    const outcome = await httpTurnFixture({ conversationOnly: true, sessionId: 'conversation-owner' });
+  await check('conversation dispatch is bound to the native frost-mind conversation without requiring an execution receipt', async () => {
+    const outcome = await httpTurnFixture({ sessionId: 'conversation-owner' });
     assert.strictEqual(outcome.transportError, undefined);
     assert.strictEqual(outcome.calls.length, 1);
-    assert.strictEqual(outcome.calls[0].toolPolicy, 'none');
-    assert.strictEqual(outcome.calls[0].preflightTools, true);
-    assert.strictEqual(outcome.calls[0].sessionId, 'conversation-owner:conversation:v1');
+    assert.strictEqual(outcome.calls[0].agentId, 'frost-mind');
+    assert.strictEqual(outcome.calls[0].liveRequestKey, 'conversation-owner');
+    assert.match(outcome.calls[0].sessionId, /^conversation-owner:voice:[0-9a-f-]{36}$/);
+    assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / frost-mind');
     assert.match(outcome.output, /measured reply/);
     assert.doesNotMatch(outcome.output, /SNFX_EXECUTION_RECEIPT/);
   });
@@ -4342,7 +4344,8 @@ async function httpTurnFixture(options = {}) {
       assert.strictEqual(outcome.headers['x-accel-buffering'], 'no');
       assert((outcome.output.match(/: keepalive/g) || []).length >= 3);
       assert.strictEqual(outcome.calls.length, 1);
-      assert.strictEqual(outcome.calls[0].sessionId, sessionId);
+      assert.strictEqual(outcome.calls[0].liveRequestKey, sessionId);
+      assert.match(outcome.calls[0].sessionId, new RegExp('^' + sessionId + ':voice:'));
       assert.deepStrictEqual(outcome.calls[0].messages, [{ role: 'user', content: 'what ios the time' }]);
       let text = '';
       const metadata = [];
@@ -4353,20 +4356,15 @@ async function httpTurnFixture(options = {}) {
       parser.finish();
       assert.strictEqual(text, 'measured reply');
       assert.strictEqual(outcome.cancelled, false);
-      assert.deepStrictEqual(metadata[0].requestPath.timings.gateway, 14);
-      assert.strictEqual(metadata[1].aiLabel, 'OpenClaw / Frost');
-      assert.match(appJs, /updateRequestPath\('responding', \{ timings: timings \}\)/);
-      assert.match(appJs, /activityLabel = metadata\.aiLabel/);
-      const voice = fs.readFileSync(path.join(__dirname, '..', 'public/js/frost/VoiceController.js'), 'utf8');
-      assert.match(voice, /activityLabel = metadata\.aiLabel/);
+      assert.deepStrictEqual(metadata, []);
+      assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / frost-mind');
+      assert.match(appJs, /response\.headers\.get\('X-SNFX-AI-Label'\)/);
     });
   }
 
   for (const reason of ['model_timeout', 'tool_timeout', 'synthesis_timeout', 'device_pairing_required']) {
     await check(`${reason} remains a failed stream after heartbeats, never a successful 200 answer`, async () => {
-      const outcome = await httpTurnFixture({ result: {
-        ok: false, reason, pairingRequestId: reason === 'device_pairing_required' ? 'fixture-pair' : undefined,
-      } });
+      const outcome = await httpTurnFixture({ result: { ok: false, reason } });
       assert.equal(outcome.transportError, undefined, 'Parser assertions require a complete HTTP fixture response');
       const parser = createChatStreamParser({ onDelta: () => assert.fail('failure must not emit model text') });
       assert.throws(() => parser.push(outcome.output), error => {
@@ -4379,7 +4377,6 @@ async function httpTurnFixture(options = {}) {
         return true;
       });
       assert.match(outcome.output, /data: \[DONE\]/);
-      if (reason === 'device_pairing_required') assert.match(outcome.output, /fixture-pair/);
     });
   }
 
