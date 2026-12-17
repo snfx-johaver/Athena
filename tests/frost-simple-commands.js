@@ -59,6 +59,7 @@ function chatHandler(run, id) {
     startStreamingAiResponse() {},
     mcpContentChunk: text => `data: ${JSON.stringify({ text })}\n\n`,
     runOpenclawConversation: run,
+    greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
   });
   assert.equal(typeof handler, 'function');
   return handler;
@@ -121,7 +122,7 @@ async function main() {
   const runId = crypto.randomUUID();
   const failure = response();
   await chatHandler(async () => ({ ok: false, reason: 'fixture_failure' }), runId)(
-    { sessionID: 'fixture-session', body: { messages: [{ role: 'user', content: 'Hello' }] } }, failure);
+    { sessionID: 'fixture-session', body: { messages: [{ role: 'user', content: 'Hello there' }] } }, failure);
   assert.equal(failure.frames.filter(frame => frame.includes('fixture_failure')).length, 1);
   assert.equal(failure.frames.filter(frame => frame.includes('One native answer')).length, 0);
 

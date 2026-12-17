@@ -28,6 +28,16 @@ the original yielded run's volatile wait entry has expired.
 
 ## Frost v4 native contract
 
+### Pure-greeting fallback
+
+Exact standalone greetings use an ATHENA local template on foreground Frost
+Chat and voice turns. They do not submit a native model turn; task history
+records the template source rather than a native response. Attachments,
+handoffs, background work and other requests retain their native path. The
+stock 4B hook described below is not the selected greeting route: the shared
+slot cannot be reserved by `id_slot`, and per-agent provider and authentication
+reconciliation have not been qualified for deployment.
+
 ### P2 v4.1 recovery: same-agent model routing
 
 The owner's v4.1 D1 decision supersedes the previous P2 agent-selector blocker

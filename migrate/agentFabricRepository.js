@@ -422,10 +422,15 @@ function createAgentFabricRepository(pool) {
         params.push(patch[key]);
         fields.push(`${column} = $${params.length}`);
       }
+      let contextUpdate = 'repository_context';
       if (Object.hasOwn(patch, 'replyMedia')) {
         params.push(JSON.stringify(patch.replyMedia));
-        fields.push(`repository_context = jsonb_set(repository_context, '{nativeReplyMedia}', $${params.length}::jsonb)`);
+        contextUpdate = `jsonb_set(${contextUpdate}, '{nativeReplyMedia}', $${params.length}::jsonb)`;
       }
+      if (patch.answerSource === 'greeting-template-v1') {
+        contextUpdate = `jsonb_set(${contextUpdate}, '{answerSource}', '"greeting-template-v1"'::jsonb)`;
+      }
+      if (contextUpdate !== 'repository_context') fields.push(`repository_context = ${contextUpdate}`);
       if (patch.status === 'running') fields.push('started_at = COALESCE(started_at, NOW())');
       if (['completed', 'failed', 'cancelled'].includes(patch.status)) fields.push('completed_at = NOW()');
       fields.push('updated_at = NOW()');
