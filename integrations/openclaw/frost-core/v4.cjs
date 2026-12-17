@@ -219,8 +219,8 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
   }
   const activeMemory = config.plugins?.entries?.['active-memory'];
   if (activeMemory?.config?.agents) {
-    activeMemory.config.agents = activeMemory.config.agents.map(id => id === 'main' ? 'frost-mind' : id)
-      .filter(id => id === 'frost-mind');
+    activeMemory.config.agents = [...new Set(activeMemory.config.agents
+      .map(id => id === 'main' ? 'frost-mind' : id).filter(id => id === 'frost-mind'))];
   }
   return config;
 }
