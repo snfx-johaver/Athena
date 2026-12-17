@@ -23,6 +23,29 @@ for (const [event, context] of [
 config.plugins.entries['snfx-board-publisher'].config.greetingModelRouting = false;
 assert.equal(hooks.before_model_resolve({ prompt: 'Hallo' }, ctx), undefined);
 
+config.plugins.entries['snfx-board-publisher'].config.greetingModelRouting = true;
+hooks.before_model_resolve({ prompt: 'Hallo' }, ctx);
+hooks.before_prompt_build({ currentUserMessage: 'Hallo' }, ctx);
+const request = { provider: 'llama-voice', model: 'qwen3-4b-instruct-2507',
+  runtime: 'embedded', requestKind: 'turn' };
+for (const limits of [
+  { max_tokens: 1024 }, { max_completion_tokens: 1024 },
+  { max_tokens: 1024, max_completion_tokens: 512 },
+]) {
+  const result = hooks.before_model_request({ ...request, payload: { messages: [], ...limits } }, ctx).payload;
+  for (const key of Object.keys(limits)) assert.equal(result[key], 256);
+  assert.equal(Object.hasOwn(result, 'max_tokens'), Object.hasOwn(limits, 'max_tokens'));
+  assert.equal(Object.hasOwn(result, 'max_completion_tokens'), Object.hasOwn(limits, 'max_completion_tokens'));
+}
+for (const limits of [{}, { max_completion_tokens: 0 }, { max_tokens: 256, max_completion_tokens: '256' }]) {
+  assert.throws(() => hooks.before_model_request({ ...request, payload: { messages: [], ...limits } }, ctx),
+    /verified current request/);
+}
+assert.throws(() => hooks.before_model_request({ ...request,
+  payload: { messages: [], tools: [{ type: 'function' }], max_completion_tokens: 256 } }, ctx),
+/zero provider-visible tools/);
+hooks.agent_end({}, ctx);
+
 const input = { agents: { defaults: {}, entries: { main: {}, grid: {}, hearth: {}, sentinel: {},
   echo: {}, curator: {}, envoy: {} } }, models: { providers: {} }, bindings: [],
 plugins: { entries: { 'snfx-board-publisher': { config: { greetingModelRouting: true } } } } };
