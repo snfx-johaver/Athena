@@ -188,20 +188,19 @@ function report() {
   // 3. an abandoned run is cancelled, not merely un-awaited
   // ---------------------------------------------------------------------------
 
-  const branchStart = SERVER_SRC.indexOf("} else if (provider === 'openclaw') {");
-  const branchEnd = SERVER_SRC.indexOf('\n    } else {', branchStart + 1);
+  const branchStart = SERVER_SRC.indexOf("app.post('/api/ai/chat'");
+  const branchEnd = SERVER_SRC.indexOf("app.post('/api/frost/voice/events'", branchStart + 1);
   const openclawBranch = branchStart >= 0 && branchEnd > branchStart
     ? SERVER_SRC.slice(branchStart, branchEnd) : '';
-  check('the /api/ai/chat openclaw branch was located', openclawBranch.length > 0);
-  check('the openclaw branch binds genuine client-abandonment signals',
+  check('the native /api/ai/chat route was located', openclawBranch.length > 0);
+  check('the native route binds genuine client-abandonment signals',
     /bindClientAbandonment/.test(openclawBranch),
     'IncomingMessage close is normal after body completion and must not cancel');
-  check('...and threads that liveness into the agent turn',
-    /signal\s*:/.test(openclawBranch),
+  check('...and threads that liveness into the conversation turn',
+    /signal\s*[:,]/.test(openclawBranch),
     'a close handler that does not reach the gateway cancels nothing');
   check('...and does not write a response to a client that has gone',
     /client_gone|writableEnded/.test(openclawBranch));
-
   check('runOpenclawAgentTurn accepts a caller-liveness signal',
     /options\.signal/.test(AGENT_SRC));
   check('an abandoned run is cancelled through the gateway sessions.abort RPC',

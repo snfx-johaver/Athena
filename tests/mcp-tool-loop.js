@@ -167,31 +167,6 @@ function completionEvent(delta, finishReason = null, message) {
   }) + '\n\n';
 }
 
-async function projectFailure(result, started) {
-  const server = sourceAtRef('server.js');
-  const start = server.indexOf('      if (result.ok) return res.end();');
-  const end = server.indexOf('\n    }\n  }\n\n  try {', start);
-  if (start < 0 || end <= start) throw new Error('actual MCP failure projection anchors missing');
-  const frames = [];
-  let retries = 0;
-  const res = {
-    writableEnded: false, setHeader() {},
-    end() { this.writableEnded = true; },
-    status(value) { this.statusCode = value; return this; },
-    json(value) { this.jsonBody = value; this.end(); },
-  };
-  await vm.runInNewContext('(async () => {' + server.slice(start, end) + '})()', {
-    result, started, res, toolRequirement: { mode: 'optional' }, provider: 'local',
-    console: silent, write: frame => frames.push(frame), modelMessages: [], model: 'offline',
-    int: {}, mcpSignal: new AbortController().signal, mcpContentChunk: text => text,
-    mcpUpstreamRequest: async () => {
-      retries++;
-      return { ok: true, chunks: (async function* () { yield textStream('UNEXPECTED_RETRY'); })() };
-    },
-  });
-  return { res, frames, retries };
-}
-
 // A recorder for everything the loop writes to the client, plus the messages it
 // sent upstream on each pass.
 function harness(responses, options = {}) {
@@ -272,50 +247,6 @@ function harness(responses, options = {}) {
       && metadata.deltaKeys.includes('other') && !logs.join('').includes('PRIVATE_'),
     'round diagnostics retain bounded protocol metadata, not prompt/reasoning/output or arbitrary key names');
 
-    const server = sourceAtRef('server.js');
-    const lifecycleStart = server.indexOf('function logMcpLocalLifecycle(');
-    const builderStart = server.indexOf('async function mcpUpstreamRequest(');
-    const builderEnd = server.indexOf('\nasync function classifyMcpTurn(', builderStart);
-    const lifecycleEnd = server.indexOf('/**\n * One upstream chat request', lifecycleStart);
-    if (lifecycleStart < 0 || lifecycleEnd <= lifecycleStart
-        || builderStart < 0 || builderEnd <= builderStart) throw new Error('actual upstream builder anchors missing');
-    const requests = [], optionLogs = [];
-    let status = 200;
-    const buildRequest = vm.runInNewContext(
-      server.slice(lifecycleStart, lifecycleEnd) + server.slice(builderStart, builderEnd) + '\nmcpUpstreamRequest', {
-      ...require('../lib/aiChatOptions'), process: { env: {} },
-      getLocalAIBase: () => 'http://offline.invalid', getLocalAIKey: () => '',
-      getReasoningEffort: () => 'high', mcpUpstreamChunks: () => null,
-      console: { log: value => optionLogs.push(value) },
-      fetchLocalInference: async (_base, _route, init) => {
-        requests.push(JSON.parse(init.body));
-        const response = { ok: status === 200, status };
-        status = 200;
-        return response;
-      },
-    });
-    for (const routingOnly of [true, false]) {
-      await buildRequest('local', {
-        model: 'qwen3.8:27b-q4_K_M', routingOnly, int: {}, messages: [{ role: 'user', content: 'PRIVATE_PROMPT' }],
-        requestId: 'synthetic-request',
-      });
-    }
-    status = 400;
-    await buildRequest('local', { model: 'qwen3.8:27b-q4_K_M', int: {}, messages: [], requestId: 'synthetic-request' });
-    ok(requests[0].max_tokens === 256 && requests[0].reasoning_effort === 'none'
-      && requests[1].max_tokens === undefined && requests[1].reasoning_effort === 'high'
-      && requests.length === 4 && !('reasoning_effort' in requests[3]),
-    'actual local builder keeps configured synthesis options and the existing single 400 fallback unchanged');
-    const optionMetadata = optionLogs
-      .filter(value => value.startsWith('[MCP] local request options: '))
-      .map(value => JSON.parse(value.slice('[MCP] local request options: '.length)));
-    ok(optionMetadata.length === 3 && optionMetadata[0].routingOnly
-      && optionMetadata[1].reasoningEffort === 'high' && optionMetadata[2].strippedReasoningEffort
-      && optionMetadata[2].reasoningEffort === null
-      && optionMetadata.every(value => value.requestId === 'synthetic-request')
-      && !optionLogs.join('').includes('PRIVATE_'),
-    'actual local builder logs only effective option metadata and whether 400 stripped reasoning effort');
-
     const failures = [
       ['upstream-error', 'data: {"error":{"message":"PRIVATE_UPSTREAM_ERROR"}}\n\ndata: [DONE]\n\n', 'upstream_error'],
       ['visible-length', completionEvent({ content: 'Incomplete answer' }, 'length') + 'data: [DONE]\n\n', 'incomplete_stream'],
@@ -341,20 +272,6 @@ function harness(responses, options = {}) {
         && observed.hasDeltaContent === stream.includes('"content"')
         && !roundLogs.join('').includes('PRIVATE_'),
       `round diagnostics accurately retain ${name} DONE/error presence even after failure`);
-      for (const started of [false, true]) {
-        const projected = await projectFailure(result, started);
-        let streamError;
-        if (started) {
-          const parser = createChatStreamParser({ onDelta() {} });
-          try { parser.push(new TextEncoder().encode(projected.frames.join(''))); }
-          catch (error) { streamError = error; }
-        }
-        ok(projected.retries === 0 && projected.res.writableEnded
-          && (started
-            ? streamError?.reason === reason
-            : projected.res.statusCode === 502 && projected.res.jsonBody.reason === reason),
-        `CONTRACT: ${name} ${started ? 'streamed' : 'unstarted'} projection stays a terminal error without fallback`);
-      }
     }
 
     const budgetMessage = harness([

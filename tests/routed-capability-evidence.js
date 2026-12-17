@@ -98,7 +98,6 @@ async function main() {
   await check('server-derived read profiles still deny writes when the client omits its evidence marker', async () => {
     const namespaces = readOnlyNamespacesForProfiles(['media-read', 'web-research', 'unknown']);
     assert.deepStrictEqual(namespaces, ['media']);
-    assert.ok(server.includes('readOnlyNamespaces: readOnlyNamespacesForProfiles(catalogue.grantedProfiles)'));
     const result = await drive([
       { calls: [call('media__delete_movie', { readOnlyHint: true })] },
       { text: 'The tool was blocked.' },
@@ -393,64 +392,6 @@ async function main() {
     assert.strictEqual(evidence.observe('network__unifi_execute', { tool: 'unifi_get_network_health' },
       success({ success: true, health_summary: [{ subsystem: 'wan', status: 'ok' }] })), true);
     assert.strictEqual(evidence.observe('media__refresh_library', {}, success({ done: true })), false);
-  });
-  await check('real legacy preflight rejects web grounding, invalid grants and retired UniFi grants', async () => {
-    const start = server.indexOf('  const connectorRequirement = connectorTelemetryToolRequirement(');
-    const end = server.indexOf('\n  const providerSettings', start);
-    assert.ok(start > 0 && end > start);
-    for (const requestBody of [
-      { ...body, webSearch: true },
-      { ...body, capabilityProfiles: ['coding'] },
-      { ...body, capabilityProfiles: ['network-read', 'unknown'] },
-      body,
-    ]) {
-      const frames = [];
-      let lookups = 0;
-      const context = {
-        ...contract,
-        conversationOnly: false,
-        req: { body: requestBody },
-        latestUserText: 'Read the current private integration health.',
-        unifiRouteDecision: require('../lib/unifiOpenclaw').unifiRouteDecision,
-        provider: 'local',
-        mcpBoundary: resolveMcpTrustBoundary({ webSearch: requestBody.webSearch === true, messages: [] }),
-        res: { setHeader() {}, write: frame => frames.push(frame), end: () => 'unverified' },
-        readJSON: () => ({ integrations: {} }),
-        isMcpEnabledFor: () => true,
-        resolveMcpTimeoutMs: () => 1000,
-        resolveMcpServers: () => [],
-        listMcpToolsCached: async () => { lookups++; return catalogue; },
-        bindClientAbandonment: () => () => {},
-        filterMcpCatalogue,
-        AbortController,
-        AbortSignal,
-        chatRequestSignal: new AbortController().signal,
-        stopIfChatRequestEnded: () => false,
-      };
-      const outcome = await vm.runInNewContext('(async () => {' + server.slice(start, end)
-        + '\nreturn {directToolRequirement, requiredTelemetryPreflight}; })()', context);
-      assert.strictEqual(outcome, 'unverified');
-      assert.ok(frames.join('').includes('No live health, status, or completed read'));
-      if (requestBody.webSearch) assert.strictEqual(lookups, 0);
-    }
-  });
-  await check('shipped client marker restricts only routed private MCP turns, not HEARTH actions', () => {
-    const match = app.match(/requireCapabilityEvidence: ([^]*?),\n\s*\}\),/);
-    assert.ok(match);
-    for (const [route, expected] of [
-      [null, false],
-      [{ route: 'mcp', capabilityProfiles: ['network-read'] }, true],
-      [{ route: 'mcp', capabilityProfiles: ['web-research'] }, false],
-      [{ route: 'homeassistant', capabilityProfiles: ['home-read'] }, false],
-      [{ route: 'homeassistant', capabilityProfiles: ['home-control'] }, false],
-      [{ route: 'mcp', capabilityProfiles: ['home-control'] }, false],
-    ]) {
-      assert.strictEqual(vm.runInNewContext(match[1], {
-        routedMcpTurn: route, routedProfiles: route && route.capabilityProfiles,
-      }), expected);
-    }
-    assert.match(server, /evidenceTools: catalogue\.tools/);
-    assert.match(server, /toolRequirement\.capability === 'routed-read'/);
   });
   await check('actual spoken dispatch preserves private routes, while public search remains public', async () => {
     const voice = fs.readFileSync(

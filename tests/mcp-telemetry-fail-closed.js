@@ -135,55 +135,11 @@ async function main() {
     assert.match(parseFrame(frames[1]).choices[0].delta.content, /No message summary or completed read/);
   });
 
-  await check('the actual route handler bypasses model classification for both reported message prompts', async () => {
+  await check('the legacy model-classified /api/ai/route handler no longer exists (v5.122.0 never classifies in ATHENA)', () => {
     const source = fs.readFileSync(process.env.MCP_SERVER_SRC || path.join(__dirname, '..', 'server.js'), 'utf8');
-    const start = source.indexOf("app.post('/api/ai/route'");
-    const end = source.indexOf("app.post('/api/ai/chat'", start);
-    assert.ok(start > 0 && end > start);
-    let handler;
-    let modelRequests = 0;
-    const context = {
-      app: { post(_path, _limiter, _auth, fn) { handler = fn; } },
-      aiLimiter() {}, requireAuth() {},
-      CHAT_PROVIDERS: ['local'],
-      simpleCommandKind: () => null,
-      readJSON: () => ({ integrations: {} }),
-      isChatProviderUsable: () => true,
-      isMcpEnabledFor: () => true,
-      resolveMcpTrustBoundary: require('../lib/mcpTrustBoundary').resolveMcpTrustBoundary,
-      resolveMcpTimeoutMs: () => 1000,
-      resolveMcpServers: () => [],
-      bindClientAbandonment: () => () => {},
-      connectorTelemetryToolRequirement, connectorRequirementProfiles,
-      catalogueSatisfiesRequirement, publicUnavailableReason, filterMcpCatalogue,
-      listMcpToolsCached: async () => catalogue([
-        'whatsapp__get_connection_status', 'whatsapp__list_chats',
-        'whatsapp__list_messages', 'whatsapp__send_message',
-      ]),
-      resolveRequestChatModel: async () => { modelRequests += 1; throw new Error('Classifier must not run'); },
-      AbortController, AbortSignal, console,
-    };
-    vm.runInNewContext(source.slice(start, end), context);
-    for (const prompt of [
-      'Check my WhatsApp messages and give me a summary of all the things that I need to respond to.',
-      "So what's the latest WhatsApp message I have?",
-    ]) {
-      let body;
-      const res = { destroyed: false, status() { return this; }, json(value) { body = value; } };
-      await handler({ body: { text: prompt, provider: 'local' } }, res);
-      assert.strictEqual(body.route, 'mcp');
-      assert.deepStrictEqual(Array.from(body.capabilityProfiles), ['whatsapp-message-read']);
-      assert.deepStrictEqual(Array.from(body.toolNames), ['whatsapp__list_chats', 'whatsapp__list_messages']);
-    }
-    assert.strictEqual(modelRequests, 0);
-    let blocked;
-    await handler({
-      body: { text: 'Read my WhatsApp messages', provider: 'local', webSearch: true },
-    }, { destroyed: false, status() { return this; }, json(value) { blocked = value; } });
-    assert.strictEqual(blocked.requiredTelemetryUnavailable, true);
-    assert.strictEqual(modelRequests, 0);
+    assert.ok(!source.includes("app.post('/api/ai/route'"));
+    assert.ok(!source.includes('resolveRequestChatModel'));
   });
-
   await check('common current availability wording also requires live evidence', () => {
     for (const prompt of [
       'Is WhatsApp down right now?',
@@ -532,112 +488,18 @@ async function main() {
     assert.strictEqual(written[written.length - 1], 'data: [DONE]\n\n');
   });
 
-  await check('the direct chat route fails closed before model generation', () => {
+  await check('the native chat route and client no longer carry any telemetry routing (frost-voice/OpenClaw own it)', () => {
     const source = fs.readFileSync(
       process.env.MCP_SERVER_SRC || path.join(__dirname, '..', 'server.js'),
       'utf8',
     );
     assert.ok(source.length > 10000);
-    const classifierStart = source.indexOf("app.post('/api/ai/route'");
-    const routeStart = source.indexOf("app.post('/api/ai/chat'", classifierStart);
-    const classifier = source.slice(classifierStart, routeStart);
-    const route = source.slice(routeStart, source.indexOf('\n// Audio transcription', routeStart));
-    const routeRequirement = classifier.indexOf('connectorTelemetryToolRequirement(text)');
-    const routeModelSelection = classifier.indexOf('resolveRequestChatModel');
-    assert.ok(routeRequirement > 0 && routeModelSelection > routeRequirement);
-    assert.match(classifier, /toolRequirement\.mode === 'required'[^]*?connectorRequirementProfiles\(toolRequirement\)[^]*?return res\.json\(\{[^]*?route: 'mcp'/);
-    const requirement = route.indexOf('connectorTelemetryToolRequirement(');
-    const modelSelection = route.indexOf('resolveRequestChatModel');
-    const siteRag = route.indexOf('withSiteRag');
-    const unavailable = route.indexOf("toolRequirement.mode === 'required'");
-    const loop = route.indexOf('runOpenAiToolLoop');
-    assert.ok(requirement > 0 && modelSelection > requirement && siteRag > modelSelection);
-    assert.match(route, /directToolRequirement\.mode === 'required'[^]*?connectorRequirementProfiles\(directToolRequirement\)[^]*?requiredTelemetryPreflight/);
-    assert.match(route, /directToolRequirement\.mode === 'required'\s*\|\|\s*mcpBoundary\.reason === 'public-source-request'\s*\?\s*clean\s*:\s*await withAgentBoardContext/);
-    assert.match(route, /req\.body\.mcp === true \|\| directToolRequirement\.mode === 'required'/);
-    assert.match(route, /directToolRequirement\.mode === 'required'\s*\?\s*connectorRequirementProfiles\(directToolRequirement\)/);
-    assert.ok(unavailable > requirement && loop > unavailable);
-    assert.match(route, /catalogueSatisfiesRequirement\(catalogue, toolRequirement\)[^]*?unavailableTelemetryFrames[^]*?return res\.end\(\)/);
-    assert.match(route, /if \(toolRequirement\.mode === 'required' && !res\.writableEnded\)[^]*?return res\.end\(\)[^]*?if \(!started && !res\.writableEnded\)/);
-    assert.match(route, /Tools failed for this turn[^]*?answering with the selected model without tools/);
+    const route = source.slice(source.indexOf("app.post('/api/ai/chat'"),
+      source.indexOf("app.post('/api/frost/voice/events'"));
+    assert.ok(route.length > 200);
+    assert.doesNotMatch(route, /connectorTelemetryToolRequirement|runOpenAiToolLoop|withSiteRag|withAgentBoardContext/);
+    assert.match(route, /agentId: 'frost-mind'/);
   });
-
-  await check('client routing renders required telemetry failure instead of delegating to an agent', () => {
-    const app = fs.readFileSync(
-      process.env.MCP_APP_SRC || path.join(__dirname, '..', 'public', 'js', 'app.js'),
-      'utf8',
-    );
-    assert.match(app, /body\.requiredTelemetryUnavailable === true[^]*?route: 'required-telemetry-unavailable'/);
-    const classifierMatch = app.match(
-      /function requiredConnectorTelemetryLabel\(text\) \{([^]*?)\n      \}\n      var pendingMcpTurnRoute/,
-    );
-    assert.ok(classifierMatch, 'browser telemetry classifier must be extractable');
-    const capabilityMatch = app.match(
-      /function requiredConnectorTelemetryCapability\(text\) \{([^]*?)\n      \}\n      function requiredConnectorTelemetryLabel/,
-    );
-    assert.ok(capabilityMatch, 'browser failure-copy capability helper must be extractable');
-    const browserCapability = new Function('text', capabilityMatch[1]);
-    const browserRequirement = new Function('text', 'requiredConnectorTelemetryCapability', classifierMatch[1]);
-    assert.strictEqual(browserRequirement('Is WhatsApp connected right now?', browserCapability), 'WhatsApp');
-    assert.strictEqual(browserRequirement('Can you check whether Signal is accessible?', browserCapability), 'Signal');
-    assert.strictEqual(browserRequirement('Can I use Signal on two phones?', browserCapability), '');
-    assert.strictEqual(browserRequirement('How can I check WhatsApp connection status?', browserCapability), '');
-    assert.strictEqual(browserRequirement("What's my latest WhatsApp message?", browserCapability), 'WhatsApp');
-    assert.strictEqual(browserCapability("What's my latest WhatsApp message?"), 'message-read');
-    assert.match(app, /function renderRequiredTelemetryUnavailable\(route\)[^]*?No connection status is being asserted/);
-    assert.match(app, /setTimeout\(function\(\) \{ controller\.abort\(\); \}, 65000\)/);
-    assert.match(app, /\.catch\(function\(error\) \{\s*if \(requiredTelemetryLabel\) \{[^]*?requiredTelemetryUnavailable: true/);
-    assert.match(app, /resolveMcpTurnRoute\(text\)\.then\(function\(route\) \{\s*if \(clearGeneration !== historyClearGeneration \|\| \(signal && signal\.aborted\)\) return null;\s*if \(route && route\.requiredTelemetryUnavailable === true\)[^]*?renderRequiredTelemetryUnavailable\(route\)[^]*?return;/);
-  });
-
-  await check('the actual Search-enabled dispatch preserves explicit private reads and their failures', async () => {
-    const source = fs.readFileSync(
-      process.env.MCP_APP_SRC || path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8',
-    );
-    const block = source.match(/\} else if \(\(isSearchEnabled \|\| shouldUseWebSearch\(text\)\)\s*&& !window\.FrostSourcePolicy\.sourceRequestPolicy\(text\)\.researchDenied\) \{([^]*?)^        \} else \{/m);
-    assert.ok(block, 'the live Search-enabled dispatch must be extractable');
-    for (const fixture of [
-      { route: { route: 'mcp', provider: 'local', capabilityProfiles: ['whatsapp-message-read'] }, chats: 1, searches: 0, failures: 0 },
-      { route: { route: 'mcp', provider: 'local', capabilityProfiles: ['communications-read'] }, chats: 1, searches: 0, failures: 0 },
-      { route: { route: 'homeassistant', provider: 'openclaw', capabilityProfiles: ['home-control'] }, chats: 1, searches: 0, failures: 0 },
-      { route: { requiredTelemetryUnavailable: true, capability: 'message-read', provider: 'local' }, chats: 0, searches: 0, failures: 1 },
-      ...['network-read', 'media-read', 'protect-read', 'infrastructure-read', 'home-read', 'home-control']
-        .map(profile => ({
-          route: { route: 'mcp', provider: 'local', capabilityProfiles: [profile] },
-          chats: 1, searches: 0, failures: 0,
-        })),
-      { route: { route: 'mcp', provider: 'local', capabilityProfiles: ['web-research'] }, chats: 0, searches: 1, failures: 0 },
-      { route: { route: 'mcp', provider: 'local', capabilityProfiles: ['web-research', 'network-read'] }, chats: 1, searches: 0, failures: 0 },
-      { route: { route: 'routing-error', error: 'Routing unavailable' }, chats: 0, searches: 0, failures: 1 },
-      { route: null, chats: 0, searches: 1, failures: 0 },
-    ]) {
-      const calls = { chats: 0, searches: 0, failures: 0 };
-      const context = {
-        text: 'Read the current UniFi Network health using the read-only integration. Report actual health and its source; do not change anything.',
-        userHistoryEntry: {},
-        clearGeneration: 0, historyClearGeneration: 0, isStreaming: false,
-        sendBtn: { disabled: true }, pendingMcpTurnRoute: null, isMcpEnabled: false,
-        resolveMcpTurnRoute: async () => fixture.route,
-        isMcpRoutingFailure: route => route && route.route === 'routing-error',
-        publishRequestPath() {},
-        renderRequiredTelemetryUnavailable: () => { calls.failures += 1; },
-        surfaceMcpRoutingFailure: () => { calls.failures += 1; context.sendBtn.disabled = false; },
-        doChat: () => { calls.chats += 1; },
-        doSearchThenChat: () => { calls.searches += 1; },
-      };
-      vm.runInNewContext(block[1], context);
-      await new Promise(resolve => setImmediate(resolve));
-      assert.deepStrictEqual(calls, { chats: fixture.chats, searches: fixture.searches, failures: fixture.failures });
-      if (fixture.chats) {
-        assert.strictEqual(context.pendingMcpTurnRoute, fixture.route);
-        assert.deepStrictEqual(context.pendingMcpTurnRoute.capabilityProfiles, fixture.route.capabilityProfiles);
-      } else {
-        assert.strictEqual(context.pendingMcpTurnRoute, null);
-      }
-      if (fixture.failures) assert.strictEqual(context.sendBtn.disabled, false);
-    }
-  });
-
   console.log(`\npassed ${pass}   failed ${fail}\n`);
   process.exit(fail === 0 ? 0 : 1);
 }
