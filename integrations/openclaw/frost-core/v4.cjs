@@ -120,7 +120,7 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
     entry.name = id.startsWith('frost-') ? 'Frost' : id.toUpperCase();
     entry.model = { primary: id === 'forge' ? frontierModel
       : id === 'frost-voice' ? localVoice : localMind, fallbacks: [] };
-    entry.utilityModel = { ...entry.model };
+    entry.utilityModel = { primary: id === 'forge' ? localMind : entry.model.primary, fallbacks: [] };
     entry.params = { ...entry.params, maxTokens: id === 'frost-voice' ? 512 : 1024 };
     // Local 27B with a 1024-token cap: thinking consumes the budget and stalls delegated tool loops.
     entry.thinkingDefault = id === 'forge' ? 'high' : 'off';
@@ -212,7 +212,7 @@ function configureV4(source, { mode = 'local', frontierModel, mindUrl, voiceUrl,
       fallback: 'none', remote: { baseUrl: providers['llama-embed'].baseUrl, apiKey: 'local-llama' } };
   }
   for (const [id, entry] of Object.entries(entries)) {
-    if (entry.memory?.search) {
+    if (id !== 'main' && entry.memory?.search) {
       entry.memory.search = { ...entry.memory.search,
         enabled: id === 'frost-mind' && entry.memory.search.enabled !== false };
     }

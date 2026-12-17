@@ -805,8 +805,8 @@ check('complete native target preserves connections but replaces active guidance
   assert.equal(target.config.memory.search.remote.baseUrl, V4_OPTIONS.embeddingUrl);
   assert.equal(target.config.plugins.slots.memory, source.plugins.slots.memory);
   assert.deepEqual(target.config.agents.entries['frost-mind'].memory.search.enabled, true);
-  assert.equal(target.config.agents.entries.main.memory.search.enabled, false,
-    'Only frost-mind keeps native memory search');
+  assert.equal(target.config.agents.entries.main.memory.search.enabled, true,
+    'Legacy main retains its configured native memory search');
   assert.deepEqual(target.config.plugins.entries['snfx-private-instruction-guidance'],
     source.plugins.entries['snfx-private-instruction-guidance']);
   assert.equal(target.config.plugins.entries['existing-integration'].config.credential, 'fixture-plugin-credential');
