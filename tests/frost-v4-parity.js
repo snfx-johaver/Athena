@@ -80,22 +80,25 @@ function assertConfigDriftManifest() {
     'agents.defaults.subagents.maxConcurrent',
     'agents.entries.forge.tools.profile',
     'agents.entries.forge.utilityModel.primary',
-    'agents.entries.main.memory.search.enabled',
     'models.providers.llama.models.0.contextWindow',
     'models.providers.llama.models.0.maxTokens',
     'plugins.entries.active-memory.config.agents',
   ], `migration changed keys outside the expected manifest: ${changes.join(', ')}`);
   assert.deepEqual(output.plugins.entries['active-memory'].config.agents, ['frost-mind']);
-  assert.equal(output.agents.entries.main.memory.search.enabled, false);
+  assert.equal(output.agents.entries.main.memory.search.enabled, true);
   assert.equal(output.agents.entries['frost-mind'].memory.search.enabled, true);
   assert.deepEqual(output.agents.defaults.subagents.allowAgents, []);
   assert.equal(output.agents.defaults.subagents.maxConcurrent, 1);
   assert.deepEqual(output.agents.entries.forge.utilityModel, {
-    primary: options.frontierModel, fallbacks: [],
+    primary: MAIN_PROVIDER, fallbacks: [],
   });
+  assert.equal(output.agents.entries.forge.model.primary, options.frontierModel);
   assert.equal(output.agents.entries.forge.tools.profile, 'full');
   assert.equal(output.models.providers.llama.models[0].contextWindow, 32768);
   assert.equal(output.models.providers.llama.models[0].maxTokens, 1024);
+  const disabledMemory = structuredClone(input);
+  disabledMemory.agents.entries.main.memory.search.enabled = false;
+  assert.equal(configureV4(disabledMemory, options).agents.entries.main.memory.search.enabled, false);
   for (const [agents, expected] of [
     [['main'], ['frost-mind']],
     [['frost-mind'], ['frost-mind']],
