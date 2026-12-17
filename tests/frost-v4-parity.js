@@ -225,6 +225,11 @@ function assertModelRouting() {
     const incomplete = spawnSync(process.execPath, [gate, '--retirement', '--config', file,
       '--compose', composeFile], { encoding: 'utf8' });
     assert.notEqual(incomplete.status, 0, 'retirement requires an environment input');
+    fs.writeFileSync(secondCompose, 'services:\n  other: !fixture-private-value {}\n');
+    const invalidCompose = runRetirement();
+    assert.notEqual(invalidCompose.status, 0);
+    assert.doesNotMatch(invalidCompose.stderr + invalidCompose.stdout, /fixture-private-value/);
+    fs.writeFileSync(secondCompose, 'services:\n  other:\n    image: example/other\n');
     fs.writeFileSync(envFile, '');
     assert.notEqual(runRetirement().status, 0, 'empty environment evidence must fail');
     fs.rmSync(envFile);

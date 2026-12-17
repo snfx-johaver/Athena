@@ -74,7 +74,9 @@ function assertRetirementInputs(config, options, composePaths, envPaths) {
     if (!content.trim()) throw new Error('A private retirement input is empty');
     contents.push(content);
     try {
-      const parsed = yaml.parse(content);
+      const document = yaml.parseDocument(content, { logLevel: 'silent' });
+      if (document.errors.length || document.warnings.length) throw new Error('Invalid Compose document');
+      const parsed = document.toJS();
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
           || !parsed.services || typeof parsed.services !== 'object' || Array.isArray(parsed.services)
           || !Object.keys(parsed.services).length) throw new Error('Invalid Compose services');
