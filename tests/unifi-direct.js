@@ -191,47 +191,18 @@ async function main() {
     assert.throws(() => patchConfig({ ...base, plugins: { $include: './plugins.json5' } }, options), /\$include/);
   });
 
-  await test('Agent-mode OpenClaw UniFi turns reach the direct route instead of the Frost agent task', async () => {
+  await test('v4.1 routes every Chat turn to frost-mind, which owns UniFi alongside legacy main', async () => {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
-    const match = app.match(/function resolveMcpTurnRoute\(text\) \{[^]*?\n      \}/);
+    const match = app.match(/function resolveMcpTurnRoute\(\) \{[^]*?\n      \}/);
     assert.ok(match, 'actual client router exists');
-    const calls = [];
-    const context = {
-      window: { FrostSourcePolicy: { sourceRequestPolicy: text => ({ publicOnly: false, requestText: text }) },
-        FrostPersona: { simpleCommandKind: () => null } },
-      interactionMode: 'agent', currentProvider: 'openclaw', currentModel: 'm', lastDirectModel: 'm',
-      isExplicitAgentDelegation: () => false,
-      requiredConnectorTelemetryLabel: () => '',
-      isExplicitHomeAssistantControlRequest: () => false,
-      resolveMcpRoutingProvider: () => '',
-      isMcpRoutingFailure: (r) => !!(r && r.route === 'routing-error'),
-      requiredConnectorTelemetryCapability: () => '',
-      fetch: async (url, init) => {
-        calls.push({ url, body: JSON.parse(init.body) });
-        return { ok: true, json: async () => ({ route: 'unifi', provider: 'openclaw', agentId: 'grid' }) };
-      },
-      AbortController, setTimeout, clearTimeout, Promise,
-    };
-    const resolve = vm.runInNewContext(`${match[0]}\nresolveMcpTurnRoute;`, context);
-    const route = await resolve("Using GRID's direct UniFi Network integration, report the current Network health summary.");
-    assert.equal(route.route, 'unifi');
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, '/api/ai/route');
-    assert.equal(calls[0].body.provider, 'openclaw');
-    assert.equal((await resolve('Summarise my open tasks')).route, 'agent');
-    assert.equal(calls.length, 1);
-    assert.equal((await resolve('Turn off the office lights')).route, 'agent', 'generic agent task stays a task');
-    context.isExplicitAgentDelegation = () => true;
-    assert.equal(await resolve('Ask GRID to check UniFi'), null, 'explicit delegation unchanged');
-    assert.equal(calls.length, 1);
-    context.isExplicitAgentDelegation = () => false;
-    context.isExplicitHomeAssistantControlRequest = () => true;
-    context.resolveMcpRoutingProvider = () => 'openclaw';
-    context.fetch = async () => ({ ok: true, json: async () => ({ route: 'homeassistant', capabilityProfiles: ['home-control'] }) });
-    assert.equal((await resolve('Turn off the office lights')).route, 'homeassistant');
-    context.fetch = async () => ({ ok: false, status: 424, json: async () => ({ error: 'unavailable' }) });
-    assert.equal((await resolve('Check UniFi status')).route, 'routing-error', 'unavailable route surfaces, not a task');
-    assert.ok(!/grant/i.test(match[0]), 'no grant expansion in the client router');
+    const resolve = vm.runInNewContext(`${match[0]}\nresolveMcpTurnRoute;`, { Promise });
+    for (const text of ['Report UniFi Network health', 'Turn off the office lights']) {
+      assert.equal(JSON.stringify(await resolve(text)), JSON.stringify({ route: 'agent', provider: 'openclaw', agentId: 'frost-mind' }));
+    }
+    const { ownsUnifi } = await import('../integrations/openclaw/snfx-unifi/controls.mjs');
+    const configuration = { authorityMode: 'frost-primary' };
+    for (const agentId of ['main', 'frost-mind']) assert.equal(ownsUnifi(agentId, configuration), true, agentId);
+    for (const agentId of ['frost-voice', 'grid', 'scout', undefined]) assert.equal(ownsUnifi(agentId, configuration), false, String(agentId));
   });
 
   await test('Actual UniFi SSE error event renders the server reason and is persisted, not "couldn\'t reach the server"', async () => {
@@ -361,75 +332,6 @@ async function main() {
         return { ok: false, reason: 'blocked' };
       } });
       assert.equal(called, true);
-    }
-  });
-
-  await test('Actual SNFX handler intercepts before model/HA/hub work and closes every terminal stream', async () => {
-    const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-    const chatStart = serverSource.indexOf("app.post('/api/ai/chat'");
-    const start = serverSource.indexOf('  const unifiDecision = !conversationOnly && mcpBoundary.privateMcpAllowed', chatStart);
-    const end = serverSource.indexOf('  const selection = await resolveRequestChatModel(', start);
-    assert.ok(chatStart > 0 && start > chatStart && end > start);
-    const handlerSource = serverSource.slice(start, end);
-    assert.doesNotMatch(handlerSource, /listMcpTools|classifyHomeAssistant|resolveRequestChatModel/);
-    for (const scenario of ['success', 'missing-receipt', 'timeout', 'unconfigured', 'untrusted']) {
-      const res = { headers: {}, frames: [], statusCode: 200, destroyed: false, writableEnded: false,
-        setHeader(name, value) { this.headers[name] = value; },
-        status(value) { this.statusCode = value; return this; },
-        json(value) { this.jsonBody = value; this.writableEnded = true; return this; },
-        write(frame) { this.frames.push(frame); },
-        end() { this.writableEnded = true; } };
-      const controller = new AbortController();
-      if (scenario === 'timeout') controller.abort();
-      let calls = 0;
-      const context = {
-        conversationOnly: false,
-        mcpBoundary: { privateMcpAllowed: scenario !== 'untrusted' }, latestUserText: 'Check UniFi Network health',
-        unifiRouteDecision, executionVisibility: () => ({}), setExecutionVisibilityHeaders() {},
-        isChatProviderUsable: () => scenario !== 'unconfigured', providerIntegrations: {},
-        startStreamingAiResponse() {}, setInterval: () => ({ unref() {} }), clearInterval() {},
-        runUnifiTurn: async () => {
-          calls++;
-          return scenario === 'missing-receipt' ? { ok: false, reason: 'missing_grounding_tool_receipt' }
-            : { ok: true, text: 'WAN ok', receipt: { valid: true } };
-        },
-        req: { sessionID: 'test' }, res, getGatewayEnv: () => ({}), pkg: { version: 'test' },
-        chatRequestSignal: controller.signal, runOpenclawAgentTurn() {}, console,
-      };
-      await vm.runInNewContext(`(async () => { ${handlerSource} })()`, context);
-      if (scenario === 'untrusted') {
-        assert.equal(calls, 0);
-        assert.equal(res.frames.length, 0);
-      } else if (scenario === 'unconfigured') {
-        assert.equal(calls, 0);
-        assert.equal(res.statusCode, 503);
-      } else {
-        assert.equal(calls, 1);
-        assert.equal(res.writableEnded, true);
-        assert.equal(res.frames.at(-1), 'data: [DONE]\n\n');
-        assert.equal(res.headers['X-SNFX-AI-Mode'], 'unifi');
-        if (scenario === 'success') assert.match(res.frames.join(''), /WAN ok/);
-        else assert.match(res.frames.join(''), /"error":/);
-      }
-    }
-  });
-
-  await test('Stale clients requiring MCP evidence cannot force UniFi back through hub preflight', async () => {
-    const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-    const start = serverSource.indexOf('  const connectorRequirement = connectorTelemetryToolRequirement(');
-    const end = serverSource.indexOf('\n  const providerSettings', start);
-    assert.ok(start > 0 && end > start);
-    for (const text of ['Check UniFi health', 'Check Unify Protect health', 'Check Dream Wall health']) {
-      const result = await vm.runInNewContext(`(async () => { ${serverSource.slice(start, end)}
-        return requiredTelemetryPreflight; })()`, {
-        conversationOnly: false,
-        mcpBoundary: { privateMcpAllowed: true }, latestUserText: text, unifiRouteDecision,
-        connectorTelemetryToolRequirement: () => ({ mode: 'optional' }),
-        routedReadToolRequirement: () => ({ mode: 'required', profiles: ['network-read'] }),
-        req: { body: { mcp: true, requireCapabilityEvidence: true } },
-        listMcpToolsCached: () => { throw new Error('UniFi must not query the hub'); },
-      });
-      assert.equal(result, null);
     }
   });
 

@@ -100,9 +100,9 @@ async function dispatch(secureCrypto, surface, native = true, source = app, reje
     },
   };
   if (rejectedHistory) context.historyWriteChain = Promise.reject(new Error('Fixture history write failed'));
-  const functions = ['createNativeTurnId', 'beginClientTurn', 'endChatTurn', 'doAgentTask']
+  const functions = ['createNativeTurnId', 'beginClientTurn', 'endChatTurn', 'doOpenclawTurn']
     .map(name => extract(name, source)).join('\n');
-  const run = vm.runInNewContext(functions + '\ndoAgentTask', context);
+  const run = vm.runInNewContext(functions + '\ndoOpenclawTurn', context);
   const pending = run('Fixture only', surface, 'openclaw');
   assert.equal(typeof pending.then, 'function', 'Creation must return a Promise, never throw synchronously');
   let result;

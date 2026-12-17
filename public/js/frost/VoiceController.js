@@ -446,6 +446,15 @@ function getAudioHub() {
 export class VoiceController {
   constructor(config = VOICE_CONFIG, callbacks = {}) {
     this.config = config;
+    this._ackClips = new Map();
+    if (typeof Audio !== 'undefined') {
+      for (const language of ['en', 'nl']) {
+        const audio = new Audio('/audio/frost-ack-' + language + '.mp3');
+        audio.preload = 'auto';
+        audio.load?.();
+        this._ackClips.set(language, audio);
+      }
+    }
     this.onStateChange = callbacks.onStateChange || (() => {});
     this.onTranscript = callbacks.onTranscript || (() => {});
     this.tryBrowserTask = callbacks.tryBrowserTask || (() => null);
@@ -578,6 +587,7 @@ export class VoiceController {
 
   setOutputMuted(muted) {
     this.outputMuted = Boolean(muted);
+    if (this.outputMuted) this._cancelAcknowledgement?.();
     if (this.outputMuted) this._outputMuteGeneration = (this._outputMuteGeneration || 0) + 1;
     if (this.outputMuted) this.interruptBackgroundSpeech();
     if (this.currentAudio) this.currentAudio.muted = this.outputMuted;
@@ -705,6 +715,7 @@ export class VoiceController {
     };
     Promise.resolve(this.speak(queued.text, {
       voiceInput: false, confirmPlayback: true, isCurrent,
+      onSpeechOwner: owner => { playback.owner = owner; },
     })).then((confirmed) => {
       playback.complete(!isCurrent() ? 'stale' : confirmed === true ? 'spoken' : 'failed');
     }, (error) => {
@@ -1694,6 +1705,7 @@ export class VoiceController {
   }
 
   _stopAudioPlayback() {
+    this._cancelAcknowledgement?.();
     if (this._resolveCurrentAudio) {
       const resolve = this._resolveCurrentAudio;
       this._resolveCurrentAudio = null;
@@ -2127,9 +2139,15 @@ export class VoiceController {
           if (startFollowUp) startFollowUp();
           return;
         }
+        const trailingSilenceMs = Number.isFinite(this._turnEnd?.trailingSilenceMs)
+          ? Math.max(0, this._turnEnd.trailingSilenceMs) : 0;
+        const recordingEndedAt = Date.now();
+        const endOfSpeechAt = Number.isFinite(this._lastSoundAt)
+          ? Math.min(recordingEndedAt, this._lastSoundAt) : recordingEndedAt - trailingSilenceMs;
         const timing = {
-          id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10),
-          start: recordingEnded,
+          id: crypto.randomUUID(),
+          start: recordingEnded - (recordingEndedAt - endOfSpeechAt),
+          endOfSpeechAt,
           events: new Set(),
         };
         this._voiceTiming = timing;
@@ -2149,6 +2167,9 @@ export class VoiceController {
           return;
         }
 
+        if (!['noSpeech', 'muted', 'dismiss', 'teardown', 'responseStopped'].includes(this._turnEnd?.endReason)) {
+          this._playAcknowledgement(timing);
+        }
         const audioBlob = new Blob(chunks, { type: mediaRecorder.mimeType || 'audio/webm' });
         let wavBlob;
         try {
@@ -2657,7 +2678,8 @@ export class VoiceController {
       timing.events.add(event);
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const record = { turn: timing.id, ...(timing.nativeRun ? { nativeRun: timing.nativeRun } : {}),
-        clock: 'browser', event, elapsedMs: Math.max(0, now - timing.start), ...details };
+        clock: 'browser', event, at: new Date().toISOString(),
+        elapsedMs: Math.max(0, now - timing.start), ...details };
       setTimeout(() => {
         try { console.log('[Frost] voice timing', record); } catch { /* telemetry is optional */ }
         try {
@@ -2666,6 +2688,83 @@ export class VoiceController {
         } catch { /* telemetry is optional */ }
       }, 0);
     } catch { /* telemetry must not affect voice */ }
+  }
+
+  _audioEvent(timing, item, event, audioItemId) {
+    if (!timing) return;
+    const key = audioItemId + ':' + event;
+    timing.audioEvents ||= new Set();
+    if (timing.audioEvents.has(key)) return;
+    timing.audioEvents.add(key);
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const record = { turnId: timing.id, item, audioItemId, event,
+      at: new Date(event === 'end-of-speech' ? timing.endOfSpeechAt : Date.now()).toISOString(),
+      elapsedMs: event === 'end-of-speech' ? 0 : Math.max(0, now - timing.start) };
+    console.log('[Frost] audio event', record);
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('frost:audio-event', { detail: record }));
+    this._audioEventWrites = (this._audioEventWrites || Promise.resolve()).then(async () => {
+      const request = typeof window !== 'undefined' && window.snfxCsrfFetch;
+      if (!request) throw new Error('Authenticated audio telemetry transport is unavailable');
+      const response = await request('/api/frost/voice/events', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record), keepalive: true, signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error('Audio event persistence returned HTTP ' + response.status);
+    }).catch(error => {
+      console.error('[Frost] Audio event was not persisted:', error.message);
+      this.onError('Voice measurement could not be saved. This turn cannot pass audio acceptance.');
+    });
+  }
+
+  _playAcknowledgement(timing) {
+    const configured = this._speechLanguage || this.config.WHISPER_LANGUAGE
+      || (typeof navigator !== 'undefined' ? navigator.language : 'en');
+    const language = /^nl(?:-|$)/i.test(configured) ? 'nl' : 'en';
+    const audio = this._ackClips?.get(language);
+    this._audioEvent(timing, 'ack', 'end-of-speech', 'ack');
+    if (!audio) {
+      this._audioEvent(timing, 'ack', 'playback-error', 'ack');
+      this.onError('The prerecorded acknowledgement is unavailable.');
+      return;
+    }
+    this._cancelAcknowledgement?.();
+    audio.currentTime = 0;
+    audio.muted = this.outputMuted;
+    let ended = false;
+    let started = false;
+    this._ackPlayback = new Promise(resolve => {
+      let timeout;
+      const finish = ok => {
+        if (ended) return;
+        ended = true;
+        clearTimeout(timeout);
+        audio.onplaying = audio.onended = audio.onerror = null;
+        this._cancelAcknowledgement = null;
+        if (!ok) {
+          audio.pause();
+          this._audioEvent(timing, 'ack', 'playback-error', 'ack');
+          this.onError('The prerecorded acknowledgement did not play through.');
+        }
+        resolve();
+      };
+      this._cancelAcknowledgement = () => finish(false);
+      audio.onplaying = () => {
+        if (started || audio.paused || audio.muted || audio.volume <= 0) return;
+        started = true;
+        this._audioEvent(timing, 'ack', 'playback-started', 'ack');
+      };
+      audio.onended = () => {
+        if (started && !audio.muted && !this.outputMuted && isCurrent()
+            && muteGeneration === (this._outputMuteGeneration || 0)
+            && generation === (this._speechGeneration || 0)) {
+          this._audioEvent(timing, 'ack', 'playback-ended', 'ack');
+          finish(true);
+        } else finish(false);
+      };
+      audio.onerror = () => finish(false);
+      timeout = setTimeout(() => finish(false), 4000);
+      audio.play().catch(() => finish(false));
+    });
   }
 
   // ---- Streaming transcription (partial transcripts) ----
@@ -2808,6 +2907,11 @@ export class VoiceController {
     this.mediaStream = null;
     this.audioContext = null;
     this.mediaRecorder = null;
+  }
+
+  setSpeechLanguage(language, timing = null) {
+    this._speechLanguage = language;
+    if (timing) timing.language = language;
   }
 
   async _transcribeAudio(audioBlob) {
@@ -2981,6 +3085,7 @@ export class VoiceController {
       this._setState('isTranscribing', false);
 
       transcript = text;
+      this.setSpeechLanguage(data.language ?? null, timing);
       this._markVoiceTiming(timing, 'transcript_ready');
     } catch (err) {
       if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
@@ -3357,7 +3462,8 @@ export class VoiceController {
 
   // ---- HTTP TTS (for greeting and fallback) ----
 
-  createNativeSpeech({ voiceInput = false, timing = null, onReveal = null } = {}) {
+  createNativeSpeech({ voiceInput = false, timing = null, onReveal = null,
+    language = timing ? timing.language : this._speechLanguage } = {}) {
     this.stopNativeSpeech();
     const generation = this._speechGeneration || 0;
     let text = '';
@@ -3394,7 +3500,7 @@ export class VoiceController {
       }
       if (next.length === text.length) return;
       if (timing) this._markVoiceTiming(timing, 'first_answer_text');
-      if (!speech) speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing, onReveal: reveal });
+      if (!speech) speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing, onReveal: reveal, language });
       speech.feed(next.slice(text.length));
       text = next;
     };
@@ -3413,7 +3519,7 @@ export class VoiceController {
         if (!stopped && revised) {
           const providerPin = this._ttsProviderPin;
           const reportedDegradation = this._ttsReportedDegradation;
-          speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing, onReveal: reveal });
+          speech = this._createStreamingSpeech({ syncText: false, voiceInput, timing, onReveal: reveal, language });
           this._ttsProviderPin = providerPin;
           this._ttsReportedDegradation = reportedDegradation;
           speech.feed(finalText);
@@ -3449,7 +3555,8 @@ export class VoiceController {
   // ever fails, Frost must still talk rather than going silent. Slower is
   // acceptable; mute is not.
   _createStreamingSpeech({ syncText, voiceInput = true, timing = null, onReveal = null,
-    confirmPlayback = false, isCurrent = () => true } = {}) {
+    confirmPlayback = false, isCurrent = () => true,
+    language = timing ? timing.language : this._speechLanguage } = {}) {
     const chunkerApi = typeof window !== 'undefined' ? window.FrostSpeechChunker : null;
     const pipelineApi = typeof window !== 'undefined' ? window.FrostSpeechPipeline : null;
 
@@ -3467,7 +3574,7 @@ export class VoiceController {
           if (clean) {
             playing = true;
             try {
-              await this.speak(clean, { voiceInput, timing, onReveal, ...((syncText || onReveal) ? { syncText: buffered } : {}) });
+              await this.speak(clean, { voiceInput, timing, onReveal, language, ...((syncText || onReveal) ? { syncText: buffered } : {}) });
             } finally {
               playing = false;
             }
@@ -3551,7 +3658,7 @@ export class VoiceController {
         const chunk = ++latencyChunk;
         const latency = timing ? { turn: timing.id, chunk, ...(timing.nativeRun ? { nativeRun: timing.nativeRun } : {}) } : null;
         if (timing) this._markVoiceTiming(timing, 'tts_requested_' + chunk, { chunk });
-        const handle = await this._synthesizeSpeech(this._cleanForSpeech(text), latency);
+        const handle = await this._synthesizeSpeech(this._cleanForSpeech(text), latency, language);
         if (handle && latency) handle.latency = latency;
         return handle;
       },
@@ -3575,7 +3682,11 @@ export class VoiceController {
     if (voiceInput) this._pauseTriggerSources();
     this._setState('isSpeaking', true);
     this._activeSpeech = pipeline;
-    if (voiceInput) this._armHttpBargeIn();
+    if (voiceInput) {
+      Promise.resolve(this._ackPlayback).then(() => {
+        if (this._activeSpeech === pipeline && this._speechOwner === speechOwner) this._armHttpBargeIn();
+      });
+    }
 
     const enqueue = (raw) => {
       if (!raw) return;
@@ -3854,7 +3965,7 @@ export class VoiceController {
   // small: this is browser I/O that cannot be exercised in CI, so all the
   // ordering and interruption logic lives in speechPipeline.js where it can be
   // tested against fakes.
-  async _synthesizeSpeech(text, latency = null) {
+  async _synthesizeSpeech(text, latency = null, language = this._speechLanguage) {
     // Emoji are removed for SPEECH ONLY, at the request boundary. `text` is
     // not reused for display on this path -- the transcript is driven by
     // `syncText` in _playSynthesized -- so nothing visible loses a glyph here.
@@ -3877,6 +3988,7 @@ export class VoiceController {
         body: JSON.stringify({
           model: this.config.TTS_MODEL,
           input: spoken,
+          language,
           voice: this.config.VOICE_ID,
           speed: this.config.SPEECH_SPEED,
           providerPin: this._ttsProviderPin || undefined,
@@ -3927,6 +4039,7 @@ export class VoiceController {
   async _playSynthesized(handle, syncText, timing, onReveal, {
     confirmPlayback = false, isCurrent = () => true, speechOwner = this._speechOwner,
   } = {}) {
+    await this._ackPlayback;
     if (this._speechOwner !== speechOwner || confirmPlayback && !isCurrent()) {
       URL.revokeObjectURL(handle.url);
       throw new Error('Speech playback no longer owns the current turn');
@@ -3934,6 +4047,8 @@ export class VoiceController {
     const generation = this._speechGeneration || 0;
     const muteGeneration = this._outputMuteGeneration || 0;
     const audio = new Audio(handle.url);
+    const audioItemId = 'answer-' + (timing ? (timing.audioItems = (timing.audioItems || 0) + 1) : 1);
+    this._audioEvent(timing, 'answer', 'end-of-speech', audioItemId);
     audio.volume = 1.0;
     audio.muted = this.outputMuted;
     this.currentAudio = audio;
@@ -3943,7 +4058,10 @@ export class VoiceController {
     audio.addEventListener('playing', () => {
       if (this.currentAudio !== audio || audio.paused
           || generation !== (this._speechGeneration || 0)) return;
-      if (!audio.muted && audio.volume > 0 && isCurrent()) started = true;
+      if (!audio.muted && audio.volume > 0 && isCurrent()) {
+        started = true;
+        this._audioEvent(timing, 'answer', 'playback-started', audioItemId);
+      }
       if (timing) this._markVoiceTiming(timing, 'first_audio_played', handle.latency ? { chunk: handle.latency.chunk } : undefined);
       if (syncText && !revealed) {
         revealed = true;
@@ -3956,7 +4074,13 @@ export class VoiceController {
       if (confirmPlayback && (audio.muted || !isCurrent())) throw new Error('Background speech is not audible or current');
       await new Promise((resolve, reject) => {
         this._resolveCurrentAudio = resolve;
-        audio.onended = () => { ended = true; resolve(); };
+        audio.onended = () => {
+          ended = true;
+          if (started && !audio.muted && !this.outputMuted) {
+            this._audioEvent(timing, 'answer', 'playback-ended', audioItemId);
+          } else this._audioEvent(timing, 'answer', 'playback-error', audioItemId);
+          resolve();
+        };
         audio.onerror = () => reject(new Error('Audio playback error'));
         audio.play().catch(reject);
       });
@@ -3969,6 +4093,7 @@ export class VoiceController {
       playbackFailed = true;
       throw error;
     } finally {
+      if (!ended) this._audioEvent(timing, 'answer', 'playback-error', audioItemId);
       if (syncText && !revealed && playbackFailed && generation === (this._speechGeneration || 0)) {
         this._revealSpeechChunk(syncText, onReveal);
       }
@@ -3981,8 +4106,14 @@ export class VoiceController {
   }
 
   async speak(text, { syncText, voiceInput = true, allowBargeIn = true, timing = null, onReveal = null, wakeTrace = null,
-    maxPlaybackMs = 0, followUpSeconds, confirmPlayback = false, isCurrent = () => true } = {}) {
+    maxPlaybackMs = 0, followUpSeconds, confirmPlayback = false, isCurrent = () => true,
+    onSpeechOwner = () => {},
+    language = timing ? timing.language : this._speechLanguage } = {}) {
     if (!text) return;
+    await this._ackPlayback;
+    if (confirmPlayback && !isCurrent()) return false;
+    const audioItemId = 'answer-' + (timing ? (timing.audioItems = (timing.audioItems || 0) + 1) : 1);
+    this._audioEvent(timing, 'answer', 'end-of-speech', audioItemId);
     const generation = this._speechGeneration || 0;
     const muteGeneration = this._outputMuteGeneration || 0;
     let revealed = false;
@@ -4011,7 +4142,8 @@ export class VoiceController {
     // phrase without waiting for the complete long recording to synthesize.
     if (!wakeTrace && !voiceInput && !syncText && text.length > 220
         && typeof window !== 'undefined' && window.FrostSpeechChunker && window.FrostSpeechPipeline) {
-      const handle = this._createStreamingSpeech({ voiceInput: false, confirmPlayback, isCurrent });
+      const handle = this._createStreamingSpeech({ voiceInput: false, confirmPlayback, isCurrent, language });
+      onSpeechOwner(this._speechOwner);
       handle.feed(text);
       const completed = await handle.finish();
       if (confirmPlayback) return completed === true && generation === (this._speechGeneration || 0)
@@ -4021,6 +4153,7 @@ export class VoiceController {
 
     const speechOwner = {};
     this._speechOwner = speechOwner;
+    onSpeechOwner(speechOwner);
     try {
       this._ttsProviderPin = '';
       this._ttsReportedDegradation = false;
@@ -4039,6 +4172,7 @@ export class VoiceController {
         body: JSON.stringify({
           model: this.config.TTS_MODEL,
           input: spoken,
+          language,
           voice: this.config.VOICE_ID,
           speed: this.config.SPEECH_SPEED,
           ...(wakeTrace ? { wakeTrace } : {}),
@@ -4074,6 +4208,7 @@ export class VoiceController {
         if (this.currentAudio === audio && !audio.paused && !audio.muted
             && audio.volume > 0 && generation === (this._speechGeneration || 0) && isCurrent()) {
           playbackStarted = true;
+          this._audioEvent(timing, 'answer', 'playback-started', audioItemId);
         }
         if (timing && this.currentAudio === audio && !audio.paused
             && generation === (this._speechGeneration || 0)) {
@@ -4106,6 +4241,10 @@ export class VoiceController {
           }
           audio.onended = () => {
             playbackEnded = true;
+            this._audioEvent(timing, 'answer', playbackStarted && !audio.muted && !this.outputMuted && isCurrent()
+              && muteGeneration === (this._outputMuteGeneration || 0)
+              && generation === (this._speechGeneration || 0)
+              ? 'playback-ended' : 'playback-error', audioItemId);
             resolve();
           };
           audio.onerror = (e) => {
@@ -4121,6 +4260,7 @@ export class VoiceController {
         });
       } finally {
         clearTimeout(playbackTimer);
+        if (!playbackEnded) this._audioEvent(timing, 'answer', 'playback-error', audioItemId);
       }
 
       if (syncText && !revealed && generation === (this._speechGeneration || 0)) (onReveal || this.onResponse)(syncText);
@@ -4138,6 +4278,7 @@ export class VoiceController {
       if (confirmPlayback) return playbackStarted && playbackEnded && !audio.muted && !this.outputMuted
         && muteGeneration === (this._outputMuteGeneration || 0) && isCurrent();
     } catch (err) {
+      this._audioEvent(timing, 'answer', 'playback-error', audioItemId);
       if (audioUrl) URL.revokeObjectURL(audioUrl);
       if (generation !== (this._speechGeneration || 0) || this._speechOwner !== speechOwner) return;
       if (syncText && !revealed) (onReveal || this.onResponse)(syncText);

@@ -53,7 +53,7 @@ function createAgentFabricRepository(pool) {
     const p = alias ? `${alias}.` : '';
     return `${p}id, ${p}owner, ${p}title,
       ${includeObjective ? `${p}objective,` : ''}
-      ${p}status, ${p}runtime_id, ${p}agent_id, ${p}parent_task_id,
+      ${p}status, ${p}lifecycle_state, ${p}verified_result, ${p}runtime_id, ${p}agent_id, ${p}parent_task_id,
       ${p}correlation_id, ${p}capability_profiles,
       ${includeObjective ? `${p}repository_context`
         : `(${p}repository_context - 'handoffOutcome' - 'handoffChildCount') #- '{execution,handoffGrants}' AS repository_context`},
@@ -711,6 +711,7 @@ function createAgentFabricRepository(pool) {
              c.sensitivity FROM candidate c JOIN settled_run s ON s.id = c.id RETURNING task_id
          )
          UPDATE frost_agent_tasks t SET status = $3, result_summary = $4, error_code = $5,
+           verified_result = CASE WHEN $3::varchar = 'completed' THEN $7::jsonb ELSE NULL END,
            current_activity = $6, progress = CASE WHEN $3::varchar = 'completed' THEN 100 ELSE t.progress END,
            cancellation_state = CASE WHEN $3::varchar = 'cancelled' THEN 'lifecycle_confirmed'
              WHEN $3::varchar = 'completed' THEN NULL ELSE t.cancellation_state END,
@@ -814,6 +815,7 @@ function createAgentFabricRepository(pool) {
            UPDATE frost_agent_tasks t
            SET status = 'running', started_at = COALESCE(started_at, NOW()), updated_at = NOW()
            WHERE t.id = $1 AND t.runtime_id = $2 AND t.status = 'queued'
+             AND t.lifecycle_state <> 'needs_reconciliation'
              AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
              AND (NOT (lower(t.agent_id) IN ('forge', 'forge-life')
                  AND COALESCE(t.repository_context->'execution'->>'operation', '') = 'github.write')
@@ -840,6 +842,7 @@ function createAgentFabricRepository(pool) {
       const { rows } = await pool.query(
         `SELECT t.id FROM frost_agent_tasks t
          WHERE t.status = 'queued'
+           AND t.lifecycle_state <> 'needs_reconciliation'
            AND ($1::uuid IS NULL OR t.id > $1::uuid)
            AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
          ORDER BY t.id LIMIT 100`, [afterId]);
@@ -972,6 +975,7 @@ function createAgentFabricRepository(pool) {
       const { rows } = await pool.query(
         `SELECT EXISTS (
            SELECT 1 FROM frost_agent_tasks t WHERE t.id = $1 AND t.status = 'queued'
+             AND t.lifecycle_state <> 'needs_reconciliation'
              AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
          ) AS dispatchable`,
         [taskId]

@@ -167,24 +167,9 @@ atomic: a process/host crash or uncertain commit requires private backup inspect
 and owner-led reconciliation, not a blind retry. Automatic rollback failures
 also preserve backups and fail explicitly. No production apply is implied by
 source tests or candidate generation.
+### Integrated model runtime (not provided)
 
-For Home Automation, install/configure ATHENA Companion through the HA
-environment's own guarded update process. Select its Home, Lights, Energy,
-Vehicles, Security and Environment exposure with native HA selectors, verify
-electrical roles/boundaries, then pair using its short-lived administrator code
-in **Admin > Integrations > Home Automation**. This does not replace native
-OpenClaw MCP or the existing Protect video path. Existing installations retain
-legacy mappings and personal layouts for reversible cutover; no new HA service
-or all-entities exposure is provisioned implicitly.
-
-In **Site Content > Pages & Order**, each row's picture button (before Order)
-selects, uploads or removes the image shown before its desktop/mobile menu label.
-Save **Layout & Content** to publish. The shared library is `/images/agents/`;
-built-ins are shipped there and new images use the existing durable uploads
-mount's `agents/` directory, served under the same public path. PNG, JPEG and
-WebP uploads are limited to 5 MB. No image is written into the disposable app
-container. Media, Grid, Home and Social default to Curator, Grid, Hearth and
-Envoy respectively; an explicitly removed image stays removed.
+Athena ships no bundled model container or Compose profile. Local inference uses the operator-managed stock llama.cpp servers described in "Local inference: stock llama-server"; run them as separate services on the internal Docker network and never alongside another local model server on the same GPU.
 
 ## 2. Host and storage prerequisites
 

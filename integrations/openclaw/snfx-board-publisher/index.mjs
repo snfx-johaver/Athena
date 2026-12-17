@@ -13,16 +13,18 @@ import { createDraftRpc, createDraftBridgeAdapter, DRAFT_METHOD } from "./envoy-
 import { createKnowledgeSyncService, registerKnowledgeTools } from "./knowledge-sync.mjs";
 import { registerPresentationTools } from "./presentation.mjs";
 import { registerBrowserDashboardBinding } from "./browser-dashboard.mjs";
-import { registerGridFindingTool, registerHandoffTool, registerTaskReadTool, registerTaskTools } from "./task-tools.mjs";
+import { registerGridFindingTool, registerTaskReadTool, registerTaskTools } from "./task-tools.mjs";
 import { registerHearthAssist } from "./hearth-assist.mjs";
 import { registerHearthClock } from "./hearth-clock.mjs";
+import { frostSpawnPolicy, frostEffectPolicy } from "./v4-policy.mjs";
+import { registerVoiceProfile } from "./voice-profile.cjs";
+import { registerIngressReplies } from "./ingress-replies.mjs";
 
 const require = createRequire(import.meta.url);
 const { collectCatalogue } = require("../safe-mcp-catalogue.js");
 
 const DEFAULT_AGENTS = [
-  "nexus", "sentinel", "forge", "keeper", "curator",
-  "grid", "hearth", "aureus", "pulse", "envoy",
+  "grid", "hearth", "atlas", "nexus", "forge", "keeper",
 ];
 const DEFAULT_TIMEOUT_MS = 10000;
 
@@ -55,6 +57,10 @@ export default definePluginEntry({
   name: "Athena Board Publisher",
   description: "Publishes private OpenClaw agent results to canonical Athena boards.",
   register(api) {
+    api.on("before_tool_call", frostSpawnPolicy);
+    api.on("before_tool_call", frostEffectPolicy);
+    registerVoiceProfile(api);
+    registerIngressReplies(api);
     const config = api.pluginConfig || {};
     const endpoint = String(config.endpoint || process.env.SNFX_BOARD_INGEST_URL || "").trim();
     const token = String(process.env.SNFX_FROST_INGEST_TOKEN || "").trim();
@@ -76,9 +82,8 @@ export default definePluginEntry({
     const actionToken = String(process.env.SNFX_FROST_ACTION_TOKEN || "").trim();
     registerTaskTools(api, { endpoint, token: actionToken, timeoutMs });
     registerTaskReadTool(api, { endpoint, token: actionToken, timeoutMs });
-    registerHandoffTool(api, { endpoint, token: actionToken, timeoutMs });
     if (config.hearthAssist === true) registerHearthAssist(api);
-    if (config.hearthClock === true) registerHearthClock(api);
+    registerHearthClock(api);
     registerGridFindingTool(api, {
       endpoint, token: actionToken, trustedDeviceId: config.trustedSNFXDeviceId, timeoutMs,
     });

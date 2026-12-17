@@ -58,7 +58,9 @@ async function main() {
       historyClearing: false, experienceSwitching: false, mcpAccountScope: 'owner',
       currentConversationId: 'chat', browserConversationGeneration: 3, clientTurnGeneration: 4,
       handoffSubmissionGeneration: 5, handoffSpeechReady: () => true, console,
+      taskVoiceResponse: async () => responseText,
     });
+    let responseText = 'Energy use fell 12 percent. That saved 300 kWh. Further detail follows.';
     vm.runInContext(app.slice(start, end), scope);
     assert.equal(config.onChoices, undefined, 'the shipped Chat poller cannot render a queue question');
     const context = { accountScope: 'owner', conversationId: 'chat', generation: 3 };
@@ -66,6 +68,7 @@ async function main() {
     const report = { status: 'completed', targetAgentId: 'nexus',
       resultSummary: 'Energy use fell 12 percent. That saved 300 kWh. Further detail follows.' };
     assert.equal(config.onReport(report, context, complete), true);
+    await flush();
     assert.equal(events[0].text, 'Energy use fell 12 percent. That saved 300 kWh.');
     assert.equal(events[0].onComplete, complete, 'speech keeps the original durable delivery receipt callback');
     assert.equal(events[0].isCurrent(), true);
@@ -75,8 +78,11 @@ async function main() {
     assert.equal(config.onReport(report, context, complete), false, 'reports wait for the next Chat pause');
     scope.chatInFlight = false;
     assert.equal(config.onReport(report, { ...context, conversationId: 'other' }, complete), false);
-    assert.throws(() => config.onReport({ ...report, resultSummary: '' }, context, complete),
-      /no speakable answer/, 'an empty result cannot become a success-shaped generic completion');
+    responseText = '';
+    const emptyResults = [];
+    assert.equal(config.onReport({ ...report, resultSummary: '' }, context, result => emptyResults.push(result)), true);
+    await flush();
+    assert.deepEqual(emptyResults, ['failed'], 'an empty result cannot become a success-shaped generic completion');
     assert.equal(events.length, 1, 'stale, active-turn and empty reports cannot enqueue speech');
   }
   {
@@ -1118,7 +1124,7 @@ async function main() {
 
   {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
-    const source = app.match(/function doAgentTask\(objective, surface, runtimeId, signal, nativeInput, voiceTiming\) \{[\s\S]*?\n      \}/);
+    const source = app.match(/function doOpenclawTurn\(objective, surface, runtimeId, signal, nativeInput, voiceTiming\) \{[\s\S]*?\n      \}/);
     assert.ok(source);
     for (const switchAt of ['create', 'terminal', 'error', 'reopen', 'history', 'blank-history', 'invalid', 'cleared', 'never']) {
       let resolveCreation;
@@ -1179,7 +1185,7 @@ async function main() {
       };
       const visibility = ['agentTaskVisibility', 'delegatedAgentLabel'].map(name =>
         app.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
-      const run = vm.runInNewContext(`${visibility}\n${source[0]}\ndoAgentTask`, context);
+      const run = vm.runInNewContext(`${visibility}\n${source[0]}\ndoOpenclawTurn`, context);
       const pending = run('Ask GRID to inspect', 'text', 'openclaw');
       const moveThread = () => {
         context.browserConversationGeneration++;

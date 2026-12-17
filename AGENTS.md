@@ -17,9 +17,10 @@ Read this before you measure anything in this repo. It is short on purpose.
 
 ## Frost Chat and Agent boundaries
 
-- HEARTH Chat uses local 4B and eight direct tools; Browser stays Agent-only.
-- Current Chat facts require one `web_search` with only `query`, then a 1-2 sentence spoken answer from top results without URLs. Fetch only for conflicting/empty results; never substitute memory. Time/date use runtime context or `session_status`.
-- Trusted Chat handoffs default to NEXUS/local 27B without a queue question, preserve source authority and attachment rejection, and speak the actual answer at the next pause in the same Chat. Agent-origin tasks still always ask for the local/frontier choice; no answer stays queued. No automatic frontier fallback.
+- Chat and voice bind only to `frost-voice`, local `qwen3-4b-instruct-2507`, thinking off. Its only task tool is stock `sessions_spawn`, restricted to `frost-mind` and executed from voice's own requester-bound session. Browser stays Agent-only.
+- Voice answers only greetings and current time/date from native runtime context itself. Every other user turn hands off once after a neutral bridge, including weather, simple facts and clarification. No privileged alias or app intent router. Preserve shared Tool Search. Each turn gets a fresh context and only the last six plain dialogue turns, never earlier tool results.
+- `frost-mind` uses Keeper context, plans, spawns only GRID/HEARTH/ATLAS/NEXUS/FORGE/KEEPER and combines structured results. Lasting/security actions require `ask_user` approval in the app. Actual native child results return to the originating voice session and are spoken at the next same-Chat pause; acceptance or bridge text is not a result.
+- The manual global `local|frontier` switch sets all agents; FORGE always uses frontier and the graph worker always stays local. No automatic frontier fallback or per-task queue/model-choice question.
 - Agent web research still fetches the source, cites its actual final URL and ends with `Source: <URL>`. A policy allow-count is not proof of actual model-visible inventory.
 
 ## Deployment and onboarding

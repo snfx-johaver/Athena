@@ -47,6 +47,16 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
         return { ok: true, key: params.key, sessionId: session.sessionId, runStarted: false };
       }
       if (method === 'chat.history' && history) return history;
+      if (method === 'chat.history' && spawnResult?.childSessionKey) return {
+        sessionKey: native.sessionKey, sessionId: 'physical-session', hasMore: false,
+        messages: [
+          { role: 'toolResult', toolName: 'sessions_spawn', toolCallId: 'fixture-call',
+            details: spawnResult, __openclaw: { runId: native.runId } },
+          { role: 'assistant', content: [{ type: 'subagent_completion' }],
+            subagentCompletions: [{ runId: spawnResult.runId, sessionKey: spawnResult.childSessionKey }],
+            __openclaw: { runId: 'requester-continuation' } },
+        ],
+      };
       if (method === 'status' && status) return status;
       if (method === 'sessions.steerTarget') return { target: steerTarget === undefined
         ? { sessionId: 'physical-session', runId: native.runId } : steerTarget };
@@ -154,37 +164,46 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
   });
   await check('delegated replies select the bound final receipt instead of interim acknowledgements', async () => {
     const text = 'There are 497 trailing zeros. The completed child result agrees with the independent check.';
-    const f = fixture({ progress: 'sessions_spawn', spawnResult: { status: 'accepted', runId: 'child-run' },
+    const f = fixture({ progress: 'sessions_spawn',
+      spawnResult: { status: 'accepted', runId: 'child-run', childSessionKey: 'native-child' },
       mutateChat(payload) {
+        payload.yielded = true;
         payload.message.content = [{ type: 'text', text: "I'll delegate this to the depth model.\n\n" + text }];
         return payload;
       },
-      terminalOutcome: { runId: 'reserved-run', status: 'ok',
-        terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
-        terminalReply: { disposition: 'visible', text } },
+      terminalOutcome: ({ runId }) => runId === 'reserved-run'
+        ? { runId, status: 'ok', yielded: true }
+        : { runId, status: 'ok',
+          terminalReceipt: { runId, sessionId: 'physical-session', terminalDisposition: 'visible' },
+          terminalReply: { disposition: 'visible', text } },
     });
     const deltas = [];
     const result = await f.run(event => { if (event.type === 'runtime.answer_delta') deltas.push(event); });
     assert.equal(result.ok, true);
     assert.equal(result.text, text);
-    assert.equal(result.nativeOutcome.evidenceSource, 'native-terminal-receipt');
+    assert.equal(result.nativeOutcome.evidenceSource, 'stock-requester-completion');
+    assert.equal(result.nativeOutcome.runId, 'reserved-run');
+    assert.equal(result.nativeOutcome.continuationRunId, 'requester-continuation');
     assert.ok(deltas.some(event => event.replace === true && event.text === text));
     assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
   });
   await check('delegated reply recovery rejects missing, hidden and foreign terminal receipts', async () => {
     for (const mutation of ['missing', 'hidden', 'foreign-run', 'foreign-session']) {
-      const terminalOutcome = { runId: 'reserved-run', status: 'ok',
-        terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
+      const terminalOutcome = { runId: 'requester-continuation', status: 'ok',
+        terminalReceipt: { runId: 'requester-continuation', sessionId: 'physical-session',
+          terminalDisposition: 'visible' },
         terminalReply: { disposition: 'visible', text: 'Completed answer.' } };
       if (mutation === 'missing') delete terminalOutcome.terminalReceipt;
       if (mutation === 'hidden') terminalOutcome.terminalReply.disposition = 'suppressed';
       if (mutation === 'foreign-run') terminalOutcome.terminalReceipt.runId = 'foreign-run';
       if (mutation === 'foreign-session') terminalOutcome.terminalReceipt.sessionId = 'foreign-session';
-      const f = fixture({ progress: 'sessions_spawn', terminalOutcome,
-        spawnResult: { status: 'accepted', runId: 'child-run' } });
+      const f = fixture({ progress: 'sessions_spawn',
+        terminalOutcome: ({ runId }) => runId === 'reserved-run'
+          ? { runId, status: 'ok', yielded: true } : terminalOutcome,
+        spawnResult: { status: 'accepted', runId: 'child-run', childSessionKey: 'native-child' } });
       const result = await f.run();
       assert.equal(result.ok, false, mutation);
-      assert.equal(result.code, 'native_outcome_unavailable', mutation);
+      assert.equal(result.code, 'native_continuation_unavailable', mutation);
       assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1, mutation);
     }
   });
@@ -327,13 +346,28 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1, kind);
     }
   });
+  await check('a receiptless hook-handled visible reply is accepted only with the live-chat opt-in', async () => {
+    const session = { key: 'agent:frost-mind:s', sessionId: 'sid', lifecycleRevision: 'l', sessionModelRevision: 'm' };
+    const request = async method => method === 'sessions.describe' ? { session }
+      : { runId: 'r1', status: 'ok', terminalReply: { disposition: 'visible', text: 'Het is 8 graden.' } };
+    const binding = { sessionKey: session.key, agentId: 'frost-mind', runId: 'r1', sessionId: 'sid' };
+    const strict = await readSettledConversationOutcome(request, binding);
+    assert.notEqual(strict.status, 'reply_observed');
+    const live = await readSettledConversationOutcome(request, { ...binding, allowUnreceipted: true });
+    assert.equal(live.status, 'reply_observed');
+    assert.equal(live.text, 'Het is 8 graden.');
+    const foreign = await readSettledConversationOutcome(
+      async m => m === 'sessions.describe' ? { session } : { runId: 'other', status: 'ok',
+        terminalReply: { disposition: 'visible', text: 'x' } }, { ...binding, allowUnreceipted: true });
+    assert.notEqual(foreign.status, 'reply_observed');
+  });
   await check('background turns retain the authenticated source agent without accepting caller identity', async () => {
     const conversationId = '00000000-0000-4000-8000-000000000001';
     const readConversation = async (owner, id) => owner === 'alice' && id === conversationId
       ? { mode: 'agent', native_agent_id: 'fast', native_session_key: 'agent:fast:source',
         native_session_id: 'source-physical-session' } : null;
     const input = { turnId: '00000000-0000-4000-8000-000000000002', conversationId,
-      objective: 'Inspect the requested code change', mode: 'native-task', agentId: 'main' };
+      objective: 'Inspect the requested code change', mode: 'native-task', experience: 'agent', agentId: 'main' };
     const admitted = await nativeAgentContext(input, 'alice', readConversation);
     assert(admitted.context);
     const native = admitted.context.nativeAgent;
@@ -484,7 +518,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert(!f.calls.some(call => call.method === 'chat.send'));
   });
   await check('Code turns use the configured Quick budget without changing chat', async () => {
-    const f = fixture({ describe: { session: { key: sessionKeyFor('official-fixture'),
+    const f = fixture({ describe: { session: { key: sessionKeyFor('official-fixture', 'main'),
       sessionId: 'physical-session', workspaceDir: '/fixture', worktree: true } } });
     f.task.repository_context.nativeAgent.envelope = { experience: 'code',
       codeContext: { projectId: '00000000-0000-4000-8000-000000000001' } };
@@ -500,7 +534,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(chat.calls.find(call => call.method === 'chat.send').params.timeoutMs, 20);
   });
   await check('model selection verifies canonical effective receipts and preserves Auto and identity controls', async () => {
-    const key = sessionKeyFor('official-fixture');
+    const key = sessionKeyFor('official-fixture', 'main');
     const entry = { sessionId: 'physical-session' };
     const resolved = { modelProvider: 'fixture', model: 'selected' };
     const cases = [
@@ -584,7 +618,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     }
   });
   await check('confirmed selected models reuse the native session without repetitive preference mutations', async () => {
-    const key = sessionKeyFor('official-fixture');
+    const key = sessionKeyFor('official-fixture', 'main');
     const f = fixture({ describe: { session: { key, sessionId: 'physical-session',
       modelOverrideSource: 'user', modelProvider: 'fixture', model: 'selected' } } });
     Object.assign(f.task.repository_context.nativeAgent, { binding: 'native-session-v1',
@@ -671,7 +705,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       const rejected = fixture({ mutateChat: missing, terminalOutcome: invalid });
       assert.equal((await rejected.run()).ok, false);
       assert.equal(rejected.calls.filter(call => call.method === 'chat.send').length, 1);
-      assert.equal(rejected.calls.some(call => call.method === 'chat.history'), false);
+      assert.equal(rejected.calls.some(call => call.method === 'chat.history'), invalid.yielded === true);
     }
   });
   await check('empty native deltas do not claim first text and prompt accounting includes cache writes', async () => {
@@ -840,7 +874,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(result.replyMedia[0].url, png);
     assert(!JSON.stringify(result).includes('PRIVATE_REASONING'));
     const artifacts = [{ id: 'generated-image', type: 'image', title: 'Dinosaur on a bike',
-      mimeType: 'image/png', sessionKey: sessionKeyFor('official-fixture'), runId: 'reserved-run',
+      mimeType: 'image/png', sessionKey: sessionKeyFor('official-fixture', 'main'), runId: 'reserved-run',
       download: { mode: 'url' } }];
     const mixed = await fixture({ artifacts }).run();
     assert.equal(mixed.text, 'Runtime-owned reply');
@@ -850,7 +884,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert(!JSON.stringify(foreign).includes('generated-image'), 'Foreign artifact identities must not escape');
   });
   await check('local text replies skip optional generation discovery using the confirmed model selection', async () => {
-    const key = sessionKeyFor('official-fixture');
+    const key = sessionKeyFor('official-fixture', 'main');
     for (const provider of ['llama']) {
       for (const model of [`${provider}/local-fixture`, '']) {
         const f = fixture({ artifacts: [], failure: 'artifacts.list',
@@ -900,7 +934,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.doesNotMatch(JSON.stringify(result.nativeTimings), /Original public-only user intent/);
   });
   await check('runtime routing reports resolved Auto models before dispatch and owned assistant model changes', async () => {
-    const key = sessionKeyFor('official-fixture');
+    const key = sessionKeyFor('official-fixture', 'main');
     const f = fixture({
       preference: { ok: true, key, entry: { sessionId: 'physical-session' },
         resolved: { modelProvider: 'vllm', model: 'local-fixture' } },
@@ -1023,6 +1057,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       ownsConversation: () => true,
       turn: { generation: 7 },
       clientTurnGeneration: 7,
+      clearNativeAdmissionTimer: () => {},
       task: { repository_context: { nativeAgent: { runId: 'owned-run' } } },
       taskMessage: {
         appendChild(node) { if (node) appended.push(node); },
@@ -1151,7 +1186,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
   await check('Keeper recovery requires an exact retained run error and reads without dispatch', async () => {
     const runId = 'reserved-run';
     const sessionId = `keeper-manual-discovery-${runId}`;
-    const key = sessionKeyFor(sessionId);
+    const key = sessionKeyFor(sessionId, 'main');
     const session = { key, agentId: 'main', sessionId: 'physical', lifecycleRevision: 'revision',
       status: 'timeout', lastRunId: runId, hasActiveRun: false, activeRunIds: [],
       childOwnerSessionKeys: [], startedAt: 100, endedAt: 200 };

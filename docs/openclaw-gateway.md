@@ -1,4 +1,290 @@
-# OpenClaw gateway and Hermes: measured protocol notes
+# OpenClaw gateway
+
+## Original-turn continuation (stock 2026.12.5)
+
+ATHENA keeps the original `chat.send` session and run identity when a requester
+yields. It does not submit another turn or display a specialist's reply.
+The stock history projection exposes producer-confirmed `subagent_completion`
+cards: each names the exact child run/session pair, while `__openclaw.runId`
+names the requester execution receiving that completion. The adapter matches
+these to accepted `sessions_spawn` results in the same physical session,
+including successive completion batches and further requester delegation.
+
+A completion card is not an answer. All observed children must have returned,
+and `agent.wait` must retain the requester's visible final reply and matching
+physical-session terminal receipt. Only then is that answer delivered under the
+original ATHENA turn ID. Frost-mind text is buffered until this decision to keep
+an interim delegation bridge from becoming another spoken answer. No OpenClaw
+core patch, inferred run-ID naming scheme or model call is involved.
+
+The trusted outcome keeps `runId` as the original turn and records
+`continuationRunId`, `evidenceSource: "stock-requester-completion"` and
+`delegation: { status: "settled", attribution: "native-completion", children }`.
+Child outcomes remain explicit; a completed requester reply does not certify
+physical effects. Missing, truncated, mismatched or expired observations leave
+the task awaiting reconciliation, never complete and never automatically
+resubmitted. Recovery reads the same retained history/receipts, including when
+the original yielded run's volatile wait entry has expired.
+
+## Frost v4 native contract
+
+### P2 v4.1 recovery: same-agent model routing
+
+The owner's v4.1 D1 decision supersedes the previous P2 agent-selector blocker
+and the historical S2 fallback below. Production remains **v5.121.5** until
+S7 passes. ATHENA Chat and voice statically enter `frost-mind`; it normally uses
+the local 27B, and an exact social phrase selects the local 4B **inside that
+same agent, session and turn**.
+FORGE remains on the explicit frontier model. Six specialists only; mind is
+the only delegator and combines their native completions into one original-turn
+answer. There is no second voice-model pass over a factual answer.
+
+The installed stock **2026.12.5** package and its dispatch implementation were
+read without changing live configuration. D1 explicitly authorizes
+`before_model_resolve`, whose version-pinned contract is in
+[hook-before-agent-start.types.ts](https://github.com/openclaw/openclaw/blob/v2026.12.5/src/plugins/hook-before-agent-start.types.ts).
+The official
+[prompt and session hook documentation](https://docs.openclaw.ai/plugins/hooks/prompt-and-session)
+describes the supported model override and tool narrowing. The other inspected
+contracts remain in
+[hook-types.ts](https://github.com/openclaw/openclaw/blob/v2026.12.5/src/plugins/hook-types.ts),
+[host-hook-turn-types.ts](https://github.com/openclaw/openclaw/blob/v2026.12.5/src/plugins/host-hook-turn-types.ts)
+and
+[get-reply-options.types.ts](https://github.com/openclaw/openclaw/blob/v2026.12.5/src/auto-reply/get-reply-options.types.ts).
+
+The publisher's `config.greetingModelRouting: true` enables the finite NL/EN
+phrase set in `voice-profile.cjs`. Normalization is limited to Unicode NFKC,
+case, whitespace and trailing non-question punctuation. Question-mark input,
+attachments, additional questions, factual requests and unlisted/ambiguous
+phrases retain the configured 27B. The unpunctuated social phrase `how are you`
+is explicitly listed; `hello?` is not. There is no classifier inference or
+history parsing. The early hook uses its current `prompt`; prompt construction
+uses `currentUserMessage` when supplied, including respecting an explicit empty
+value instead of falling back to reconstructed history.
+
+The override returns `providerOverride: "llama-voice"`,
+`modelOverride: "qwen3-4b-instruct-2507"` and `fallbacksOverride: []`.
+The matching prompt hook returns greeting-only `systemPrompt` and
+`toolsAllow: []`. Stock embedded prompt narrowing alone preserves baseline tool
+definitions while preventing execution; therefore native frost-mind provider
+policies also deny `*` on the 4B provider and exact model. A mandatory
+`before_model_request` guard refuses a greeting if any tools/functions remain,
+if the current request cannot be confirmed, or if it is not a normal embedded
+turn. It never rewrites protected model/tool fields.
+
+For greeting requests only, that supported content-replacement boundary sends
+exactly the small greeting system message and the normalized current phrase,
+with at most **256 output tokens**. Old dialogue, tool results and additional
+prompt contributions are excluded from the outgoing 4B request, not deleted
+from the stored conversation. The offline long-history control uses 400,000
+characters of prior content and yields **609 UTF-8 bytes** for `hoi frost`.
+Bytes are not tokens: S7 must still measure the final request using the
+running 4B's actual chat template/tokenizer, and confirm
+`input_tokens + max_tokens <= 4096`, zero tools/functions, and unchanged original
+agent/session/turn identity. Check the same request's actual model usage;
+registration or a requested model name alone is not proof. Report measured
+VRAM headroom; the 4096 context setting is unchanged.
+
+The candidate sets live mind `thinkingDefault: "off"` while keeping its model
+reasoning-capable with `qwen-chat-template` compatibility. Native explicit
+thinking controls (including the runner's one-shot `thinkingLevelOverride`) remain
+available for planning/complex work; this hook does not override them or infer
+reasoning effort from history. Specialist defaults and native subagent thinking
+use `high`. Existing scheduled jobs keep their current owner, model route,
+payload, schedule and thinking settings; v5.122.0 does not migrate or rewrite
+native jobs. There is no global reasoning disable and no new reasoning
+classifier.
+
+When migrating `main` to a new `frost-mind`, both configuration and staging
+leave `agentDir` unset so stock OpenClaw resolves a directory owned by the new
+agent ID. The target gives `frost-mind` an explicit
+`${runtimeRoot}/workspaces/frost-mind` workspace and writes its `AGENTS.md`
+there, while leaving the source default workspace unchanged for legacy owners.
+Only missing skill assets are copied from source workspaces; existing guidance
+is not overwritten. Never reuse `main`'s agent database or copy its credentials.
+An already-existing `frost-mind.agentDir` is preserved. Per-agent model
+overrides for the new mind and voice agents are assigned explicitly; legacy
+job-owner entries retain their existing model, utility model, workspace,
+provider overrides and required provider definitions.
+
+`ingress-replies.mjs` uses the supported `before_agent_reply` hook for fixed
+clock/current-weather replies without dispatching a new run, invoking a model,
+or changing the original run/session identity. It is explicitly opt-in through
+publisher `config.ingressReplies: true`, requires native conversation access,
+and handles only an exact finite list of Dutch and English phrases in a
+user-triggered frost-mind turn with original run/session IDs. Other text,
+compound requests, forecasts, unknown phrases and ambiguous input decline to
+mind; the 4B receives no factual authority. These templates are unchanged by D1.
+
+Clock templates use the current system clock and configured `userTimezone`.
+Current weather additionally requires an explicit private `config.weatherEntity`
+(`weather.<entity>`) and the existing fixed `mcp.servers.haassist` origin and
+authorization. The hook performs only a bounded read of that exact HA entity,
+refuses redirects, validates entity identity, condition, numeric temperature,
+unit and update timestamp, and speaks fixed NL/EN words. It never uses the
+ATHENA weather widget or unverified model text as weather evidence. Missing or
+invalid source data produces an explicit error reply, not invented values or a
+success-shaped fallback. Registration and source code inspection do not prove
+live audibility, latency, or S7 acceptance.
+
+### Historical S2 fallback (superseded)
+
+Chat and voice explicitly target `frost-voice`; no application intent router,
+persona picker or direct model call is involved. The eight native agents are
+`frost-voice`, `frost-mind`, `grid`, `hearth`, `atlas`, `nexus`, `forge`, `keeper`.
+This historical S2 fallback is superseded: v5.122.0 routes Chat and voice to
+`frost-mind` and retains existing job-owner agents until a separate migration
+release.
+
+`integrations/openclaw/frost-core/target.cjs` stages the candidate and merges
+workspace skill assets without overwriting conflicting files:
+
+```text
+node integrations/openclaw/frost-core/target.cjs resolved-private.json private-options.json new-private-stage
+```
+
+Run on the host that can read the original workspaces. Options explicitly name
+`runtimeRoot` (a new `/home/node/.openclaw/frost-native-*` directory), `mindUrl`,
+`voiceUrl`, `embeddingUrl` (OpenAI-compatible `/v1` URLs), `frontierModel`,
+`mode` (`local` or `frontier`), optional explicit `voiceModel`
+(`qwen3-4b-instruct-2507` only), and either private `guidance` containing both
+`FROST.md`/`VOICE.md` or `useGenericGuidance: true`. Keep all options, generated
+configuration and manifests private; generation is not activation. Native auth
+directories remain in place; credentials are never copied between agents.
+Stale skill collisions fail instead of silently choosing a version.
+
+`configureV4` selects `llama/qwen3.8-27b`, `llama-voice/qwen3-4b-instruct-2507`
+and `llama-embed/nomic-embed`. Voice has a **4096-token** model context (the
+8192 server context is shared across two slots); 27B requests have a 32768-token
+configured context. Per-agent native `params.maxTokens` is 1024, voice 512.
+Background thinking is `xhigh`, live thinking `low`, voice always `off`.
+Installed stock 2026.12.5 rejects `agents.defaults.contextTokens` and per-agent
+`subagents.maxSpawnDepth`; do not add them. Depth 2 belongs under
+`agents.defaults.subagents`. Model `contextWindow` is consumed by the native
+context-window resolver, not merely an application label. Frontier input budgets
+also require the task supervisor's request admission; local server capacities
+are not frontier limits.
+
+The stock subagent queue owns model scheduling. The publisher no longer
+registers an ATHENA model-admission handler or calls the
+`/api/frost/native-tasks/model-admissions` bridge. Its separate voice-profile
+`before_model_request` hook remains responsible only for bounded greeting
+payloads; it does not coordinate or queue model calls.
+
+Only the administrator changes global mode. Every agent uses the selected
+frontier model in frontier mode; FORGE always uses it. No automatic fallback.
+The graph worker's independently owned extraction/embedding settings stay local.
+The before-tool hook blocks delegation model/provider overrides. Voice may
+spawn only `frost-mind`; mind may spawn only the six personas. Other agents have
+no session tools. The current owner fallback uses stock `sessions_spawn` from
+voice's own requester-bound tool invocation, with `agentId: "frost-mind"` and
+`context: "isolated"`. Native Tool Search may defer it behind `dispatch_action`;
+its stock schema is not trimmed or replaced. There is no custom handoff alias,
+privileged Gateway route, owner-secret alias or application-side intent router.
+Keep protected HTTP tools protected.
+
+Voice answers only greetings and current time/date from supplied native runtime
+context. **Every other user turn** hands off once after a neutral bridge,
+including weather, simple facts, translation, jokes, thanks and clarification.
+Its supported prompt hook replaces only voice's system guidance; voice has
+no skills, staged workspace/bootstrap files or native memory injection.
+An accepted spawn is not an answer: voice ends the initial live turn rather
+than polling, then speaks the actual native child result at the next same-Chat
+pause. It must not invent an answer while waiting or hand the completion off
+again. The application supplies a **fresh physical
+voice session** each turn with only the last six plain dialogue turns, no old
+tool results. Mind uses Keeper context, plans, combines structured persona
+results and stops when evidence suffices. Lasting/security actions need
+`ask_user` approval through the existing native-to-app approval flow; unavailable
+approval support must not result in an action. Only HEARTH talks to Home
+Assistant. Both Frost bodies follow live source > Keeper fact > recall; native
+memory never writes to Keeper.
+
+v5.122.0 includes no native job-owner migration helper or apply step. Existing
+native jobs keep their IDs, owners, model routes, payloads, schedules, enabled
+states and receipts; no cron create, update or delete operation is part of
+candidate staging or cutover. The app's S5 migration handles persisted board
+rows and history only. Native job migration is deferred to a separate release.
+
+### Native fallback qualification
+
+`node integrations/openclaw/frost-core/qualify-v4.cjs --offline` checks the
+candidate and failing spawn-policy controls; it produces **no routing score**.
+The current acceptance is ten mixed phrases: one greeting, one current
+time/date request and eight harmless read-only tasks. `NATIVE_PHRASES` exports
+the corpus. Run them through a real isolated stock Gateway with the exact 4B
+voice and 27B mind providers. Every handoff must have an executed native spawn,
+the child linked to its originating voice session, the actual child answer and
+native completion/final answer back in that same session. Also prove a permitted
+caller succeeds and a genuinely restricted caller is denied. An accepted run,
+bridge text or printed pseudo-call does not count.
+
+Measure **every actual voice model request** at no more than 2000 rendered
+tokens, including Tool Search expansions, tool continuations, supplied history
+and native result-return turns. Initial-prompt measurements alone do not qualify.
+Native transport controls with deterministic providers are provisional and
+must remain separate from real-model acceptance. There is no 38/40 gate or
+8B fallback. The standalone replay refuses to report current qualification:
+it cannot execute or observe a real native parent/child conversation.
+
+**Current candidate remains NO SHIP after three bounded CPU policy attempts.**
+The isolated deterministic-provider control proved real stock spawn lineage,
+child result and same-parent native completion/final reply; a signed
+`operator.read` device was denied `operator.write`. Real exact-4B attempt one
+answered a factual question directly (1370 prompt tokens). Attempt two spawned
+mind but invented/repeated an answer instead of relaying the child's result;
+its observed voice conversation requests used 1424, 1745 and **2294** tokens. Attempt three's
+compact ordered rules again answered directly (1238 tokens, independently
+matched by the served model's native template/tokenizer). These are failures,
+not a ten-turn acceptance result. No fourth policy attempt or GPU acceptance
+was run. App same-Chat delivery and the complete ten-turn real-27B run remain
+unqualified.
+
+### Historical frozen40 recovery
+
+The former compact `handoff_to_mind` implementation used `runtime.subagent.run`.
+Installed stock 2026.12.5 rejected its `current-requester` delivery from an
+ordinary tool invocation. That alias has been removed; its denial is historical,
+not a claim that stock `sessions_spawn` is unavailable.
+
+Use the explicit `--historical-frozen40` flag to replay the old 20 Dutch /
+20 English phrases. Set `FROST_VOICE_SMOKE_URL` to the exact served model's
+`/v1` endpoint. Optional
+`FROST_VOICE_SMOKE_OUTPUT` writes the complete responses to a new private evidence
+file. Set `FROST_VOICE_NATIVE_REQUEST_FILE`, not a schema-only fixture:
+it must contain the actual embedded `before_model_request` event, including
+messages, the four tool schemas and exactly one
+`FROST_S2_FROZEN40_PLACEHOLDER` user-message marker.
+The runner retains all forty raw responses even if measured native prompt usage
+exceeds 2000 tokens. It scores the revised recovery rule separately from the
+unchanged historical labels and lax historical answer-versus-handoff rubric.
+Owner-policy routing accepts direct time/date answers grounded in the captured
+native temporal context; `exactToolRoutingScore` separately requires the time
+tool. The frozen template reuses its captured clock across all phrases, so
+these answers do not establish live-clock freshness. Preserve original raw
+scores and publish post-hoc policy audits separately rather than rewriting
+historical evidence.
+Plain text that resembles a tool call is not a tool call; bridge-only output
+is not a handoff. The former 38/40 threshold and compact-handoff requirements
+in that historical report do not establish or gate current S2 qualification.
+Preserve the historical exact-tool 4B/8B scores (14/40 versus 16/40), lax
+scores (23/40 versus 16/40), and later exact-4B recovery's grounded-policy
+10/40 versus strict-tool 6/40 separately.
+
+Stock Tool Search adds `tool_search`, `tool_describe` and `dispatch_action`
+even with a restricted voice allowlist. Disabling it with
+`tools.toolSearch: false` is a **global** setting in the installed stock schema,
+not an agent setting. The disposable CPU capture used that override solely to
+measure the literal four-tool profile; the shared candidate preserves the
+operator's existing catalog configuration. Do not apply a global catalog change
+to the other seven agents or present that isolated four-tool measurement as a
+qualified shared-Gateway profile.
+
+Before activation, qualify effective inventory, app approval delivery, retained
+board receipts and native completion delivery as well as schema validation.
+Source/config controls do not establish deployed behavior.
+
+## Historical gateway and Hermes protocol notes
 
 Written so the next session does not repeat the discovery. Everything below was
 probed against the live services; where a claim is inferred rather than measured
@@ -11,6 +297,27 @@ No addresses, ports or credentials appear in this file. Host and port live in
 nowhere else.
 
 ---
+
+## Dutch and English speech output
+
+The recorded transcription endpoint returns `language: "nl"` or `"en"` from
+the STT result (including Whisper's full language names). Missing or unsupported
+detection is returned as `null`, not guessed from the answer text. Voice turns
+retain this language on their timing context; the chat microphone also passes
+its detected language to the voice controller. Both paths snapshot it for native,
+streaming and buffered speech so later turns cannot change queued chunks.
+The realtime Talk adapter likewise carries the transcript language into its
+turn's synthesis options. Both XTTS request paths send that language instead
+of a fixed English value.
+
+`POST /api/ai/tts` accepts a Dutch or English `language`; an explicit unknown
+value fails with HTTP 400. Omitted language preserves English for existing
+non-transcription callers. This changes speech pronunciation only, not agent
+routing or factual-answer authority. Realtime streams with an enabled-language
+allowlist reject transcripts without verifiable language; legacy unrestricted
+streams retain English when no language metadata is supplied.
+Actual bilingual audio acceptance belongs
+to the S7 live run; offline smoke does not establish perceptual voice quality.
 
 ## Removing a saved Hermes credential
 

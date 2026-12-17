@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
-const { prepareActionRequest } = require('../lib/frostActions');
+const { prepareActionRequest, normaliseActionItems } = require('../lib/frostActions');
 const { createFrostActionStore } = require('../lib/frostActionStore');
 const { CANONICAL_ACTIONS, catalogActionItems } = require('../lib/frostBoardActionCatalog');
 const { settleNativeOrphan } = require('../lib/nativeOrphanReconciliation');
@@ -53,7 +53,23 @@ async function main() {
     const prepared = prepareActionRequest({ board, item: catalogActionItems(board)[0],
       actionType: 'do_now', owner: 'schema-fixture', idempotencyKey: 'schema-observe-control' });
     assert.equal(prepared.error, undefined);
+    assert.equal(prepared.action.agentKey, 'hearth');
+    assert.equal(board.agent_key, 'curator', 'source identity must remain unchanged');
     assert.equal(prepared.action.authorizationMode, 'observe');
+    const altered = { ...catalogActionItems(board)[0],
+      target: { type: 'agent-operation', operation: 'home.control' } };
+    assert.ok(prepareActionRequest({ board, item: altered, actionType: 'send',
+      owner: 'schema-fixture', idempotencyKey: 'schema-altered-owner-control' }).error,
+    'a legacy source cannot inherit unrelated successor operations');
+    const changedLabel = { ...catalogActionItems(board)[0], label: 'Different action' };
+    assert.ok(prepareActionRequest({ board, item: changedLabel, actionType: 'send',
+      owner: 'schema-fixture', idempotencyKey: 'schema-changed-label-control' }).error,
+    'a changed catalog item cannot inherit successor authority');
+    const normalized = normaliseActionItems(catalogActionItems(board)).items[0];
+    const normalizedRequest = prepareActionRequest({ board, item: normalized, actionType: 'send',
+      owner: 'schema-fixture', idempotencyKey: 'schema-normalized-owner-control' });
+    assert.equal(normalizedRequest.error, undefined);
+    assert.equal(normalizedRequest.action.agentKey, 'hearth');
     const store = createFrostActionStore(() => db);
     await db.exec(`ALTER TABLE frost_board_actions DROP CONSTRAINT frost_board_actions_authorization_mode_check;
       ALTER TABLE frost_board_actions ADD CONSTRAINT frost_board_actions_authorization_mode_check
@@ -107,6 +123,7 @@ async function main() {
         actionType: item.immediate ? 'do_now' : 'send',
         owner: 'schema-fixture', idempotencyKey: `canonical-schema-${slug}` });
       assert.equal(requested.error, undefined);
+      assert.equal(requested.action.agentKey, ['curator', 'pulse'].includes(agentKey) ? 'hearth' : agentKey);
       const stored = await store.create(requested.action);
       assert.equal(stored.board_slug, slug);
       assert.equal(stored.authorization_mode, item.immediate ? 'observe' : 'prepare');

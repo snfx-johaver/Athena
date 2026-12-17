@@ -302,6 +302,7 @@ async function main() {
     window: { Frost: { voiceController: pausedSpeech.controller },
       FrostSpeechText: require('../public/js/frost/speechText') },
     handoffSpeechReady: () => pausedSpeech.controller.canPlayBackgroundSpeech(),
+    taskVoiceResponse: async () => 'Done',
     CustomEvent: class { constructor(_type, options) { this.detail = options.detail; } },
     document: { dispatchEvent(event) {
       pausedSpeech.controller.queueBackgroundSpeech(event.detail.text, event.detail);
@@ -580,12 +581,12 @@ async function main() {
 
   for (const start of ['      function sendMessage() {', '      window._frostTryAgentTask = function(text, options) {']) {
     const methodStart = appSource.indexOf(start);
-    const asyncStart = appSource.indexOf('return (async function()', methodStart);
     const submissionStart = appSource.indexOf('beginHandoffChatSubmission()', methodStart);
-    assert(methodStart >= 0 && submissionStart > methodStart && submissionStart < asyncStart,
+    const turnStart = appSource.indexOf('doOpenclawTurn(', methodStart);
+    assert(methodStart >= 0 && submissionStart > methodStart && submissionStart < turnStart,
       'typed and voice native submissions invalidate reports before any asynchronous routing');
-    assert.match(appSource.slice(asyncStart, appSource.indexOf('})().finally(finishHandoffSubmission)', asyncStart) + 44),
-      /\.finally\(finishHandoffSubmission\)/, 'routing holds are released on both success and failure');
+    assert.match(appSource.slice(turnStart, turnStart + 600),
+      /\.finally\(finish\)/, 'routing holds are released on both success and failure');
   }
   assert.deepEqual(await playbackCase('interrupted'), ['failed'], 'interrupted audio cannot acknowledge a report');
   assert.deepEqual(await playbackCase('muted-during-playback'), ['stale'],

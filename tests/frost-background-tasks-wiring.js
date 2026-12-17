@@ -42,30 +42,17 @@ test('both Frost entrypoints load local phrases before their consumers', () => {
   }
 });
 
-test('typed and voice Chat parents stay foreground so only authorized handoff children report back', () => {
+test('typed and voice Chat submissions hand off to OpenClaw without local routing', () => {
   const start = app.indexOf('var nativeInput = { attachments: attachments, draftText: inputEl.value };');
-  const end = app.indexOf("if (useBackgroundTasks && experience === 'chat'", start);
+  const end = app.indexOf("\n      sendBtn.addEventListener('click', sendMessage);", start);
   assert.ok(start >= 0 && end > start);
-  const admission = new Function('useBackgroundTasks', 'experience', 'isExplicitAgentDelegation',
-    'objective', 'attachments', 'inputEl', app.slice(start, end) + 'return nativeInput;');
-  for (const [enabled, experience, delegated, expected] of [
-    [true, 'chat', false, false], [true, 'chat', true, false],
-    [true, 'agent', false, true], [true, 'code', false, true],
-    [false, 'chat', true, false], [false, 'agent', false, false],
-  ]) {
-    const input = admission(enabled, experience, () => delegated, 'A request', [], { value: '' });
-    assert.equal(input.backgroundTask === true, expected,
-      `${experience}, enabled=${enabled}, delegated=${delegated}`);
-  }
-  const voiceStart = app.indexOf('var nativeInput = { attachments: attachments };');
-  const voiceEnd = app.indexOf('var nativeTask = doAgentTask(', voiceStart);
+  assert.match(app.slice(start, end), /doOpenclawTurn\(objective, 'text', 'openclaw'/);
+  assert.doesNotMatch(app.slice(start, end), /doChat\(|doAgentTask\(/);
+  const voiceStart = app.indexOf('window._frostTryAgentTask = function(text, options)');
+  const voiceEnd = app.indexOf('\n      function openNativeBrowser', voiceStart);
   assert.ok(voiceStart >= 0 && voiceEnd > voiceStart);
-  const voiceAdmission = new Function('backgroundTasksOn', 'experience', 'attachments',
-    app.slice(voiceStart, voiceEnd) + 'return nativeInput;');
-  assert.equal(voiceAdmission(true, 'chat', []).backgroundTask, undefined,
-    'explicit voice delegation cannot detach the HEARTH parent for generic background speech');
-  assert.equal(voiceAdmission(true, 'agent', []).backgroundTask, true,
-    'Agent-mode background behavior remains unchanged');
+  assert.match(app.slice(voiceStart, voiceEnd), /doOpenclawTurn\(text, 'voice', 'openclaw'/);
+  assert.doesNotMatch(app.slice(voiceStart, voiceEnd), /doChat\(|doAgentTask\(/);
 });
 
 test('voice and chat controls recognize status, safe single-task cancel, and explicit targets', () => {
@@ -86,7 +73,7 @@ test('task control lists persisted Activity tasks and refuses ambiguous cancella
 });
 
 test('background detaches only after durable task creation and recovery starts', () => {
-  const start = app.indexOf('function doAgentTask(');
+  const start = app.indexOf('function doOpenclawTurn(');
   const end = app.indexOf('\n      function showTyping()', start);
   assert.ok(start >= 0 && end > start);
   const source = app.slice(start, end);
@@ -95,7 +82,6 @@ test('background detaches only after durable task creation and recovery starts',
   const detach = source.indexOf('if (backgroundMode) detachBackgroundTurn()');
   assert.ok(recoveryStart >= 0 && detach > recoveryStart,
     'the client turn is released only after the durable task has a recovery monitor');
-  assert.match(source, /latest\.status === 'completed'[\s\S]*?backgroundPhrase\(objective, latest\.result_summary \? 'generic' : 'noResult', 'complete'\)/);
   assert.match(source, /Background task could not start:/);
 });
 
@@ -129,23 +115,18 @@ test('completed background runs speak their final answer instead of an Activity 
   assert.equal(resultSpeech({ status: 'completed', result_summary: '```json\n{"ok":true}\n```' }), '');
 
   const completionStart = app.indexOf('if (backgroundMode || unconfirmedOutcomeReported) {',
-    app.indexOf('function doAgentTask('));
+    app.indexOf('function doOpenclawTurn('));
   const completionEnd = app.indexOf("document.dispatchEvent(new CustomEvent('frost-response'", completionStart);
   const completion = app.slice(completionStart, completionEnd);
-  assert.match(completion, /backgroundResultSpeech\(latest\)/);
+  assert.match(completion, /taskVoiceResponse\(latest\.id \|\| task\.id/);
   assert.doesNotMatch(completion, /nativeTurn && latest\.result_summary/,
     'background completion speech must not be restricted to native turns');
 });
 
-test('FORGE acknowledges before settings preflight and reuses its durable task bubble', () => {
-  const start = app.indexOf("if (experience === 'code' && forgeCodePath === 'deliver')");
-  const end = app.indexOf('\n          if (experience ===', start + 1);
-  const source = app.slice(start, end);
-  const ack = source.indexOf('forgeAcknowledgement = appendMessage');
-  const preflight = source.indexOf('loadForgeCodeConfig().then');
-  assert.ok(ack >= 0 && preflight > ack,
-    'a slow settings read must not delay the FORGE acknowledgement');
-  assert.match(source, /forgeInput\.acknowledgementElement = forgeAcknowledgement/);
+test('ATHENA reports prerecorded acknowledgement playback', () => {
+  assert.match(voice, /this\._playAcknowledgement\(timing\)/);
+  assert.match(voice, /_audioEvent\(timing, 'ack', 'playback-started', 'ack'\)/);
+  assert.match(voice, /_audioEvent\(timing, 'ack', 'playback-ended', 'ack'\)/);
 });
 
 test('the setting defaults on, persists only a boolean, and is exposed to the UI', () => {
@@ -159,9 +140,7 @@ test('the setting defaults on, persists only a boolean, and is exposed to the UI
   assert.match(adminJs, /config\.backgroundTasksEnabled !== enabled/);
 });
 
-test('flag-off paths retain legacy routing and FORGE still uses its existing endpoints', () => {
-  assert.match(app, /backgroundTasksOn = typeof backgroundTasksEnabled !== 'undefined'[\s\S]*?backgroundTasksEnabled === true/);
-  assert.match(app, /if \(!backgroundTasksOn\) return doAgentTask\(text, 'voice', 'openclaw', signal\)/);
+test('native tasks and FORGE retain their existing endpoints', () => {
   assert.match(app, /window\.snfxCsrfFetch\(forgeEndpoint \|\| '\/api\/frost\/tasks'/);
   assert.match(app, /forgeTask\.action === 'draft'[\s\S]*?\/api\/frost\/forge\/draft/);
   assert.match(app, /forgeTask\.action === 'confirm'[\s\S]*?\/api\/frost\/forge\/confirm/);
@@ -188,9 +167,8 @@ test('native handoffs use concise templates promptly and retain the voice follow
     assert(text.trim().split(/\s+/).length <= 6);
     assert(!text.includes('!'));
   }
-  assert.match(app, /nativeAdmissionText = backgroundPhrase\(objective, 'handoff'\)/);
-  assert.match(app, /setTimeout\(promoteNativeTool, 650\)/);
-  assert.match(app, /setTimeout\(function\(\) \{[\s\S]*?nativeAdmissionText = backgroundPhrase\(objective, 'handoff'\)[\s\S]*?\}, 650\)/);
+  assert.match(voice, /this\._playAcknowledgement\(timing\)/);
+  assert.match(voice, /_audioEvent\(timing, 'ack', 'playback-started', 'ack'\)/);
   assert.match(voice, /if \(result\.spoken > 0 && !result\.stopped\) this\._afterSpeaking\(\)/);
   assert.match(voice, /options\.followUpSeconds \?\? VOICE_CONFIG\.FOLLOW_UP_SECONDS/);
   assert.match(voice, /followUpSeconds \* 1000/);
