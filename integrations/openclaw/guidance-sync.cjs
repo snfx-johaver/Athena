@@ -174,7 +174,7 @@ function verifyCronReadback(before, after, message) {
 }
 
 function communicationCronPatch(job) {
-  const { DOMAIN_SOURCE_GUIDANCE } = require('./frost-core/automations.cjs');
+  const { INSTALLED_NEXUS_COMMUNICATION_GUIDANCE } = require('./frost-core/automations.cjs');
   const declaration = job?.declarationKey || job?.name;
   const role = declaration === 'frost-private-nexus-boards' ? 'nexus'
     : declaration === 'frost-private-hearth-boards' ? 'hearth' : null;
@@ -209,7 +209,7 @@ function communicationCronPatch(job) {
       throw new Error('Missing or ambiguous installed NEXUS board targets; inspect the actual job before migration');
     }
     if (installedBriefs[0] === previousBrief) message = message.replace(previousBrief, brief);
-    const guidance = DOMAIN_SOURCE_GUIDANCE.nexus;
+    const guidance = INSTALLED_NEXUS_COMMUNICATION_GUIDANCE;
     const lines = message.split(/\r?\n/);
     const previousGuidance = guidance.replace('Daily Brief + Tasks', 'Daily Brief + Open Loops');
     const installedGuidance = [guidance, previousGuidance].filter(value => lines.includes(value));
