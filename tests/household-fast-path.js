@@ -87,6 +87,16 @@ function fake(entities, states = {}) {
       'zet de bureau lamp aan', { 'bureau lamp': 'Desk Alpha', lamp: 'Desk Beta' });
   });
 
+  await check('multiword area aliases use the longest whole-word phrase and ignore unrelated prefixes', () => {
+    const aliases = { 'living room': 'Lounge Alpha', living: 'Wrong', 'den': 'Den Beta' };
+    assert.strictEqual(parseIntent('wat is de temperatuur in the living room', aliases).area, 'lounge alpha');
+    assert.strictEqual(parseIntent('wat is de temperatuur in de living', aliases).area, 'wrong');
+    assert.strictEqual(parseIntent('wat is de temperatuur in the living roomy', aliases).area, 'wrong');
+    assert.strictEqual(parseIntent('wat is de temperatuur in de denmark', aliases).area, 'denmark');
+    assert.strictEqual(parseIntent('wat is de temperatuur in the living room', { 'living room': 'Lounge Alpha' }, { lamp: 'X' }).area, 'lounge alpha');
+    assert.strictEqual(parseIntent('zet de lamp aan in the living room', { 'living room': 'Lounge Alpha' }, { lamp: 'X' }), null);
+  });
+
   await check('light on calls exactly one service on the single matched entity', async () => {
     const { options, calls } = fake([{ entity_id: 'light.desk', friendly_name: 'Desk' }]);
     const hit = await createHouseholdFastPath(options)('turn the light on');
