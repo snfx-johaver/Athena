@@ -85,15 +85,18 @@ function registerVoiceProfile(api) {
         || context?.agentId !== 'frost-mind') return;
     const turn = turns.get(turnKey(context));
     const payload = event.payload;
+    const tokenKeys = payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? ['max_tokens', 'max_completion_tokens'].filter(key => Object.hasOwn(payload, key)) : [];
     if (!enabled() || !turn?.prepared || event.runtime !== 'embedded' || event.requestKind !== 'turn'
         || !payload || typeof payload !== 'object' || Array.isArray(payload)
         || !Array.isArray(payload.messages)
         || payload.tools !== undefined && (!Array.isArray(payload.tools) || payload.tools.length)
         || payload.functions !== undefined && (!Array.isArray(payload.functions) || payload.functions.length)
-        || !Number.isSafeInteger(payload.max_tokens) || payload.max_tokens < 1) {
+        || !tokenKeys.length || tokenKeys.some(key => !Number.isSafeInteger(payload[key]) || payload[key] < 1)) {
       throw new Error('Frost greeting requires a verified current request and zero provider-visible tools');
     }
-    return { payload: { ...payload, max_tokens: Math.min(payload.max_tokens, GREETING_MAX_TOKENS),
+    const tokenLimits = Object.fromEntries(tokenKeys.map(key => [key, Math.min(payload[key], GREETING_MAX_TOKENS)]));
+    return { payload: { ...payload, ...tokenLimits,
       messages: [{ role: 'system', content: VOICE_PROMPT }, { role: 'user', content: turn.phrase }] } };
   }, { priority: 1000 });
   api.on('agent_end', (_event, context) => {
