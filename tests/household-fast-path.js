@@ -60,6 +60,14 @@ function fake(entities, states = {}) {
     assert.ok(!calls.some(([name]) => name === 'ha_call_service'));
   });
 
+  await check('a named device with extra words picks the unique fully spoken name', async () => {
+    const { options, calls } = fake([{ entity_id: 'light.office_joris', friendly_name: 'Office Joris' },
+      { entity_id: 'light.joris_iris_1', friendly_name: 'Joris Iris 1' }, { entity_id: 'light.joris_iris_2', friendly_name: 'Joris Iris 2' }]);
+    const hit = await createHouseholdFastPath(options)('turn off the light Joris Iris 1 qa-5122');
+    assert.strictEqual(hit.entityId, 'light.joris_iris_1');
+    assert.strictEqual(calls.filter(([name]) => name === 'ha_call_service').length, 1);
+  });
+
   await check('connector failure falls back instead of throwing', async () => {
     const { options } = fake([]);
     options.listTools = async () => { throw new Error('down'); };
