@@ -746,6 +746,15 @@ substitute: that flag also routes Site RAG. Rollback requires restoring the
 previous Keeper configuration under the same operational controls; no vector
 deletion is implied.
 
+For an isolated acceptance, use a fresh, empty PostgreSQL 17 database with
+pgvector 0.8.x already installed and no existing Keeper schema or public relations.
+In its private test environment, set `KEEPER_TEST_ALLOW_DISPOSABLE=yes`, the
+absolute Unix socket path in `KEEPER_TEST_PG_SOCKET`, and its `keeper_test_*`
+database name in `KEEPER_TEST_DATABASE`, then run
+`node tests/keeper-extensions.js --staging-postgres`. This writes fixture data
+and is never a production check. It tests actual pgvector ranking and separate
+PostgreSQL backend contention; it does not prove a real deployment is quiescent.
+
 `POST /semantic/search` accepts `query` (up to 500 characters) and integer `limit`
 (1-12, default 6). It performs a real pgvector cosine-distance query with
 owner/model/dimension/current-head/status/validity joins **before** ordering and

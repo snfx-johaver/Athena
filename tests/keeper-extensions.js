@@ -322,6 +322,10 @@ async function pagingControls(pool) {
 }
 
 async function main() {
+  if (process.argv.includes('--staging-postgres')) {
+    await require('./helpers/keeper-staging-postgres').runKeeperStagingPostgres();
+    return;
+  }
   if (process.argv.includes('--postgres')) {
     if (process.env.KEEPER_TEST_ALLOW_DISPOSABLE !== 'yes' || !process.env.KEEPER_TEST_DATABASE_URL) {
       throw new Error('Real extension acceptance requires KEEPER_TEST_ALLOW_DISPOSABLE=yes and KEEPER_TEST_DATABASE_URL for a keeper_test_* disposable database');
