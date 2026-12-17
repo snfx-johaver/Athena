@@ -62,6 +62,33 @@ test('counts, missing or duplicate IDs and invalid projections fail closed', () 
   assert.throws(() => snapshot(content, manifest, Buffer.alloc(31)), /32 raw bytes/);
 });
 
+test('complete coverage requires every section and every known field', () => {
+  const content = makeContent();
+  for (const section of content.sections) delete section.unapproved;
+  const fields = [
+    'label', 'visible', 'authOnly', 'sortOrder', 'template', 'title', 'body',
+    'email', 'socials', 'links', 'photo', 'photoAlt', 'roles', 'company', 'navImage',
+  ];
+  const manifest = {
+    complete: true, expectedSections: 19, expectedSourceSections: 19,
+    sections: content.sections.map(({ id }) => ({ id, fields })),
+  };
+  const before = snapshot(content, manifest, key);
+  assert.deepEqual(compare(before, snapshot(content, manifest, key), key), []);
+  content.sections[18].visible = false;
+  assert.deepEqual(compare(before, snapshot(content, manifest, key), key), ['section-18']);
+  const incomplete = structuredClone(manifest);
+  incomplete.sections[0].fields.pop();
+  assert.throws(() => snapshot(content, incomplete, key), /all fields/);
+  const fewer = structuredClone(manifest);
+  fewer.expectedSections = 18;
+  fewer.sections.pop();
+  assert.throws(() => snapshot(content, fewer, key), /all sections/);
+  content.sections[0].unapproved = 'not silently excluded';
+  assert.throws(() => snapshot(content, manifest, key), /Unknown source section field/);
+  assert.throws(() => snapshot(content, { ...manifest, complete: false }, key), /must be true/);
+});
+
 test('authenticated snapshots reject altered data, different keys and different manifests', () => {
   const original = snapshot(makeContent(), makeManifest(), key);
   const tampered = structuredClone(original);

@@ -28,10 +28,15 @@ function validKey(key) {
 
 function manifestSpec(manifest) {
   assert.ok(manifest && typeof manifest === 'object' && !Array.isArray(manifest), 'Invalid manifest');
-  assert.deepEqual(Object.keys(manifest).sort(), ['expectedSections', 'expectedSourceSections', 'sections']);
+  const complete = Object.hasOwn(manifest, 'complete');
+  assert.deepEqual(Object.keys(manifest).sort(), complete
+    ? ['complete', 'expectedSections', 'expectedSourceSections', 'sections']
+    : ['expectedSections', 'expectedSourceSections', 'sections']);
+  if (complete) assert.equal(manifest.complete, true, 'Complete coverage must be true');
   const { expectedSections, expectedSourceSections, sections } = manifest;
   assert.ok(Number.isSafeInteger(expectedSections) && expectedSections > 0, 'Invalid selected section count');
   assert.ok(Number.isSafeInteger(expectedSourceSections) && expectedSourceSections >= expectedSections, 'Invalid source section count');
+  if (complete) assert.equal(expectedSections, expectedSourceSections, 'Complete coverage requires all sections');
   assert.ok(Array.isArray(sections) && sections.length === expectedSections, 'Selected section count mismatch');
   const ids = new Set();
   const selected = sections.map(section => {
@@ -43,10 +48,11 @@ function manifestSpec(manifest) {
     assert.ok(Array.isArray(section.fields) && section.fields.length > 0, 'Section projection must not be empty');
     assert.ok(section.fields.every(field => typeof field === 'string' && FIELDS.has(field)), 'Unknown projection field');
     assert.equal(new Set(section.fields).size, section.fields.length, 'Duplicate projection field');
+    if (complete) assert.equal(section.fields.length, FIELDS.size, 'Complete coverage requires all fields');
     return { id: section.id, fields: [...section.fields].sort() };
   });
   selected.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  return { expectedSections, expectedSourceSections, sections: selected };
+  return { ...(complete ? { complete: true } : {}), expectedSections, expectedSourceSections, sections: selected };
 }
 
 function snapshot(content, manifest, key) {
@@ -59,6 +65,10 @@ function snapshot(content, manifest, key) {
     assert.ok(section && typeof section === 'object' && !Array.isArray(section) &&
       typeof section.id === 'string' && section.id.length > 0, 'Invalid source section');
     assert.ok(!source.has(section.id), 'Duplicate source section ID');
+    if (spec.complete) {
+      assert.ok(Object.keys(section).every(field => field === 'id' || FIELDS.has(field)),
+        'Unknown source section field in complete coverage');
+    }
     source.set(section.id, section);
   }
   const rows = spec.sections.map(({ id, fields }) => {
