@@ -804,7 +804,7 @@ async function thinkingWrites() {
   await failure;
   assert.equal(c.nativeModelWriteError, true, 'Unconfirmed current settings must fence new native turns');
   assert.match(reports.at(-1), /could not be saved/);
-  assert.match(shipped('doAgentTask'), /Promise\.resolve\(historyWriteChain\)\.then[^]*?nativeTurn && nativeModelWriteError[^]*?\/api\/frost\/tasks/);
+  assert.match(shipped('doOpenclawTurn'), /Promise\.resolve\(historyWriteChain\)\.then[^]*?nativeTurn && nativeModelWriteError[^]*?\/api\/frost\/tasks/);
   console.log('ok native thinking writes: serialization, stale-failure fencing, confirmed saves and visible send-blocking failure');
 }
 
@@ -820,7 +820,7 @@ async function forgeArtifactRecovery() {
     currentConversationId: conversationId, browserConversationGeneration: 4, chatInFlight: false,
     document: { createElement: element }, console: { error() {} },
     appendMessage(role, text) { const message = element(); messages.push({ role, text, message }); return message; },
-    doAgentTask(...args) { submissions.push(args); },
+    doOpenclawTurn(...args) { submissions.push(args); },
   };
   vm.runInNewContext(shipped('appendForgeDraftActions') + '\n' + shipped('renderForgeArtifacts'), c);
   const draft = { id: 'draft', agent_id: 'forge', operation: 'implementation.plan', status: 'completed',

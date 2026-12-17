@@ -1145,7 +1145,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.match(message.innerHTML, /delegated reply has not been verified/);
     assert.match(message.innerHTML, /without resending the request/);
     assert.equal(activity.open, true);
-    const callbackStart = source.indexOf('            onSnapshot: function(latest)', source.indexOf('function doAgentTask('));
+    const callbackStart = source.indexOf('            onSnapshot: function(latest)', source.indexOf('function doOpenclawTurn('));
     const callbackEnd = source.indexOf('            onEvent:', callbackStart);
     const callback = source.slice(callbackStart, callbackEnd);
     assert.doesNotMatch(callback, /var nativeTurn\b/, 'Do not shadow the enclosing native-mode flag');

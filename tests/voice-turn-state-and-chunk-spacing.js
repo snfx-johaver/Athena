@@ -222,6 +222,7 @@ async function runRevealSequence(chunks, { audioMs = 120, estimateMs = 120 } = {
   const ctx = {
     currentAudio: null,
     _revealedChunk: false,
+    _audioEvent: () => {},
     onResponse: (piece) => revealed.push(piece),
   };
   ctx._revealSpeechChunk = new Function('text', 'onReveal', revealChunk.body);

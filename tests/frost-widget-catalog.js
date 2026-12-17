@@ -483,8 +483,7 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   }
   assert.match(widgetContext, /system security\|security status/);
   assert.match(widgetContext, /if \(!ids\.length\) return false/);
-  assert.match(app, /window\.SNFXHandleWidgetCommand[\s\S]*?widgetHandled = !!\(widgetResult && widgetResult\.handled\)/);
-  assert.match(app, /if \(widgetHandled\)[\s\S]*?appendMessage\('assistant', widgetResult\.message\)/);
+  assert.match(frost, /tryWidgetTask: \(text\) => \{[\s\S]*?result\?\.handled[\s\S]*?result\.message/);
   assert.match(frost, /const handleWidgetCommand = text =>/);
   assert.match(frost, /if \(isExplicitWidgetCommand\(text\)\) \{[\s\S]*?applyTargetedWidgetCommand\(command, text\)/);
   assert.match(frost, /window\.SNFXHandleWidgetCommand = handleWidgetCommand/);

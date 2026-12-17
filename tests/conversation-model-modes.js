@@ -20,7 +20,7 @@ async function main() {
     setAttribute(name, value) { this[name] = value; },
   };
   const pickerContext = {
-    experience: 'chat', codeModelEntries: [], codeModelError: '', codeModelSelection: '',
+    experience: 'agent', codeModelEntries: [], codeModelError: '', codeModelSelection: '',
     modelSelect: modelPicker, interactionMode: 'agent', currentProvider: 'openclaw', currentModel: '',
     selectedOpenclawModel: '', openclawModelError: '',
     openclawModelEntries: [
@@ -269,7 +269,7 @@ async function main() {
     nativeComposer: { cancelDictation() {}, reset() {}, prepare: () => [] },
     beginHandoffChatSubmission: () => () => {},
     isExplicitBrowserTask: () => false, tryNativeBrowserNavigation: () => null,
-    doAgentTask(text) { submitted.push({ text, session: wakeContext.currentConversationId }); return Promise.resolve({}); },
+    doOpenclawTurn(text) { submitted.push({ text, session: wakeContext.currentConversationId }); return Promise.resolve({}); },
     assistantText: name => name,
     panel, voiceController: controller,
     orb: { style: {}, addEventListener(_name, callback) { launch = callback; } },
@@ -378,13 +378,13 @@ async function main() {
   await closedGreeting;
   assert.equal(briefings.length, 2, 'closing the panel during native open cancels its briefing');
 
-  const dispatchStart = app.indexOf('      function doAgentTask(');
+  const dispatchStart = app.indexOf('      function doOpenclawTurn(');
   const dispatchEnd = app.indexOf("        if (taskRuntime === 'openclaw' && !openclawConfigured)", dispatchStart);
   assert.ok(dispatchStart > 0 && dispatchEnd > dispatchStart);
   const dispatch = app.slice(dispatchStart, dispatchEnd) + 'return taskModel;\n}';
   const refused = [];
   const dispatchContext = {
-    experience: 'chat', codeModelEntries: [], codeModelError: '',
+    experience: 'agent', codeModelEntries: [], codeModelError: '',
     nativeConversationReadOnly: false,
     historyClearGeneration: 0, browserConversationGeneration: 0, currentConversationId: 'conversation-a',
     currentProvider: 'openclaw', interactionMode: 'agent', selectedOpenclawModel: '',
@@ -401,22 +401,26 @@ async function main() {
   for (const surface of ['text', 'voice']) {
     for (const model of ['', 'vllm/local-fixture', 'llama/qwen3.8:27b-q4_K_M', 'custom/model', 'github-copilot/gpt-5-mini']) {
       dispatchContext.selectedOpenclawModel = model;
-      assert.equal(await dispatchContext.doAgentTask('fixture', surface), model);
+      assert.equal(await dispatchContext.doOpenclawTurn('fixture', surface), surface === 'voice' ? '' : model,
+        'voice always uses Auto; typed Agent turns keep the manual model');
     }
     dispatchContext.selectedOpenclawModel = 'vllm/missing';
-    assert.equal(await dispatchContext.doAgentTask('fixture', surface), null);
+    assert.equal(await dispatchContext.doOpenclawTurn('fixture', surface), surface === 'voice' ? '' : null);
   }
-  assert.equal(refused.length, 2);
-  assert.ok(refused.every(message => /No task was started/.test(message)));
+  dispatchContext.experience = 'chat';
+  dispatchContext.selectedOpenclawModel = 'vllm/local-fixture';
+  assert.equal(await dispatchContext.doOpenclawTurn('fixture', 'text'), '', 'Chat always uses Auto');
+  dispatchContext.experience = 'agent';
+  assert.equal(refused.length, 1);  assert.ok(refused.every(message => /No task was started/.test(message)));
   dispatchContext.selectedOpenclawModel = 'vllm/local-fixture';
   dispatchContext.openclawModelError = 'Catalogue offline';
-  assert.equal(await dispatchContext.doAgentTask('fixture', 'text'), null);
+  assert.equal(await dispatchContext.doOpenclawTurn('fixture', 'text'), null);
   dispatchContext.selectedOpenclawModel = '';
-  assert.equal(await dispatchContext.doAgentTask('fixture', 'text'), '', 'Auto does not need the client catalogue');
+  assert.equal(await dispatchContext.doOpenclawTurn('fixture', 'text'), '', 'Auto does not need the client catalogue');
   dispatchContext.experience = 'code';
   dispatchContext.codeModelEntries = [{ id: 'manual/code' }];
   dispatchContext.selectedOpenclawModel = 'manual/code';
-  assert.equal(await dispatchContext.doAgentTask('fixture', 'text'), 'manual/code',
+  assert.equal(await dispatchContext.doOpenclawTurn('fixture', 'text'), 'manual/code',
     'Code validates its own catalogue independently of Chat catalogue failures');
 
   const web = express();
