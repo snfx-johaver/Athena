@@ -80,7 +80,7 @@ async function main() {
   let reads = 0, writes = 0, writeFails = false;
   const store = new Map();
   const receipt = payload => ({ details: { status: 'persisted',
-    slug: `openclaw-pulse-presentation-${payload.boardId}`, agent_key: 'pulse', visibility: 'private' } });
+    slug: `openclaw-hearth-presentation-${payload.boardId}`, agent_key: 'hearth', visibility: 'private' } });
   const tool = createPulseRefreshTool({
     context, store, readFacts: async () => { reads++; return facts; },
     publisher: acting => ({ async execute(_id, payload) {
@@ -112,7 +112,7 @@ async function main() {
   const completed = await invoke(tool);
   assert.equal(completed.details.status, 'partial');
   assert.equal(completed.details.publication, 'persisted');
-  assert.deepEqual(completed.details.receipts.map(item => item.slug), ['openclaw-pulse-presentation-wellbeing-trends']);
+  assert.deepEqual(completed.details.receipts.map(item => item.slug), ['openclaw-hearth-presentation-wellbeing-trends']);
   await invoke(tool);
   assert.equal(reads, 1);
   assert.equal(writes, 1, 'Same-run confirmed receipts must not replay publication');
@@ -167,7 +167,7 @@ async function main() {
   app.post('/api/frost/boards', (req, res) => {
     persisted.push(req.body.boards[0]);
     res.json({ accepted: 1, rejected: 0, results: [{ slug: req.body.boards[0].slug,
-      agent_key: 'pulse', visibility: 'private' }] });
+      agent_key: 'hearth', visibility: 'private' }] });
   });
   const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -193,7 +193,7 @@ async function main() {
     await assert.rejects(tools.presentation_publish_board.execute('unsafe', facts.boards[0]), /requires pulse_boards_refresh/);
     assert.equal(sourceReads, 0); assert.equal(persisted.length, 0);
     const refreshed = await invoke(tools.pulse_boards_refresh);
-    assert.deepEqual(refreshed.details.receipts.map(item => item.slug), ['openclaw-pulse-presentation-wellbeing-trends']);
+    assert.deepEqual(refreshed.details.receipts.map(item => item.slug), ['openclaw-hearth-presentation-wellbeing-trends']);
     assert.equal(sourceReads, 1); assert.equal(persisted.length, 1);
     for (const board of persisted) {
       assert.equal(board.metadata.runId, runId);

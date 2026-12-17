@@ -867,11 +867,11 @@ const snapshot = {
     second.slug = 'openclaw-grid-presentation-graphs-insights';
     second.metadata.executive.items.push({ id: 'topology', type: 'issue', title: 'Review topology', status: 'blocked' });
     const result = agentBoardSummary('grid', { boards: { boards: [first, second] } }, now);
-    assert.deepEqual(Array.from(result.products, product => product.title), ['Actions', 'AI Health']);
+    assert.deepEqual(Array.from(result.products, product => product.title), ['Actions', 'AI Health', 'Security Posture', 'Risk Watch']);
     assert.equal(result.reports.length, 1);
     assert.equal(result.reports[0].board.slug, 'openclaw-grid-presentation-actions');
     assert.equal(result.open, 2);
-    assert.equal(result.missing, 1, 'the unpublished AI Health product is the only missing one');
+    assert.equal(result.missing, 3, 'only the Actions product is published');
     assert.equal(result.reports[0].sources, 1);
   });
   await check('merged GRID widget follow-ups retain real source identities, checksums and bound action navigation', async () => {
@@ -1025,7 +1025,8 @@ const snapshot = {
     assert.equal(rows('nexus', data).Briefings, 1);
     assert.equal(rows('hearth', data).Briefings, 1);
     assert.equal(agentBoardSummary('nexus', data).products.some(product => product.id === 'communication'), false);
-    assert.equal(agentBoardSummary('hearth', data).products.length, 0);
+    assert.deepEqual(Array.from(agentBoardSummary('hearth', data).products, product => product.id),
+      ['wealth-risk', 'ai-spend', 'wellbeing-trends']);
     assert.match(CATALOG.find(item => item.agentKey === 'nexus').description, /family Mail, Calendar, OneDrive and To Do/);
     assert.doesNotMatch(CATALOG.find(item => item.agentKey === 'hearth').description, /channel readiness/);
     let opened;
