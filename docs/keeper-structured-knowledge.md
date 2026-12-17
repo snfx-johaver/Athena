@@ -735,10 +735,9 @@ vectors remain. Repeat deliberately; no Site RAG table or setting is changed.
 This lock is per vector, **not** a durable maintenance gate: writers may run
 between vectors or after a batch, and other data sources can change visibility.
 An empty batch is not an enduring coverage proof. Before any real activation,
-obtain a fresh verified checkpoint, coordinator-controlled quiescence of all
-writers and indexers, independently verify eligible current coverage and
-provider behavior, and obtain explicit coordinator clearance. Only then,
-configuring the same target variables plus
+obtain a fresh verified restorable checkpoint, coordinate quiescence of all
+writers and indexers, and verify eligible current coverage and provider behavior.
+Then configuring the same target variables plus
 `KEEPER_EMBEDDING_TARGET_ACTIVATE=true` in the application's environment
 activates the generation for Keeper search and automatic indexing; this switch
 does not itself verify coverage or quiescence. Do not enable the shared dedicated-embedding flag as a
