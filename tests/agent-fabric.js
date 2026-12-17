@@ -1193,6 +1193,19 @@ function memoryRepository() {
     assert.equal(next.ok, true, 'a stale unknown outcome must not deadlock the conversation');
     assert.equal(stored.status, 'failed');
     assert.equal(stored.error_code, 'native_turn_released');
+    for (const code of ['native_continuation_unavailable', 'native_continuation_failed', 'native_continuation_aborted']) {
+      for (const task of repository.tasks.values()) {
+        if (['queued', 'running'].includes(task.status) && !task.error_code) task.status = 'completed';
+      }
+      const yielded = await service.createTask(input(), 'alice');
+      const row = repository.tasks.get(yielded.task.id);
+      row.status = 'running';
+      row.error_code = code;
+      row.updated_at = new Date(Date.now() - 60000).toISOString();
+      const after = await service.createTask(input(), 'alice');
+      assert.equal(after.ok, true, `a stale ${code} turn must not block the conversation`);
+      assert.equal(row.status, 'failed');
+    }
   });
 
   await check('native answer deltas are task-scoped transient SSE events, never persisted or wildcard-broadcast', async () => {
