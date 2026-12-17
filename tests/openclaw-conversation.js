@@ -346,6 +346,21 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1, kind);
     }
   });
+  await check('a receiptless hook-handled visible reply is accepted only with the live-chat opt-in', async () => {
+    const session = { key: 'agent:frost-mind:s', sessionId: 'sid', lifecycleRevision: 'l', sessionModelRevision: 'm' };
+    const request = async method => method === 'sessions.describe' ? { session }
+      : { runId: 'r1', status: 'ok', terminalReply: { disposition: 'visible', text: 'Het is 8 graden.' } };
+    const binding = { sessionKey: session.key, agentId: 'frost-mind', runId: 'r1', sessionId: 'sid' };
+    const strict = await readSettledConversationOutcome(request, binding);
+    assert.notEqual(strict.status, 'reply_observed');
+    const live = await readSettledConversationOutcome(request, { ...binding, allowUnreceipted: true });
+    assert.equal(live.status, 'reply_observed');
+    assert.equal(live.text, 'Het is 8 graden.');
+    const foreign = await readSettledConversationOutcome(
+      async m => m === 'sessions.describe' ? { session } : { runId: 'other', status: 'ok',
+        terminalReply: { disposition: 'visible', text: 'x' } }, { ...binding, allowUnreceipted: true });
+    assert.notEqual(foreign.status, 'reply_observed');
+  });
   await check('background turns retain the authenticated source agent without accepting caller identity', async () => {
     const conversationId = '00000000-0000-4000-8000-000000000001';
     const readConversation = async (owner, id) => owner === 'alice' && id === conversationId
