@@ -19,6 +19,16 @@ const SESSION_TOOLS = Object.freeze([
 const COMMON_TOOLS = ['keeper_semantic_search', 'keeper_entities_search', 'keeper_graph_traverse',
   'presentation_catalog', 'presentation_publish_board', 'presentation_present_widget',
   'web_search', 'web_fetch'];
+const DOMAIN_TOOLS = Object.freeze({
+  grid: ['infrastructure_inspect', 'frost_health_inspect', 'grid_finding_submit',
+    'unifi_network__read', 'unifi_network__manage', 'unifi_protect__read', 'unifi_protect__configure', 'unifi_camera_widget'],
+  hearth: ['hearth_assist', 'pulse_boards_refresh'],
+  atlas: ['envoy_queue_inspect', 'communication_read', 'messaging_draft', 'messaging_send',
+    'signal_history_read', 'outlook_mail_read', 'outlook_mail_write',
+    'outlook_calendar_read', 'outlook_calendar_write'],
+  nexus: ['nexus_brief_inspect'], forge: ['repository_inspect'],
+  keeper: ['keeper_board_snapshot', 'keeper_board_publish'],
+});
 
 function record(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`);
@@ -122,6 +132,9 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
     assertAvailable(primary, modelCatalogs?.[id], id);
     return { primary, fallbacks: [] };
   }
+  const knownGrantedTools = union(Object.values(old).flatMap(entry =>
+    [entry?.tools?.allow, entry?.tools?.alsoAllow, ...Object.values(entry?.tools?.byProvider || {})
+      .flatMap(policy => [policy?.allow, policy?.alsoAllow])]));
   for (const id of ['frost-voice', 'frost-mind', ...PERSONAS.map(persona => persona.id)]) {
     const donors = Object.entries(old).filter(([owner]) => owner === id || MERGED_OWNERS[owner] === id
       || id === 'frost-mind' && owner === 'main')
@@ -183,19 +196,17 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
     }
     entries[id] = entry;
   }
-  const domainTools = {
-    grid: ['infrastructure_inspect', 'frost_health_inspect', 'grid_finding_submit',
-      'unifi_network__read', 'unifi_network__manage', 'unifi_protect__read', 'unifi_protect__configure', 'unifi_camera_widget'],
-    hearth: ['hearth_assist', 'pulse_boards_refresh'],
-    atlas: ['envoy_queue_inspect', 'communication_read', 'messaging_draft', 'messaging_send',
-      'signal_history_read', 'outlook_mail_read', 'outlook_mail_write',
-      'outlook_calendar_read', 'outlook_calendar_write'],
-    nexus: ['nexus_brief_inspect'], forge: ['repository_inspect'],
-    keeper: ['keeper_board_snapshot', 'keeper_board_publish'],
-  };
-  for (const [id, names] of Object.entries(domainTools)) {
+  for (const [id, names] of Object.entries(DOMAIN_TOOLS)) {
     entries[id].tools.allow = union([entries[id].tools.allow, names]);
   }
+  const mind = entries['frost-mind'];
+  const mindAllowed = new Set(union([mind.tools.allow,
+    ...Object.values(mind.tools.byProvider || {}).flatMap(policy => [policy?.allow, policy?.alsoAllow])]));
+  mind.tools.deny = union([mind.tools.deny,
+    union([knownGrantedTools, ...Object.values(DOMAIN_TOOLS)])
+      .filter(name => !mindAllowed.has(name))]);
+  delete mind.tools.allow;
+  mind.subagents.delegateToolsTo = PERSONAS.map(persona => persona.id);
   config.agents.entries = entries;
   config.agents.ownership = 'explicit';
   config.bindings = (config.bindings || []).map(binding => ({
