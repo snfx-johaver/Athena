@@ -25,7 +25,16 @@ function createChatHistoryRepository(pool) {
     const { rows: tasks } = await client.query(
       `SELECT t.id, t.correlation_id, t.agent_id,
               t.repository_context->'nativeAgent'->>'runId' AS native_run_id,
-              r.result_summary, r.completed_at
+              r.result_summary, r.completed_at,
+              (t.status = 'completed'
+                AND t.repository_context->>'answerSource' = 'greeting-template-v1'
+                AND EXISTS (
+                SELECT 1 FROM frost_agent_events e WHERE e.task_id = t.id
+                  AND e.event_type = 'task.template_answer'
+                  AND e.metadata->>'runId' = r.id::text
+                  AND e.metadata->>'reservedRunId' = t.repository_context->'nativeAgent'->>'runId'
+                  AND e.metadata->>'answerSource' = 'greeting-template-v1'
+              )) AS template_answer
        FROM frost_agent_tasks t
        JOIN frost_chat_conversations c ON c.id::text = t.repository_context->'nativeAgent'->>'conversationId'
          AND c.owner = t.owner
@@ -42,20 +51,45 @@ function createChatHistoryRepository(pool) {
          AND char_length(btrim(r.result_summary)) BETWEEN 1 AND 20000
          AND t.result_summary = r.result_summary
          AND (SELECT count(*) FROM frost_agent_runs all_runs WHERE all_runs.task_id = t.id) = 1
-         AND EXISTS (
+         AND (EXISTS (
            SELECT 1 FROM frost_agent_events e WHERE e.task_id = t.id
              AND e.event_type = 'task.native_projection'
              AND e.metadata->'nativeSubmission'->>'state' = 'terminal'
              AND e.metadata->'nativeSubmission'->>'runId' = t.repository_context->'nativeAgent'->>'runId'
-         )
+         ) AND NOT EXISTS (
+           SELECT 1 FROM frost_agent_events e WHERE e.task_id = t.id
+             AND e.event_type = 'task.template_answer'
+             AND e.metadata->>'runId' = r.id::text
+             AND e.metadata->>'reservedRunId' = t.repository_context->'nativeAgent'->>'runId'
+             AND e.metadata->>'answerSource' = 'greeting-template-v1'
+         ) OR (
+           t.status = 'completed'
+           AND t.repository_context->>'answerSource' = 'greeting-template-v1'
+           AND EXISTS (
+             SELECT 1 FROM frost_agent_events e WHERE e.task_id = t.id
+               AND e.event_type = 'task.template_answer'
+               AND e.metadata->>'runId' = r.id::text
+               AND e.metadata->>'reservedRunId' = t.repository_context->'nativeAgent'->>'runId'
+               AND e.metadata->>'answerSource' = 'greeting-template-v1'
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM frost_agent_events e WHERE e.task_id = t.id
+               AND e.event_type = 'task.native_projection'
+               AND e.metadata->'nativeSubmission'->>'state' = 'terminal'
+               AND e.metadata->'nativeSubmission'->>'runId' = t.repository_context->'nativeAgent'->>'runId'
+           )
+         ))
        ORDER BY r.completed_at, t.id`,
       [conversationId, owner, taskId, UUID_RE.source],
     );
     const messages = [];
     for (const task of tasks) {
-      const metadata = { mode: 'agent', runtimeId: 'openclaw', agentId: task.agent_id,
-        taskId: task.id, turnId: task.correlation_id, nativeRunId: task.native_run_id,
-        nativeRootResponse: true };
+      const metadata = task.template_answer
+        ? { mode: 'agent', runtimeId: 'athena-template', agentId: task.agent_id,
+          taskId: task.id, turnId: task.correlation_id, answerSource: 'greeting-template-v1' }
+        : { mode: 'agent', runtimeId: 'openclaw', agentId: task.agent_id,
+          taskId: task.id, turnId: task.correlation_id, nativeRunId: task.native_run_id,
+          nativeRootResponse: true };
       const matching = await client.query(
         `SELECT id, conversation_id, owner, role, content, metadata, created_at
          FROM frost_chat_messages WHERE id = $1 OR
@@ -65,7 +99,7 @@ function createChatHistoryRepository(pool) {
       function verify(row) {
         if (row.owner !== owner || row.conversation_id !== conversationId || row.role !== 'assistant'
             || row.metadata?.taskId !== task.id || row.content !== task.result_summary
-            || row.metadata?.mode !== 'agent' || row.metadata?.runtimeId !== 'openclaw'
+            || row.metadata?.mode !== 'agent' || row.metadata?.runtimeId !== metadata.runtimeId
             || row.metadata?.agentId != null && row.metadata.agentId !== task.agent_id
             || row.metadata?.nativeRunId != null && row.metadata.nativeRunId !== task.native_run_id
             || row.metadata?.turnId != null && row.metadata.turnId !== task.correlation_id) {
@@ -77,8 +111,9 @@ function createChatHistoryRepository(pool) {
       if (matching.rows.length) {
         verify(matching.rows[0]);
         message = matching.rows[0];
-        if (message.metadata.nativeRootResponse !== true
-            || message.metadata.nativeRunId !== task.native_run_id
+        if (message.metadata.nativeRootResponse !== metadata.nativeRootResponse
+            || message.metadata.nativeRunId !== metadata.nativeRunId
+            || message.metadata.answerSource !== metadata.answerSource
             || message.metadata.turnId !== task.correlation_id
             || message.metadata.agentId !== task.agent_id
             || new Date(message.created_at).getTime() !== new Date(task.completed_at).getTime()) {

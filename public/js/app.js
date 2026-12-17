@@ -13591,7 +13591,8 @@
                 } else {
                   taskMessage.innerHTML = formatMarkdown(body, 'assistant');
                 }
-                if (nativeTurn) {
+                var templateReply = latest.repository_context?.answerSource === 'greeting-template-v1';
+                if (nativeTurn && !templateReply) {
                   const replyMedia = latest.repository_context?.nativeReplyMedia;
                   if (replyMedia?.length && !latest.result_summary) taskMessage.innerHTML = '';
                   window.SNFXNativeReplyMedia.append(taskMessage, {
@@ -13600,11 +13601,11 @@
                     nativeRunId: latest.repository_context.nativeAgent.runId,
                   });
                 }
-                if (nativeTurn) taskMessage.appendChild(document.createElement('br'));
-                if (nativeActivity) {
+                if (nativeTurn && !templateReply) taskMessage.appendChild(document.createElement('br'));
+                if (nativeActivity && !templateReply) {
                   taskMessage.appendChild(nativeActivity);
                   nativeActivity.finishLive(latest.status);
-                } else if (nativeTurn) window.SNFXNativeExecutionDetails.append(taskMessage, {
+                } else if (nativeTurn && !templateReply) window.SNFXNativeExecutionDetails.append(taskMessage, {
                   taskId: latest.id || task.id, runtimeId: 'openclaw', nativeRootResponse: true,
                 });
                 if (nativeTurn && taskExperience === 'code' && codeWorkspace) {

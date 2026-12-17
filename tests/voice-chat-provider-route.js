@@ -234,7 +234,7 @@ ok(!/\.surface\b|'provider' in req\.body|getVoiceChatRoute|getCloudProvider|VOIC
   'a retained branch would reintroduce the legacy 37.56 s routed path');
 
 ok(/runOpenclawConversation\(\{[^]*?agentId: 'frost-mind'/.test(NATIVE_CHAT_ROUTE),
-  'every turn binds to the native frost-mind conversation');
+  'non-template turns bind to the native frost-mind conversation');
 
 ok(!/runOpenclawTalkTurn|provider === 'openclaw-talk'/.test(SERVER_JS),
   'the legacy Talk dispatch branch no longer exists in server.js');
@@ -262,8 +262,8 @@ ok(/getVoiceChatRoute\b/.test(SERVER_JS)
 // ---------------------------------------------------------------------------
 console.log('\n3. X-SNFX-AI-Label reports the backend actually used');
 // ---------------------------------------------------------------------------
-ok(/res\.setHeader\('X-SNFX-AI-Label', 'OpenClaw \/ frost-mind'\)/.test(NATIVE_CHAT_ROUTE),
-  'the native route labels its response as OpenClaw / frost-mind');
+ok(/res\.setHeader\('X-SNFX-AI-Label', greeting \? 'Athena \/ greeting template' : 'OpenClaw \/ frost-mind'\)/
+  .test(NATIVE_CHAT_ROUTE), 'native and template answers carry distinct backend labels');
 
 // ---------------------------------------------------------------------------
 console.log('\n4. native Admin retains speech but retires legacy voice chat selection');

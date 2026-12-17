@@ -166,7 +166,7 @@ const row = {
       'every turn binds to native frost-mind without a client routing call: ' + JSON.stringify(fixture));
   }
   assert.match(server, /validateModel: validateOpenclawModel/);
-  assert.match(server, /setHeader\('X-SNFX-AI-Label', 'OpenClaw \/ frost-mind'\)/);
+  assert.match(server, /setHeader\('X-SNFX-AI-Label', greeting \? 'Athena \/ greeting template' : 'OpenClaw \/ frost-mind'\)/);
   assert.match(server, /copilotAuthManager\.cancelOwner\(req\.sessionID\)/);
   assert.match(server, /name: 'copilotAuth', fn: \(\) => copilotAuthManager\.stop\(\)/);
   console.log('OpenClaw model catalogue, failures, cancellation and routing controls passed');

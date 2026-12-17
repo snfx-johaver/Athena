@@ -402,6 +402,7 @@ async function httpTurnFixture(options = {}) {
     },
     executionVisibility: () => ({}),
     setExecutionVisibilityHeaders: () => {},
+    greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
     mcpContentChunk: require('../lib/mcpToolLoop').contentChunk,
     aiLimiter: (req, res, next) => next(),
     requireAuth: (req, res, next) => next(),

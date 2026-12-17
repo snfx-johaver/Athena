@@ -150,6 +150,62 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
+  await check('pure Chat greetings use a local template without submitting a native turn', async () => {
+    const f = fixture({ agentId: 'frost-mind' });
+    const native = f.task.repository_context.nativeAgent;
+    native.binding = 'native-chat-turn-v1';
+    native.agentId = 'frost-mind';
+    native.envelope = { experience: 'chat' };
+    f.task.objective = 'Hallo!';
+    const result = await f.run();
+    assert.equal(result.text, 'Hallo!');
+    assert.equal(result.protocol, 'athena-template-v1');
+    assert.deepEqual(result.nativeSubmission, { runId: native.runId, state: 'not_submitted' });
+    assert.equal(f.calls.length, 0);
+
+    for (const [objective, answer] of [['Hoi Frost', 'Hallo!'], ['Good morning', 'Hello!']]) {
+      const greeting = fixture({ agentId: 'frost-mind' });
+      Object.assign(greeting.task.repository_context.nativeAgent, {
+        binding: 'native-chat-turn-v1', agentId: 'frost-mind', envelope: { experience: 'chat' },
+      });
+      greeting.task.objective = objective;
+      assert.equal((await greeting.run()).text, answer);
+      assert.equal(greeting.calls.length, 0, objective);
+    }
+
+    for (const objective of ['Hallo, wat is de tijd?', 'Hallo frost, hoe gaat het?', 'hello there']) {
+      const other = fixture({ agentId: 'frost-mind' });
+      Object.assign(other.task.repository_context.nativeAgent, {
+        binding: 'native-chat-turn-v1', agentId: 'frost-mind', envelope: { experience: 'chat' },
+      });
+      other.task.objective = objective;
+      assert.equal((await other.run()).text, 'Runtime-owned reply');
+      assert.ok(other.calls.some(call => call.method === 'chat.send'));
+    }
+    const attached = fixture({ agentId: 'frost-mind' });
+    Object.assign(attached.task.repository_context.nativeAgent, {
+      binding: 'native-chat-turn-v1', agentId: 'frost-mind', envelope: { experience: 'chat' },
+      attachments: [{ type: 'text', content: 'fixture' }],
+    });
+    attached.task.objective = 'Hallo';
+    await attached.run();
+    assert.ok(attached.calls.some(call => call.method === 'chat.send'));
+
+    for (const variant of ['background', 'handoff', 'parent', 'model', 'scope', 'other-agent']) {
+      const other = fixture({ agentId: 'frost-mind' });
+      const binding = other.task.repository_context.nativeAgent;
+      Object.assign(binding, { binding: 'native-chat-turn-v1', agentId: 'frost-mind',
+        envelope: { experience: 'chat' } });
+      other.task.objective = 'Hallo';
+      if (variant === 'background') binding.executionMode = 'background';
+      if (variant === 'handoff') binding.chatHandoff = { sourceTaskId: 'fixture' };
+      if (variant === 'parent') other.task.parent_task_id = 'fixture';
+      if (variant === 'model') other.task.repository_context.chatModel = 'local/explicit';
+      if (variant === 'scope') binding.capabilityScope = {};
+      if (variant === 'other-agent') binding.agentId = 'main';
+      assert.notEqual((await other.run()).protocol, 'athena-template-v1', variant);
+    }
+  });
   await check('new native task sessions retain the selected Frost experience category', async () => {
     const f = fixture({ describe: { session: null } });
     f.task.repository_context.nativeAgent.envelope = { experience: 'agent' };
