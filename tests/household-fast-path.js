@@ -91,10 +91,18 @@ function fake(entities, states = {}) {
     const aliases = { 'living room': 'Lounge Alpha', living: 'Wrong', 'den': 'Den Beta' };
     assert.strictEqual(parseIntent('wat is de temperatuur in the living room', aliases).area, 'lounge alpha');
     assert.strictEqual(parseIntent('wat is de temperatuur in de living', aliases).area, 'wrong');
-    assert.strictEqual(parseIntent('wat is de temperatuur in the living roomy', aliases).area, 'wrong');
+    assert.strictEqual(parseIntent('wat is de temperatuur in the living roomy', aliases), null);
     assert.strictEqual(parseIntent('wat is de temperatuur in de denmark', aliases).area, 'denmark');
     assert.strictEqual(parseIntent('wat is de temperatuur in the living room', { 'living room': 'Lounge Alpha' }, { lamp: 'X' }).area, 'lounge alpha');
     assert.strictEqual(parseIntent('zet de lamp aan in the living room', { 'living room': 'Lounge Alpha' }, { lamp: 'X' }), null);
+  });
+
+  await check('a configured area alias with an unrecognised trailing area fails closed without a service call', async () => {
+    const f = fake([{ entity_id: 'light.office_joris', friendly_name: 'Office Joris' }]);
+    const run = createHouseholdFastPath({ ...f.options, areaAliases: () => ({ kantoor: 'Office Joris' }) });
+    assert.strictEqual(await run('zet het licht aan in het kantoor boven'), null);
+    assert.ok(f.calls.length === 0 || !f.calls.some(([name]) => name === 'ha_call_service'));
+    assert.strictEqual((await run('zet het licht aan in het kantoor')).entityId, 'light.office_joris');
   });
 
   await check('light on calls exactly one service on the single matched entity', async () => {
