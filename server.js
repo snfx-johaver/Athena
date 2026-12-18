@@ -38,7 +38,12 @@ const { createKeeperRouter } = require('./lib/keeperRouter');
 const { createKeeperNativeRouter } = require('./lib/keeperNativeRouter');
 const { createKeeperRepository } = require('./migrate/keeperRepository');
 const { createKeeperExtensions } = require('./lib/keeperExtensions');
-const { createKeeperChatContext } = require('./lib/keeperChatContext');
+const {
+  KEEPER_RECALL_TURN_TIMEOUT_MS,
+  buildKeeperRecallMessages,
+  createKeeperChatContext,
+  shouldRecall,
+} = require('./lib/keeperChatContext');
 const { createKeeperGraphSyncService } = require('./lib/keeperGraphSyncService');
 const { createKeeperAthenaEnrichment } = require('./lib/keeperAthenaEnrichment');
 const { createKeeperContentDiscovery, MANUAL_NATIVE_TIMEOUT_MS } = require('./lib/keeperContentDiscovery');
@@ -8738,11 +8743,24 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   }, 4000);
   keepalive.unref?.();
   try {
+    let turnMessages = messages.slice(-13);
+    let turnSignal = signal;
+    let turnTimeoutMs = DIRECT_CHAT_TIMEOUT_MS;
+    if (!greeting && shouldRecall(messages.at(-1).content) && keeperChatContext) {
+      const recallSignal = AbortSignal.any([
+        abort.signal,
+        AbortSignal.timeout(KEEPER_RECALL_TURN_TIMEOUT_MS),
+      ]);
+      const recall = await keeperChatContext(messages.at(-1).content);
+      turnMessages = buildKeeperRecallMessages(turnMessages, recall);
+      turnSignal = recallSignal;
+      turnTimeoutMs = KEEPER_RECALL_TURN_TIMEOUT_MS;
+    }
     const result = greeting ? { ok: true, text: greeting } : await runOpenclawConversation({
       env: getGatewayEnv(), agentId: 'frost-mind', reservedRunId: runId,
       sessionId: `${req.sessionID}:voice:${runId}`, liveRequestKey: req.sessionID,
-      messages: messages.slice(-13),
-      clientVersion: pkg.version, signal,
+      messages: turnMessages, timeoutMs: turnTimeoutMs,
+      clientVersion: pkg.version, signal: turnSignal,
     });
     if (res.destroyed || res.writableEnded || abort.signal.aborted) return;
     if (!result.ok) {

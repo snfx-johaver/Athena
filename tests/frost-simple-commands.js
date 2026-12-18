@@ -49,10 +49,15 @@ function client(text) {
 function chatHandler(run, id) {
   let handler;
   const block = extract(server, "app.post('/api/ai/chat',", "\n});") + '\n});';
+  const keeperChat = require('../lib/keeperChatContext');
   vm.runInNewContext(block, {
     app: { post(_path, ...handlers) { handler = handlers.at(-1); } },
     aiLimiter() {}, requireAuth() {}, AbortController, AbortSignal,
     crypto: { randomUUID: () => id }, DIRECT_CHAT_TIMEOUT_MS: 1000,
+    KEEPER_RECALL_TURN_TIMEOUT_MS: keeperChat.KEEPER_RECALL_TURN_TIMEOUT_MS,
+    shouldRecall: keeperChat.shouldRecall,
+    buildKeeperRecallMessages: keeperChat.buildKeeperRecallMessages,
+    keeperChatContext: null,
     executionVisibility: () => ({}), setExecutionVisibilityHeaders() {},
     bindClientAbandonment: () => () => {}, getGatewayEnv: () => ({}),
     pkg: { version: 'test' }, console, setInterval, clearInterval,

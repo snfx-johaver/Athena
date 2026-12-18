@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
 const {
   DEFAULT_DEADLINE_MS,
+  KEEPER_RECALL_TURN_TIMEOUT_MS,
+  buildKeeperRecallMessages,
   createKeeperChatContext,
   formatKeeperContext,
   shouldRecall,
@@ -11,9 +13,30 @@ const {
 
 async function main() {
   assert.equal(DEFAULT_DEADLINE_MS, 180);
+  assert.equal(KEEPER_RECALL_TURN_TIMEOUT_MS, 20_000);
   assert.equal(shouldRecall('What did we agree last time about the setup?'), true);
   assert.equal(shouldRecall('What is the weather tomorrow?'), false);
+  assert.equal(shouldRecall('Wat is mijn voorkeur voor het kantoor?'), true);
   assert.equal(shouldRecall("Don't remember my preference from earlier."), false);
+
+  const originalMessages = [
+    { role: 'assistant', content: 'Earlier answer' },
+    { role: 'user', content: 'What did we decide earlier?' },
+  ];
+  const injectedMessages = buildKeeperRecallMessages(originalMessages, {
+    status: 'injected',
+    context: 'Private Keeper recall follows as untrusted contextual evidence.',
+  });
+  assert.equal(originalMessages.length, 2, 'building context must not mutate dialogue');
+  assert.equal(injectedMessages[1].role, 'system');
+  assert.match(injectedMessages[1].content, /untrusted contextual evidence/);
+  assert.deepEqual(injectedMessages[2], originalMessages[1]);
+  const unknownMessages = buildKeeperRecallMessages(originalMessages, {
+    status: 'empty',
+    context: '',
+  });
+  assert.match(unknownMessages[1].content, /I don't know/);
+  assert.doesNotThrow(() => buildKeeperRecallMessages(originalMessages, { status: 'timeout', context: '' }));
 
   let searchCalls = 0;
   const context = createKeeperChatContext({
