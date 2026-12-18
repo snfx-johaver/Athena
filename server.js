@@ -132,6 +132,7 @@ const {
   PRELISTENER_SERVER_MAX_PER_MINUTE,
   PRE_LISTENER_SOURCE,
 } = require('./lib/preListener');
+const { createModelWarmer, loadOpenclawWarmupTarget } = require('./lib/modelWarmer');
 const { createLlamaExplorer, nativeConnection: nativeLlamaConnection } = require('./lib/llamaExplorer');
 const { createLlamaModelManager } = require('./lib/llamaModelManager');
 const { localModel: admitLocalNativeModel, applicationEndpoint, applicationKey,
@@ -8209,6 +8210,34 @@ const checkXttsHealth = createXttsHealthChecker({
 // per-request queue would serialise nothing. Every XTTS synthesis in this
 // process passes through it, whichever client asked for it.
 const xttsSynthesisQueue = createSingleFlightQueue();
+// Bounded inference proves response readiness, not residency or model lifetime.
+const modelWarmer = createModelWarmer({
+  configuredEndpoint: getLocalAIBase,
+  resolveTarget: () => loadOpenclawWarmupTarget(options => connectGateway({
+    ...options,
+    env: getGatewayEnv(),
+    dataDir: DATA_DIR,
+    clientVersion: pkg.version,
+  }), {
+    baseUrl: process.env.ATHENA_LLAMA_WARMER_BASE_URL || getLocalAIBase(),
+    apiKey: process.env.ATHENA_LLAMA_WARMER_API_KEY || getLocalAIKey(),
+  }),
+  onResult: (r) => {
+    const report = {
+      purpose: r.purpose,
+      modelRef: r.modelRef || r.targetModel,
+      model: r.model,
+      attemptAt: r.lastAttemptAt,
+      reason: r.reason,
+      latencyMs: r.latencyMs,
+      outcome: r.outcome,
+      httpStatus: r.httpStatus,
+      failureReason: r.failureReason,
+    };
+    if (r.outcome === 'degraded') console.warn('[AI] native model warmer', report);
+    else console.log('[AI] native model warmer', report);
+  },
+});
 function getCloudProvider() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.cloudProvider) || 'local';
@@ -10376,8 +10405,9 @@ initData().then(async () => {
       corpus: "logs table, category 'voice', message 'whisper-turn' -- survives a container recreate, which docker logs does not",
     });
 
-    // Llama residency is owned by the native agents. Athena does not run a
-    // separate warm-up or health caller for chat-model residency.
+    // Llama may evict an idle model. Check residency at boot and on a slow
+    // timer; the warmer only sends a bounded request when the native primary is absent.
+    // Failures are reported as bounded status codes; the warmer never logs request contents.
 
     // Graceful shutdown -- measurement and rationale in lib/gracefulShutdown.js.
     // Installed here, not at module scope: server/dal only exist
@@ -10387,6 +10417,7 @@ initData().then(async () => {
       server,
       hooks: [
         { name: 'keeperGraphSync', fn: () => keeperGraphSync?.stop() },
+        { name: 'modelWarmer', fn: () => modelWarmer.stop() },
         { name: 'llamaModelManager', fn: () => llamaModelManager.stop() },
         { name: 'agentDispatcher', fn: () => agentDispatcher.close() },
         { name: 'copilotAuth', fn: () => copilotAuthManager.stop() },

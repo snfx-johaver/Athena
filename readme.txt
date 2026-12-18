@@ -1706,6 +1706,7 @@ snfx-online/
     aiResponsePolicy.js       Output constraints and vetted publisher authority
     globalRateLimitPolicy.js  Shared global AI request limiter policy and provider-aware retry timing
     writingAssistant.js       Bounded local-model editorial transformations
+    modelWarmer.js            Bounded health/slots/catalogue checks and one-token inference; never claims residency
     llamaConnection.js        Endpoint-bound local model admission and canonical app endpoint/credential resolution
     llamaRuntime.js           Read-only stock llama-server health and slot availability
     llamaExplorer.js          Bounded served catalogue with explicitly unknown residency and metadata
@@ -2386,7 +2387,7 @@ snfx-online/
     uploads-volume.js         Uploads outlive a rebuild; the mount is not optional
     uploads-durability.js     An absent mount refuses the write instead of losing it silently
     ai-chat-options.js        reasoning_effort is always sent; 'none' is not absent
-    model-warmer.js           Retired backend and warmer callers stay absent across source and Compose
+    model-warmer.js           Warm-ups stay harmless when the model server is down
     llama-source.js           Endpoint and credential admission, migration maps, guarded apply/rollback and stock protocol controls
     graceful-shutdown.js      The SIGTERM listener really registers, and a hook that never settles still exits 143 rather than hanging into a SIGKILL
     frost-reasoning-wiring.js server.js still calls the fix; no LAN leak; 0.85 default

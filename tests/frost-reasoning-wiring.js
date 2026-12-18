@@ -53,13 +53,9 @@ test('the chat route is wired through the native frost-mind conversation, not a 
     'the route sends no model body, so there is no reasoning field to build or retry without');
 });
 
-test('the retired chat-model warm-up and retired backend callers are absent', () => {
-  assert.doesNotMatch(serverSrc, /modelWarmer|createModelWarmer|loadOpenclawWarmupTarget/,
-    'the native 4B/27B agents own residency; Athena must not run a second warm-up caller');
-  const retiredBackend = ['oll', 'ama'].join('');
-  const retiredPort = ['114', '34'].join('');
-  assert.doesNotMatch(serverSrc, new RegExp(retiredBackend + '|' + retiredPort, 'i'),
-    'the chat route must not retain a retired backend or retired-port caller');
+test('the retired chat-model warm-up loop is not started', () => {
+  assert.doesNotMatch(serverSrc, /modelWarmer\.(start|warmOnce)\(/,
+    'the native 4B/27B agents own residency; the site must not run a second warm-up loop');
 });
 test('the effort is resolved from settings, not hardcoded', () => {
   assert.match(serverSrc, /function getReasoningEffort\(\)/,

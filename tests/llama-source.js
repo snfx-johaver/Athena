@@ -11,6 +11,7 @@ const { migrateLlamaSettings, migrateLlamaBundle } = require('../lib/llamaSettin
 const { applyLlamaBundle } = require('../lib/llamaSettingsApplicator');
 const { createLlamaExplorer } = require('../lib/llamaExplorer');
 const { createLlamaModelManager } = require('../lib/llamaModelManager');
+const { createModelWarmer } = require('../lib/modelWarmer');
 const { inspect, assertControls } = require('../scripts/check-model-source.cjs');
 
 async function main() {
@@ -351,6 +352,14 @@ async function main() {
   assert.equal(overview.residency.state, 'unavailable');
   assert.ok(calls.every(call => !call.init.method || call.init.method === 'GET'));
   assert.ok(overview.operations.every(row => row.allowed === false));
+  const warmer = createModelWarmer({ resolveTarget: async () => ({ ...provider, model: 'local-model',
+    modelRef: 'llama/local-model' }), fetchImpl });
+  assert.equal((await warmer.warmOnce('startup')).ok, true);
+  assert.equal(warmer.getStatus().lastObservedResidentAt, null);
+  busy = true;
+  const before = calls.length;
+  assert.equal((await warmer.warmOnce()).failureReason, 'llama_slots_busy');
+  assert.ok(calls.slice(before).every(call => call.pathname !== '/v1/chat/completions'));
   const manager = createLlamaModelManager({ fetchImpl: () => assert.fail('Unsupported mutations must not send requests') });
   for (const kind of ['pull', 'copy', 'delete', 'load', 'unload']) {
     await assert.rejects(manager.start({ confirmed: true, kind }), /not_supported/);
@@ -377,6 +386,13 @@ async function main() {
       model: 'local-model', modelRef: 'llama/local-model' };
     const liveExplorer = createLlamaExplorer({ resolveConnection: async () => target });
     assert.equal((await liveExplorer.getOverview()).inventory.models[0].name, target.model);
+    const liveWarmer = createModelWarmer({ resolveTarget: async () => target });
+    assert.equal((await liveWarmer.warmOnce()).ok, true);
+    assert.equal(liveCalls.length, 7);
+    assert.equal(liveCalls.filter(call => call.method === 'POST').length, 1);
+    assert.equal(liveCalls.find(call => call.method === 'POST').url, '/v1/chat/completions');
+    assert.equal(JSON.parse(liveCalls.find(call => call.method === 'POST').body).max_tokens, 1);
+    assert.equal(liveWarmer.getStatus().lastObservedResidentAt, null);
     let resolutions = 0;
     const lookupImpl = async () => [{ address: ++resolutions === 1 ? '127.0.0.1' : '8.8.8.8' }];
     const hostname = 'llama-pin.invalid:' + server.address().port;
@@ -387,7 +403,7 @@ async function main() {
     assert.equal(liveCalls.at(-1).host, hostname, 'The original authority must survive address pinning');
     await assert.rejects(fetchLocalInference('http://' + hostname, '/models', {}, { lookupImpl }), /not_local/);
     assert.equal(resolutions, 2);
-    assert.equal(liveCalls.length, 4, 'A subsequent public DNS answer must be rejected before transport');
+    assert.equal(liveCalls.length, 8, 'A subsequent public DNS answer must be rejected before transport');
   } finally { await new Promise(resolve => server.close(resolve)); }
 
   const checker = fs.readFileSync(require.resolve('../scripts/check-model-source.cjs'), 'utf8');
