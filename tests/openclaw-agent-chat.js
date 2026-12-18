@@ -437,6 +437,7 @@ async function httpTurnFixture(options = {}) {
       error: () => {},
       log: (label, value) => {
         if (label === '[Frost] server chat timing') timingLogs.push(JSON.parse(value));
+        if (label === '[Frost] server chat timing instrumentation failure') timingLogs.push(JSON.parse(value));
       },
     },
     runOpenclawConversation(turn) {
@@ -463,6 +464,7 @@ async function httpTurnFixture(options = {}) {
   const handler = new Function(...Object.keys(dependencies),
     `return async function(req, res) { ${body} };`)(...Object.values(dependencies));
   const app = express();
+  if (options.appLocals) app.locals = options.appLocals;
   app.use(compression());
   app.use(express.json());
   app.post('/', (req, res) => {
@@ -4428,6 +4430,25 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.timingLogs[0].outcome, 'ok');
     assert.strictEqual(outcome.timingLogs[0].earlySse, 'greeting_template');
     assert.strictEqual(outcome.timingLogs[0].recall.status, 'not_recalled');
+  });
+
+  await check('server timing stops after the first three accepted chat turns', async () => {
+    const appLocals = {};
+    for (let position = 1; position <= 4; position++) {
+      const outcome = await httpTurnFixture({ prompt: 'Hallo', appLocals });
+      assert.strictEqual(outcome.status, 200);
+      assert.match(outcome.output, /\[DONE\]/);
+      assert.strictEqual(outcome.timingLogs.length, position <= 3 ? 1 : 0);
+      if (position <= 3) {
+        assert.strictEqual(outcome.timingLogs[0].measurementPosition, position);
+        assert.strictEqual(outcome.timingLogs[0].promptEval.status, 'unavailable');
+        assert.strictEqual(outcome.timingLogs[0].eval.status, 'unavailable');
+      }
+    }
+    const failure = await httpTurnFixture({ appLocals, throwError: true });
+    assert.strictEqual(failure.timingLogs.length, 0);
+    assert.match(failure.output, /OpenClaw is unavailable/);
+    assert.strictEqual(appLocals.serverChatMeasurementTurn, 4);
   });
 
   for (const status of ['empty', 'timeout', 'unavailable']) {

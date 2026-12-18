@@ -8733,7 +8733,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const routeStartedAt = Date.now();
   const locals = req.app?.locals || {};
   const measurementPosition = locals.serverChatMeasurementTurn
-    = (Number.isSafeInteger(locals.serverChatMeasurementTurn) ? locals.serverChatMeasurementTurn : 0) + 1;
+    = Math.min((Number.isSafeInteger(locals.serverChatMeasurementTurn) ? locals.serverChatMeasurementTurn : 0) + 1, 4);
   const greeting = greetingTemplate(messages.at(-1).content);
   setExecutionVisibilityHeaders(res, greeting ? {
     runtimeId: 'athena-template', executionClass: 'template', dataBoundary: 'local',
@@ -8752,6 +8752,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   let recallElapsedMs = null;
   let routePreDispatchMs = null;
   const logServerChatTiming = (details = {}) => {
+    if (measurementPosition > 3) return;
     try {
       const nativeTimings = details.nativeTimings || null;
       const providerProcessingMs = nativeTimings?.providerProcessingMs;
