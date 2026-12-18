@@ -28,7 +28,7 @@ function createChatHistoryRepository(pool) {
               r.result_summary, r.completed_at, t.repository_context->>'answerSource' AS answer_source,
               (t.status = 'completed'
                 AND t.repository_context->>'answerSource' IN ('greeting-template-v1', 'household-fast-path',
-                  'weather-fast-path', 'keeper-recall-template', 'keeper-recall-unknown', 'keeper-recall-unavailable')
+                  'weather-fast-path', 'clock-fast-path', 'keeper-recall-template', 'keeper-recall-unknown', 'keeper-recall-unavailable')
                 AND EXISTS (
                 SELECT 1 FROM frost_agent_events e WHERE e.task_id = t.id
                   AND e.event_type = 'task.template_answer'
@@ -63,11 +63,11 @@ function createChatHistoryRepository(pool) {
              AND e.metadata->>'runId' = r.id::text
              AND e.metadata->>'reservedRunId' = t.repository_context->'nativeAgent'->>'runId'
              AND e.metadata->>'answerSource' IN ('greeting-template-v1', 'household-fast-path',
-               'weather-fast-path', 'keeper-recall-template', 'keeper-recall-unknown', 'keeper-recall-unavailable')
+               'weather-fast-path', 'clock-fast-path', 'keeper-recall-template', 'keeper-recall-unknown', 'keeper-recall-unavailable')
          ) OR (
            t.status = 'completed'
            AND t.repository_context->>'answerSource' IN ('greeting-template-v1', 'household-fast-path',
-             'weather-fast-path', 'keeper-recall-template', 'keeper-recall-unknown', 'keeper-recall-unavailable')
+             'weather-fast-path', 'clock-fast-path', 'keeper-recall-template', 'keeper-recall-unknown', 'keeper-recall-unavailable')
            AND EXISTS (
              SELECT 1 FROM frost_agent_events e WHERE e.task_id = t.id
                AND e.event_type = 'task.template_answer'
