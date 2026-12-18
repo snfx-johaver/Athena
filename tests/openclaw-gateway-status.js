@@ -691,7 +691,37 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
   await check('/api/ai/chat: native and template responses have distinct labels', () => {
     const start = serverJs.indexOf("app.post('/api/ai/chat'");
     const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/frost/voice/events'", start));
-    assert.match(route, /X-SNFX-AI-Label', greeting \? 'Athena \/ greeting template' : 'OpenClaw \/ frost-mind'/);
+    const labelStart = route.indexOf("res.setHeader('X-SNFX-AI-Label'");
+    assert.notStrictEqual(labelStart, -1, 'chat label header not found');
+    const labelEnd = route.indexOf(';', labelStart);
+    assert.notStrictEqual(labelEnd, -1, 'chat label header statement is incomplete');
+    const statement = route.slice(labelStart, labelEnd + 1);
+    function assertLabels(source) {
+      for (const [greeting, recallTemplate, expected] of [
+        [false, false, 'OpenClaw / frost-mind'],
+        [true, false, 'Athena / greeting template'],
+        [false, true, 'Athena / Keeper recall template'],
+        [true, true, 'Athena / greeting template'],
+      ]) {
+        const headers = {};
+        vm.runInNewContext(source, {
+          greeting,
+          recallTemplate,
+          res: { setHeader: (name, value) => { headers[name] = value; } },
+        });
+        assert.strictEqual(headers['X-SNFX-AI-Label'], expected);
+      }
+    }
+    assertLabels(statement);
+    for (const label of [
+      'OpenClaw / frost-mind',
+      'Athena / greeting template',
+      'Athena / Keeper recall template',
+    ]) {
+      const mutated = statement.replace(label, 'incorrect attribution');
+      assert.notStrictEqual(mutated, statement, `missing mutation target: ${label}`);
+      assert.throws(() => assertLabels(mutated), assert.AssertionError);
+    }
   });
 
   await check('/api/ai/chat exposes server-side first-turn timing without browser state', () => {
