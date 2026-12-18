@@ -10376,9 +10376,8 @@ initData().then(async () => {
       corpus: "logs table, category 'voice', message 'whisper-turn' -- survives a container recreate, which docker logs does not",
     });
 
-    // Llama may evict an idle model. Check residency at boot and on a slow
-    // timer; the warmer only sends a bounded request when the native primary is absent.
-    // Failures are reported as bounded status codes; the warmer never logs request contents.
+    // Llama residency is owned by the native agents. Athena does not run a
+    // separate warm-up or health caller for chat-model residency.
 
     // Graceful shutdown -- measurement and rationale in lib/gracefulShutdown.js.
     // Installed here, not at module scope: server/dal only exist
