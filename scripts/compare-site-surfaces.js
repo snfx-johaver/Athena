@@ -33,8 +33,9 @@ async function main(args) {
   }
 }
 
-if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Site surface operation failed; inspect private inputs and source contract (no source values logged).');
+if (require.main === module) main(process.argv.slice(2)).catch(error => {
+  console.error(/^Surface capture failed: [a-zA-Z0-9:-]+$/.test(error.message) ? error.message
+    : 'Site surface operation failed; inspect private inputs and source contract (no source values logged).');
   process.exitCode = 1;
 });
 

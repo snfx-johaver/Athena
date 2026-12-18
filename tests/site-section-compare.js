@@ -309,6 +309,10 @@ test('surface export compares DB rows, document fields and asset bytes without r
     fs.unlinkSync(asset);
     const missingAsset = captureAssets(['/uploads/fixture.png'], dir, key);
     assert.equal(missingAsset[0].reason, 'missing-local-asset');
+    const assetCoverage = compareSurfaces(before, await take(databaseFixture()), key).sourceCoverage.find(source => source.source === 'assets');
+    assert.equal(assetCoverage.after.status, 'partial');
+    assert.equal(assetCoverage.after.capturedObservations, 0);
+    assert.equal(assetCoverage.after.unavailableObservations, 1);
     assert.throws(() => captureAssets(['<img src="/uploads/../content.json">'], dir, key), /unsafe-asset-path/);
     assert.equal(captureAssets(['https://example.test/a.png'], dir, key)[0].reason, 'external-or-embedded-asset');
   } finally { fs.rmSync(dir, { recursive: true }); }
@@ -337,7 +341,22 @@ test('optional media directories preserve bytes but never read non-media setting
     const report = compareSurfaces(before, await take({ downloads }), key);
     assert.deepEqual(report.differences.find(diff => diff.source === 'downloads').changes[0].fields, ['bytes', 'fingerprint']);
     assert.ok(report.unavailable.some(source => source.source === 'downloads' && source.reason === 'non-media-files-not-read'));
+    assert.equal(report.sourceCoverage.find(source => source.source === 'downloads').before.status, 'partial');
     await assert.rejects(() => take({ secrets: dir }), /Unknown file source/);
+  } finally { fs.rmSync(dir, { recursive: true }); }
+});
+
+test('large dependent sources do not overflow the function argument limit', async () => {
+  const root = path.join(__dirname, '..', '.tmp');
+  fs.mkdirSync(root, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(root, 'surface-large-source-'));
+  try {
+    const contentFile = path.join(dir, 'content.json');
+    fs.writeFileSync(contentFile, JSON.stringify({ sections: [{ id: 'command', template: 'command' }] }));
+    const rows = Array.from({ length: 130000 }, (_, i) => ({ key: String(i), value: null }));
+    const result = await capture({ contentFile, publicRoot: dir, repoRoot: path.join(__dirname, '..'),
+      client: databaseFixture({ boardSettings: rows }), key });
+    assert.equal(result.sources.boardSettings.rows.length, rows.length);
   } finally { fs.rmSync(dir, { recursive: true }); }
 });
 
@@ -355,7 +374,7 @@ test('failed database projections roll back and expose no database error values'
       return query(text, values);
     };
     await assert.rejects(() => capture({ contentFile, publicRoot: dir, repoRoot: path.join(__dirname, '..'), client, key }),
-      /^Error: Surface capture failed: database-projection$/);
+      /^Error: Surface capture failed: database-projection:blog:Error$/);
     assert.equal(client.calls.at(-1).text, 'ROLLBACK');
   } finally { fs.rmSync(dir, { recursive: true }); }
 });
