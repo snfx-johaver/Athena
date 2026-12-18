@@ -702,11 +702,57 @@ rechecks current revision identity, assertion status, and validity. Concurrent
 correction/retraction returns 409 and inserts no stale rows.
 
 `005_keeper_extensions.sql` stores immutable revision-keyed pgvector embeddings
-with exact model/dimension identity and a SHA-256 of the complete canonical
+with exact configured model or generation identity, dimensions and a SHA-256 of the complete canonical
 revision/provenance. Revision foreign keys and a `vector_dims` constraint protect
 the SQL boundary independently of client checks. Existing model defaults and
 dimension validation are reused unchanged. Zero vectors are explicitly rejected
 because cosine distance is undefined.
+
+#### Staging a separate embedding generation
+
+Keeper can stage a separate generation without changing Site RAG settings or
+removing existing vectors. Configure `KEEPER_EMBEDDING_TARGET_ENABLED=true`,
+`KEEPER_EMBEDDING_TARGET_URL`, `KEEPER_EMBEDDING_TARGET_MODEL`,
+`KEEPER_EMBEDDING_TARGET_DIMENSIONS` and an operator-chosen unique
+`KEEPER_EMBEDDING_TARGET_GENERATION` **only in the staging command's private
+environment**. The optional `KEEPER_EMBEDDING_TARGET_KEY` is a private provider
+credential. Never put instance values in source or diagnostics. The generation
+name must be new whenever provider weights, preprocessing, endpoint, or any
+other embedding behavior changes; reusing one can silently retain old vectors.
+The stored identity is a hash of the normalized endpoint, model, dimensions
+and generation, not the model name sent to the provider.
+
+After confirming the intended PostgreSQL connection through private `PG*`
+connection configuration (or a private PostgreSQL passfile), set `KEEPER_EMBEDDING_STAGE_DATABASE` to its exact
+database name and `KEEPER_EMBEDDING_STAGE_CONFIRM=stage-one-batch`, then run
+`node scripts/keeper-embedding-stage.js`. Each invocation processes at most ten
+eligible current observations, one transaction at a time. The existing Keeper
+owner row lock is held during generation and insertion, isolating that vector
+from cooperating canonical writers and other index commits; each provider call
+can hold the lock for up to its timeout. Failures are errors and prior committed
+vectors remain. Repeat deliberately; no Site RAG table or setting is changed.
+
+This lock is per vector, **not** a durable maintenance gate: writers may run
+between vectors or after a batch, and other data sources can change visibility.
+An empty batch is not an enduring coverage proof. Before any real activation,
+obtain a fresh verified restorable checkpoint, coordinate quiescence of all
+writers and indexers, and verify eligible current coverage and provider behavior.
+Then configuring the same target variables plus
+`KEEPER_EMBEDDING_TARGET_ACTIVATE=true` in the application's environment
+activates the generation for Keeper search and automatic indexing; this switch
+does not itself verify coverage or quiescence. Do not enable the shared dedicated-embedding flag as a
+substitute: that flag also routes Site RAG. Rollback requires restoring the
+previous Keeper configuration under the same operational controls; no vector
+deletion is implied.
+
+For an isolated acceptance, use a fresh, empty PostgreSQL 17 database with
+pgvector 0.8.x already installed and no existing Keeper schema or public relations.
+In its private test environment, set `KEEPER_TEST_ALLOW_DISPOSABLE=yes`, the
+absolute Unix socket path in `KEEPER_TEST_PG_SOCKET`, and its `keeper_test_*`
+database name in `KEEPER_TEST_DATABASE`, then run
+`node tests/keeper-extensions.js --staging-postgres`. This writes fixture data
+and is never a production check. It tests actual pgvector ranking and separate
+PostgreSQL backend contention; it does not prove a real deployment is quiescent.
 
 `POST /semantic/search` accepts `query` (up to 500 characters) and integer `limit`
 (1-12, default 6). It performs a real pgvector cosine-distance query with
