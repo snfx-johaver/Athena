@@ -57,7 +57,7 @@ export function nativeRequestJourney(task, events) {
   const started = Date.parse(task.created_at);
   const time = event => {
     const at = Date.parse(event.created_at);
-    return Number.isFinite(at) && Number.isFinite(started) ? Math.max(0, at-started) : null;
+    return Number.isFinite(at) && Number.isFinite(started) && at >= started ? at-started : null;
   };
   const dispatchRuns = new Set(events.filter(event => event.event_type === 'task.started')
     .map(event => event.metadata?.runId).filter(Boolean));
@@ -126,11 +126,14 @@ export function nativeRequestJourney(task, events) {
   if (presentation.modern) notes.push(presentation.note
     || 'Native reply state does not verify tool effects or completion of delegated work.');
   else if (audit?.coverageProven !== true) notes.push('Tool coverage is not exhaustive; turn completion is not effect verification.');
+  const outcome = path.find(step => step.id === 'outcome');
   return { taskId: task.id, status: task.status, displayStatus: presentation.label,
-    request: task.title, path, children, notes };
+    request: task.title, path, children, notes,
+    facts: { elapsedMs: outcome?.at ?? null, model: model || null,
+      routeCorrectness: 'unknown', deviceEffects: 'unknown', qualityScore: 'unknown' } };
 }
 
-export function mountFrostRequestFlowWidget(host, signal, { native = false } = {}) {
+export function mountFrostRequestFlowWidget(host, signal, { native = false, onSelect } = {}) {
   const root = document.createElement('section');
   root.className = 'frost-request-flow';
   root.setAttribute('aria-label', native ? 'Conversation request' : 'AI request flow');
@@ -156,6 +159,7 @@ export function mountFrostRequestFlowWidget(host, signal, { native = false } = {
   host.replaceChildren(root);
   let dismissedRequestId = null;
   let generation = 0, destroyed = false, loading = null, lastNativeRender = '', pendingAdmission = false;
+  let currentJourney = null;
   let nativeTasks = [];
   const picker = document.createElement('select');
   picker.className = 'frost-request-flow-picker';
@@ -170,11 +174,57 @@ export function mountFrostRequestFlowWidget(host, signal, { native = false } = {
   evidenceDisclosure.append(evidenceInfo, evidence);
   const handoffs = document.createElement('div');
   handoffs.className = 'frost-request-flow-handoffs';
+  const facts = document.createElement('div');
+  facts.className = 'frost-request-flow-facts';
+  facts.setAttribute('aria-label', 'Observed request facts');
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'frost-request-flow-json';
+  copy.textContent = 'Copy JSON';
+  copy.disabled = true;
+  copy.title = 'Copy the selected native request evidence, including unknowns and limitations.';
+  copy.addEventListener('click', async () => {
+    if (!currentJourney) return;
+    const revision = generation;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(currentJourney, null, 2));
+      if (!destroyed && revision === generation) copy.textContent = 'Copied';
+    } catch (error) {
+      if (destroyed || revision !== generation) return;
+      copy.textContent = 'Copy failed';
+      console.warn('[Frost] Request evidence copy failed:', error);
+    }
+  });
+  const invalidateEvidence = () => {
+    currentJourney = null;
+    copy.disabled = true;
+    copy.textContent = 'Copy JSON';
+    facts.replaceChildren();
+    root.dataset.stale = 'true';
+  };
+  const drawFacts = journey => {
+    facts.replaceChildren();
+    const elapsed = durationLabel(journey.facts.elapsedMs);
+    for (const [label, value, explanation] of [
+      ['Elapsed', elapsed || 'Unknown', 'Observed terminal event since task creation, not model or hop latency.'],
+      ['Model', journey.facts.model || 'Unknown', 'Model reported by native request evidence.'],
+      ['Route', 'Unknown', 'No native expected-route comparison was reported.'],
+      ['Effects', 'Unknown', 'A reply or tool touchpoint does not verify a device state change.'],
+      ['Quality', 'Unknown', 'No measured quality evaluation was reported.'],
+    ]) {
+      const fact = document.createElement('span');
+      fact.tabIndex = 0;
+      fact.title = explanation;
+      fact.textContent = label + ': ' + value;
+      facts.appendChild(fact);
+    }
+  };
   if (native) {
     root.dataset.native = 'true';
     root.insertBefore(picker, track);
     head.append(evidenceDisclosure);
-    root.append(handoffs);
+    head.append(copy);
+    root.append(facts, handoffs);
   }
 
   const drawTrack = detail => {
@@ -192,6 +242,10 @@ export function mountFrostRequestFlowWidget(host, signal, { native = false } = {
       node.style.setProperty('--flow-step', String(index));
       node.setAttribute('role', 'listitem');
       node.title = step.detail || step.label || '';
+      if (native) {
+        node.tabIndex = 0;
+        node.setAttribute('aria-label', `${step.label || step.id}: ${node.title}`);
+      }
       const icon = document.createElement('span');
       icon.className = 'frost-request-flow-icon';
       icon.setAttribute('aria-hidden', 'true');
@@ -221,6 +275,14 @@ export function mountFrostRequestFlowWidget(host, signal, { native = false } = {
     if (!id || loading === id) return;
     const revision = ++generation;
     loading = id;
+    if (currentJourney?.taskId !== id) {
+      invalidateEvidence();
+      track.replaceChildren();
+      handoffs.replaceChildren();
+      request.textContent = nativeTasks.find(task => task.id === id)?.title || 'Request text unavailable.';
+      status.textContent = 'Loading evidence';
+    }
+    onSelect?.(id);
     try {
       const payloads = await Promise.all(['', '/events'].map(async suffix => {
         const response = await fetch('/api/frost/tasks/' + encodeURIComponent(id) + suffix, { cache: 'no-store', signal });
@@ -234,11 +296,16 @@ export function mountFrostRequestFlowWidget(host, signal, { native = false } = {
       const signature = JSON.stringify(journey);
       if (lastNativeRender === signature) return;
       lastNativeRender = signature;
+      currentJourney = journey;
+      copy.disabled = false;
+      copy.textContent = 'Copy JSON';
+      root.dataset.stale = 'false';
       root.dataset.status = journey.status;
       route.textContent = 'Observed request journey';
       status.textContent = statusLabel(journey);
       request.textContent = journey.request || 'Request text unavailable.';
       drawTrack(journey);
+      drawFacts(journey);
       handoffs.replaceChildren();
       for (const child of journey.children) {
         const row = document.createElement('p');
@@ -252,6 +319,7 @@ export function mountFrostRequestFlowWidget(host, signal, { native = false } = {
     } catch (error) {
       if (revision !== generation || destroyed || signal?.aborted) return;
       lastNativeRender = '';
+      invalidateEvidence();
       status.textContent = 'Evidence unavailable';
       evidence.textContent = 'Request journey could not refresh: ' + error.message
         + '. Any displayed path is last known evidence, not live state.';
@@ -275,6 +343,7 @@ export function mountFrostRequestFlowWidget(host, signal, { native = false } = {
         generation++;
         loading = null;
         lastNativeRender = '';
+        invalidateEvidence();
         track.replaceChildren();
         handoffs.replaceChildren();
         request.textContent = detail.request || 'Request text unavailable.';
@@ -310,6 +379,14 @@ export function mountFrostRequestFlowWidget(host, signal, { native = false } = {
   }, { signal });
   if (window.SNFXLastRequestPath) render({ detail: window.SNFXLastRequestPath });
   return {
+    selectTask(id) {
+      if (!native || !nativeTasks.some(task => task.id === id)) return false;
+      picker.value = id;
+      generation++;
+      loading = null;
+      void loadJourney();
+      return true;
+    },
     updateTasks(tasks, hidden = new Set()) {
       if (!native) return;
       nativeTasks = tasks.filter(task => task.repository_context?.nativeAgent?.origin === 'openclaw-native-v1'
@@ -332,6 +409,8 @@ export function mountFrostRequestFlowWidget(host, signal, { native = false } = {
         generation++;
         loading = null;
         lastNativeRender = '';
+        invalidateEvidence();
+        onSelect?.(null);
         track.replaceChildren();
         handoffs.replaceChildren();
         route.textContent = 'Waiting for a request';
@@ -340,13 +419,24 @@ export function mountFrostRequestFlowWidget(host, signal, { native = false } = {
         evidence.textContent = 'No visible native task history. Audit records are retained.';
       }
     },
-    unavailable(message) { if (native) { lastNativeRender = ''; status.textContent = 'Evidence unavailable'; evidence.textContent = message; } },
+    unavailable(message) {
+      if (native) {
+        generation++;
+        loading = null;
+        lastNativeRender = '';
+        invalidateEvidence();
+        status.textContent = 'Evidence unavailable';
+        evidence.textContent = message;
+      }
+    },
     reset() {
       generation++;
       loading = null;
       nativeTasks = [];
       pendingAdmission = false;
       lastNativeRender = '';
+      invalidateEvidence();
+      onSelect?.(null);
       picker.replaceChildren();
       handoffs.replaceChildren();
       evidence.textContent = '';

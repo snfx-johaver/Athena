@@ -26,7 +26,7 @@ import { createWidgetGrid } from './widgetGrid.js?v=3';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=410';
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
-import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=12';
+import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=13';
 import { VoiceController } from './VoiceController.js?v=402';
 import { createEchoMonitor } from './echoMonitor.js?v=410';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=22';
@@ -1350,18 +1350,52 @@ async function setupVoice() {
       if (!nativeActivityEnabled || nativeRequestView) return;
       agentTasksTitle.textContent = 'Activity';
       agentTasksPanel.setAttribute('aria-label', 'Activity');
+      agentTasksPanel.dataset.nativeActivity = 'true';
       setWidgetMinimized(agentTasksPanel, savedWidgetLayout['agent-tasks']?.minimized === true);
       agentTaskFlow.element.hidden = true;
       const requestHost = document.createElement('div');
       const eventsTitle = document.createElement('h3');
-      eventsTitle.className = 'frost-cc-title';
+      eventsTitle.className = 'frost-cc-title frost-cc-activity-live';
       eventsTitle.textContent = 'Live updates · input, speech and native work';
       agentTasksPanel.insertBefore(requestHost, agentTasksSummary);
       agentTasksPanel.append(eventsTitle, actList);
       actPanel.remove();
-      nativeRequestView = mountFrostRequestFlowWidget(requestHost, undefined, { native: true });
+      nativeRequestView = mountFrostRequestFlowWidget(requestHost, undefined, {
+        native: true,
+        onSelect(id) {
+          agentTasksList.dataset.selectedTaskId = id || '';
+          for (const row of agentTasksList.children) {
+            if (!row.dataset.taskId) continue;
+            const selected = row.dataset.taskId === id;
+            row.dataset.selected = String(selected);
+            row.children[0].children[1].setAttribute('aria-pressed', String(selected));
+          }
+        },
+      });
+      const filters = document.createElement('div');
+      filters.className = 'frost-cc-activity-filters';
+      filters.setAttribute('role', 'group');
+      filters.setAttribute('aria-label', 'Filter observed activity');
+      for (const [value, text] of [
+        ['all', 'All'], ['active', 'In progress'], ['attention', 'Needs attention'], ['recent', 'Recent'],
+      ]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = text;
+        button.setAttribute('aria-pressed', String(value === activityFilter));
+        button.addEventListener('click', () => {
+          activityFilter = value;
+          for (const control of filters.children) {
+            control.setAttribute('aria-pressed', String(control === button));
+          }
+          renderAgentTasks(agentTasksSnapshot, layoutStore.accountScope);
+        });
+        filters.append(button);
+      }
+      agentTasksPanel.insertBefore(filters, agentTasksSummary);
     }
     const AGENT_TASK_ENTRY_LIMIT = 12;
+    let activityFilter = 'all';
     let agentTasksGeneration = 0;
     let agentTasksSnapshot = [];
     let agentTasksAccountScope = null;
@@ -1593,7 +1627,10 @@ async function setupVoice() {
         tasks.forEach((task) => groups[taskAttentionGroup(task)].push(task));
         const attention = groups.attention.length;
         const active = groups.active.length;
-        const visibleGroups = limitAgentTaskGroups(groups);
+        const filteredGroups = nativeActivityEnabled && activityFilter !== 'all'
+          ? Object.fromEntries(Object.entries(groups).map(([key, entries]) =>
+            [key, key === activityFilter ? entries : []])) : groups;
+        const visibleGroups = limitAgentTaskGroups(filteredGroups);
         const visibleCount = Object.values(visibleGroups).reduce((total, group) => total + group.length, 0);
         agentTasksSummary.textContent = tasks.length
           ? `${attention} need attention · ${active} active · ${groups.recent.length} recent`
@@ -1637,6 +1674,8 @@ async function setupVoice() {
           const item = document.createElement('li');
           item.className = 'frost-cc-act';
           item.dataset.group = group;
+          item.dataset.taskId = task.id;
+          item.dataset.selected = String(task.id === agentTasksList.dataset.selectedTaskId);
           if (task.status === 'failed') item.setAttribute('data-failed', 'true');
           const head = document.createElement('div');
           head.className = 'frost-cc-act-head';
@@ -1645,9 +1684,17 @@ async function setupVoice() {
             taskStatusTone(task),
             `${task.title || task.agent_id || 'Agent task'}: ${presentation.label}`
           );
-          const label = document.createElement('span');
+          const selectable = nativeActivityEnabled
+            && task.repository_context?.nativeAgent?.origin === 'openclaw-native-v1';
+          const label = document.createElement(selectable ? 'button' : 'span');
           label.className = 'frost-cc-act-label';
           label.textContent = task.title || task.agent_id || 'Agent task';
+          if (selectable) {
+            label.type = 'button';
+            label.setAttribute('aria-label', 'Show observed journey: ' + label.textContent);
+            label.setAttribute('aria-pressed', item.dataset.selected);
+            label.addEventListener('click', () => nativeRequestView?.selectTask(task.id));
+          }
           const status = document.createElement('span');
           status.className = 'frost-cc-agent-status';
           status.dataset.status = task.status;

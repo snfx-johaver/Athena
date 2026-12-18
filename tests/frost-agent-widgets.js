@@ -198,6 +198,8 @@ function requestViewHarness(native) {
       }
       const composition = {
         nativeActivityEnabled: false, nativeRequestView: null,
+        activityFilter: 'all', agentTasksSnapshot: [], layoutStore: { accountScope: 'fixture' },
+        renderAgentTasks() { composition.filterRenders = (composition.filterRenders || 0) + 1; },
         document: { createElement: tag => new ActivityElement(tag) },
         agentTasksPanel: new ActivityElement('section'), agentTasksTitle: new ActivityElement('h2'),
         agentTasksSummary: new ActivityElement('p'), agentTaskFlow: { element: new ActivityElement('div') },
@@ -225,6 +227,13 @@ function requestViewHarness(native) {
       assert.equal(composition.agentTasksPanel.minimized, true, 'late config preserves restored minimization');
       assert.equal(composition.actList.parentElement, composition.agentTasksPanel,
         'reuse the live event list instead of creating another feed');
+      const filters = composition.agentTasksPanel.children.find(node => node.className === 'frost-cc-activity-filters');
+      assert.equal(filters.attributes['aria-label'], 'Filter observed activity');
+      filters.children[2].events.click();
+      assert.equal(composition.activityFilter, 'attention');
+      assert.equal(filters.children[2].attributes['aria-pressed'], 'true');
+      assert.equal(filters.children[0].attributes['aria-pressed'], 'false');
+      assert.equal(composition.filterRenders, 1, 'The actual filter control re-renders task rows');
       const placement = { rail: 'left', column: 2, order: 7, minimized: true, removed: false };
       const layout = { 'request-flow': { ...placement, span: 2 } };
       const migrated = sandbox.activityWidgetLayout(layout, true);
@@ -358,6 +367,36 @@ const snapshot = {
 };
 
 (async () => {
+  await check('native activity filters and row selection preserve the underlying task history', async () => {
+    const widget = taskWidgetHarness(read('public/js/frost/Frost.js'));
+    widget.nativeActivityEnabled = true;
+    let selected = null;
+    widget.nativeRequestView = { updateTasks() {}, selectTask(id) { selected = id; } };
+    widget.tasks = ['completed', 'failed', 'running'].map(status => ({
+      id: status, title: status, status,
+      repository_context: { nativeAgent: { origin: 'openclaw-native-v1' } },
+    }));
+    await widget.refreshAgentTasks();
+    const failed = widget.agentTasksList.children.find(item => item.dataset.taskId === 'failed');
+    const button = failed.children[0].children[1];
+    assert.equal(button.tagName, 'button');
+    button.events.click();
+    assert.equal(selected, 'failed');
+    vm.runInContext("activityFilter = 'attention';", widget);
+    await widget.refreshAgentTasks();
+    assert.deepEqual(widget.agentTasksList.children.filter(item => item.dataset.taskId)
+      .map(item => item.dataset.taskId), ['failed']);
+    assert.match(widget.agentTasksSummary.textContent, /1 need attention · 1 active · 1 recent/);
+    vm.runInContext("activityFilter = 'active';", widget);
+    await widget.refreshAgentTasks();
+    assert.deepEqual(widget.agentTasksList.children.filter(item => item.dataset.taskId)
+      .map(item => item.dataset.taskId), ['running']);
+    assert.equal(widget.storage.size, 0, 'Filtering is not a history deletion');
+    widget.nativeActivityEnabled = false;
+    await widget.refreshAgentTasks();
+    assert.equal(widget.agentTasksList.children.filter(item => item.dataset.taskId).length, 3,
+      'Native filters do not change legacy behavior');
+  });
   await check('inline section trash icons clear only their history and persist on another device', async () => {
     const source = read('public/js/frost/Frost.js');
     const widget = taskWidgetHarness(source);
