@@ -2091,6 +2091,7 @@ snfx-online/
     keeper-content-discovery.js Content admission, native batch bounds, provenance, authority and Off controls
     keeper-discovery-postgres.js Disposable PostgreSQL completion, abort and reconciliation controls
     keeper-extensions.js    Keeper graph/vector contracts
+    keeper-nomic-cutover.js Nomic cutover stage-only guards and all-owner reindex contract
     keeper-graph-sync.js    Keeper graph synchronization lifecycle controls
     frost-graph-activity.js Read-only activity signal and legacy Chat proxy controls
     keeper-image-compatibility.js Disposable database image compatibility
