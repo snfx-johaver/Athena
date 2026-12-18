@@ -1627,7 +1627,12 @@ snfx-online/
     keeperContentSources.js   Authorized retained content, source fingerprints and exact contact resolution
     keeperEmbeddingTarget.js  Dedicated Keeper embedding generation identity and activation
     keeperExtensions.js       Keeper graph and vector extensions
+    keeperGraphActivity.js    Fail-closed Chat/voice/Agent activity snapshot for the graph worker
     keeperGraphExplorer.js    Bounded private graph exploration
+    keeperGraphMessageSources.js Versioned, authorized message sources for graph rebuild
+    keeperGraphRebuild.js     Disabled staging-only graph extraction contract and worker
+    keeperGraphRebuildStore.js Isolated staging ledger for graph rebuild
+    keeperGraphRuntime.js     Private graph worker configuration and admission wiring
     keeperGraphSyncService.js Scheduled Keeper graph projection synchronization
     keeperGraphVisibility.js  Retention-aware graph and canonical evidence read guards
     keeperInventory.js        Keeper inventory
@@ -2098,6 +2103,7 @@ snfx-online/
     keeper-extensions.js    Keeper graph/vector contracts
     keeper-nomic-cutover.js Nomic cutover stage-only guards and all-owner reindex contract
     keeper-vector-fingerprint-audit.js Historical revision fingerprint audit uses revision number from the joined revision, counts only
+    keeper-graph-rebuild.js Disabled staging-only graph rebuild worker contracts
     keeper-graph-sync.js    Keeper graph synchronization lifecycle controls
     frost-graph-activity.js Read-only activity signal and legacy Chat proxy controls
     keeper-image-compatibility.js Disposable database image compatibility
