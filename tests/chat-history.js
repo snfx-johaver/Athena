@@ -747,12 +747,21 @@ async function testNativeRootRecovery() {
         conversationId: conversation.id, runId,
         ...(changes.background ? { executionMode: 'background' } : {}) } }), changes.answer ?? answer],
     );
-    await db.query(
+    const run = await db.query(
       `INSERT INTO frost_agent_runs (task_id, runtime_id, status, result_summary, completed_at)
-       VALUES ($1, 'openclaw', $2, $3, '2026-10-20T10:01:00Z')`,
+       VALUES ($1, 'openclaw', $2, $3, '2026-10-20T10:01:00Z') RETURNING id`,
       [id, changes.status || 'completed', changes.answer ?? answer],
     );
-    if (!changes.missingEvent) await db.query(
+    if (changes.template) {
+      await db.query(
+        `UPDATE frost_agent_tasks SET repository_context = jsonb_set(repository_context, '{answerSource}',
+         '"greeting-template-v1"'::jsonb) WHERE id = $1`, [id]);
+      await db.query(
+        `INSERT INTO frost_agent_events (task_id, event_type, safe_summary, metadata)
+         VALUES ($1, 'task.template_answer', 'Local greeting template', $2::jsonb)`,
+        [id, JSON.stringify({ runId: changes.eventTaskRunId || run.rows[0].id, reservedRunId: changes.eventRunId || runId,
+          answerSource: 'greeting-template-v1' })]);
+    } else if (!changes.missingEvent) await db.query(
       `INSERT INTO frost_agent_events (task_id, event_type, safe_summary, metadata)
        VALUES ($1, 'task.native_projection', 'Observed root', $2::jsonb)`,
       [id, JSON.stringify({ nativeSubmission: { state: changes.submission || 'terminal',
@@ -762,6 +771,25 @@ async function testNativeRootRecovery() {
   }
   try {
     await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+    const template = await fixture({ template: true, answer: 'Hallo!' });
+    const recoveredTemplate = await repository.get('alice', template.conversation.id);
+    assert.equal(recoveredTemplate.messages[0].content, 'Hallo!');
+    assert.equal(recoveredTemplate.messages[0].metadata.answerSource, 'greeting-template-v1');
+    assert.equal(recoveredTemplate.messages[0].metadata.runtimeId, 'athena-template');
+    assert.equal(recoveredTemplate.messages[0].metadata.nativeRootResponse, undefined);
+    assert.equal(recoveredTemplate.messages[0].metadata.nativeRunId, undefined);
+    assert.deepEqual(await repository.recoverNativeAnswers('bob', template.conversation.id), []);
+    const badTemplate = await fixture({ template: true, eventRunId: crypto.randomUUID(), answer: 'Hallo!' });
+    assert.equal((await repository.get('alice', badTemplate.conversation.id)).messages.length, 0);
+    const wrongTaskRun = await fixture({ template: true, eventTaskRunId: crypto.randomUUID(), answer: 'Hallo!' });
+    assert.equal((await repository.get('alice', wrongTaskRun.conversation.id)).messages.length, 0);
+    const conflicting = await fixture({ template: true, answer: 'Hallo!' });
+    await db.query(
+      `INSERT INTO frost_agent_events (task_id, event_type, safe_summary, metadata)
+       VALUES ($1, 'task.native_projection', 'Observed root', $2::jsonb)`,
+      [conflicting.id, JSON.stringify({ nativeSubmission: { state: 'terminal', runId: conflicting.runId } })]);
+    assert.equal((await repository.get('alice', conflicting.conversation.id)).messages.length, 0,
+      'conflicting template and native evidence must not be attributed to either source');
     const background = await fixture({ background: true });
     assert.deepEqual(await repository.recoverNativeAnswers('alice', background.conversation.id), [],
       'background task results stay in their task record, not another native conversation transcript');

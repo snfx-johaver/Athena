@@ -89,6 +89,7 @@ function memoryRepository() {
         error_code: patch.errorCode ?? tasks.get(id).error_code,
         cancellation_state: patch.cancellationState ?? tasks.get(id).cancellation_state,
       });
+      if (patch.answerSource) tasks.get(id).repository_context.answerSource = patch.answerSource;
       return { ...tasks.get(id) };
     },
     async failQueuedNativeCodeBackgroundTask(id, owner) {
@@ -1049,6 +1050,67 @@ function memoryRepository() {
       await db.close();
     }
   });
+  await check('a template answer settles without fabricating a native submission', async () => {
+    const crypto = require('crypto');
+    const repository = memoryRepository();
+    const persistedAnswers = [];
+    let reconciliations = 0;
+    const adapter = require('../lib/agentRuntimeAdapters').createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+    });
+    adapter.reconcileNativeTurn = async () => { reconciliations++; return { ok: false }; };
+    const service = createAgentFabric({
+      env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+      readConversation: async () => ({ mode: 'agent' }),
+      persistNativeAnswers: async (...args) => persistedAnswers.push(args),
+      adapters: new Map([['openclaw', adapter]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const conversationId = crypto.randomUUID();
+    const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+      experience: 'chat', objective: 'Hallo', conversationId, turnId: crypto.randomUUID() }, 'alice');
+    await service.executeTask(created.task.id);
+    const task = await service.readTask(created.task.id, 'alice');
+    assert.equal(task.status, 'completed');
+    assert.equal(task.result_summary, 'Hallo!');
+    assert.equal(task.repository_context.answerSource, 'greeting-template-v1');
+    assert.equal(reconciliations, 0);
+    assert.deepEqual(persistedAnswers, [['alice', conversationId]]);
+    assert.ok(repository.events.some(event => event.event_type === 'task.template_answer'));
+    assert.ok(!repository.events.some(event => event.event_type === 'task.native_projection'));
+  });
+
+  await check('cancelling an unsubmitted greeting does not leave an uncertain native run', async () => {
+    const crypto = require('crypto');
+    const repository = memoryRepository();
+    let started;
+    const ready = new Promise(resolve => { started = resolve; });
+    const adapter = require('../lib/agentRuntimeAdapters').createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+    });
+    const start = adapter.startNativeTurn.bind(adapter);
+    adapter.startNativeTurn = async (task, context) => {
+      const result = await start(task, context);
+      started();
+      await new Promise(resolve => context.signal.addEventListener('abort', resolve, { once: true }));
+      return result;
+    };
+    const service = createAgentFabric({ env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+      readConversation: async () => ({ mode: 'agent' }), adapters: new Map([['openclaw', adapter]]) });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+      experience: 'chat', objective: 'Hallo', conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() }, 'alice');
+    const executing = service.executeTask(created.task.id);
+    await ready;
+    await service.cancelTask(created.task.id, 'alice');
+    await executing;
+    const task = await repository.getTask(created.task.id, 'alice');
+    assert.equal(task.status, 'cancelled');
+    assert.equal(task.cancellation_state, 'lifecycle_confirmed');
+    assert.equal(task.repository_context.answerSource, undefined);
+    assert.ok(!repository.events.some(event => event.event_type === 'task.completed'));
+  });
+
   await check('native root answers settle only after authoritative current-turn children, never from unknown submission or historical graph', async () => {
     const crypto = require('crypto');
     for (const state of ['active', 'unavailable', 'settled', 'failed']) {

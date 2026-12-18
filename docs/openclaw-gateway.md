@@ -28,6 +28,16 @@ the original yielded run's volatile wait entry has expired.
 
 ## Frost v4 native contract
 
+### Pure-greeting fallback
+
+Exact standalone greetings use an ATHENA local template on foreground Frost
+Chat and voice turns. They do not submit a native model turn; task history
+records the template source rather than a native response. Attachments,
+handoffs, background work and other requests retain their native path. The
+stock 4B hook described below is not the selected greeting route: the shared
+slot cannot be reserved by `id_slot`, and per-agent provider and authentication
+reconciliation have not been qualified for deployment.
+
 ### P2 v4.1 recovery: same-agent model routing
 
 The owner's v4.1 D1 decision supersedes the previous P2 agent-selector blocker
@@ -172,6 +182,14 @@ OpenClaw rejects unknown `modelSource` fields. Existing native model allowlists
 alone never opt an agent in or switch its model. Frontier fallbacks are rejected.
 `npm run check:model-source -- --config <private-config.json> --options
 <private-options.json>` checks a candidate without printing its contents.
+For retirement evidence, use `npm run check:model-source -- --retirement
+--config <resolved-private-config.json> --compose <rendered-compose.yml>
+--env <private-runtime-env>` and repeat `--compose` and `--env` for every
+relevant input. Include resolved native configuration, rendered Compose and
+the effective environments of all relevant services; keep these files private.
+The retirement mode fails on missing, empty, unreadable or matching inputs
+without printing their paths or values. It checks only the supplied files: a
+pass does not establish that the inventory is complete or that callers stopped.
 Legacy `main` retains its configured native memory-search setting, including an
 explicitly disabled setting.
 Background thinking is `xhigh`, live thinking `low`, voice always `off`.

@@ -348,6 +348,7 @@ const { applyCopilotSettings, maskCopilotSecrets } = require('./lib/copilotInteg
 const { createAgentFabricRepository } = require('./migrate/agentFabricRepository');
 const { createFrostTurnLedger } = require('./lib/frostTurnLedger');
 const { createRuntimeAdapters, createNativeAgentAdmission } = require('./lib/agentRuntimeAdapters');
+const { greetingTemplate } = require('./lib/frostGreetingTemplate');
 const { createHouseholdFastPath } = require('./lib/householdFastPath');
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
@@ -8702,7 +8703,7 @@ app.post('/api/ai/search', aiLimiter, requireAuth, async (req, res) => {
   return res.status(502).json({ error: 'Cannot reach SearXNG' });
 });
 
-// Chat and voice are OpenClaw conversations; ATHENA never classifies intent.
+// Pure greetings have a local template; all other turns remain OpenClaw conversations.
 app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const messages = req.body?.messages;
   if (!Array.isArray(messages) || !messages.length
@@ -8717,16 +8718,20 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const unbind = bindClientAbandonment(req, res, abort);
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(DIRECT_CHAT_TIMEOUT_MS)]);
   const runId = crypto.randomUUID();
-  setExecutionVisibilityHeaders(res, executionVisibility('openclaw', 'native-binding'));
-  res.setHeader('X-SNFX-AI-Label', 'OpenClaw / frost-mind');
+  const greeting = greetingTemplate(messages.at(-1).content);
+  setExecutionVisibilityHeaders(res, greeting ? {
+    runtimeId: 'athena-template', executionClass: 'template', dataBoundary: 'local',
+    privacyLabel: 'Local template', routingReason: 'greeting',
+  } : executionVisibility('openclaw', 'native-binding'));
+  res.setHeader('X-SNFX-AI-Label', greeting ? 'Athena / greeting template' : 'OpenClaw / frost-mind');
   startStreamingAiResponse(res);
-  res.write(': openclaw pending\n\n');
+  res.write(greeting ? ': template pending\n\n' : ': openclaw pending\n\n');
   const keepalive = setInterval(() => {
     if (!res.writableEnded && !res.destroyed) res.write(': keepalive\n\n');
   }, 4000);
   keepalive.unref?.();
   try {
-    const result = await runOpenclawConversation({
+    const result = greeting ? { ok: true, text: greeting } : await runOpenclawConversation({
       env: getGatewayEnv(), agentId: 'frost-mind', reservedRunId: runId,
       sessionId: `${req.sessionID}:voice:${runId}`, liveRequestKey: req.sessionID,
       messages: messages.slice(-13),
@@ -10297,7 +10302,9 @@ initData().then(async () => {
         createWhisperSocket: () => new WebSocket(whisperUrl),
         runAgentTurn: async (turn) => {
           const runId = crypto.randomUUID();
-          const result = await runOpenclawConversation({
+          const greeting = turn.messages?.length === 1 && turn.messages[0]?.role === 'user'
+            ? greetingTemplate(turn.messages[0].content) : null;
+          const result = greeting ? { ok: true, text: greeting } : await runOpenclawConversation({
             ...turn, agentId: 'frost-mind', env: getGatewayEnv(), reservedRunId: runId,
             sessionId: `${sessionId}:voice:${runId}`, liveRequestKey: sessionId,
             messages: [...dialogue.slice(-12), ...turn.messages], clientVersion: pkg.version,

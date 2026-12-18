@@ -105,9 +105,17 @@ async function main() {
     DIRECT_CHAT_TIMEOUT_MS: 1000, console, setInterval, clearInterval,
     getGatewayEnv: () => ({}), pkg: { version: 'test' },
     bindClientAbandonment: () => () => {},
-    executionVisibility: () => ({}), setExecutionVisibilityHeaders() {},
+    executionVisibility: require('../lib/runtimeRegistry').executionVisibility,
+    setExecutionVisibilityHeaders(res, value) {
+      res.setHeader('X-SNFX-Runtime-Id', value.runtimeId);
+      res.setHeader('X-SNFX-Execution-Class', value.executionClass);
+      res.setHeader('X-SNFX-Data-Boundary', value.dataBoundary);
+      res.setHeader('X-SNFX-Privacy-Label', value.privacyLabel);
+      res.setHeader('X-SNFX-Routing-Reason', value.routingReason);
+    },
     startStreamingAiResponse(res) { res.setHeader('Content-Type', 'text/event-stream'); },
     mcpContentChunk: text => 'data: ' + JSON.stringify({ choices: [{ delta: { content: text } }] }) + '\n\n',
+    greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
     runOpenclawConversation: openclaw,
     fetch() { modelServerCalls++; throw new Error('ATHENA must not contact a model server'); },
   });
@@ -136,6 +144,20 @@ async function main() {
   await new Promise(resolve => listener.once('listening', resolve));
   const url = `http://127.0.0.1:${listener.address().port}/api/ai/chat`;
   try {
+    const greeting = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Hallo!' }] }) });
+    assert.equal(greeting.headers.get('x-snfx-runtime-id'), 'athena-template');
+    assert.equal(greeting.headers.get('x-snfx-execution-class'), 'template');
+    assert.equal(greeting.headers.get('x-snfx-data-boundary'), 'local');
+    assert.equal(greeting.headers.get('x-snfx-routing-reason'), 'greeting');
+    assert.equal(greeting.headers.get('x-snfx-ai-label'), 'Athena / greeting template');
+    assert.match(await greeting.text(), /Hallo!/);
+    assert.equal(gatewayCalls, 0, 'pure greeting does not submit a native turn');
+    const namedGreeting = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Hoi Frost' }] }) });
+    assert.equal(namedGreeting.headers.get('x-snfx-runtime-id'), 'athena-template');
+    assert.match(await namedGreeting.text(), /Hallo!/);
+    assert.equal(gatewayCalls, 0, 'a named greeting does not submit a native turn');
     for (const surface of ['text', 'voice']) {
       const before = gatewayCalls;
       const sends = rpc.filter(call => call.method === 'chat.send').length;
@@ -145,6 +167,7 @@ async function main() {
         body: JSON.stringify({ surface, messages, provider: 'local', model: 'must-not-select-this',
           mcp: true, webSearch: true }) });
       assert.equal(response.status, 200);
+      assert.equal(response.headers.get('x-snfx-ai-label'), 'OpenClaw / frost-mind');
       assert.match(await response.text(), /Stub Frost answer/);
       assert.equal(gatewayCalls - before, 1, `${surface}: exactly one OpenClaw call`);
       assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
@@ -258,6 +281,7 @@ async function main() {
   const realtime = vm.runInNewContext('({' + serverSource.slice(realtimeStart, realtimeEnd) + '})', {
     crypto, dialogue: [], sessionId: 'realtime-logical', getGatewayEnv: () => ({}),
     pkg: { version: 'test' }, runOpenclawConversation: openclaw,
+    greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
   });
   const realtimeKeys = [];
   for (let turn = 0; turn < 2; turn++) {
@@ -270,6 +294,9 @@ async function main() {
     realtimeKeys.push(lastOptions.sessionId);
   }
   assert.notEqual(realtimeKeys[0], realtimeKeys[1], 'realtime voice also uses fresh physical turns');
+  const beforeGreeting = gatewayCalls;
+  assert.equal((await realtime.runAgentTurn({ messages: [{ role: 'user', content: 'Hallo' }] })).text, 'Hallo!');
+  assert.equal(gatewayCalls, beforeGreeting, 'realtime greeting does not submit a native turn');
 
   for (const surface of ['text', 'voice']) {
     const text = surface === 'text' ? 'Plain Chat request.' : 'Plain voice-text request.';

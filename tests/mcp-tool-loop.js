@@ -880,6 +880,7 @@ function harness(responses, options = {}) {
         startStreamingAiResponse() {}, bindClientAbandonment: () => () => {},
         setInterval: () => ({ unref() {} }), clearInterval() {}, getGatewayEnv: () => ({}),
         pkg: { version: 'fixture' }, console: silent, mcpContentChunk: text => text,
+        greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
         runOpenclawConversation: async () => { turns++; return { ok: false, summary: name, reason }; },
       });
       await handler({ body: { messages: [{ role: 'user', content: 'check the hub' }] }, sessionID: 's' }, res);
