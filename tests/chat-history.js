@@ -753,14 +753,15 @@ async function testNativeRootRecovery() {
       [id, changes.status || 'completed', changes.answer ?? answer],
     );
     if (changes.template) {
+      const source = changes.template === true ? 'greeting-template-v1' : changes.template;
       await db.query(
         `UPDATE frost_agent_tasks SET repository_context = jsonb_set(repository_context, '{answerSource}',
-         '"greeting-template-v1"'::jsonb) WHERE id = $1`, [id]);
+         $2::jsonb) WHERE id = $1`, [id, JSON.stringify(source)]);
       await db.query(
         `INSERT INTO frost_agent_events (task_id, event_type, safe_summary, metadata)
          VALUES ($1, 'task.template_answer', 'Local greeting template', $2::jsonb)`,
         [id, JSON.stringify({ runId: changes.eventTaskRunId || run.rows[0].id, reservedRunId: changes.eventRunId || runId,
-          answerSource: 'greeting-template-v1' })]);
+          answerSource: changes.eventSource || source })]);
     } else if (!changes.missingEvent) await db.query(
       `INSERT INTO frost_agent_events (task_id, event_type, safe_summary, metadata)
        VALUES ($1, 'task.native_projection', 'Observed root', $2::jsonb)`,
@@ -778,6 +779,16 @@ async function testNativeRootRecovery() {
     assert.equal(recoveredTemplate.messages[0].metadata.runtimeId, 'athena-template');
     assert.equal(recoveredTemplate.messages[0].metadata.nativeRootResponse, undefined);
     assert.equal(recoveredTemplate.messages[0].metadata.nativeRunId, undefined);
+    for (const source of ['keeper-recall-template', 'keeper-recall-unknown', 'keeper-recall-unavailable',
+      'weather-fast-path', 'household-fast-path']) {
+      const local = await fixture({ template: source, answer: 'Fixture answer' });
+      const recovered = await repository.get('alice', local.conversation.id);
+      assert.equal(recovered.messages[0].metadata.answerSource, source);
+      assert.equal(recovered.messages[0].metadata.runtimeId, 'athena-template');
+      assert.equal(recovered.messages[0].metadata.nativeRunId, undefined);
+    }
+    const wrongSource = await fixture({ template: 'keeper-recall-template', eventSource: 'weather-fast-path' });
+    assert.equal((await repository.get('alice', wrongSource.conversation.id)).messages.length, 0);
     assert.deepEqual(await repository.recoverNativeAnswers('bob', template.conversation.id), []);
     const badTemplate = await fixture({ template: true, eventRunId: crypto.randomUUID(), answer: 'Hallo!' });
     assert.equal((await repository.get('alice', badTemplate.conversation.id)).messages.length, 0);

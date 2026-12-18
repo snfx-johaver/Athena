@@ -78,7 +78,8 @@ async function main(args = process.argv.slice(2)) {
       }
     }
     if (typeof adapter.auditSources === 'function') await admitted(signal => adapter.auditSources(signal));
-    console.log(JSON.stringify({ status: 'staging_report', ...await admitted(() => store.report()) }));
+    console.log(JSON.stringify({ status: 'staging_report', ...await admitted(() => store.report()),
+      staging_parity: await admitted(() => store.verifyStagingParity()) }));
   } finally { await adapter.pool.end(); }
 }
 

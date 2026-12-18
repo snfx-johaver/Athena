@@ -204,6 +204,11 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
       allowedCompletionModels: [entries.atlas.model.primary] };
   }
   mirrorMainGrants(config.plugins);
+  config.plugins ||= {};
+  config.plugins.entries ||= {};
+  const memoryCore = config.plugins.entries['memory-core'] ||= {};
+  memoryCore.config = { ...memoryCore.config,
+    dreaming: { ...memoryCore.config?.dreaming, enabled: false } };
   if (config.memory?.search?.enabled) {
     config.memory.search = { ...config.memory.search, provider: 'openai', model: 'nomic-embed',
       fallback: 'none', remote: { baseUrl: providers['llama-embed'].baseUrl, apiKey: 'local-llama' } };
