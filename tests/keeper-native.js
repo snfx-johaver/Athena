@@ -250,6 +250,66 @@ async function main() {
       assert.equal((await response.json()).candidate.status, 'rejected');
       assert.equal((await db.query('SELECT COUNT(*)::int AS count FROM keeper.observations')).rows[0].count,
         before.rows[0].count, 'rejection does not create a canonical observation');
+      const reviewed = (await db.query(
+        'SELECT id,status,reviewed_by,reviewed_at,proposal,evidence FROM keeper.memory_review_candidates ORDER BY id')).rows;
+      for (const [index, payload] of [proposal, differentPayload].entries()) {
+        response = await request(payload, {
+          ...headers, 'x-openclaw-run-id': `123e4567-e89b-42d3-a456-42661417401${index}`,
+        });
+        assert.equal(response.status, 200);
+        assert.equal((await response.json()).candidates_existing, 1);
+      }
+      assert.deepEqual((await db.query(
+        'SELECT id,status,reviewed_by,reviewed_at,proposal,evidence FROM keeper.memory_review_candidates ORDER BY id')).rows,
+      reviewed, 'resubmitting approved or rejected evidence cannot reopen or rewrite a review decision');
+      assert.deepEqual(await memoryReview.listPending(PRIVATE_KEEPER_OWNER), []);
+      assert.deepEqual(await memoryReview.listPending('other-scope'), []);
+      await assert.rejects(memoryReview.review('other-scope', receipt.candidate_ids[0], 'approved', 'other'),
+        { status: 404 }, 'a foreign owner cannot review a known candidate UUID');
+      await assert.rejects(memoryReview.review(PRIVATE_KEEPER_OWNER, second.candidate_ids[0], 'approved', 'other'),
+        { status: 409 }, 'rejection is terminal');
+
+      const raceProposal = structuredClone(proposal);
+      raceProposal.proposals[0].claim += ' Concurrent decision fixture.';
+      const race = await memoryReview.propose(PRIVATE_KEEPER_OWNER, {
+        ...identity, runId: '123e4567-e89b-42d3-a456-426614174020',
+      }, raceProposal);
+      const decisions = await Promise.allSettled(['approved', 'rejected'].map(decision =>
+        memoryReview.review(PRIVATE_KEEPER_OWNER, race.candidate_ids[0], decision, `reviewer-${decision}`)));
+      assert.equal(decisions.filter(result => result.status === 'fulfilled').length, 1);
+      assert.equal(decisions.find(result => result.status === 'rejected').reason.status, 409);
+      const winner = decisions.find(result => result.status === 'fulfilled').value;
+      assert.equal(winner.reviewed_by, `reviewer-${winner.status}`);
+      assert(winner.reviewed_at);
+
+      const counts = async () => (await db.query(`SELECT
+        (SELECT count(*)::int FROM keeper.memory_review_candidates) AS candidates,
+        (SELECT count(*)::int FROM keeper.operations) AS operations,
+        (SELECT count(*)::int FROM keeper.observations) AS observations,
+        (SELECT count(*)::int FROM keeper.live_state) AS state`)).rows[0];
+      const beforeFailure = await counts();
+      await db.exec(`CREATE FUNCTION keeper.reject_review_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW.proposal->>'claim' = 'Reject this synthetic storage fixture.' THEN
+            RAISE EXCEPTION 'synthetic review storage failure';
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER reject_review_fixture BEFORE INSERT ON keeper.memory_review_candidates
+          FOR EACH ROW EXECUTE FUNCTION keeper.reject_review_fixture()`);
+      const batch = { proposals: [
+        { ...proposal.proposals[0], claim: 'First synthetic batch candidate.' },
+        { ...proposal.proposals[0], claim: 'Reject this synthetic storage fixture.' },
+      ] };
+      const batchIdentity = { ...identity, runId: '123e4567-e89b-42d3-a456-426614174021' };
+      await assert.rejects(memoryReview.propose(PRIVATE_KEEPER_OWNER, batchIdentity, batch),
+        /synthetic review storage failure/);
+      assert.deepEqual(await counts(), beforeFailure, 'storage failure rolls back candidates and receipt together');
+      await db.exec('DROP TRIGGER reject_review_fixture ON keeper.memory_review_candidates; DROP FUNCTION keeper.reject_review_fixture()');
+      const retried = await memoryReview.propose(PRIVATE_KEEPER_OWNER, batchIdentity, batch);
+      assert.equal(retried.candidates_created, 2, 'the identical batch can retry after a confirmed rollback');
+      assert.equal((await counts()).observations, before.rows[0].count);
+      assert.equal((await counts()).state, beforeFailure.state, 'review transitions never write operational state');
     }
     {
       let result = await fetch(base + '/native/entities', { headers: operatorHeaders });
