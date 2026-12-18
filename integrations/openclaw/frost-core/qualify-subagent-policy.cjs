@@ -44,7 +44,7 @@ async function qualify(nativeRoot) {
         'frost-mind': {
           tools: {
             profile: 'full',
-            allow: ['keeper_semantic_search', 'hearth_assist'],
+            allow: ['keeper_semantic_search', 'hearth_assist', 'hearth_office_read'],
             byProvider: {
               llama: { alsoAllow: ['weather_inspect'] },
             },
@@ -52,7 +52,7 @@ async function qualify(nativeRoot) {
           subagents: { allowAgents: ['hearth'] },
         },
         hearth: {
-          tools: { profile: 'full', allow: ['hearth_assist', 'pulse_boards_refresh'] },
+          tools: { profile: 'full', allow: ['hearth_assist', 'hearth_office_read', 'pulse_boards_refresh'] },
           subagents: { allowAgents: [] },
         },
       },
@@ -62,6 +62,7 @@ async function qualify(nativeRoot) {
   const tools = [
     tool('keeper_semantic_search'),
     tool('hearth_assist'),
+    tool('hearth_office_read'),
     tool('haassist__HassLightSet'),
     tool('future_new_mcp__unknown'),
     tool('weather_inspect'),
@@ -88,12 +89,12 @@ async function qualify(nativeRoot) {
 
   const parentVisible = filterToolsByPolicy(tools, config.agents.entries['frost-mind'].tools);
   assert.deepEqual(parentVisible.map(entry => entry.name), [
-    'keeper_semantic_search', 'hearth_assist',
+    'keeper_semantic_search', 'hearth_assist', 'hearth_office_read',
   ]);
   const providerVisible = filterToolsByPolicy(parentVisible,
     config.agents.entries['frost-mind'].tools.byProvider.llama);
   assert.deepEqual(providerVisible.map(entry => entry.name), [
-    'keeper_semantic_search', 'hearth_assist',
+    'keeper_semantic_search', 'hearth_assist', 'hearth_office_read',
   ], 'Provider alsoAllow must not widen a restrictive agent allowlist');
   assert.equal(providerVisible.some(entry => entry.name === 'future_new_mcp__unknown'), false,
     'An absent future tool remains unavailable through agent and provider policy');
@@ -101,7 +102,7 @@ async function qualify(nativeRoot) {
     filterToolsByPolicy(tools, config.agents.entries.hearth.tools),
     { allow: parentVisible.map(entry => entry.name) },
   );
-  assert.deepEqual(childVisible.map(entry => entry.name), ['hearth_assist']);
+  assert.deepEqual(childVisible.map(entry => entry.name), ['hearth_assist', 'hearth_office_read']);
   assert.equal(childVisible.some(entry => entry.name === 'haassist__HassLightSet'), false,
     'The HEARTH child receives its own tool plus the parent ceiling, not arbitrary raw MCP');
   assert.equal(childVisible.some(entry => entry.name === 'future_new_mcp__unknown'), false);
@@ -110,8 +111,8 @@ async function qualify(nativeRoot) {
     qualified: true,
     openclaw: packageInfo.version,
     checks: 10,
-    expected: 'HEARTH child retains hearth_assist while unknown and raw MCP tools remain absent',
-    actual: 'restrictive parent ceiling carries explicitly allowed hearth_assist; stock delegation widening is rejected',
+    expected: 'HEARTH child retains hearth_assist and opt-in hearth_office_read while unknown and raw MCP tools remain absent',
+    actual: 'restrictive parent ceiling carries explicitly allowed HEARTH tools; stock delegation widening is rejected',
     modelCalls: 0,
     networkCalls: 0,
     configWrites: 0,

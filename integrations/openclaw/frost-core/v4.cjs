@@ -164,13 +164,17 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
         codeMode: { enabled: false } };
     } else {
       if (id === 'frost-mind') {
-        tools.allow = union([tools.allow, SESSION_TOOLS, ['ask_user', 'hearth_assist']]);
+        const officeReadOptIn = config.plugins?.entries?.['snfx-board-publisher']
+          ?.config?.hearthOfficeReadEntityIds !== undefined;
+        tools.allow = union([tools.allow, SESSION_TOOLS, ['ask_user', 'hearth_assist'],
+          ...(officeReadOptIn ? ['hearth_office_read'] : [])]);
         tools.deny = tools.deny.filter(name => !['group:sessions', 'hearth_assist'].includes(name));
         const mindProvider = tools.byProvider?.[localMind] || {};
         tools.byProvider = { ...tools.byProvider, 'llama-voice': { deny: ['*'] },
           [localVoice]: { deny: ['*'] },
           [localMind]: { ...mindProvider, alsoAllow: union([mindProvider.alsoAllow,
-            ['weather_inspect', 'outlook_calendar_read', 'presentation_present_widget', 'hearth_assist']]) } };
+            ['weather_inspect', 'outlook_calendar_read', 'presentation_present_widget', 'hearth_assist'],
+            ...(officeReadOptIn ? ['hearth_office_read'] : [])]) } };
       }
       else tools.deny = union([tools.deny, SESSION_TOOLS]);
       if (id !== 'hearth') tools.deny = union([tools.deny, [

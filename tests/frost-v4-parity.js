@@ -291,11 +291,16 @@ function assertModelRouting() {
     'HEARTH retains its delegated Home Assistant tool');
   assert.ok(!config.agents.entries.hearth.tools.allow.includes('hearth_office_read'),
     'the office exact-read route remains opt-in and absent by default');
+  assert.ok(!mind.has('hearth_office_read'),
+    'the frost-mind inheritance ceiling does not gain the office route by default');
   const optIn = source();
   optIn.plugins.entries['snfx-board-publisher'].config.hearthOfficeReadEntityIds = ['light.office_fixture'];
   const optInConfig = configureV4(optIn, options);
   assert.ok(optInConfig.agents.entries.hearth.tools.allow.includes('hearth_office_read'),
     'the private office allowlist opt-in adds only the exact-read HEARTH tool');
+  const optInMind = effective(optInConfig.agents.entries['frost-mind'], MAIN_PROVIDER);
+  assert.ok(optInMind.includes('hearth_office_read'),
+    'the opt-in office route is retained through the frost-mind child inheritance ceiling');
 
   const services = config.plugins.entries['microsoft-graph'].config.policy.services;
   for (const name of ['mail', 'calendar', 'todo']) {

@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const http = require('node:http');
 const { pathToFileURL } = require('node:url');
 
 (async () => {
@@ -71,6 +72,8 @@ const { pathToFileURL } = require('node:url');
           additionalProperties: false,
           properties: {
             entity_id: { anyOf: [{ type: 'string' }, { type: 'array' }] },
+            fields: { anyOf: [{ type: 'string' }, { type: 'array' }, { type: 'null' }], default: null },
+            attribute_keys: { anyOf: [{ type: 'string' }, { type: 'array' }, { type: 'null' }], default: null },
           },
           required: ['entity_id'],
         },
@@ -175,11 +178,161 @@ const { pathToFileURL } = require('node:url');
   }]);
   assert.doesNotMatch(JSON.stringify(malformedProjection), /bedroom_fixture|battery_level|secret/);
 
+  const revocablePrepared = tool.prepareBeforeToolCallParams({ entity_id: 'light.office_fixture' }, {
+    toolCallId: 'revocation-call',
+    hookContext: { ...hook, runId: 'revocation-run' },
+  });
+  config.plugins.entries['snfx-board-publisher'].config.hearthOfficeReadEntityIds = [];
+  const callsBeforeRevocation = calls.length;
+  await assert.rejects(() => tool.execute('revocation-call',
+    tool.finalizeBeforeToolCallParams(revocablePrepared, revocablePrepared)),
+  /allowlist unavailable/);
+  assert.equal(calls.length, callsBeforeRevocation,
+    'A prepared read cannot execute after its entity allowlist is revoked');
+  config.plugins.entries['snfx-board-publisher'].config.hearthOfficeReadEntityIds = [
+    'light.office_fixture',
+    'media_player.office_fixture_sonos',
+    'climate.office_fixture',
+  ];
+
   config.plugins.entries['snfx-board-publisher'].config.hearthOfficeReadEntityIds = [];
   assert.throws(() => tool.prepareBeforeToolCallParams({ entity_id: 'light.office_fixture' }, {
     toolCallId: 'fixture-call',
     hookContext: hook,
   }), /allowlist unavailable/);
+
+  const realConfig = baseConfig();
+  realConfig.plugins.entries['snfx-board-publisher'].config.hearthOfficeReadEntityIds = [
+    'light.office_fixture',
+  ];
+  let realDefinition;
+  registerHearthOfficeRead({
+    runtime: { config: { current: () => realConfig } },
+    registerTool(definition) { realDefinition = definition; },
+  });
+  const realContext = {
+    agentId: 'hearth',
+    sessionId: 'real-mcp-session',
+    sessionKey: 'agent:hearth:real-mcp',
+    assertInvocationCurrent() {},
+  };
+  const realRequests = [];
+  let revokeAtToolsList = false;
+  let toolCalls = 0;
+  const realServer = http.createServer((req, res) => {
+    if (req.method !== 'POST') {
+      res.statusCode = 405;
+      res.end();
+      return;
+    }
+    realRequests.push(req.url);
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      let rpc;
+      try {
+        rpc = JSON.parse(body);
+      } catch {
+        res.statusCode = 400;
+        res.end();
+        return;
+      }
+      if (rpc.method === 'notifications/initialized') {
+        res.statusCode = 202;
+        res.end();
+        return;
+      }
+      if (rpc.method === 'initialize') {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({
+          jsonrpc: '2.0', id: rpc.id,
+          result: {
+            protocolVersion: '2025-11-25',
+            capabilities: { tools: {} },
+            serverInfo: { name: 'synthetic-ha-mcp', version: '1.0.0' },
+          },
+        }));
+        return;
+      }
+      if (rpc.method === 'tools/list') {
+        if (revokeAtToolsList) {
+          realConfig.plugins.entries['snfx-board-publisher'].config.hearthOfficeReadEntityIds = [];
+        }
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({
+          jsonrpc: '2.0', id: rpc.id,
+          result: { tools: [{
+            name: 'ha_get_state',
+            annotations: { readOnlyHint: true },
+            inputSchema: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                entity_id: { anyOf: [{ type: 'string' }, { type: 'array' }] },
+                fields: { anyOf: [{ type: 'string' }, { type: 'array' }, { type: 'null' }], default: null },
+                attribute_keys: { anyOf: [{ type: 'string' }, { type: 'array' }, { type: 'null' }], default: null },
+              },
+              required: ['entity_id'],
+            },
+          }] },
+        }));
+        return;
+      }
+      if (rpc.method === 'tools/call') {
+        toolCalls += 1;
+        assert.equal(rpc.params.name, 'ha_get_state');
+        assert.deepEqual(rpc.params.arguments.entity_id, ['light.office_fixture']);
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({
+          jsonrpc: '2.0', id: rpc.id,
+          result: { content: [{ type: 'text', text: JSON.stringify({
+            data: { states: { 'light.office_fixture': { state: 'off' } } },
+          }) }] },
+        }));
+        return;
+      }
+      res.statusCode = 400;
+      res.end();
+    });
+  });
+  await new Promise(resolve => realServer.listen(0, '127.0.0.1', resolve));
+  const address = realServer.address();
+  realConfig.mcp.servers.homeassistant.url = `http://127.0.0.1:${address.port}/private/synthetic`;
+  realConfig.mcp.servers.homeassistant.headers = { Authorization: 'Bearer SYNTHETIC_FIXTURE_ONLY' };
+  try {
+    const realToolInstance = realDefinition.create(realContext);
+    const realHook = { ...realContext, runId: 'real-mcp-run' };
+    const realPrepared = realToolInstance.prepareBeforeToolCallParams(
+      { entity_id: 'light.office_fixture' },
+      { toolCallId: 'real-mcp-call', hookContext: realHook },
+    );
+    const realResult = await realToolInstance.execute(
+      'real-mcp-call',
+      realToolInstance.finalizeBeforeToolCallParams(realPrepared, realPrepared),
+    );
+    assert.deepEqual(JSON.parse(realResult.content[0].text).states,
+      [{ entity_id: 'light.office_fixture', state: 'off' }]);
+    assert.equal(toolCalls, 1);
+    assert.ok(realRequests.every(url => url === '/private/synthetic'),
+      'Every real MCP request stays on the exact configured private endpoint path');
+
+    realConfig.plugins.entries['snfx-board-publisher'].config.hearthOfficeReadEntityIds = [
+      'light.office_fixture',
+    ];
+    revokeAtToolsList = true;
+    const revocationPrepared = realToolInstance.prepareBeforeToolCallParams(
+      { entity_id: 'light.office_fixture' },
+      { toolCallId: 'real-mcp-revoke-call', hookContext: realHook },
+    );
+    await assert.rejects(() => realToolInstance.execute(
+      'real-mcp-revoke-call',
+      realToolInstance.finalizeBeforeToolCallParams(revocationPrepared, revocationPrepared),
+    ), /allowlist unavailable|outside configured allowlist/);
+    assert.equal(toolCalls, 1,
+      'An in-flight revocation during tools/list prevents the ha_get_state call');
+  } finally {
+    await new Promise(resolve => realServer.close(resolve));
+  }
 
   console.log('HEARTH office read: exact entity opt-in, separate MCP route, read-only controls passed');
 })().catch(error => {

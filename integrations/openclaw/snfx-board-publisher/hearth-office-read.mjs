@@ -183,6 +183,9 @@ export function registerHearthOfficeRead(api, {
             if (canonical(latest) !== canonical(binding.source)) {
               throw new Error("HEARTH office read configured source changed");
             }
+            const latestAllowed = api.runtime.config.current()?.plugins?.entries?.["snfx-board-publisher"]
+              ?.config?.hearthOfficeReadEntityIds;
+            validateAllowedEntities(params, latestAllowed);
           };
           check();
           const { Client, StreamableHTTPClientTransport } = await loadMcp();
@@ -214,6 +217,22 @@ export function registerHearthOfficeRead(api, {
                 || schema.additionalProperties !== false) {
               throw new Error("HEARTH office read native schema unavailable");
             }
+            const entitySchema = schema.properties.entity_id;
+            const fieldsSchema = schema.properties.fields;
+            const attributeKeysSchema = schema.properties.attribute_keys;
+            const entityTypes = Array.isArray(entitySchema.anyOf)
+              ? entitySchema.anyOf.map(entry => entry.type).filter(Boolean) : [];
+            const fieldTypes = Array.isArray(fieldsSchema?.anyOf)
+              ? fieldsSchema.anyOf.map(entry => entry.type).filter(Boolean) : [];
+            const attributeTypes = Array.isArray(attributeKeysSchema?.anyOf)
+              ? attributeKeysSchema.anyOf.map(entry => entry.type).filter(Boolean) : [];
+            if (!entityTypes.includes("string") || !entityTypes.includes("array")
+                || !fieldTypes.includes("array") || !fieldTypes.includes("null")
+                || !attributeTypes.includes("array") || !attributeTypes.includes("null")
+                || !Array.isArray(schema.required) || !schema.required.includes("entity_id")) {
+              throw new Error("HEARTH office read native argument schema unavailable");
+            }
+            check();
             const result = await client.callTool({ name: "ha_get_state", arguments: params },
               undefined, { timeout: 10000, signal: deadline });
             check();
