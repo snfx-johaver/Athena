@@ -436,11 +436,33 @@ function assertModelRouting() {
 
   const services = config.plugins.entries['microsoft-graph'].config.policy.services;
   for (const name of ['mail', 'calendar', 'todo']) {
-    assert.deepEqual(services[name].agents['frost-mind'], services[name].agents.main, `${name} grant mirrored`);
+    assert.deepEqual(services[name].agents['frost-mind'],
+      input.plugins.entries['microsoft-graph'].config.policy.services[name].agents.main, `${name} grant migrated`);
+    assert.equal(Object.hasOwn(services[name].agents, 'main'), false);
   }
   assert.deepEqual(services.onedrive.allowed_roots[0].agents['frost-mind'],
-    services.onedrive.allowed_roots[0].agents.main);
-  assert.ok(services.calendar.agents.main, 'legacy main grant is retained for cron');
+    input.plugins.entries['microsoft-graph'].config.policy.services.onedrive.allowed_roots[0].agents.main);
+  assert.equal(Object.hasOwn(services.onedrive.allowed_roots[0].agents, 'main'), false);
+
+  const grantSeed = source();
+  grantSeed.plugins.entries.fixture = { config: {
+    agentIds: ['grid', 'main', 'main', 'atlas'],
+    nested: { allowedAgents: ['main', 'frost-mind', 'keeper'] },
+    agents: { main: { read: true, write: true }, 'frost-mind': { read: true, write: false },
+      hearth: { read: false } },
+    untouched: ['main'],
+  } };
+  grantSeed.models.providers.other = { baseUrl: 'http://example.test/v1', models: [{ id: 'existing' }] };
+  const grantBefore = structuredClone(grantSeed);
+  const grantConfig = configureV4(grantSeed, options);
+  const grant = grantConfig.plugins.entries.fixture.config;
+  assert.deepEqual(grant.agentIds, ['grid', 'frost-mind', 'atlas']);
+  assert.deepEqual(grant.nested.allowedAgents, ['frost-mind', 'keeper']);
+  assert.deepEqual(grant.agents, { 'frost-mind': { read: true, write: false }, hearth: { read: false } });
+  assert.deepEqual(grant.untouched, ['main']);
+  assert.deepEqual(grantConfig.models.providers.other, grantSeed.models.providers.other);
+  assert.deepEqual(grantSeed, grantBefore, 'migration must not modify the source configuration');
+  assert.deepEqual(configureV4(grantConfig, options), grantConfig);
 
   for (const name of ['llama', 'llama-voice', 'llama-embed']) {
     assert.equal(config.models.providers[name].apiKey, 'local-test', `${name} keeps provider auth`);
