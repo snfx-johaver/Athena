@@ -15,7 +15,8 @@ const {
   assertNoActiveDatabaseTransactions, installDatabaseWriterFence,
   updateDatabaseWriterFence, restoreDatabaseWriterFence,
   parseLsofPids, lsofArguments, archiveMount, verifyNamedVolumeArchive,
-  stopContainerGracefully, cidrContainsAddress,
+  stopContainerGracefully, cidrContainsAddress, buildDatabaseEnvironmentFile,
+  databaseNamespaceRunArguments, runDatabaseNamespace,
 } = require('../scripts/full-checkpoint-deploy.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-checkpoint-test-'));
@@ -222,6 +223,7 @@ function runLinuxDockerControls(paths) {
   const imageDir = path.join(temp, 'docker-image');
   const cronDir = path.join(temp, 'docker-cron');
   const openclawDir = path.join(temp, 'docker-openclaw');
+  const network = `athena-checkpoint-control-net-${crypto.randomUUID()}`;
   fs.mkdirSync(paths.config.checkpointDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(paths.config.checkpointDir, 0o700);
   fs.mkdirSync(checkpointDir, { mode: 0o700 });
@@ -230,9 +232,16 @@ function runLinuxDockerControls(paths) {
   fs.mkdirSync(cronDir);
   fs.mkdirSync(openclawDir);
   let createAttempted = false;
+  let networkCreateAttempted = false;
   try {
+    networkCreateAttempted = true;
+    const networkId = execFileSync('docker', ['network', 'create', '--internal', network],
+      { encoding: 'utf8' }).trim();
+    assert.match(networkId, /^[a-f0-9]{64}$/, 'isolated internal Docker network is created');
+    assert.equal(execFileSync('docker', ['network', 'inspect', '--format', '{{.Name}}', network],
+      { encoding: 'utf8' }).trim(), network, 'isolated internal network has the requested name');
     createAttempted = true;
-    execFileSync('docker', ['run', '-d', '--rm', '--network', 'none', '--name', container,
+    execFileSync('docker', ['run', '-d', '--rm', '--network', network, '--name', container,
       '-e', 'POSTGRES_USER=postgres', '-e', 'POSTGRES_DB=athena',
       '-e', 'POSTGRES_PASSWORD=postgres-control-password',
       '-e', 'POSTGRES_HOST_AUTH_METHOD=scram-sha-256', image], { encoding: 'utf8' });
@@ -304,7 +313,31 @@ function runLinuxDockerControls(paths) {
     assert.equal(execFileSync('docker', ['exec', '-e', 'PGPASSWORD=athena-control-password',
       container, ...psql], { encoding: 'utf8' }).trim(),
     '1', 'allowlisted address succeeds with the original valid credential');
+    const namespaceEnv = Buffer.from([
+      'PGHOST=127.0.0.1',
+      'PGPORT=5432',
+      'PGDATABASE=athena',
+      'PGUSER=athena',
+      'PGPASSWORD=athena-control-password',
+      '',
+    ].join('\n'));
+    const namespaceArgs = databaseNamespaceRunArguments(paths.config, 'athena-control-runner',
+      image, 'psql', ['-X', '-At', '-w', '-c', 'SELECT 1;']);
+    assert.deepEqual(namespaceArgs.slice(0, 9), [
+      'run', '--rm', '--name', 'athena-control-runner',
+      '--network', `container:${container}`, '--env-file', '/dev/stdin', '--entrypoint',
+    ].slice(0, 9), 'disposable database task shares the database namespace and reads env from stdin');
+    assert(!namespaceArgs.includes('athena-control-password'),
+      'database credentials are not passed in container argv');
+    assert.equal(runDatabaseNamespace(paths.config, image, 'psql',
+      ['-X', '-At', '-w', '-c', 'SELECT 1;'], namespaceEnv,
+      { timeout: 30000, capture: true }).trim(),
+    '1', 'loopback database access succeeds from the database network namespace');
     restoreDatabaseWriterFence(paths.config, fence);
+    assert.equal(runDatabaseNamespace(paths.config, image, 'psql',
+      ['-X', '-At', '-w', '-c', 'SELECT 1;'], namespaceEnv,
+      { timeout: 30000, capture: true }).trim(),
+    '1', 'original HBA authentication succeeds after byte-verified restoration');
 
     execFileSync('docker', ['exec', '-d', '-e', 'PGPASSWORD=athena-control-password',
       container, 'psql', '-X', '-h', '127.0.0.1',
@@ -401,6 +434,21 @@ function runLinuxDockerControls(paths) {
       } else {
         assert.match(inspection.stderr || '', /No such (?:object|container)/i,
           'disposable PostgreSQL container absence is verified');
+      }
+    }
+    if (networkCreateAttempted) {
+      const networkInspection = spawnSync('docker', ['network', 'inspect', network],
+        { encoding: 'utf8', timeout: 30000 });
+      if (networkInspection.status === 0) {
+        execFileSync('docker', ['network', 'rm', network], { stdio: 'ignore' });
+        const afterRemoval = spawnSync('docker', ['network', 'inspect', network],
+          { encoding: 'utf8', timeout: 30000 });
+        assert.equal(afterRemoval.status, 1, 'disposable Docker network was removed');
+        assert.match(afterRemoval.stderr || '', /No such (?:object|network)|network .+ not found/i,
+          'disposable Docker network absence is verified');
+      } else {
+        assert.match(networkInspection.stderr || '', /No such (?:object|network)|network .+ not found/i,
+          'disposable Docker network absence is verified');
       }
     }
   }
@@ -502,6 +550,23 @@ try {
   const paths = makeConfig(path.join(temp, 'config-test'));
   paths.config = readConfig(paths.configFile);
   assert.equal(paths.config.projectName, 'athena-test');
+  const databaseEnvironmentFile = buildDatabaseEnvironmentFile(paths.config, [
+    'PG_HOST=host-routed.example',
+    'PG_PORT=5432',
+    'PG_DATABASE=athena',
+    'PG_USER=athena',
+    'PG_PASSWORD=private-control-value',
+    'UNRELATED=discarded',
+  ], '5432');
+  assert.equal(databaseEnvironmentFile.toString('utf8'),
+    'PG_HOST=127.0.0.1\nPG_PORT=5432\nPG_DATABASE=athena\nPG_USER=athena\nPG_PASSWORD=private-control-value\n',
+    'migration env contains only required DB settings with host/port adjusted');
+  assert.throws(() => buildDatabaseEnvironmentFile(paths.config, [
+    'PG_DATABASE=athena', 'PG_USER=athena', 'PG_PASSWORD=one-line\ninjected',
+  ], '5432'), /one line/);
+  assert.throws(() => buildDatabaseEnvironmentFile(paths.config, [
+    'PG_DATABASE=athena', 'PG_USER=athena', 'PG_PASSWORD=private-control-value',
+  ], 'not-a-port'), /credentials do not match/);
   const fenceRules = writerFenceContent(paths.config, ['172.30.0.4/32']);
   assert.doesNotMatch(fenceRules, /\btrust\b/i, 'writer allowlisting never adds trust authentication');
   assert(fenceRules.split(/\r?\n/).filter(Boolean).every(rule => /\breject$/.test(rule)),

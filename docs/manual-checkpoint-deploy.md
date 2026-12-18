@@ -166,18 +166,19 @@ dry-run before loading signed release images. The publisher image identity and
 exported archive identity may differ; it verifies the signed `archive.image`.
 It writes the signed app/operator refs into the checkpointed active-image
 selection and verifies that an ordinary Compose config resolves to those refs;
-the selection persists after the script exits. A required migration runs inside a uniquely named, disposable Compose runner.
-The HBA fence rejects every TCP source except that runner's exact shared-network
-IP while migration executes; the allowlisted IP continues through the original
-HBA rules and authentication unchanged. The fence then returns to deny-all.
-Deployment starts only the reviewed app and operator, obtains their exact
-Docker-network addresses, and rejects all other source addresses while
-verifying health and image identities. It never adds a trust rule or otherwise
-weakens authentication. The original HBA file is restored only after the app,
-operator, Kometa and Gateway are verified. If selection, migration or
-deployment fails, the fence stays closed and writers remain stopped for manual
-recovery; no unverified operator is started. Any client not listed in the
-reviewed writer allowlist is denied during this window.
+the selection persists after the script exits. A required migration runs in a
+uniquely named, disposable container using the verified signed app image and
+the database container's network namespace. The HBA fence allows only loopback
+to reach the original authentication rules; the app's existing database
+settings are read in memory, with only `PG_HOST` and `PG_PORT` changed for
+loopback. The required database environment is piped to Docker through
+`/dev/stdin` and is never placed in argv or a host file. After migration, the
+original HBA file is restored byte-for-byte, reloaded, checked for parse
+errors, and verified with a credentialed loopback connection before normal
+published-port app startup. No HBA authentication rule is added or weakened.
+If selection, migration, HBA verification or deployment fails, the fence
+stays closed and writers remain stopped for manual recovery; no unverified
+operator is started.
 
 There is intentionally no rollback command. The restore dry-run establishes
 that a human has a validated checkpoint available; it never replaces

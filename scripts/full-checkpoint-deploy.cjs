@@ -653,22 +653,113 @@ function verifyWriterFenceEnforced(cfg, allowedAddresses) {
   die('PostgreSQL did not enforce the writer fence on a live TCP connection after reload');
 }
 
-function containerDatabaseAddresses(cfg, container) {
-  const databaseNetworks = inspectContainerNetworks(cfg.containers.database);
-  const containerNetworks = inspectContainerNetworks(container);
-  const addresses = [];
-  for (const [network, database] of Object.entries(databaseNetworks || {})) {
-    const client = containerNetworks?.[network];
-    if (!client) continue;
-    for (const address of [client.IPAddress, client.GlobalIPv6Address]) {
-      if (!address) continue;
-      const version = net.isIP(address);
-      if (!version) die(`Invalid database client network address: ${container}`);
-      addresses.push(`${address}/${version === 4 ? 32 : 128}`);
+function buildDatabaseEnvironmentFile(cfg, appEnvironment, databasePort) {
+  if (!Array.isArray(appEnvironment)) die('Unable to read the reviewed app database environment');
+  const entries = new Map();
+  for (const entry of appEnvironment) {
+    if (typeof entry !== 'string') die('Reviewed app database environment contains an invalid entry');
+    const separator = entry.indexOf('=');
+    if (separator <= 0) continue;
+    const key = entry.slice(0, separator);
+    if (['PG_DATABASE', 'PG_USER', 'PG_PASSWORD'].includes(key)) {
+      if (entries.has(key)) die('Reviewed app database environment contains duplicate database keys');
+      entries.set(key, entry.slice(separator + 1));
     }
   }
-  if (!addresses.length) die(`Database writer has no directly shared Docker network: ${container}`);
-  return [...new Set(addresses)];
+  if (entries.get('PG_DATABASE') !== cfg.database.name
+      || entries.get('PG_USER') !== cfg.database.user
+      || !entries.has('PG_PASSWORD') || !entries.get('PG_PASSWORD')
+      || !/^[1-9]\d{0,4}$/.test(String(databasePort))
+      || Number(databasePort) > 65535) {
+    die('Reviewed app database credentials do not match the deployment config');
+  }
+  for (const value of entries.values()) {
+    if (/[\u0000\r\n]/.test(value)) {
+      die('Reviewed app database environment values must each fit on one line');
+    }
+  }
+  return Buffer.from([
+    `PG_HOST=127.0.0.1`,
+    `PG_PORT=${databasePort}`,
+    `PG_DATABASE=${entries.get('PG_DATABASE')}`,
+    `PG_USER=${entries.get('PG_USER')}`,
+    `PG_PASSWORD=${entries.get('PG_PASSWORD')}`,
+    '',
+  ].join('\n'));
+}
+
+function databaseNamespaceRunArguments(cfg, container, image, entrypoint, args) {
+  return ['run', '--rm', '--name', container,
+    '--network', `container:${cfg.containers.database}`,
+    '--env-file', '/dev/stdin', '--entrypoint', entrypoint, image, ...args];
+}
+
+function verifyDatabaseTaskRemoved(container, removeIfPresent = false) {
+  const inspection = spawnSync('docker', ['inspect', container],
+    { encoding: 'utf8', timeout: 30000 });
+  if (inspection.error) die('Unable to verify disposable database task cleanup');
+  if (inspection.status === 0 && removeIfPresent) {
+    const removal = spawnSync('docker', ['rm', '--force', container],
+      { encoding: 'utf8', timeout: 30000 });
+    if (removal.error || (removal.status !== 0
+        && !/No such (?:object|container)/i.test(removal.stderr || ''))) {
+      die('Unable to stop the disposable database task after a failed command');
+    }
+    verifyDatabaseTaskRemoved(container);
+    return true;
+  }
+  if (inspection.status === 1 && /No such (?:object|container)/i.test(inspection.stderr || '')) return false;
+  if (inspection.status === 0) return true;
+  die('Unable to verify disposable database task cleanup');
+}
+
+function runDatabaseNamespace(cfg, image, entrypoint, args, environmentFile,
+  { timeout = 900000, capture = false } = {}) {
+  const container = `athena-db-task-${crypto.randomUUID()}`;
+  const dockerArgs = databaseNamespaceRunArguments(cfg, container, image, entrypoint, args);
+  const result = spawnSync('bash', ['-o', 'pipefail', '-c', 'cat | docker "$@"',
+    'bash', ...dockerArgs], {
+    encoding: 'utf8',
+    timeout,
+    maxBuffer: 64 * 1024 * 1024,
+    env: process.env,
+    stdio: ['pipe', capture ? 'pipe' : 'ignore', 'pipe'],
+    input: environmentFile,
+  });
+  const failed = result.error || result.status !== 0;
+  const taskRemained = verifyDatabaseTaskRemoved(container, true);
+  if (taskRemained && !failed) die('Disposable database task did not remove itself');
+  if (failed) {
+    throw new Error(`docker failed (${result.error?.code || result.status})`);
+  }
+  return capture ? (result.stdout || '').trim() : '';
+}
+
+function reviewedDatabaseEnvironment(cfg) {
+  let appEnvironment;
+  try {
+    appEnvironment = JSON.parse(docker([
+      'inspect', '--format', '{{json .Config.Env}}', cfg.containers.app,
+    ]));
+  } catch {
+    die('Unable to read the reviewed app database environment');
+  }
+  const databasePort = databaseQuery(cfg, 'SHOW port;', 'postgres');
+  return buildDatabaseEnvironmentFile(cfg, appEnvironment, databasePort);
+}
+
+function verifyRestoredHba(cfg, fence) {
+  const restored = run('docker', ['exec', '-u', '0:0', cfg.containers.database,
+    'cat', fence.hbaPath], { raw: true });
+  if (!restored.equals(fence.original)) {
+    die('The original PostgreSQL HBA file was not restored byte-for-byte');
+  }
+  const escapedPath = fence.hbaPath.replaceAll("'", "''");
+  if (databaseQuery(cfg,
+    `SELECT count(*) FROM pg_hba_file_rules WHERE file_name = '${escapedPath}' AND error IS NOT NULL;`,
+    'postgres') !== '0') {
+    die('The restored PostgreSQL HBA file contains parse errors');
+  }
 }
 
 function restoreDatabaseWriterFence(cfg, fence) {
@@ -676,6 +767,7 @@ function restoreDatabaseWriterFence(cfg, fence) {
   if (databaseQuery(cfg, 'SELECT pg_reload_conf();', 'postgres') !== 't') {
     die('PostgreSQL did not confirm restoration of its original HBA file');
   }
+  verifyRestoredHba(cfg, fence);
 }
 
 function assertCheckpointDatabaseIdentity(checkpointDatabase, cfg, liveIdentity) {
@@ -1353,50 +1445,23 @@ function persistActiveImageSelection(cfg, images, composeCommand = compose) {
   }
 }
 
-function stopDisposableMigrationRunner(cfg, container) {
-  const inspection = spawnSync('docker',
-    ['inspect', '--format', '{{.State.Running}}', container], { encoding: 'utf8', timeout: 30000 });
-  if (inspection.status === 0 && inspection.stdout.trim() === 'true') {
-    stopContainerGracefully(container);
-  } else if (inspection.status !== 0
-      && !/No such (?:object|container)/i.test(inspection.stderr || '')) {
-    die('Unable to verify disposable migration runner state');
-  }
-  const removed = spawnSync('docker', ['inspect', container], { encoding: 'utf8', timeout: 30000 });
-  if (removed.status !== 1 || !/No such (?:object|container)/i.test(removed.stderr || '')) {
-    die('Disposable migration runner cleanup could not be verified');
-  }
+function runMigrationUnderWriterFence(cfg, fence, signedImage, environmentFile) {
+  updateDatabaseWriterFence(cfg, fence, ['127.0.0.1/32']);
+  runDatabaseNamespace(cfg, signedImage, cfg.migration.entrypoint,
+    cfg.migration.args, environmentFile);
 }
 
-function runMigrationUnderWriterFence(cfg, fence) {
-  const container = `athena-migrate-${crypto.randomUUID()}`;
-  let created = false;
-  try {
-    compose(cfg, ['run', '-d', '--rm', '--no-deps', '--name', container,
-      '--entrypoint', 'node', cfg.services.migration,
-      '-e', 'setInterval(() => {}, 2147483647)'], 300000);
-    created = true;
-    if (docker(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
-      die('Disposable migration runner did not remain available');
-    }
-    const addresses = containerDatabaseAddresses(cfg, container);
-    updateDatabaseWriterFence(cfg, fence, addresses);
-    docker(['exec', container, cfg.migration.entrypoint, ...cfg.migration.args], 900000);
-  } finally {
-    if (created) stopDisposableMigrationRunner(cfg, container);
-    updateDatabaseWriterFence(cfg, fence, []);
-  }
+function verifyOriginalDatabaseAccess(cfg, signedImage, environmentFile) {
+  const probe = 'const{Client}=require("pg");(async()=>{const c=new Client({host:process.env.PG_HOST,' +
+    'port:Number(process.env.PG_PORT),database:process.env.PG_DATABASE,user:process.env.PG_USER,' +
+    'password:process.env.PG_PASSWORD,connectionTimeoutMillis:10000});try{await c.connect();' +
+    'await c.query("SELECT 1");}finally{await c.end();}})().catch(()=>process.exit(1));';
+  runDatabaseNamespace(cfg, signedImage, 'node', ['-e', probe], environmentFile,
+    { timeout: 30000 });
 }
 
-function startDeployWriters(cfg, signed, fence) {
-  const allowedAddresses = new Set();
-  const updateAllowedWriters = container => {
-    if (!cfg.database.writerContainers.includes(container)) return;
-    for (const address of containerDatabaseAddresses(cfg, container)) allowedAddresses.add(address);
-    updateDatabaseWriterFence(cfg, fence, [...allowedAddresses]);
-  };
+function startDeployWriters(cfg, signed) {
   compose(cfg, ['up', '-d', '--no-deps', '--no-build', '--force-recreate', cfg.services.app], 900000);
-  updateAllowedWriters(cfg.containers.app);
 
   if (signed.operator) {
     compose(cfg, ['up', '-d', '--no-deps', '--no-build', '--force-recreate',
@@ -1404,14 +1469,12 @@ function startDeployWriters(cfg, signed, fence) {
   } else if (docker(['inspect', '--format', '{{.State.Running}}', cfg.containers.operator]) !== 'true') {
     docker(['start', cfg.containers.operator], 300000);
   }
-  updateAllowedWriters(cfg.containers.operator);
 
   for (const key of ['kometa', 'gateway']) {
     const container = cfg.containers[key];
     if (docker(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
       docker(['start', container], 300000);
     }
-    updateAllowedWriters(container);
   }
   for (const container of writerContainers(cfg)) {
     if (docker(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
@@ -1443,6 +1506,7 @@ function deploy(values, lockHeld = false) {
   let checkpointCompleted = false, checkpointState = null;
   let imageSelectionChangeAttempted = false, migrationStarted = false;
   let composeDeploymentStarted = false, verified = false;
+  const databaseEnvironmentFile = reviewedDatabaseEnvironment(cfg);
   try {
     checkpointState = checkpoint(checkpointName, cfg, { leaveStopped: true, lockHeld: true });
     checkpointCompleted = true;
@@ -1463,10 +1527,13 @@ function deploy(values, lockHeld = false) {
     persistActiveImageSelection(cfg, imageRefs);
     if (release.migrationRequired) {
       migrationStarted = true;
-      runMigrationUnderWriterFence(cfg, checkpointState.databaseFence);
+      runMigrationUnderWriterFence(cfg, checkpointState.databaseFence,
+        signed.app.imageId, databaseEnvironmentFile);
     }
+    restoreDatabaseWriterFence(cfg, checkpointState.databaseFence);
+    verifyOriginalDatabaseAccess(cfg, signed.app.imageId, databaseEnvironmentFile);
     composeDeploymentStarted = true;
-    startDeployWriters(cfg, signed, checkpointState.databaseFence);
+    startDeployWriters(cfg, signed);
 
     const runningAppImage = docker(['inspect', '--format', '{{.Image}}', cfg.containers.app]);
     if (runningAppImage !== signed.app.imageId) die('Running app image differs from the signed image identity');
@@ -1483,7 +1550,6 @@ function deploy(values, lockHeld = false) {
         die(`${key} container did not start after deployment`);
       }
     }
-    restoreDatabaseWriterFence(cfg, checkpointState.databaseFence);
     verified = true;
     console.log(`Deployment verified at version ${release.version}; checkpoint ${checkpointName}`);
   } finally {
@@ -1671,7 +1737,8 @@ module.exports = {
   assertNoActiveDatabaseTransactions, waitForDatabaseDrain, writerFenceContent,
   cidrContainsAddress,
   installDatabaseWriterFence, updateDatabaseWriterFence, restoreDatabaseWriterFence,
-  containerDatabaseAddresses, verifyNoOtherWriters,
+  buildDatabaseEnvironmentFile, databaseNamespaceRunArguments, runDatabaseNamespace,
+  verifyNoOtherWriters,
   writerContainers, captureWriterStates, restoreWriterStates, stopContainerGracefully,
   assertCheckpointDatabaseIdentity, assertNodeVersion, isPrivateConfigMode, parseLsofPids,
   lsofPids, verifyNoHostOpenFiles,
