@@ -241,7 +241,8 @@ export function registerHearthOfficeRead(api, {
             const result = await client.callTool({ name: "ha_get_state", arguments: params },
               undefined, { timeout: 10000, signal: deadline });
             check();
-            if (!record(result) || !Array.isArray(result.content) || result.content.length !== 1
+            if (!record(result) || (result.isError !== undefined && result.isError !== false)
+                || !Array.isArray(result.content) || result.content.length !== 1
                 || result.content[0].type !== "text" || typeof result.content[0].text !== "string") {
               throw new Error("HEARTH office read response unavailable");
             }
