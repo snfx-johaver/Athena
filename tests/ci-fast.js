@@ -14,6 +14,25 @@ const root = path.join(__dirname, '..');
 const readWorkflow = name => YAML.parse(fs.readFileSync(path.join(root, '.github', 'workflows', name), 'utf8'));
 const pkg = require('../package.json');
 
+function checkNodePins(workflows) {
+  const version = '26.15.1';
+  assert.equal(fs.readFileSync(path.join(root, '.nvmrc'), 'utf8').trim(), version);
+  assert.equal(pkg.engines.node, `>=${version}`);
+  assert.equal(require('../package-lock.json').packages[''].engines.node, pkg.engines.node);
+  let count = 0;
+  for (const workflow of workflows) {
+    for (const job of Object.values(workflow.jobs)) {
+      for (const step of job.steps || []) {
+        if (step.uses?.startsWith('actions/setup-node@')) {
+          assert.equal(step.with?.['node-version'], version);
+          count++;
+        }
+      }
+    }
+  }
+  assert.equal(count, 4, 'All four Node setup steps must be checked');
+}
+
 function checkSlowCoverage(scripts) {
   const pending = ['test:unit'];
   const visited = new Set();
@@ -110,6 +129,12 @@ async function checkWorkflowControls() {
   const ci = readWorkflow('ci.yml');
   const regression = readWorkflow('regression.yml');
   const release = readWorkflow('release.yml');
+  const workflows = [ci, regression, release, readWorkflow('image-build-v5.48.0.yml')];
+  checkNodePins(workflows);
+  const brokenPins = structuredClone(workflows);
+  brokenPins[0].jobs['lint-and-test'].steps.find(step => step.uses?.startsWith('actions/setup-node@'))
+    .with['node-version'] = '24.23.0';
+  assert.throws(() => checkNodePins(brokenPins));
   checkWorkflow(ci, regression, release);
   checkSlowCoverage(pkg.scripts);
   for (const suite of ['media-processing.js', 'product-modules.js', 'navigator.js']) {

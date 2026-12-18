@@ -27,7 +27,7 @@ and connect them in Admin. No GPU? No voice services? Start without them.
 containers and infrastructure, critical OpenClaw configuration, the native
 `FROST.md` workspace structure, private configuration and readiness checks.
 
-You need a Linux host with **Docker Compose v2** and **Node.js 24.20 or newer**
+You need a Linux host with **Docker Compose v2** and **Node.js 26.15.1 or newer**
 for the installation tools.
 
 From a trusted source checkout, choose an empty installation directory:
@@ -110,7 +110,7 @@ npm ci
 npm run ci:fast
 ```
 
-Use Node.js **24.20 or newer**. PR CI runs `npm run ci:fast`, which includes
+Use Node.js **26.15.1 or newer**. PR CI runs `npm run ci:fast`, which includes
 the build; push CI does the same on `main` and `dev`, skipping documentation-only
 pushes. PR checks still run for documentation-only changes so required guards
 are not bypassed. Draft PRs skip checks until marked ready for review. The

@@ -191,7 +191,7 @@ A board lives either under **Boards** (listed by persona) or in the persona's ow
 
 **Goal:** KEEPER is the memory lens: one store, one rule.
 
-**What Frost does:** One precedence rule: live source > Keeper fact > recall. Consolidates in the background and flags stale facts. On explicit recall cues in private OpenClaw Chat, Athena may prepend at most two owner-scoped Keeper observations; semantic retrieval has a 180 ms deadline and fails open. Retrieved values remain untrusted evidence, not instructions or live state.
+**What Frost does:** One precedence rule: live source > Keeper fact > recall. Consolidates in the background and flags stale facts. On explicit recall cues in private OpenClaw Chat, semantic retrieval has a 180 ms deadline and returns at most two owner-scoped observations within 640 characters. A sufficiently similar single fact for a narrowly recognized recall question can be quoted by a local template; other relevant results go to one bounded native turn. Similarity below 0.5 is excluded, while template eligibility requires at least 0.8 and is a conservative heuristic, not verified truth. Missing evidence returns "I don't know". Retrieved values remain untrusted evidence, not instructions or live state.
 
 **Used when:** Remember, retrieve, consolidate, source, provenance, contradiction, freshness, retention or knowledge hygiene
 
