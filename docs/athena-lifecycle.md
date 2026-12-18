@@ -76,6 +76,12 @@ remains solely in `active-image.json`. The generated private
 module-state store. `deployment/manifest.json` is a sanitized derived inventory;
 the single DB `modules/selection` row remains authoritative. Config/state/roots
 and dependency data are retained on disable/uninstall, without volume deletion.
+The module executor must recognize every saved product module, including
+Communication, even when the requested deployment changes only Media.
+Startup failures preserve the saved module selection while denying runtime
+activity and reporting degraded health. In particular, a Media worker startup
+timeout must not persist a disable. Once the worker is available, retry activation
+in Admin Modules or restart the app; explicit disable/uninstall remains authoritative.
 
 Home Automation (`home-automation`) owns the Home (`heart`) template, Car, Home
 Assistant, Cameras (the stable `unifi-cameras` widget ID) and household System
