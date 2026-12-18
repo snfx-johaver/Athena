@@ -697,8 +697,8 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
   await check('/api/ai/chat exposes server-side first-turn timing without browser state', () => {
     const start = serverJs.indexOf("app.post('/api/ai/chat'");
     const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/frost/voice/events'", start));
-    assert.match(route, /app\.locals = app\.locals \|\| \{\}/);
-    assert.match(route, /app\.locals\.serverChatMeasurementTurn/);
+    assert.match(route, /req\.app\?\.\locals \|\| \{\}/);
+    assert.match(route, /locals\.serverChatMeasurementTurn/);
     assert.match(route, /\[Frost\] server chat timing/);
     assert.match(route, /preRequestMs:/);
     assert.match(route, /promptEvalMs: null/);
