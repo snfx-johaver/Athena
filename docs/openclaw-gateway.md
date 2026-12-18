@@ -159,7 +159,7 @@ Run on the host that can read the original workspaces. Options explicitly name
 `voiceUrl`, `embeddingUrl` (OpenAI-compatible `/v1` URLs), `frontierModel`,
 `modelCatalogs` (the private JSON output of `openclaw models list --all
 --agent <id> --json`, keyed by agent ID), optional `modelSources` per-agent
-choices, `mode` (`local`), optional explicit `voiceModel`
+choices or an explicit global `mode` (`local` or `frontier`), optional explicit `voiceModel`
 (`qwen3-4b-instruct-2507` only), and either private `guidance` containing both
 `FROST.md`/`VOICE.md` or `useGenericGuidance: true`. Keep all options, generated
 configuration and manifests private; generation is not activation. Native auth
@@ -173,10 +173,14 @@ configured context. Per-agent native `params.maxTokens` is 1024, voice 512.
 FORGE's primary and utility use the same explicit frontier model, validated
 against the available models in the FORGE catalog. The provider may use native
 auth profiles rather than a `models.providers` entry. The v4.1 candidate uses
-the manual global `mode: "local"` or `mode: "frontier"` in its private options.
-FORGE remains frontier and frost-voice remains local 4B in either mode.
-Other roster agents use the selected mode. Per-agent model-source overrides
-and automatic frontier fallbacks are rejected.
+an explicit manual global `mode: "local"` or `mode: "frontier"` in its private
+options. FORGE remains frontier and frost-voice remains local 4B in either
+mode. Other roster agents use the selected global mode. Alternatively, omit
+`mode` and supply `modelSources` with per-agent manual choices: existing
+frontier selections require `frontier` and an available model in that
+agent's catalog; an explicit `local` resets that agent to local. Supplying
+both global mode and per-agent choices is rejected, as are unauthorized
+frontier selections and automatic frontier fallbacks.
 When the dedicated 4B voice service cannot run, explicitly select
 `voiceEnabled: false`: the candidate targets `frost-mind` for Talk and
 disables the retained frost-voice agent's task tools and delegation. Its

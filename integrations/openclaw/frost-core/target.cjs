@@ -51,7 +51,7 @@ function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = fals
     version: 4, phase: 'frost-v4-native-candidate', productionCutover: false,
     retainedAgents: Object.keys(config.agents.entries), personas: PERSONAS.map(persona => persona.id),
     assetMoves, credentialCopies: [],
-    mode: options.mode || 'local',
+    mode: options.mode || (Object.keys(options.modelSources || {}).length ? 'per-agent' : 'local'),
     handoff: 'stock sessions_spawn only from frost-mind to the six specialists; native completion back to the original parent session and ATHENA turn',
     voiceProfile: options.voiceEnabled === false
       ? 'dedicated frost-voice routing disabled; talk targets frost-mind; the voice provider remains configured but must not be started or selected'

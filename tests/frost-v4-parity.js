@@ -137,9 +137,31 @@ function assertModelRouting() {
   manual.agents.entries.grid.modelPolicy = { allow: [options.frontierModel] };
   assert.throws(() => assertModelSources(manual), /requires an explicit manual/);
   assertModelSources(manual, { grid: 'frontier' });
-  const preserved = manual;
-  assert.throws(() => configureV4(manual, { ...options, modelSources: { grid: 'frontier' } }), /global mode/);
-  assert.equal(configureV4(manual, options).agents.entries.grid.model.primary, MAIN_PROVIDER);
+  const manualOptions = { ...options, modelSources: { grid: 'frontier' },
+    modelCatalogs: { ...options.modelCatalogs, grid: options.modelCatalogs.forge } };
+  const preserved = configureV4(manual, manualOptions);
+  assert.equal(preserved.agents.entries.grid.model.primary, options.frontierModel);
+  assert.equal(preserved.agents.entries.grid.utilityModel.primary, MAIN_PROVIDER);
+  assert.equal(preserved.agents.entries.forge.model.primary, options.frontierModel);
+  assert.equal(preserved.agents.entries.hearth.model.primary, MAIN_PROVIDER);
+  assert.deepEqual(configureV4(preserved, manualOptions), preserved);
+  assert.throws(() => configureV4(manual, { ...options, modelSources: { grid: 'frontier' } }), /models list/);
+  assert.throws(() => configureV4(manual, { ...manualOptions, modelCatalogs: {
+    ...options.modelCatalogs, grid: { models: [{ key: options.frontierModel, available: false }] },
+  } }), /models list/);
+  assert.throws(() => configureV4(manual, options), /requires an explicit manual/);
+  assert.equal(configureV4(manual, { ...options, modelSources: { grid: 'local' } })
+    .agents.entries.grid.model.primary, MAIN_PROVIDER);
+  assert.throws(() => configureV4(generated, manualOptions), /existing frontier model selection/);
+  assert.throws(() => configureV4(manual, { ...manualOptions, mode: 'local' }), /without per-agent/);
+  assert.throws(() => configureV4(manual, { ...manualOptions, mode: 'frontier' }), /without per-agent/);
+  for (const id of ['forge', 'frost-voice', 'unknown']) {
+    assert.throws(() => configureV4(manual, { ...options, modelSources: { [id]: 'frontier' } }),
+      /Invalid per-agent/);
+  }
+  assert.equal(configureV4(manual, { ...options, mode: 'local' }).agents.entries.grid.model.primary, MAIN_PROVIDER);
+  assert.equal(configureV4(manual, { ...options, mode: 'frontier' }).agents.entries.hearth.model.primary,
+    options.frontierModel);
   const frontier = configureV4(source(), { ...options, mode: 'frontier' });
   for (const [id, entry] of Object.entries(frontier.agents.entries)) {
     const expected = id === 'frost-voice' ? 'llama-voice/qwen3-4b-instruct-2507' : options.frontierModel;
@@ -198,6 +220,10 @@ function assertModelRouting() {
     fs.writeFileSync(policyFile, JSON.stringify({ modelSources: { grid: 'frontier' } }));
     const optedIn = spawnSync(process.execPath, [gate, '--config', file, '--options', policyFile], { encoding: 'utf8' });
     assert.equal(optedIn.status, 0, optedIn.stderr);
+    fs.writeFileSync(policyFile, JSON.stringify({ mode: 'local', modelSources: { grid: 'frontier' } }));
+    const conflicting = spawnSync(process.execPath, [gate, '--config', file, '--options', policyFile], { encoding: 'utf8' });
+    assert.notEqual(conflicting.status, 0);
+    assert.match(conflicting.stderr, /without per-agent/);
     fs.writeFileSync(file, JSON.stringify(frontier));
     fs.writeFileSync(policyFile, JSON.stringify({ mode: 'frontier' }));
     const global = spawnSync(process.execPath, [gate, '--config', file, '--options', policyFile], { encoding: 'utf8' });
