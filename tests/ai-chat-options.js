@@ -126,8 +126,8 @@ assert.match(
 );
 assert.match(
   nativeRoute,
-  /shouldRecall\(messages\.at\(-1\)\.content\)[^]*?buildKeeperRecallMessages\(turnMessages,\s*recall\)/,
-  'Keeper recall must be attached to the direct frost-mind chat turn'
+  /shouldRecall\(messages\.at\(-1\)\.content\)[^]*?buildKeeperRecallWorkContext\(recall\)[^]*?keeperContext,/,
+  'Keeper recall must be attached to the direct frost-mind chat-send work context'
 );
 assert.match(
   nativeRoute,

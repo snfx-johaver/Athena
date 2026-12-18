@@ -6,6 +6,7 @@ const {
   DEFAULT_DEADLINE_MS,
   KEEPER_RECALL_TURN_TIMEOUT_MS,
   buildKeeperRecallMessages,
+  buildKeeperRecallWorkContext,
   createKeeperChatContext,
   formatKeeperContext,
   shouldRecall,
@@ -37,6 +38,14 @@ async function main() {
   });
   assert.match(unknownMessages[1].content, /I don't know/);
   assert.doesNotThrow(() => buildKeeperRecallMessages(originalMessages, { status: 'timeout', context: '' }));
+  assert.match(buildKeeperRecallWorkContext({
+    status: 'injected',
+    context: 'Private fact: keep the office at 21 C.',
+  }), /Private fact: keep the office at 21 C/);
+  assert.match(buildKeeperRecallWorkContext({ status: 'empty', context: '' }),
+    /I don't know/);
+  assert.match(buildKeeperRecallWorkContext({ status: 'timeout', context: '' }),
+    /I don't know/);
 
   let searchCalls = 0;
   const context = createKeeperChatContext({

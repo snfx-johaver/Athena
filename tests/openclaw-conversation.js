@@ -206,6 +206,34 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.notEqual((await other.run()).protocol, 'athena-template-v1', variant);
     }
   });
+  await check('Keeper recall reaches the frost-mind chat.send workContext and unknown states stay explicit', async () => {
+    for (const [name, keeperContext, expected] of [
+      ['retrieved fact', 'Private Keeper recall evidence: office temperature preference is 21 C.', 'office temperature'],
+      ['empty retrieval', 'Keeper recall status: empty; no relevant private fact was retrieved. Explicitly say "I don\'t know".', 'I don\'t know'],
+      ['timeout retrieval', 'Keeper recall status: timeout; no relevant private fact was retrieved. Explicitly say "I don\'t know".', 'I don\'t know'],
+      ['unconfigured retrieval', 'Keeper recall status: unavailable; no relevant private fact was retrieved. Explicitly say "I don\'t know".', 'I don\'t know'],
+    ]) {
+      const f = fixture({ agentId: 'frost-mind' });
+      const result = await runConversation({
+        ...f.options,
+        agentId: 'frost-mind',
+        sessionId: 'official-fixture',
+        reservedRunId: 'reserved-run',
+        timeoutMs: 20_000,
+        keeperContext,
+        messages: [{ role: 'user', content: 'What temperature do we keep the office at?' }],
+      }, {
+        sessionKeyFor,
+        readAgentConfig: () => ({ configured: true, password: 'fixture', timeoutMs: 20_000 }),
+      });
+      assert.equal(result.ok, true, name);
+      const sent = f.calls.find(call => call.method === 'chat.send')?.params;
+      assert.ok(sent, `${name}: chat.send was submitted`);
+      assert.match(sent.workContext.selection, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), name);
+      assert.equal(sent.message, 'What temperature do we keep the office at?', `${name}: objective stays separate`);
+      assert.equal(sent.timeoutMs, 20_000, `${name}: native turn budget is 20 seconds`);
+    }
+  });
   await check('new native task sessions retain the selected Frost experience category', async () => {
     const f = fixture({ describe: { session: null } });
     f.task.repository_context.nativeAgent.envelope = { experience: 'agent' };

@@ -57,6 +57,7 @@ function chatHandler(run, id) {
     KEEPER_RECALL_TURN_TIMEOUT_MS: keeperChat.KEEPER_RECALL_TURN_TIMEOUT_MS,
     shouldRecall: keeperChat.shouldRecall,
     buildKeeperRecallMessages: keeperChat.buildKeeperRecallMessages,
+    buildKeeperRecallWorkContext: keeperChat.buildKeeperRecallWorkContext,
     keeperChatContext: null,
     executionVisibility: () => ({}), setExecutionVisibilityHeaders() {},
     bindClientAbandonment: () => () => {}, getGatewayEnv: () => ({}),

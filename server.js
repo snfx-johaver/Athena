@@ -40,7 +40,7 @@ const { createKeeperRepository } = require('./migrate/keeperRepository');
 const { createKeeperExtensions } = require('./lib/keeperExtensions');
 const {
   KEEPER_RECALL_TURN_TIMEOUT_MS,
-  buildKeeperRecallMessages,
+  buildKeeperRecallWorkContext,
   createKeeperChatContext,
   shouldRecall,
 } = require('./lib/keeperChatContext');
@@ -8746,21 +8746,25 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     let turnMessages = messages.slice(-13);
     let turnSignal = signal;
     let turnTimeoutMs = DIRECT_CHAT_TIMEOUT_MS;
-    if (!greeting && shouldRecall(messages.at(-1).content) && keeperChatContext) {
+    let keeperContext;
+    if (!greeting && shouldRecall(messages.at(-1).content)) {
       const recallSignal = AbortSignal.any([
         abort.signal,
         AbortSignal.timeout(KEEPER_RECALL_TURN_TIMEOUT_MS),
       ]);
-      const recall = await keeperChatContext(messages.at(-1).content);
-      turnMessages = buildKeeperRecallMessages(turnMessages, recall);
+      const recall = keeperChatContext
+        ? await keeperChatContext(messages.at(-1).content)
+        : { status: 'unavailable', context: '' };
+      turnMessages = messages.slice(-13);
       turnSignal = recallSignal;
       turnTimeoutMs = KEEPER_RECALL_TURN_TIMEOUT_MS;
+      keeperContext = buildKeeperRecallWorkContext(recall);
     }
     const result = greeting ? { ok: true, text: greeting } : await runOpenclawConversation({
       env: getGatewayEnv(), agentId: 'frost-mind', reservedRunId: runId,
       sessionId: `${req.sessionID}:voice:${runId}`, liveRequestKey: req.sessionID,
       messages: turnMessages, timeoutMs: turnTimeoutMs,
-      clientVersion: pkg.version, signal: turnSignal,
+      keeperContext, clientVersion: pkg.version, signal: turnSignal,
     });
     if (res.destroyed || res.writableEnded || abort.signal.aborted) return;
     if (!result.ok) {
