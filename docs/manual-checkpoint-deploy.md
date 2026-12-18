@@ -1,0 +1,192 @@
+# Manual full checkpoint and deployment
+
+This host-only route is deliberately separate from Athena's installed update
+executor. It does not use that executor's automatic recovery behavior and has no
+live restore command. If post-deploy acceptance fails, stop and use the operator's
+reviewed manual restore procedure against the named checkpoint.
+
+## Prerequisites
+
+Run on the Linux deployment host with:
+
+- Node.js 24.20.0 or later (enforced by the script), Docker Engine, Docker Compose v2 and GNU tar.
+- Root or equivalent host privileges for Docker inspection and PostgreSQL HBA
+  fencing, complete `lsof` inventory, bind-file metadata and private checkpoint
+  capture.
+- `sqlite3` CLI for SQLite's online `.backup`; Node's built-in `node:sqlite`
+  performs the read-only `PRAGMA integrity_check`. `lsof` provides the
+  host-process open-file inventory.
+- Docker access to the already-running app, operator, Kometa, Gateway and
+  database containers; the pinned archive-helper image must already be loaded.
+- Enough private storage for five saved images, a PostgreSQL custom-format
+  dump, six writable-mount archives, OpenClaw configuration, a SQLite copy,
+  and the reviewed deployment/runtime files.
+- An operator-reviewed JSON config that records the actual Compose project,
+  ordered Compose files, active image selection, services, container names,
+  mount mapping, database identity, recovery lock and image references. Do not
+  copy identity values from another installation.
+- The release manifest, pinned public key, and signed app archive; also the
+  signed operator archive when the signed release includes one.
+
+The config is a private host file, mode `0600`; checkpoints and their
+configuration/database contents are private, mode `0700`. Do not put instance
+credentials or actual deployment paths in this repository.
+
+## Reviewed config
+
+Required top-level values:
+
+| Key | Meaning |
+|---|---|
+| `schemaVersion` | Integer `2` |
+| `deployDir`, `composeFiles`, `activeImageFile`, `checkpointDir`, `openclawConfigDir`, `cronDb`, `recoveryLock` | Existing absolute paths on the host; Compose files are ordered and the lock is the host's existing recovery lock |
+| `runtimeMetadataFiles`, `extraHostFiles` | Arrays (empty when none) of absolute regular-file paths, including runtime/image-selection metadata and operator-selected files needed to reconstruct the deployment |
+| `projectName` | The reviewed Compose project |
+| `containers` | Exact `app`, `operator`, `kometa`, `gateway`, and `database` container names |
+| `services` | Compose service names `app` and `migration`; `operator` is required when the release signs an operator image |
+| `database` | Exact database `name` (verified against `POSTGRES_DB`), application login `user`, database `owner`, reviewed administrative `adminUser`, exact `writerContainers` allowed during deployment, absolute disposable-container `dataDir`, `restoreTmpfsSize`, `restoreMemoryLimit`, and `restoreRoles` needed by the dump (including app login and owner unless owner is admin) |
+| `images.appRepository`, `images.operatorRepository` | Local repository refs used to tag the signed image digests |
+| `images.archiveHelper` | Already-loaded immutable `name@sha256:<digest>` image used only to archive/restore Docker named volumes in disposable containers |
+| `releaseTrust.manifestUrl`, `releaseTrust.repository`, `releaseTrust.publicKeySha256` | Signed release URL, canonical `github.com/OWNER/REPOSITORY`, and SHA-256 pin of the trusted Ed25519 public key file |
+| `migration.entrypoint`, `migration.args` | Reviewed argv for the release's one-off migration. For the standard app this is `node` and `["migrate/platform.js"]`; no shell string is accepted |
+| `writableDestinations` | Exactly the six reviewed app paths listed below |
+| `sharedKometaMounts` | Exact `{appDestination,kometaDestination}` pairs read from the reviewed live Docker inspect; every pair must resolve to the same writable host bind or named volume |
+
+`writableDestinations` is exactly:
+
+```json
+[
+  "/app/data",
+  "/app/data/kometa-runner",
+  "/app/kometa/separator-posters",
+  "/app/kometa/workit",
+  "/app/public/uploads",
+  "/run/athena/requests"
+]
+```
+
+The active-image file is a Compose services override. The recovery lock path
+must be the same exclusive lock used by other host recovery operations.
+Runtime metadata and `extraHostFiles` must include every reviewed file needed to
+reconstruct Compose/runtime selection, including operator-selected external
+files; each is archived with its path, mode, owner/group IDs and SHA-256.
+The deployment config itself, ordered Compose inputs, and active-image selection
+are included automatically. These are stored only in the private checkpoint,
+not in the repository.
+
+The shared Kometa mapping must be populated from the actual reviewed deployment;
+the script refuses an empty or mismatched mapping. The app mount inventory must
+contain exactly these writable destinations. Bind mounts and named volumes are
+both supported; any extra, missing or read-only destination fails before
+checkpoint capture.
+
+## Commands
+
+All commands require `--config` with an absolute path. Operations that stop live
+writers or deploy require explicit `--yes`.
+
+### Create a checkpoint
+
+```bash
+scripts/full-checkpoint-deploy checkpoint \
+  --config /private/athena/manual-deploy.json \
+  pre-v5.122.1 --yes
+```
+
+The script validates normal Compose config and the exact mount inventory,
+checks Kometa's shared mounts and Gateway's writable native-config mount, then
+captures the original running state of app/operator/Kometa/Gateway, checks for
+active database queries and transactions before disruption, then installs and
+verifies a temporary PostgreSQL HBA fence that rejects new TCP clients to the
+target database. It stops those writers gracefully and waits for every existing
+database client session to drain. It never force-disconnects a database network
+or escalates an unresponsive writer to a forced kill, and it never terminates a
+PostgreSQL backend; any client that remains (including host-routed proxies)
+makes the checkpoint fail closed. The fence remains active
+through snapshot capture, and standalone checkpoint cleanup restores the exact
+original service states. If fencing cleanup cannot be verified, writers are
+left stopped.
+The route also confirms no other running container can write the protected
+mounts/config/metadata, and uses file-aware `lsof` controls to reject host
+processes with open files in binds, named-volume mountpoints, OpenClaw config,
+cron or deployment inputs.
+
+It verifies database name, actual owner and system identifier; saves and
+validates app/operator/Kometa/Gateway/database image archives; dumps PostgreSQL
+as the reviewed admin and checks the dump list; archives all six writable
+destinations (including named volumes); saves OpenClaw configuration and a
+WAL-consistent SQLite online backup with an integrity check; and archives the
+reviewed deployment files with path, mode, owner/group IDs and per-file hashes.
+Before the first HBA mutation, the original HBA bytes and a recovery record
+containing its container path, mode, owner/group IDs and SHA-256 are written
+privately into the checkpoint and flushed to disk. These recovery artifacts
+remain available even if the host stops before the full manifest is written.
+SHA-256 values for every checkpoint artifact are recorded in the private
+manifest.
+Standalone checkpoint mode restores the original HBA file and exact original
+writer states only after the complete manifest is written.
+Before stopping production writers, it creates a uniquely named disposable
+Docker volume, exercises the pinned helper's extraction and archive commands,
+checks the marker's recovered bytes, and verifies that the test volume was
+removed.
+
+### Verify restore readiness in disposable targets
+
+```bash
+scripts/full-checkpoint-deploy restore-dry-run \
+  --config /private/athena/manual-deploy.json \
+  pre-v5.122.1
+```
+
+This checks every recorded hash, verifies the HBA snapshot against its recovery
+metadata, validates the uncompressed Docker-save tar
+archives and the compressed mount/config/cron/deployment archives, and extracts
+all checkpointed files only beneath a temporary directory. It verifies
+deployment-file hashes, modes and ownership, integrity-checks the restored cron
+database, confirms database name/owner/system ID against the reviewed live
+database, and restores the PostgreSQL dump into a `--network none` disposable
+container. The exact saved image identities must already be available locally;
+the dry-run does not load images into the host daemon. The disposable container
+uses `--network none`, trust authentication inside that networkless disposable
+container (no password or host credential file), explicit memory/tmpfs bounds
+rechecked against currently available memory, `--rm`, and verified cleanup.
+It does not write to live database/mount/config/SQLite state.
+
+### Verify signed assets, checkpoint, migrate and deploy
+
+```bash
+scripts/full-checkpoint-deploy deploy \
+  --config /private/athena/manual-deploy.json \
+  --manifest /private/release/athena-release.json \
+  --public-key /private/release/release-public.pem \
+  --archive /private/release/athena-app.tar.gz \
+  --operator-archive /private/release/athena-operator.tar.gz \
+  pre-v5.122.1 --yes
+```
+
+Omit `--operator-archive` only when the signed manifest does not contain an
+operator asset. The script checks the pinned public key, signed manifest, repository, archive
+byte counts, hashes and exported-image IDs before stopping writers. It creates
+the checkpoint while leaving writers stopped, then runs the disposable restore
+dry-run before loading signed release images. The publisher image identity and
+exported archive identity may differ; it verifies the signed `archive.image`.
+It writes the signed app/operator refs into the checkpointed active-image
+selection and verifies that an ordinary Compose config resolves to those refs;
+the selection persists after the script exits. A required migration runs in a
+uniquely named, disposable container using the verified signed app image and
+the database container's network namespace. The HBA fence allows only loopback
+to reach the original authentication rules; the app's existing database
+settings are read in memory, with only `PG_HOST` and `PG_PORT` changed for
+loopback. The required database environment is piped to Docker through
+`/dev/stdin` and is never placed in argv or a host file. After migration, the
+original HBA file is restored byte-for-byte, reloaded, checked for parse
+errors, and verified with a credentialed loopback connection before normal
+published-port app startup. No HBA authentication rule is added or weakened.
+If selection, migration, HBA verification or deployment fails, the fence
+stays closed and writers remain stopped for manual recovery; no unverified
+operator is started.
+
+There is intentionally no rollback command. The restore dry-run establishes
+that a human has a validated checkpoint available; it never replaces
+production state. Production acceptance and any manual restore remain separate
+operator actions.

@@ -98,6 +98,8 @@ jobs:
       # No live Scout/SNFX or actual actions/publishing are invoked here.
       - name: Unit tests
         run: npm test
+        env:
+          ATHENA_RUN_DOCKER_TESTS: '1'
 
       # A registry 503 and a real advisory both exited 1 here, so an npm
       # infrastructure outage was INDISTINGUISHABLE from a vulnerability -- and

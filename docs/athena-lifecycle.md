@@ -870,6 +870,22 @@ Status polls do not perform outbound release checks.
 
 ## Update and named checkpoint recovery
 
+For an explicitly reviewed existing Compose deployment using the separate
+manual host procedure, see [manual full checkpoint and deployment](manual-checkpoint-deploy.md).
+That format is independent of the managed host executor's checkpoint and restore
+contract; do not exchange checkpoints between the two procedures.
+The manual route checks for active database transactions, installs a verified
+PostgreSQL HBA fence, gracefully stops app/operator/Kometa/Gateway, and waits
+for every existing database client session to drain without force-disconnecting
+networks or terminating backends. It keeps unlisted TCP writers blocked through
+the complete checkpoint and deployment, allowing only exact reviewed Compose
+writer-container addresses during migration and verification while preserving
+the original PostgreSQL authentication rules. It includes the reviewed Compose
+inputs, active image selection and operator-selected host files in its private
+checkpoint. It has no automatic restore or rollback; failed migration/deploy
+leaves the database fence closed and writers stopped for operator-directed
+manual recovery.
+
 Host operation order:
 
 1. Validate configuration, running image/version, database, signed manifest and compatibility.

@@ -1,0 +1,847 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync, spawnSync } = require('node:child_process');
+const {
+  REQUIRED_DESTINATIONS, parseArgs, readConfig, sha256File, loadManifest,
+  verifySignedRelease, dockerSaveImageId, checkTarEntries, mountsConflict,
+  persistActiveImageSelection, archiveDeploymentFiles, restoreDryRun, extractTarSafely,
+  validateTarEntryPaths, captureWriterStates, restoreWriterStates, writerFenceContent,
+  assertCheckpointDatabaseIdentity, assertNodeVersion, isPrivateConfigMode,
+  assertNoActiveDatabaseTransactions, installDatabaseWriterFence,
+  captureDatabaseWriterFence, applyDatabaseWriterFence,
+  updateDatabaseWriterFence, restoreDatabaseWriterFence,
+  parseLsofPids, lsofArguments, archiveMount, verifyNamedVolumeArchive,
+  stopContainerGracefully, cidrContainsAddress, buildDatabaseEnvironmentFile,
+  databaseNamespaceRunArguments, runDatabaseNamespace,
+} = require('../scripts/full-checkpoint-deploy.cjs');
+
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-checkpoint-test-'));
+
+function tar(args) {
+  execFileSync('tar', args, { stdio: 'pipe', timeout: 30000 });
+}
+
+function dockerArchive(root, file, tag, imageBytes) {
+  fs.mkdirSync(root, { recursive: true });
+  const configDigest = crypto.createHash('sha256').update(imageBytes).digest('hex');
+  const configName = `${configDigest}.json`;
+  fs.writeFileSync(path.join(root, configName), imageBytes);
+  fs.writeFileSync(path.join(root, 'manifest.json'), JSON.stringify([{
+    Config: configName,
+    RepoTags: [tag],
+    Layers: [],
+  }]));
+  tar(['-cf', file, '-C', root, 'manifest.json', configName]);
+  return `sha256:${configDigest}`;
+}
+
+function signedRelease(archiveFile, operatorArchiveFile, keyPair) {
+  const archiveDigest = sha256File(archiveFile);
+  const operatorDigest = sha256File(operatorArchiveFile);
+  const archiveId = dockerArchiveIdFromFixture(archiveFile);
+  const operatorId = dockerArchiveIdFromFixture(operatorArchiveFile);
+  const release = {
+    schemaVersion: 2,
+    version: '5.122.1',
+    minimumVersion: '5.122.0',
+    migrationRequired: true,
+    notes: 'Disposable verification fixture',
+    publishedAt: '2025-01-01T00:00:00.000Z',
+    warnings: [],
+    repository: 'github.com/test/athena',
+    image: `sha256:${crypto.createHash('sha256').update('publisher-image-identity').digest('hex')}`,
+    archive: {
+      name: 'athena-app.tar.gz',
+      sha256: archiveDigest,
+      bytes: fs.statSync(archiveFile).size,
+      image: archiveId,
+    },
+    operator: {
+      image: operatorId,
+      archive: {
+        name: 'athena-operator.tar.gz',
+        sha256: operatorDigest,
+        bytes: fs.statSync(operatorArchiveFile).size,
+        image: operatorId,
+      },
+    },
+  };
+  return {
+    release,
+    signature: crypto.sign(null, Buffer.from(JSON.stringify(release)), keyPair.privateKey).toString('base64'),
+  };
+}
+
+function dockerArchiveIdFromFixture(file) {
+  return require('../scripts/full-checkpoint-deploy.cjs').dockerSaveImageId(file);
+}
+
+function makeConfig(root) {
+  fs.mkdirSync(root, { recursive: true });
+  const deployDir = path.join(root, 'deploy');
+  const recoveryDir = path.join(root, 'recovery');
+  const openclawConfigDir = path.join(root, 'openclaw');
+  fs.mkdirSync(deployDir);
+  fs.mkdirSync(recoveryDir);
+  fs.mkdirSync(openclawConfigDir);
+  const composeFile = path.join(deployDir, 'compose.yml');
+  const activeImageFile = path.join(deployDir, 'active-images.yml');
+  const cronDb = path.join(root, 'cron.sqlite');
+  fs.writeFileSync(composeFile, 'services: {}\\n');
+  fs.writeFileSync(activeImageFile, JSON.stringify({
+    services: { app: { image: 'example.test/athena/app:v5.122.0' } },
+  }));
+  fs.writeFileSync(cronDb, 'disposable cron placeholder');
+  const keyPair = crypto.generateKeyPairSync('ed25519');
+  const publicKeyFile = path.join(root, 'release-public.pem');
+  fs.writeFileSync(publicKeyFile, keyPair.publicKey.export({ type: 'spki', format: 'pem' }));
+  const config = {
+    schemaVersion: 2,
+    deployDir,
+    composeFiles: [composeFile],
+    activeImageFile,
+    runtimeMetadataFiles: [],
+    extraHostFiles: [],
+    recoveryLock: path.join(recoveryDir, 'host.lock'),
+    checkpointDir: path.join(root, 'checkpoints'),
+    openclawConfigDir,
+    cronDb,
+    projectName: 'athena-test',
+    containers: {
+      app: 'app-test', operator: 'operator-test', kometa: 'kometa-test',
+      gateway: 'gateway-test', database: 'db-test',
+    },
+    services: { app: 'app', migration: 'app', operator: 'operator' },
+    database: {
+      name: 'athena',
+      user: 'athena',
+      owner: 'postgres',
+      adminUser: 'postgres',
+      dataDir: '/var/lib/postgresql/data',
+      restoreTmpfsSize: '512m',
+      restoreMemoryLimit: '1g',
+      restoreRoles: ['athena', 'postgres'],
+      writerContainers: ['app-test'],
+    },
+    images: {
+      appRepository: 'example.test/athena/app',
+      operatorRepository: 'example.test/athena/operator',
+      archiveHelper: `busybox@sha256:${'a'.repeat(64)}`,
+    },
+    releaseTrust: {
+      manifestUrl: 'https://api.github.com/repos/test/athena/releases/latest',
+      repository: 'github.com/test/athena',
+      publicKeySha256: sha256File(publicKeyFile),
+    },
+    migration: { entrypoint: 'node', args: ['migrate/platform.js'] },
+    writableDestinations: [...REQUIRED_DESTINATIONS],
+    sharedKometaMounts: [{ appDestination: '/app/data', kometaDestination: '/app/data' }],
+  };
+  const configFile = path.join(root, 'reviewed-config.json');
+  fs.writeFileSync(configFile, JSON.stringify(config), { mode: 0o600 });
+  fs.chmodSync(configFile, 0o600);
+  return { config, configFile, keyPair, publicKeyFile };
+}
+
+function writeCheckpoint(dir) {
+  fs.mkdirSync(dir);
+  const files = [
+    'app-image.tar', 'operator-image.tar', 'kometa-image.tar', 'gateway-image.tar', 'database-image.tar',
+    'database-hba.original', 'database-hba-recovery.json', 'database.dump',
+    'openclaw-config.tar.gz', 'cron-sqlite.tar.gz', 'deployment-files.tar.gz',
+    ...REQUIRED_DESTINATIONS.map(destination => destination.slice(1).replaceAll('/', '__') + '.tar.gz'),
+  ];
+  const sha256 = {};
+  for (const file of files) {
+    fs.writeFileSync(path.join(dir, file), `disposable:${file}`, { mode: 0o600 });
+    sha256[file] = sha256File(path.join(dir, file));
+  }
+  const hbaSnapshot = 'database-hba.original';
+  const hbaMetadata = 'database-hba-recovery.json';
+  const hbaBytes = Buffer.from('host all all 127.0.0.1/32 scram-sha-256\n');
+  fs.writeFileSync(path.join(dir, hbaSnapshot), hbaBytes, { mode: 0o600 });
+  const databaseHbaRecovery = {
+    snapshot: hbaSnapshot,
+    metadata: hbaMetadata,
+    path: '/var/lib/postgresql/data/pg_hba.conf',
+    mode: 0o600,
+    uid: 999,
+    gid: 999,
+    sha256: crypto.createHash('sha256').update(hbaBytes).digest('hex'),
+  };
+  fs.writeFileSync(path.join(dir, hbaMetadata), `${JSON.stringify({
+    schemaVersion: 1,
+    snapshot: databaseHbaRecovery.snapshot,
+    path: databaseHbaRecovery.path,
+    mode: databaseHbaRecovery.mode,
+    uid: databaseHbaRecovery.uid,
+    gid: databaseHbaRecovery.gid,
+    sha256: databaseHbaRecovery.sha256,
+  }, null, 2)}\n`, { mode: 0o600 });
+  sha256[hbaSnapshot] = sha256File(path.join(dir, hbaSnapshot));
+  sha256[hbaMetadata] = sha256File(path.join(dir, hbaMetadata));
+  const manifest = {
+    schemaVersion: 3,
+    name: 'test-checkpoint',
+    createdAt: '2025-01-01T00:00:00.000Z',
+    images: Object.fromEntries(['app', 'operator', 'kometa', 'gateway'].map(key => [
+      key, `sha256:${crypto.createHash('sha256').update(key).digest('hex')}`,
+    ])),
+    database: { image: `sha256:${'d'.repeat(64)}`, name: 'athena', owner: 'postgres', systemIdentifier: '12345' },
+    databaseHbaRecovery,
+    imageArchives: ['app-image.tar', 'operator-image.tar', 'kometa-image.tar', 'gateway-image.tar', 'database-image.tar'],
+    databaseDump: 'database.dump',
+    openclawConfig: 'openclaw-config.tar.gz',
+    cronSqlite: 'cron-sqlite.tar.gz',
+    deploymentArchive: 'deployment-files.tar.gz',
+    deploymentFiles: [{
+      kind: 'compose',
+      source: path.join(path.dirname(path.dirname(dir)), 'deploy', 'compose.yml'),
+      archivePath: 'tmp/athena-test/deploy/compose.yml',
+      mode: 0o644,
+      uid: process.getuid?.() ?? 0,
+      gid: process.getgid?.() ?? 0,
+      sha256: 'a'.repeat(64),
+    }],
+    writable: REQUIRED_DESTINATIONS.map((destination, index) => ({
+      destination,
+      type: index === 1 ? 'volume' : 'bind',
+      source: `source-${index}`,
+      archive: destination.slice(1).replaceAll('/', '__') + '.tar.gz',
+    })),
+    sha256,
+  };
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest), { mode: 0o600 });
+  return { manifest, files };
+}
+
+function waitForDisposablePsql(args, outcome, description) {
+  const deadline = Date.now() + 10000;
+  let lastResult;
+  while (Date.now() < deadline) {
+    lastResult = spawnSync('docker', args, { encoding: 'utf8', timeout: 30000 });
+    if (lastResult.error) throw lastResult.error;
+    if (outcome(lastResult)) return lastResult;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+  throw new Error(`Disposable PostgreSQL control did not reach expected state: ${description}; ` +
+    `${(lastResult?.stderr || '').trim()}`);
+}
+
+function runLinuxDockerControls(paths) {
+  const image = 'postgres:16';
+  execFileSync('docker', ['info', '--format', '{{.ServerVersion}}'], { encoding: 'utf8' });
+  execFileSync('docker', ['image', 'inspect', image], { stdio: 'ignore' });
+  verifyNamedVolumeArchive({ images: { archiveHelper: image } });
+
+  const container = `athena-checkpoint-control-${crypto.randomUUID()}`;
+  paths.config.containers.database = container;
+  const savedConfig = { ...paths.config };
+  delete savedConfig.configFile;
+  fs.writeFileSync(paths.configFile, JSON.stringify(savedConfig), { mode: 0o600 });
+  fs.chmodSync(paths.configFile, 0o600);
+  const checkpointName = 'docker-restore-control';
+  const checkpointDir = path.join(paths.config.checkpointDir, checkpointName);
+  const imageDir = path.join(temp, 'docker-image');
+  const cronDir = path.join(temp, 'docker-cron');
+  const openclawDir = path.join(temp, 'docker-openclaw');
+  const network = `athena-checkpoint-control-net-${crypto.randomUUID()}`;
+  fs.mkdirSync(paths.config.checkpointDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(paths.config.checkpointDir, 0o700);
+  fs.mkdirSync(checkpointDir, { mode: 0o700 });
+  fs.chmodSync(checkpointDir, 0o700);
+  fs.mkdirSync(imageDir);
+  fs.mkdirSync(cronDir);
+  fs.mkdirSync(openclawDir);
+  let createAttempted = false;
+  let networkCreateAttempted = false;
+  try {
+    networkCreateAttempted = true;
+    const networkId = execFileSync('docker', ['network', 'create', '--internal', network],
+      { encoding: 'utf8' }).trim();
+    assert.match(networkId, /^[a-f0-9]{64}$/, 'isolated internal Docker network is created');
+    assert.equal(execFileSync('docker', ['network', 'inspect', '--format', '{{.Name}}', network],
+      { encoding: 'utf8' }).trim(), network, 'isolated internal network has the requested name');
+    createAttempted = true;
+    execFileSync('docker', ['run', '-d', '--rm', '--network', network, '--name', container,
+      '-e', 'POSTGRES_USER=postgres', '-e', 'POSTGRES_DB=athena',
+      '-e', 'POSTGRES_PASSWORD=postgres-control-password',
+      '-e', 'POSTGRES_HOST_AUTH_METHOD=scram-sha-256', image], { encoding: 'utf8' });
+    let ready = false;
+    for (let attempt = 0; attempt < 120 && !ready; attempt++) {
+      try {
+        execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
+          '-d', 'athena', '-At', '-v', 'ON_ERROR_STOP=1', '-c', 'SELECT 1;'],
+          { stdio: 'ignore', timeout: 10000 });
+        ready = true;
+      } catch {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+      }
+    }
+    assert(ready, 'disposable PostgreSQL database became queryable');
+    try {
+      execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres', '-d', 'athena',
+        '-v', 'ON_ERROR_STOP=1', '-c',
+        "CREATE ROLE athena LOGIN PASSWORD 'athena-control-password'; " +
+          'CREATE TABLE checkpoint_control (id integer PRIMARY KEY); INSERT INTO checkpoint_control VALUES (1);'],
+      { stdio: 'pipe' });
+    } catch (error) {
+      throw new Error(`Disposable PostgreSQL fixture setup failed: ${error.stderr?.toString('utf8').trim() || error.message}`);
+    }
+    const hbaPath = execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
+      '-d', 'athena', '-At', '-c', 'SHOW hba_file;'], { encoding: 'utf8' }).trim();
+    const disposableHba = Buffer.from([
+      'local all all trust',
+      'host athena all 127.0.0.1/32 scram-sha-256',
+      'host athena all 127.0.0.2/32 scram-sha-256',
+      'host athena all ::1/128 scram-sha-256',
+      '',
+    ].join('\n'));
+    execFileSync('docker', ['exec', '-u', '0:0', '-i', container, 'sh', '-c',
+      'cat > "$1"', 'sh', hbaPath], { input: disposableHba });
+    execFileSync('docker', ['exec', '-u', '0:0', container, 'chown', 'postgres:postgres', hbaPath]);
+    execFileSync('docker', ['exec', '-u', '0:0', container, 'chmod', '600', hbaPath]);
+    assert.equal(execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
+      '-d', 'athena', '-At', '-v', 'ON_ERROR_STOP=1', '-c', 'SELECT pg_reload_conf();'],
+    { encoding: 'utf8' }).trim(), 't', 'isolated SCRAM HBA policy reloads before testing');
+    const systemIdentifier = execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
+      '-d', 'athena', '-At', '-c', 'SELECT system_identifier::text FROM pg_control_system();'],
+    { encoding: 'utf8' }).trim();
+    assert.match(systemIdentifier, /^\d+$/, 'disposable database system identifier is measured');
+    const psql = ['psql', '-X', '-h', '127.0.0.1', '-U', 'athena', '-d', 'athena',
+      '-At', '-w', '-c', 'SELECT 1;'];
+    const originalAuth = spawnSync('docker', ['exec', container, ...psql],
+      { encoding: 'utf8', timeout: 30000 });
+    assert.notEqual(originalAuth.status, 0, 'disposable original HBA requires authentication');
+    assert.match(originalAuth.stderr || '', /no password supplied|password authentication failed/i);
+    assert.equal(execFileSync('docker', ['exec', '-e', 'PGPASSWORD=athena-control-password',
+      container, ...psql], { encoding: 'utf8' }).trim(),
+    '1', 'disposable original HBA accepts its correct SCRAM credential');
+    assert.equal(execFileSync('docker', ['exec', '-e', 'PGPASSWORD=athena-control-password',
+      container, 'psql', '-X', '-h', '127.0.0.2', '-U', 'athena', '-d', 'athena',
+      '-At', '-w', '-c', 'SELECT 1;'], { encoding: 'utf8' }).trim(),
+    '1', 'disposable peer address can prove non-allowlisted rejection after reload');
+
+    const fence = captureDatabaseWriterFence(paths.config, checkpointDir);
+    const originalDatabaseHba = execFileSync('docker', ['exec', '-u', '0:0', container,
+      'cat', fence.hbaPath]);
+    assert.deepEqual(fs.readFileSync(path.join(checkpointDir, fence.recovery.snapshot)),
+      originalDatabaseHba, 'durable HBA snapshot is complete before the live file is changed');
+    const recoveryMetadata = JSON.parse(fs.readFileSync(
+      path.join(checkpointDir, fence.recovery.metadata), 'utf8'));
+    assert.deepEqual(recoveryMetadata, {
+      schemaVersion: 1,
+      snapshot: fence.recovery.snapshot,
+      path: fence.hbaPath,
+      mode: fence.metadata.mode,
+      uid: Number(fence.metadata.uid),
+      gid: Number(fence.metadata.gid),
+      sha256: fence.recovery.sha256,
+    }, 'durable pre-mutation metadata records the exact HBA path, mode and ownership');
+    assert.equal(fs.statSync(path.join(checkpointDir, fence.recovery.snapshot)).mode & 0o777,
+      0o600, 'HBA recovery snapshot is private');
+    applyDatabaseWriterFence(paths.config, fence);
+    waitForDisposablePsql(['exec', container, ...psql],
+      result => result.status !== 0 && /pg_hba\.conf rejects connection/i.test(result.stderr || ''),
+      'deny-all fence blocks new TCP clients after reload');
+    updateDatabaseWriterFence(paths.config, fence, ['127.0.0.1/32']);
+    const allowlistedWithoutPassword = waitForDisposablePsql(['exec', container, ...psql],
+      result => result.status !== 0 && /no password supplied|password authentication failed/i.test(result.stderr || ''),
+      'allowlisted peer reaches the original authentication rule');
+    assert(!/pg_hba\.conf rejects connection/i.test(allowlistedWithoutPassword.stderr || ''),
+    'allowlisted peer is not rejected by the fence');
+    assert.equal(execFileSync('docker', ['exec', '-e', 'PGPASSWORD=athena-control-password',
+      container, ...psql], { encoding: 'utf8' }).trim(),
+    '1', 'allowlisted address succeeds with the original valid credential');
+    const namespaceEnv = Buffer.from([
+      'PGHOST=127.0.0.1',
+      'PGPORT=5432',
+      'PGDATABASE=athena',
+      'PGUSER=athena',
+      'PGPASSWORD=athena-control-password',
+      '',
+    ].join('\n'));
+    const namespaceArgs = databaseNamespaceRunArguments(paths.config, 'athena-control-runner',
+      image, 'psql', ['-X', '-At', '-w', '-c', 'SELECT 1;']);
+    assert.deepEqual(namespaceArgs.slice(0, 9), [
+      'run', '--rm', '--name', 'athena-control-runner',
+      '--network', `container:${container}`, '--env-file', '/dev/stdin', '--entrypoint',
+    ].slice(0, 9), 'disposable database task shares the database namespace and reads env from stdin');
+    assert(!namespaceArgs.includes('athena-control-password'),
+      'database credentials are not passed in container argv');
+    assert.equal(runDatabaseNamespace(paths.config, image, 'psql',
+      ['-X', '-At', '-w', '-c', 'SELECT 1;'], namespaceEnv,
+      { timeout: 30000, capture: true }).trim(),
+    '1', 'loopback database access succeeds from the database network namespace');
+    restoreDatabaseWriterFence(paths.config, fence);
+    assert.equal(runDatabaseNamespace(paths.config, image, 'psql',
+      ['-X', '-At', '-w', '-c', 'SELECT 1;'], namespaceEnv,
+      { timeout: 30000, capture: true }).trim(),
+    '1', 'original HBA authentication succeeds after byte-verified restoration');
+
+    execFileSync('docker', ['exec', '-d', '-e', 'PGPASSWORD=athena-control-password',
+      container, 'psql', '-X', '-h', '127.0.0.1',
+      '-U', 'athena', '-d', 'athena', '-c', 'SELECT pg_sleep(3);'], { encoding: 'utf8' });
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    assert.throws(() => assertNoActiveDatabaseTransactions(paths.config),
+      /active queries or transactions/, 'active client work blocks checkpointing');
+    const activeQuery = execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
+      '-d', 'athena', '-At', '-c',
+      "SELECT count(*) FROM pg_stat_activity WHERE datname = 'athena' AND query LIKE 'SELECT pg_sleep%' AND state = 'active';"],
+    { encoding: 'utf8' }).trim();
+    assert.equal(activeQuery, '1', 'the rejected quiescence check does not terminate an active client');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+    assertNoActiveDatabaseTransactions(paths.config);
+
+    const dump = execFileSync('docker', ['exec', container, 'pg_dump', '-U', 'postgres', '-d', 'athena', '-Fc']);
+    fs.writeFileSync(path.join(checkpointDir, 'database.dump'), dump, { mode: 0o600 });
+    execFileSync('docker', ['save', '--output', path.join(imageDir, 'postgres.tar'), image], { stdio: 'ignore' });
+    const imageId = dockerSaveImageId(path.join(imageDir, 'postgres.tar'));
+    execFileSync('docker', ['load', '--input', path.join(imageDir, 'postgres.tar')], { stdio: 'ignore' });
+    const imageArchives = ['app-image.tar', 'operator-image.tar', 'kometa-image.tar',
+      'gateway-image.tar', 'database-image.tar'];
+    for (const archive of imageArchives) {
+      fs.linkSync(path.join(imageDir, 'postgres.tar'), path.join(checkpointDir, archive));
+    }
+
+    const { DatabaseSync } = require('node:sqlite');
+    const cronDatabase = new DatabaseSync(path.join(cronDir, 'cron.sqlite3.backup'));
+    try {
+      cronDatabase.exec('CREATE TABLE cron_jobs (id INTEGER PRIMARY KEY, name TEXT); ' +
+        "INSERT INTO cron_jobs VALUES (1, 'control');");
+    } finally {
+      cronDatabase.close();
+    }
+    const cronSqlite = 'cron-sqlite.tar.gz';
+    tar(['-czf', path.join(checkpointDir, cronSqlite), '--numeric-owner', '--xattrs', '--acls',
+      '-C', cronDir, 'cron.sqlite3.backup']);
+    const openclawConfig = 'openclaw-config.tar.gz';
+    fs.writeFileSync(path.join(openclawDir, 'config.json'), '{"control":true}\n');
+    tar(['-czf', path.join(checkpointDir, openclawConfig), '--numeric-owner', '--xattrs', '--acls',
+      '-C', openclawDir, 'config.json']);
+    const writable = [];
+    for (const [index, destination] of REQUIRED_DESTINATIONS.entries()) {
+      const archive = destination.slice(1).replaceAll('/', '__') + '.tar.gz';
+      const source = path.join(temp, 'docker-mounts', String(index));
+      fs.mkdirSync(source, { recursive: true });
+      fs.writeFileSync(path.join(source, 'control.txt'), destination);
+      tar(['-czf', path.join(checkpointDir, archive), '--numeric-owner', '--xattrs', '--acls',
+        '-C', source, '.']);
+      writable.push({
+        destination,
+        type: index === 1 ? 'volume' : 'bind',
+        source: `disposable-${index}`,
+        archive,
+      });
+    }
+    const deploymentArchive = 'deployment-files.tar.gz';
+    const deploymentFiles = archiveDeploymentFiles(paths.config, path.join(checkpointDir, deploymentArchive));
+    const manifest = {
+      schemaVersion: 3,
+      name: checkpointName,
+      createdAt: new Date().toISOString(),
+      images: { app: imageId, operator: imageId, kometa: imageId, gateway: imageId },
+      database: { image: imageId, name: 'athena', owner: 'postgres', systemIdentifier },
+      databaseHbaRecovery: fence.recovery,
+      imageArchives,
+      databaseDump: 'database.dump',
+      openclawConfig,
+      cronSqlite,
+      deploymentArchive,
+      deploymentFiles,
+      writable,
+      sha256: {},
+    };
+    const files = [...imageArchives, manifest.databaseHbaRecovery.snapshot,
+      manifest.databaseHbaRecovery.metadata, manifest.databaseDump, openclawConfig, cronSqlite,
+      deploymentArchive, ...writable.map(mount => mount.archive)];
+    for (const file of files) {
+      const target = path.join(checkpointDir, file);
+      fs.chmodSync(target, 0o600);
+      manifest.sha256[file] = sha256File(target);
+    }
+    fs.writeFileSync(path.join(checkpointDir, 'manifest.json'), JSON.stringify(manifest), { mode: 0o600 });
+    fs.chmodSync(path.join(checkpointDir, 'manifest.json'), 0o600);
+    restoreDryRun({ config: paths.configFile, positional: checkpointName });
+    assert(!fs.existsSync(paths.config.recoveryLock), 'restore dry-run released the host recovery lock');
+  } finally {
+    if (createAttempted) {
+      const inspection = spawnSync('docker', ['inspect', container], { encoding: 'utf8', timeout: 30000 });
+      if (inspection.status === 0) {
+        execFileSync('docker', ['rm', '-f', container], { stdio: 'ignore' });
+        const afterRemoval = spawnSync('docker', ['inspect', container], { encoding: 'utf8', timeout: 30000 });
+        assert.equal(afterRemoval.status, 1, 'disposable PostgreSQL container was removed');
+        assert.match(afterRemoval.stderr || '', /No such (?:object|container)/i,
+          'disposable PostgreSQL absence is verified');
+      } else {
+        assert.match(inspection.stderr || '', /No such (?:object|container)/i,
+          'disposable PostgreSQL container absence is verified');
+      }
+    }
+    if (networkCreateAttempted) {
+      const networkInspection = spawnSync('docker', ['network', 'inspect', network],
+        { encoding: 'utf8', timeout: 30000 });
+      if (networkInspection.status === 0) {
+        execFileSync('docker', ['network', 'rm', network], { stdio: 'ignore' });
+        const afterRemoval = spawnSync('docker', ['network', 'inspect', network],
+          { encoding: 'utf8', timeout: 30000 });
+        assert.equal(afterRemoval.status, 1, 'disposable Docker network was removed');
+        assert.match(afterRemoval.stderr || '', /No such (?:object|network)|network .+ not found/i,
+          'disposable Docker network absence is verified');
+      } else {
+        assert.match(networkInspection.stderr || '', /No such (?:object|network)|network .+ not found/i,
+          'disposable Docker network absence is verified');
+      }
+    }
+  }
+}
+
+try {
+  const entrypoint = path.join(__dirname, '..', 'scripts', 'full-checkpoint-deploy');
+  const implementation = path.join(__dirname, '..', 'scripts', 'full-checkpoint-deploy.cjs');
+  assert(fs.existsSync(entrypoint), 'host entrypoint exists');
+  assert(fs.existsSync(implementation), 'implementation exists');
+  assert(!fs.readFileSync(entrypoint).includes(13), 'wrapper has LF line endings');
+  assert(!fs.readFileSync(implementation).includes(13), 'implementation has LF line endings');
+
+  assert.deepEqual(parseArgs(['checkpoint', '--config', '/tmp/reviewed.json', '--yes', 'snapshot']),
+    { command: 'checkpoint', values: { config: '/tmp/reviewed.json', yes: true, positional: 'snapshot' } });
+  assert.throws(() => parseArgs(['deploy', '--yes', '--yes']), /Duplicate option/);
+
+  const writerConfig = {
+    containers: { app: 'app', operator: 'operator', kometa: 'kometa', gateway: 'gateway' },
+  };
+  const writerStates = new Map([
+    ['app', 'running'], ['operator', 'exited'], ['kometa', 'running'], ['gateway', 'exited'],
+  ]);
+  const writerDocker = args => {
+    if (args[0] === 'inspect') return args[1] === '--format'
+      && args[2] === '{{.State.Status}}' ? writerStates.get(args[3]) === 'running' ? 'running' : 'exited'
+        : String(writerStates.get(args[3]) === 'running');
+    if (args[0] === 'stop') { writerStates.set(args[1], 'exited'); return args[1]; }
+    if (args[0] === 'kill' && args[1] === '--signal') {
+      assert.equal(args[2], 'SIGTERM', 'writer shutdown requests only graceful SIGTERM');
+      writerStates.set(args[3], 'exited');
+      return args[3];
+    }
+    if (args[0] === 'start') { writerStates.set(args[1], 'running'); return args[1]; }
+    throw new Error(`Unexpected writer control: ${args.join(' ')}`);
+  };
+  const originalWriterStates = captureWriterStates(writerConfig, writerDocker);
+  writerStates.set('app', 'exited');
+  writerStates.set('operator', 'running');
+  restoreWriterStates(writerConfig, originalWriterStates, writerDocker);
+  assert.deepEqual(Object.fromEntries(writerStates), {
+    app: 'running', operator: 'exited', kometa: 'running', gateway: 'exited',
+  }, 'failure cleanup restores each writer to its exact original running state');
+  const signals = [];
+  stopContainerGracefully('signal-control', args => {
+    signals.push(args);
+    if (args[0] === 'inspect') return signals.length === 1 ? 'running' : 'exited';
+    return 'signal-control';
+  });
+  assert.deepEqual(signals, [
+    ['inspect', '--format', '{{.State.Status}}', 'signal-control'],
+    ['kill', '--signal', 'SIGTERM', 'signal-control'],
+    ['inspect', '--format', '{{.State.Status}}', 'signal-control'],
+  ], 'shutdown never uses Docker stop timeout escalation or SIGKILL');
+  const unresponsiveSignals = [];
+  assert.throws(() => stopContainerGracefully('unresponsive-control', args => {
+    unresponsiveSignals.push(args);
+    return args[0] === 'inspect' ? 'running' : 'unresponsive-control';
+  }, 1), /no forced kill was sent/);
+  assert.deepEqual(unresponsiveSignals.map(args => args[0]), ['inspect', 'kill', 'inspect'],
+    'a nonresponsive writer remains running rather than receiving forced termination');
+  assert.throws(() => parseArgs(['checkpoint', 'one', 'ignored']), /Only one checkpoint name/);
+  assert.doesNotThrow(() => assertNodeVersion('24.20.0'));
+  assert.doesNotThrow(() => assertNodeVersion('25.0.0'));
+  assert.throws(() => assertNodeVersion('24.19.9'), /24\.20\.0 or later/);
+  assert.equal(isPrivateConfigMode(0o100600), true);
+  assert.equal(isPrivateConfigMode(0o100640), false);
+  assert.equal(isPrivateConfigMode(0o100700), false);
+  assert.deepEqual([...parseLsofPids('p123\nf4\np456\n')], ['123', '456']);
+  assert.equal(parseLsofPids('no process fields\n').size, 0);
+  const protectedBind = path.join(temp, 'protected-bind');
+  const nestedBind = path.join(protectedBind, 'nested');
+  const separateBind = path.join(temp, 'separate-bind');
+  fs.mkdirSync(nestedBind, { recursive: true });
+  fs.mkdirSync(separateBind);
+  const lsofTarget = path.join(separateBind, 'cron.sqlite');
+  fs.writeFileSync(lsofTarget, 'test');
+  assert(lsofArguments(separateBind).includes('+D'), 'directory scans use recursive lsof mode');
+  assert.deepEqual(lsofArguments(lsofTarget).slice(-1), [lsofTarget],
+    'regular files use file-aware lsof mode without +D');
+  assert(mountsConflict({ Type: 'bind', Source: protectedBind },
+    { Type: 'bind', Source: nestedBind }), 'nested bind mounts are treated as shared writable storage');
+  assert(!mountsConflict({ Type: 'bind', Source: protectedBind },
+    { Type: 'bind', Source: separateBind }), 'separate bind mounts are independent');
+  assert(mountsConflict({ Type: 'volume', Name: 'shared-volume' },
+    { Type: 'volume', Name: 'shared-volume' }), 'same named volumes are treated as shared storage');
+  const volumeMountpoint = path.join(protectedBind, 'volume-data');
+  fs.mkdirSync(volumeMountpoint);
+  const volumeDocker = args => {
+    assert.deepEqual(args.slice(0, 3), ['volume', 'inspect', '--format']);
+    return volumeMountpoint;
+  };
+  assert(mountsConflict({ Type: 'volume', Name: 'shared-volume' },
+    { Type: 'bind', Source: protectedBind }, volumeDocker),
+  'named volumes are compared against overlapping bind sources');
+  assert(!mountsConflict({ Type: 'tmpfs' }, { Type: 'bind', Source: protectedBind }),
+    'non-persistent writable mounts do not collide with checkpoint sources');
+
+  const paths = makeConfig(path.join(temp, 'config-test'));
+  paths.config = readConfig(paths.configFile);
+  assert.equal(paths.config.projectName, 'athena-test');
+  assert.throws(() => installDatabaseWriterFence(paths.config),
+    /private checkpoint directory is required/,
+    'fence installation cannot proceed without durable checkpoint recovery storage');
+  const databaseEnvironmentFile = buildDatabaseEnvironmentFile(paths.config, [
+    'PG_HOST=host-routed.example',
+    'PG_PORT=5432',
+    'PG_DATABASE=athena',
+    'PG_USER=athena',
+    'PG_PASSWORD=private-control-value',
+    'UNRELATED=discarded',
+  ], '5432');
+  assert.equal(databaseEnvironmentFile.toString('utf8'),
+    'PG_HOST=127.0.0.1\nPG_PORT=5432\nPG_DATABASE=athena\nPG_USER=athena\nPG_PASSWORD=private-control-value\n',
+    'migration env contains only required DB settings with host/port adjusted');
+  assert.throws(() => buildDatabaseEnvironmentFile(paths.config, [
+    'PG_DATABASE=athena', 'PG_USER=athena', 'PG_PASSWORD=one-line\ninjected',
+  ], '5432'), /one line/);
+  assert.throws(() => buildDatabaseEnvironmentFile(paths.config, [
+    'PG_DATABASE=athena', 'PG_USER=athena', 'PG_PASSWORD=private-control-value',
+  ], 'not-a-port'), /credentials do not match/);
+  const fenceRules = writerFenceContent(paths.config, ['172.30.0.4/32']);
+  assert.doesNotMatch(fenceRules, /\btrust\b/i, 'writer allowlisting never adds trust authentication');
+  assert(fenceRules.split(/\r?\n/).filter(Boolean).every(rule => /\breject$/.test(rule)),
+    'writer fence only rejects non-allowlisted addresses');
+  const rejectCidrs = fenceRules.split(/\r?\n/).filter(Boolean).map(rule => rule.split(/\s+/)[3]);
+  assert(!rejectCidrs.some(cidr => cidrContainsAddress('172.30.0.4', cidr)),
+    'allowlisted address falls through to the original HBA authentication rules');
+  assert(rejectCidrs.some(cidr => cidrContainsAddress('172.30.0.5', cidr)),
+    'adjacent non-allowlisted address is rejected');
+  const defaultFence = writerFenceContent(paths.config);
+  assert.match(defaultFence, /host athena all 0\.0\.0\.0\/0 reject/);
+  assert.match(defaultFence, /host athena all 0:0:0:0:0:0:0:0\/0 reject/);
+  const dualStackFence = writerFenceContent(paths.config, ['172.30.0.4/32', '2001:db8::1/128']);
+  const dualStackCidrs = dualStackFence.split(/\r?\n/).filter(Boolean).map(rule => rule.split(/\s+/)[3]);
+  assert(!dualStackCidrs.some(cidr => cidrContainsAddress('2001:db8::1', cidr)));
+  assert(dualStackCidrs.some(cidr => cidrContainsAddress('2001:db8::2', cidr)));
+  assert.throws(() => writerFenceContent(paths.config, ['172.30.0.0/24']),
+    /exact container IP addresses/);
+  let activitySql = '';
+  const activityConfig = {
+    containers: { database: 'db-test' },
+    database: { name: 'athena', adminUser: 'postgres' },
+  };
+  assert.doesNotThrow(() => assertNoActiveDatabaseTransactions(activityConfig, args => {
+    activitySql = args.at(-1);
+    return '0';
+  }));
+  assert.match(activitySql, /state IS DISTINCT FROM 'idle'/);
+  assert.match(activitySql, /xact_start IS NOT NULL/);
+  assert.match(activitySql, /backend_xid IS NOT NULL/);
+  assert.match(activitySql, /backend_xmin IS NOT NULL/);
+  assert.throws(() => assertNoActiveDatabaseTransactions(activityConfig, () => '1'),
+    /active queries or transactions/);
+  const volumeSeed = path.join(temp, 'volume-seed');
+  fs.mkdirSync(volumeSeed);
+  fs.writeFileSync(path.join(volumeSeed, 'marker.txt'), 'named-volume archive control');
+  const volumeArchive = path.join(temp, 'volume-control.tar.gz');
+  let volumeArchiveCommand;
+  archiveMount(paths.config, { Type: 'volume', Name: 'test-volume' }, volumeArchive, args => {
+    volumeArchiveCommand = args;
+    const imageIndex = args.indexOf(paths.config.images.archiveHelper);
+    assert(imageIndex > 0);
+    assert.deepEqual(args.slice(imageIndex + 1, imageIndex + 3),
+      ['-czf', `/out/${path.basename(volumeArchive)}`]);
+    tar(['-czf', volumeArchive, '-C', volumeSeed, 'marker.txt']);
+  });
+  assert(volumeArchiveCommand, 'named-volume archive uses the pinned helper');
+  assert.deepEqual(checkTarEntries(volumeArchive), ['marker.txt']);
+  if (process.platform === 'linux') {
+    const deploymentArchive = path.join(temp, 'deployment-files.tar.gz');
+    const archivedFiles = archiveDeploymentFiles(paths.config, deploymentArchive);
+    assert.equal(archivedFiles.length, 3);
+    assert(archivedFiles.some(file => file.kind === 'compose'));
+    assert(archivedFiles.some(file => file.kind === 'active-image'));
+    assert(archivedFiles.some(file => file.kind === 'reviewed-config'));
+    assert.deepEqual(checkTarEntries(deploymentArchive).sort(),
+      archivedFiles.map(file => file.archivePath).sort());
+  }
+  const databaseIdentity = { name: 'athena', owner: 'postgres', systemIdentifier: '12345' };
+  assert.doesNotThrow(() => assertCheckpointDatabaseIdentity(
+    { ...databaseIdentity, image: `sha256:${'d'.repeat(64)}` },
+    paths.config,
+    databaseIdentity,
+  ));
+  assert.throws(() => assertCheckpointDatabaseIdentity(
+    { ...databaseIdentity, systemIdentifier: '54321' },
+    paths.config,
+    databaseIdentity,
+  ), /differs from the reviewed live database/);
+  const selectedImages = {
+    app: 'example.test/athena/app:v5.122.1',
+    operator: 'example.test/athena/operator:v5.122.1',
+  };
+  persistActiveImageSelection(paths.config, selectedImages, config => {
+    const active = JSON.parse(fs.readFileSync(config.activeImageFile, 'utf8'));
+    return JSON.stringify({ services: active.services });
+  });
+  const activeSelection = JSON.parse(fs.readFileSync(paths.config.activeImageFile, 'utf8'));
+  assert.equal(activeSelection.services.app.image, selectedImages.app);
+  assert.equal(activeSelection.services.operator.image, selectedImages.operator);
+  assert.equal(activeSelection.services[paths.config.services.migration].image, selectedImages.app,
+    'one-off migrations and ordinary Compose use the signed app image');
+  const exposedConfig = path.join(temp, 'exposed-config.json');
+  fs.copyFileSync(paths.configFile, exposedConfig);
+  fs.chmodSync(exposedConfig, 0o644);
+  if (process.platform === 'linux') {
+    assert.throws(() => readConfig(exposedConfig), /private file/);
+  }
+  const invalidConfig = path.join(temp, 'invalid-config.json');
+  fs.writeFileSync(invalidConfig, JSON.stringify({ schemaVersion: 1 }), { mode: 0o600 });
+  fs.chmodSync(invalidConfig, 0o600);
+  assert.throws(() => readConfig(invalidConfig), /reviewed v2 schema/);
+
+  const checkpointDir = path.join(paths.config.checkpointDir, 'test-checkpoint');
+  fs.mkdirSync(paths.config.checkpointDir, { recursive: true });
+  fs.chmodSync(paths.config.checkpointDir, 0o700);
+  const { files } = writeCheckpoint(checkpointDir);
+  fs.chmodSync(checkpointDir, 0o700);
+  assert.equal(loadManifest(checkpointDir).name, 'test-checkpoint');
+  fs.appendFileSync(path.join(checkpointDir, files[0]), 'tamper');
+  assert.throws(() => loadManifest(checkpointDir), /hash mismatch/);
+  const beforeDryRun = files.map(file => sha256File(path.join(checkpointDir, file)));
+  assert.throws(() => restoreDryRun({
+    config: paths.configFile,
+    positional: 'test-checkpoint',
+  }), /hash mismatch/);
+  assert.deepEqual(files.map(file => sha256File(path.join(checkpointDir, file))), beforeDryRun,
+    'a rejected restore dry-run leaves every checkpoint archive unchanged');
+  fs.writeFileSync(path.join(checkpointDir, files[0]), `disposable:${files[0]}`);
+  const recoveredManifest = loadManifest(checkpointDir);
+  const recoveryInfo = recoveredManifest.databaseHbaRecovery;
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(checkpointDir, recoveryInfo.metadata), 'utf8')), {
+    schemaVersion: 1,
+    snapshot: recoveryInfo.snapshot,
+    path: recoveryInfo.path,
+    mode: recoveryInfo.mode,
+    uid: recoveryInfo.uid,
+    gid: recoveryInfo.gid,
+    sha256: recoveryInfo.sha256,
+  }, 'checkpoint inventory binds durable HBA bytes to exact recovery metadata');
+  fs.appendFileSync(path.join(checkpointDir, recoveryInfo.snapshot), 'tamper');
+  assert.throws(() => loadManifest(checkpointDir),
+    /Checkpoint hash mismatch: database-hba\.original/,
+    'restore validation rejects a modified original HBA snapshot');
+
+  const archiveRoot = path.join(temp, 'archives');
+  const appId = dockerArchive(path.join(archiveRoot, 'app'), path.join(archiveRoot, 'app.tar'),
+    'example.test/athena/app:v5.122.1', Buffer.from('app-image-config'));
+  const operatorId = dockerArchive(path.join(archiveRoot, 'operator'), path.join(archiveRoot, 'operator.tar'),
+    'example.test/athena/operator:v5.122.1', Buffer.from('operator-image-config'));
+  assert.equal(dockerSaveImageId(path.join(archiveRoot, 'app.tar')), appId);
+  const invalidDockerArchive = path.join(archiveRoot, 'invalid.tar');
+  fs.writeFileSync(invalidDockerArchive, 'not a Docker-save archive');
+  assert.throws(() => dockerSaveImageId(invalidDockerArchive), /Invalid Docker-save archive/);
+
+  const appGzip = path.join(archiveRoot, 'athena-app.tar.gz');
+  const operatorGzip = path.join(archiveRoot, 'athena-operator.tar.gz');
+  tar(['-czf', appGzip, '-C', path.join(archiveRoot, 'app'), 'manifest.json',
+    `${appId.slice(7)}.json`]);
+  tar(['-czf', operatorGzip, '-C', path.join(archiveRoot, 'operator'), 'manifest.json',
+    `${operatorId.slice(7)}.json`]);
+  const envelope = signedRelease(appGzip, operatorGzip, paths.keyPair);
+  const manifestFile = path.join(archiveRoot, 'release.json');
+  fs.writeFileSync(manifestFile, JSON.stringify(envelope));
+  const signedFiles = {
+    manifest: manifestFile,
+    'public-key': paths.publicKeyFile,
+    archive: appGzip,
+    'operator-archive': operatorGzip,
+  };
+  const verified = verifySignedRelease(signedFiles, paths.config);
+  assert.equal(verified.release.version, '5.122.1');
+  assert.equal(verified.app.imageId, appId);
+  assert.equal(verified.operator.imageId, operatorId);
+  assert.notEqual(verified.release.image, verified.app.imageId);
+  assert.throws(() => verifySignedRelease({ ...signedFiles, 'operator-archive': undefined }, paths.config),
+    /--operator-archive is required/);
+
+  const wrongArchiveIdentity = structuredClone(envelope);
+  wrongArchiveIdentity.release.archive.image = `sha256:${'f'.repeat(64)}`;
+  wrongArchiveIdentity.signature = crypto.sign(null, Buffer.from(JSON.stringify(wrongArchiveIdentity.release)),
+    paths.keyPair.privateKey).toString('base64');
+  fs.writeFileSync(manifestFile, JSON.stringify(wrongArchiveIdentity));
+  assert.throws(() => verifySignedRelease(signedFiles, paths.config), /identity differs/);
+
+  const badSignature = { ...envelope, release: { ...envelope.release, version: '5.122.2' } };
+  fs.writeFileSync(manifestFile, JSON.stringify(badSignature));
+  assert.throws(() => verifySignedRelease(signedFiles, paths.config), /signature verification failed/);
+  fs.writeFileSync(manifestFile, JSON.stringify(envelope));
+  fs.appendFileSync(appGzip, 'tamper');
+  assert.throws(() => verifySignedRelease(signedFiles, paths.config), /byte-count or SHA-256/);
+
+  const safeRoot = path.join(temp, 'safe-tar');
+  fs.mkdirSync(safeRoot);
+  fs.writeFileSync(path.join(safeRoot, 'payload.txt'), 'disposable archive content');
+  const externalLinkTarget = path.join(temp, 'external-link-target.txt');
+  fs.writeFileSync(externalLinkTarget, 'must remain untouched');
+  if (process.platform === 'linux') {
+    fs.symlinkSync(externalLinkTarget, path.join(safeRoot, 'absolute-link'));
+  }
+  const safeTar = path.join(temp, 'safe.tar.gz');
+  tar(['-czf', safeTar, '-C', safeRoot, 'payload.txt']);
+  if (process.platform === 'linux') {
+    tar(['-czf', safeTar, '-C', safeRoot, 'payload.txt', 'absolute-link']);
+    assert.deepEqual(checkTarEntries(safeTar).sort(), ['absolute-link', 'payload.txt']);
+    assert.throws(() => validateTarEntryPaths(['absolute-link', 'absolute-link/escaped'],
+      ['l', '-'], safeTar), /member beneath a symbolic link/,
+    'a link can never redirect a later archive member outside the extraction root');
+    const extractedRoot = path.join(temp, 'safe-extraction');
+    fs.mkdirSync(extractedRoot);
+    const links = extractTarSafely(safeTar, extractedRoot);
+    const extractedLink = path.join(extractedRoot, 'absolute-link');
+    assert.deepEqual(links, ['absolute-link']);
+    assert(fs.lstatSync(extractedLink).isSymbolicLink());
+    assert.equal(fs.readlinkSync(extractedLink), externalLinkTarget);
+    assert.equal(fs.readFileSync(externalLinkTarget, 'utf8'), 'must remain untouched',
+      'absolute symlink verification never follows or modifies its host target');
+  } else {
+    assert.deepEqual(checkTarEntries(safeTar), ['payload.txt']);
+  }
+  const unsafeTar = path.join(temp, 'unsafe.tar.gz');
+  const header = Buffer.alloc(512);
+  header.write('../escape', 0, 100, 'ascii');
+  header.write('0000644\0', 100, 8, 'ascii');
+  header.write('0000000\0', 108, 8, 'ascii');
+  header.write('0000000\0', 116, 8, 'ascii');
+  header.write('00000000001\0', 124, 12, 'ascii');
+  header.write('00000000000\0', 136, 12, 'ascii');
+  header.fill(0x20, 148, 156);
+  header[156] = 0x30;
+  header.write('ustar\0', 257, 6, 'ascii');
+  header.write('00', 263, 2, 'ascii');
+  const checksum = header.reduce((sum, byte) => sum + byte, 0);
+  header.write(checksum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'ascii');
+  const tarBytes = Buffer.concat([header, Buffer.from('x'), Buffer.alloc(511), Buffer.alloc(1024)]);
+  fs.writeFileSync(unsafeTar, require('node:zlib').gzipSync(tarBytes));
+  assert.throws(() => checkTarEntries(unsafeTar), /unsafe or empty paths/);
+
+  if (process.env.ATHENA_RUN_DOCKER_TESTS === '1') {
+    runLinuxDockerControls(paths);
+    console.log('Linux disposable Docker volume and PostgreSQL restore controls: passed');
+  } else {
+    console.log('Linux disposable Docker controls: skipped (ATHENA_RUN_DOCKER_TESTS is not set)');
+  }
+  console.log('full-checkpoint-deploy: ok');
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}
