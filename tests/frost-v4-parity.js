@@ -304,6 +304,22 @@ function assertModelRouting() {
   }
 }
 
+function assertMemoryCredentialPreservation() {
+  for (const apiKey of ['existing-test-key', { source: 'env', provider: 'default', id: 'TEST_KEY' }]) {
+    const input = source();
+    input.memory = { search: { enabled: true, remote: { baseUrl: `${options.embeddingUrl}/`, apiKey } } };
+    const output = configureV4(input, options);
+    assert.deepEqual(output.memory.search.remote.apiKey, apiKey);
+    assert.deepEqual(input.memory.search.remote.apiKey, apiKey);
+    assert.deepEqual(configureV4(output, options).memory.search.remote.apiKey, apiKey);
+    input.memory.search.remote.baseUrl = 'http://127.0.0.1:9999/v1';
+    assert.equal(configureV4(input, options).memory.search.remote.apiKey, 'local-llama');
+  }
+  const missingKey = source();
+  missingKey.memory = { search: { enabled: true, remote: { baseUrl: options.embeddingUrl } } };
+  assert.equal(configureV4(missingKey, options).memory.search.remote.apiKey, 'local-llama');
+}
+
 (async () => {
   for (const inherited of [undefined, { enabled: true }, { enabled: false }]) {
     const seed = source();
@@ -325,6 +341,7 @@ function assertModelRouting() {
   assert.equal(configureV4(missingPlugins, options).plugins.entries['memory-core'].config.dreaming.enabled, false);
   assertConfigDriftManifest();
   assertModelRouting();
+  assertMemoryCredentialPreservation();
   const { createExtractor, createEmbedder } = require('../lib/keeperGraphRebuild');
   for (const mode of ['local', 'frontier']) {
     configureV4(source(), { ...options, mode });
