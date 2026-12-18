@@ -487,14 +487,25 @@ function reloadWriterFence(cfg, fence, expectedRules) {
     die('PostgreSQL did not confirm writer-fence reload');
   }
   const escapedPath = fence.includePath.replaceAll("'", "''");
-  const errors = databaseQuery(cfg,
-    `SELECT count(*) FROM pg_hba_file_rules WHERE file_name = '${escapedPath}' AND error IS NOT NULL;`,
-    'postgres');
-  const rules = databaseQuery(cfg,
-    `SELECT count(*) FROM pg_hba_file_rules WHERE file_name = '${escapedPath}' AND error IS NULL;`,
-    'postgres');
-  if (errors !== '0' || rules !== String(expectedRules)) {
-    die('PostgreSQL writer-fence rules failed verification');
+  const deadline = Date.now() + 5000;
+  let errors, rules;
+  do {
+    errors = databaseQuery(cfg,
+      `SELECT count(*) FROM pg_hba_file_rules WHERE file_name = '${escapedPath}' AND error IS NOT NULL;`,
+      'postgres');
+    rules = databaseQuery(cfg,
+      `SELECT count(*) FROM pg_hba_file_rules WHERE file_name = '${escapedPath}' AND error IS NULL;`,
+      'postgres');
+    if (errors !== '0') {
+      die(`PostgreSQL writer-fence rules contain parse errors (${errors})`);
+    }
+    if (rules === String(expectedRules)) return;
+    if (Date.now() < deadline) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  } while (Date.now() < deadline);
+  if (rules !== String(expectedRules)) {
+    die(`PostgreSQL writer-fence rule count mismatch (found ${rules}, expected ${expectedRules})`);
   }
 }
 
@@ -521,18 +532,27 @@ function installDatabaseWriterFence(cfg) {
   if (existingFence.status === 0 || fence.original.includes(fence.includePath)) {
     die('A stale PostgreSQL writer fence requires manual recovery before deployment');
   }
-  const tempInclude = `${fence.includePath}.athena-tmp-${crypto.randomUUID()}`;
-  const includeMetadata = { ...fence.metadata, mode: 0o600 };
-  writeDatabaseFile(cfg, tempInclude, Buffer.from(writerFenceContent(cfg)), includeMetadata);
-  run('docker', ['exec', '-u', '0:0', cfg.containers.database, 'mv', '-f',
-    tempInclude, fence.includePath]);
-  const updatedHba = Buffer.concat([
-    Buffer.from(`include '${fence.includePath}'\n`),
-    fence.original,
-  ]);
-  writeDatabaseFile(cfg, hbaPath, updatedHba, fence.metadata);
-  reloadWriterFence(cfg, fence, 2);
-  return fence;
+  try {
+    const tempInclude = `${fence.includePath}.athena-tmp-${crypto.randomUUID()}`;
+    const includeMetadata = { ...fence.metadata, mode: 0o600 };
+    writeDatabaseFile(cfg, tempInclude, Buffer.from(writerFenceContent(cfg)), includeMetadata);
+    run('docker', ['exec', '-u', '0:0', cfg.containers.database, 'mv', '-f',
+      tempInclude, fence.includePath]);
+    const updatedHba = Buffer.concat([
+      Buffer.from(`include '${fence.includePath}'\n`),
+      fence.original,
+    ]);
+    writeDatabaseFile(cfg, hbaPath, updatedHba, fence.metadata);
+    reloadWriterFence(cfg, fence, 2);
+    return fence;
+  } catch (error) {
+    try {
+      restoreDatabaseWriterFence(cfg, fence);
+    } catch (cleanupError) {
+      die(`Writer-fence setup failed and original HBA cleanup could not be verified: ${cleanupError.message}`);
+    }
+    throw error;
+  }
 }
 
 function updateDatabaseWriterFence(cfg, fence, addresses) {
