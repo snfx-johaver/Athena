@@ -4341,6 +4341,21 @@ async function httpTurnFixture(options = {}) {
     assert.doesNotMatch(outcome.output, /measured reply|\[DONE\]/);
   });
 
+  await check('thrown chat turns emit bounded server timing failure records', async () => {
+    const outcome = await httpTurnFixture({ throwError: true });
+    assert.strictEqual(outcome.transportError, undefined);
+    assert.strictEqual(outcome.timingLogs.length, 1);
+    const record = outcome.timingLogs[0];
+    assert.strictEqual(record.outcome, 'failed');
+    assert.strictEqual(record.nativeToStartingModelMs, null);
+    assert.strictEqual(record.providerProcessingMs, null);
+    assert.strictEqual(record.promptEval.status, 'unavailable');
+    assert.strictEqual(record.eval.status, 'unavailable');
+    assert.deepStrictEqual(record.modelSubdivisions, {
+      loadMs: null, prefillMs: null, firstTokenMs: null,
+    });
+  });
+
   await check('conversation dispatch is bound to the native frost-mind conversation without requiring an execution receipt', async () => {
     const outcome = await httpTurnFixture({
       sessionId: 'conversation-owner',
@@ -4367,7 +4382,9 @@ async function httpTurnFixture(options = {}) {
     assert.match(outcome.output, /measured reply/);
     assert.doesNotMatch(outcome.output, /SNFX_EXECUTION_RECEIPT/);
     assert.strictEqual(outcome.timingLogs.length, 1);
-    assert.strictEqual(outcome.timingLogs[0].preProviderRequestMs, 123);
+    assert.strictEqual(outcome.timingLogs[0].nativeToStartingModelMs, 123);
+    assert.strictEqual(outcome.timingLogs[0].nativeToStartingModelDefinition,
+      'native_turn_start_to_native_starting_model_event');
     assert.strictEqual(outcome.timingLogs[0].promptEval.status, 'unavailable');
     assert.match(outcome.timingLogs[0].promptEval.reason, /does_not_report_separate/);
     assert.match(outcome.timingLogs[0].promptEval.correlation, /controlled_single_inference_window/);
