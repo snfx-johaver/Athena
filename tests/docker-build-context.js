@@ -376,6 +376,11 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   eq(isExcluded('server.js', guardRules), false, 'server.js is still in the context');
   eq(isExcluded('package-lock.json', guardRules), false, 'package-lock.json is still in the context');
   eq(isExcluded('public/js/app.js', guardRules), false, 'a public/ asset is still in the context');
+  for (const language of ['en', 'nl']) {
+    const clip = `public/audio/frost-ack-${language}.mp3`;
+    eq(fs.existsSync(path.join(ROOT, clip)), true, `${clip} exists in source`);
+    eq(isExcluded(clip, guardRules), false, `${clip} survives the image context`);
+  }
   eq(isExcluded('THIRD_PARTY_NOTICES.md', guardRules), false,
     'THIRD_PARTY_NOTICES.md survives the archive and backup rules too');
 

@@ -164,6 +164,7 @@ const {
   applyWeatherUpdate,
   buildForecastUrl,
   currentWeatherAnswer,
+  createWeatherFastPath,
   normalizeForecastPayload,
   resolveWeatherConfig,
   weatherCacheKey,
@@ -487,6 +488,10 @@ const agentFabricService = createAgentFabric({
       callTool: (...args) => callMcpTool(...args),
       areaAliases: () => readJSON('settings.json')?.householdAreaAliases,
       deviceAliases: () => readJSON('settings.json')?.householdDeviceAliases,
+    }),
+    weatherFastPath: createWeatherFastPath({
+      loadForecast: signal => loadWeatherForecast(undefined, undefined, signal),
+      logger,
     }),
     dataDir: DATA_DIR,
     clientVersion: pkg.version,

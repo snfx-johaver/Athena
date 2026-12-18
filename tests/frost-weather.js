@@ -8,6 +8,7 @@ const {
   applyWeatherUpdate,
   buildForecastUrl,
   currentWeatherAnswer,
+  createWeatherFastPath,
   normalizeForecastPayload,
   resolveWeatherConfig,
   weatherCodeInfo,
@@ -251,4 +252,52 @@ ok(/\.frost-cc-rail > \.frost-cc-panel\s*\{\s*flex-shrink:\s*0;\s*\}/.test(css)
   && /\.frost-cc-rail\s*\{[^}]*overflow-y:\s*auto/.test(css),
   'crowded rails scroll instead of shrinking and clipping the expanded forecast');
 
-console.log(`\npassed ${pass}\n`);
+async function fastPathCases() {
+  let calls = 0;
+  const run = createWeatherFastPath({
+    loadForecast: async () => { calls++; return forecast; },
+    logger: { warn() {} },
+  });
+  for (const phrase of ["What's the weather today?", "What's the weather?",
+    "What’s the weather?", 'Wat voor weer is het vandaag?', 'Hoe is het weer nu?']) {
+    assert.ok((await run(phrase)).text.includes('14 °C'), phrase);
+  }
+  assert.equal(await run('What is the weather in Tokyo?'), null);
+  assert.equal(await run('What is the weather tomorrow?'), null);
+  assert.equal(calls, 5);
+  const unavailable = createWeatherFastPath({ loadForecast: async () => ({ enabled: false }), logger: { warn() {} } });
+  assert.match((await unavailable("What's the weather?")).text, /cannot check/i);
+  let aborted = false;
+  const slow = createWeatherFastPath({ loadForecast: signal => new Promise(() => {
+    signal.addEventListener('abort', () => { aborted = true; });
+  }), logger: { warn() {} } });
+  const start = Date.now();
+  assert.match((await slow("What's the weather today?")).text, /cannot check/i);
+  const elapsed = Date.now() - start;
+  assert.ok(elapsed >= 2900 && elapsed < 4000, `source deadline was ${elapsed} ms`);
+  assert.equal(aborted, true);
+  const express = require('express');
+  const { createMusicAdmission } = require('../lib/instanceMusic');
+  const app = express();
+  app.use(createMusicAdmission(() => ({})));
+  app.use(express.static(path.join(ROOT, 'public'), { index: false, redirect: false }));
+  app.use((_req, res) => res.type('html').send('SPA fallback'));
+  const server = await new Promise(resolve => {
+    const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  try {
+    for (const language of ['en', 'nl']) {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/audio/frost-ack-${language}.mp3`);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type'), /^audio\/mpeg\b/);
+      const body = Buffer.from(await response.arrayBuffer());
+      assert.deepEqual(body, fs.readFileSync(path.join(ROOT, 'public', 'audio', `frost-ack-${language}.mp3`)));
+      assert.ok(body.length > 1000 && !body.subarray(0, 100).includes(Buffer.from('<html')));
+    }
+  } finally {
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+  console.log(`\npassed ${pass} plus fast-path cases\n`);
+}
+
+fastPathCases().catch(error => { console.error(error); process.exitCode = 1; });

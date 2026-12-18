@@ -447,14 +447,6 @@ export class VoiceController {
   constructor(config = VOICE_CONFIG, callbacks = {}) {
     this.config = config;
     this._ackClips = new Map();
-    if (typeof Audio !== 'undefined') {
-      for (const language of ['en', 'nl']) {
-        const audio = new Audio('/audio/frost-ack-' + language + '.mp3');
-        audio.preload = 'auto';
-        audio.load?.();
-        this._ackClips.set(language, audio);
-      }
-    }
     this.onStateChange = callbacks.onStateChange || (() => {});
     this.onTranscript = callbacks.onTranscript || (() => {});
     this.tryBrowserTask = callbacks.tryBrowserTask || (() => null);
@@ -2724,12 +2716,14 @@ export class VoiceController {
     this._audioEvent(timing, 'ack', 'end-of-speech', 'ack');
     if (!audio) {
       this._audioEvent(timing, 'ack', 'playback-error', 'ack');
-      this.onError('The prerecorded acknowledgement is unavailable.');
+      this.onError('Frost XTTS acknowledgement audio is unavailable.');
       return;
     }
     this._cancelAcknowledgement?.();
     audio.currentTime = 0;
     audio.muted = this.outputMuted;
+    const generation = this._speechGeneration || 0;
+    const muteGeneration = this._outputMuteGeneration || 0;
     let ended = false;
     let started = false;
     this._ackPlayback = new Promise(resolve => {
@@ -2754,7 +2748,7 @@ export class VoiceController {
         this._audioEvent(timing, 'ack', 'playback-started', 'ack');
       };
       audio.onended = () => {
-        if (started && !audio.muted && !this.outputMuted && isCurrent()
+        if (started && !audio.muted && !this.outputMuted
             && muteGeneration === (this._outputMuteGeneration || 0)
             && generation === (this._speechGeneration || 0)) {
           this._audioEvent(timing, 'ack', 'playback-ended', 'ack');
