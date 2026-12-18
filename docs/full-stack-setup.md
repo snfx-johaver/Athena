@@ -76,6 +76,9 @@ unique matching model, the OpenAI-compatible API, and an endpoint resolving
 entirely to loopback/RFC1918 addresses. An exact match to the operator's
 canonical Admin `llamaUrl` or `LLAMA_BASE_URL` never exempts that locality check
 (origin and optional trailing `/v1` are equivalent). Admin settings take precedence over environment.
+Social indexing, search, embedding probes and rebuilds read those same saved
+connection settings on each operation, including the dedicated embedding URL
+and endpoint-bound credential rules. Social's own settings still select its model and dimensions.
 Provider names, single-label DNS names and model names alone prove nothing.
 Redirects, embedded credentials, query strings and alternate paths are rejected.
 Keep API keys in private configuration; never put them in a URL.

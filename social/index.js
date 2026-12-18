@@ -7,7 +7,7 @@
  * Exports the router for mounting in server.js.
  */
 
-const { router, getProviders, loadSocialSettings } = require('./router');
+const { router, getProviders, loadSocialSettings, configureEmbeddingIntegrations } = require('./router');
 const { getPool, migrate, getOrCreateSocialUser } = require('./db');
 const { startWorker, setWsEmitter, getRedisConfig, close, setActivityGuard } = require('./queue');
 const { runStartupReconcile } = require('./reconcile');
@@ -95,4 +95,4 @@ async function stop() {
   await close();
 }
 
-module.exports = { router, install, init, stop, configureActivity };
+module.exports = { router, install, init, stop, configureActivity, configureEmbeddingIntegrations };
