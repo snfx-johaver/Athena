@@ -732,6 +732,15 @@ from cooperating canonical writers and other index commits; each provider call
 can hold the lock for up to its timeout. Failures are errors and prior committed
 vectors remain. Repeat deliberately; no Site RAG table or setting is changed.
 
+For a complete staged Nomic cutover, set `KEEPER_NOMIC_CUTOVER_CONFIRM=stage-all-keepers`
+alongside the dedicated target variables and the existing staging database variables,
+then run `node scripts/keeper-nomic-cutover.js`. It requires a provider model name
+containing `nomic`, enumerates every Keeper owner, and repeats bounded owner batches
+until each owner has a complete target-generation coverage pass or the bounded batch
+allowance is exhausted. It retains legacy vectors and does not activate the target or
+change application settings. Activation remains a separately coordinated quiescence
+and configuration operation.
+
 This lock is per vector, **not** a durable maintenance gate: writers may run
 between vectors or after a batch, and other data sources can change visibility.
 An empty batch is not an enduring coverage proof. Before any real activation,
