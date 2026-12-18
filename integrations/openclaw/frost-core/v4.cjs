@@ -196,7 +196,12 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
     entries[id] = entry;
   }
   for (const [id, names] of Object.entries(DOMAIN_TOOLS)) {
-    entries[id].tools.allow = union([entries[id].tools.allow, names]);
+    let domainNames = names;
+    if (id === 'hearth'
+        && config.plugins?.entries?.['snfx-board-publisher']?.config?.hearthOfficeReadEntityIds !== undefined) {
+      domainNames = [...names, 'hearth_office_read'];
+    }
+    entries[id].tools.allow = union([entries[id].tools.allow, domainNames]);
   }
   config.agents.entries = entries;
   config.agents.ownership = 'explicit';

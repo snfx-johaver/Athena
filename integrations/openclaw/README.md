@@ -2259,6 +2259,12 @@ this does not authorize configuration, restarts or shell commands.
 Home Assistant reads use the same exact native read-tool allowlist for direct
 HEARTH chat and `home.inspect` tasks. Admission intersects the installed tool
 inventory and any existing restriction; it does not grant absent capabilities.
+An explicit private `hearthOfficeReadEntityIds` opt-in additionally registers
+`hearth_office_read`, a HEARTH-only exact-entity wrapper over the separate
+`homeassistant` MCP service's read-only `ha_get_state` tool. It calls only
+requested allowlisted IDs and adds no `haassist` or broad-list permission.
+Without the private opt-in, ordinary HEARTH behaviour retains existing tools
+and routing; the dedicated route is not registered.
 Fresh policy-scoped sessions are prepared through the supported native owner
 creation path, not by adopting legacy unsigned sessions. Deferred discovery
 still needs the device/run/session-bound native surface attestation below.

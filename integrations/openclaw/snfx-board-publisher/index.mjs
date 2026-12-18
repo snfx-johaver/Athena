@@ -15,6 +15,7 @@ import { registerPresentationTools } from "./presentation.mjs";
 import { registerBrowserDashboardBinding } from "./browser-dashboard.mjs";
 import { registerGridFindingTool, registerTaskReadTool, registerTaskTools } from "./task-tools.mjs";
 import { registerHearthAssist } from "./hearth-assist.mjs";
+import { registerHearthOfficeRead } from "./hearth-office-read.mjs";
 import { registerHearthClock } from "./hearth-clock.mjs";
 import { frostSpawnPolicy, frostEffectPolicy } from "./v4-policy.mjs";
 import { registerVoiceProfile } from "./voice-profile.cjs";
@@ -83,6 +84,7 @@ export default definePluginEntry({
     registerTaskTools(api, { endpoint, token: actionToken, timeoutMs });
     registerTaskReadTool(api, { endpoint, token: actionToken, timeoutMs });
     if (config.hearthAssist === true) registerHearthAssist(api);
+    if (config.hearthOfficeReadEntityIds !== undefined) registerHearthOfficeRead(api);
     registerHearthClock(api);
     registerGridFindingTool(api, {
       endpoint, token: actionToken, trustedDeviceId: config.trustedSNFXDeviceId, timeoutMs,

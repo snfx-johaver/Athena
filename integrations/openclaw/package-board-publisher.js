@@ -18,6 +18,7 @@ const PLUGIN_FILES = [
   'browser-dashboard.mjs',
   'task-tools.mjs',
   'hearth-assist.mjs',
+  'hearth-office-read.mjs',
   'hearth-clock.mjs',
   'v4-policy.mjs',
   'voice-profile.cjs',

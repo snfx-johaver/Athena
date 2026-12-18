@@ -289,6 +289,13 @@ function assertModelRouting() {
   assert.ok(!mind.has('future_new_mcp__unknown'), 'unknown future tools remain unavailable to frost-mind');
   assert.ok(config.agents.entries.hearth.tools.allow.includes('hearth_assist'),
     'HEARTH retains its delegated Home Assistant tool');
+  assert.ok(!config.agents.entries.hearth.tools.allow.includes('hearth_office_read'),
+    'the office exact-read route remains opt-in and absent by default');
+  const optIn = source();
+  optIn.plugins.entries['snfx-board-publisher'].config.hearthOfficeReadEntityIds = ['light.office_fixture'];
+  const optInConfig = configureV4(optIn, options);
+  assert.ok(optInConfig.agents.entries.hearth.tools.allow.includes('hearth_office_read'),
+    'the private office allowlist opt-in adds only the exact-read HEARTH tool');
 
   const services = config.plugins.entries['microsoft-graph'].config.policy.services;
   for (const name of ['mail', 'calendar', 'todo']) {
