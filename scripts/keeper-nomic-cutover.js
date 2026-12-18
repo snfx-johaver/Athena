@@ -19,6 +19,12 @@ async function main() {
       code: 'NOMIC_CUTOVER_NOT_QUIESCED',
     });
   }
+  if (process.env.KEEPER_NOMIC_CUTOVER_CHECKPOINT_VERIFIED !== 'true'
+      || !/^[a-zA-Z0-9._:-]{1,200}$/.test(process.env.KEEPER_NOMIC_CUTOVER_CHECKPOINT_RECEIPT || '')) {
+    throw Object.assign(new Error('Verified checkpoint receipt required before Nomic cutover staging'), {
+      code: 'NOMIC_CUTOVER_CHECKPOINT_REQUIRED',
+    });
+  }
   process.env.KEEPER_EMBEDDING_STAGE_CONFIRM = 'stage-all-owners';
   await stageMain();
 }

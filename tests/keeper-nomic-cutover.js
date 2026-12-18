@@ -23,10 +23,17 @@ function keeperNomicCutoverControls() {
   }).model, 'qwen-fixture');
 
   const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'scripts', 'keeper-nomic-cutover.js'), 'utf8');
+  const inventory = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'scripts', 'keeper-nomic-inventory.js'), 'utf8');
   assert(source.includes('stage-all-keepers'));
+  assert(source.includes('KEEPER_NOMIC_CUTOVER_QUIESCED'));
+  assert(source.includes('KEEPER_NOMIC_CUTOVER_CHECKPOINT_VERIFIED'));
+  assert(source.includes('KEEPER_NOMIC_CUTOVER_CHECKPOINT_RECEIPT'));
   assert(source.includes('stage-all-owners'));
   assert(source.includes('/nomic/i'));
   assert(!source.includes('KEEPER_EMBEDDING_TARGET_ACTIVATE'));
+  assert(inventory.includes('default_transaction_read_only=on'));
+  assert(inventory.includes('read-only-counts'));
+  assert(!inventory.includes('INSERT INTO'));
   console.log('  ok keeper Nomic cutover guard and stage-only contract');
 }
 

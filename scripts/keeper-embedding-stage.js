@@ -20,19 +20,18 @@ async function main() {
     }
     const service = createKeeperExtensions(pool, { embeddingConfig: config });
     if (confirm === 'stage-all-owners') {
-      if (process.env.KEEPER_NOMIC_CUTOVER_QUIESCED !== 'true'
-          && process.env.KEEPER_EMBEDDING_STAGE_QUIESCED !== 'true') {
+      if (process.env.KEEPER_NOMIC_CUTOVER_QUIESCED !== 'true') {
         throw Object.assign(new Error('Quiescence confirmation required for all-owner staging'), {
           code: 'STAGE_NOT_QUIESCED',
         });
       }
-      const result = await service.stageAllIndex({ limit: 50 });
-      if (result.deferred.length) {
-        throw Object.assign(new Error('Keeper staged indexing deferred eligible vectors'), {
-          code: 'STAGE_DEFERRED',
-          result,
+      if (process.env.KEEPER_NOMIC_CUTOVER_CHECKPOINT_VERIFIED !== 'true'
+          || !/^[a-zA-Z0-9._:-]{1,200}$/.test(process.env.KEEPER_NOMIC_CUTOVER_CHECKPOINT_RECEIPT || '')) {
+        throw Object.assign(new Error('Verified checkpoint receipt required for all-owner staging'), {
+          code: 'STAGE_CHECKPOINT_NOT_VERIFIED',
         });
       }
+      const result = await service.stageAllIndex({ limit: 50 });
       const firstCoverage = await service.coverageAllIndex();
       const secondCoverage = await service.coverageAllIndex();
       if (firstCoverage.receipt !== secondCoverage.receipt
