@@ -32,8 +32,13 @@ const document = { createElement: tag => new Element(tag),
 const listeners = new Map();
 const window = { addEventListener: (name, fn) => listeners.set(name, fn) };
 const replies = new Map(), requests = [];
+let copied = null, copyError = null;
 let hold = null;
 const context = { document, window, assistantText: require('../public/js/frost/persona').displayText,
+  navigator: { clipboard: { async writeText(text) {
+    if (copyError) throw copyError;
+    copied = text;
+  } } },
   console: { warn() {} }, fetch: async url => {
   requests.push(url);
   if (hold) await hold;
@@ -67,6 +72,16 @@ const value = nativeRequestJourney(task, events);
 assert.deepEqual(Array.from(value.path, step => step.label),
   ['Athena request', 'Native dispatch', 'OpenClaw Gateway', 'Frost (main)', 'unifi_read', 'Turn completed']);
 assert.equal(value.path[0].at, 0, 'Measured zero is retained');
+assert.equal(value.facts.elapsedMs, 1000, 'Elapsed comes from the observed terminal event');
+assert.equal(value.facts.model, 'vllm/local-fixture');
+for (const key of ['routeCorrectness', 'deviceEffects', 'qualityScore']) {
+  assert.equal(value.facts[key], 'unknown', 'A completed reply cannot certify ' + key);
+}
+assert.equal(nativeRequestJourney(task, []).facts.elapsedMs, null);
+assert.equal(nativeRequestJourney(task, [event('task.completed', {}, 'not-a-date')]).facts.elapsedMs, null);
+assert.equal(nativeRequestJourney(task, [event('task.completed', {}, '2026-10-23T09:00:00Z')])
+  .facts.elapsedMs, null, 'A pre-admission event is not a measured zero');
+assert.equal(nativeRequestJourney(task, [event('task.completed', {}, task.created_at)]).facts.elapsedMs, 0);
 assert.equal(value.children.length, 1);
 assert.equal(value.children[0].to, 'grid');
 assert.match(value.notes.join(' '), /Observed model: vllm\/local-fixture/);
@@ -128,6 +143,7 @@ const rowContext = {
   layoutStore: { accountScope: 'fixture' }, hiddenAgentTaskSignatures: () => new Set(),
   nativeRequestView: null, agentTaskFlow: { element: new Element('div'), update() {} },
   nativeActivityEnabled: true, agentTaskFlows: () => [], terminalTaskSignature: () => null,
+  activityFilter: 'all',
   clearAgentTasksButton: null, agentTasksList: taskRows, agentTasksSummary: new Element('p'),
   taskAttentionGroup: () => 'recent', limitAgentTaskGroups: groups => groups,
   taskStatusTone: () => 'good', statusDot: () => new Element('span'),
@@ -156,7 +172,8 @@ assert.throws(() => assert.equal(graphControl.journey({ ...modern,
 'CONTROL: reusing historical child certificates in modern projections must fail');
 
 const host = new Element('host');
-const view = mountFrostRequestFlowWidget(host, undefined, { native: true });
+const selections = [];
+const view = mountFrostRequestFlowWidget(host, undefined, { native: true, onSelect: id => selections.push(id) });
 const find = (element, className) => element.className === className ? element
   : element.children.map(child => find(child, className)).find(Boolean);
 const track = find(host, 'frost-request-flow-track');
@@ -165,6 +182,8 @@ const requestText = host.children[0].children.find(node => node.className === 'f
 const evidenceDisclosure = find(host, 'frost-request-evidence');
 const evidenceText = find(evidenceDisclosure, 'frost-request-flow-request');
 const evidenceInfo = evidenceDisclosure.children.find(node => node.tagName === 'summary');
+const facts = find(host, 'frost-request-flow-facts');
+const copy = find(host, 'frost-request-flow-json');
 assert.ok(requestText && evidenceText && evidenceInfo, 'Summary and evidence disclosure must both be rendered');
 assert.notEqual(requestText, evidenceText, 'Select the direct request summary, not its nested evidence paragraph');
 replies.set('/api/frost/tasks/task-a', { task });
@@ -178,18 +197,58 @@ async function main() {
   assert.match(evidenceText.textContent, /Observed model: vllm\/local-fixture/);
   assert.match(evidenceText.textContent, /turn completion is not effect verification/);
   assert.equal(evidenceInfo.title, evidenceText.textContent, 'The tooltip retains the complete evidence notes');
+  assert.match(facts.textContent, /Elapsed: 1.00 s.*Model: vllm\/local-fixture.*Route: Unknown.*Effects: Unknown.*Quality: Unknown/);
+  assert.equal(copy.disabled, false);
+  await copy.listeners.get('click')();
+  assert.equal(copy.textContent, 'Copied');
+  assert.equal(JSON.parse(copied).taskId, task.id);
+  assert.equal(JSON.parse(copied).facts.deviceEffects, 'unknown');
+  copyError = new Error('Clipboard permission denied');
+  await copy.listeners.get('click')();
+  assert.equal(copy.textContent, 'Copy failed', 'Copy permission errors cannot look successful');
+  copyError = null;
   assert.match(host.textContent, /main \u2192 grid: terminal \(ok\)/);
   assert.equal(track.children.find(node => node.attributes.role === 'listitem').children[1].children[1].textContent, '+0 ms');
+  const firstNode = track.children.find(node => node.attributes.role === 'listitem');
+  assert.equal(firstNode.tabIndex, 0, 'Icon evidence is keyboard reachable');
+  assert.match(firstNode.attributes['aria-label'], /Athena request: Request admitted/);
   const second = { ...task, id: 'task-b', title: 'A second request' };
   replies.set('/api/frost/tasks/task-b', { task: second });
   replies.set('/api/frost/tasks/task-b/events', { events: events.map(e => ({ ...e, task_id: second.id })) });
   view.updateTasks([second, task]);
   await flush();
   assert.equal(requestText.textContent, 'A second request');
-  picker.value = task.id;
-  picker.listeners.get('change')();
+  assert.equal(view.selectTask('unlisted-task'), false);
+  assert.equal(view.selectTask(task.id), true);
   await flush();
   assert.equal(requestText.textContent, 'Read the network state');
+  assert.equal(selections.at(-1), task.id, 'Selecting a history row synchronizes the selected journey');
+  picker.value = second.id;
+  picker.listeners.get('change')();
+  await flush();
+  assert.equal(requestText.textContent, second.title, 'The retained history picker still selects evidence');
+  view.selectTask(task.id);
+  await flush();
+
+  let releaseSecond;
+  hold = new Promise(resolve => { releaseSecond = resolve; });
+  view.selectTask(second.id);
+  assert.equal(track.children.length, 0, 'Switching to pending B clears the rendered A path');
+  assert.equal(copy.disabled, true);
+  hold = null;
+  view.selectTask(task.id);
+  await flush();
+  assert.equal(requestText.textContent, task.title);
+  assert.equal(track.children.filter(node => node.attributes.role === 'listitem').length, 6,
+    'Reselecting unchanged A while B is pending restores its path');
+  assert.equal(facts.children.length, 5, 'Reselecting A restores its evidence facts');
+  assert.equal(copy.disabled, false, 'Reselecting A restores its JSON evidence export');
+  await copy.listeners.get('click')();
+  assert.equal(JSON.parse(copied).taskId, task.id);
+  releaseSecond();
+  await flush();
+  assert.equal(requestText.textContent, task.title, 'Late B cannot overwrite reselected A');
+  assert.equal(copy.disabled, false);
 
   replies.delete('/api/frost/tasks/task-a/events');
   view.updateTasks([second, task]);
@@ -197,6 +256,9 @@ async function main() {
   assert.match(host.textContent, /Evidence unavailable/);
   assert.match(evidenceText.textContent, /HTTP 503/);
   assert.equal(requestText.textContent, task.title, 'An evidence refresh failure preserves the selected summary');
+  assert.equal(copy.disabled, true, 'Stale evidence cannot be exported as a fresh receipt');
+  assert.equal(facts.children.length, 0, 'A refresh failure clears last-known facts');
+  assert.equal(host.children[0].dataset.stale, 'true');
   assert.equal(track.children.filter(node => node.attributes.role === 'listitem').length, 6,
     'Failure retains measured evidence with an explicit stale warning');
 
@@ -220,6 +282,14 @@ async function main() {
   assert.match(evidenceText.textContent, /delegated work are not confirmed complete/);
   assert.equal(evidenceInfo.title, evidenceText.textContent, 'The tooltip updates for modern reply limitations');
   assert.doesNotMatch(host.textContent, /Turn completed|main \u2192 grid|0 turn-correlated/);
+  hold = new Promise(resolve => { release = resolve; });
+  view.updateTasks([modern]);
+  view.unavailable('Task snapshot unavailable');
+  release();
+  await flush();
+  assert.equal(copy.disabled, true, 'A late event fetch cannot certify a failed task refresh');
+  assert.match(evidenceText.textContent, /Task snapshot unavailable/);
+  hold = null;
   assert.doesNotMatch(source, /innerHTML/);
   assert.ok(requests.length >= 8, 'Controls actually fetched task snapshots and durable events');
   view.destroy();

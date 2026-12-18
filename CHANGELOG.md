@@ -3,6 +3,51 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.122.2](https://github.com/snfx-johaver/Athena/compare/v5.122.1...v5.122.2) (2026-12-18)
+
+
+### Added
+
+* **activity:** restore native route widget controls ([#783](https://github.com/snfx-johaver/Athena/issues/783)) [skip release] ([6688ec1](https://github.com/snfx-johaver/Athena/commit/6688ec14d84a33ceb9c803f5f03846e8392a5132))
+* **keeper:** inject bounded recall context [skip release] ([840ab48](https://github.com/snfx-johaver/Athena/commit/840ab485657c5b23bac7dc2ab7ecec3a3185973d))
+* **keeper:** queue memory proposals for review [skip release] ([61a5d60](https://github.com/snfx-johaver/Athena/commit/61a5d605a7ba71e473f4aba61a144b7bd404488a))
+* **keeper:** queue short-term memory proposals for review ([a8ac7a2](https://github.com/snfx-johaver/Athena/commit/a8ac7a276e27c9c16a5d5fa2b7c7d945b5506f72))
+* **keeper:** restore staging-only graph rebuild worker ([#784](https://github.com/snfx-johaver/Athena/issues/784)) [skip release] ([778f114](https://github.com/snfx-johaver/Athena/commit/778f11487c6500cad1513a8b74dd04adaa7ef88b))
+* **keeper:** stage complete nomic reindex [skip release] ([0ec35ce](https://github.com/snfx-johaver/Athena/commit/0ec35ce3ea97575760e88280dacabfa4351b7de8))
+
+
+### Fixed
+
+* **activity:** scope request widget styles to its component root ([#786](https://github.com/snfx-johaver/Athena/issues/786)) ([0657040](https://github.com/snfx-johaver/Athena/commit/0657040a65c3abd1a4955bd4a77571bde8148f41))
+* add server-side chat turn timing ([bb38e2b](https://github.com/snfx-johaver/Athena/commit/bb38e2b13ac6a17b9fca0149c4d5af37efc43b9a))
+* bracket voice chat request timings ([648ac33](https://github.com/snfx-johaver/Athena/commit/648ac3326c4377721564b163360a4414b00b763f))
+* **chat:** measure the first three server turns [skip release] ([11ace6a](https://github.com/snfx-johaver/Athena/commit/11ace6ad7d462e7881d872651fddf5367a8cf092))
+* **hearth:** add opt-in exact office reads ([4e9aea2](https://github.com/snfx-johaver/Athena/commit/4e9aea2abc66f8de73b222c4c2deac002de15a86))
+* **hearth:** add opt-in exact office reads [skip release] ([bafb02a](https://github.com/snfx-johaver/Athena/commit/bafb02a3e7b80e02cac0e90d0a431bb68a1a66c2))
+* **hearth:** defer office read authority ([72d5199](https://github.com/snfx-johaver/Athena/commit/72d51999266caaf2d88b8a897ef9b752cf503ac2))
+* **hearth:** enforce delegated office reads ([a3c396b](https://github.com/snfx-johaver/Athena/commit/a3c396b5945e24b18e75d052ae898bf13bec8915))
+* **hearth:** preserve office climate temperature ([debfef2](https://github.com/snfx-johaver/Athena/commit/debfef205738cd0af1096cdee0107bd5072efaf6))
+* isolate server chat timing telemetry ([cf0121b](https://github.com/snfx-johaver/Athena/commit/cf0121b2c629871b490bd725ce0a3f756e7de9b7))
+* **keeper:** restrict and expose memory proposal review ([24f8b50](https://github.com/snfx-johaver/Athena/commit/24f8b5028c1693b87c0def05d38bae603cbc9e1e))
+* **keeper:** use native deferred dispatch allow-list ([ff5f761](https://github.com/snfx-johaver/Athena/commit/ff5f761696555cd89308281418544559940c6978))
+* limit chat timing to first three turns ([6cee9e6](https://github.com/snfx-johaver/Athena/commit/6cee9e6574808669b37e4426cfdcdfd6fe01692a))
+* make server timing records failure-aware ([faa8f77](https://github.com/snfx-johaver/Athena/commit/faa8f772858eded311fcb10bcaca1183dba7458f))
+* mark llama timing correlation as controlled-only ([fa02208](https://github.com/snfx-johaver/Athena/commit/fa02208c0351b268241b27917aa470b0822cd297))
+* remove browser timing instrumentation ([210db37](https://github.com/snfx-johaver/Athena/commit/210db37dbe2cb6458b6128b10c40af1da81eff24))
+* report honest server chat timing availability ([ac99761](https://github.com/snfx-johaver/Athena/commit/ac997617a203651b6b9b54d021f9a91d28bf3b40))
+* **tests:** document HEARTH office read suite ([1d7c23a](https://github.com/snfx-johaver/Athena/commit/1d7c23a1bf6a78c1cd0892d40425934e7ca49ed9))
+
+
+### Documentation
+
+* **keeper:** document review queue and source constraints ([d33bb93](https://github.com/snfx-johaver/Athena/commit/d33bb932b5682d24d705e168839e19351760f688))
+
+
+### Maintenance
+
+* **activity:** align attention wiring with native filters ([#785](https://github.com/snfx-johaver/Athena/issues/785)) ([dbc9499](https://github.com/snfx-johaver/Athena/commit/dbc949988223195b3e873a7e1d8e34af23776b63))
+* validate retired backend endpoints [skip release] ([d4c58a6](https://github.com/snfx-johaver/Athena/commit/d4c58a66541e027fe91ba6be042a83f9e4525bff))
+
 ## [5.122.1](https://github.com/snfx-johaver/Athena/compare/v5.122.0...v5.122.1) (2026-12-18)
 
 

@@ -2055,6 +2055,7 @@ snfx-online/
     providers/                Platform integrations (LinkedIn, Instagram)
 
   tests/
+    full-checkpoint-deploy.js Signed checkpoint, archive and restore-dry-run guards
     board-framework.js       Board persistence and HTTP controls
     camera-live-streams.js    Pinned camera transport, cancellation and stream cleanup
     agent-cancellation-contract.js Agent cancellation contract
