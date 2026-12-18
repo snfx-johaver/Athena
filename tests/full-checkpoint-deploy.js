@@ -10,7 +10,7 @@ const {
   REQUIRED_DESTINATIONS, parseArgs, readConfig, sha256File, loadManifest,
   verifySignedRelease, dockerSaveImageId, checkTarEntries, mountsConflict,
   createOverride, restoreDryRun, assertCheckpointDatabaseIdentity, assertNodeVersion,
-  parseLsofPids,
+  isPrivateConfigMode, parseLsofPids,
 } = require('../scripts/full-checkpoint-deploy.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-checkpoint-test-'));
@@ -176,6 +176,9 @@ try {
   assert.doesNotThrow(() => assertNodeVersion('24.20.0'));
   assert.doesNotThrow(() => assertNodeVersion('25.0.0'));
   assert.throws(() => assertNodeVersion('24.19.9'), /24\.20\.0 or later/);
+  assert.equal(isPrivateConfigMode(0o100600), true);
+  assert.equal(isPrivateConfigMode(0o100640), false);
+  assert.equal(isPrivateConfigMode(0o100700), false);
   assert.deepEqual([...parseLsofPids('p123\nf4\np456\n')], ['123', '456']);
   assert.equal(parseLsofPids('no process fields\n').size, 0);
   const protectedBind = path.join(temp, 'protected-bind');

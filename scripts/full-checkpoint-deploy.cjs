@@ -126,12 +126,16 @@ function assertNodeVersion(version = process.versions.node) {
   }
 }
 
+function isPrivateConfigMode(mode) {
+  return (mode & 0o177) === 0 && (mode & 0o400) !== 0;
+}
+
 function readConfig(file) {
   if (!file || !path.isAbsolute(file) || !fs.existsSync(file)) die('An absolute --config JSON file is required');
   const configStat = fs.lstatSync(file);
   if (!configStat.isFile() || configStat.isSymbolicLink()
       || (process.platform === 'linux'
-        && ((configStat.mode & 0o377) !== 0 || (configStat.mode & 0o400) === 0))) {
+        && !isPrivateConfigMode(configStat.mode))) {
     die('Reviewed config must be a regular private file with mode 0600 or stricter');
   }
   const value = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -942,7 +946,7 @@ module.exports = {
   REQUIRED_DESTINATIONS, parseArgs, readConfig, sha256File, loadManifest,
   verifyArchiveFile, verifySignedRelease, dockerSaveImageId, checkTarEntries,
   createOverride, restoreDryRun, dbQuiescence, verifyNoOtherWriters,
-  assertCheckpointDatabaseIdentity, assertNodeVersion, parseLsofPids,
+  assertCheckpointDatabaseIdentity, assertNodeVersion, isPrivateConfigMode, parseLsofPids,
   lsofPids, verifyNoHostOpenFiles,
   resourceKey, mountsConflict, archiveMount,
 };
