@@ -870,6 +870,11 @@ Status polls do not perform outbound release checks.
 
 ## Update and named checkpoint recovery
 
+For an explicitly reviewed existing Compose deployment using the separate
+manual host procedure, see [manual full checkpoint and deployment](manual-checkpoint-deploy.md).
+That format is independent of the managed host executor's checkpoint and restore
+contract; do not exchange checkpoints between the two procedures.
+
 Host operation order:
 
 1. Validate configuration, running image/version, database, signed manifest and compatibility.
