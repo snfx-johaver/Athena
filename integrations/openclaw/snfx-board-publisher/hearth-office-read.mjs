@@ -83,7 +83,17 @@ function projection(text, requested) {
       missing += 1;
       continue;
     }
-    states.push({ entity_id: entityId, state: recordValue.state });
+    const projected = { entity_id: entityId, state: recordValue.state };
+    if (entityId.startsWith("climate.")) {
+      const attributes = record(recordValue.attributes) ? recordValue.attributes : {};
+      const rawValue = attributes.current_temperature;
+      const value = typeof rawValue === "number" && Number.isFinite(rawValue) ? rawValue : null;
+      const rawUnit = attributes.unit_of_measurement;
+      const allowedUnits = new Set(["C", "F", "°C", "°F", "celsius", "fahrenheit"]);
+      const unit = typeof rawUnit === "string" && allowedUnits.has(rawUnit) ? rawUnit : null;
+      projected.temperature = { value, unit };
+    }
+    states.push(projected);
   }
   return { states, missing };
 }
