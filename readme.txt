@@ -1630,6 +1630,7 @@ snfx-online/
     keeperGraphActivity.js    Fail-closed Chat/voice/Agent activity snapshot for the graph worker
     keeperGraphExplorer.js    Bounded private graph exploration
     keeperGraphMessageSources.js Versioned, authorized message sources for graph rebuild
+    keeperGraphModelAdmission.js Bounded local-only graph inference admission
     keeperGraphRebuild.js     Disabled staging-only graph extraction contract and worker
     keeperGraphRebuildStore.js Isolated staging ledger for graph rebuild
     keeperGraphRuntime.js     Private graph worker configuration and admission wiring
