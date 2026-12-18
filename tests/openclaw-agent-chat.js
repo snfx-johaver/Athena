@@ -4421,7 +4421,7 @@ async function httpTurnFixture(options = {}) {
       parser.finish();
       assert.strictEqual(text, 'measured reply');
       assert.strictEqual(outcome.cancelled, false);
-      assert.deepStrictEqual(metadata, []);
+      assert.deepStrictEqual(metadata, [{ terminalOutcome: 'success' }]);
       assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / frost-mind');
       assert.match(appJs, /response\.headers\.get\('X-SNFX-AI-Label'\)/);
     });
@@ -4430,6 +4430,8 @@ async function httpTurnFixture(options = {}) {
   await check('greeting template turn emits bounded server timing without a model turn', async () => {
     const outcome = await httpTurnFixture({ prompt: 'Hallo' });
     assert.strictEqual(outcome.calls.length, 0);
+    assert.match(outcome.output, /"terminalOutcome":"success"/);
+    assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
     assert.strictEqual(outcome.timingLogs.length, 1);
     assert.strictEqual(outcome.timingLogs[0].outcome, 'ok');
     assert.strictEqual(outcome.timingLogs[0].earlySse, 'greeting_template');
@@ -4631,12 +4633,18 @@ async function httpTurnFixture(options = {}) {
         return true;
       });
       assert.match(outcome.output, /data: \[DONE\]/);
+      assert.match(outcome.output, /"terminalOutcome":"failed"/);
+      assert.strictEqual((outcome.output.match(/"terminalOutcome"/g) || []).length, 1);
+      assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
     });
   }
 
   await check('unexpected Gateway rejection is an explicit failed stream with no raw error leak', async () => {
     const outcome = await httpTurnFixture({ throwError: true });
     assert.match(outcome.output, /"reason":"upstream_error"/);
+    assert.match(outcome.output, /"terminalOutcome":"failed"/);
+    assert.strictEqual((outcome.output.match(/"terminalOutcome"/g) || []).length, 1);
+    assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
     assert.doesNotMatch(outcome.output, /fixture upstream error/);
     const parser = createChatStreamParser({ onDelta: () => assert.fail('unexpected reply') });
     assert.throws(() => parser.push(outcome.output), error => error.reason === 'upstream_error');

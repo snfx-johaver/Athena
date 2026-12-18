@@ -8821,7 +8821,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     }
   };
   const endChatStream = outcome => {
-    if (recallTurn) res.write('data: ' + JSON.stringify({ snfx: { terminalOutcome: outcome } }) + '\n\n');
+    res.write('data: ' + JSON.stringify({ snfx: { terminalOutcome: outcome } }) + '\n\n');
     res.write('data: [DONE]\n\n');
     res.end();
   };
@@ -8908,8 +8908,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       }
       res.write('data: ' + JSON.stringify({ error: 'OpenClaw is unavailable',
         status: 424, provider: 'openclaw', reason: signal.aborted ? 'timeout' : 'upstream_error' }) + '\n\n');
-      res.write('data: [DONE]\n\n');
-      res.end();
+      endChatStream('failed');
     }
   } finally {
     clearInterval(keepalive);
