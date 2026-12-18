@@ -160,7 +160,8 @@ test('the existing Agent tasks widget is the attention queue', () => {
   assert.match(frost, /AGENT_TASK_ENTRY_LIMIT\s*=\s*12/);
   assert.match(frost, /\['attention', 'active', 'recent'\]\.forEach/);
   assert.match(frost, /visible\[group\] = groups\[group\]\.slice\(0, remaining\)/);
-  assert.match(frost, /const visibleGroups = limitAgentTaskGroups\(groups\)/);
+  assert.match(frost, /const filteredGroups = nativeActivityEnabled && activityFilter !== 'all'/);
+  assert.match(frost, /const visibleGroups = limitAgentTaskGroups\(filteredGroups\)/);
   assert.match(frost, /visibleGroups\[group\]\.forEach/);
   assert.match(frost, /\/api\/frost\/tasks\/\$\{encodeURIComponent\(taskId\)\}\/\$\{decision\}/);
   assert.match(frost, /X-CSRF-Token/);
