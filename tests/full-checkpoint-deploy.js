@@ -874,6 +874,15 @@ try {
   fs.writeFileSync(invalidConfig, JSON.stringify({ schemaVersion: 1 }), { mode: 0o600 });
   fs.chmodSync(invalidConfig, 0o600);
   assert.throws(() => readConfig(invalidConfig), /reviewed v2 schema/);
+  for (const repositoryKey of ['appRepository', 'operatorRepository']) {
+    for (const repository of ['sha256', 'sha384', 'sha512']) {
+      const config = structuredClone(paths.config);
+      config.images[repositoryKey] = repository;
+      fs.writeFileSync(invalidConfig, JSON.stringify(config), { mode: 0o600 });
+      assert.throws(() => readConfig(invalidConfig), /reviewed v2 schema/,
+        `${repositoryKey} rejects reserved digest algorithm ${repository} before downtime`);
+    }
+  }
   const auxiliaryConfigFile = path.join(temp, 'auxiliary-config.json');
   const writeAuxiliaryConfig = auxiliaryWriterContainers => {
     const config = JSON.parse(JSON.stringify(paths.config));

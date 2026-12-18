@@ -246,6 +246,8 @@ function readConfig(file) {
         typeof value.images[key] === 'string' && value.images[key].length <= 512)
       || !/^[a-zA-Z0-9][a-zA-Z0-9./:_-]*$/.test(value.images.appRepository)
       || !/^[a-zA-Z0-9][a-zA-Z0-9./:_-]*$/.test(value.images.operatorRepository)
+      || ['appRepository', 'operatorRepository']
+        .some(key => /^(?:sha256|sha384|sha512)$/i.test(value.images[key]))
       || !value.images.archiveHelper.includes('@sha256:')
       || !IMAGE_ID.test(value.images.archiveHelper.slice(value.images.archiveHelper.lastIndexOf('@') + 1))
       || !value.releaseTrust || !/^[a-f0-9]{64}$/.test(value.releaseTrust.publicKeySha256 || '')

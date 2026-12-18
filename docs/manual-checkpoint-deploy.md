@@ -68,6 +68,8 @@ Required top-level values:
 
 The active-image file is a Compose services override. The recovery lock path
 must be the same exclusive lock used by other host recovery operations.
+Image repository names must not be bare digest algorithms (`sha256`, `sha384`
+or `sha512`); these malformed inputs are rejected before stopping writers.
 Runtime metadata and `extraHostFiles` must include every reviewed file needed to
 reconstruct Compose/runtime selection, including operator-selected external
 files; each is archived with its path, mode, owner/group IDs and SHA-256.
