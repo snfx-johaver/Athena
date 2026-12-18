@@ -275,6 +275,8 @@ One unified personal AI surface: chat, voice, widgets, boards, personas and deci
 - **Persona widgets:** FORGE, SENTINEL, ATLAS, ENVOY, NEXUS, CURATOR, PULSE, GRID, AUREUS, HEARTH.
 - **Interface to Layer 2:** user input (text / audio) over authenticated HTTPS / WebSocket. Back to the UI: streaming responses (text, audio, tool events, UI events) and widget / board updates (highlight, data, state, new content).
 
+Native **Activity** presents observed request touchpoints as a compact icon strip, selectable history, and All / In progress / Needs attention / Recent filters. Existing cancellation, approvals and history controls remain authoritative. Copy JSON exports only the selected evidence and its limitations; failed refreshes disable copying and mark retained paths stale. Elapsed time is measured from task creation to the recorded terminal event, not hop latency. Missing model, route-correctness, device-effect and quality measurements remain unknown; a received reply does not verify effects or delegated completion.
+
 ### Layer 2: ATHENA backend (Node.js / Express)
 
 Platform and presentation layer: authentication, transport, persistence, UI state and event delivery. **No domain reasoning.**
