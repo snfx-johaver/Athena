@@ -65,7 +65,11 @@ v1.7.3 plugin before enabling the reviewed cron declaration.
 With the previously inspected production configuration, the selected
 `knowledge` plugin does not declare `memory_search` or `memory_get`;
 `memory-core` is disabled and registers these tools only when it owns the slot.
-Do not switch the production slot as part of this change.
+Its read-only `knowledge_grep`, `knowledge_records`, `knowledge_record` and
+`knowledge_evidence_read` tools expose saved Knowledge records and referenced
+evidence, not the daily-memory corpus this job expects. Record filters and
+response limits do not establish credential exclusion or a safe short-term-only
+source. Do not switch the production slot as part of this change.
 
 An authenticated owner can list up to 100 pending candidates using
 `GET /api/frost/keeper/memory-review` and submit
