@@ -257,14 +257,46 @@ async function fastPathCases() {
   const run = createWeatherFastPath({
     loadForecast: async () => { calls++; return forecast; },
     logger: { warn() {} },
+    now: () => new Date('2026-09-25T20:15:00Z'),
   });
   for (const phrase of ["What's the weather today?", "What's the weather?",
     "What’s the weather?", 'Wat voor weer is het vandaag?', 'Hoe is het weer nu?']) {
     assert.ok((await run(phrase)).text.includes('14 °C'), phrase);
   }
   assert.equal(await run('What is the weather in Tokyo?'), null);
-  assert.equal(await run('What is the weather tomorrow?'), null);
-  assert.equal(calls, 5);
+  for (const phrase of ['Gaat het morgen regenen?', 'Will it rain tomorrow?', 'Is it going to rain tomorrow?']) {
+    const answer = (await run(phrase)).text;
+    assert.match(answer, /30%/, phrase);
+    assert.doesNotMatch(answer, /14 °C|20%/, phrase);
+  }
+  for (const phrase of ['Wat voor weer wordt het morgen?', 'What is the weather tomorrow?',
+    'Hoeveel graden wordt het buiten morgen?', 'What is the forecast tomorrow?', 'Wordt het morgen koud buiten?']) {
+    const answer = (await run(phrase)).text;
+    assert.match(answer, /9.*15 °C/, phrase);
+    assert.match(answer, /30%/, phrase);
+  }
+  for (const phrase of ['Hoe is het weer buiten vandaag?', 'Hoeveel graden is het buiten nu?',
+    'What is the wind now?', 'Is it raining now?']) {
+    assert.ok((await run(phrase)).text.includes('14 °C'), phrase);
+  }
+  for (const phrase of ['Gaat het morgen waaien?', 'Will it be windy tomorrow?', 'Hoe hard waait het morgen?']) {
+    assert.match((await run(phrase)).text, /niet controleren|cannot check/i, phrase);
+  }
+  for (const phrase of ['Hoe warm is het in de woonkamer?', 'Zet de verwarming morgen aan',
+    'When is my meeting tomorrow?', 'Hoe is het?', 'What is the weather and time?', 'Open the weather widget']) {
+    assert.equal(await run(phrase), null, phrase);
+  }
+  assert.equal(calls, 20);
+  const missingTomorrow = createWeatherFastPath({
+    loadForecast: async () => ({ ...forecast, days: [] }), logger: { warn() {} },
+    now: () => new Date('2026-09-25T20:15:00Z'),
+  });
+  assert.match((await missingTomorrow('Gaat het morgen regenen?')).text, /niet controleren/);
+  const acrossMidnight = createWeatherFastPath({
+    loadForecast: async () => forecast, logger: { warn() {} },
+    now: () => new Date('2026-09-25T22:15:00Z'),
+  });
+  assert.match((await acrossMidnight('Gaat het morgen regenen?')).text, /80%/);
   const unavailable = createWeatherFastPath({ loadForecast: async () => ({ enabled: false }), logger: { warn() {} } });
   assert.match((await unavailable("What's the weather?")).text, /cannot check/i);
   let aborted = false;

@@ -4569,6 +4569,50 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(calls, 6);
   });
 
+  await check('native weather and clock use real deterministic routes before model dispatch', async () => {
+    const { createWeatherFastPath } = require('../lib/weather');
+    const { createClockFastPath } = require('../lib/frostClock');
+    let models = 0;
+    let household = false;
+    const adapter = createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      householdFastPath: async () => household ? { text: 'Household', kind: 'test', action: 'read', ms: 0 } : null,
+      weatherFastPath: createWeatherFastPath({
+        loadForecast: async () => ({ enabled: true, location: 'Home', timezone: 'Europe/Amsterdam',
+          days: [{ date: '2026-10-01', precipitationPercent: 70 }] }),
+        now: () => new Date('2026-09-30T20:00:00Z'), logger: { warn() {} },
+      }),
+      clockFastPath: createClockFastPath({
+        settings: () => ({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '24' }),
+        now: () => new Date('2026-09-30T22:00:00Z'),
+      }),
+      runConversation: async () => { models++; return { ok: true, text: 'Native' }; },
+    });
+    const task = { objective: '', repository_context: { nativeAgent: {
+      origin: 'openclaw-native-v1', binding: 'native-session-v1', agentId: 'frost-mind',
+      sessionSeed: 'fixture', sessionKey: 'agent:frost-mind:fixture', sessionId: 'session',
+      runId: 'run', envelope: { experience: 'chat' },
+    } } };
+    const weather = await adapter.startNativeTurn({ ...task, objective: 'Gaat het morgen regenen?' });
+    assert.match(weather.text, /70%/);
+    assert.strictEqual(weather.answerSource, 'weather-fast-path');
+    assert.strictEqual(weather.nativeSubmission.state, 'not_submitted');
+    const clock = await adapter.startNativeTurn({ ...task, objective: 'Hoe laat is het?' });
+    assert.strictEqual(clock.text, 'Het is 00:00 (Europe/Amsterdam).');
+    assert.strictEqual(clock.answerSource, 'clock-fast-path');
+    assert.strictEqual(clock.nativeSubmission.state, 'not_submitted');
+    const voice = { ...task, repository_context: { nativeAgent: {
+      ...task.repository_context.nativeAgent, agentId: 'frost-voice', sessionKey: 'agent:frost-voice:fixture',
+    } } };
+    assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Gaat het morgen regenen?' })).answerSource,
+      'weather-fast-path');
+    assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Hoe laat is het?' })).answerSource,
+      'clock-fast-path');
+    household = true;
+    assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: 'Gaat het morgen regenen?' })).text, 'Household');
+    assert.strictEqual(models, 0);
+  });
+
   await check('Keeper retrieval exceeding the overall deadline answers I don\'t know without a model turn', async () => {
     const outcome = await httpTurnFixture({
       prompt: 'What did we decide earlier?',
