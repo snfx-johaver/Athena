@@ -1072,6 +1072,12 @@ function archiveMount(cfg, mount, file, dockerCommand = docker) {
   run('tar', ['-tzf', file], { timeout: 120000, maxBuffer: 128 * 1024 * 1024 });
 }
 
+function archiveOpenclawConfig(source, file) {
+  run('tar', ['-czf', file, '--hard-dereference', '--numeric-owner', '--xattrs', '--acls',
+    '-C', source, '.'], { timeout: 900000 });
+  checkTarEntries(file);
+}
+
 function verifyNamedVolumeArchive(cfg) {
   const volumeName = `athena-checkpoint-control-${crypto.randomUUID()}`;
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-volume-control-'));
@@ -1309,9 +1315,7 @@ function checkpoint(name, cfg, { leaveStopped = false, lockHeld = false } = {}) 
     }
 
     const openclawArchive = 'openclaw-config.tar.gz';
-    run('tar', ['-czf', path.join(dir, openclawArchive), '--numeric-owner', '--xattrs', '--acls',
-      '-C', cfg.openclawConfigDir, '.'], { timeout: 900000 });
-    run('tar', ['-tzf', path.join(dir, openclawArchive)], { timeout: 120000 });
+    archiveOpenclawConfig(cfg.openclawConfigDir, path.join(dir, openclawArchive));
     hashList.push(openclawArchive);
 
     const cronArchive = 'cron-sqlite.tar.gz';
@@ -1970,6 +1974,6 @@ module.exports = {
   restoreAuxiliaryWriterStates, restoreWriterStates, stopContainerGracefully,
   assertCheckpointDatabaseIdentity, assertNodeVersion, isPrivateConfigMode, parseLsofPids,
   lsofPids, verifyNoHostOpenFiles,
-  resourceKey, mountsConflict, archiveMount, assertGatewayConfigMount,
+  resourceKey, mountsConflict, archiveMount, archiveOpenclawConfig, assertGatewayConfigMount,
   lsofArguments, verifyNamedVolumeArchive,
 };

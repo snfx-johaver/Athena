@@ -128,6 +128,9 @@ as the reviewed admin and checks the dump list; archives all six writable
 destinations (including named volumes); saves OpenClaw configuration and a
 WAL-consistent SQLite online backup with an integrity check; and archives the
 reviewed deployment files with path, mode, owner/group IDs and per-file hashes.
+The OpenClaw archive uses GNU tar `--hard-dereference` so hardlinked files are
+stored as regular file contents. Symbolic links remain links; the strict restore
+type, path and symbolic-link guards are unchanged.
 Before the first HBA mutation, the original HBA bytes and a recovery record
 containing its container path, mode, owner/group IDs and SHA-256 are written
 privately into the checkpoint and flushed to disk. These recovery artifacts
