@@ -395,8 +395,15 @@ check('the namespace is frost-cc, not fcc',
   // defines the appearance of an element that exists solely inside the
   // surface -- those elements are never created with the flag off.
   const SURFACE_OWNED = /^\.frost-cc-/;
-  const unscoped = selectors.filter(
-    (s) => !s.includes('.frost-cc-active') && !SURFACE_OWNED.test(s)
+  const scoped = s => s.includes('.frost-cc-active') || SURFACE_OWNED.test(s);
+  const unscoped = selectors.filter(s => !scoped(s));
+  check('CONTROL: bare request-widget and page selectors remain outside the namespace',
+    ['.frost-request-flow-facts', '.frost-request-flow-json:disabled', 'body'].every(s => !scoped(s))
+  );
+  check('shared request widgets declare their own component scope without requiring an active host',
+    /root\.className = 'frost-request-flow frost-cc-request-flow'/.test(read('public/js/frost/requestFlowWidget.js'))
+      && selectors.includes('.frost-cc-request-flow .frost-request-flow-facts')
+      && selectors.includes('.frost-cc-request-flow .frost-request-flow-json')
   );
 
   check('no stylesheet rule escapes the frost-cc namespace',

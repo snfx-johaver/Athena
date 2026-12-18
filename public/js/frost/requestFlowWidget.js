@@ -135,7 +135,7 @@ export function nativeRequestJourney(task, events) {
 
 export function mountFrostRequestFlowWidget(host, signal, { native = false, onSelect } = {}) {
   const root = document.createElement('section');
-  root.className = 'frost-request-flow';
+  root.className = 'frost-request-flow frost-cc-request-flow';
   root.setAttribute('aria-label', native ? 'Conversation request' : 'AI request flow');
 
   const head = document.createElement('div');
