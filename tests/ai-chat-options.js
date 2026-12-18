@@ -131,8 +131,8 @@ assert.match(
 );
 assert.match(
   nativeRoute,
-  /turnTimeoutMs\s*=\s*KEEPER_RECALL_TURN_TIMEOUT_MS/,
-  'Keeper recall turns must use the 20-second end-to-end cap'
+  /remainingMs\s*=\s*KEEPER_RECALL_TURN_TIMEOUT_MS\s*-\s*elapsedMs[^]*?turnTimeoutMs\s*=\s*remainingMs/,
+  'Keeper recall turns must use the remaining 20-second end-to-end budget'
 );
 const {
   RESPONSE_POLICY,
