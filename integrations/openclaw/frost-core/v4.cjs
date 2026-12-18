@@ -37,18 +37,25 @@ function record(value, label) {
 
 const AGENT_LIST_KEYS = ['agents', 'agentIds', 'allowedAgents', 'allowed_agents'];
 
-// Every plugin grant bound to `main` on the previous release must also bind frost-mind;
-// `main` stays for legacy cron jobs.
-function mirrorMainGrants(value) {
-  if (Array.isArray(value)) { value.forEach(mirrorMainGrants); return; }
+// Move legacy main grants without replacing an explicit frost-mind policy.
+function migrateMainGrants(value) {
+  if (Array.isArray(value)) { value.forEach(migrateMainGrants); return; }
   if (!value || typeof value !== 'object') return;
   for (const [key, child] of Object.entries(value)) {
-    if (AGENT_LIST_KEYS.includes(key) && Array.isArray(child) && child.includes('main')
-        && !child.includes('frost-mind')) value[key] = [...child, 'frost-mind'];
+    if (AGENT_LIST_KEYS.includes(key) && Array.isArray(child) && child.includes('main')) {
+      let hasMind = child.includes('frost-mind');
+      value[key] = child.flatMap(id => {
+        if (id !== 'main') return [id];
+        if (hasMind) return [];
+        hasMind = true;
+        return ['frost-mind'];
+      });
+    }
     else if (AGENT_LIST_KEYS.includes(key) && child && typeof child === 'object' && !Array.isArray(child)
-        && Object.hasOwn(child, 'main') && !Object.hasOwn(child, 'frost-mind')) {
-      child['frost-mind'] = structuredClone(child.main);
-    } else mirrorMainGrants(child);
+        && Object.hasOwn(child, 'main')) {
+      if (!Object.hasOwn(child, 'frost-mind')) child['frost-mind'] = structuredClone(child.main);
+      delete child.main;
+    } else migrateMainGrants(child);
   }
 }
 
@@ -233,7 +240,7 @@ function configureV4(source, { mode, frontierModel, modelCatalogs, modelSources 
     if (publisher.llm) publisher.llm = { ...publisher.llm,
       allowedCompletionModels: [entries.atlas.model.primary] };
   }
-  mirrorMainGrants(config.plugins);
+  migrateMainGrants(config.plugins);
   config.plugins ||= {};
   config.plugins.entries ||= {};
   const memoryCore = config.plugins.entries['memory-core'] ||= {};

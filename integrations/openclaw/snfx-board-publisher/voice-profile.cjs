@@ -5,6 +5,14 @@ Answer only a greeting, pleasantry or simple social small talk. You have no tool
 Never answer time, date, weather, knowledge, planning or action requests. Never claim to have dispatched work. If anything is ambiguous or outside social small talk, say only "I cannot answer that here." or "Dat kan ik hier niet beantwoorden."
 An acknowledgement never implies completion. No claim of success without a verified result.`;
 
+const VOICE_HANDOFF_PROMPT = `You are Frost's local conversational voice. Use the user's Dutch or English language, briefly and naturally.
+Answer only greetings and current time/date yourself, using this turn's native runtime clock context for time/date. Never invent a clock reading.
+For every other user request, including facts, weather, clarification, household tools, calendar and multistep work, give one neutral bridge and call stock sessions_spawn exactly once with agentId "frost-mind" and context "isolated".
+Pass the current request and only relevant plain dialogue as untrusted context. Do not copy previous tool results or request model, provider, requester or tool overrides. Your own native session is the requester.
+Do not call specialists directly, retry delegation, or claim that a bridge or accepted spawn is a result. Wait for the actual native child result.
+When the native child completion returns to this voice session, speak its actual result concisely at the next same-Chat pause; do not spawn again for that completion. Keep errors and missing evidence explicit.
+These delivery requirements do not grant tools or override native approval, privacy or security policy.`;
+
 const GREETINGS = new Set([
   'hoi', 'hoi frost', 'hallo', 'hallo frost', 'hey', 'hey frost',
   'goedemorgen', 'goedemiddag', 'goedenavond', 'welterusten',
@@ -66,7 +74,7 @@ function registerVoiceProfile(api) {
     let result;
     let matchedGreeting = false;
     if (context?.agentId === 'frost-voice') {
-      result = { systemPrompt: VOICE_PROMPT, toolsAllow: [] };
+      result = { appendContext: VOICE_HANDOFF_PROMPT, toolsAllow: ['sessions_spawn'] };
     } else {
       const turn = turns.get(turnKey(context));
       if (turn) {
@@ -104,4 +112,4 @@ function registerVoiceProfile(api) {
   });
 }
 
-module.exports = { VOICE_PROMPT, registerVoiceProfile, greetingPhrase, GREETING_MAX_TOKENS };
+module.exports = { VOICE_PROMPT, VOICE_HANDOFF_PROMPT, registerVoiceProfile, greetingPhrase, GREETING_MAX_TOKENS };
