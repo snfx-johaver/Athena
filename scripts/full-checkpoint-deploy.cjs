@@ -436,7 +436,7 @@ function assertNoActiveDatabaseTransactions(cfg, dockerCommand = docker) {
     `state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL ` +
     `OR backend_xid IS NOT NULL OR backend_xmin IS NOT NULL);`;
   if (databaseQuery(cfg, sql, cfg.database.name, dockerCommand) !== '0') {
-    die('Database has active queries or transactions; no writer state was changed');
+    die('Database has active queries or transactions; checkpoint cannot proceed');
   }
 }
 
@@ -1179,14 +1179,13 @@ function checkpoint(name, cfg, { leaveStopped = false, lockHeld = false } = {}) 
       docker(['image', 'inspect', '--format', '{{.Id}}', image]);
     }
 
-    assertNoActiveDatabaseTransactions(cfg);
     databaseFence = installDatabaseWriterFence(cfg, { checkpointDir: dir });
-    assertNoActiveDatabaseTransactions(cfg);
     stopStack(cfg);
     assertContainersStopped(cfg);
     verifyNoOtherWriters(cfg, protectedResources);
     verifyNoHostOpenFiles(hostStorageSources.concat(cfg.openclawConfigDir, cfg.cronDb, deploymentSources));
     waitForDatabaseDrain(cfg);
+    assertNoActiveDatabaseTransactions(cfg);
     const dbIdentity = databaseIdentity(cfg);
 
     const hashList = [];

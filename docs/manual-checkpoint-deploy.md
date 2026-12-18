@@ -95,21 +95,21 @@ scripts/full-checkpoint-deploy checkpoint \
 
 The script validates normal Compose config and the exact mount inventory,
 checks Kometa's shared mounts and Gateway's writable native-config mount, then
-captures the original running state of app/operator/Kometa/Gateway, checks for
-active database queries and transactions before disruption, then installs and
-verifies a temporary PostgreSQL HBA fence that rejects new TCP clients to the
-target database. It stops those writers gracefully and waits for every existing
-database client session to drain. It never force-disconnects a database network
-or escalates an unresponsive writer to a forced kill, and it never terminates a
-PostgreSQL backend; any client that remains (including host-routed proxies)
-makes the checkpoint fail closed. The fence remains active
+captures the original running state of app/operator/Kometa/Gateway and installs
+a temporary PostgreSQL HBA fence that rejects new TCP clients to the target
+database. After the original HBA is durably checkpointed, it stops those
+writers gracefully, confirms no other container or host process can write
+protected data, waits for all existing database client sessions to drain, and
+then asserts there are no active queries or transactions before archiving.
+In-flight queries can finish or close as writers shut down; any client that
+remains (including host-routed proxies) makes the checkpoint fail closed. It
+never force-disconnects a database network, escalates an unresponsive writer
+to a forced kill, or terminates a PostgreSQL backend. The fence remains active
 through snapshot capture, and standalone checkpoint cleanup restores the exact
-original service states. If fencing cleanup cannot be verified, writers are
-left stopped.
-The route also confirms no other running container can write the protected
-mounts/config/metadata, and uses file-aware `lsof` controls to reject host
-processes with open files in binds, named-volume mountpoints, OpenClaw config,
-cron or deployment inputs.
+original HBA and service states. If fencing cleanup cannot be verified,
+writers are left stopped.
+The host file-aware `lsof` controls still reject open handles in bind sources,
+named-volume mountpoints, OpenClaw config, cron and deployment inputs.
 
 It verifies database name, actual owner and system identifier; saves and
 validates app/operator/Kometa/Gateway/database image archives; dumps PostgreSQL
