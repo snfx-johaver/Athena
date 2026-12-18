@@ -43,6 +43,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const assertChatAttribution = require('./chat-attribution-assertions.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const SERVER_JS = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
@@ -262,8 +263,12 @@ ok(/getVoiceChatRoute\b/.test(SERVER_JS)
 // ---------------------------------------------------------------------------
 console.log('\n3. X-SNFX-AI-Label reports the backend actually used');
 // ---------------------------------------------------------------------------
-ok(/res\.setHeader\('X-SNFX-AI-Label', greeting \? 'Athena \/ greeting template' : 'OpenClaw \/ frost-mind'\)/
-  .test(NATIVE_CHAT_ROUTE), 'native and template answers carry distinct backend labels');
+try {
+  assertChatAttribution(NATIVE_CHAT_ROUTE);
+  ok(true, 'native and template answers carry distinct backend labels');
+} catch (error) {
+  ok(false, 'native and template answers carry distinct backend labels', error.message);
+}
 
 // ---------------------------------------------------------------------------
 console.log('\n4. native Admin retains speech but retires legacy voice chat selection');
