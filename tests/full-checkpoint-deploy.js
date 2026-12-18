@@ -17,7 +17,7 @@ const {
   assertNoActiveDatabaseTransactions, waitForDatabaseDrain, installDatabaseWriterFence,
   captureDatabaseWriterFence, applyDatabaseWriterFence,
   updateDatabaseWriterFence, restoreDatabaseWriterFence,
-  parseLsofPids, lsofArguments, archiveMount, verifyNamedVolumeArchive,
+  parseLsofPids, lsofArguments, archiveMount, archiveOpenclawConfig, verifyNamedVolumeArchive,
   stopContainerGracefully, cidrContainsAddress, buildDatabaseEnvironmentFile,
   databaseNamespaceRunArguments, runDatabaseNamespace,
 } = require('../scripts/full-checkpoint-deploy.cjs');
@@ -975,6 +975,28 @@ try {
   fs.writeFileSync(externalLinkTarget, 'must remain untouched');
   if (process.platform === 'linux') {
     fs.symlinkSync(externalLinkTarget, path.join(safeRoot, 'absolute-link'));
+    fs.linkSync(path.join(safeRoot, 'payload.txt'), path.join(safeRoot, 'hardlinked-payload.txt'));
+    const linkedTar = path.join(temp, 'hardlinked-source.tar.gz');
+    tar(['-czf', linkedTar, '-C', safeRoot, '.']);
+    assert.throws(() => checkTarEntries(linkedTar), /unsupported file types/,
+      'ordinary tar records a hardlink that the strict restore guard rejects');
+    archiveOpenclawConfig(safeRoot, linkedTar);
+    tar(['--compare', '-zf', linkedTar, '-C', safeRoot]);
+    const linkedExtraction = path.join(temp, 'hardlinked-extraction');
+    fs.mkdirSync(linkedExtraction);
+    assert.deepEqual(extractTarSafely(linkedTar, linkedExtraction), ['absolute-link']);
+    for (const name of ['payload.txt', 'hardlinked-payload.txt']) {
+      const restored = path.join(linkedExtraction, name);
+      assert.equal(fs.readFileSync(restored, 'utf8'), 'disposable archive content');
+      assert(fs.lstatSync(restored).isFile());
+    }
+    assert.notEqual(fs.statSync(path.join(linkedExtraction, 'payload.txt')).ino,
+      fs.statSync(path.join(linkedExtraction, 'hardlinked-payload.txt')).ino,
+      'each hardlinked source is restored as an independent regular file');
+    assert(fs.lstatSync(path.join(linkedExtraction, 'absolute-link')).isSymbolicLink());
+    assert.equal(fs.readlinkSync(path.join(linkedExtraction, 'absolute-link')), externalLinkTarget);
+    assert.equal(fs.readFileSync(externalLinkTarget, 'utf8'), 'must remain untouched',
+      'hard-dereference does not dereference or modify symbolic links');
   }
   const safeTar = path.join(temp, 'safe.tar.gz');
   tar(['-czf', safeTar, '-C', safeRoot, 'payload.txt']);
