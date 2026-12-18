@@ -37,13 +37,20 @@ function assertControls() {
   assert.throws(() => assertNoRetiredReferences(
     retirementInputContents('{"servers":{"name":"\\u006fllama"}}', 'servers.json')
   ), /Retired backend reference/, 'JSON inputs must be checked after parsing escaped values');
-  const retiredAuthorities = endpointAuthoritiesFromPrivateSource(
-    'OLLAMA_HOST=http://host.example:36117\n', 'proxy.env'
-  );
+  const endpointSource = 'OLLAMA_HOST=http://host.example:36117\n'
+    + 'OLLAMA_ENDPOINT_ALIAS=http://127.0.0.1:36117\n';
+  const retiredAuthorities = endpointAuthoritiesFromPrivateSource(endpointSource, 'proxy.env');
+  assert.deepEqual([...endpointAuthoritiesFromPrivateSource(JSON.stringify({
+    OLLAMA_HOST: 'http://host.example:36117',
+    OLLAMA_ENDPOINT_ALIASES: ['http://127.0.0.1:36117'],
+  }), 'proxy.json')], [...retiredAuthorities]);
   assert.throws(() => assertNoRetiredReferences(
     ['LOCALAI_BASE_URL=http://host.example:36117',
       'BROWSER_LLM_BASE_URL=http://host.example:36117/v1'], retiredAuthorities
   ), /Retired backend endpoint/, 'published endpoint matches must not depend on Ollama port defaults');
+  assert.throws(() => assertNoRetiredReferences(
+    ['curl http://127.0.0.1:36117/api/tags'], retiredAuthorities
+  ), /Retired backend endpoint/, 'explicit loopback aliases must match the published Ollama port');
   assert.doesNotThrow(() => assertNoRetiredReferences(
     ['BROWSER_LLM_BASE_URL=http://llama-server:8080/v1'], retiredAuthorities
   ), 'redirected stock inference endpoints must remain admissible');
@@ -117,20 +124,31 @@ function endpointAuthority(value, { allowCredentials = false } = {}) {
 
 function endpointAuthoritiesFromPrivateSource(text, file) {
   const values = [];
+  const ollamaHosts = [];
   function visit(value) {
     if (Array.isArray(value)) {
       for (const item of value) visit(item);
     } else if (value && typeof value === 'object') {
       for (const [key, item] of Object.entries(value)) {
-        if (key.toUpperCase() === 'OLLAMA_HOST' && typeof item === 'string') values.push(item);
+        const normalizedKey = key.toUpperCase();
+        if (normalizedKey === 'OLLAMA_HOST' && typeof item === 'string') {
+          ollamaHosts.push(item);
+          values.push(item);
+        }
+        if (normalizedKey === 'OLLAMA_ENDPOINT_ALIAS' && typeof item === 'string') values.push(item);
+        if (normalizedKey === 'OLLAMA_ENDPOINT_ALIASES' && Array.isArray(item)) {
+          values.push(...item.filter(value => typeof value === 'string'));
+        }
         visit(item);
       }
     } else if (typeof value === 'string') {
-      const match = /^\s*(?:export\s+)?OLLAMA_HOST\s*=\s*(.*?)\s*$/i.exec(value);
+      const match = /^\s*(?:export\s+)?(OLLAMA_HOST|OLLAMA_ENDPOINT_ALIAS)\s*=\s*(.*?)\s*$/i.exec(value);
       if (match) {
-        const raw = match[1].trim();
+        const raw = match[2].trim();
         const quoted = /^(['"])(.*)\1$/.exec(raw);
-        values.push((quoted ? quoted[2] : raw).replace(/\s+#.*$/, '').trim());
+        const endpoint = (quoted ? quoted[2] : raw).replace(/\s+#.*$/, '').trim();
+        if (match[1].toUpperCase() === 'OLLAMA_HOST') ollamaHosts.push(endpoint);
+        values.push(endpoint);
       }
     }
   }
@@ -142,8 +160,11 @@ function endpointAuthoritiesFromPrivateSource(text, file) {
   } else {
     for (const line of text.split(/\r?\n/)) visit(line);
   }
+  if (!ollamaHosts.some(value => value.trim())) {
+    throw new Error('Private retirement endpoint source has no OLLAMA_HOST');
+  }
   const authorities = new Set(values.filter(Boolean).map(endpointAuthority));
-  if (!authorities.size) throw new Error('Private retirement endpoint source has no OLLAMA_HOST');
+  if (!authorities.size) throw new Error('Private retirement endpoint source has no endpoints');
   return authorities;
 }
 
