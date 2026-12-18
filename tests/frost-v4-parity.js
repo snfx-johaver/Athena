@@ -66,6 +66,7 @@ function assertConfigDriftManifest() {
   seed.agents.defaults.model = { primary: 'legacy/model', fallbacks: [] };
   seed.agents.defaults.utilityModel = { primary: 'legacy/utility', fallbacks: [] };
   const input = configureV4(seed, options);
+  input.plugins.entries['memory-core'].config.dreaming.enabled = true;
   input.agents.defaults.subagents.allowAgents = ['*'];
   input.agents.defaults.subagents.maxConcurrent = 8;
   input.agents.entries.main.memory = { search: { enabled: true } };
@@ -88,8 +89,10 @@ function assertConfigDriftManifest() {
     'models.providers.llama.models.0.contextWindow',
     'models.providers.llama.models.0.maxTokens',
     'plugins.entries.active-memory.config.agents',
+    'plugins.entries.memory-core.config.dreaming.enabled',
   ], `migration changed keys outside the expected manifest: ${changes.join(', ')}`);
   assert.deepEqual(output.plugins.entries['active-memory'].config.agents, ['frost-mind']);
+  assert.equal(output.plugins.entries['memory-core'].config.dreaming.enabled, false);
   assert.equal(output.agents.entries.main.memory.search.enabled, true);
   assert.equal(output.agents.entries['frost-mind'].memory.search.enabled, true);
   assert.deepEqual(output.agents.defaults.subagents.allowAgents, []);
@@ -265,6 +268,24 @@ function assertModelRouting() {
 }
 
 (async () => {
+  for (const inherited of [undefined, { enabled: true }, { enabled: false }]) {
+    const seed = source();
+    seed.plugins.slots = { memory: 'knowledge' };
+    seed.plugins.entries['memory-core'] = { enabled: false, config: {
+      dreaming: { ...inherited }, fixtureSetting: 'preserved',
+    } };
+    const before = structuredClone(seed);
+    const generated = configureV4(seed, options);
+    assert.deepEqual(seed, before, 'dreaming policy never mutates the source configuration');
+    assert.equal(generated.plugins.entries['memory-core'].config.dreaming.enabled, false);
+    assert.equal(generated.plugins.entries['memory-core'].enabled, false);
+    assert.equal(generated.plugins.entries['memory-core'].config.fixtureSetting, 'preserved');
+    assert.deepEqual(generated.plugins.slots, seed.plugins.slots, 'the memory slot is not switched');
+    assert.deepEqual(configureV4(generated, options), generated, 'dreaming stays disabled on regeneration');
+  }
+  const missingPlugins = source();
+  delete missingPlugins.plugins;
+  assert.equal(configureV4(missingPlugins, options).plugins.entries['memory-core'].config.dreaming.enabled, false);
   assertConfigDriftManifest();
   assertModelRouting();
   const input = source();
