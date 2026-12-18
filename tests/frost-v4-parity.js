@@ -7,7 +7,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { pathToFileURL } = require('url');
 const { configureV4 } = require('../integrations/openclaw/frost-core/v4.cjs');
-const { assertModelSources } = require('../integrations/openclaw/frost-core/model-sources.cjs');
+const { assertGlobalModelMode, assertModelSources } = require('../integrations/openclaw/frost-core/model-sources.cjs');
 
 const MAIN_PROVIDER = 'llama/qwen3.8-27b';
 const options = { mindUrl: 'http://127.0.0.1:8081/v1', voiceUrl: 'http://127.0.0.1:8082/v1',
@@ -68,7 +68,6 @@ function assertConfigDriftManifest() {
   const input = configureV4(seed, options);
   input.agents.defaults.subagents.allowAgents = ['*'];
   input.agents.defaults.subagents.maxConcurrent = 8;
-  input.agents.entries.main.memory = { search: { enabled: true } };
   input.agents.entries['frost-mind'].memory = { search: { enabled: true } };
   input.agents.entries.forge.utilityModel = { primary: 'placeholder/model', fallbacks: [] };
   input.agents.entries.forge.tools.profile = 'minimal';
@@ -90,7 +89,6 @@ function assertConfigDriftManifest() {
     'plugins.entries.active-memory.config.agents',
   ], `migration changed keys outside the expected manifest: ${changes.join(', ')}`);
   assert.deepEqual(output.plugins.entries['active-memory'].config.agents, ['frost-mind']);
-  assert.equal(output.agents.entries.main.memory.search.enabled, true);
   assert.equal(output.agents.entries['frost-mind'].memory.search.enabled, true);
   assert.deepEqual(output.agents.defaults.subagents.allowAgents, []);
   assert.equal(output.agents.defaults.subagents.maxConcurrent, 1);
@@ -98,12 +96,12 @@ function assertConfigDriftManifest() {
     primary: options.frontierModel, fallbacks: [],
   });
   assert.equal(output.agents.entries.forge.model.primary, options.frontierModel);
-  assert.equal(output.agents.entries.forge.tools.profile, 'full');
+  assert.equal(output.agents.entries.forge.tools.profile, undefined);
   assert.equal(output.models.providers.llama.models[0].contextWindow, 32768);
   assert.equal(output.models.providers.llama.models[0].maxTokens, 1024);
   const disabledMemory = structuredClone(input);
-  disabledMemory.agents.entries.main.memory.search.enabled = false;
-  assert.equal(configureV4(disabledMemory, options).agents.entries.main.memory.search.enabled, false);
+  disabledMemory.agents.entries['frost-mind'].memory.search.enabled = false;
+  assert.equal(configureV4(disabledMemory, options).agents.entries['frost-mind'].memory.search.enabled, false);
   for (const [agents, expected] of [
     [['main'], ['frost-mind']],
     [['frost-mind'], ['frost-mind']],
@@ -136,18 +134,24 @@ function assertModelRouting() {
   manual.agents.entries.grid.modelPolicy = { allow: [options.frontierModel] };
   assert.throws(() => assertModelSources(manual), /requires an explicit manual/);
   assertModelSources(manual, { grid: 'frontier' });
-  const manualOptions = { ...options, modelSources: { grid: 'frontier' }, modelCatalogs: {
-    ...options.modelCatalogs, grid: options.modelCatalogs.forge,
-  } };
-  const preserved = configureV4(manual, manualOptions);
-  assert.equal(preserved.agents.entries.grid.model.primary, options.frontierModel);
-  assert.deepEqual(preserved.agents.entries.grid.modelPolicy, manual.agents.entries.grid.modelPolicy);
-  assert.equal(preserved.agents.entries.grid.utilityModel.primary, MAIN_PROVIDER);
-  assert.deepEqual(configureV4(preserved, manualOptions), preserved,
-    'an opted-in route survives repeated regeneration');
-  assert.throws(() => configureV4(manual, { ...options, modelSources: { grid: 'frontier' } }), /models list/);
-  assert.equal(configureV4(manual, options).agents.entries.grid.model.primary, MAIN_PROVIDER,
-    'an allowlist alone never opts an agent in');
+  const preserved = manual;
+  assert.throws(() => configureV4(manual, { ...options, modelSources: { grid: 'frontier' } }), /global mode/);
+  assert.equal(configureV4(manual, options).agents.entries.grid.model.primary, MAIN_PROVIDER);
+  const frontier = configureV4(source(), { ...options, mode: 'frontier' });
+  for (const [id, entry] of Object.entries(frontier.agents.entries)) {
+    const expected = id === 'frost-voice' ? 'llama-voice/qwen3-4b-instruct-2507' : options.frontierModel;
+    assert.deepEqual(entry.model, { primary: expected, fallbacks: [] }, id);
+    assert.deepEqual(entry.utilityModel, { primary: expected, fallbacks: [] }, id);
+  }
+  assert.deepEqual(configureV4(frontier, { ...options, mode: 'frontier' }), frontier);
+  assertGlobalModelMode(frontier, 'frontier');
+  assert.throws(() => assertGlobalModelMode(frontier, 'local'), /global model mode|explicit manual/);
+  const mixed = structuredClone(frontier);
+  mixed.agents.entries.grid.model = { primary: MAIN_PROVIDER, fallbacks: [] };
+  assert.throws(() => assertGlobalModelMode(mixed, 'frontier'), /global model mode/);
+  mixed.agents.entries['frost-voice'].model = { primary: options.frontierModel, fallbacks: [] };
+  assert.throws(() => assertGlobalModelMode(mixed, 'frontier'), /explicit manual|global model mode/);
+  assert.throws(() => configureV4(source(), { ...options, mode: 'auto' }), /global/);
   const unavailable = structuredClone(generated);
   unavailable.agents.entries.forge.utilityModel.primary = MAIN_PROVIDER;
   assert.throws(() => assertModelSources(unavailable), /FORGE utilityModel must be frontier/);
@@ -191,6 +195,13 @@ function assertModelRouting() {
     fs.writeFileSync(policyFile, JSON.stringify({ modelSources: { grid: 'frontier' } }));
     const optedIn = spawnSync(process.execPath, [gate, '--config', file, '--options', policyFile], { encoding: 'utf8' });
     assert.equal(optedIn.status, 0, optedIn.stderr);
+    fs.writeFileSync(file, JSON.stringify(frontier));
+    fs.writeFileSync(policyFile, JSON.stringify({ mode: 'frontier' }));
+    const global = spawnSync(process.execPath, [gate, '--config', file, '--options', policyFile], { encoding: 'utf8' });
+    assert.equal(global.status, 0, global.stderr);
+    fs.writeFileSync(policyFile, JSON.stringify({ mode: 'local' }));
+    const wrongMode = spawnSync(process.execPath, [gate, '--config', file, '--options', policyFile], { encoding: 'utf8' });
+    assert.notEqual(wrongMode.status, 0);
 
     fs.writeFileSync(file, JSON.stringify(generated));
     fs.writeFileSync(composeFile, 'services:\n  model:\n    image: example/model\n');
@@ -267,20 +278,59 @@ function assertModelRouting() {
 (async () => {
   assertConfigDriftManifest();
   assertModelRouting();
+  const { createExtractor, createEmbedder } = require('../lib/keeperGraphRebuild');
+  for (const mode of ['local', 'frontier']) {
+    configureV4(source(), { ...options, mode });
+    const calls = [];
+    const runModelCall = async (admission, execute) =>
+      execute({ ...admission, signal: new AbortController().signal });
+    const fetchImpl = async (url, request) => {
+      const body = JSON.parse(request.body);
+      calls.push({ url: String(url), model: body.model });
+      return { ok: true, json: async () => body.model === 'nomic-embed'
+        ? { model: body.model, data: [{ index: 0, embedding: [1] }] }
+        : { model: body.model, choices: [{ finish_reason: 'stop',
+          message: { content: '{"nodes":[],"edges":[]}' } }] } };
+    };
+    await createExtractor({ baseUrl: 'http://127.0.0.1:8081', runModelCall, fetchImpl })([]);
+    await createEmbedder({ baseUrl: 'http://127.0.0.1:8083', runModelCall, fetchImpl })('fixture');
+    assert.deepEqual(calls, [
+      { url: 'http://127.0.0.1:8081/v1/chat/completions', model: 'qwen3.8-27b' },
+      { url: 'http://127.0.0.1:8083/v1/embeddings', model: 'nomic-embed' },
+    ], `independently configured graph endpoints in ${mode} mode`);
+  }
   const input = source();
   const config = configureV4(input, options);
-  const main = effective(input.agents.entries.main, MAIN_PROVIDER);
   const mindEntry = config.agents.entries['frost-mind'];
   const mind = new Set(effective(mindEntry, MAIN_PROVIDER));
-  const missing = main.filter(name => !mind.has(name));
-  assert.deepEqual(missing, [], `frost-mind lacks main's live-turn tools: ${missing.join(', ')}`);
+  assert.deepEqual(Object.keys(config.agents.entries).sort(),
+    ['frost-voice', 'frost-mind', 'hearth', 'grid', 'atlas', 'keeper', 'forge', 'nexus'].sort());
+  assert.equal(config.talk.agentId, 'frost-voice');
+  assert.deepEqual(config.agents.entries['frost-voice'].subagents.allowAgents, ['frost-mind']);
+  assert.deepEqual(config.agents.entries['frost-voice'].tools.allow, ['sessions_spawn']);
+  assert.deepEqual(mindEntry.subagents.allowAgents, ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
+  for (const id of ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']) {
+    assert.deepEqual(config.agents.entries[id].subagents.allowAgents, [], id);
+    assert.notEqual(config.agents.entries[id].tools.profile, 'full', id);
+  }
+  for (const [owner, tool] of Object.entries({ grid: 'infrastructure_inspect', hearth: 'hearth_assist',
+    atlas: 'communication_read', nexus: 'nexus_brief_inspect', forge: 'repository_inspect',
+    keeper: 'keeper_board_snapshot' })) {
+    for (const id of ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper', 'frost-mind']) {
+      assert.equal(config.agents.entries[id].tools.allow.includes(tool), id === owner, `${id}: ${tool}`);
+    }
+  }
+  const broad = source();
+  broad.tools = { profile: 'full', toolSearch: { enabled: true } };
+  broad.agents.defaults.tools = { profile: 'full' };
+  const restricted = configureV4(broad, options);
+  assert.equal(restricted.tools.profile, undefined);
+  assert.equal(restricted.agents.defaults.tools.profile, undefined);
+  assert.deepEqual(restricted.tools.toolSearch, broad.tools.toolSearch);
+  assert.ok(!mind.has('frost_tasks'), 'legacy donor grants do not widen the mind allowlist');
   assert.ok(Array.isArray(mindEntry.tools.allow), 'frost-mind remains an exact restrictive allowlist');
   assert.equal(mindEntry.subagents.delegateToolsTo, undefined);
-  assert.ok(mind.has('hearth_assist'), 'frost-mind carries HEARTH authority into the child inheritance ceiling');
-  assert.ok(mindEntry.tools.byProvider[MAIN_PROVIDER].alsoAllow.includes('hearth_assist'),
-    'restrictive provider profiles retain the HEARTH inheritance carrier');
-  assert.equal(mindEntry.tools.byProvider[MAIN_PROVIDER].profile, 'minimal',
-    'the existing provider profile remains restrictive');
+  assert.ok(!mind.has('hearth_assist'), 'only HEARTH receives the Home Assistant tool');
   const deniedInput = source();
   deniedInput.agents.entries.main.tools.byProvider[MAIN_PROVIDER].deny.push('hearth_assist');
   const deniedMind = configureV4(deniedInput, options).agents.entries['frost-mind'];
@@ -299,8 +349,7 @@ function assertModelRouting() {
   assert.ok(optInConfig.agents.entries.hearth.tools.allow.includes('hearth_office_read'),
     'the private office allowlist opt-in adds only the exact-read HEARTH tool');
   const optInMind = effective(optInConfig.agents.entries['frost-mind'], MAIN_PROVIDER);
-  assert.ok(optInMind.includes('hearth_office_read'),
-    'the opt-in office route is retained through the frost-mind child inheritance ceiling');
+  assert.ok(!optInMind.includes('hearth_office_read'), 'the office route remains HEARTH-only');
 
   const services = config.plugins.entries['microsoft-graph'].config.policy.services;
   for (const name of ['mail', 'calendar', 'todo']) {
@@ -326,5 +375,5 @@ function assertModelRouting() {
   assert.ok(config.agents.defaults.timeoutSeconds <= 90, 'per-turn runtime is capped at 90 s');
   assert.ok(config.agents.defaults.params.maxTokens <= 1024, 'per-turn tokens are capped');
 
-  console.log('Frost v4 authority parity: frost-mind retains every main tool, grant and authority binding');
+  console.log('Frost roster and restrictive tool policies verified');
 })().catch(error => { console.error(error); process.exit(1); });

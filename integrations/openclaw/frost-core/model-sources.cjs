@@ -94,4 +94,28 @@ function assertAvailable(ref, catalog, agentId) {
   }
 }
 
-module.exports = { assertAvailable, assertModelSources, isLocal, references, validRef };
+function assertGlobalModelMode(config, mode) {
+  if (!['local', 'frontier'].includes(mode)) throw new Error('Select the manual global local or frontier mode');
+  const entries = config.agents?.entries || {};
+  const ids = ['frost-voice', 'frost-mind', 'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper'];
+  if (Object.keys(entries).length !== ids.length || ids.some(id => !entries[id])) {
+    throw new Error('Global model policy requires the eight-agent roster');
+  }
+  const frontier = references(entries.forge.model, 'forge.model')[0];
+  const settings = mode === 'frontier'
+    ? Object.fromEntries(ids.filter(id => !['forge', 'frost-voice'].includes(id)).map(id => [id, 'frontier']))
+    : {};
+  assertModelSources(config, settings);
+  for (const id of ids) {
+    const expected = id === 'frost-voice' ? 'llama-voice/qwen3-4b-instruct-2507'
+      : id === 'forge' || mode === 'frontier' ? frontier : 'llama/qwen3.8-27b';
+    for (const field of ['model', 'utilityModel']) {
+      const refs = references(entries[id][field], `${id}.${field}`);
+      if (refs.length !== 1 || refs[0] !== expected) {
+        throw new Error(`Agent ${id} ${field} does not match the global model mode`);
+      }
+    }
+  }
+}
+
+module.exports = { assertAvailable, assertGlobalModelMode, assertModelSources, isLocal, references, validRef };

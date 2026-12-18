@@ -1952,6 +1952,26 @@ heartbeat, memory-core and global cron settings, not by bypassing that guard.
 The retained managed dreaming definition is not an active schedule while
 global cron is disabled. No replacement cadence has been invented.
 
+### v4.1 roster migration plan
+
+The generated eight-agent candidate is not a production migration. Before
+applying it, inventory all native cron jobs read-only through the installed
+OpenClaw CLI or Gateway, including disabled jobs and all pages. Record the
+job IDs, owners, schedule and time zone, payload, model route, enabled state,
+delivery settings and existing receipts in private evidence. Count jobs for
+each schedule and owner; inaccessible or incomplete inventory is unknown.
+
+Review a mapping for every retired owner (`main` to `frost-mind`, `sentinel`
+and `echo` to `grid`, `curator`, `aureus` and `pulse` to `hearth`, and
+`envoy` to `atlas`). Resolve any unsupported or unassignable jobs before
+cutover. The coordinator must reassign through supported native CLI or Gateway
+operations, never SQLite edits, then independently read back each job and
+compare per-schedule counts and all other recorded fields and receipts. Do not
+apply the candidate or remove legacy definitions until this is complete.
+Verify the integrated voice-to-mind and mind-to-specialist native delegation,
+effective tool inventories, the global model switch, FORGE frontier, and the
+separately configured local graph worker before cutover.
+
 Post-cutover measurements:
 
 - App, Gateway and database health passed; native plugin doctor passed with

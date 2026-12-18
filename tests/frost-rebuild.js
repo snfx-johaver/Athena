@@ -155,7 +155,8 @@ check('personas compose context without tool authority or worker claims', () => 
   assert.equal(PERSONAS.length, 6);
   assert.deepEqual(MERGED_OWNERS, { sentinel: 'grid', echo: 'grid', curator: 'hearth', aureus: 'hearth',
     pulse: 'hearth', envoy: 'atlas' });
-  assert.match(PERSONAS.find(persona => persona.id === 'hearth').method, /Only HEARTH talks to Home Assistant/);
+  assert.ok(PERSONAS.find(persona => persona.id === 'hearth').method.includes(
+    "Home Assistant is reached by HEARTH and by ATHENA's deterministic household fast path; no other agent."));
   assert.match(PERSONAS.find(persona => persona.id === 'atlas').method, /mail, calendar and communication sources within existing authority/);
   assert(Object.isFrozen(result.personas[0]));
   assert.throws(() => personaContext(['grid', 'grid']), /distinct/);
@@ -772,7 +773,7 @@ check('complete native target preserves connections but replaces active guidance
     useGenericGuidance: true,
   });
   assert.deepEqual(source, original);
-  assert.deepEqual(target.config.agents.entries.main.identity, source.agents.entries.main.identity);
+  assert.deepEqual(target.config.agents.entries['frost-mind'].identity, source.agents.entries.main.identity);
   for (const key of ['auth', 'mcp', 'channels', 'gateway']) {
     assert.deepEqual(target.config[key], source[key], key);
   }
@@ -785,7 +786,7 @@ check('complete native target preserves connections but replaces active guidance
   assert.equal(target.config.agents.entries.forge.model.primary, V4_OPTIONS.frontierModel);
   assert.equal(target.config.agents.entries.forge.utilityModel.primary, V4_OPTIONS.frontierModel);
   assert.deepEqual(target.config.agents.defaults.model.fallbacks, [], 'No automatic frontier fallback');
-  assert.equal(target.config.talk.agentId, 'frost-mind');
+  assert.equal(target.config.talk.agentId, 'frost-voice');
   assert.equal(target.config.talk.provider, 'existing-voice');
   assert.deepEqual(target.config.bindings.map(binding => binding.match), source.bindings.map(binding => binding.match));
   assert.deepEqual(target.config.bindings.map(binding => binding.agentId), ['grid']);
@@ -794,7 +795,7 @@ check('complete native target preserves connections but replaces active guidance
     'Existing heartbeat policy is preserved');
   assert.equal(target.manifest.version, 4);
   assert.equal(target.manifest.productionCutover, false);
-  assert.match(target.manifest.schedulerPolicy, /leave native jobs unchanged; preserve IDs, owners, model routes/);
+  assert.match(target.manifest.schedulerPolicy, /reassign retired owners before cutover/);
   assert.match(target.manifest.boardPolicy, /preserve existing IDs\/slugs\/history/);
   assert.deepEqual(target.manifest.credentialCopies, []);
   assert.deepEqual(target.manifest.assetMoves, [{ from: '/live/workspace/skills',
@@ -807,8 +808,6 @@ check('complete native target preserves connections but replaces active guidance
   assert.equal(target.config.memory.search.remote.baseUrl, V4_OPTIONS.embeddingUrl);
   assert.equal(target.config.plugins.slots.memory, source.plugins.slots.memory);
   assert.deepEqual(target.config.agents.entries['frost-mind'].memory.search.enabled, true);
-  assert.equal(target.config.agents.entries.main.memory.search.enabled, true,
-    'Legacy main retains its configured native memory search');
   assert.deepEqual(target.config.plugins.entries['snfx-private-instruction-guidance'],
     source.plugins.entries['snfx-private-instruction-guidance']);
   assert.equal(target.config.plugins.entries['existing-integration'].config.credential, 'fixture-plugin-credential');
@@ -832,9 +831,8 @@ check('complete native target preserves connections but replaces active guidance
   assert.deepEqual(target.config.agents.defaults.skills, source.agents.defaults.skills);
   assert.deepEqual(target.config.agents.entries.atlas.skills, source.agents.entries.envoy.skills,
     'Retired ENVOY skills move to ATLAS');
-  assert.deepEqual(target.config.agents.entries.main.tools, source.agents.entries.main.tools);
-  assert(target.config.agents.entries.grid.tools.allow.includes('legacy-network-only'),
-    'Existing GRID tool selections are retained, not replaced');
+  assert(!target.config.agents.entries.grid.tools.allow.includes('legacy-network-only'),
+    'Legacy donor grants do not widen the GRID allowlist');
   assert(target.config.agents.entries.grid.tools.deny.includes('hearth_assist'));
   assert(target.config.agents.entries.grid.tools.deny.includes('sessions_spawn'),
     'Specialists cannot spawn further agents');
@@ -855,7 +853,7 @@ check('complete native target preserves connections but replaces active guidance
   assert.equal(withoutSchedulingConfig.config.cron, undefined, 'No scheduler config is invented');
   assert.equal(withoutSchedulingConfig.config.agents.defaults.heartbeat, undefined,
     'No heartbeat cadence is invented');
-  assert.match(withoutSchedulingConfig.manifest.schedulerPolicy, /leave native jobs unchanged/);
+  assert.match(withoutSchedulingConfig.manifest.schedulerPolicy, /reassign retired owners before cutover/);
   assert.equal(withoutSchedulingConfig.config.plugins.entries['snfx-keeper-native'], undefined,
     'An absent optional plugin is not added');
   assert.deepEqual(withoutSchedulingConfig.config.tools.alsoAllow, fixture.tools.alsoAllow);

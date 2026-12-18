@@ -172,14 +172,11 @@ and `llama-embed/nomic-embed`. Voice has a **4096-token** model context (the
 configured context. Per-agent native `params.maxTokens` is 1024, voice 512.
 FORGE's primary and utility use the same explicit frontier model, validated
 against the available models in the FORGE catalog. The provider may use native
-auth profiles rather than a `models.providers` entry. Other agents default to
-local models. An owner may manually set a frontier primary or utility and opt
-that agent in using `modelSources: { "<agent-id>": "frontier" }` in the
-private options file. Keep that file for regeneration: the generator preserves
-the selection only when the opt-in remains present and that agent's catalog
-lists the model as available. This separate option is necessary because stock
-OpenClaw rejects unknown `modelSource` fields. Existing native model allowlists
-alone never opt an agent in or switch its model. Frontier fallbacks are rejected.
+auth profiles rather than a `models.providers` entry. The v4.1 candidate uses
+the manual global `mode: "local"` or `mode: "frontier"` in its private options.
+FORGE remains frontier and frost-voice remains local 4B in either mode.
+Other roster agents use the selected mode. Per-agent model-source overrides
+and automatic frontier fallbacks are rejected.
 `npm run check:model-source -- --config <private-config.json> --options
 <private-options.json>` checks a candidate without printing its contents.
 For retirement evidence, use `npm run check:model-source -- --retirement
@@ -202,8 +199,8 @@ retirement mode fails on missing, empty, unreadable or matching inputs without
 printing their paths or values. A pass only applies to the explicitly supplied
 endpoint aliases and files; it does not establish inventory completeness,
 caller attribution, or that all callers stopped.
-Legacy `main` retains its configured native memory-search setting, including an
-explicitly disabled setting.
+The candidate omits legacy agent definitions. Apply it only after the
+documented cron-owner migration has been completed by the coordinator.
 Background thinking is `xhigh`, live thinking `low`, voice always `off`.
 Installed stock 2026.12.5 rejects `agents.defaults.contextTokens` and per-agent
 `subagents.maxSpawnDepth`; do not add them. Depth 2 belongs under
@@ -215,13 +212,11 @@ are not frontier limits.
 Stock subagents inherit a restrictive requester's effective allowlist as their
 tool ceiling. `tools.subagents.tools.alsoAllow` cannot restore a tool already
 removed by that ceiling, and `delegateToolsTo` intentionally rejects
-restrictive requesters rather than widening them. The generated `frost-mind`
-allowlist and local-model provider allowance therefore carry `hearth_assist`
-through restrictive provider profiles into the inherited ceiling, while
-the wrapper itself fails closed unless its current native invocation belongs to
-HEARTH. HEARTH's child policy retains the wrapper, but unknown future tools and
-raw HA MCP names remain excluded by the parent's exact allowlist and the
-child's own exact allowlist.
+restrictive requesters rather than widening them. The v4.1 candidate grants
+voice only `sessions_spawn` and grants Home Assistant only to HEARTH. These
+restrictions may prevent children from receiving their required tools. The
+integrated stock runtime must demonstrate the effective voice-to-mind and
+mind-to-HEARTH inventories and resolve any incompatibility before cutover.
 Run the no-I/O stock qualification with:
 
 ```text
@@ -234,10 +229,10 @@ registers an ATHENA model-admission handler or calls the
 `before_model_request` hook remains responsible only for bounded greeting
 payloads; it does not coordinate or queue model calls.
 
-Only the administrator changes an agent's model choice. FORGE always uses
-frontier; all other agents require the explicit per-agent policy above.
-No automatic frontier fallback.
-The graph worker's independently owned extraction/embedding settings stay local.
+Only the administrator changes the global model mode; there is no automatic
+frontier fallback. The graph worker has independently configured endpoints;
+verify both extraction and embedding locality against the deployed topology.
+Configuration syntax and model IDs alone do not prove locality.
 The before-tool hook blocks delegation model/provider overrides. Voice may
 spawn only `frost-mind`; mind may spawn only the six personas. Other agents have
 no session tools. The current owner fallback uses stock `sessions_spawn` from
