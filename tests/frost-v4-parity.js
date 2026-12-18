@@ -356,12 +356,28 @@ function assertModelRouting() {
   assert.deepEqual(config.agents.entries['frost-voice'].subagents.allowAgents, ['frost-mind']);
   assert.deepEqual(config.agents.entries['frost-voice'].tools.allow, ['sessions_spawn']);
   const fallbackInput = source();
-  fallbackInput.bindings = [{ agentId: 'frost-voice', match: { channel: 'fixture' } }];
+  fallbackInput.bindings = [
+    { agentId: 'frost-voice', match: { channel: 'fixture' } },
+    { agentId: 'main', match: { channel: 'main' } },
+    { agentId: 'envoy', match: { channel: 'legacy' } },
+  ];
+  for (const voiceOptions of [options, { ...options, voiceEnabled: true }]) {
+    const enabled = configureV4(fallbackInput, voiceOptions);
+    assert.deepEqual(enabled.bindings, [
+      fallbackInput.bindings[0],
+      { ...fallbackInput.bindings[1], agentId: 'frost-mind' },
+      { ...fallbackInput.bindings[2], agentId: 'atlas' },
+    ]);
+  }
   const fallbackOptions = { ...options, voiceEnabled: false };
   const fallback = configureV4(fallbackInput, fallbackOptions);
   assert.deepEqual(Object.keys(fallback.agents.entries).sort(), Object.keys(config.agents.entries).sort());
   assert.equal(fallback.talk.agentId, 'frost-mind');
-  assert.equal(fallback.bindings[0].agentId, 'frost-mind');
+  assert.deepEqual(fallback.bindings, [
+    { ...fallbackInput.bindings[0], agentId: 'frost-mind' },
+    { ...fallbackInput.bindings[1], agentId: 'frost-mind' },
+    { ...fallbackInput.bindings[2], agentId: 'atlas' },
+  ]);
   assert.deepEqual(fallback.agents.entries['frost-voice'].subagents.allowAgents, []);
   assert.deepEqual(fallback.agents.entries['frost-voice'].tools,
     { allow: [], deny: ['*'], codeMode: { enabled: false } });

@@ -217,7 +217,8 @@ function configureV4(source, { mode, frontierModel, modelCatalogs, modelSources 
   config.agents.entries = entries;
   config.agents.ownership = 'explicit';
   config.bindings = (config.bindings || []).map(binding => ({
-    ...binding, agentId: ['main', 'hearth', 'frost-voice'].includes(binding.agentId)
+    ...binding, agentId: (['main', 'hearth'].includes(binding.agentId)
+      || (binding.agentId === 'frost-voice' && !voiceEnabled))
       ? 'frost-mind' : MERGED_OWNERS[binding.agentId] || binding.agentId,
   }));
   config.talk = { ...config.talk, agentId: voiceEnabled ? 'frost-voice' : 'frost-mind' };
