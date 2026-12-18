@@ -1153,8 +1153,11 @@ function memoryRepository() {
         assert.equal(other.ok, true);
         await service.executeTask(other.task.id);
         const untrusted = await repository.getTask(other.task.id, 'alice');
-        assert.notEqual(untrusted.status, 'completed');
-        assert.ok(!(await repository.listEvents(other.task.id)).some(event => event.event_type === 'task.template_answer'));
+        assert.equal(untrusted.status, 'running');
+        assert.equal(untrusted.error_code, 'native_delegation_unreconciled');
+        const untrustedEvents = await repository.listEvents(other.task.id);
+        assert.ok(untrustedEvents.some(event => event.event_type === 'task.reconciliation_required'));
+        assert.ok(!untrustedEvents.some(event => event.event_type === 'task.template_answer'));
       }
     } finally {
       await db.close();
