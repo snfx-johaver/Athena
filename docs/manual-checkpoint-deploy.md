@@ -68,6 +68,8 @@ Required top-level values:
 
 The active-image file is a Compose services override. The recovery lock path
 must be the same exclusive lock used by other host recovery operations.
+Image repository names must not be bare digest algorithms (`sha256`, `sha384`
+or `sha512`); these malformed inputs are rejected before stopping writers.
 Runtime metadata and `extraHostFiles` must include every reviewed file needed to
 reconstruct Compose/runtime selection, including operator-selected external
 files; each is archived with its path, mode, owner/group IDs and SHA-256.
@@ -168,6 +170,12 @@ the dry-run does not load images into the host daemon. The disposable container
 uses `--network none`, trust authentication inside that networkless disposable
 container (no password or host credential file), explicit memory/tmpfs bounds
 rechecked against currently available memory, `--rm`, and verified cleanup.
+The bounded tmpfs is a sticky world-writable parent; `PGDATA` is its `/restore`
+child, allowing non-root images to create their own private database directory.
+Readiness requires TCP loopback, not initdb's temporary UNIX-socket server.
+Existing schema3 checkpoints remain readable with all original integrity
+checks, but cannot establish auxiliary-writer recovery when the reviewed config
+requires it. New schema4 checkpoints must include durable writer-state metadata.
 It does not write to live database/mount/config/SQLite state.
 
 ### Verify signed assets, checkpoint, migrate and deploy

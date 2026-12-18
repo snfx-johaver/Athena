@@ -10,6 +10,7 @@ const {
   REQUIRED_DESTINATIONS, parseArgs, readConfig, sha256File, loadManifest,
   verifySignedRelease, dockerSaveImageId, checkTarEntries, mountsConflict,
   persistActiveImageSelection, archiveDeploymentFiles, restoreDryRun, extractTarSafely,
+  assertCheckpointWriterInventory, restoreDatabaseArguments, waitForRestoreDatabase,
   validateTarEntryPaths, captureWriterStates, captureAuxiliaryWriterImages,
   restoreAuxiliaryWriterStates, persistWriterStatesRecovery,
   restoreWriterStates, writerFenceContent,
@@ -726,6 +727,22 @@ try {
     'non-persistent writable mounts do not collide with checkpoint sources');
 
   const paths = makeConfig(path.join(temp, 'config-test'));
+  const restoreArgs = restoreDatabaseArguments(paths.config, 'disposable-db', `sha256:${'d'.repeat(64)}`);
+  assert(restoreArgs.includes(`PGDATA=${paths.config.database.dataDir}/restore`),
+    'initdb creates a private child rather than chmodding the root-owned tmpfs');
+  assert.equal(restoreArgs[restoreArgs.indexOf('--tmpfs') + 1],
+    `${paths.config.database.dataDir}:rw,nosuid,nodev,mode=1777,size=512m`);
+  assert.equal(restoreArgs[restoreArgs.indexOf('--network') + 1], 'none');
+  assert.equal(restoreArgs[restoreArgs.indexOf('--memory') + 1], '1g');
+  let restoreReadinessPolls = 0;
+  waitForRestoreDatabase(paths.config, 'disposable-db', (program, args) => {
+    assert.equal(program, 'docker');
+    assert.deepEqual(args, ['exec', 'disposable-db', 'pg_isready', '-h', '127.0.0.1',
+      '-U', 'postgres', '-d', 'postgres']);
+    return { status: ++restoreReadinessPolls === 1 ? 1 : 0 };
+  });
+  assert.equal(restoreReadinessPolls, 2,
+    'restore waits past socket-only initialization until loopback TCP is ready');
   paths.config = readConfig(paths.configFile);
   assert.equal(paths.config.projectName, 'athena-test');
   assert.throws(() => installDatabaseWriterFence(paths.config),
@@ -857,6 +874,15 @@ try {
   fs.writeFileSync(invalidConfig, JSON.stringify({ schemaVersion: 1 }), { mode: 0o600 });
   fs.chmodSync(invalidConfig, 0o600);
   assert.throws(() => readConfig(invalidConfig), /reviewed v2 schema/);
+  for (const repositoryKey of ['appRepository', 'operatorRepository']) {
+    for (const repository of ['sha256', 'sha384', 'sha512']) {
+      const config = structuredClone(paths.config);
+      config.images[repositoryKey] = repository;
+      fs.writeFileSync(invalidConfig, JSON.stringify(config), { mode: 0o600 });
+      assert.throws(() => readConfig(invalidConfig), /reviewed v2 schema/,
+        `${repositoryKey} rejects reserved digest algorithm ${repository} before downtime`);
+    }
+  }
   const auxiliaryConfigFile = path.join(temp, 'auxiliary-config.json');
   const writeAuxiliaryConfig = auxiliaryWriterContainers => {
     const config = JSON.parse(JSON.stringify(paths.config));
@@ -882,6 +908,31 @@ try {
   const { files } = writeCheckpoint(checkpointDir);
   fs.chmodSync(checkpointDir, 0o700);
   assert.equal(loadManifest(checkpointDir).name, 'test-checkpoint');
+  const legacyDir = path.join(paths.config.checkpointDir, 'legacy-checkpoint');
+  const { manifest: legacyManifest } = writeCheckpoint(legacyDir);
+  fs.chmodSync(legacyDir, 0o700);
+  legacyManifest.schemaVersion = 3;
+  delete legacyManifest.sha256[legacyManifest.writerStatesFile];
+  fs.unlinkSync(path.join(legacyDir, legacyManifest.writerStatesFile));
+  delete legacyManifest.writerStatesFile;
+  delete legacyManifest.writerStates;
+  delete legacyManifest.auxiliaryWriterImages;
+  fs.writeFileSync(path.join(legacyDir, 'manifest.json'), JSON.stringify(legacyManifest), { mode: 0o600 });
+  const loadedLegacy = loadManifest(legacyDir);
+  assert.equal(loadedLegacy.schemaVersion, 3, 'existing schema3 checkpoints retain strict read support');
+  assert.doesNotThrow(() => assertCheckpointWriterInventory(loadedLegacy, paths.config));
+  assert.throws(() => assertCheckpointWriterInventory(loadedLegacy,
+    { ...paths.config, auxiliaryWriterContainers: ['bridge-test'] }),
+  /Legacy checkpoint has no durable auxiliary writer inventory/);
+  legacyManifest.schemaVersion = 4;
+  fs.writeFileSync(path.join(legacyDir, 'manifest.json'), JSON.stringify(legacyManifest), { mode: 0o600 });
+  assert.throws(() => loadManifest(legacyDir), /Invalid checkpoint manifest/,
+    'schema4 cannot omit its mandatory durable writer recovery inventory');
+  legacyManifest.schemaVersion = 3;
+  fs.writeFileSync(path.join(legacyDir, 'manifest.json'), JSON.stringify(legacyManifest), { mode: 0o600 });
+  fs.appendFileSync(path.join(legacyDir, legacyManifest.databaseHbaRecovery.snapshot), 'tamper');
+  assert.throws(() => loadManifest(legacyDir), /hash mismatch/,
+    'legacy support does not bypass artifact hash or HBA recovery checks');
   fs.appendFileSync(path.join(checkpointDir, files[0]), 'tamper');
   assert.throws(() => loadManifest(checkpointDir), /hash mismatch/);
   const beforeDryRun = files.map(file => sha256File(path.join(checkpointDir, file)));
