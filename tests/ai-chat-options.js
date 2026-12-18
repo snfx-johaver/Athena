@@ -124,6 +124,16 @@ assert.match(
   /startStreamingAiResponse\(res\);[^]*?await runOpenclawConversation\(\{/,
   'the proxy must receive SSE headers before a slow first native-agent token'
 );
+assert.match(
+  nativeRoute,
+  /shouldRecall\(messages\.at\(-1\)\.content\)[^]*?buildKeeperRecallWorkContext\(recall\)[^]*?keeperContext,/,
+  'Keeper recall must be attached to the direct frost-mind chat-send work context'
+);
+assert.match(
+  nativeRoute,
+  /remainingMs\s*=\s*KEEPER_RECALL_TURN_TIMEOUT_MS\s*-\s*elapsedMs[^]*?turnTimeoutMs\s*=\s*remainingMs/,
+  'Keeper recall turns must use the remaining 20-second end-to-end budget'
+);
 const {
   RESPONSE_POLICY,
   applyTaskResponsePolicy,

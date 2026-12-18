@@ -384,7 +384,7 @@ async function httpTurnFixture(options = {}) {
   const end = source.indexOf("\n});\n\napp.post('/api/frost/voice/events'", start);
   assert(start !== -1 && end > start, 'must execute the actual native chat route');
   const body = source.slice(start + marker.length, end);
-  const modelMessages = [{ role: 'user', content: 'what ios the time' }];
+  const modelMessages = [{ role: 'user', content: options.prompt || 'what ios the time' }];
   const timers = new Set();
   const calls = [];
   let cancelled = false;
@@ -394,6 +394,18 @@ async function httpTurnFixture(options = {}) {
   const dependencies = {
     crypto,
     DIRECT_CHAT_TIMEOUT_MS: 60000,
+    KEEPER_RECALL_TURN_TIMEOUT_MS: options.keeperRecallTurnTimeoutMs
+      || require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS,
+    shouldRecall: require('../lib/keeperChatContext').shouldRecall,
+    buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
+    keeperChatContext: options.keeperRecall
+      ? async () => {
+        if (options.keeperRecallDelayMs) {
+          await new Promise(resolve => setTimeout(resolve, options.keeperRecallDelayMs));
+        }
+        return options.keeperRecall;
+      }
+      : null,
     startStreamingAiResponse(res) {
       res.setHeader('Content-Type', 'text/event-stream');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -4362,6 +4374,45 @@ async function httpTurnFixture(options = {}) {
       assert.match(appJs, /response\.headers\.get\('X-SNFX-AI-Label'\)/);
     });
   }
+
+  for (const status of ['empty', 'timeout', 'unavailable']) {
+    await check(`Keeper ${status} recall returns deterministic I don't know without a model turn`, async () => {
+      const outcome = await httpTurnFixture({
+        prompt: 'What did we decide earlier?',
+        keeperRecall: { status, context: '' },
+      });
+      assert.strictEqual(outcome.transportError, undefined);
+      assert.strictEqual(outcome.status, 200);
+      assert.strictEqual(outcome.calls.length, 0);
+      assert.match(outcome.output, /I don't know/);
+      assert.doesNotMatch(outcome.output, /OpenClaw timed out|OpenClaw is unavailable/);
+    });
+  }
+
+  await check('Keeper retrieval exceeding the overall deadline answers I don\'t know without a model turn', async () => {
+    const outcome = await httpTurnFixture({
+      prompt: 'What did we decide earlier?',
+      keeperRecallTurnTimeoutMs: 25,
+      keeperRecallDelayMs: 30,
+      keeperRecall: { status: 'injected', context: 'Private fact that is too late.' },
+    });
+    assert.strictEqual(outcome.calls.length, 0);
+    assert.strictEqual(outcome.status, 200);
+    assert.match(outcome.output, /I don't know/);
+  });
+
+  await check('Keeper model failure returns deterministic I don\'t know instead of a generic error', async () => {
+    const outcome = await httpTurnFixture({
+      prompt: 'What did we decide earlier?',
+      keeperRecall: { status: 'injected', context: 'Private Keeper fact: office temperature is 21 C.' },
+      result: { ok: false, reason: 'model_timeout', summary: 'Generic upstream timeout' },
+    });
+    assert.strictEqual(outcome.calls.length, 1);
+    assert.strictEqual(outcome.calls[0].keeperContext.includes('office temperature is 21 C'), true);
+    assert.strictEqual(outcome.status, 200);
+    assert.match(outcome.output, /I don't know/);
+    assert.doesNotMatch(outcome.output, /Generic upstream timeout|OpenClaw timed out/);
+  });
 
   for (const reason of ['model_timeout', 'tool_timeout', 'synthesis_timeout', 'device_pairing_required']) {
     await check(`${reason} remains a failed stream after heartbeats, never a successful 200 answer`, async () => {

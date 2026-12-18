@@ -38,7 +38,12 @@ const { createKeeperRouter } = require('./lib/keeperRouter');
 const { createKeeperNativeRouter } = require('./lib/keeperNativeRouter');
 const { createKeeperRepository } = require('./migrate/keeperRepository');
 const { createKeeperExtensions } = require('./lib/keeperExtensions');
-const { createKeeperChatContext } = require('./lib/keeperChatContext');
+const {
+  KEEPER_RECALL_TURN_TIMEOUT_MS,
+  buildKeeperRecallWorkContext,
+  createKeeperChatContext,
+  shouldRecall,
+} = require('./lib/keeperChatContext');
 const { createKeeperGraphSyncService } = require('./lib/keeperGraphSyncService');
 const { createKeeperAthenaEnrichment } = require('./lib/keeperAthenaEnrichment');
 const { createKeeperContentDiscovery, MANUAL_NATIVE_TIMEOUT_MS } = require('./lib/keeperContentDiscovery');
@@ -8737,15 +8742,55 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     if (!res.writableEnded && !res.destroyed) res.write(': keepalive\n\n');
   }, 4000);
   keepalive.unref?.();
+  let recallTurn = false;
   try {
+    let turnMessages = messages.slice(-13);
+    let turnSignal = signal;
+    let turnTimeoutMs = DIRECT_CHAT_TIMEOUT_MS;
+    let keeperContext;
+    if (!greeting && shouldRecall(messages.at(-1).content)) {
+      recallTurn = true;
+      const recallStartedAt = Date.now();
+      const recall = keeperChatContext
+        ? await keeperChatContext(messages.at(-1).content)
+        : { status: 'unavailable', context: '' };
+      if (recall.status !== 'injected') {
+        res.write(mcpContentChunk("I don't know"));
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
+      const elapsedMs = Date.now() - recallStartedAt;
+      const remainingMs = KEEPER_RECALL_TURN_TIMEOUT_MS - elapsedMs;
+      if (remainingMs <= 0) {
+        res.write(mcpContentChunk("I don't know"));
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
+      const recallSignal = AbortSignal.any([
+        abort.signal,
+        AbortSignal.timeout(remainingMs),
+      ]);
+      turnMessages = messages.slice(-13);
+      turnSignal = recallSignal;
+      turnTimeoutMs = remainingMs;
+      keeperContext = buildKeeperRecallWorkContext(recall);
+    }
     const result = greeting ? { ok: true, text: greeting } : await runOpenclawConversation({
       env: getGatewayEnv(), agentId: 'frost-mind', reservedRunId: runId,
       sessionId: `${req.sessionID}:voice:${runId}`, liveRequestKey: req.sessionID,
-      messages: messages.slice(-13),
-      clientVersion: pkg.version, signal,
+      messages: turnMessages, timeoutMs: turnTimeoutMs,
+      keeperContext, clientVersion: pkg.version, signal: turnSignal,
     });
     if (res.destroyed || res.writableEnded || abort.signal.aborted) return;
     if (!result.ok) {
+      if (recallTurn) {
+        res.write(mcpContentChunk("I don't know"));
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
       res.write('data: ' + JSON.stringify({ error: result.summary || 'OpenClaw is unavailable',
         status: 424, provider: 'openclaw', reason: result.reason || result.code || 'upstream_error' }) + '\n\n');
     } else {
@@ -8756,6 +8801,12 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   } catch (error) {
     console.error('[OpenClaw] Chat failed:', error.message);
     if (!res.destroyed && !res.writableEnded) {
+      if (recallTurn) {
+        res.write(mcpContentChunk("I don't know"));
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
       res.write('data: ' + JSON.stringify({ error: 'OpenClaw is unavailable',
         status: 424, provider: 'openclaw', reason: signal.aborted ? 'timeout' : 'upstream_error' }) + '\n\n');
       res.write('data: [DONE]\n\n');
