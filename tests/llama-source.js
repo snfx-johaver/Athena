@@ -104,6 +104,42 @@ async function main() {
       fetchImpl: () => assert.fail('Cancellation during admission must prevent transport'),
     }), /fixture_cancelled/);
   const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const socialSource = fs.readFileSync(path.join(__dirname, '..', 'social', 'router.js'), 'utf8');
+  const socialHelpers = socialSource.slice(socialSource.indexOf('let readEmbeddingIntegrations'),
+    socialSource.indexOf('function saveSocialSettings'));
+  const socialEnv = { LOCALAI_BASE_URL: 'http://127.0.0.1:19000', LOCALAI_API_KEY: 'fixture-retired-key' };
+  const socialSettings = { embeddings: { model: 'nomic-embed', dimensions: 2 } };
+  const socialConnection = new Function('require', 'process', 'loadSocialSettings',
+    socialHelpers + '\nreturn { configureEmbeddingIntegrations, embeddingConfig };')(
+    require, { env: socialEnv }, () => socialSettings);
+  assert.equal(socialConnection.embeddingConfig().baseUrl, socialEnv.LOCALAI_BASE_URL,
+    'standalone Social preserves its explicitly configured environment connection');
+  let savedIntegrations = { llamaUrl: 'http://127.0.0.1:8080', llamaKey: 'fixture-chat-key',
+    llamaEmbeddingUrl: 'http://127.0.0.1:8082' };
+  const socialWiring = serverSource.match(/social\.configureEmbeddingIntegrations\(\(\) => readJSON\('settings\.json'\)\.integrations \|\| \{\}\);/);
+  assert.ok(socialWiring, 'the app supplies Social with the current persisted integrations reader');
+  new Function('social', 'readJSON', socialWiring[0])(socialConnection, () => ({ integrations: savedIntegrations }));
+  const socialConfig = socialConnection.embeddingConfig(socialSettings, {});
+  assert.equal(socialConfig.baseUrl, savedIntegrations.llamaEmbeddingUrl,
+    'saved embedding settings must win over the retired environment endpoint');
+  assert.equal(socialConfig.apiKey, '', 'the dedicated endpoint must not receive the chat or retired key');
+  const socialFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, init) => {
+      assert.equal(url, 'http://127.0.0.1:8082/v1/embeddings');
+      assert.equal(init.headers.Authorization, undefined);
+      assert.deepEqual(JSON.parse(init.body), { input: 'private fixture', model: 'nomic-embed' });
+      return { ok: true, json: async () => ({ data: [{ embedding: [0.2, 0.4] }] }) };
+    };
+    assert.deepEqual(await require('../social/embeddings').generateEmbedding('private fixture', socialConfig), [0.2, 0.4]);
+  } finally { globalThis.fetch = socialFetch; }
+  savedIntegrations = { llamaUrl: 'http://127.0.0.1:8084', llamaKey: 'fixture-current-key' };
+  assert.equal(socialConnection.embeddingConfig().baseUrl, savedIntegrations.llamaUrl,
+    'later Admin changes are read without restarting Social');
+  assert.equal(socialConnection.embeddingConfig().apiKey, savedIntegrations.llamaKey);
+  socialConnection.configureEmbeddingIntegrations(() => { throw new Error('fixture_settings_unavailable'); });
+  assert.throws(() => socialConnection.embeddingConfig(), /fixture_settings_unavailable/,
+    'a failed settings read must not silently reuse the retired environment endpoint');
   const catalogueSource = serverSource.match(/async function loadLocalChatModels\([\s\S]*?\n\}/);
   assert.ok(catalogueSource);
   const loadCatalogue = new Function('fetchLocalInference', 'getLocalAIBase', 'getLocalAIKey',

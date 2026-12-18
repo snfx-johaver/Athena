@@ -146,12 +146,20 @@ function loadSocialSettings(strict = false) {
   };
 }
 
+let readEmbeddingIntegrations = () => ({});
+
+function configureEmbeddingIntegrations(reader) {
+  if (typeof reader !== 'function') throw new TypeError('Social embedding integrations reader required');
+  readEmbeddingIntegrations = reader;
+}
+
 function embeddingConfig(settings = loadSocialSettings(), db) {
   const { embeddingEndpoint, embeddingKey } = require('../lib/llamaConnection');
+  const integrations = readEmbeddingIntegrations();
   return {
     db,
-    baseUrl: embeddingEndpoint({}, process.env),
-    apiKey: embeddingKey({}, process.env),
+    baseUrl: embeddingEndpoint(integrations, process.env),
+    apiKey: embeddingKey(integrations, process.env),
     embeddingModel: settings.embeddings?.model,
     embeddingDimensions: settings.embeddings?.dimensions,
   };
@@ -1649,6 +1657,7 @@ router.get('/api/admin/queue-stats', async (req, res) => {
 
 module.exports = {
   router,
+  configureEmbeddingIntegrations,
   getProviders,
   loadSocialSettings,
   saveSocialSettings,
