@@ -4,22 +4,59 @@ const { Pool } = require('pg');
 const { keeperEmbeddingTarget } = require('../lib/keeperEmbeddingTarget');
 const { createKeeperExtensions } = require('../lib/keeperExtensions');
 const { PRIVATE_KEEPER_OWNER } = require('../lib/keeperScope');
+const { readSeedProvenance, readEmbeddingSeed, writeEmbeddingSeed } = require('../lib/keeperEmbeddingSeed');
 
-async function main() {
+async function main({ PoolClass = Pool } = {}) {
   const config = keeperEmbeddingTarget();
   const expectedDatabase = process.env.KEEPER_EMBEDDING_STAGE_DATABASE;
   const confirm = process.env.KEEPER_EMBEDDING_STAGE_CONFIRM;
-  if (!config || !expectedDatabase || !['stage-one-batch', 'stage-all-owners'].includes(confirm)) {
+  if (!config || !expectedDatabase
+      || !['stage-one-batch', 'stage-all-owners', 'export-isolated-seed', 'inventory-seed'].includes(confirm)) {
     throw Object.assign(new Error('Explicit target, database and stage confirmation required'), { code: 'STAGE_CONFIG_REQUIRED' });
   }
-  const pool = new Pool({ max: 2, connectionTimeoutMillis: 5000 });
+  const seedFile = process.env.KEEPER_EMBEDDING_SEED_FILE;
+  const seedSha256 = process.env.KEEPER_EMBEDDING_SEED_SHA256;
+  const rawMaxRemaining = process.env.KEEPER_EMBEDDING_SEED_MAX_REMAINING;
+  const readOnly = ['export-isolated-seed', 'inventory-seed'].includes(confirm);
+  if (((seedFile || seedSha256) && confirm === 'stage-one-batch')
+      || (confirm === 'stage-all-owners' && Boolean(seedFile) !== Boolean(seedSha256))
+      || (confirm === 'export-isolated-seed' && (!seedFile || seedSha256))
+      || (confirm === 'inventory-seed' && (!seedFile || !seedSha256))
+      || (rawMaxRemaining !== undefined && (confirm !== 'stage-all-owners' || !seedFile
+        || !/^(?:0|[1-9]\d*)$/.test(rawMaxRemaining) || Number(rawMaxRemaining) > 50000))) {
+    throw Object.assign(new Error('Explicit seed file, digest and matching command required'), {
+      code: 'STAGE_SEED_CONFIG_REQUIRED',
+    });
+  }
+  const seed = confirm !== 'export-isolated-seed' && (seedFile || seedSha256)
+    ? await readEmbeddingSeed(seedFile, seedSha256, config) : undefined;
+  const pool = new PoolClass({ max: 2, connectionTimeoutMillis: 5000,
+    ...(readOnly ? { options: '-c default_transaction_read_only=on' } : {}) });
   try {
     const database = await pool.query('SELECT current_database() AS name');
     if (database.rows[0]?.name !== expectedDatabase) {
       throw Object.assign(new Error('Database identity mismatch'), { code: 'STAGE_DATABASE_MISMATCH' });
     }
     const service = createKeeperExtensions(pool, { embeddingConfig: config });
-    if (confirm === 'stage-all-owners') {
+    if (readOnly) {
+      const mode = await pool.query("SELECT current_setting('default_transaction_read_only') AS read_only");
+      if (mode.rows[0]?.read_only !== 'on') {
+        throw Object.assign(new Error('Seed export/inventory requires read-only PostgreSQL'), {
+          code: 'STAGE_SEED_READ_ONLY_REQUIRED',
+        });
+      }
+      if (confirm === 'export-isolated-seed') {
+        const header = await readSeedProvenance({
+          dumpFile: process.env.KEEPER_EMBEDDING_SEED_DUMP_FILE,
+          completionFile: process.env.KEEPER_EMBEDDING_SEED_COMPLETION_FILE,
+          parityFile: process.env.KEEPER_EMBEDDING_SEED_PARITY_FILE,
+        }, config);
+        const exported = await service.exportIndexSeed(header);
+        console.log(JSON.stringify({ seed: await writeEmbeddingSeed(seedFile, exported, config) }));
+      } else {
+        console.log(JSON.stringify({ seed: await service.seedAllIndex(seed) }));
+      }
+    } else if (confirm === 'stage-all-owners') {
       if (process.env.KEEPER_NOMIC_CUTOVER_QUIESCED !== 'true') {
         throw Object.assign(new Error('Quiescence confirmation required for all-owner staging'), {
           code: 'STAGE_NOT_QUIESCED',
@@ -31,7 +68,8 @@ async function main() {
           code: 'STAGE_CHECKPOINT_NOT_VERIFIED',
         });
       }
-      const result = await service.stageAllIndex({ limit: 50 });
+      const result = await service.stageAllIndex({ limit: 50,
+        ...(seed ? { seed, maxSeedRemaining: Number(rawMaxRemaining || 0) } : {}) });
       const firstCoverage = await service.coverageAllIndex();
       const secondCoverage = await service.coverageAllIndex();
       if (firstCoverage.receipt !== secondCoverage.receipt
@@ -46,6 +84,7 @@ async function main() {
         indexed: result.indexed, ownerCount: result.ownerCount, batches: result.batches,
         generation: result.generation, dimensions: result.dimensions,
         coverage: secondCoverage,
+        ...(result.seeded ? { seed: result.seeded } : {}),
       }));
     } else {
       const owner = process.env.KEEPER_EMBEDDING_STAGE_OWNER || PRIVATE_KEEPER_OWNER;
