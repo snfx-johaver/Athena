@@ -4,7 +4,7 @@
 # ============================================================================
 
 # Stage 1: Install Node.js dependencies
-FROM node:24.23.0-alpine AS deps
+FROM node:26.15.1-alpine AS deps
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
@@ -15,7 +15,7 @@ COPY scripts/ ./scripts/
 RUN npm ci --omit=dev --ignore-scripts && npm rebuild --omit=dev bcrypt msgpackr-extract && npm run prepare
 
 # Stage 2: Production image
-FROM node:24.23.0-alpine
+FROM node:26.15.1-alpine
 ENV NODE_ENV=production \
     YTDLP_BINARY_PATH=/usr/local/bin/yt-dlp
 
