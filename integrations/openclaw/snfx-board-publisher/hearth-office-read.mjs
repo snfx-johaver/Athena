@@ -112,11 +112,6 @@ export function registerHearthOfficeRead(api, {
   const definition = {
     contextVersion: 2,
     create: context => {
-      if (context?.agentId !== "hearth" || !context.sessionId
-          || !context.sessionKey?.startsWith("agent:hearth:")
-          || typeof context.assertInvocationCurrent !== "function") {
-        throw new Error("HEARTH office read requires current native HEARTH authority");
-      }
       const prepared = new WeakMap();
       return {
         name: "hearth_office_read",
@@ -137,6 +132,11 @@ export function registerHearthOfficeRead(api, {
           required: ["entity_id"],
         },
         prepareBeforeToolCallParams(params, { toolCallId, hookContext, signal } = {}) {
+          if (context?.agentId !== "hearth" || !context.sessionId
+              || !context.sessionKey?.startsWith("agent:hearth:")
+              || typeof context.assertInvocationCurrent !== "function") {
+            throw new Error("HEARTH office read requires current native HEARTH authority");
+          }
           context.assertInvocationCurrent();
           if (typeof toolCallId !== "string" || !toolCallId
               || hookContext?.agentId !== context.agentId
@@ -169,6 +169,11 @@ export function registerHearthOfficeRead(api, {
           return value;
         },
         async execute(toolCallId, params, signal) {
+          if (context?.agentId !== "hearth" || !context.sessionId
+              || !context.sessionKey?.startsWith("agent:hearth:")
+              || typeof context.assertInvocationCurrent !== "function") {
+            throw new Error("HEARTH office read requires current native HEARTH authority");
+          }
           const binding = prepared.get(params);
           prepared.delete(params);
           if (!binding || binding.toolCallId !== toolCallId

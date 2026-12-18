@@ -98,6 +98,21 @@ const { pathToFileURL } = require('node:url');
     assertInvocationCurrent() {},
   };
   assert.equal(registered.contextVersion, 2);
+  const parentTool = registered.create({
+    agentId: 'frost-mind',
+    sessionId: 'parent-session',
+    sessionKey: 'agent:frost-mind:parent',
+    assertInvocationCurrent() {},
+  });
+  assert.equal(parentTool.name, 'hearth_office_read');
+  assert.throws(() => parentTool.prepareBeforeToolCallParams(
+    { entity_id: 'light.office_fixture' },
+    { toolCallId: 'parent-call', hookContext: {
+      agentId: 'frost-mind', sessionId: 'parent-session',
+      sessionKey: 'agent:frost-mind:parent', runId: 'parent-run',
+    } },
+  ), /HEARTH authority/);
+
   const tool = registered.create(context);
   assert.equal(tool.name, 'hearth_office_read');
   assert.equal(tool.catalogMode, 'direct-only');
