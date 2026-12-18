@@ -317,6 +317,7 @@ function verifySignedRelease(values) {
 
 function deploy(values) {
   const cfg = config();
+  if (values['yes'] !== true) die('Deploy requires --yes; production deployment is intentionally explicit');
   if (!fs.existsSync(cfg.deployDir) || !fs.existsSync(cfg.composeFile)) die('Deploy directory or Compose file missing');
   const release = verifySignedRelease(values);
   const archiveFile = values.archive;

@@ -30,5 +30,6 @@ assert(code.includes('restore-dry-run'), 'non-mutating restore dry-run command e
 assert(code.includes("docker(['load'"), 'signed image archive is loaded');
 assert(code.includes("migrate/platform.js"), 'deploy runs the migration step');
 assert(code.includes('rollback'), 'explicit rollback entry point exists');
+assert(code.includes('Deploy requires --yes'), 'deploy requires explicit confirmation');
 
 console.log('full-checkpoint-deploy: ok');
