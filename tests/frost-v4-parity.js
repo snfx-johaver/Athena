@@ -169,6 +169,9 @@ function assertModelRouting() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-model-gate-'));
   const file = path.join(dir, 'config.json');
   const policyFile = path.join(dir, 'options.json');
+  const composeFile = path.join(dir, 'compose.yml');
+  const secondCompose = path.join(dir, 'compose-extra.yml');
+  const envFile = path.join(dir, 'runtime.env');
   try {
     const gate = path.join(__dirname, '..', 'scripts', 'check-model-source.cjs');
     fs.writeFileSync(file, JSON.stringify(generated));
@@ -185,9 +188,60 @@ function assertModelRouting() {
     fs.writeFileSync(policyFile, JSON.stringify({ modelSources: { grid: 'frontier' } }));
     const optedIn = spawnSync(process.execPath, [gate, '--config', file, '--options', policyFile], { encoding: 'utf8' });
     assert.equal(optedIn.status, 0, optedIn.stderr);
+
+    fs.writeFileSync(file, JSON.stringify(generated));
+    fs.writeFileSync(composeFile, 'services:\n  model:\n    image: example/model\n');
+    fs.writeFileSync(secondCompose, 'services:\n  other:\n    image: example/other\n');
+    fs.writeFileSync(envFile, 'MODEL_URL=http://127.0.0.1:8080\n');
+    const retirementArgs = [gate, '--retirement', '--config', file, '--compose', composeFile,
+      '--compose', secondCompose, '--env', envFile];
+    const runRetirement = () => spawnSync(process.execPath, retirementArgs, { encoding: 'utf8' });
+    const retirement = runRetirement();
+    assert.equal(retirement.status, 0, retirement.stderr);
+    assert.match(retirement.stdout, /Supplied private retirement inputs passed/);
+    const retired = 'ol' + 'lama';
+    const secret = 'fixture-private-value';
+    const badConfig = structuredClone(generated);
+    badConfig.fixture = `http://${retired}:1234/${secret}`;
+    fs.writeFileSync(file, JSON.stringify(badConfig).replace(retired, '\\u006f' + retired.slice(1)));
+    const badRetirementConfig = runRetirement();
+    assert.notEqual(badRetirementConfig.status, 0);
+    assert.match(badRetirementConfig.stderr, /Retired backend reference/);
+    assert.doesNotMatch(badRetirementConfig.stderr + badRetirementConfig.stdout, /fixture-private-value/);
+    fs.writeFileSync(file, JSON.stringify(generated));
+    for (const [target, content, clean] of [
+      [secondCompose, `services:\n  ${retired}:\n    image: ${secret}\n`, 'services:\n  other:\n    image: example/other\n'],
+      [secondCompose, `services:\n  other:\n    image: "http://\\u006f${retired.slice(1)}/${secret}"\n`,
+        'services:\n  other:\n    image: example/other\n'],
+      [envFile, `MODEL_URL=http://localhost:${'114' + '34'}/${secret}\n`, 'MODEL_URL=http://127.0.0.1:8080\n'],
+    ]) {
+      fs.writeFileSync(target, content);
+      const badInput = runRetirement();
+      assert.notEqual(badInput.status, 0);
+      assert.match(badInput.stderr, /Retired backend reference/);
+      assert.doesNotMatch(badInput.stderr + badInput.stdout, /fixture-private-value/);
+      fs.writeFileSync(target, clean);
+    }
+    const incomplete = spawnSync(process.execPath, [gate, '--retirement', '--config', file,
+      '--compose', composeFile], { encoding: 'utf8' });
+    assert.notEqual(incomplete.status, 0, 'retirement requires an environment input');
+    fs.writeFileSync(secondCompose, 'services:\n  other: !fixture-private-value {}\n');
+    const invalidCompose = runRetirement();
+    assert.notEqual(invalidCompose.status, 0);
+    assert.doesNotMatch(invalidCompose.stderr + invalidCompose.stdout, /fixture-private-value/);
+    fs.writeFileSync(secondCompose, 'services:\n  other:\n    image: example/other\n');
+    fs.writeFileSync(envFile, '');
+    assert.notEqual(runRetirement().status, 0, 'empty environment evidence must fail');
+    fs.rmSync(envFile);
+    const missing = runRetirement();
+    assert.notEqual(missing.status, 0);
+    assert.doesNotMatch(missing.stderr, /runtime\.env/);
   } finally {
     fs.rmSync(file, { force: true });
     fs.rmSync(policyFile, { force: true });
+    fs.rmSync(composeFile, { force: true });
+    fs.rmSync(secondCompose, { force: true });
+    fs.rmSync(envFile, { force: true });
     fs.rmdirSync(dir);
   }
 }

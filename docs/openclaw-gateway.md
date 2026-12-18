@@ -182,6 +182,14 @@ OpenClaw rejects unknown `modelSource` fields. Existing native model allowlists
 alone never opt an agent in or switch its model. Frontier fallbacks are rejected.
 `npm run check:model-source -- --config <private-config.json> --options
 <private-options.json>` checks a candidate without printing its contents.
+For retirement evidence, use `npm run check:model-source -- --retirement
+--config <resolved-private-config.json> --compose <rendered-compose.yml>
+--env <private-runtime-env>` and repeat `--compose` and `--env` for every
+relevant input. Include resolved native configuration, rendered Compose and
+the effective environments of all relevant services; keep these files private.
+The retirement mode fails on missing, empty, unreadable or matching inputs
+without printing their paths or values. It checks only the supplied files: a
+pass does not establish that the inventory is complete or that callers stopped.
 Legacy `main` retains its configured native memory-search setting, including an
 explicitly disabled setting.
 Background thinking is `xhigh`, live thinking `low`, voice always `off`.
