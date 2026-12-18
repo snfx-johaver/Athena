@@ -1874,6 +1874,7 @@ snfx-online/
     wakeProfilesRouter.js     Authenticated wake settings, model storage and on-wake briefings
     wakeWordReport.js         Sanitises rolling wake word windows; the path's only server-side instrument
     voiceTuning.js            End-of-utterance wait: default, derived bounds, reject-never-clamp
+    voiceDialogue.js          Six-message plain dialogue projection for voice handoff
     preListener.js            Wake trigger mode + pre-listener window; why the wake word model was retired
     uploadsMount.js           Is public/uploads the host mount? Sentinel, not a device guess
     updateSpool.js            Durable single-request publication and read-only host readiness
@@ -2141,6 +2142,7 @@ snfx-online/
     openclaw-browser-install.js       Pinned Browser installer checksum and refusal controls
     openclaw-conversation-recovery.js Native conversation recovery
     openclaw-conversation.js Native conversation transport
+    voice-mind-split.js      Requester-bound voice handoff and resident service contracts
     openclaw-copilot-auth.js Paired provider authentication
     openclaw-keeper-native.js Native Keeper tool contracts
     openclaw-models.js      Native model catalogue
