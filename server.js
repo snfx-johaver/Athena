@@ -8730,6 +8730,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const unbind = bindClientAbandonment(req, res, abort);
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(DIRECT_CHAT_TIMEOUT_MS)]);
   const runId = crypto.randomUUID();
+  const routeStartedAt = Date.now();
+  const locals = req.app?.locals || {};
+  const measurementPosition = locals.serverChatMeasurementTurn
+    = (Number.isSafeInteger(locals.serverChatMeasurementTurn) ? locals.serverChatMeasurementTurn : 0) + 1;
   const greeting = greetingTemplate(messages.at(-1).content);
   setExecutionVisibilityHeaders(res, greeting ? {
     runtimeId: 'athena-template', executionClass: 'template', dataBoundary: 'local',
@@ -8742,7 +8746,55 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     if (!res.writableEnded && !res.destroyed) res.write(': keepalive\n\n');
   }, 4000);
   keepalive.unref?.();
+  const preRequestStartedAt = Date.now();
   let recallTurn = false;
+  let recallStatus = 'not_recalled';
+  let recallElapsedMs = null;
+  let routePreDispatchMs = null;
+  const logServerChatTiming = (details = {}) => {
+    try {
+      const nativeTimings = details.nativeTimings || null;
+      const providerProcessingMs = nativeTimings?.providerProcessingMs;
+      console.log('[Frost] server chat timing', JSON.stringify({
+        clock: 'server',
+        unit: 'ms',
+        appVersion: pkg.version,
+        turn: runId,
+        measurementPosition,
+        firstThree: measurementPosition <= 3,
+        nativeToStartingModelMs: Number.isFinite(nativeTimings?.providerStartMs)
+          ? nativeTimings.providerStartMs : null,
+        nativeToStartingModelDefinition: 'native_turn_start_to_native_starting_model_event',
+        routePreDispatchMs,
+        routeMs: Math.max(0, Math.round(Date.now() - routeStartedAt)),
+        recall: { turn: recallTurn, status: recallStatus,
+          elapsedMs: Number.isFinite(recallElapsedMs) ? recallElapsedMs : null },
+        promptEval: { status: 'unavailable',
+          reason: 'native_gateway_contract_does_not_report_separate_prompt_eval',
+          correlation: 'requires_controlled_single_inference_window_with_llama_logs' },
+        eval: { status: 'unavailable',
+          reason: 'native_gateway_contract_does_not_report_separate_eval',
+          correlation: 'requires_controlled_single_inference_window_with_llama_logs' },
+        modelSubdivisions: { loadMs: null, prefillMs: null, firstTokenMs: null },
+        providerProcessingMs: Number.isFinite(providerProcessingMs) ? providerProcessingMs : null,
+        providerTiming: nativeTimings?.providerProcessingMs !== undefined
+          ? 'prompt_eval_plus_eval_combined' : 'unavailable',
+        nativeTimings,
+        outcome: details.outcome || 'unknown',
+        earlySse: details.earlySse || null,
+        failurePhase: details.failurePhase || null,
+      }));
+    } catch {
+      console.log('[Frost] server chat timing instrumentation failure', JSON.stringify({
+        clock: 'server',
+        appVersion: pkg.version,
+        turn: runId,
+        measurementPosition,
+        status: 'instrumentation_failed',
+        reason: 'timing_record_not_available',
+      }));
+    }
+  };
   try {
     let turnMessages = messages.slice(-13);
     let turnSignal = signal;
@@ -8754,15 +8806,22 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const recall = keeperChatContext
         ? await keeperChatContext(messages.at(-1).content)
         : { status: 'unavailable', context: '' };
+      recallElapsedMs = Math.max(0, Date.now() - recallStartedAt);
       if (recall.status !== 'injected') {
+        recallStatus = 'unknown';
+        logServerChatTiming({ outcome: 'failed', earlySse: 'recall_unknown',
+          failurePhase: 'keeper_recall' });
         res.write(mcpContentChunk("I don't know"));
         res.write('data: [DONE]\n\n');
         res.end();
         return;
       }
-      const elapsedMs = Date.now() - recallStartedAt;
-      const remainingMs = KEEPER_RECALL_TURN_TIMEOUT_MS - elapsedMs;
+      recallStatus = 'injected';
+      const remainingMs = KEEPER_RECALL_TURN_TIMEOUT_MS - recallElapsedMs;
       if (remainingMs <= 0) {
+        recallStatus = 'timeout';
+        logServerChatTiming({ outcome: 'failed', earlySse: 'recall_timeout',
+          failurePhase: 'keeper_recall_timeout' });
         res.write(mcpContentChunk("I don't know"));
         res.write('data: [DONE]\n\n');
         res.end();
@@ -8777,11 +8836,18 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       turnTimeoutMs = remainingMs;
       keeperContext = buildKeeperRecallWorkContext(recall);
     }
+    routePreDispatchMs = Math.max(0, Math.round(Date.now() - preRequestStartedAt));
     const result = greeting ? { ok: true, text: greeting } : await runOpenclawConversation({
       env: getGatewayEnv(), agentId: 'frost-mind', reservedRunId: runId,
       sessionId: `${req.sessionID}:voice:${runId}`, liveRequestKey: req.sessionID,
       messages: turnMessages, timeoutMs: turnTimeoutMs,
       keeperContext, clientVersion: pkg.version, signal: turnSignal,
+    });
+    logServerChatTiming({
+      nativeTimings: result?.nativeTimings || null,
+      outcome: result?.ok === true ? 'ok' : 'failed',
+      earlySse: greeting ? 'greeting_template' : recallTurn ? 'native_recall' : null,
+      failurePhase: result?.ok === true ? null : (result?.reason || result?.code || 'upstream_error'),
     });
     if (res.destroyed || res.writableEnded || abort.signal.aborted) return;
     if (!result.ok) {
@@ -8799,6 +8865,12 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     res.write('data: [DONE]\n\n');
     res.end();
   } catch (error) {
+    logServerChatTiming({
+      nativeTimings: null,
+      outcome: 'failed',
+      earlySse: recallTurn ? 'native_recall_thrown' : 'chat_thrown',
+      failurePhase: signal.aborted ? 'timeout' : 'upstream_error',
+    });
     console.error('[OpenClaw] Chat failed:', error.message);
     if (!res.destroyed && !res.writableEnded) {
       if (recallTurn) {

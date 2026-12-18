@@ -390,6 +390,7 @@ async function httpTurnFixture(options = {}) {
   let cancelled = false;
   let unbound = false;
   let settled;
+  const timingLogs = [];
   const finished = new Promise(resolve => { settled = resolve; });
   const dependencies = {
     crypto,
@@ -432,7 +433,12 @@ async function httpTurnFixture(options = {}) {
       return timer;
     },
     clearInterval(timer) { clearInterval(timer); timers.delete(timer); },
-    console: { error: () => {} },
+    console: {
+      error: () => {},
+      log: (label, value) => {
+        if (label === '[Frost] server chat timing') timingLogs.push(JSON.parse(value));
+      },
+    },
     runOpenclawConversation(turn) {
       calls.push(turn);
       return new Promise((resolve, reject) => {
@@ -492,7 +498,7 @@ async function httpTurnFixture(options = {}) {
     if (failure instanceof Error) throw failure;
     assert.strictEqual(unbound, true);
     assert.strictEqual(timers.size, 0, 'heartbeat timer must be cleaned on every outcome');
-    return { output, headers, status, transportError, calls, cancelled };
+    return { output, headers, status, transportError, calls, cancelled, timingLogs };
   } finally {
     for (const timer of timers) clearInterval(timer);
     await new Promise(resolve => server.close(resolve));
@@ -4375,6 +4381,24 @@ async function httpTurnFixture(options = {}) {
     });
   }
 
+  await check('greeting template turn emits bounded server timing without a model turn', async () => {
+    const outcome = await httpTurnFixture({ prompt: 'Hallo' });
+    assert.strictEqual(outcome.calls.length, 0);
+    assert.strictEqual(outcome.timingLogs.length, 1);
+    assert.strictEqual(outcome.timingLogs[0].outcome, 'ok');
+    assert.strictEqual(outcome.timingLogs[0].earlySse, 'greeting_template');
+    assert.strictEqual(outcome.timingLogs[0].recall.status, 'not_recalled');
+  });
+
+  await check('thrown chat turns emit bounded server timing failure records', async () => {
+    const outcome = await httpTurnFixture({ throwError: true });
+    assert.strictEqual(outcome.transportError, undefined);
+    assert.strictEqual(outcome.timingLogs.length, 1);
+    assert.strictEqual(outcome.timingLogs[0].outcome, 'failed');
+    assert.strictEqual(outcome.timingLogs[0].earlySse, 'chat_thrown');
+    assert.strictEqual(outcome.timingLogs[0].nativeToStartingModelMs, null);
+  });
+
   for (const status of ['empty', 'timeout', 'unavailable']) {
     await check(`Keeper ${status} recall returns deterministic I don't know without a model turn`, async () => {
       const outcome = await httpTurnFixture({
@@ -4386,6 +4410,11 @@ async function httpTurnFixture(options = {}) {
       assert.strictEqual(outcome.calls.length, 0);
       assert.match(outcome.output, /I don't know/);
       assert.doesNotMatch(outcome.output, /OpenClaw timed out|OpenClaw is unavailable/);
+      assert.strictEqual(outcome.timingLogs.length, 1);
+      assert.strictEqual(outcome.timingLogs[0].outcome, 'failed');
+      assert.strictEqual(outcome.timingLogs[0].earlySse, 'recall_unknown');
+      assert.strictEqual(outcome.timingLogs[0].recall.status, 'unknown');
+      assert.strictEqual(outcome.timingLogs[0].routePreDispatchMs, null);
     });
   }
 
@@ -4399,6 +4428,10 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.calls.length, 0);
     assert.strictEqual(outcome.status, 200);
     assert.match(outcome.output, /I don't know/);
+    assert.strictEqual(outcome.timingLogs.length, 1);
+    assert.strictEqual(outcome.timingLogs[0].earlySse, 'recall_timeout');
+    assert.strictEqual(outcome.timingLogs[0].recall.status, 'timeout');
+    assert.strictEqual(outcome.timingLogs[0].routePreDispatchMs, null);
   });
 
   await check('Keeper model failure returns deterministic I don\'t know instead of a generic error', async () => {
@@ -4412,6 +4445,10 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.status, 200);
     assert.match(outcome.output, /I don't know/);
     assert.doesNotMatch(outcome.output, /Generic upstream timeout|OpenClaw timed out/);
+    assert.strictEqual(outcome.timingLogs.length, 1);
+    assert.strictEqual(outcome.timingLogs[0].outcome, 'failed');
+    assert.strictEqual(outcome.timingLogs[0].earlySse, 'native_recall');
+    assert.strictEqual(outcome.timingLogs[0].recall.status, 'injected');
   });
 
   for (const reason of ['model_timeout', 'tool_timeout', 'synthesis_timeout', 'device_pairing_required']) {
