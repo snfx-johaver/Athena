@@ -11,7 +11,7 @@ const { readConversationOutcome, readSettledConversationOutcome } = require('../
 const { sessionKeyFor } = require('../lib/openclawAgent');
 const { createAgentFabric } = require('../lib/agentFabric');
 const { cancellationDiagnostic } = require('../lib/nativeCancellationDiagnostic');
-const { buildKeeperRecallWorkContext } = require('../lib/keeperChatContext');
+const { buildKeeperRecallWorkContext, formatKeeperContext } = require('../lib/keeperChatContext');
 
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
@@ -231,9 +231,38 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       const sent = f.calls.find(call => call.method === 'chat.send')?.params;
       assert.ok(sent, `${name}: chat.send was submitted`);
       assert.match(sent.workContext.selection, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), name);
-      assert.equal(sent.message, 'What temperature do we keep the office at?', `${name}: objective stays separate`);
+      assert.match(sent.message, /Answer the current user message using relevant Keeper facts/);
+      assert.match(sent.message, /Current user message:\nWhat temperature do we keep the office at\?$/);
       assert.equal(sent.timeoutMs, 20_000, `${name}: native turn budget is 20 seconds`);
     }
+  });
+  await check('Keeper selection respects stock chat.send admission at the boundary', async () => {
+    const make = value => formatKeeperContext({ engine: 'pgvector', retrieval: 'semantic',
+      results: [{ predicate: 'preference', value }] });
+    const base = make('x').length - 1;
+    const selection = make('x'.repeat(640 - base));
+    assert.equal(selection.length, 640);
+    const f = fixture({ agentId: 'frost-mind' });
+    const options = { ...f.options, agentId: 'frost-mind', sessionId: 'official-fixture',
+      reservedRunId: 'reserved-run', timeoutMs: 20_000, keeperContext: selection,
+      messages: [{ role: 'user', content: 'What did we decide earlier?' }] };
+    const dependencies = { sessionKeyFor,
+      readAgentConfig: () => ({ configured: true, password: 'fixture', timeoutMs: 20_000 }) };
+    assert.equal((await runConversation(options, dependencies)).ok, true);
+    const sent = f.calls.find(call => call.method === 'chat.send').params;
+    assert.equal(sent.workContext.selection, selection);
+    if (process.env.KEEPER_PINNED_SCHEMA) {
+      const schema = require(process.env.KEEPER_PINNED_SCHEMA).definitions.ChatSendParams;
+      const Ajv = require('ajv');
+      const validate = new Ajv({ strict: false }).compile(schema);
+      assert.equal(validate(sent), true, JSON.stringify(validate.errors));
+      const invalid = { ...sent, workContext: { ...sent.workContext, selection: selection + 'x' } };
+      assert.equal(validate(invalid), false, 'stock schema must reject 641 characters');
+    }
+    const rejected = fixture({ agentId: 'frost-mind' });
+    const response = await runConversation({ ...options, ...rejected.options, keeperContext: selection + 'x' }, dependencies);
+    assert.equal(response.ok, false);
+    assert.equal(rejected.calls.some(call => call.method === 'chat.send'), false);
   });
   await check('new native task sessions retain the selected Frost experience category', async () => {
     const f = fixture({ describe: { session: null } });
