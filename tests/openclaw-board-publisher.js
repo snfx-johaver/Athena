@@ -1293,6 +1293,9 @@ async function main() {
     .replace('"./hearth-assist.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'hearth-assist.mjs'
     )).href))
+    .replace('"./hearth-office-read.mjs"', JSON.stringify(pathToFileURL(path.join(
+      path.dirname(pluginPath), 'hearth-office-read.mjs'
+    )).href))
     .replace('"./hearth-clock.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'hearth-clock.mjs'
     )).href))
