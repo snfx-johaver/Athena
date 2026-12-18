@@ -701,7 +701,7 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     assert.match(route, /locals\.serverChatMeasurementTurn/);
     assert.match(route, /\[Frost\] server chat timing/);
     assert.match(route, /nativeToStartingModelMs:/);
-    assert.match(route, /routePreDispatchMs:/);
+    assert.match(route, /routePreDispatchMs\s*[:,]/);
     assert.match(route, /native_gateway_contract_does_not_report_separate_prompt_eval/);
     assert.match(route, /native_gateway_contract_does_not_report_separate_eval/);
     assert.match(route, /providerProcessingMs:/);

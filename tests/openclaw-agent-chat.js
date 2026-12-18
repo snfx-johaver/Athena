@@ -4385,6 +4385,8 @@ async function httpTurnFixture(options = {}) {
     assert.doesNotMatch(outcome.output, /SNFX_EXECUTION_RECEIPT/);
     assert.strictEqual(outcome.timingLogs.length, 1);
     assert.strictEqual(outcome.timingLogs[0].nativeToStartingModelMs, 123);
+    assert(Number.isFinite(outcome.timingLogs[0].routePreDispatchMs));
+    assert(outcome.timingLogs[0].routePreDispatchMs >= 0);
     assert.strictEqual(outcome.timingLogs[0].nativeToStartingModelDefinition,
       'native_turn_start_to_native_starting_model_event');
     assert.strictEqual(outcome.timingLogs[0].promptEval.status, 'unavailable');
