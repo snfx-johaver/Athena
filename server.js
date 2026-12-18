@@ -8873,25 +8873,27 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       messages: turnMessages, timeoutMs: turnTimeoutMs,
       keeperContext, clientVersion: pkg.version, signal: turnSignal,
     });
+    const hasAnswer = result?.ok === true && typeof result.text === 'string' && Boolean(result.text.trim());
     logServerChatTiming({
       nativeTimings: result?.nativeTimings || null,
-      outcome: result?.ok === true ? 'ok' : 'failed',
+      outcome: hasAnswer ? 'ok' : 'failed',
       earlySse: greeting ? 'greeting_template' : recallTurn ? 'native_recall' : null,
-      failurePhase: result?.ok === true ? null : (result?.reason || result?.code || 'upstream_error'),
+      failurePhase: hasAnswer ? null : (result?.reason || result?.code || (result?.ok ? 'empty_response' : 'upstream_error')),
     });
     if (res.destroyed || res.writableEnded || abort.signal.aborted) return;
-    if (!result.ok) {
+    if (!hasAnswer) {
       if (recallTurn) {
         res.write(mcpContentChunk("I don't know"));
         endChatStream('failed');
         return;
       }
-      res.write('data: ' + JSON.stringify({ error: result.summary || 'OpenClaw is unavailable',
-        status: 424, provider: 'openclaw', reason: result.reason || result.code || 'upstream_error' }) + '\n\n');
+      res.write('data: ' + JSON.stringify({ error: result?.summary || 'OpenClaw is unavailable',
+        status: 424, provider: 'openclaw',
+        reason: result?.reason || result?.code || (result?.ok ? 'empty_response' : 'upstream_error') }) + '\n\n');
     } else {
       res.write(mcpContentChunk(result.text));
     }
-    endChatStream(result.ok ? 'success' : 'failed');
+    endChatStream(hasAnswer ? 'success' : 'failed');
   } catch (error) {
     logServerChatTiming({
       nativeTimings: null,

@@ -4639,6 +4639,14 @@ async function httpTurnFixture(options = {}) {
     });
   }
 
+  await check('empty successful native output is not marked as a successful stream', async () => {
+    const outcome = await httpTurnFixture({ result: { ok: true, text: '' } });
+    assert.match(outcome.output, /"reason":"empty_response"/);
+    assert.match(outcome.output, /"terminalOutcome":"failed"/);
+    assert.strictEqual((outcome.output.match(/"terminalOutcome"/g) || []).length, 1);
+    assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
+  });
+
   await check('unexpected Gateway rejection is an explicit failed stream with no raw error leak', async () => {
     const outcome = await httpTurnFixture({ throwError: true });
     assert.match(outcome.output, /"reason":"upstream_error"/);
