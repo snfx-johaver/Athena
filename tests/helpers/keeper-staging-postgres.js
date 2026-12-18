@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const http = require('node:http');
@@ -248,6 +249,8 @@ async function runKeeperStagingPostgres() {
       provider.once('error', reject);
       provider.listen(0, '127.0.0.1', resolve);
     });
+    const parityDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keeper-parity-pg-'));
+    const parityFile = path.join(parityDirectory, 'samples.json');
     try {
       const env = {
         PATH: process.env.PATH, PGHOST: socket, PGDATABASE: database, PGUSER: 'postgres',
@@ -256,23 +259,27 @@ async function runKeeperStagingPostgres() {
         KEEPER_EMBEDDING_TARGET_GENERATION: 'cli-fixture', KEEPER_EMBEDDING_STAGE_DATABASE: database,
         KEEPER_EMBEDDING_STAGE_CONFIRM: 'stage-one-batch',
       };
-      const child = spawn(process.execPath, [path.join(__dirname, '..', '..', 'scripts', 'keeper-embedding-stage.js')],
-        { env, stdio: ['ignore', 'pipe', 'pipe'] });
-      let stdout = '', stderr = '';
-      child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
-      child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
-      const completion = new Promise((resolve, reject) => {
-        child.once('error', reject);
-        child.once('close', code => resolve(code));
-      });
-      let result;
-      try {
-        result = await deadline(completion, 'staging CLI', 30000);
-      } catch (error) {
-        child.kill();
-        await completion.catch(() => {});
-        throw error;
+      async function runCli(script, environment) {
+        const child = spawn(process.execPath, [path.join(__dirname, '..', '..', 'scripts', script)],
+          { env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
+        let stdout = '', stderr = '';
+        child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+        child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+        const completion = new Promise((resolve, reject) => {
+          child.once('error', reject);
+          child.once('close', code => resolve(code));
+        });
+        let result;
+        try {
+          result = await deadline(completion, 'staging CLI', 30000);
+        } catch (error) {
+          child.kill();
+          await completion.catch(() => {});
+          throw error;
+        }
+        return { result, stdout, stderr };
       }
+      const { result, stdout, stderr } = await runCli('keeper-embedding-stage.js', env);
       assert.equal(result, 0, `staging CLI failed: ${stderr}`);
       const receipt = JSON.parse(stdout);
       assert.equal(receipt.indexed, 1);
@@ -283,7 +290,51 @@ async function runKeeperStagingPostgres() {
       assert.equal((await pool.query(`SELECT count(*)::int AS count FROM keeper.revision_embeddings
         WHERE owner=$1 AND observation_id=$2 AND embedding_model=$3`,
       [PRIVATE_KEEPER_OWNER, privateFact.id, receipt.generation])).rows[0].count, 1);
+      fs.writeFileSync(parityFile, JSON.stringify({
+        samples: Array.from({ length: 50 }, (_, index) => ({
+          input: `Isolated parity sample ${index}`, embedding: [1, 0, 0],
+        })),
+      }));
+      const fullEnv = {
+        ...env, KEEPER_EMBEDDING_TARGET_MODEL: 'nomic-fixture-model',
+        KEEPER_EMBEDDING_TARGET_GENERATION: 'full-parity-fixture',
+        KEEPER_NOMIC_CUTOVER_CONFIRM: 'stage-all-keepers', KEEPER_NOMIC_CUTOVER_QUIESCED: 'true',
+        KEEPER_NOMIC_CUTOVER_CHECKPOINT_VERIFIED: 'true',
+        KEEPER_NOMIC_CUTOVER_CHECKPOINT_RECEIPT: 'disposable-fixture',
+        KEEPER_NOMIC_PARITY_SAMPLES_FILE: parityFile,
+      };
+      const fullTarget = keeperEmbeddingTarget(fullEnv);
+      const source = await pool.query(`SELECT count(*)::int AS count FROM (
+        SELECT owner,observation_id,revision FROM keeper.revision_embeddings
+        UNION SELECT o.owner,o.id,o.revision FROM keeper.observations o JOIN keeper.revisions r
+          ON r.owner=o.owner AND r.observation_id=o.id AND r.revision=o.revision
+          WHERE r.status='asserted' AND r.valid_from<=now()
+            AND (r.valid_until IS NULL OR r.valid_until>now())
+      ) inventory`);
+      const retainedBefore = (await pool.query(`SELECT md5(string_agg(
+        row_to_json(e)::text,E'\\n' ORDER BY owner,observation_id,revision,embedding_model,embedding_dimensions)) AS hash
+        FROM keeper.revision_embeddings e`)).rows[0].hash;
+      const full = await runCli('keeper-nomic-cutover.js', fullEnv);
+      assert.equal(full.result, 0, `full staging failed: ${full.stderr}`);
+      const [gate, completed] = full.stdout.trim().split('\n').map(line => JSON.parse(line));
+      assert.equal(gate.parity.samples, 50);
+      assert.equal(gate.parity.minimumCosine, 1);
+      assert.equal(gate.parity.passed, true);
+      assert.equal(completed.generation, fullTarget.indexIdentity);
+      assert.equal(completed.coverage.complete, true);
+      assert.equal(completed.coverage.sourceCount, source.rows[0].count);
+      assert.equal(completed.coverage.targetCount, source.rows[0].count);
+      assert.equal(completed.indexed, source.rows[0].count);
+      assert.equal(completed.ownerCount, 2);
+      const retainedAfter = (await pool.query(`SELECT md5(string_agg(
+        row_to_json(e)::text,E'\\n' ORDER BY owner,observation_id,revision,embedding_model,embedding_dimensions)) AS hash
+        FROM keeper.revision_embeddings e WHERE embedding_model<>$1`, [fullTarget.indexIdentity])).rows[0].hash;
+      assert.equal(retainedAfter, retainedBefore, 'full reindex must retain every legacy vector byte');
+      assert.equal(requests.length, 1 + 50 + source.rows[0].count);
+      console.log(`  ok isolated 50-sample parity minimum 1; full generation ${completed.indexed}/${source.rows[0].count} across 2 owners`);
     } finally {
+      fs.rmSync(parityFile, { force: true });
+      fs.rmdirSync(parityDirectory);
       provider.closeAllConnections();
       await new Promise((resolve, reject) => provider.close(error => error ? reject(error) : resolve()));
     }
