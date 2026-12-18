@@ -2154,6 +2154,7 @@ snfx-online/
     approval-return-contract.js Action classes, immutable bindings, redaction and visible approval UI
     approval-return-contract.mutations.js Approval bypass, drift, leakage and generic-denial controls
     hearth-messaging-contract.js Signal refusal, preview and closed status projection regressions
+    hearth-office-read.js    Exact entity opt-in, separate MCP route, read-only controls and projection
     communications-native.js Native message reads, approval and status-only readiness controls
     apple-integration.js     Personal account consent, existing registration reuse and Apple integration boundaries
     communication-calendar.js Shared Calendar revisions, bounded discovery and verified writes
