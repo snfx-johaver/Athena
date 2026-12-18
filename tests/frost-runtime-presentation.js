@@ -189,12 +189,20 @@ async function main() {
 
   const pool = { query: async () => { throw new Error('Unexpected fixture database call'); } };
   let embeddingSettings = { embeddings: { enabled: false, model: 'fixture-model', dimensions: 3 } };
+  let activeTarget = null;
   const embeddingConfig = vm.runInNewContext(`${serverFunction('getKeeperEmbeddingConfig')}; getKeeperEmbeddingConfig`, {
+    require: name => {
+      assert.equal(name, './lib/keeperEmbeddingTarget');
+      return { activeKeeperEmbeddingTarget: () => activeTarget };
+    },
     loadSocialSettings: () => embeddingSettings, dal: { getPool: () => pool },
     getEmbeddingEndpoint: () => '', getEmbeddingKey: () => 'fixture-key',
     siteEmbeddings: { resolveConfig: value => value },
   });
   assert.equal(embeddingConfig(), null, 'Disabled embedding integration stays disabled');
+  activeTarget = { model: 'keeper-target', dimensions: 3, indexIdentity: 'fixture-generation' };
+  assert.equal(embeddingConfig(), activeTarget, 'An active Keeper target takes precedence over disabled Site RAG');
+  activeTarget = null;
   embeddingSettings.embeddings.enabled = true;
   assert.equal(embeddingConfig().baseUrl, '', 'An unconfigured provider must not inherit the site proxy fallback URL');
   assert.equal(embeddingConfig().embeddingModel, 'fixture-model');
