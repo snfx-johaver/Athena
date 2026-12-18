@@ -1061,6 +1061,11 @@ function archiveMount(cfg, mount, file, dockerCommand = docker) {
       cfg.images.archiveHelper,
       '-czf', `/out/${path.basename(file)}`, '--numeric-owner', '--xattrs', '--acls',
       '-C', '/source', '.'], 900000);
+    const archiveStat = fs.lstatSync(file);
+    if (!archiveStat.isFile() || archiveStat.isSymbolicLink()) {
+      die('Named-volume archive helper did not produce a regular file');
+    }
+    fs.chmodSync(file, 0o600);
   } else {
     die(`Unsupported writable mount type: ${mount.Type}`);
   }

@@ -805,8 +805,13 @@ try {
     assert.deepEqual(args.slice(imageIndex + 1, imageIndex + 3),
       ['-czf', `/out/${path.basename(volumeArchive)}`]);
     tar(['-czf', volumeArchive, '-C', volumeSeed, 'marker.txt']);
+    if (process.platform === 'linux') fs.chmodSync(volumeArchive, 0o644);
   });
   assert(volumeArchiveCommand, 'named-volume archive uses the pinned helper');
+  if (process.platform === 'linux') {
+    assert.equal(fs.lstatSync(volumeArchive).mode & 0o777, 0o600,
+      'helper-created named-volume archives are private before checkpoint hashing');
+  }
   assert.deepEqual(checkTarEntries(volumeArchive), ['marker.txt']);
   if (process.platform === 'linux') {
     const deploymentArchive = path.join(temp, 'deployment-files.tar.gz');
