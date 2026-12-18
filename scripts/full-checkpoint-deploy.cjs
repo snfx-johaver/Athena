@@ -551,20 +551,22 @@ function reloadWriterFence(cfg, fence, expectedRules, allowedAddresses = [], ver
     die('PostgreSQL did not confirm writer-fence reload');
   }
   // This view checks the on-disk syntax; a live TCP probe below verifies enforcement.
-  const escapedPath = fence.includePath.replaceAll("'", "''");
+  const escapedPath = fence.hbaPath.replaceAll("'", "''");
   const deadline = Date.now() + 5000;
   let errors, rules;
   do {
     errors = databaseQuery(cfg,
-      `SELECT count(*) FROM pg_hba_file_rules WHERE file_name = '${escapedPath}' AND error IS NOT NULL;`,
+      `SELECT count(*) FROM pg_hba_file_rules WHERE file_name = '${escapedPath}' ` +
+        `AND line_number <= ${expectedRules} AND error IS NOT NULL;`,
       'postgres');
     rules = databaseQuery(cfg,
-      `SELECT count(*) FROM pg_hba_file_rules WHERE file_name = '${escapedPath}' AND error IS NULL;`,
+      `SELECT count(*) FROM pg_hba_file_rules WHERE file_name = '${escapedPath}' ` +
+        `AND line_number <= ${expectedRules} AND auth_method = 'reject' AND error IS NULL;`,
       'postgres');
     if (errors !== '0') {
       die(`PostgreSQL writer-fence rules contain parse errors (${errors})`);
     }
-    if (rules === String(expectedRules)) return;
+    if (rules === String(expectedRules)) break;
     if (Date.now() < deadline) {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
     }
@@ -584,32 +586,25 @@ function installDatabaseWriterFence(cfg, { verifyEnforcement = true } = {}) {
   if (!match) die('PostgreSQL HBA configuration must be a regular file');
   const fence = {
     hbaPath,
-    includePath: `${hbaPath}.athena-deploy-fence`,
     metadata: { mode: Number.parseInt(match[1], 8), uid: match[2], gid: match[3] },
     original: run('docker', ['exec', '-u', '0:0', cfg.containers.database, 'cat', hbaPath],
       { raw: true }),
   };
+  const staleFencePath = `${hbaPath}.athena-deploy-fence`;
   const existingFence = spawnSync('docker',
-    ['exec', '-u', '0:0', cfg.containers.database, 'test', '-e', fence.includePath],
+    ['exec', '-u', '0:0', cfg.containers.database, 'test', '-e', staleFencePath],
     { encoding: 'utf8', timeout: 30000 });
   if (existingFence.error || ![0, 1].includes(existingFence.status)) {
     die('Unable to verify that no stale PostgreSQL writer fence exists');
   }
-  if (existingFence.status === 0 || fence.original.includes(fence.includePath)) {
+  if (existingFence.status === 0 || fence.original.includes(staleFencePath)) {
     die('A stale PostgreSQL writer fence requires manual recovery before deployment');
   }
   try {
-    const tempInclude = `${fence.includePath}.athena-tmp-${crypto.randomUUID()}`;
-    const includeMetadata = { ...fence.metadata, mode: 0o600 };
-    writeDatabaseFile(cfg, tempInclude, Buffer.from(writerFenceContent(cfg)), includeMetadata);
-    run('docker', ['exec', '-u', '0:0', cfg.containers.database, 'mv', '-f',
-      tempInclude, fence.includePath]);
-    const updatedHba = Buffer.concat([
-      Buffer.from(`include '${fence.includePath}'\n`),
-      fence.original,
-    ]);
+    const contents = writerFenceContent(cfg);
+    const updatedHba = Buffer.concat([Buffer.from(contents), fence.original]);
     writeDatabaseFile(cfg, hbaPath, updatedHba, fence.metadata);
-    reloadWriterFence(cfg, fence, 2, [], verifyEnforcement);
+    reloadWriterFence(cfg, fence, contents.trimEnd().split('\n').length, [], verifyEnforcement);
     return fence;
   } catch (error) {
     try {
@@ -623,8 +618,8 @@ function installDatabaseWriterFence(cfg, { verifyEnforcement = true } = {}) {
 
 function updateDatabaseWriterFence(cfg, fence, addresses, { verifyEnforcement = true } = {}) {
   const contents = writerFenceContent(cfg, addresses);
-  writeDatabaseFile(cfg, fence.includePath, Buffer.from(contents),
-    { ...fence.metadata, mode: 0o600 });
+  const updatedHba = Buffer.concat([Buffer.from(contents), fence.original]);
+  writeDatabaseFile(cfg, fence.hbaPath, updatedHba, fence.metadata);
   reloadWriterFence(cfg, fence, contents.trimEnd().split('\n').length, addresses, verifyEnforcement);
 }
 
@@ -678,7 +673,6 @@ function containerDatabaseAddresses(cfg, container) {
 
 function restoreDatabaseWriterFence(cfg, fence) {
   writeDatabaseFile(cfg, fence.hbaPath, fence.original, fence.metadata);
-  run('docker', ['exec', '-u', '0:0', cfg.containers.database, 'rm', '-f', fence.includePath]);
   if (databaseQuery(cfg, 'SELECT pg_reload_conf();', 'postgres') !== 't') {
     die('PostgreSQL did not confirm restoration of its original HBA file');
   }
@@ -1583,8 +1577,12 @@ function restoreDryRun(values, lockHeld = false) {
       }
     }
     const sqliteBackup = path.join(cronTarget, 'cron.sqlite3.backup');
-    const sqliteCheck = spawnSync('sqlite3', [sqliteBackup, 'PRAGMA integrity_check;'],
-      { encoding: 'utf8', timeout: 120000 });
+    const sqliteCheck = spawnSync(process.execPath, ['-e',
+      "const { DatabaseSync } = require('node:sqlite'); " +
+        `const db = new DatabaseSync(process.argv[1], { readOnly: true }); ` +
+        "try { process.stdout.write(db.prepare('PRAGMA integrity_check').all()" +
+        ".map(row => row.integrity_check).join('\\n')); } finally { db.close(); }",
+      sqliteBackup], { encoding: 'utf8', timeout: 120000 });
     if (sqliteCheck.error || sqliteCheck.status !== 0 || (sqliteCheck.stdout || '').trim() !== 'ok') {
       die('Disposable cron SQLite integrity validation failed');
     }

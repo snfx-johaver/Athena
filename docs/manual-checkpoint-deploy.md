@@ -13,8 +13,9 @@ Run on the Linux deployment host with:
 - Root or equivalent host privileges for Docker inspection and PostgreSQL HBA
   fencing, complete `lsof` inventory, bind-file metadata and private checkpoint
   capture.
-- `sqlite3` CLI for SQLite's online `.backup` and `PRAGMA integrity_check`, plus
-  `lsof` for a host-process open-file inventory.
+- `sqlite3` CLI for SQLite's online `.backup`; Node's built-in `node:sqlite`
+  performs the read-only `PRAGMA integrity_check`. `lsof` provides the
+  host-process open-file inventory.
 - Docker access to the already-running app, operator, Kometa, Gateway and
   database containers; the pinned archive-helper image must already be loaded.
 - Enough private storage for five saved images, a PostgreSQL custom-format

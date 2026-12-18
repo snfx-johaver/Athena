@@ -239,14 +239,15 @@ function runLinuxDockerControls(paths) {
     let ready = false;
     for (let attempt = 0; attempt < 120 && !ready; attempt++) {
       try {
-        execFileSync('docker', ['exec', container, 'pg_isready', '-U', 'postgres', '-d', 'athena'],
+        execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
+          '-d', 'athena', '-At', '-v', 'ON_ERROR_STOP=1', '-c', 'SELECT 1;'],
           { stdio: 'ignore', timeout: 10000 });
         ready = true;
       } catch {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
       }
     }
-    assert(ready, 'disposable PostgreSQL control became ready');
+    assert(ready, 'disposable PostgreSQL database became queryable');
     try {
       execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres', '-d', 'athena',
         '-v', 'ON_ERROR_STOP=1', '-c',
@@ -330,9 +331,14 @@ function runLinuxDockerControls(paths) {
       fs.linkSync(path.join(imageDir, 'postgres.tar'), path.join(checkpointDir, archive));
     }
 
-    execFileSync('sqlite3', [path.join(cronDir, 'cron.sqlite3.backup'),
-      'CREATE TABLE cron_jobs (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO cron_jobs VALUES (1, "control");'],
-    { stdio: 'ignore' });
+    const { DatabaseSync } = require('node:sqlite');
+    const cronDatabase = new DatabaseSync(path.join(cronDir, 'cron.sqlite3.backup'));
+    try {
+      cronDatabase.exec('CREATE TABLE cron_jobs (id INTEGER PRIMARY KEY, name TEXT); ' +
+        "INSERT INTO cron_jobs VALUES (1, 'control');");
+    } finally {
+      cronDatabase.close();
+    }
     const cronSqlite = 'cron-sqlite.tar.gz';
     tar(['-czf', path.join(checkpointDir, cronSqlite), '--numeric-owner', '--xattrs', '--acls',
       '-C', cronDir, 'cron.sqlite3.backup']);
