@@ -184,12 +184,18 @@ alone never opt an agent in or switch its model. Frontier fallbacks are rejected
 <private-options.json>` checks a candidate without printing its contents.
 For retirement evidence, use `npm run check:model-source -- --retirement
 --config <resolved-private-config.json> --compose <rendered-compose.yml>
---env <private-runtime-env>` and repeat `--compose` and `--env` for every
-relevant input. Include resolved native configuration, rendered Compose and
-the effective environments of all relevant services; keep these files private.
-The retirement mode fails on missing, empty, unreadable or matching inputs
-without printing their paths or values. It checks only the supplied files: a
-pass does not establish that the inventory is complete or that callers stopped.
+--env <private-runtime-env> --input <mounted-service-config>
+--retired-endpoint-source <checkpointed-proxy-env>` and repeat `--compose`,
+`--env` and `--input` for every relevant input. The endpoint source must contain
+the effective `OLLAMA_HOST` value as a private environment file or JSON field;
+the checker compares its host and port against every supplied URL, including
+non-default published ports, without printing the endpoint. Include resolved
+native configuration, rendered Compose, effective environments and mounted
+service configuration such as an MCP proxy's `servers.json`; keep all files
+private. Do not supply the retired endpoint source as a current input. The
+retirement mode fails on missing, empty, unreadable or matching inputs without
+printing their paths or values. It checks only the supplied files: a pass does
+not establish that the inventory is complete or that callers stopped.
 Legacy `main` retains its configured native memory-search setting, including an
 explicitly disabled setting.
 Background thinking is `xhigh`, live thinking `low`, voice always `off`.

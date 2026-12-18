@@ -28,6 +28,37 @@ function assertControls() {
   assert.deepEqual(inspect([{ file: 'lib/control.js', content: 'http://localhost:8080/v1' },
     { file: 'mesh.json', content: '[11434,0.11434,1]' },
     { file: 'integrity.lock', content: 'abcdef11434fedcba' }]), []);
+  const nativeReferences = JSON.stringify({
+    mcp: { servers: { ollama: { url: 'http://proxy:8080' } } },
+    tools: { alsoAllow: ['ollama'] },
+    plugins: { allow: ['ollama'] },
+  });
+  assert.throws(() => assertNoRetiredReferences([nativeReferences]), /Retired backend reference/);
+  assert.throws(() => assertNoRetiredReferences(
+    retirementInputContents('{"servers":{"name":"\\u006fllama"}}', 'servers.json')
+  ), /Retired backend reference/, 'JSON inputs must be checked after parsing escaped values');
+  const retiredAuthorities = endpointAuthoritiesFromPrivateSource(
+    'OLLAMA_HOST=http://host.example:36117\n', 'proxy.env'
+  );
+  assert.throws(() => assertNoRetiredReferences(
+    ['LOCALAI_BASE_URL=http://host.example:36117',
+      'BROWSER_LLM_BASE_URL=http://host.example:36117/v1'], retiredAuthorities
+  ), /Retired backend endpoint/, 'published endpoint matches must not depend on Ollama port defaults');
+  assert.doesNotThrow(() => assertNoRetiredReferences(
+    ['BROWSER_LLM_BASE_URL=http://llama-server:8080/v1'], retiredAuthorities
+  ), 'redirected stock inference endpoints must remain admissible');
+  assert.doesNotThrow(() => assertNoRetiredReferences(
+    ['BROWSER_LLM_BASE_URL=http://host.example:36118/v1'], retiredAuthorities
+  ), 'a different service port on the same host must not be rejected');
+  assert.deepEqual(parseArgs([
+    '--retirement', '--config', 'native.json', '--compose', 'rendered.yml',
+    '--env', 'app.env', '--input', 'mcp-proxy/servers.json',
+    '--retired-endpoint-source', 'checkpoint/proxy.env',
+  ]), {
+    config: 'native.json', options: null, retirement: true,
+    compose: ['rendered.yml'], env: ['app.env'], inputs: ['mcp-proxy/servers.json'],
+    retiredEndpointSource: 'checkpoint/proxy.env',
+  });
 
   const ref = 'github-copilot/coding-fixture';
   const generated = configureV4({ agents: { defaults: {}, entries: { main: {}, grid: {} } },
@@ -63,7 +94,78 @@ function readRetirementJson(file) {
   }
 }
 
-function assertRetirementInputs(config, options, composePaths, envPaths) {
+function retirementInputContents(text, file) {
+  const contents = [text];
+  if (path.extname(file).toLowerCase() === '.json') {
+    try { contents.push(JSON.stringify(JSON.parse(text))); }
+    catch { throw new Error('Invalid private retirement JSON input'); }
+  }
+  return contents;
+}
+
+function endpointAuthority(value, { allowCredentials = false } = {}) {
+  let url;
+  const raw = typeof value === 'string' ? value.trim() : '';
+  try { url = new URL(/^https?:\/\//i.test(raw) ? raw : `http://${raw}`); }
+  catch { throw new Error('Invalid private retirement endpoint source'); }
+  if (!['http:', 'https:'].includes(url.protocol)
+      || (!allowCredentials && (url.username || url.password))) {
+    throw new Error('Invalid private retirement endpoint source');
+  }
+  return `${url.hostname.toLowerCase()}:${url.port || (url.protocol === 'https:' ? '443' : '80')}`;
+}
+
+function endpointAuthoritiesFromPrivateSource(text, file) {
+  const values = [];
+  function visit(value) {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+    } else if (value && typeof value === 'object') {
+      for (const [key, item] of Object.entries(value)) {
+        if (key.toUpperCase() === 'OLLAMA_HOST' && typeof item === 'string') values.push(item);
+        visit(item);
+      }
+    } else if (typeof value === 'string') {
+      const match = /^\s*(?:export\s+)?OLLAMA_HOST\s*=\s*(.*?)\s*$/i.exec(value);
+      if (match) {
+        const raw = match[1].trim();
+        const quoted = /^(['"])(.*)\1$/.exec(raw);
+        values.push((quoted ? quoted[2] : raw).replace(/\s+#.*$/, '').trim());
+      }
+    }
+  }
+  if (path.extname(file).toLowerCase() === '.json') {
+    let parsed;
+    try { parsed = JSON.parse(text); }
+    catch { throw new Error('Invalid private retirement endpoint source'); }
+    visit(parsed);
+  } else {
+    for (const line of text.split(/\r?\n/)) visit(line);
+  }
+  const authorities = new Set(values.filter(Boolean).map(endpointAuthority));
+  if (!authorities.size) throw new Error('Private retirement endpoint source has no OLLAMA_HOST');
+  return authorities;
+}
+
+function assertNoRetiredReferences(contents, retiredAuthorities = new Set()) {
+  if (contents.some(content => forbidden.test(content))) {
+    throw new Error('Retired backend reference found in private retirement inputs');
+  }
+  const endpointPattern = /https?:\/\/[^\s"'`<>]+/gi;
+  for (const content of contents) {
+    for (const match of content.matchAll(endpointPattern)) {
+      const candidate = match[0].replace(/[),.;]+$/, '');
+      let authority;
+      try { authority = endpointAuthority(candidate, { allowCredentials: true }); }
+      catch { continue; }
+      if (retiredAuthorities.has(authority)) {
+        throw new Error('Retired backend endpoint reference found in private retirement inputs');
+      }
+    }
+  }
+}
+
+function assertRetirementInputs(config, options, composePaths, envPaths, inputPaths, retiredEndpointSource) {
   const contents = [config.text, JSON.stringify(config.value)];
   if (options) contents.push(options.text, JSON.stringify(options.value));
   const yaml = require('yaml');
@@ -92,9 +194,18 @@ function assertRetirementInputs(config, options, composePaths, envPaths) {
     if (!content.trim()) throw new Error('A private retirement input is empty');
     contents.push(content);
   }
-  if (contents.some(content => forbidden.test(content))) {
-    throw new Error('Retired backend reference found in private retirement inputs');
+  for (const file of inputPaths) {
+    let content;
+    try { content = fs.readFileSync(file, 'utf8'); }
+    catch { throw new Error('Cannot read a private retirement input'); }
+    if (!content.trim()) throw new Error('A private retirement input is empty');
+    contents.push(...retirementInputContents(content, file));
   }
+  let endpointText;
+  try { endpointText = fs.readFileSync(retiredEndpointSource, 'utf8'); }
+  catch { throw new Error('Cannot read private retirement endpoint source'); }
+  if (!endpointText.trim()) throw new Error('A private retirement input is empty');
+  assertNoRetiredReferences(contents, endpointAuthoritiesFromPrivateSource(endpointText, retiredEndpointSource));
 }
 
 function check(root = path.resolve(__dirname, '..'), configPath, optionsPath, retirement) {
@@ -103,7 +214,8 @@ function check(root = path.resolve(__dirname, '..'), configPath, optionsPath, re
     if (retirement) {
       const config = readRetirementJson(configPath);
       const options = optionsPath ? readRetirementJson(optionsPath) : null;
-      assertRetirementInputs(config, options, retirement.compose, retirement.env);
+      assertRetirementInputs(config, options, retirement.compose, retirement.env, retirement.inputs,
+        retirement.retiredEndpointSource);
       try { assertModelSources(config.value, options?.value?.modelSources); }
       catch { throw new Error('Invalid private model-source configuration'); }
     } else {
@@ -126,29 +238,38 @@ function check(root = path.resolve(__dirname, '..'), configPath, optionsPath, re
     + (retirement ? ' Supplied private retirement inputs passed.' : ' Private retirement inputs were not checked.'));
 }
 
+function parseArgs(args) {
+  let config = null, options = null, retirement = false, retiredEndpointSource = null;
+  const compose = [], env = [], inputs = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--retirement' && !retirement) { retirement = true; continue; }
+    if (!['--config', '--options', '--compose', '--env', '--input', '--retired-endpoint-source'].includes(arg)
+        || !args[i + 1] || args[i + 1].startsWith('--')) throw new Error('Invalid model-source arguments');
+    const value = args[++i];
+    if (arg === '--config' && !config) config = value;
+    else if (arg === '--options' && !options) options = value;
+    else if (arg === '--compose') compose.push(value);
+    else if (arg === '--env') env.push(value);
+    else if (arg === '--input') inputs.push(value);
+    else if (arg === '--retired-endpoint-source' && !retiredEndpointSource) retiredEndpointSource = value;
+    else throw new Error('Invalid model-source arguments');
+  }
+  if ((options && !config)
+      || (retirement && (!config || !compose.length || !env.length || !retiredEndpointSource))
+      || (!retirement && (compose.length || env.length || inputs.length || retiredEndpointSource))) {
+    throw new Error('Invalid model-source arguments');
+  }
+  return { config, options, retirement, compose, env, inputs, retiredEndpointSource };
+}
+
 if (require.main === module) {
   try {
-    const args = process.argv.slice(2);
-    let config, options, retirement = false;
-    const compose = [], env = [];
-    for (let i = 0; i < args.length; i++) {
-      const arg = args[i];
-      if (arg === '--retirement' && !retirement) { retirement = true; continue; }
-      if (!['--config', '--options', '--compose', '--env'].includes(arg)
-          || !args[i + 1] || args[i + 1].startsWith('--')) throw new Error('Invalid model-source arguments');
-      const value = args[++i];
-      if (arg === '--config' && !config) config = value;
-      else if (arg === '--options' && !options) options = value;
-      else if (arg === '--compose') compose.push(value);
-      else if (arg === '--env') env.push(value);
-      else throw new Error('Invalid model-source arguments');
-    }
-    if ((options && !config) || (retirement && (!config || !compose.length || !env.length))
-        || (!retirement && (compose.length || env.length))) {
-      throw new Error('Invalid model-source arguments');
-    }
-    check(undefined, config, options, retirement ? { compose, env } : null);
+    const parsed = parseArgs(process.argv.slice(2));
+    check(undefined, parsed.config, parsed.options, parsed.retirement
+      ? { compose: parsed.compose, env: parsed.env, inputs: parsed.inputs,
+        retiredEndpointSource: parsed.retiredEndpointSource } : null);
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
 
-module.exports = { check, inspect, assertControls };
+module.exports = { check, inspect, assertControls, parseArgs };
