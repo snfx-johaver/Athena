@@ -3,6 +3,7 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -50,20 +51,21 @@ function run(program, args, options = {}) {
     if (options.inputFile) inputFd = fs.openSync(options.inputFile, 'r');
     if (options.outputFile) outputFd = fs.openSync(options.outputFile, 'wx', 0o600);
     const result = spawnSync(program, args, {
-      encoding: 'utf8',
+      encoding: options.raw ? null : 'utf8',
       timeout: options.timeout || 120000,
       maxBuffer: options.maxBuffer || 64 * 1024 * 1024,
       env: options.env || process.env,
       stdio: [
-        inputFd !== undefined ? inputFd : 'ignore',
+        inputFd !== undefined ? inputFd : (options.input !== undefined ? 'pipe' : 'ignore'),
         outputFd !== undefined ? outputFd : (options.capture === false ? 'ignore' : 'pipe'),
         'pipe',
       ],
+      input: options.input,
     });
     if (result.error || result.status !== 0) {
       throw new Error(`${program} failed (${result.error?.code || result.status})`);
     }
-    return (result.stdout || '').trim();
+    return options.raw ? result.stdout : (result.stdout || '').trim();
   } finally {
     if (inputFd !== undefined) fs.closeSync(inputFd);
     if (outputFd !== undefined) fs.closeSync(outputFd);
@@ -184,6 +186,13 @@ function readConfig(file) {
       || value.database.dataDir.split('/').includes('..')
       || !/^[1-9]\d*(?:k|m|g)$/.test(value.database.restoreTmpfsSize || '')
       || !/^[1-9]\d*(?:k|m|g)$/.test(value.database.restoreMemoryLimit || '')
+      || !Array.isArray(value.database.writerContainers) || !value.database.writerContainers.length
+      || value.database.writerContainers.some(container => !writerContainers({ containers: value.containers }).includes(container))
+      || !value.database.writerContainers.includes(value.containers.app)
+      || !Array.isArray(value.database.writerUsers) || !value.database.writerUsers.length
+      || value.database.writerUsers.some(role => typeof role !== 'string'
+        || !/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(role))
+      || !value.database.writerUsers.includes(value.database.user)
       || !Array.isArray(value.database.restoreRoles)
       || new Set(value.database.restoreRoles).size !== value.database.restoreRoles.length
       || value.database.restoreRoles.some(role => typeof role !== 'string'
@@ -275,13 +284,52 @@ function inspectMounts(container) {
 function stopStack(cfg) {
   for (const container of [cfg.containers.gateway, cfg.containers.app,
     cfg.containers.operator, cfg.containers.kometa]) {
-    docker(['stop', container], 300000);
+    stopContainerGracefully(container);
   }
 }
 
-function startStack(cfg) {
-  startContainers([cfg.containers.app, cfg.containers.operator,
-    cfg.containers.kometa, cfg.containers.gateway]);
+function stopContainerGracefully(container, dockerCommand = docker, timeoutMs = 300000) {
+  const initialStatus = dockerCommand(['inspect', '--format', '{{.State.Status}}', container]);
+  if (initialStatus !== 'running') return;
+  dockerCommand(['kill', '--signal', 'SIGTERM', container], 30000);
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const status = dockerCommand(['inspect', '--format', '{{.State.Status}}', container]);
+    if (status !== 'running') return;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+  }
+  die(`Container did not stop after SIGTERM; no forced kill was sent: ${container}`);
+}
+
+function writerContainers(cfg) {
+  return [cfg.containers.app, cfg.containers.operator,
+    cfg.containers.kometa, cfg.containers.gateway];
+}
+
+function captureWriterStates(cfg, dockerCommand = docker) {
+  const states = {};
+  for (const container of writerContainers(cfg)) {
+    const status = dockerCommand(['inspect', '--format', '{{.State.Status}}', container]);
+    if (!['running', 'exited', 'created'].includes(status)) {
+      die(`Cannot safely preserve original writer state: ${container} (${status})`);
+    }
+    states[container] = status === 'running';
+  }
+  return states;
+}
+
+function restoreWriterStates(cfg, states, dockerCommand = docker) {
+  const failures = [];
+  for (const [container, shouldRun] of Object.entries(states)) {
+    try {
+      const running = dockerCommand(['inspect', '--format', '{{.State.Running}}', container]) === 'true';
+      if (running && !shouldRun) stopContainerGracefully(container, dockerCommand);
+      if (!running && shouldRun) dockerCommand(['start', container], 300000);
+    } catch (error) {
+      failures.push(`${container}: ${error.message}`);
+    }
+  }
+  if (failures.length) die(`Unable to restore original writer states: ${failures.join('; ')}`);
 }
 
 function startContainers(containers) {
@@ -373,6 +421,154 @@ function databaseIdentity(cfg) {
   return { name, owner, systemIdentifier };
 }
 
+function databaseQuery(cfg, sql, database = cfg.database.name, dockerCommand = docker) {
+  return dockerCommand(['exec', cfg.containers.database, 'psql', '-X', '-U', cfg.database.adminUser,
+    '-d', database, '-At', '-v', 'ON_ERROR_STOP=1', '-c', sql]);
+}
+
+function assertNoActiveDatabaseTransactions(cfg, dockerCommand = docker) {
+  const sql = `SELECT count(*) FROM pg_stat_activity WHERE datname = '${cfg.database.name}' ` +
+    `AND pid <> pg_backend_pid() AND backend_type = 'client backend' AND (` +
+    `state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL ` +
+    `OR backend_xid IS NOT NULL OR backend_xmin IS NOT NULL);`;
+  if (databaseQuery(cfg, sql, cfg.database.name, dockerCommand) !== '0') {
+    die('Database has active queries or transactions; no writer state was changed');
+  }
+}
+
+function waitForDatabaseDrain(cfg, timeoutMs = 60000, stableMs = 3000, dockerCommand = docker) {
+  const deadline = Date.now() + timeoutMs;
+  let drainedSince = null;
+  while (Date.now() < deadline) {
+    const sql = `SELECT count(*) FROM pg_stat_activity WHERE datname = '${cfg.database.name}' ` +
+      `AND pid <> pg_backend_pid() AND backend_type = 'client backend';`;
+    const count = databaseQuery(cfg, sql, cfg.database.name, dockerCommand);
+    if (count === '0') {
+      drainedSince ??= Date.now();
+      if (Date.now() - drainedSince >= stableMs) return;
+    } else {
+      drainedSince = null;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+  }
+  die('Database client sessions did not drain; no session was terminated or disconnected');
+}
+
+function writerFenceContent(cfg, addresses = []) {
+  const lines = [];
+  for (const address of [...new Set(addresses)]) {
+    const [ip, prefix] = address.split('/');
+    const maxPrefix = net.isIP(ip) === 4 ? 32 : net.isIP(ip) === 6 ? 128 : 0;
+    if (!maxPrefix || Number(prefix) !== maxPrefix) die('Writer fence requires exact container IP addresses');
+    for (const user of cfg.database.writerUsers) {
+      lines.push(`host ${cfg.database.name} ${user} ${address} trust`);
+    }
+  }
+  lines.push(
+    `host ${cfg.database.name} all 0.0.0.0/0 reject`,
+    `host ${cfg.database.name} all ::/0 reject`,
+  );
+  return `${lines.join('\n')}\n`;
+}
+
+function writeDatabaseFile(cfg, file, bytes, metadata) {
+  const tempFile = `${file}.athena-tmp-${crypto.randomUUID()}`;
+  const baseArgs = ['exec', '-u', '0:0', cfg.containers.database];
+  run('docker', ['exec', '-u', '0:0', '-i', cfg.containers.database,
+    'sh', '-c', 'cat > "$1"', 'sh', tempFile],
+    { input: bytes, timeout: 30000 });
+  run('docker', [...baseArgs, 'chown', `${metadata.uid}:${metadata.gid}`, tempFile]);
+  run('docker', [...baseArgs, 'chmod', metadata.mode.toString(8), tempFile]);
+  run('docker', [...baseArgs, 'mv', '-f', tempFile, file]);
+}
+
+function reloadWriterFence(cfg, fence, expectedRules) {
+  if (databaseQuery(cfg, 'SELECT pg_reload_conf();', 'postgres') !== 't') {
+    die('PostgreSQL did not confirm writer-fence reload');
+  }
+  const escapedPath = fence.includePath.replaceAll("'", "''");
+  const errors = databaseQuery(cfg,
+    `SELECT count(*) FROM pg_hba_file_rules WHERE file_name = '${escapedPath}' AND error IS NOT NULL;`,
+    'postgres');
+  const rules = databaseQuery(cfg,
+    `SELECT count(*) FROM pg_hba_file_rules WHERE file_name = '${escapedPath}' AND error IS NULL;`,
+    'postgres');
+  if (errors !== '0' || rules !== String(expectedRules)) {
+    die('PostgreSQL writer-fence rules failed verification');
+  }
+}
+
+function installDatabaseWriterFence(cfg) {
+  const hbaPath = databaseQuery(cfg, 'SHOW hba_file;', 'postgres');
+  if (!/^\/[A-Za-z0-9._/-]+$/.test(hbaPath)) die('PostgreSQL HBA path is not a safe absolute path');
+  const metadataText = docker(['exec', '-u', '0:0', cfg.containers.database, 'stat', '-c',
+    '%F:%a:%u:%g', hbaPath]);
+  const match = metadataText.match(/^regular file:(\d+):(\d+):(\d+)$/);
+  if (!match) die('PostgreSQL HBA configuration must be a regular file');
+  const fence = {
+    hbaPath,
+    includePath: `${hbaPath}.athena-deploy-fence`,
+    metadata: { mode: Number.parseInt(match[1], 8), uid: match[2], gid: match[3] },
+    original: run('docker', ['exec', '-u', '0:0', cfg.containers.database, 'cat', hbaPath],
+      { raw: true }),
+  };
+  const existingFence = spawnSync('docker',
+    ['exec', '-u', '0:0', cfg.containers.database, 'test', '-e', fence.includePath],
+    { encoding: 'utf8', timeout: 30000 });
+  if (existingFence.error || ![0, 1].includes(existingFence.status)) {
+    die('Unable to verify that no stale PostgreSQL writer fence exists');
+  }
+  if (existingFence.status === 0 || fence.original.includes(fence.includePath)) {
+    die('A stale PostgreSQL writer fence requires manual recovery before deployment');
+  }
+  const tempInclude = `${fence.includePath}.athena-tmp-${crypto.randomUUID()}`;
+  const includeMetadata = { ...fence.metadata, mode: 0o600 };
+  writeDatabaseFile(cfg, tempInclude, Buffer.from(writerFenceContent(cfg)), includeMetadata);
+  run('docker', ['exec', '-u', '0:0', cfg.containers.database, 'mv', '-f',
+    tempInclude, fence.includePath]);
+  const updatedHba = Buffer.concat([
+    Buffer.from(`include '${fence.includePath}'\n`),
+    fence.original,
+  ]);
+  writeDatabaseFile(cfg, hbaPath, updatedHba, fence.metadata);
+  reloadWriterFence(cfg, fence, 2);
+  return fence;
+}
+
+function updateDatabaseWriterFence(cfg, fence, addresses) {
+  writeDatabaseFile(cfg, fence.includePath, Buffer.from(writerFenceContent(cfg, addresses)),
+    { ...fence.metadata, mode: 0o600 });
+  reloadWriterFence(cfg, fence, new Set(addresses).size * cfg.database.writerUsers.length + 2);
+}
+
+function containerDatabaseAddresses(cfg, container) {
+  const databaseNetworks = JSON.parse(docker(['inspect', '--format',
+    '{{json .NetworkSettings.Networks}}', cfg.containers.database]));
+  const containerNetworks = JSON.parse(docker(['inspect', '--format',
+    '{{json .NetworkSettings.Networks}}', container]));
+  const addresses = [];
+  for (const [network, database] of Object.entries(databaseNetworks || {})) {
+    const client = containerNetworks?.[network];
+    if (!client) continue;
+    for (const address of [client.IPAddress, client.GlobalIPv6Address]) {
+      if (!address) continue;
+      const version = net.isIP(address);
+      if (!version) die(`Invalid database client network address: ${container}`);
+      addresses.push(`${address}/${version === 4 ? 32 : 128}`);
+    }
+  }
+  if (!addresses.length) die(`Database writer has no directly shared Docker network: ${container}`);
+  return [...new Set(addresses)];
+}
+
+function restoreDatabaseWriterFence(cfg, fence) {
+  writeDatabaseFile(cfg, fence.hbaPath, fence.original, fence.metadata);
+  run('docker', ['exec', '-u', '0:0', cfg.containers.database, 'rm', '-f', fence.includePath]);
+  if (databaseQuery(cfg, 'SELECT pg_reload_conf();', 'postgres') !== 't') {
+    die('PostgreSQL did not confirm restoration of its original HBA file');
+  }
+}
+
 function assertCheckpointDatabaseIdentity(checkpointDatabase, cfg, liveIdentity) {
   if (checkpointDatabase.name !== cfg.database.name
       || checkpointDatabase.owner !== cfg.database.owner
@@ -383,110 +579,13 @@ function assertCheckpointDatabaseIdentity(checkpointDatabase, cfg, liveIdentity)
   }
 }
 
-function getDatabaseNetworks(cfg, dockerCommand = docker) {
-  const mode = dockerCommand(['inspect', '--format', '{{.HostConfig.NetworkMode}}', cfg.containers.database]);
-  if (mode === 'host' || mode.startsWith('container:') || mode.startsWith('service:')) {
-    die(`Database network mode cannot be isolated safely: ${mode}`);
-  }
-  const networks = JSON.parse(dockerCommand(['inspect', '--format',
-    '{{json .NetworkSettings.Networks}}', cfg.containers.database]));
-  if (!networks || typeof networks !== 'object' || Array.isArray(networks)) {
-    die('Unable to inventory database network attachments');
-  }
-  return Object.entries(networks).map(([name, settings]) => {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(name) || !settings
-        || !Array.isArray(settings.Aliases || []) || !Array.isArray(settings.Links || [])
-        || (settings.Links || []).length || (settings.DriverOpts && Object.keys(settings.DriverOpts).length)
-        || (settings.GwPriority !== undefined && !Number.isInteger(settings.GwPriority))) {
-      die(`Database network cannot be restored exactly: ${name}`);
-    }
-    const ipam = settings.IPAMConfig || {};
-    for (const key of ['IPv4Address', 'IPv6Address']) {
-      if (ipam[key] !== undefined && typeof ipam[key] !== 'string') {
-        die(`Database network has invalid static address metadata: ${name}`);
-      }
-    }
-    const aliases = [...new Set([...(settings.Aliases || []), ...(settings.DNSNames || [])])];
-    return {
-      name,
-      aliases,
-      ipv4: ipam.IPv4Address || settings.IPAddress,
-      ipv6: ipam.IPv6Address || settings.GlobalIPv6Address,
-      mac: ipam.MacAddress || settings.MacAddress,
-      gwPriority: settings.GwPriority || 0,
-    };
-  });
-}
-
-function connectDatabaseNetworks(cfg, networks, dockerCommand = docker) {
-  const errors = [];
-  for (const network of networks) {
-    try {
-      const args = ['network', 'connect'];
-      for (const alias of network.aliases) args.push('--alias', alias);
-      if (network.ipv4) args.push('--ip', network.ipv4);
-      if (network.ipv6) args.push('--ip6', network.ipv6);
-      if (network.mac) args.push('--mac-address', network.mac);
-      if (network.gwPriority) args.push('--gw-priority', String(network.gwPriority));
-      args.push(network.name, cfg.containers.database);
-      dockerCommand(args);
-    } catch (error) {
-      errors.push(`${network.name}: ${error.message}`);
-    }
-  }
-  const current = JSON.parse(dockerCommand(['inspect', '--format',
-    '{{json .NetworkSettings.Networks}}', cfg.containers.database]));
-  const currentNames = Object.keys(current || {});
-  const expectedNames = networks.map(network => network.name);
-  const mismatched = networks.some(network => {
-    const actual = current?.[network.name];
-    return !actual || network.aliases.some(alias => !(actual.Aliases || []).includes(alias))
-      || (network.ipv4 && actual.IPAddress !== network.ipv4)
-      || (network.ipv6 && actual.GlobalIPv6Address !== network.ipv6)
-      || (network.mac && actual.MacAddress?.toLowerCase() !== network.mac.toLowerCase());
-  });
-  if (errors.length || currentNames.length !== expectedNames.length
-      || expectedNames.some(name => !currentNames.includes(name)) || mismatched) {
-    die(`Unable to restore database network attachments: ${errors.join('; ') || 'verification mismatch'}`);
-  }
-}
-
-function isolateDatabaseNetworks(cfg, dockerCommand = docker) {
-  const networks = getDatabaseNetworks(cfg, dockerCommand);
-  if (!networks.length) return networks;
-  try {
-    for (const { name } of networks) {
-      dockerCommand(['network', 'disconnect', '--force', name, cfg.containers.database]);
-    }
-    const current = JSON.parse(dockerCommand(['inspect', '--format',
-      '{{json .NetworkSettings.Networks}}', cfg.containers.database]));
-    if (Object.keys(current || {}).length) die('Database remains connected to a network during checkpoint');
-  } catch (error) {
-    const current = JSON.parse(dockerCommand(['inspect', '--format',
-      '{{json .NetworkSettings.Networks}}', cfg.containers.database]));
-    const recoveryNetworks = networks.filter(network => !Object.hasOwn(current || {}, network.name));
-    if (recoveryNetworks.length) connectDatabaseNetworks(cfg, recoveryNetworks, dockerCommand);
-    throw error;
-  }
-  return networks;
-}
-
 function dbQuiescence(cfg) {
   const sql = `SELECT count(*) FROM pg_stat_activity ` +
     `WHERE datname = '${cfg.database.name}' AND pid <> pg_backend_pid() ` +
     `AND backend_type = 'client backend';`;
   const result = docker(['exec', cfg.containers.database, 'psql', '-X', '-U', cfg.database.adminUser,
     '-d', cfg.database.name, '-At', '-v', 'ON_ERROR_STOP=1', '-c', sql]);
-  if (result !== '0') die('Database still has client connections after network isolation');
-}
-
-function terminateDatabaseClients(cfg) {
-  const sql = `SELECT pg_terminate_backend(pid) FROM pg_stat_activity ` +
-    `WHERE datname = '${cfg.database.name}' AND pid <> pg_backend_pid() ` +
-    `AND backend_type = 'client backend';`;
-  docker(['exec', cfg.containers.database, 'psql', '-X', '-U', cfg.database.adminUser,
-    '-d', cfg.database.name, '-At', '-v', 'ON_ERROR_STOP=1', '-c', sql]);
-  dbQuiescence(cfg);
+  if (result !== '0') die('Database client connections reappeared during the active writer fence');
 }
 
 function assertKometaSharedMounts(cfg, appMounts) {
@@ -746,7 +845,8 @@ function checkpoint(name, cfg, { leaveStopped = false, lockHeld = false } = {}) 
   const dir = path.join(root, name);
   if (fs.existsSync(dir)) die(`Checkpoint already exists: ${dir}`);
 
-  let stopped = false, databaseNetworks = null;
+  const originalWriterStates = captureWriterStates(cfg);
+  let checkpointComplete = false, databaseFence = null;
   try {
     compose(cfg, ['config', '--quiet']);
     verifyNamedVolumeArchive(cfg);
@@ -814,14 +914,14 @@ function checkpoint(name, cfg, { leaveStopped = false, lockHeld = false } = {}) 
       docker(['image', 'inspect', '--format', '{{.Id}}', image]);
     }
 
-    stopped = true;
+    assertNoActiveDatabaseTransactions(cfg);
+    databaseFence = installDatabaseWriterFence(cfg);
+    assertNoActiveDatabaseTransactions(cfg);
     stopStack(cfg);
     assertContainersStopped(cfg);
     verifyNoOtherWriters(cfg, protectedResources);
     verifyNoHostOpenFiles(hostStorageSources.concat(cfg.openclawConfigDir, cfg.cronDb, deploymentSources));
-    databaseNetworks = isolateDatabaseNetworks(cfg);
-    terminateDatabaseClients(cfg);
-    dbQuiescence(cfg);
+    waitForDatabaseDrain(cfg);
     const dbIdentity = databaseIdentity(cfg);
 
     const hashList = [];
@@ -913,12 +1013,15 @@ function checkpoint(name, cfg, { leaveStopped = false, lockHeld = false } = {}) 
     };
     atomicJson(path.join(dir, 'manifest.json'), manifest);
     fsyncDirectory(dir);
-    if (leaveStopped) stopped = false;
+    checkpointComplete = true;
   } finally {
-    if (databaseNetworks) connectDatabaseNetworks(cfg, databaseNetworks);
-    if (stopped) startStack(cfg);
+    if ((!leaveStopped || !checkpointComplete) && databaseFence) {
+      restoreDatabaseWriterFence(cfg, databaseFence);
+      restoreWriterStates(cfg, originalWriterStates);
+    }
   }
   console.log(dir);
+  return { directory: dir, writerStates: originalWriterStates, databaseFence };
 }
 
 function loadManifest(dir) {
@@ -1069,19 +1172,54 @@ function verifySignedRelease(values, cfg) {
   return { release, appArchiveFile, operatorArchiveFile, app, operator };
 }
 
-function checkTarEntries(file, gzip = true) {
-  const entries = run('tar', [gzip ? '-tzf' : '-tf', file], { timeout: 120000 })
-    .split(/\r?\n/).filter(Boolean);
-  const details = run('tar', [gzip ? '-tvzf' : '-tvf', file], { timeout: 120000 })
-    .split(/\r?\n/).filter(Boolean);
+function validateTarEntryPaths(entries, types, file = 'archive') {
   if (!entries.length || entries.some(entry => path.posix.isAbsolute(entry)
       || entry.split('/').includes('..') || entry.includes('\\') || entry.includes('\0'))) {
     die(`Archive contains unsafe or empty paths: ${path.basename(file)}`);
   }
-  if (details.length !== entries.length || details.some(entry => !/^(?:-|d)/.test(entry))) {
+  if (types.length !== entries.length || types.some(type => !['-', 'd', 'l'].includes(type))) {
     die(`Archive contains unsupported file types: ${path.basename(file)}`);
   }
-  return entries;
+  const normalize = entry => path.posix.normalize(entry.replace(/^\.\//, '')).replace(/\/$/, '');
+  const symlinks = entries.filter((entry, index) => types[index] === 'l')
+    .map(normalize).filter(entry => entry && entry !== '.');
+  if (entries.some((entry, index) => {
+    if (types[index] === 'l') return false;
+    const member = normalize(entry);
+    return symlinks.some(link => member.startsWith(`${link}/`));
+  })) {
+    die(`Archive contains a member beneath a symbolic link: ${path.basename(file)}`);
+  }
+  return symlinks;
+}
+
+function inspectTarEntries(file, gzip = true) {
+  const entries = run('tar', [gzip ? '-tzf' : '-tf', file], { timeout: 120000 })
+    .split(/\r?\n/).filter(Boolean);
+  const details = run('tar', [gzip ? '-tvzf' : '-tvf', file], { timeout: 120000 })
+    .split(/\r?\n/).filter(Boolean);
+  const symlinks = validateTarEntryPaths(entries, details.map(entry => entry[0]), file);
+  return { entries, symlinks };
+}
+
+function checkTarEntries(file, gzip = true) {
+  return inspectTarEntries(file, gzip).entries;
+}
+
+function extractTarSafely(file, target, { gzip = true, preserveMetadata = false } = {}) {
+  const { symlinks } = inspectTarEntries(file, gzip);
+  run('tar', [gzip ? '-xzf' : '-xf', file,
+    ...(preserveMetadata ? ['--same-owner', '--same-permissions'] : ['--no-same-owner', '--no-same-permissions']),
+    '-C', target], { timeout: 900000 });
+  for (const member of symlinks) {
+    const linkPath = path.join(target, ...member.split('/'));
+    let stat;
+    try { stat = fs.lstatSync(linkPath); }
+    catch { die(`Archive symbolic link was not preserved: ${member}`); }
+    if (!stat.isSymbolicLink()) die(`Archive symbolic link was not preserved: ${member}`);
+    fs.readlinkSync(linkPath);
+  }
+  return symlinks;
 }
 
 function persistActiveImageSelection(cfg, images, composeCommand = compose) {
@@ -1106,6 +1244,74 @@ function persistActiveImageSelection(cfg, images, composeCommand = compose) {
   }
 }
 
+function stopDisposableMigrationRunner(cfg, container) {
+  const inspection = spawnSync('docker',
+    ['inspect', '--format', '{{.State.Running}}', container], { encoding: 'utf8', timeout: 30000 });
+  if (inspection.status === 0 && inspection.stdout.trim() === 'true') {
+    stopContainerGracefully(container);
+  } else if (inspection.status !== 0
+      && !/No such (?:object|container)/i.test(inspection.stderr || '')) {
+    die('Unable to verify disposable migration runner state');
+  }
+  const removed = spawnSync('docker', ['inspect', container], { encoding: 'utf8', timeout: 30000 });
+  if (removed.status !== 1 || !/No such (?:object|container)/i.test(removed.stderr || '')) {
+    die('Disposable migration runner cleanup could not be verified');
+  }
+}
+
+function runMigrationUnderWriterFence(cfg, fence) {
+  const container = `athena-migrate-${crypto.randomUUID()}`;
+  let created = false;
+  try {
+    compose(cfg, ['run', '-d', '--rm', '--no-deps', '--name', container,
+      '--entrypoint', 'node', cfg.services.migration,
+      '-e', 'setInterval(() => {}, 2147483647)'], 300000);
+    created = true;
+    if (docker(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
+      die('Disposable migration runner did not remain available');
+    }
+    const addresses = containerDatabaseAddresses(cfg, container);
+    updateDatabaseWriterFence(cfg, fence, addresses);
+    docker(['exec', container, cfg.migration.entrypoint, ...cfg.migration.args], 900000);
+  } finally {
+    if (created) stopDisposableMigrationRunner(cfg, container);
+    updateDatabaseWriterFence(cfg, fence, []);
+  }
+}
+
+function startDeployWriters(cfg, signed, fence) {
+  const allowedAddresses = new Set();
+  const updateAllowedWriters = container => {
+    if (!cfg.database.writerContainers.includes(container)) return;
+    for (const address of containerDatabaseAddresses(cfg, container)) allowedAddresses.add(address);
+    updateDatabaseWriterFence(cfg, fence, [...allowedAddresses]);
+  };
+  compose(cfg, ['up', '-d', '--no-deps', '--no-build', '--force-recreate', cfg.services.app], 900000);
+  updateAllowedWriters(cfg.containers.app);
+
+  if (signed.operator) {
+    compose(cfg, ['up', '-d', '--no-deps', '--no-build', '--force-recreate',
+      cfg.services.operator], 900000);
+  } else if (docker(['inspect', '--format', '{{.State.Running}}', cfg.containers.operator]) !== 'true') {
+    docker(['start', cfg.containers.operator], 300000);
+  }
+  updateAllowedWriters(cfg.containers.operator);
+
+  for (const key of ['kometa', 'gateway']) {
+    const container = cfg.containers[key];
+    if (docker(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
+      docker(['start', container], 300000);
+    }
+    updateAllowedWriters(container);
+  }
+  for (const container of writerContainers(cfg)) {
+    if (docker(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
+      die(`Required deployment writer did not start: ${container}`);
+    }
+  }
+  waitHealthy(cfg.containers.app);
+}
+
 function deploy(values, lockHeld = false) {
   if (values.yes !== true) die('Deploy requires --yes; no production action runs by default');
   const cfg = readConfig(values.config);
@@ -1125,10 +1331,11 @@ function deploy(values, lockHeld = false) {
     imageRefs.operator = operatorRef;
   }
 
-  let checkpointCompleted = false, imageSelectionChangeAttempted = false, migrationStarted = false;
+  let checkpointCompleted = false, checkpointState = null;
+  let imageSelectionChangeAttempted = false, migrationStarted = false;
   let composeDeploymentStarted = false, verified = false;
   try {
-    checkpoint(checkpointName, cfg, { leaveStopped: true, lockHeld: true });
+    checkpointState = checkpoint(checkpointName, cfg, { leaveStopped: true, lockHeld: true });
     checkpointCompleted = true;
     restoreDryRun({ config: values.config, positional: checkpointName }, true);
     docker(['load', '--input', signed.appArchiveFile], 900000);
@@ -1147,18 +1354,13 @@ function deploy(values, lockHeld = false) {
     persistActiveImageSelection(cfg, imageRefs);
     if (release.migrationRequired) {
       migrationStarted = true;
-      compose(cfg, ['run', '--rm', '--no-deps', '--name',
-        `athena-migrate-${crypto.randomUUID()}`, '--entrypoint', cfg.migration.entrypoint,
-        cfg.services.migration, ...cfg.migration.args], 900000);
+      runMigrationUnderWriterFence(cfg, checkpointState.databaseFence);
     }
-    const deployServices = [cfg.services.app];
-    if (imageRefs.operator) deployServices.push(cfg.services.operator);
     composeDeploymentStarted = true;
-    compose(cfg, ['up', '-d', '--no-deps', '--no-build', '--force-recreate', ...deployServices], 900000);
+    startDeployWriters(cfg, signed, checkpointState.databaseFence);
 
     const runningAppImage = docker(['inspect', '--format', '{{.Image}}', cfg.containers.app]);
     if (runningAppImage !== signed.app.imageId) die('Running app image differs from the signed image identity');
-    waitHealthy(cfg.containers.app);
     const runningVersion = docker(['exec', cfg.containers.app, 'node', '-p',
       "require('/app/package.json').version"]);
     if (runningVersion !== release.version) die('Running app package version differs from signed release');
@@ -1172,6 +1374,7 @@ function deploy(values, lockHeld = false) {
         die(`${key} container did not start after deployment`);
       }
     }
+    restoreDatabaseWriterFence(cfg, checkpointState.databaseFence);
     verified = true;
     console.log(`Deployment verified at version ${release.version}; checkpoint ${checkpointName}`);
   } finally {
@@ -1181,7 +1384,15 @@ function deploy(values, lockHeld = false) {
         catch (error) { console.error(`Unable to stop writers after unverified deployment: ${error.message}`); }
       }
       if (checkpointCompleted) {
-        if (!imageSelectionChangeAttempted && !migrationStarted && !composeDeploymentStarted) startStack(cfg);
+        if (!imageSelectionChangeAttempted && !migrationStarted && !composeDeploymentStarted) {
+          restoreDatabaseWriterFence(cfg, checkpointState.databaseFence);
+          restoreWriterStates(cfg, checkpointState.writerStates);
+        } else {
+          try { updateDatabaseWriterFence(cfg, checkpointState.databaseFence, []); }
+          catch (error) {
+            console.error(`Unable to re-close the database writer fence: ${error.message}`);
+          }
+        }
       }
     }
   }
@@ -1216,10 +1427,8 @@ function restoreDryRun(values, lockHeld = false) {
 
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-restore-dry-run-'));
   const dbContainer = `athena-restore-dry-run-${crypto.randomUUID()}`;
-  const passwordFile = path.join(temp, 'pg-password');
   let createAttempted = false;
   try {
-    fs.writeFileSync(passwordFile, crypto.randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' });
     assertRestoreMemory(cfg.database.restoreTmpfsSize, cfg.database.restoreMemoryLimit, os.freemem());
     const imageArchives = [
       ['app', 'app-image.tar'], ['operator', 'operator-image.tar'],
@@ -1239,21 +1448,17 @@ function restoreDryRun(values, lockHeld = false) {
     for (const mount of manifest.writable) {
       const target = path.join(temp, 'mounts', mount.destination.slice(1).replaceAll('/', '__'));
       fs.mkdirSync(target, { recursive: true });
-      run('tar', ['-xzf', path.join(dir, mount.archive), '--no-same-owner', '--no-same-permissions',
-        '-C', target], { timeout: 900000 });
+      extractTarSafely(path.join(dir, mount.archive), target);
     }
     const configTarget = path.join(temp, 'openclaw');
     const cronTarget = path.join(temp, 'cron');
     fs.mkdirSync(configTarget, { recursive: true });
     fs.mkdirSync(cronTarget, { recursive: true });
-    run('tar', ['-xzf', path.join(dir, manifest.openclawConfig), '--no-same-owner',
-      '--no-same-permissions', '-C', configTarget], { timeout: 900000 });
-    run('tar', ['-xzf', path.join(dir, manifest.cronSqlite), '--no-same-owner',
-      '--no-same-permissions', '-C', cronTarget], { timeout: 900000 });
+    extractTarSafely(path.join(dir, manifest.openclawConfig), configTarget);
+    extractTarSafely(path.join(dir, manifest.cronSqlite), cronTarget);
     const deploymentTarget = path.join(temp, 'deployment');
     fs.mkdirSync(deploymentTarget, { recursive: true });
-    run('tar', ['-xzf', deploymentArchive, '--same-owner', '--same-permissions',
-      '-C', deploymentTarget], { timeout: 900000 });
+    extractTarSafely(deploymentArchive, deploymentTarget, { preserveMetadata: true });
     for (const file of manifest.deploymentFiles) {
       const restored = path.join(deploymentTarget, ...file.archivePath.split('/'));
       const stat = fs.lstatSync(restored);
@@ -1273,10 +1478,9 @@ function restoreDryRun(values, lockHeld = false) {
     createAttempted = true;
     docker(['run', '-d', '--network', 'none', '--name', dbContainer,
       '--rm', '--memory', cfg.database.restoreMemoryLimit,
-      '--mount', `type=bind,source=${passwordFile},target=/run/secrets/pg-password,readonly`,
-      '-e', 'POSTGRES_PASSWORD_FILE=/run/secrets/pg-password',
       '-e', `POSTGRES_USER=${cfg.database.adminUser}`,
       '-e', 'POSTGRES_DB=postgres',
+      '-e', 'POSTGRES_HOST_AUTH_METHOD=trust',
       '--tmpfs', `${cfg.database.dataDir}:rw,nosuid,nodev,size=${cfg.database.restoreTmpfsSize}`, dbImage], 300000);
     let ready = false;
     for (let attempt = 0; attempt < 60 && !ready; attempt++) {
@@ -1349,9 +1553,12 @@ if (require.main === module) {
 module.exports = {
   REQUIRED_DESTINATIONS, parseArgs, readConfig, sha256File, loadManifest,
   verifyArchiveFile, verifySignedRelease, dockerSaveImageId, checkTarEntries,
-  persistActiveImageSelection, archiveDeploymentFiles, restoreDryRun,
-  dbQuiescence, terminateDatabaseClients, getDatabaseNetworks,
-  connectDatabaseNetworks, isolateDatabaseNetworks, verifyNoOtherWriters,
+  validateTarEntryPaths, extractTarSafely, persistActiveImageSelection,
+  archiveDeploymentFiles, restoreDryRun, dbQuiescence,
+  assertNoActiveDatabaseTransactions, waitForDatabaseDrain, writerFenceContent,
+  installDatabaseWriterFence, updateDatabaseWriterFence, restoreDatabaseWriterFence,
+  containerDatabaseAddresses, verifyNoOtherWriters,
+  writerContainers, captureWriterStates, restoreWriterStates, stopContainerGracefully,
   assertCheckpointDatabaseIdentity, assertNodeVersion, isPrivateConfigMode, parseLsofPids,
   lsofPids, verifyNoHostOpenFiles,
   resourceKey, mountsConflict, archiveMount, assertGatewayConfigMount,

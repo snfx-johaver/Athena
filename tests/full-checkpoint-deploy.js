@@ -9,10 +9,13 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const {
   REQUIRED_DESTINATIONS, parseArgs, readConfig, sha256File, loadManifest,
   verifySignedRelease, dockerSaveImageId, checkTarEntries, mountsConflict,
-  persistActiveImageSelection, archiveDeploymentFiles, restoreDryRun,
+  persistActiveImageSelection, archiveDeploymentFiles, restoreDryRun, extractTarSafely,
+  validateTarEntryPaths, captureWriterStates, restoreWriterStates, writerFenceContent,
   assertCheckpointDatabaseIdentity, assertNodeVersion, isPrivateConfigMode,
-  parseLsofPids, getDatabaseNetworks, isolateDatabaseNetworks, connectDatabaseNetworks,
-  lsofArguments, archiveMount, verifyNamedVolumeArchive,
+  assertNoActiveDatabaseTransactions, installDatabaseWriterFence,
+  updateDatabaseWriterFence, restoreDatabaseWriterFence,
+  parseLsofPids, lsofArguments, archiveMount, verifyNamedVolumeArchive,
+  stopContainerGracefully,
 } = require('../scripts/full-checkpoint-deploy.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-checkpoint-test-'));
@@ -121,6 +124,8 @@ function makeConfig(root) {
       restoreTmpfsSize: '512m',
       restoreMemoryLimit: '1g',
       restoreRoles: ['athena', 'postgres'],
+      writerContainers: ['app-test'],
+      writerUsers: ['athena'],
     },
     images: {
       appRepository: 'example.test/athena/app',
@@ -237,10 +242,36 @@ function runLinuxDockerControls(paths) {
       '-d', 'athena', '-At', '-c', 'SELECT system_identifier::text FROM pg_control_system();'],
     { encoding: 'utf8' }).trim();
     assert.match(systemIdentifier, /^\d+$/, 'disposable database system identifier is measured');
+    const fence = installDatabaseWriterFence(paths.config);
+    const blockedConnection = spawnSync('docker', ['exec', container, 'psql', '-X',
+      '-h', '127.0.0.1', '-U', 'athena', '-d', 'athena', '-At', '-c', 'SELECT 1;'],
+    { encoding: 'utf8', timeout: 30000 });
+    assert.notEqual(blockedConnection.status, 0, 'unlisted TCP clients are rejected by the writer fence');
+    assert.match(blockedConnection.stderr || '', /pg_hba\.conf/i);
+    updateDatabaseWriterFence(paths.config, fence, ['127.0.0.1/32']);
+    assert.equal(execFileSync('docker', ['exec', container, 'psql', '-X', '-h', '127.0.0.1',
+      '-U', 'athena', '-d', 'athena', '-At', '-c', 'SELECT 1;'], { encoding: 'utf8' }).trim(),
+    '1', 'the fence admits only the explicitly allowed writer address');
+    restoreDatabaseWriterFence(paths.config, fence);
+
+    execFileSync('docker', ['exec', '-d', container, 'psql', '-X', '-h', '127.0.0.1',
+      '-U', 'athena', '-d', 'athena', '-c', 'SELECT pg_sleep(3);'], { encoding: 'utf8' });
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    assert.throws(() => assertNoActiveDatabaseTransactions(paths.config),
+      /active queries or transactions/, 'active client work blocks checkpointing');
+    const activeQuery = execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
+      '-d', 'athena', '-At', '-c',
+      "SELECT count(*) FROM pg_stat_activity WHERE datname = 'athena' AND query LIKE 'SELECT pg_sleep%' AND state = 'active';"],
+    { encoding: 'utf8' }).trim();
+    assert.equal(activeQuery, '1', 'the rejected quiescence check does not terminate an active client');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+    assertNoActiveDatabaseTransactions(paths.config);
+
     const dump = execFileSync('docker', ['exec', container, 'pg_dump', '-U', 'postgres', '-d', 'athena', '-Fc']);
     fs.writeFileSync(path.join(checkpointDir, 'database.dump'), dump, { mode: 0o600 });
     execFileSync('docker', ['save', '--output', path.join(imageDir, 'postgres.tar'), image], { stdio: 'ignore' });
     const imageId = dockerSaveImageId(path.join(imageDir, 'postgres.tar'));
+    execFileSync('docker', ['load', '--input', path.join(imageDir, 'postgres.tar')], { stdio: 'ignore' });
     const imageArchives = ['app-image.tar', 'operator-image.tar', 'kometa-image.tar',
       'gateway-image.tar', 'database-image.tar'];
     for (const archive of imageArchives) {
@@ -328,6 +359,51 @@ try {
   assert.deepEqual(parseArgs(['checkpoint', '--config', '/tmp/reviewed.json', '--yes', 'snapshot']),
     { command: 'checkpoint', values: { config: '/tmp/reviewed.json', yes: true, positional: 'snapshot' } });
   assert.throws(() => parseArgs(['deploy', '--yes', '--yes']), /Duplicate option/);
+
+  const writerConfig = {
+    containers: { app: 'app', operator: 'operator', kometa: 'kometa', gateway: 'gateway' },
+  };
+  const writerStates = new Map([
+    ['app', 'running'], ['operator', 'exited'], ['kometa', 'running'], ['gateway', 'exited'],
+  ]);
+  const writerDocker = args => {
+    if (args[0] === 'inspect') return args[1] === '--format'
+      && args[2] === '{{.State.Status}}' ? writerStates.get(args[3]) === 'running' ? 'running' : 'exited'
+        : String(writerStates.get(args[3]) === 'running');
+    if (args[0] === 'stop') { writerStates.set(args[1], 'exited'); return args[1]; }
+    if (args[0] === 'kill' && args[1] === '--signal') {
+      assert.equal(args[2], 'SIGTERM', 'writer shutdown requests only graceful SIGTERM');
+      writerStates.set(args[3], 'exited');
+      return args[3];
+    }
+    if (args[0] === 'start') { writerStates.set(args[1], 'running'); return args[1]; }
+    throw new Error(`Unexpected writer control: ${args.join(' ')}`);
+  };
+  const originalWriterStates = captureWriterStates(writerConfig, writerDocker);
+  writerStates.set('app', 'exited');
+  writerStates.set('operator', 'running');
+  restoreWriterStates(writerConfig, originalWriterStates, writerDocker);
+  assert.deepEqual(Object.fromEntries(writerStates), {
+    app: 'running', operator: 'exited', kometa: 'running', gateway: 'exited',
+  }, 'failure cleanup restores each writer to its exact original running state');
+  const signals = [];
+  stopContainerGracefully('signal-control', args => {
+    signals.push(args);
+    if (args[0] === 'inspect') return signals.length === 1 ? 'running' : 'exited';
+    return 'signal-control';
+  });
+  assert.deepEqual(signals, [
+    ['inspect', '--format', '{{.State.Status}}', 'signal-control'],
+    ['kill', '--signal', 'SIGTERM', 'signal-control'],
+    ['inspect', '--format', '{{.State.Status}}', 'signal-control'],
+  ], 'shutdown never uses Docker stop timeout escalation or SIGKILL');
+  const unresponsiveSignals = [];
+  assert.throws(() => stopContainerGracefully('unresponsive-control', args => {
+    unresponsiveSignals.push(args);
+    return args[0] === 'inspect' ? 'running' : 'unresponsive-control';
+  }, 1), /no forced kill was sent/);
+  assert.deepEqual(unresponsiveSignals.map(args => args[0]), ['inspect', 'kill', 'inspect'],
+    'a nonresponsive writer remains running rather than receiving forced termination');
   assert.throws(() => parseArgs(['checkpoint', 'one', 'ignored']), /Only one checkpoint name/);
   assert.doesNotThrow(() => assertNodeVersion('24.20.0'));
   assert.doesNotThrow(() => assertNodeVersion('25.0.0'));
@@ -365,64 +441,30 @@ try {
   assert(!mountsConflict({ Type: 'tmpfs' }, { Type: 'bind', Source: protectedBind }),
     'non-persistent writable mounts do not collide with checkpoint sources');
 
-  let networkMode = 'bridge';
-  const networkState = {
-    'athena_default': {
-      Aliases: ['athena-db', 'db-test'],
-      IPAMConfig: { IPv4Address: '172.20.0.4' },
-      Links: null,
-      DriverOpts: null,
-      IPAddress: '172.20.0.4',
-      MacAddress: '02:42:ac:14:00:04',
-    },
-  };
-  const networkCalls = [];
-  const mockDocker = args => {
-    networkCalls.push(args);
-    if (args[0] === 'inspect' && args[2] === '{{.HostConfig.NetworkMode}}') return networkMode;
-    if (args[0] === 'inspect' && args[2] === '{{json .NetworkSettings.Networks}}') {
-      return JSON.stringify(networkState);
-    }
-    if (args[0] === 'network' && args[1] === 'disconnect') {
-      delete networkState[args[3]];
-      return '';
-    }
-    if (args[0] === 'network' && args[1] === 'connect') {
-      let index = 2;
-      const aliases = [], settings = { Aliases: aliases, IPAMConfig: {} };
-      while (args[index].startsWith('--')) {
-        const flag = args[index++];
-        const value = args[index++];
-        if (flag === '--alias') aliases.push(value);
-        else if (flag === '--ip') {
-          settings.IPAMConfig.IPv4Address = value;
-          settings.IPAddress = value;
-        } else if (flag === '--ip6') {
-          settings.IPAMConfig.IPv6Address = value;
-          settings.GlobalIPv6Address = value;
-        } else if (flag === '--mac-address') settings.MacAddress = value;
-      }
-      networkState[args[index]] = settings;
-      return '';
-    }
-    throw new Error(`unexpected docker command: ${args.join(' ')}`);
-  };
-  const databaseConfig = { containers: { database: 'db-test' } };
-  const capturedNetworks = getDatabaseNetworks(databaseConfig, mockDocker);
-  assert.equal(capturedNetworks[0].name, 'athena_default');
-  assert.deepEqual(capturedNetworks[0].aliases, ['athena-db', 'db-test']);
-  assert.deepEqual(isolateDatabaseNetworks(databaseConfig, mockDocker), capturedNetworks);
-  assert.equal(Object.keys(networkState).length, 0, 'all database network paths are detached during snapshot');
-  connectDatabaseNetworks(databaseConfig, capturedNetworks, mockDocker);
-  assert.deepEqual(networkState['athena_default'].Aliases, ['athena-db', 'db-test']);
-  assert.equal(networkState['athena_default'].IPAddress, '172.20.0.4');
-  networkMode = 'host';
-  assert.throws(() => getDatabaseNetworks(databaseConfig, mockDocker), /cannot be isolated safely/);
-  networkMode = 'bridge';
-
   const paths = makeConfig(path.join(temp, 'config-test'));
   paths.config = readConfig(paths.configFile);
   assert.equal(paths.config.projectName, 'athena-test');
+  const fenceRules = writerFenceContent(paths.config, ['172.30.0.4/32']);
+  assert.match(fenceRules, /host athena athena 172\.30\.0\.4\/32 trust/);
+  assert.match(fenceRules, /host athena all 0\.0\.0\.0\/0 reject/);
+  assert.match(fenceRules, /host athena all ::\/0 reject/);
+  assert.throws(() => writerFenceContent(paths.config, ['172.30.0.0/24']),
+    /exact container IP addresses/);
+  let activitySql = '';
+  const activityConfig = {
+    containers: { database: 'db-test' },
+    database: { name: 'athena', adminUser: 'postgres' },
+  };
+  assert.doesNotThrow(() => assertNoActiveDatabaseTransactions(activityConfig, args => {
+    activitySql = args.at(-1);
+    return '0';
+  }));
+  assert.match(activitySql, /state IS DISTINCT FROM 'idle'/);
+  assert.match(activitySql, /xact_start IS NOT NULL/);
+  assert.match(activitySql, /backend_xid IS NOT NULL/);
+  assert.match(activitySql, /backend_xmin IS NOT NULL/);
+  assert.throws(() => assertNoActiveDatabaseTransactions(activityConfig, () => '1'),
+    /active queries or transactions/);
   const volumeSeed = path.join(temp, 'volume-seed');
   fs.mkdirSync(volumeSeed);
   fs.writeFileSync(path.join(volumeSeed, 'marker.txt'), 'named-volume archive control');
@@ -549,9 +591,31 @@ try {
   const safeRoot = path.join(temp, 'safe-tar');
   fs.mkdirSync(safeRoot);
   fs.writeFileSync(path.join(safeRoot, 'payload.txt'), 'disposable archive content');
+  const externalLinkTarget = path.join(temp, 'external-link-target.txt');
+  fs.writeFileSync(externalLinkTarget, 'must remain untouched');
+  if (process.platform === 'linux') {
+    fs.symlinkSync(externalLinkTarget, path.join(safeRoot, 'absolute-link'));
+  }
   const safeTar = path.join(temp, 'safe.tar.gz');
   tar(['-czf', safeTar, '-C', safeRoot, 'payload.txt']);
-  assert.deepEqual(checkTarEntries(safeTar), ['payload.txt']);
+  if (process.platform === 'linux') {
+    tar(['-czf', safeTar, '-C', safeRoot, 'payload.txt', 'absolute-link']);
+    assert.deepEqual(checkTarEntries(safeTar).sort(), ['absolute-link', 'payload.txt']);
+    assert.throws(() => validateTarEntryPaths(['absolute-link', 'absolute-link/escaped'],
+      ['l', '-'], safeTar), /member beneath a symbolic link/,
+    'a link can never redirect a later archive member outside the extraction root');
+    const extractedRoot = path.join(temp, 'safe-extraction');
+    fs.mkdirSync(extractedRoot);
+    const links = extractTarSafely(safeTar, extractedRoot);
+    const extractedLink = path.join(extractedRoot, 'absolute-link');
+    assert.deepEqual(links, ['absolute-link']);
+    assert(fs.lstatSync(extractedLink).isSymbolicLink());
+    assert.equal(fs.readlinkSync(extractedLink), externalLinkTarget);
+    assert.equal(fs.readFileSync(externalLinkTarget, 'utf8'), 'must remain untouched',
+      'absolute symlink verification never follows or modifies its host target');
+  } else {
+    assert.deepEqual(checkTarEntries(safeTar), ['payload.txt']);
+  }
   const unsafeTar = path.join(temp, 'unsafe.tar.gz');
   const header = Buffer.alloc(512);
   header.write('../escape', 0, 100, 'ascii');

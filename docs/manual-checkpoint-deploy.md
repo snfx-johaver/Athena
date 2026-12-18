@@ -10,8 +10,9 @@ reviewed manual restore procedure against the named checkpoint.
 Run on the Linux deployment host with:
 
 - Node.js 24.20.0 or later (enforced by the script), Docker Engine, Docker Compose v2 and GNU tar.
-- Root or equivalent host privileges for Docker network changes, complete
-  `lsof` inventory, bind-file metadata and private checkpoint capture.
+- Root or equivalent host privileges for Docker inspection and PostgreSQL HBA
+  fencing, complete `lsof` inventory, bind-file metadata and private checkpoint
+  capture.
 - `sqlite3` CLI for SQLite's online `.backup` and `PRAGMA integrity_check`, plus
   `lsof` for a host-process open-file inventory.
 - Docker access to the already-running app, operator, Kometa, Gateway and
@@ -42,7 +43,7 @@ Required top-level values:
 | `projectName` | The reviewed Compose project |
 | `containers` | Exact `app`, `operator`, `kometa`, `gateway`, and `database` container names |
 | `services` | Compose service names `app` and `migration`; `operator` is required when the release signs an operator image |
-| `database` | Exact database `name` (verified against `POSTGRES_DB`), application login `user`, database `owner`, reviewed administrative `adminUser`, absolute disposable-container `dataDir`, `restoreTmpfsSize`, `restoreMemoryLimit`, and `restoreRoles` needed by the dump (including app login and owner unless owner is admin) |
+| `database` | Exact database `name` (verified against `POSTGRES_DB`), application login `user`, database `owner`, reviewed administrative `adminUser`, exact `writerContainers` and `writerUsers` allowed during deployment, absolute disposable-container `dataDir`, `restoreTmpfsSize`, `restoreMemoryLimit`, and `restoreRoles` needed by the dump (including app login and owner unless owner is admin) |
 | `images.appRepository`, `images.operatorRepository` | Local repository refs used to tag the signed image digests |
 | `images.archiveHelper` | Already-loaded immutable `name@sha256:<digest>` image used only to archive/restore Docker named volumes in disposable containers |
 | `releaseTrust.manifestUrl`, `releaseTrust.repository`, `releaseTrust.publicKeySha256` | Signed release URL, canonical `github.com/OWNER/REPOSITORY`, and SHA-256 pin of the trusted Ed25519 public key file |
@@ -93,16 +94,21 @@ scripts/full-checkpoint-deploy checkpoint \
 
 The script validates normal Compose config and the exact mount inventory,
 checks Kometa's shared mounts and Gateway's writable native-config mount, then
-stops app/operator/Kometa/Gateway and verifies each is stopped. It confirms no
-other running container can write the protected mounts/config/metadata, and
-uses file-aware `lsof` controls to reject host processes with open files in
-binds, named-volume mountpoints, OpenClaw config, cron or deployment inputs.
-For the database snapshot it disconnects the database container from every
-reviewed Docker network, verifies it is isolated, terminates remaining client
-sessions, then keeps it isolated through all snapshot capture. It restores the
-same network aliases and static addresses in a `finally` path and verifies the
-attachments before restarting writers. Host/container-network database modes
-and network metadata the script cannot restore exactly fail closed.
+captures the original running state of app/operator/Kometa/Gateway, checks for
+active database queries and transactions before disruption, then installs and
+verifies a temporary PostgreSQL HBA fence that rejects new TCP clients to the
+target database. It stops those writers gracefully and waits for every existing
+database client session to drain. It never force-disconnects a database network
+or escalates an unresponsive writer to a forced kill, and it never terminates a
+PostgreSQL backend; any client that remains (including host-routed proxies)
+makes the checkpoint fail closed. The fence remains active
+through snapshot capture, and standalone checkpoint cleanup restores the exact
+original service states. If fencing cleanup cannot be verified, writers are
+left stopped.
+The route also confirms no other running container can write the protected
+mounts/config/metadata, and uses file-aware `lsof` controls to reject host
+processes with open files in binds, named-volume mountpoints, OpenClaw config,
+cron or deployment inputs.
 
 It verifies database name, actual owner and system identifier; saves and
 validates app/operator/Kometa/Gateway/database image archives; dumps PostgreSQL
@@ -111,8 +117,8 @@ destinations (including named volumes); saves OpenClaw configuration and a
 WAL-consistent SQLite online backup with an integrity check; and archives the
 reviewed deployment files with path, mode, owner/group IDs and per-file hashes.
 SHA-256 values for every archive and dump are recorded in the private manifest.
-Standalone checkpoint mode starts the stopped writers only after the complete
-manifest is written and the database network is restored.
+Standalone checkpoint mode restores the original HBA file and exact original
+writer states only after the complete manifest is written.
 Before stopping production writers, it creates a uniquely named disposable
 Docker volume, exercises the pinned helper's extraction and archive commands,
 checks the marker's recovered bytes, and verifies that the test volume was
@@ -134,9 +140,10 @@ database, confirms database name/owner/system ID against the reviewed live
 database, and restores the PostgreSQL dump into a `--network none` disposable
 container. The exact saved image identities must already be available locally;
 the dry-run does not load images into the host daemon. The disposable container
-uses a one-time password file, explicit memory/tmpfs bounds rechecked against
-currently available memory, `--rm`, and verified cleanup. It does not write to
-live database/mount/config/SQLite state.
+uses `--network none`, trust authentication inside that networkless disposable
+container (no password or host credential file), explicit memory/tmpfs bounds
+rechecked against currently available memory, `--rm`, and verified cleanup.
+It does not write to live database/mount/config/SQLite state.
 
 ### Verify signed assets, checkpoint, migrate and deploy
 
@@ -158,13 +165,16 @@ dry-run before loading signed release images. The publisher image identity and
 exported archive identity may differ; it verifies the signed `archive.image`.
 It writes the signed app/operator refs into the checkpointed active-image
 selection and verifies that an ordinary Compose config resolves to those refs;
-the selection persists after the script exits. A required migration runs via
-the reviewed Compose service with `--rm --no-deps` and a unique one-off name.
-It recreates only the configured app and signed operator services with
-`--no-deps --no-build`, verifies the running image IDs and app package version,
-then starts and verifies operator, Kometa and Gateway. If selection, migration
-or deployment fails, it does not restore and leaves writers stopped for manual
-recovery; no unverified operator is started.
+the selection persists after the script exits. A required migration runs inside a uniquely named, disposable Compose runner.
+The HBA fence allows only that runner's exact shared-network IP while migration
+executes; it then returns to deny-all. Deployment starts only the reviewed app
+and operator, obtains their exact Docker-network addresses, and allows only the
+configured `writerContainers` and `writerUsers` while verifying health and
+image identities. The original HBA file is restored only after the app,
+operator, Kometa and Gateway are verified. If selection, migration or
+deployment fails, the fence stays closed and writers remain stopped for manual
+recovery; no unverified operator is started. Any client not listed in the
+reviewed writer allowlist is denied during this window.
 
 There is intentionally no rollback command. The restore dry-run establishes
 that a human has a validated checkpoint available; it never replaces
