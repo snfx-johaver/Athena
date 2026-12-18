@@ -197,6 +197,7 @@ export function mountFrostRequestFlowWidget(host, signal, { native = false, onSe
   });
   const invalidateEvidence = () => {
     currentJourney = null;
+    lastNativeRender = '';
     copy.disabled = true;
     copy.textContent = 'Copy JSON';
     facts.replaceChildren();

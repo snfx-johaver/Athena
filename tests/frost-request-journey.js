@@ -230,6 +230,26 @@ async function main() {
   view.selectTask(task.id);
   await flush();
 
+  let releaseSecond;
+  hold = new Promise(resolve => { releaseSecond = resolve; });
+  view.selectTask(second.id);
+  assert.equal(track.children.length, 0, 'Switching to pending B clears the rendered A path');
+  assert.equal(copy.disabled, true);
+  hold = null;
+  view.selectTask(task.id);
+  await flush();
+  assert.equal(requestText.textContent, task.title);
+  assert.equal(track.children.filter(node => node.attributes.role === 'listitem').length, 6,
+    'Reselecting unchanged A while B is pending restores its path');
+  assert.equal(facts.children.length, 5, 'Reselecting A restores its evidence facts');
+  assert.equal(copy.disabled, false, 'Reselecting A restores its JSON evidence export');
+  await copy.listeners.get('click')();
+  assert.equal(JSON.parse(copied).taskId, task.id);
+  releaseSecond();
+  await flush();
+  assert.equal(requestText.textContent, task.title, 'Late B cannot overwrite reselected A');
+  assert.equal(copy.disabled, false);
+
   replies.delete('/api/frost/tasks/task-a/events');
   view.updateTasks([second, task]);
   await flush();
