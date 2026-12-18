@@ -16,7 +16,7 @@ async function main(args = process.argv.slice(2)) {
   if (config && !inNightWindow(new Date(), config.timeZone)) {
     throw new Error('Night build cannot start outside 01:00-06:00 in the configured local timezone');
   }
-  const adapter = config ? createGraphRuntime(config) : require(args[1]);
+  const adapter = config ? await createGraphRuntime(config) : require(args[1]);
   const activity = adapter.activity || (adapter.activityHttp && createGraphActivityPoller(adapter.activityHttp));
   for (const method of ['listSources', 'readSources', 'sourceCurrent', 'runModelCall']) {
     if (typeof adapter[method] !== 'function') throw new Error(`Private source adapter is missing ${method}`);
@@ -43,7 +43,7 @@ async function main(args = process.argv.slice(2)) {
       try { return await whileIdle(activity, action); }
       catch (error) {
         if (error.code !== 'GRAPH_REBUILD_PAUSED') throw error;
-        console.error(JSON.stringify({ status: 'paused', reason: 'interactive_turn', code: error.code }));
+        console.error(JSON.stringify({ status: 'paused', reason: error.reason || 'interactive_turn', code: error.code }));
         await delay(1000);
       }
     }
@@ -72,7 +72,7 @@ async function main(args = process.argv.slice(2)) {
         if (sample || result.status !== 'staged') break;
       } catch (error) {
         if (error.code !== 'GRAPH_REBUILD_PAUSED') throw error;
-        console.error(JSON.stringify({ status: 'paused', reason: 'interactive_turn', code: error.code }));
+        console.error(JSON.stringify({ status: 'paused', reason: error.reason || 'interactive_turn', code: error.code }));
         if (!sample && !inNightWindow(new Date(), adapter.timeZone)) break;
         await delay(1000);
       }
