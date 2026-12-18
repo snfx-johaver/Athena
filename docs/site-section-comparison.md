@@ -1,4 +1,108 @@
-# Selected site-section comparison
+# Site preservation comparison
+
+## Surface map and dependent-source export
+
+`scripts/map-site-section-sources.js CONTENT OUTPUT` now calls the same
+Communication grouping helper as the renderer and Admin Page Manager, after
+applying their section order. It retains every saved member (including hidden
+children), records module ownership, visibility/authentication flags, and lists
+all seven Communication child views, including views supplied by the renderer
+without a saved record. It does not invent surface IDs.
+
+The supplied production inventory has **19 saved records, 13 Page Manager
+groups, and six saved Communication children grouped under their parent**.
+Hero and SEO are separate document components, not Page Manager pages.
+Other top-level document keys are preserved as a third document projection.
+Neither adding these components to a page count nor counting template cards
+establishes the owner's requested 16 surface identities.
+
+`lib/siteSurfaceSources.js` is the explicit projection contract: each source
+names its storage identity, exact allowed columns/JSON leaves, and source
+file. Its map is private because saved IDs are instance data. A mapped row
+means its known storage dependencies are named, **not** that every dependency
+was captured. Unknown renderers are individually marked; unavailable/excluded
+sources have specific reasons rather than a blanket unsupported row.
+
+| Page/component | Storage and identity | Additional dependencies |
+| --- | --- | --- |
+| Every page | `content.json:sections[id]`, every stored field, including unrecognized fields | `(modules,selection)`; rendering files; referenced local assets; identity/design/music |
+| Hero; SEO; other document keys | `content.json:hero`, `seo`, remaining top-level keys; missing differs from null | Rendering files and referenced local assets |
+| About, Shop, Contact, editable templates | Saved section fields, including photo, navigation image, rich text and links | `public/utils/navigationImages.js` supplies fallback navigation images |
+| Blog | `blog_posts.id`; explicit text/publication fields; `metadata.image`, `imageWebp`, `imageWebpThumb`, `gallery`, `position` | Image bytes; remaining unstructured metadata explicitly excluded |
+| Systems | Saved `sections[id].links` | Live infrastructure status external |
+| Social | `social_posts.id`, `social_accounts.id`, `publish_logs.id` | Account identity/display metadata only; no tokens, opaque metadata or provider errors; providers external |
+| TinyTubeQR | `short_links.slug`; all listed link/counter fields | Optional media-only `bin/downloads` directory; temporary downloader/provider state not preserved by a DB export |
+| Boards, Forge, Communication boards | `frost_agents.key`, `frost_boards.id`, `athena_board_settings.key`, `athena_board_publications.id`, `frost_board_actions.id` | Presentation fields included; publication body snapshots, board metadata and action payloads/receipts excluded; native runtime external |
+| Communication corpus | `communication_sources.id`, `communication_conversations.id`, `communication_messages.id` | Explicit non-credential fields, including retained text; provider-authoritative data external |
+| Corpus related rows | `communication_participants(owner,message_id,role,identity)`, `communication_attachments(owner,message_id,external_id)`, `communication_sync_state(owner,source_id,scope)`, `communication_identity_links(owner,identity)` | Config, opaque metadata/provenance, attachment retrieval references and sync checkpoint payloads excluded |
+| Calendar, To Do, Contacts, Email | Communication group and corpus dependencies above | Authoritative provider records external; Contacts write journal not captured |
+| Calls, Messaging | Communication group and corpus dependencies above | Native OpenClaw/channel/call histories and upstream provider state external |
+| Media | Optional media-only separator-poster directory | Mixed-credential Kometa config and unstructured job/history files excluded; media providers external |
+| Home | Saved section and shared presentation sources | Home Assistant, UniFi and device telemetry external; mixed-secret widget settings excluded |
+| Architecture | `instance_settings(system,architecture)`: version/instance/discovery/knowledgeDiscovery leaves | Endpoint values not read; live discovery, graph and telemetry external |
+| Global presentation | `instance_settings(system,identity)`, `(system,design)`, `(system,music)` | Referenced assets; mixed-secret `(system,settings)` never read |
+
+`scripts/compare-site-surfaces.js` exports HMAC-authenticated private snapshots
+of these projections. It uses stock `pg` environment configuration, never
+boots the app, and runs its database SELECTs in one repeatable-read **read-only**
+transaction with a 30-second per-statement limit. There are no migrations or
+write queries. Missing relations/settings are explicit unavailable sources;
+other query failures abort and roll back. A database export is a positive
+column/JSON-leaf projection, not a whole-table export. The `secrets` scope,
+Communication account envelope, social tokens, legacy settings file and
+mixed-secret system settings are never read.
+
+Run with Node 26.15.1 or later and private, consistent input copies:
+
+```sh
+node scripts/compare-site-surfaces.js snapshot CONTENT PUBLIC_ROOT KEY BEFORE
+node scripts/compare-site-surfaces.js snapshot CONTENT_AFTER PUBLIC_ROOT_AFTER KEY AFTER FILE_ROOTS
+node scripts/compare-site-surfaces.js compare BEFORE AFTER KEY REPORT
+```
+
+`FILE_ROOTS` is an optional private JSON object containing only `mediaPosters`
+and/or `downloads`, each pointing to that copy's corresponding directory.
+Absent roots are unavailable, not empty. Directories fingerprint media files
+only; non-media entries are counted as excluded without reading their values.
+Referenced local media URLs, HTML `src`/`poster`/`srcset`, CSS `url(...)`, and
+navigation defaults are resolved under `PUBLIC_ROOT`. Missing/external assets
+are explicit; traversal, symlinks, hardlinks, non-media paths and files changing
+during a read fail capture. Remote assets are never fetched.
+
+`PUBLIC_ROOT` and the script's repository must belong to the same input copy.
+The exporter fingerprints the actual rendering/storage source files in that
+repository, not just the comparison tool's sources. It also binds the tool
+implementation; comparisons made with different capture tools are rejected.
+Source file drift is an explicit difference. This is not a browser screenshot
+or a guarantee of visual equivalence; dynamic/unstructured dependencies remain
+listed when they cannot be safely projected.
+
+The comparison report contains source names, counts, ordinal page groups and
+added/removed/changed-field differences; it contains no account names, row IDs,
+saved page IDs, URLs, paths, raw text or keyed fingerprints. Unknown content
+field names are redacted. A changed dependent source is attributed to each
+page group that depends on it. Snapshot authentication and differing
+source inventories prevent omitted inputs being mistaken for equality.
+
+Snapshot export exits zero only after writing its private artifact; that is
+not acceptance. Map and comparison CLIs exit **nonzero** even when captured
+data matches: `g7Accepted` remains false while the 16 identities, excluded
+dependencies and non-atomic file/DB observations remain unresolved. Differences
+are still reported when other sources are unavailable. No owner-field
+exceptions are silently applied. The comparison never restores, restarts or
+deploys anything.
+
+Checkpoint preparation is separate custody: verify the trusted manifest pin
+and every schema4 artifact hash using the existing checkpoint verifier.
+Restore PostgreSQL only into an independently owned disposable container with
+network `none`, no published ports, no production-mounted write path and
+logging disabled. Read live inputs only after the deployment coordinator's
+healthy handoff. Never invoke a canonical restore or obtain deployment locks
+for this comparison. Keep raw copies, credentials, snapshots and keys private;
+publish only the sanitized map/count/difference report. Files and a running
+database are not atomic merely because their checkpoint archives were verified.
+
+## Legacy selected-section projection
 
 `scripts/compare-site-sections.js` fingerprints an explicit projection of
 records in a `content.json` snapshot. It does **not** establish G7 acceptance:
@@ -40,62 +144,7 @@ SEO, files and independently stored or external data are still excluded. No
 owner-field exceptions are defined; a changed selected field fails comparison.
 This mode is not a 16-surface G7 acceptance gate.
 
-## Known source dependencies
-
-The following are source-backed starting points, not a complete surface map:
-
-| Surface or component | Data source | Evidence and limits |
-| --- | --- | --- |
-| Stored section configuration | `content.json`, `sections` keyed by `id` | `lib/contentSections.js`; self-rendering sections use additional sources. |
-| Blog posts | `blog_posts`, keyed by `id` or unique `slug` | `/api/posts` in `server.js`, `migrate/dal.js` and `migrate/schema.sql`. |
-| Frost boards | `frost_boards`, keyed by `id` or unique `slug` | `/api/frost/boards` in `server.js`; board settings and agents also contribute. |
-| Social posts and connections | `social_posts` and `social_accounts`, keyed by `id` | `social/router.js` and `social/db.js`; account tokens and communication account values must not be read or exported. |
-| Instance settings | `instance_settings`, keyed by `(scope, setting_key)` | `lib/instanceSettingsRepository.js`; the `secrets` scope must not be read or exported. |
-
-These are not a list of the requested 16 surfaces. Membership, all dependent
-tables, files and external sources, and the precise owner-field exceptions must
-be established before building an authoritative comparison. The app groups
-communication subsections at rendering time (`public/js/communication/config.js`),
-so the number of stored records alone does not establish the surface count.
-The release regression runs this comparator's isolated contract tests; those
-tests do not compare a deployment or establish G7 acceptance.
-
-## Private stored-section source inventory
-
-Run `node scripts/map-site-section-sources.js CONTENT.json OUTPUT.json` against
-a privately obtained content document to inventory every stored section ID and
-template alongside known source references. The command writes no content,
-labels, account values or credentials, but IDs and templates remain private.
-It refuses to overwrite output and deliberately exits nonzero even after writing
-an inventory: **every row and the report remain incomplete**, and an unknown
-template is explicitly marked `unrecognized-section-renderer`. It does not
-export source values, decide G7 membership or authorize exceptions.
-
-The inventory follows Admin's editor classification: known self-rendering
-templates take precedence, followed by built-in IDs, then editable templates.
-Admin groups communication subsections when displaying Pages & Order; the
-inventory intentionally preserves the individual stored records. Rendering
-also depends on module enablement and authentication, so neither the inventory
-row count nor a template-card count identifies the 16 requested surfaces.
-
-| Admin type | Known data references; additional sources remain unverified |
-| --- | --- |
-| About, Shop, Contact, editable pages | `content.json:sections[id]`; referenced uploads may supply assets. |
-| Blog | `content.json:sections[id]`, `blog_posts` (`id`, `slug`), `/api/posts`. |
-| Systems | `content.json:sections[id].links`, `/api/infra`. |
-| Social | `social_posts` (`id`), `social_accounts` (`id`, metadata only); provider state is external. |
-| TinyTubeQR | `short_links` (`slug`); downloads and external services are not covered. |
-| Boards and Forge | `frost_boards` (`id`, `slug`), `frost_agents` (`key`), `athena_board_settings`, `/api/frost/boards`. |
-| Media | `/api/kometa/*` and external media providers. |
-| Home | `/api/frost/widgets/home-assistant` and external Home Assistant. |
-| Architecture | `lib/architecture/`, `/api/architecture/topology`, `/api/architecture/status` and live sources. |
-| Communication and subsections | Communication APIs, external providers and the communication corpus tables. Account and message contents must not be read for this inventory. |
-
-All rows also depend on `instance_settings` key `(modules, selection)` through
-the server's module filter. This is a dependency inventory, not evidence that
-the listed data was captured or compared; assets, hero/SEO and owner exceptions
-remain unsupported. Checkpoint archive verification does not make the inventory
-an atomic database-and-files snapshot.
+## Private key handling
 
 Generate a fresh random 32-byte key in private storage, protect it with
 appropriate filesystem permissions or ACLs, and keep the same key for the

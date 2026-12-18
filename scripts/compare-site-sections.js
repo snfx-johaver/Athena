@@ -145,4 +145,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { snapshot, compare };
+module.exports = { snapshot, compare, canonical, mac, validKey };

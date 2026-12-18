@@ -1703,6 +1703,8 @@ snfx-online/
     sentinelLinkedinDraft.js  Direct SENTINEL prompt routing into the strict ATLAS draft lifecycle
     siteKnowledgeSources.js   Permission-aware blog, site, board, shared-document, Grid and approved Markdown source adapters
     siteMetadata.js           Configured site metadata and safe server-rendered public identity
+    siteSurfaceSnapshot.js    Private authenticated site surface snapshots and sanitized comparisons
+    siteSurfaceSources.js     Site surface grouping and explicit dependent-source projections
     sharedKnowledge.js        Scout/OpenClaw trust boundaries, validation and bounded result shaping
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     elevenlabsSpeech.js       Bounded opt-in account-voice TTS and Scribe STT adapters
@@ -1872,6 +1874,7 @@ snfx-online/
     wakeProfilesRouter.js     Authenticated wake settings, model storage and on-wake briefings
     wakeWordReport.js         Sanitises rolling wake word windows; the path's only server-side instrument
     voiceTuning.js            End-of-utterance wait: default, derived bounds, reject-never-clamp
+    voiceDialogue.js          Six-message plain dialogue projection for voice handoff
     preListener.js            Wake trigger mode + pre-listener window; why the wake word model was retired
     uploadsMount.js           Is public/uploads the host mount? Sentinel, not a device guess
     updateSpool.js            Durable single-request publication and read-only host readiness
@@ -2011,6 +2014,7 @@ snfx-online/
     offline-unit-guard.js      Fail fast suites on network/server/process attempts
     validate-schema.js         Apply SQL twice in disposable offline PostgreSQL
     scan-secrets.js            Scan Git-tracked/unignored text with masked output
+    compare-site-surfaces.js  Private site surface export and sanitized comparison CLI
     configure-openclaw-searxng.js Idempotent official OpenClaw SearXNG installer and validator
     openclaw-native-cli.cjs   Private PG-backed connection settings for the native operator CLI
     keeper-native-knowledge-sync.js Stock Knowledge metadata capture, durable pending recovery and exact Keeper projection verification
@@ -2138,6 +2142,7 @@ snfx-online/
     openclaw-browser-install.js       Pinned Browser installer checksum and refusal controls
     openclaw-conversation-recovery.js Native conversation recovery
     openclaw-conversation.js Native conversation transport
+    voice-mind-split.js      Requester-bound voice handoff and resident service contracts
     openclaw-copilot-auth.js Paired provider authentication
     openclaw-keeper-native.js Native Keeper tool contracts
     openclaw-models.js      Native model catalogue
