@@ -287,11 +287,11 @@ async function fastPathCases() {
   });
   try {
     for (const language of ['en', 'nl']) {
-      const response = await fetch(`http://127.0.0.1:${server.address().port}/audio/frost-ack-${language}.mp3`);
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/audio/frost-ack-${language}.wav`);
       assert.equal(response.status, 200);
-      assert.match(response.headers.get('content-type'), /^audio\/mpeg\b/);
+      assert.match(response.headers.get('content-type'), /^audio\/(?:x-)?wav\b/);
       const body = Buffer.from(await response.arrayBuffer());
-      assert.deepEqual(body, fs.readFileSync(path.join(ROOT, 'public', 'audio', `frost-ack-${language}.mp3`)));
+      assert.deepEqual(body, fs.readFileSync(path.join(ROOT, 'public', 'audio', `frost-ack-${language}.wav`)));
       assert.ok(body.length > 1000 && !body.subarray(0, 100).includes(Buffer.from('<html')));
     }
   } finally {
