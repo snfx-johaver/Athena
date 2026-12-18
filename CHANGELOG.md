@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.123.1](https://github.com/snfx-johaver/Athena/compare/v5.123.0...v5.123.1) (2026-12-18)
+
+
+### Fixed
+
+* **checkpoint:** verify started deployment writers ([58aec65](https://github.com/snfx-johaver/Athena/commit/58aec65c27d4f4ad5adc16ac53c19e3016797487))
+* **frost:** answer forecasts and time without model dispatch ([6a5f88d](https://github.com/snfx-johaver/Athena/commit/6a5f88d586f02362e49926473b4a37aa2cbe1e2b))
+
 ## [5.123.0](https://github.com/snfx-johaver/Athena/compare/v5.122.2...v5.123.0) (2026-12-18)
 
 
