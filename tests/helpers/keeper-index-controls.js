@@ -154,7 +154,51 @@ async function keeperIndexControls(pool) {
       assert.equal(bounded.indexed.length, 1);
       assert.equal(bounded.deferred, 'time_budget');
     } finally { Date.now = now; }
-
+    await reset();
+    const historicalId = await observation();
+    const historicalId2 = await observation();
+    config = { baseUrl: 'http://fixture.invalid', model: 'legacy-fixture', dimensions: 3 };
+    assert.equal((await service.reconcileIndex(owner)).indexed.length, 2);
+    await revision(historicalId);
+    await revision(historicalId2);
+    config = {
+      baseUrl: 'http://fixture.invalid',
+      model: 'nomic-fixture',
+      dimensions: 3,
+      indexIdentity: `keeper-generation:${'a'.repeat(64)}`,
+    };
+    const nowForContinuation = Date.now;
+    let continuationElapsed = 0;
+    Date.now = () => nowForContinuation() + continuationElapsed;
+    onEmbed = async () => { continuationElapsed += INDEX_BUDGET_MS; };
+    try {
+      const continued = await service.stageAllIndex({ limit: 50, maxBatches: 20 });
+      assert.equal(continued.indexed, 4);
+      assert.equal(continued.activeIndexed, 2);
+      assert.equal(continued.storedVectorIndexed, 2,
+        'stageAllIndex reindexes historical source vectors across time-budgeted batches');
+      assert.equal(continued.ownerCount, 1);
+      const firstCoverage = await service.coverageAllIndex();
+      assert.equal(firstCoverage.complete, true);
+      assert.equal(firstCoverage.sourceCount, 4);
+      assert.equal(firstCoverage.targetCount, 4);
+      const inventory = await service.inventoryCountsAllIndex();
+      assert.deepEqual(inventory, { ownerCount: 1, storedVectorCount: 2,
+        activeVisibleCurrentCount: 2, overlapCount: 0, storedOutsideActiveCount: 2 });
+      const addedId = await observation();
+      const addedCoverage = await service.coverageAllIndex();
+      assert.equal(addedCoverage.complete, false);
+      assert.equal(addedCoverage.missingCount, 1);
+      assert.notEqual(addedCoverage.receipt, firstCoverage.receipt,
+        'source identity additions change the deterministic coverage receipt');
+      await pool.query(`UPDATE keeper.revisions SET value='"drifted"'
+        WHERE owner=$1 AND observation_id=$2 AND revision=1`, [owner, historicalId]);
+      const driftedCoverage = await service.coverageAllIndex();
+      assert.equal(driftedCoverage.sourceFingerprintMismatch, 1);
+      assert.notEqual(driftedCoverage.receipt, addedCoverage.receipt,
+        'source content fingerprint drift changes the deterministic coverage receipt');
+      assert(addedId);
+    } finally { Date.now = nowForContinuation; }
     await reset();
     await observation();
     await observation();

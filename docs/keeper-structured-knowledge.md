@@ -732,6 +732,60 @@ from cooperating canonical writers and other index commits; each provider call
 can hold the lock for up to its timeout. Failures are errors and prior committed
 vectors remain. Repeat deliberately; no Site RAG table or setting is changed.
 
+For a complete staged Nomic cutover, set `KEEPER_NOMIC_CUTOVER_CONFIRM=stage-all-keepers`
+and `KEEPER_NOMIC_CUTOVER_QUIESCED=true`,
+`KEEPER_NOMIC_CUTOVER_CHECKPOINT_VERIFIED=true`, and
+`KEEPER_NOMIC_CUTOVER_CHECKPOINT_RECEIPT=<verified-checkpoint-id>` alongside the
+dedicated target variables and staging database variables, then run
+`node scripts/keeper-nomic-cutover.js`. The checkpoint receipt value is an
+operator-supplied reference, not a credential; never put its artifact contents or
+private checkpoint paths in logs.
+It requires a provider model name containing `nomic`, enumerates every Keeper
+owner, reindexes all existing vector revisions (including historical and no-longer-
+active revisions) plus any active visible current revisions without source vectors,
+and continues across bounded batches. It retains legacy vectors, never activates
+the target, and does not change application settings.
+
+The read-only baseline inventory command is
+`node scripts/keeper-nomic-inventory.js` with
+`KEEPER_NOMIC_INVENTORY_CONFIRM=read-only-counts`. It enforces PostgreSQL's
+read-only transaction default and reports counts only: distinct existing source
+vector revisions, current active visible revisions, their overlap, and existing
+vectors outside that searchable subset. The production baseline read reported
+12,019 distinct existing vector revisions (12,019 vector rows), versus 5,700
+current active revisions before visibility filtering; at least 6,319 existing
+vectors therefore fall outside that active subset. The cutover scope includes them.
+
+Before activation, the historical fingerprint precondition can be checked without
+the target model or any writes using
+`node scripts/keeper-vector-fingerprint-audit.js` with
+`KEEPER_VECTOR_AUDIT_CONFIRM=read-only-counts` and the expected database name in
+`KEEPER_VECTOR_AUDIT_DATABASE`. It compares every stored vector row to the SHA-256
+of `revisionContent` from the exact joined historical revision and emits only
+matched, mismatched, missing-join and total counts.
+
+Activation and rollback-safe ordering:
+
+1. Stop the app, operator, Kometa, Keeper writers and embedding indexers; establish
+   and verify the full restorable checkpoint, then record its receipt ID. Do not run
+   this staging script before that checkpoint is verified.
+2. Run `node scripts/keeper-nomic-cutover.js` with
+   `KEEPER_NOMIC_CUTOVER_CONFIRM=stage-all-keepers` and
+   `KEEPER_NOMIC_CUTOVER_QUIESCED=true`,
+   `KEEPER_NOMIC_CUTOVER_CHECKPOINT_VERIFIED=true`, and the verified receipt ID.
+   The command stages the full existing
+   vector revision inventory plus active visible current revisions, continues
+   past the normal 30-second batch budget, and rejects missing, unexpected,
+   mismatched, source-provenance-invalid, or unstable coverage. Its opaque receipt
+   hashes sorted source and target identities with their content fingerprints.
+3. Only after the command returns a stable complete coverage receipt, configure
+   the dedicated target plus `KEEPER_EMBEDDING_TARGET_ACTIVATE=true` and restart
+   the application. The staged command itself never activates search.
+4. Verify the provider/model/dimension and independent source-versus-target receipt
+   after activation. Rollback is configuration-only: restore the previous Keeper
+   embedding configuration under the same quiescence controls. The script deletes
+   no legacy vectors and performs no automatic restore.
+
 This lock is per vector, **not** a durable maintenance gate: writers may run
 between vectors or after a batch, and other data sources can change visibility.
 An empty batch is not an enduring coverage proof. Before any real activation,

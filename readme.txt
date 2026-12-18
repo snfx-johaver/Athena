@@ -2007,6 +2007,10 @@ snfx-online/
     configure-openclaw-searxng.js Idempotent official OpenClaw SearXNG installer and validator
     openclaw-native-cli.cjs   Private PG-backed connection settings for the native operator CLI
     keeper-native-knowledge-sync.js Stock Knowledge metadata capture, durable pending recovery and exact Keeper projection verification
+    keeper-nomic-inventory.js   Read-only Keeper source-vector versus active-visible count comparison
+    keeper-nomic-cutover.js     Quiesced all-owner Nomic reindex and deterministic source/target coverage proof
+    keeper-vector-fingerprint-audit.js Read-only stored versus historical-revision fingerprint counts
+    keeper-embedding-stage.js   Explicit bounded Keeper embedding generation staging
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
     release-as.js             prebump hook: honours a Release-As commit footer
     deploy-drift.js           Decides if the production gap contains anything that can execute
@@ -2091,6 +2095,8 @@ snfx-online/
     keeper-content-discovery.js Content admission, native batch bounds, provenance, authority and Off controls
     keeper-discovery-postgres.js Disposable PostgreSQL completion, abort and reconciliation controls
     keeper-extensions.js    Keeper graph/vector contracts
+    keeper-nomic-cutover.js Nomic cutover stage-only guards and all-owner reindex contract
+    keeper-vector-fingerprint-audit.js Historical revision fingerprint audit uses revision number from the joined revision, counts only
     keeper-graph-sync.js    Keeper graph synchronization lifecycle controls
     frost-graph-activity.js Read-only activity signal and legacy Chat proxy controls
     keeper-image-compatibility.js Disposable database image compatibility
