@@ -172,8 +172,11 @@ function assertModelRouting() {
   const composeFile = path.join(dir, 'compose.yml');
   const secondCompose = path.join(dir, 'compose-extra.yml');
   const envFile = path.join(dir, 'runtime.env');
+  const inputFile = path.join(dir, 'proxy-servers.json');
+  const endpointFile = path.join(dir, 'retired-endpoints.env');
   try {
     const gate = path.join(__dirname, '..', 'scripts', 'check-model-source.cjs');
+    const retired = 'ol' + 'lama';
     fs.writeFileSync(file, JSON.stringify(generated));
     const good = spawnSync(process.execPath, [gate, '--config', file], { encoding: 'utf8' });
     assert.equal(good.status, 0, good.stderr);
@@ -193,13 +196,18 @@ function assertModelRouting() {
     fs.writeFileSync(composeFile, 'services:\n  model:\n    image: example/model\n');
     fs.writeFileSync(secondCompose, 'services:\n  other:\n    image: example/other\n');
     fs.writeFileSync(envFile, 'MODEL_URL=http://127.0.0.1:8080\n');
+    fs.writeFileSync(inputFile, JSON.stringify({ BROWSER_LLM_BASE_URL: 'http://llama-server:8080/v1' }));
+    const hostKey = retired.toUpperCase() + '_HOST';
+    const aliasKey = retired.toUpperCase() + '_ENDPOINT_ALIAS';
+    fs.writeFileSync(endpointFile, `${hostKey}=http://host.example:36117\n`
+      + `${aliasKey}=http://127.0.0.1:36117\n`);
     const retirementArgs = [gate, '--retirement', '--config', file, '--compose', composeFile,
-      '--compose', secondCompose, '--env', envFile];
+      '--compose', secondCompose, '--env', envFile, '--input', inputFile,
+      '--retired-endpoint-source', endpointFile];
     const runRetirement = () => spawnSync(process.execPath, retirementArgs, { encoding: 'utf8' });
     const retirement = runRetirement();
     assert.equal(retirement.status, 0, retirement.stderr);
     assert.match(retirement.stdout, /Supplied private retirement inputs passed/);
-    const retired = 'ol' + 'lama';
     const secret = 'fixture-private-value';
     const badConfig = structuredClone(generated);
     badConfig.fixture = `http://${retired}:1234/${secret}`;
@@ -209,6 +217,14 @@ function assertModelRouting() {
     assert.match(badRetirementConfig.stderr, /Retired backend reference/);
     assert.doesNotMatch(badRetirementConfig.stderr + badRetirementConfig.stdout, /fixture-private-value/);
     fs.writeFileSync(file, JSON.stringify(generated));
+    for (const endpoint of ['http://host.example:36117/v1', 'http://127.0.0.1:36117/api/tags']) {
+      fs.writeFileSync(inputFile, JSON.stringify({ endpoint }));
+      const badEndpoint = runRetirement();
+      assert.notEqual(badEndpoint.status, 0);
+      assert.match(badEndpoint.stderr, /Retired backend endpoint reference/);
+      assert.doesNotMatch(badEndpoint.stderr + badEndpoint.stdout, /host\.example|36117/);
+    }
+    fs.writeFileSync(inputFile, JSON.stringify({ BROWSER_LLM_BASE_URL: 'http://llama-server:8080/v1' }));
     for (const [target, content, clean] of [
       [secondCompose, `services:\n  ${retired}:\n    image: ${secret}\n`, 'services:\n  other:\n    image: example/other\n'],
       [secondCompose, `services:\n  other:\n    image: "http://\\u006f${retired.slice(1)}/${secret}"\n`,
@@ -242,6 +258,8 @@ function assertModelRouting() {
     fs.rmSync(composeFile, { force: true });
     fs.rmSync(secondCompose, { force: true });
     fs.rmSync(envFile, { force: true });
+    fs.rmSync(inputFile, { force: true });
+    fs.rmSync(endpointFile, { force: true });
     fs.rmdirSync(dir);
   }
 }
