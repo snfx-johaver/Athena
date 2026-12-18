@@ -756,6 +756,14 @@ vectors outside that searchable subset. The production baseline read reported
 current active revisions before visibility filtering; at least 6,319 existing
 vectors therefore fall outside that active subset. The cutover scope includes them.
 
+Before activation, the historical fingerprint precondition can be checked without
+the target model or any writes using
+`node scripts/keeper-vector-fingerprint-audit.js` with
+`KEEPER_VECTOR_AUDIT_CONFIRM=read-only-counts` and the expected database name in
+`KEEPER_VECTOR_AUDIT_DATABASE`. It compares every stored vector row to the SHA-256
+of `revisionContent` from the exact joined historical revision and emits only
+matched, mismatched, missing-join and total counts.
+
 Activation and rollback-safe ordering:
 
 1. Stop the app, operator, Kometa, Keeper writers and embedding indexers; establish
