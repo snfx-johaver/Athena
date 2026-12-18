@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const assertChatAttribution = require('./chat-attribution-assertions.cjs');
 const { loadOpenclawModels, modelRoute, normalizeModels, validateModelCatalogue } = require('../lib/openclawModels');
 const { selectMediaModel } = require('../public/js/frost/mediaModelPolicy');
 
@@ -166,7 +167,10 @@ const row = {
       'every turn binds to native frost-mind without a client routing call: ' + JSON.stringify(fixture));
   }
   assert.match(server, /validateModel: validateOpenclawModel/);
-  assert.match(server, /setHeader\('X-SNFX-AI-Label', greeting \? 'Athena \/ greeting template' : 'OpenClaw \/ frost-mind'\)/);
+  const chatStart = server.indexOf("app.post('/api/ai/chat'");
+  const chatEnd = server.indexOf("\napp.post('/api/frost/voice/events'", chatStart);
+  assert.ok(chatStart !== -1 && chatEnd > chatStart, 'native chat route must exist');
+  assertChatAttribution(server.slice(chatStart, chatEnd));
   assert.match(server, /copilotAuthManager\.cancelOwner\(req\.sessionID\)/);
   assert.match(server, /name: 'copilotAuth', fn: \(\) => copilotAuthManager\.stop\(\)/);
   console.log('OpenClaw model catalogue, failures, cancellation and routing controls passed');
