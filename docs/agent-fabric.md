@@ -530,6 +530,11 @@ Weather comes from the configured server-side Open-Meteo provider and location,
 not from the widget DOM, a guessed model answer or a new native tool grant.
 Cached fallback readings are explicitly labeled; disabled or unavailable
 weather returns an explicit failure without falling through to a model.
+For eligible foreground native Chat roots, simple time and date replies use
+the configured site clock. Weather forecasts use the configured location's
+local calendar day and daily precipitation probability; forecast wind and
+missing requested data are explicitly unavailable rather than replaced by
+current conditions. Household routing retains priority.
 Quoted, negated, combined, tool-status and explicit delegation requests are not simple
 commands; they retain their existing runtime, evidence and approval contracts.
 Provider failures and malformed task fulfillment receipts remain failures.

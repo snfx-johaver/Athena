@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { buildClockContext, currentTimeAnswer } = require('../lib/frostClock');
+const { buildClockContext, currentTimeAnswer, createClockFastPath } = require('../lib/frostClock');
 const root = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
@@ -47,6 +47,11 @@ check('freshness is request-scoped and crosses midnight correctly', () => {
   assert.equal(next.localDate, '2026-10-01');
   assert.equal(next.localTime, '00:00:00');
   assert.notEqual(next.message.content, amsterdam.message.content);
+  const fast = createClockFastPath({ settings: () => ({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '24' }),
+    now: () => new Date('2026-09-30T22:00:00Z') });
+  assert.equal(fast('Hoe laat is het?').text, 'Het is 00:00 (Europe/Amsterdam).');
+  assert.match(fast('Welke datum is het vandaag?').text, /1 oktober 2026/);
+  assert.equal(fast('When is my meeting?'), null);
 });
 check('IANA rules handle both sides of the daylight-saving transition', () => {
   const before = buildClockContext('Europe/Amsterdam', new Date('2026-10-25T00:30:00Z'));

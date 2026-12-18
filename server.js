@@ -169,7 +169,7 @@ const {
   resolveWeatherConfig,
   weatherCacheKey,
 } = require('./lib/weather');
-const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
+const { buildClockContext, currentTimeAnswer, createClockFastPath } = require('./lib/frostClock');
 const siteTime = require('./public/utils/siteTime');
 const { configure: configureFrostPersona, simpleCommandKind, simpleReply, displayText: assistantDisplayText } = require('./public/js/frost/persona');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
@@ -493,6 +493,7 @@ const agentFabricService = createAgentFabric({
       loadForecast: signal => loadWeatherForecast(undefined, undefined, signal),
       logger,
     }),
+    clockFastPath: createClockFastPath({ settings: () => readJSON('settings.json') }),
     keeperChatContext: query => keeperChatContext
       ? keeperChatContext(query) : Promise.resolve({ status: 'unavailable', context: '' }),
     dataDir: DATA_DIR,
