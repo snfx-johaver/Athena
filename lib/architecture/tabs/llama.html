@@ -22,7 +22,7 @@
   <details class="arch-llama-policy"><summary>&#9432; Runtime protection</summary>
     <p>This view reads only /v1/models. A listed model is not proof of residency, available memory or successful inference. Runtime changes require operator-managed maintenance.</p>
     <p>Deletion requires confirmation and fresh checks: assigned and resident models are protected. Confirm that external clients no longer need the tag; these checks do not identify every consumer. Shared weights may remain on disk.</p>
-    <p>Load, unload, active replacement and GPU changes require coordinated maintenance. OpenClaw owns assignments; modelWarmer owns residency. Resident does not mean idle.</p>
+    <p>Load, unload, active replacement and GPU changes require coordinated maintenance. OpenClaw owns assignments. Resident does not mean idle.</p>
     <div class="arch-llama-operations"></div>
   </details>
   <dialog class="arch-llama-confirm" aria-label="Confirm model operation">
