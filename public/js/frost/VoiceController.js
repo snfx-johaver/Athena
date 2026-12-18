@@ -3293,6 +3293,7 @@ export class VoiceController {
             && window.SNFXShouldUseWebSearch(userText)));
       const mcpEnabled = !conversationOnly && (!!routedTurn || this.isMcpEnabled() === true);
 
+      if (timing) this._markVoiceTiming(timing, 'chat_request_started');
       const res = await this._fetchWithRetry(this.config.CHAT_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3315,6 +3316,7 @@ export class VoiceController {
           timeZone: window.SNFXTime.preferences.siteTimeZone,
         }),
       }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 1, retryOnTimeout: false });
+      if (timing) this._markVoiceTiming(timing, 'chat_response_started');
       if (interrupted()) return;
       activityLabel = res.headers?.get?.('X-SNFX-AI-Label') || activityLabel;
       if (typeof window !== 'undefined' && window.SNFXUpdateRequestPath) {

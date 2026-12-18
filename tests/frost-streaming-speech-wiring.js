@@ -34,6 +34,15 @@ function asyncTest(name, fn) { pending.push({ name, fn }); }
 
 console.log('frost-streaming-speech-wiring');
 
+test('voice chat timing brackets the HTTP pre-request and response boundary', () => {
+  assert.match(src, /if \(timing\) this\._markVoiceTiming\(timing, 'chat_request_started'\);/,
+    'chat request start is not logged before the HTTP call');
+  assert.match(src, /if \(timing\) this\._markVoiceTiming\(timing, 'chat_response_started'\);/,
+    'chat response start is not logged after the HTTP call');
+  assert.match(src, /if \(timing\) \{\s*this\._markVoiceTiming\(timing, 'llama_durations'/,
+    'prompt and generation durations are not retained in the voice timing stream');
+});
+
 test('long text readouts reuse the bounded pipeline without rewriting visible text', () => {
   assert.match(src, /!wakeTrace && !voiceInput && !syncText && text\.length > 220/);
   assert.match(src, /const handle = this\._createStreamingSpeech\(\{ voiceInput: false, confirmPlayback, isCurrent, language \}\)/);
