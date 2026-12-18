@@ -168,6 +168,12 @@ the dry-run does not load images into the host daemon. The disposable container
 uses `--network none`, trust authentication inside that networkless disposable
 container (no password or host credential file), explicit memory/tmpfs bounds
 rechecked against currently available memory, `--rm`, and verified cleanup.
+The bounded tmpfs is a sticky world-writable parent; `PGDATA` is its `/restore`
+child, allowing non-root images to create their own private database directory.
+Readiness requires TCP loopback, not initdb's temporary UNIX-socket server.
+Existing schema3 checkpoints remain readable with all original integrity
+checks, but cannot establish auxiliary-writer recovery when the reviewed config
+requires it. New schema4 checkpoints must include durable writer-state metadata.
 It does not write to live database/mount/config/SQLite state.
 
 ### Verify signed assets, checkpoint, migrate and deploy

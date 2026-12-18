@@ -1399,13 +1399,16 @@ function loadManifest(dir) {
   }
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
   const hbaRecovery = manifest.databaseHbaRecovery;
-  if (manifest.schemaVersion !== CHECKPOINT_MANIFEST_VERSION
+  const legacy = manifest.schemaVersion === 3;
+  if ((!legacy && manifest.schemaVersion !== CHECKPOINT_MANIFEST_VERSION)
       || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(manifest.name)
-      || manifest.writerStatesFile !== WRITER_STATES_RECOVERY_FILE
+      || (legacy && ['writerStatesFile', 'writerStates', 'auxiliaryWriterImages']
+        .some(key => Object.hasOwn(manifest, key)))
+      || (!legacy && (manifest.writerStatesFile !== WRITER_STATES_RECOVERY_FILE
       || !validWriterStateRecord(manifest.writerStates)
       || !validAuxiliaryImageRecord(manifest.auxiliaryWriterImages)
       || Object.keys(manifest.auxiliaryWriterImages)
-        .some(container => !Object.hasOwn(manifest.writerStates, container))
+        .some(container => !Object.hasOwn(manifest.writerStates, container))))
       || !manifest.images || !['app', 'operator', 'kometa', 'gateway'].every(key => IMAGE_ID.test(manifest.images[key]))
       || !manifest.database || !IMAGE_ID.test(manifest.database.image)
       || typeof manifest.database.name !== 'string'
@@ -1456,7 +1459,7 @@ function loadManifest(dir) {
       || manifest.writable.some(mount => !['bind', 'volume'].includes(mount.type)
         || !CHECKPOINT_FILE.test(mount.archive))) die('Checkpoint writable inventory is invalid');
   const expectedFiles = [...manifest.imageArchives, hbaRecovery.snapshot, hbaRecovery.metadata,
-    manifest.writerStatesFile,
+    ...(legacy ? [] : [manifest.writerStatesFile]),
     manifest.databaseDump, manifest.openclawConfig,
     manifest.cronSqlite, manifest.deploymentArchive, ...manifest.writable.map(mount => mount.archive)];
   if (new Set(expectedFiles).size !== expectedFiles.length
@@ -1495,6 +1498,7 @@ function loadManifest(dir) {
       || sha256File(path.join(dir, hbaRecovery.snapshot)) !== hbaRecovery.sha256) {
     die('Checkpoint HBA recovery metadata does not match its durable snapshot');
   }
+  if (legacy) return manifest;
   let writerStateRecovery;
   try {
     writerStateRecovery = JSON.parse(fs.readFileSync(path.join(dir, manifest.writerStatesFile), 'utf8'));
@@ -1789,6 +1793,44 @@ function deploy(values, lockHeld = false) {
   }
 }
 
+function assertCheckpointWriterInventory(manifest, cfg) {
+  if (manifest.schemaVersion === 3) {
+    if (cfg.auxiliaryWriterContainers?.length) {
+      die('Legacy checkpoint has no durable auxiliary writer inventory');
+    }
+    return;
+  }
+  const expectedWriters = [...writerContainers(cfg)].sort();
+  const recordedWriters = Object.keys(manifest.writerStates).sort();
+  const expectedAuxiliaries = [...(cfg.auxiliaryWriterContainers || [])].sort();
+  const recordedAuxiliaries = Object.keys(manifest.auxiliaryWriterImages).sort();
+  if (JSON.stringify(expectedWriters) !== JSON.stringify(recordedWriters)
+      || JSON.stringify(expectedAuxiliaries) !== JSON.stringify(recordedAuxiliaries)) {
+    die('Checkpoint writer inventory differs from the reviewed configuration');
+  }
+}
+
+function restoreDatabaseArguments(cfg, dbContainer, dbImage) {
+  return ['run', '-d', '--network', 'none', '--name', dbContainer,
+    '--rm', '--memory', cfg.database.restoreMemoryLimit,
+    '-e', `POSTGRES_USER=${cfg.database.adminUser}`,
+    '-e', 'POSTGRES_DB=postgres',
+    '-e', 'POSTGRES_HOST_AUTH_METHOD=trust',
+    '-e', `PGDATA=${cfg.database.dataDir}/restore`,
+    '--tmpfs', `${cfg.database.dataDir}:rw,nosuid,nodev,mode=1777,size=${cfg.database.restoreTmpfsSize}`, dbImage];
+}
+
+function waitForRestoreDatabase(cfg, dbContainer, spawnCommand = spawnSync) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const probe = spawnCommand('docker', ['exec', dbContainer, 'pg_isready',
+      '-h', '127.0.0.1', '-U', cfg.database.adminUser, '-d', 'postgres'],
+    { encoding: 'utf8', timeout: 10000 });
+    if (probe.status === 0) return;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+  }
+  die('Disposable PostgreSQL did not become ready');
+}
+
 function restoreDryRun(values, lockHeld = false) {
   const cfg = readConfig(values.config);
   if (!lockHeld) return withHostLock(cfg, () => restoreDryRun(values, true));
@@ -1801,14 +1843,8 @@ function restoreDryRun(values, lockHeld = false) {
   if (manifest.name !== name) {
     die('Checkpoint identity does not match requested name');
   }
-  const expectedWriters = [...writerContainers(cfg)].sort();
-  const expectedStateWriters = Object.keys(manifest.writerStates).sort();
+  assertCheckpointWriterInventory(manifest, cfg);
   const expectedAuxiliaries = [...(cfg.auxiliaryWriterContainers || [])].sort();
-  const recordedAuxiliaries = Object.keys(manifest.auxiliaryWriterImages).sort();
-  if (JSON.stringify(expectedWriters) !== JSON.stringify(expectedStateWriters)
-      || JSON.stringify(expectedAuxiliaries) !== JSON.stringify(recordedAuxiliaries)) {
-    die('Checkpoint writer inventory differs from the reviewed configuration');
-  }
   for (const container of expectedAuxiliaries) {
     if (docker(['inspect', '--format', '{{.Image}}', container])
         !== manifest.auxiliaryWriterImages[container]) {
@@ -1885,20 +1921,8 @@ function restoreDryRun(values, lockHeld = false) {
 
     const dbImage = manifest.database.image;
     createAttempted = true;
-    docker(['run', '-d', '--network', 'none', '--name', dbContainer,
-      '--rm', '--memory', cfg.database.restoreMemoryLimit,
-      '-e', `POSTGRES_USER=${cfg.database.adminUser}`,
-      '-e', 'POSTGRES_DB=postgres',
-      '-e', 'POSTGRES_HOST_AUTH_METHOD=trust',
-      '--tmpfs', `${cfg.database.dataDir}:rw,nosuid,nodev,size=${cfg.database.restoreTmpfsSize}`, dbImage], 300000);
-    let ready = false;
-    for (let attempt = 0; attempt < 60 && !ready; attempt++) {
-      const probe = spawnSync('docker', ['exec', dbContainer, 'pg_isready',
-        '-U', cfg.database.adminUser, '-d', 'postgres'], { encoding: 'utf8', timeout: 10000 });
-      if (probe.status === 0) ready = true;
-      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
-    }
-    if (!ready) die('Disposable PostgreSQL did not become ready');
+    docker(restoreDatabaseArguments(cfg, dbContainer, dbImage), 300000);
+    waitForRestoreDatabase(cfg, dbContainer);
     for (const role of cfg.database.restoreRoles) {
       if (role === cfg.database.adminUser) continue;
       docker(['exec', dbContainer, 'psql', '-X', '-U', cfg.database.adminUser, '-d', 'postgres',
@@ -1964,6 +1988,7 @@ module.exports = {
   verifyArchiveFile, verifySignedRelease, dockerSaveImageId, checkTarEntries,
   validateTarEntryPaths, extractTarSafely, persistActiveImageSelection,
   archiveDeploymentFiles, restoreDryRun, dbQuiescence,
+  assertCheckpointWriterInventory, restoreDatabaseArguments, waitForRestoreDatabase,
   assertNoActiveDatabaseTransactions, waitForDatabaseDrain, writerFenceContent,
   cidrContainsAddress,
   installDatabaseWriterFence, captureDatabaseWriterFence, applyDatabaseWriterFence,
