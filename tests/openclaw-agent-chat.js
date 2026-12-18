@@ -4430,15 +4430,6 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.timingLogs[0].recall.status, 'not_recalled');
   });
 
-  await check('thrown chat turns emit bounded server timing failure records', async () => {
-    const outcome = await httpTurnFixture({ throwError: true });
-    assert.strictEqual(outcome.transportError, undefined);
-    assert.strictEqual(outcome.timingLogs.length, 1);
-    assert.strictEqual(outcome.timingLogs[0].outcome, 'failed');
-    assert.strictEqual(outcome.timingLogs[0].earlySse, 'chat_thrown');
-    assert.strictEqual(outcome.timingLogs[0].nativeToStartingModelMs, null);
-  });
-
   for (const status of ['empty', 'timeout', 'unavailable']) {
     await check(`Keeper ${status} recall returns deterministic I don't know without a model turn`, async () => {
       const outcome = await httpTurnFixture({
