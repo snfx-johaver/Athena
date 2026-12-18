@@ -49,7 +49,7 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
       }
       if (method === 'chat.history' && history) return history;
       if (method === 'chat.history' && spawnResult?.childSessionKey) return {
-        sessionKey: native.sessionKey, sessionId: 'physical-session', hasMore: false,
+        sessionKey: native.sessionKey, sessionId: session?.sessionId || 'physical-session', hasMore: false,
         messages: [
           { role: 'toolResult', toolName: 'sessions_spawn', toolCallId: 'fixture-call',
             details: spawnResult, __openclaw: { runId: native.runId } },
@@ -64,7 +64,8 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
       if (method === 'sessions.steerActive') return steerReceipt || {
         runId: native.runId, inputId: params.idempotencyKey, status: 'accepted', receiptPersisted: true };
       if (method === 'sessions.patch') return preference || { ok: true, key: native.sessionKey,
-        entry: { sessionId: session?.sessionId || 'physical-session' } };
+        entry: { sessionId: session?.sessionId || 'physical-session',
+          ...(params.thinkingLevel ? { thinkingLevel: params.thinkingLevel } : {}) } };
       if (method === 'artifacts.list') {
         assert.equal(params.sessionKey, native.sessionKey);
         assert.equal(params.runId, native.runId);
@@ -151,6 +152,52 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
+  await check('G1 voice sends one fresh thinking-off native turn with only six plain dialogue messages', async () => {
+    const f = fixture({ agentId: 'frost-voice', describe: { session: null } });
+    const dialogue = Array.from({ length: 10 }, (_, index) =>
+      ({ role: index % 2 ? 'assistant' : 'user', content: `plain-dialogue-${index}` }));
+    const result = await runConversation({
+      ...f.options, agentId: 'frost-voice', sessionId: 'official-fixture', reservedRunId: 'reserved-run',
+      timeoutMs: 20000, model: 'frontier/ignored',
+      keeperContext: 'old-private-tool-evidence',
+      conversationDialogue: [...dialogue,
+        { role: 'tool', content: 'old-private-tool-evidence' },
+        { role: 'assistant', content: 'old-private-tool-evidence', tool_calls: [{}] }],
+      messages: [{ role: 'user', content: 'Check the calendar and then ask HEARTH about the lights.' }],
+    }, { sessionKeyFor, readAgentConfig: () => ({ configured: true, password: 'fixture' }) });
+    assert.equal(result.ok, true, result.summary);
+    const submissions = f.calls.filter(call => call.method === 'chat.send');
+    assert.equal(submissions.length, 1, 'no application-level replay or duplicate handoff');
+    const sent = submissions[0].params;
+    assert.ok(sent.message.endsWith('Current user message:\nCheck the calendar and then ask HEARTH about the lights.'));
+    assert.deepEqual(JSON.parse(sent.message.split('\n')[1]), dialogue.slice(-6));
+    assert.doesNotMatch(sent.message, /old-private-tool-evidence|plain-dialogue-3/);
+    assert.equal(sent.workContext, undefined);
+    assert.equal(sent.agentId, 'frost-voice');
+    const patch = f.calls.find(call => call.method === 'sessions.patch').params;
+    assert.equal(patch.thinkingLevel, 'off');
+    assert.equal(patch.expectedSessionId, 'created-session');
+    assert.equal(Object.hasOwn(patch, 'model'), false, 'the configured local voice model stays authoritative');
+    assert.equal(f.calls.find(call => call.method === 'sessions.create').params.category, 'frost-voice-turn');
+  });
+  await check('G1 voice refuses stale sessions and unverified thinking-off without model dispatch', async () => {
+    for (const kind of ['existing', 'borrowed', 'missing', 'thinking-not-confirmed']) {
+      const f = fixture({ agentId: 'frost-voice',
+        ...(kind === 'existing' ? {} : { describe: { session: kind === 'missing' ? undefined : null } }),
+        ...(kind === 'thinking-not-confirmed' ? { preference: { ok: true,
+          key: sessionKeyFor('official-fixture', 'frost-voice'), entry: { sessionId: 'created-session' } } } : {}) });
+      const result = await runConversation({
+        ...f.options, agentId: 'frost-voice', sessionId: 'official-fixture', reservedRunId: 'reserved-run',
+        ...(kind === 'borrowed' ? { nativeSession: { agentId: 'frost-voice',
+          sessionKey: sessionKeyFor('official-fixture', 'frost-voice'), sessionId: 'borrowed' } } : {}),
+        messages: [{ role: 'user', content: 'Check the calendar.' }],
+      }, { sessionKeyFor, readAgentConfig: () => ({ configured: true, password: 'fixture' }) });
+      assert.equal(result.ok, false, kind);
+      assert.equal(result.code, kind === 'thinking-not-confirmed'
+        ? 'native_thinking_setting_unverified' : 'native_voice_session_not_fresh', kind);
+      assert.equal(f.calls.some(call => call.method === 'chat.send'), false, kind);
+    }
+  });
   await check('pure Chat greetings use a local template without submitting a native turn', async () => {
     const f = fixture({ agentId: 'frost-mind' });
     const native = f.task.repository_context.nativeAgent;
@@ -278,28 +325,38 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
   });
   await check('delegated replies select the bound final receipt instead of interim acknowledgements', async () => {
     const text = 'There are 497 trailing zeros. The completed child result agrees with the independent check.';
-    const f = fixture({ progress: 'sessions_spawn',
-      spawnResult: { status: 'accepted', runId: 'child-run', childSessionKey: 'native-child' },
-      mutateChat(payload) {
-        payload.yielded = true;
-        payload.message.content = [{ type: 'text', text: "I'll delegate this to the depth model.\n\n" + text }];
-        return payload;
-      },
-      terminalOutcome: ({ runId }) => runId === 'reserved-run'
-        ? { runId, status: 'ok', yielded: true }
-        : { runId, status: 'ok',
-          terminalReceipt: { runId, sessionId: 'physical-session', terminalDisposition: 'visible' },
-          terminalReply: { disposition: 'visible', text } },
-    });
-    const deltas = [];
-    const result = await f.run(event => { if (event.type === 'runtime.answer_delta') deltas.push(event); });
-    assert.equal(result.ok, true);
-    assert.equal(result.text, text);
-    assert.equal(result.nativeOutcome.evidenceSource, 'stock-requester-completion');
-    assert.equal(result.nativeOutcome.runId, 'reserved-run');
-    assert.equal(result.nativeOutcome.continuationRunId, 'requester-continuation');
-    assert.ok(deltas.some(event => event.replace === true && event.text === text));
-    assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
+    for (const agentId of ['main', 'frost-voice']) {
+      const voice = agentId === 'frost-voice';
+      const f = fixture({ agentId, progress: 'sessions_spawn',
+        ...(voice ? { describe: { session: null } } : {}),
+        spawnResult: { status: 'accepted', runId: 'child-run', childSessionKey: 'native-child' },
+        mutateChat(payload) {
+          payload.yielded = true;
+          payload.message.content = [{ type: 'text', text: "I'll delegate this to the depth model.\n\n" + text }];
+          return payload;
+        },
+        terminalOutcome: ({ runId }) => runId === 'reserved-run'
+          ? { runId, status: 'ok', yielded: true }
+          : { runId, status: 'ok',
+            terminalReceipt: { runId, sessionId: voice ? 'created-session' : 'physical-session',
+              terminalDisposition: 'visible' },
+            terminalReply: { disposition: 'visible', text } },
+      });
+      const deltas = [];
+      const onLifecycleEvent = event => { if (event.type === 'runtime.answer_delta') deltas.push(event); };
+      const result = voice ? await runConversation({
+        ...f.options, agentId, sessionId: 'official-fixture', reservedRunId: 'reserved-run',
+        messages: [{ role: 'user', content: 'Check the number of trailing zeros.' }], onLifecycleEvent,
+      }, { sessionKeyFor, readAgentConfig: () => ({ configured: true, password: 'fixture' }) })
+        : await f.run(onLifecycleEvent);
+      assert.equal(result.ok, true, agentId);
+      assert.equal(result.text, text);
+      assert.equal(result.nativeOutcome.evidenceSource, 'stock-requester-completion');
+      assert.equal(result.nativeOutcome.runId, 'reserved-run');
+      assert.equal(result.nativeOutcome.continuationRunId, 'requester-continuation');
+      assert.ok(deltas.some(event => event.replace === true && event.text === text));
+      assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
+    }
   });
   await check('delegated reply recovery rejects missing, hidden and foreign terminal receipts', async () => {
     for (const mutation of ['missing', 'hidden', 'foreign-run', 'foreign-session']) {

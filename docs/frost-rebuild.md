@@ -1948,6 +1948,52 @@ heartbeat, memory-core and global cron settings, not by bypassing that guard.
 The retained managed dreaming definition is not an active schedule while
 global cron is disabled. No replacement cadence has been invented.
 
+### v4.1 roster migration plan
+
+The generated eight-agent candidate is not a production migration. Before
+applying it, inventory all native cron jobs read-only through the installed
+OpenClaw CLI or Gateway, including disabled jobs and all pages. Record the
+job IDs, owners, schedule and time zone, payload, model route, enabled state,
+delivery settings and existing receipts in private evidence. Count jobs for
+each schedule and owner; inaccessible or incomplete inventory is unknown.
+
+Review a mapping for every retired owner (`main` to `frost-mind`, `sentinel`
+and `echo` to `grid`, `curator`, `aureus` and `pulse` to `hearth`, and
+`envoy` to `atlas`). Resolve any unsupported or unassignable jobs before
+cutover. The coordinator must reassign through supported native CLI or Gateway
+operations, never SQLite edits, then independently read back each job and
+compare per-schedule counts and all other recorded fields and receipts. Do not
+apply the candidate or remove legacy definitions until this is complete.
+For a version that supports these commands, inventory with `openclaw cron list
+--all --json`, retrieve each job with `openclaw cron get <id>`, and prepare
+`openclaw cron edit <id> --agent <reviewed-owner>` for the coordinator to
+execute after checking the installed CLI and current revision. Account for all
+pages and preserve session routing, schedules, time zones, payloads, enabled
+state, model and delivery settings. A stale revision or rejected edit stops the
+migration; do not delete and recreate jobs or edit the store directly.
+
+Inventory each retired workspace and agent directory, its sessions and skill
+assets before removal. Review dependencies and duplicate skills; archive
+complete directories privately with metadata and verify the archive and
+restoration procedure before any authorized removal. Keep backups and histories
+intact and use installed supported native operations for agent removal. An
+absent inventory, unsupported operation, active owner or unverified archive is
+not permission to remove anything.
+
+For the no-headroom fallback, set `voiceEnabled: false` in the private
+generator options. The candidate retains the eight-agent roster, disables
+frost-voice task tools and its delegation, and sets `talk.agentId` to
+`frost-mind`. The 4B provider remains configured; generating this candidate
+still requires the explicit `voiceUrl`, and does not stop a service or change
+application routing. The coordinator must
+keep the dedicated 4B service stopped and verify that the application actually
+routes Chat and voice to frost-mind. Switching back requires an explicit
+`voiceEnabled: true` candidate and separate runtime qualification.
+Before cutover, verify effective tool inventories, mind-to-specialist native
+delegation, the global model switch, FORGE frontier, and the separately
+configured local graph worker. Verify voice-to-mind delegation too when the
+dedicated voice service is enabled.
+
 Post-cutover measurements:
 
 - App, Gateway and database health passed; native plugin doctor passed with

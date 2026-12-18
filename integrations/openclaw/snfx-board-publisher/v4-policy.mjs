@@ -13,9 +13,16 @@ const assistReads = new Set(["homeassistant__GetLiveContext", "llm__GetDateTime"
 export function frostSpawnPolicy(event, context) {
   if (event.toolName !== "sessions_spawn") return;
   const target = event.params?.agentId;
-  const allowed = context?.agentId === "frost-mind" ? personas : [];
+  const voice = context?.agentId === "frost-voice";
+  const allowed = voice ? ["frost-mind"] : context?.agentId === "frost-mind" ? personas : [];
+  if (voice && (!context.sessionKey?.startsWith("agent:frost-voice:")
+      || !context.sessionId || !context.runId || !context.toolCallId || context.abortSignal?.aborted)) {
+    return { block: true, blockReason: "Voice delegation requires its current native requester-bound invocation." };
+  }
   if (!allowed.includes(target) || event.params?.context !== "isolated"
-      || ["model", "provider", "thinking", "fastMode", "runtime", "agentDir", "workspace"]
+      || ["model", "provider", "thinking", "fastMode", "runtime", "agentDir", "workspace",
+        "sessionKey", "sessionId", "requesterSessionKey", "requesterSessionId",
+        "tools", "allowAgents"]
         .some(key => Object.hasOwn(event.params || {}, key))) {
     return { block: true, blockReason: "Frost delegation requires an isolated allowed agent with its configured model; use the manual global mode switch." };
   }

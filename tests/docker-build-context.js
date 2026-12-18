@@ -125,6 +125,15 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   const rules = parseDockerignore(fs.readFileSync(DOCKERIGNORE_PATH, 'utf8'));
   const copies = parseCopyInstructions(dockerfile);
   const contextCopies = copies.filter((c) => !c.fromStage);
+  const runtimeCopies = parseCopyInstructions(dockerfile.split(/^FROM\s+.+$/gmi).at(-1))
+    .filter((copy) => !copy.fromStage);
+
+  // The dependency-stage scripts/ COPY does not ship maintenance entrypoints.
+  for (const script of ['keeper-embedding-stage.js', 'keeper-nomic-cutover.js']) {
+    const source = `scripts/${script}`;
+    eq(runtimeCopies.some(copy => copy.sources.includes(source) && copy.dest === `./${source}`), true,
+      `Keeper maintenance entrypoint is copied to its runtime import path: ${source}`);
+  }
 
   // -------------------------------------------------------------------------
   // Control assertions on the two parsers. Without these, the real checks

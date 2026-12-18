@@ -3,6 +3,40 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.125.1](https://github.com/snfx-johaver/Athena/compare/v5.125.0...v5.125.1) (2026-12-18)
+
+
+### Fixed
+
+* **frost:** retire legacy main plugin grants ([#820](https://github.com/snfx-johaver/Athena/issues/820)) ([8077bc2](https://github.com/snfx-johaver/Athena/commit/8077bc2da48c3b3bc8c8e84d734cc8d8bb2ad13d))
+
+## [5.125.0](https://github.com/snfx-johaver/Athena/compare/v5.124.0...v5.125.0) (2026-12-18)
+
+
+### Added
+
+* **voice:** add stock voice runtime and native mind handoff ([#798](https://github.com/snfx-johaver/Athena/issues/798)) ([1b300f4](https://github.com/snfx-johaver/Athena/commit/1b300f42fc0e29e14e9e9c11c4b70f8cc32419d3))
+
+
+### Fixed
+
+* **docker:** ship Keeper Nomic cutover entrypoint ([#818](https://github.com/snfx-johaver/Athena/issues/818)) ([7becb83](https://github.com/snfx-johaver/Athena/commit/7becb83d8e290c09690410660742af0a071afa18))
+
+## [5.124.0](https://github.com/snfx-johaver/Athena/compare/v5.123.2...v5.124.0) (2026-12-18)
+
+
+### Added
+
+* **frost:** generate v4.1 agent roster ([#794](https://github.com/snfx-johaver/Athena/issues/794)) ([57aa13a](https://github.com/snfx-johaver/Athena/commit/57aa13af7ed76fbb24a502fd709ba0b61a52f785))
+* **preservation:** map and compare dependent site surfaces ([#816](https://github.com/snfx-johaver/Athena/issues/816)) ([9a2d830](https://github.com/snfx-johaver/Athena/commit/9a2d830c0497d90f76038216161bf7fa210be8fc))
+
+
+### Fixed
+
+* **ci:** document graph admission and check layout in fast CI ([#817](https://github.com/snfx-johaver/Athena/issues/817)) ([e9ff9cf](https://github.com/snfx-johaver/Athena/commit/e9ff9cf2e6b323d528449e861b295479ebe28487))
+* **graph:** admit bounded local inference in staging runtime ([#815](https://github.com/snfx-johaver/Athena/issues/815)) ([c27fd7e](https://github.com/snfx-johaver/Athena/commit/c27fd7e5645441484e48c1bf8bcf2c15606e11ab))
+* settle native clock template answers ([#814](https://github.com/snfx-johaver/Athena/issues/814)) ([92d2f37](https://github.com/snfx-johaver/Athena/commit/92d2f37ed2b7cb0645fccd4f7d05c94e2315ba72))
+
 ## [5.123.2](https://github.com/snfx-johaver/Athena/compare/v5.123.1...v5.123.2) (2026-12-18)
 
 
