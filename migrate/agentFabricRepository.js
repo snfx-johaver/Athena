@@ -427,7 +427,7 @@ function createAgentFabricRepository(pool) {
         params.push(JSON.stringify(patch.replyMedia));
         contextUpdate = `jsonb_set(${contextUpdate}, '{nativeReplyMedia}', $${params.length}::jsonb)`;
       }
-      if (['greeting-template-v1', 'household-fast-path', 'weather-fast-path',
+      if (['greeting-template-v1', 'household-fast-path', 'weather-fast-path', 'clock-fast-path',
         'keeper-recall-template', 'keeper-recall-unknown', 'keeper-recall-unavailable'].includes(patch.answerSource)) {
         params.push(JSON.stringify(patch.answerSource));
         contextUpdate = `jsonb_set(${contextUpdate}, '{answerSource}', $${params.length}::jsonb)`;

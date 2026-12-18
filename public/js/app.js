@@ -13591,7 +13591,8 @@
                 } else {
                   taskMessage.innerHTML = formatMarkdown(body, 'assistant');
                 }
-                var templateReply = latest.repository_context?.answerSource === 'greeting-template-v1';
+                var templateReply = ['greeting-template-v1', 'clock-fast-path']
+                  .includes(latest.repository_context?.answerSource);
                 if (nativeTurn && !templateReply) {
                   const replyMedia = latest.repository_context?.nativeReplyMedia;
                   if (replyMedia?.length && !latest.result_summary) taskMessage.innerHTML = '';
