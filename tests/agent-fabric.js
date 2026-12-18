@@ -1050,6 +1050,120 @@ function memoryRepository() {
       await db.close();
     }
   });
+  await check('native task POST settles and recovers a clock answer without Gateway submission', async () => {
+    const crypto = require('node:crypto');
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { PGlite } = require('@electric-sql/pglite');
+    const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+    const { createAgentRouter } = require('../lib/agentRouter');
+    const { createRuntimeAdapters } = require('../lib/agentRuntimeAdapters');
+    const { createClockFastPath } = require('../lib/frostClock');
+    const { createChatHistoryRepository } = require('../migrate/chatHistoryRepository');
+    const db = new PGlite({ extensions: { uuid_ossp } });
+    const pool = {
+      query: (sql, params) => db.query(sql, params),
+      async connect() { return { query: (sql, params) => db.query(sql, params), release() {} }; },
+    };
+    try {
+      await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+      const repository = createAgentFabricRepository(pool);
+      const history = createChatHistoryRepository(pool);
+      const conversation = await history.create('alice', { mode: 'agent', provider: 'openclaw' });
+      let modelCalls = 0;
+      let reconciliations = 0;
+      const adapters = createRuntimeAdapters({
+        nativeAgentAdmission: async () => ({ ok: true }),
+        clockFastPath: createClockFastPath({
+          settings: () => ({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '24' }),
+          now: () => new Date('2026-09-30T22:00:00Z'),
+        }),
+        runConversation: async () => { modelCalls++; return { ok: true, text: 'Unexpected model reply' }; },
+      });
+      adapters.get('openclaw').reconcileNativeTurn = async () => { reconciliations++; return { ok: false }; };
+      const service = createAgentFabric({
+        env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository, adapters,
+        readConversation: async (owner, id) => owner === 'alice' && await history.getMetadata(owner, id)
+          ? { mode: 'agent' } : null,
+        persistNativeAnswers: (owner, id) => history.recoverNativeAnswers(owner, id),
+      });
+      service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+      const router = createAgentRouter({ service, repository, audit() {} });
+      const created = await new Promise((resolve, reject) => {
+        const res = {
+          statusCode: 200, status(code) { this.statusCode = code; return this; },
+          json(payload) { resolve({ status: this.statusCode, ...payload }); },
+        };
+        router.handle({ method: 'POST', url: '/tasks', session: { username: 'alice' }, body: {
+          mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
+          objective: 'Hoe laat is het?', conversationId: conversation.id, turnId: crypto.randomUUID(),
+        } }, res, error => reject(error || new Error('Task route did not respond')));
+      });
+      assert.equal(created.status, 202);
+      const { EventEmitter } = require('node:events');
+      const stream = new EventEmitter();
+      const chunks = [];
+      let replayed;
+      const ready = new Promise(resolve => { replayed = resolve; });
+      stream.setHeader = () => {};
+      stream.flushHeaders = () => {};
+      stream.write = chunk => {
+        chunks.push(chunk);
+        if (chunk.includes('event: task.replay_complete')) replayed();
+      };
+      router.handle({ method: 'GET', url: `/tasks/${created.task.id}/events/stream`,
+        session: { username: 'alice' } }, stream, error => { if (error) throw error; });
+      await ready;
+      try {
+        await service.executeTask(created.task.id);
+      } finally {
+        stream.emit('close');
+      }
+      const task = await service.readTask(created.task.id, 'alice');
+      assert.equal(task.status, 'completed');
+      assert.equal(task.result_summary, 'Het is 00:00 (Europe/Amsterdam).');
+      assert.equal(task.repository_context.answerSource, 'clock-fast-path');
+      assert.equal(modelCalls, 0);
+      assert.equal(reconciliations, 0);
+      const events = await repository.listEvents(task.id);
+      const evidence = events.find(event => event.event_type === 'task.template_answer');
+      assert.equal(evidence.metadata.answerSource, 'clock-fast-path');
+      assert.equal(evidence.metadata.reservedRunId, task.repository_context.nativeAgent.runId);
+      assert.ok(events.some(event => event.event_type === 'task.completed'));
+      assert.ok(!events.some(event => event.event_type === 'task.native_projection'));
+      assert.match(chunks.join(''), /event: task\.answer_delta/);
+      assert.match(chunks.join(''), /event: task\.completed/);
+      assert.match(chunks.join(''), /Het is 00:00/);
+      const recovered = await history.get('alice', conversation.id);
+      assert.equal(recovered.messages.length, 1);
+      assert.equal(recovered.messages[0].content, task.result_summary);
+      assert.equal(recovered.messages[0].metadata.answerSource, 'clock-fast-path');
+      assert.equal(recovered.messages[0].metadata.runtimeId, 'athena-template');
+      const adapter = adapters.get('openclaw');
+      const realStart = adapter.startNativeTurn.bind(adapter);
+      for (const mutate of [
+        result => ({ ...result, answerSource: 'untrusted-template' }),
+        result => ({ ...result, nativeSubmission: { ...result.nativeSubmission, runId: crypto.randomUUID() } }),
+        result => ({ ...result, protocol: 'untrusted-protocol' }),
+      ]) {
+        adapter.startNativeTurn = async (...args) => mutate(await realStart(...args));
+        const otherConversation = await history.create('alice', { mode: 'agent', provider: 'openclaw' });
+        const other = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
+          objective: 'Hoe laat is het?', conversationId: otherConversation.id, turnId: crypto.randomUUID() }, 'alice');
+        assert.equal(other.ok, true);
+        await service.executeTask(other.task.id);
+        const untrusted = await repository.getTask(other.task.id, 'alice');
+        assert.equal(untrusted.status, 'running');
+        assert.equal(untrusted.error_code, 'native_delegation_unreconciled');
+        const untrustedEvents = await repository.listEvents(other.task.id);
+        assert.ok(untrustedEvents.some(event => event.event_type === 'task.reconciliation_required'));
+        assert.ok(!untrustedEvents.some(event => event.event_type === 'task.template_answer'));
+      }
+    } finally {
+      await db.close();
+    }
+  });
+
   await check('a template answer settles without fabricating a native submission', async () => {
     const crypto = require('crypto');
     const repository = memoryRepository();

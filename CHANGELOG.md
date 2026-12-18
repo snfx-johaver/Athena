@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.123.2](https://github.com/snfx-johaver/Athena/compare/v5.123.1...v5.123.2) (2026-12-18)
+
+
+### Fixed
+
+* **keeper:** hold unverified memory review ([#813](https://github.com/snfx-johaver/Athena/issues/813)) ([7a55fd7](https://github.com/snfx-johaver/Athena/commit/7a55fd71ffcbb072a17d31281a939622ebd4edbe))
+
 ## [5.123.1](https://github.com/snfx-johaver/Athena/compare/v5.123.0...v5.123.1) (2026-12-18)
 
 
