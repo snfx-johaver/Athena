@@ -876,6 +876,10 @@ function harness(responses, options = {}) {
       vm.runInNewContext(server.slice(start, end) + '\n});', {
         app: { post: (_url, _limiter, _auth, fn) => { handler = fn; } },
         aiLimiter: null, requireAuth: null, crypto: require('crypto'), DIRECT_CHAT_TIMEOUT_MS: 1000,
+        KEEPER_RECALL_TURN_TIMEOUT_MS: require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS,
+        shouldRecall: require('../lib/keeperChatContext').shouldRecall,
+        buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
+        keeperChatContext: null,
         AbortController, AbortSignal, executionVisibility: () => ({}), setExecutionVisibilityHeaders() {},
         startStreamingAiResponse() {}, bindClientAbandonment: () => () => {},
         setInterval: () => ({ unref() {} }), clearInterval() {}, getGatewayEnv: () => ({}),

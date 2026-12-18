@@ -394,6 +394,10 @@ async function httpTurnFixture(options = {}) {
   const dependencies = {
     crypto,
     DIRECT_CHAT_TIMEOUT_MS: 60000,
+    KEEPER_RECALL_TURN_TIMEOUT_MS: require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS,
+    shouldRecall: require('../lib/keeperChatContext').shouldRecall,
+    buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
+    keeperChatContext: null,
     startStreamingAiResponse(res) {
       res.setHeader('Content-Type', 'text/event-stream');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
