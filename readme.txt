@@ -55,7 +55,7 @@ Product version comes from package.json (current release numbering continues).
 Host updates require a configured signed release source and separate host worker;
 the web app never receives Docker access. No release source means unavailable.
 
-Before a PR: npm run ci:fast (Node >=24.20.0).
+Before a PR: npm run ci:fast (Node >=26.15.1).
 The command has a shared 240-second execution budget, runs at most two independent
 checks concurrently and reports each stage's duration. Deadline expiry fails
 the gate and terminates its active process trees
@@ -1201,7 +1201,7 @@ Services:
 
 DOCKERFILE (Dockerfile)
 ----------------------------------
-  Stage 1 (deps):   npm ci --omit=dev in node:24-alpine
+  Stage 1 (deps):   npm ci --omit=dev in node:26.15.1-alpine
   Stage 2 (runtime): Install python3/ffmpeg/yt-dlp, copy node_modules,
                      copy app code, create non-root user, expose 3000
 
@@ -1630,6 +1630,7 @@ snfx-online/
     keeperGraphActivity.js    Fail-closed Chat/voice/Agent activity snapshot for the graph worker
     keeperGraphExplorer.js    Bounded private graph exploration
     keeperGraphMessageSources.js Versioned, authorized message sources for graph rebuild
+    keeperGraphModelAdmission.js Bounded local-only graph inference admission
     keeperGraphRebuild.js     Disabled staging-only graph extraction contract and worker
     keeperGraphRebuildStore.js Isolated staging ledger for graph rebuild
     keeperGraphRuntime.js     Private graph worker configuration and admission wiring
@@ -1702,6 +1703,8 @@ snfx-online/
     sentinelLinkedinDraft.js  Direct SENTINEL prompt routing into the strict ATLAS draft lifecycle
     siteKnowledgeSources.js   Permission-aware blog, site, board, shared-document, Grid and approved Markdown source adapters
     siteMetadata.js           Configured site metadata and safe server-rendered public identity
+    siteSurfaceSnapshot.js    Private authenticated site surface snapshots and sanitized comparisons
+    siteSurfaceSources.js     Site surface grouping and explicit dependent-source projections
     sharedKnowledge.js        Scout/OpenClaw trust boundaries, validation and bounded result shaping
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     elevenlabsSpeech.js       Bounded opt-in account-voice TTS and Scribe STT adapters
@@ -1871,6 +1874,7 @@ snfx-online/
     wakeProfilesRouter.js     Authenticated wake settings, model storage and on-wake briefings
     wakeWordReport.js         Sanitises rolling wake word windows; the path's only server-side instrument
     voiceTuning.js            End-of-utterance wait: default, derived bounds, reject-never-clamp
+    voiceDialogue.js          Six-message plain dialogue projection for voice handoff
     preListener.js            Wake trigger mode + pre-listener window; why the wake word model was retired
     uploadsMount.js           Is public/uploads the host mount? Sentinel, not a device guess
     updateSpool.js            Durable single-request publication and read-only host readiness
@@ -2010,6 +2014,7 @@ snfx-online/
     offline-unit-guard.js      Fail fast suites on network/server/process attempts
     validate-schema.js         Apply SQL twice in disposable offline PostgreSQL
     scan-secrets.js            Scan Git-tracked/unignored text with masked output
+    compare-site-surfaces.js  Private site surface export and sanitized comparison CLI
     configure-openclaw-searxng.js Idempotent official OpenClaw SearXNG installer and validator
     openclaw-native-cli.cjs   Private PG-backed connection settings for the native operator CLI
     keeper-native-knowledge-sync.js Stock Knowledge metadata capture, durable pending recovery and exact Keeper projection verification
@@ -2137,6 +2142,7 @@ snfx-online/
     openclaw-browser-install.js       Pinned Browser installer checksum and refusal controls
     openclaw-conversation-recovery.js Native conversation recovery
     openclaw-conversation.js Native conversation transport
+    voice-mind-split.js      Requester-bound voice handoff and resident service contracts
     openclaw-copilot-auth.js Paired provider authentication
     openclaw-keeper-native.js Native Keeper tool contracts
     openclaw-models.js      Native model catalogue
@@ -2213,6 +2219,7 @@ snfx-online/
     compose-db-endpoint.js    No hardcoded DB endpoint in compose environment:
     compose-bind-address.js   Bind address & Kometa host paths come from .env
     readme-layout.js          This structure tree matches the repo
+    measure-first-three-chat-turns.js Content-free SSE terminal and measurement failure controls
     csp-external-origins.js   CSP permits every fetched external origin
     ws-origin.js              WebSocket origin allowlist
     websocket-session-store.js  HTTP and WebSocket auth share one session store

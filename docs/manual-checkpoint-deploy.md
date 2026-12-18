@@ -9,7 +9,7 @@ reviewed manual restore procedure against the named checkpoint.
 
 Run on the Linux deployment host with:
 
-- Node.js 24.20.0 or later (enforced by the script), Docker Engine, Docker Compose v2 and GNU tar.
+- Node.js 26.15.1 or later (enforced by the script), Docker Engine, Docker Compose v2 and GNU tar.
 - Root or equivalent host privileges for Docker inspection and PostgreSQL HBA
   fencing, complete `lsof` inventory, bind-file metadata and private checkpoint
   capture.
@@ -142,7 +142,9 @@ writer's image ID are also written to a private, flushed recovery file. This
 file is hashed and checked against both the manifest and reviewed config during
 restore readiness.
 SHA-256 values for every checkpoint artifact are recorded in the private
-manifest.
+manifest. Image archives are bound to the exact runtime image ID: classic
+Docker-save archives match the config digest directly, while OCI archives
+verify the runtime descriptor and its digest-linked path to the saved config.
 Standalone checkpoint mode restores the original HBA file and exact original
 writer states only after the complete manifest is written.
 Before stopping production writers, it creates a uniquely named disposable

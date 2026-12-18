@@ -2,15 +2,191 @@
 
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const http = require('node:http');
+const { once } = require('node:events');
 const { PGlite } = require('@electric-sql/pglite');
 const { prepareSources, validateExtraction, deduplicate, whileIdle, createExtractor,
-  inNightWindow, createGraphRebuildWorker, EMBEDDING_MODEL } = require('../lib/keeperGraphRebuild');
+  inNightWindow, createGraphRebuildWorker, createEmbedder, MODEL, EMBEDDING_MODEL } = require('../lib/keeperGraphRebuild');
 const { createGraphActivityPoller } = require('../lib/keeperGraphActivity');
 const { createGraphRebuildStore } = require('../lib/keeperGraphRebuildStore');
 const { createGraphMessageSources } = require('../lib/keeperGraphMessageSources');
-const { validateGraphConfig } = require('../lib/keeperGraphRuntime');
+const { validateGraphConfig, createGraphRuntime } = require('../lib/keeperGraphRuntime');
+const { createGraphModelAdmission } = require('../lib/keeperGraphModelAdmission');
 const { applyKeeperMigration } = require('../migrate/keeperMigration');
 const { createCommunicationCorpusRepository } = require('../lib/communicationCorpusRepository');
+
+async function localAdmissionTests() {
+  const at = '2026-12-14T10:00:00.000Z';
+  const sources = prepareSources([{ source_id: 'isolated-local-fixture', timestamp: at,
+    content: 'Harmless synthetic fixture.' }]);
+  const posts = [];
+  let busy = false, missing = false, redirect = false, fail = false, wrongModel = false;
+  const server = http.createServer(async (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/health') return res.end(JSON.stringify({ status: 'ok' }));
+    if (req.url === '/slots') return res.end(JSON.stringify([{ id: 0, is_processing: busy }]));
+    if (req.url === '/v1/models') return res.end(JSON.stringify({ data: missing ? [] : [
+      { id: MODEL }, { id: EMBEDDING_MODEL },
+    ] }));
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const request = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    posts.push({ route: req.url, request });
+    if (redirect) {
+      res.writeHead(307, { Location: 'http://8.8.8.8/v1/chat/completions' });
+      return res.end('{}');
+    }
+    if (fail) { res.statusCode = 503; return res.end('{}'); }
+    const model = wrongModel ? 'frontier/fixture' : request.model;
+    res.end(JSON.stringify(req.url === '/v1/embeddings'
+      ? { model, data: [{ index: 0, embedding: [1, 0] }] }
+      : { model, choices: [{ finish_reason: 'stop', message: { content: '{"nodes":[],"edges":[]}' } }] }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    const config = { modelProvider: 'llama', modelBaseUrl: baseUrl, embeddingBaseUrl: baseUrl };
+    const runModelCall = createGraphModelAdmission(config);
+    const extractor = createExtractor({ baseUrl, runModelCall });
+    const embed = createEmbedder({ baseUrl, runModelCall });
+    const signal = new AbortController().signal;
+    assert.deepEqual(await extractor(sources, signal), { nodes: [], edges: [] });
+    assert.deepEqual(await embed('Synthetic person', signal), [1, 0]);
+    assert.deepEqual(posts.map(row => row.route), ['/v1/chat/completions', '/v1/embeddings']);
+    assert.equal(posts[0].request.max_tokens, 1024);
+    assert.equal(posts[0].request.reasoning_effort, 'xhigh');
+    assert.equal(Object.hasOwn(posts[0].request, 'tools'), false);
+    const request = posts[0].request;
+    const url = new URL('/v1/chat/completions', baseUrl);
+    const call = (change = {}, execute = () => assert.fail('invalid call executed')) =>
+      runModelCall({ priority: 'graph', signal, request, url, ...change }, execute);
+    assert.throws(() => createGraphModelAdmission({ ...config, modelProvider: 'frontier' }), /local llama provider/);
+    for (const endpoint of ['https://user:secret@example.test', 'http://127.0.0.1/path',
+      'http://127.0.0.1/?key=fixture', 'ftp://127.0.0.1']) {
+      assert.throws(() => createGraphModelAdmission({ ...config, modelBaseUrl: endpoint }), /endpoint_invalid/);
+    }
+    await assert.rejects(call({ priority: 'interactive' }), /Bounded graph/);
+    await assert.rejects(call({ url: new URL('/v1/chat/completions', 'http://8.8.8.8') }), /pinned local provider/);
+    for (const change of [{ model: 'frontier/fixture' }, { max_tokens: 1025 }, { tools: [] },
+      { stream: true }, { messages: [{ role: 'user', content: 'unbounded' }] }]) {
+      await assert.rejects(call({ request: { ...request, ...change } }), /contract|pinned local provider/);
+    }
+    await assert.rejects(embed('x'.repeat(301), signal), /bounded entity name/);
+    await assert.rejects(extractor(sources, AbortSignal.abort(new Error('fixture cancelled'))), /fixture cancelled/);
+    assert.equal(posts.length, 2, 'rejecting controls must not reach inference');
+    busy = true;
+    await assert.rejects(extractor(sources, signal), { code: 'GRAPH_REBUILD_PAUSED', reason: 'local_model_busy' });
+    busy = false; missing = true;
+    await assert.rejects(extractor(sources, signal), /not served/);
+    missing = false;
+    assert.equal(posts.length, 2);
+    let release, entered;
+    const ready = new Promise(resolve => { entered = resolve; });
+    const running = call({}, async () => { entered(); await new Promise(resolve => { release = resolve; }); });
+    await ready;
+    await assert.rejects(extractor(sources, signal), /already running/);
+    release(); await running;
+    wrongModel = true;
+    await assert.rejects(extractor(sources, signal), /required tool-free 27B/);
+    wrongModel = false; fail = true;
+    const beforeFailure = posts.length;
+    await assert.rejects(extractor(sources, signal), /HTTP 503/);
+    assert.equal(posts.length, beforeFailure + 1, 'HTTP errors must not retry or fall back');
+    fail = false; redirect = true;
+    await assert.rejects(extractor(sources, signal), /fetch failed/);
+    redirect = false;
+    const forbiddenFetch = () => assert.fail('public or mixed DNS reached transport');
+    for (const lookupImpl of [
+      async () => [{ address: '8.8.8.8' }],
+      async () => [{ address: '127.0.0.1' }, { address: '8.8.8.8' }],
+    ]) {
+      const remote = { ...config, modelBaseUrl: 'http://provider.example' };
+      const rejectAdmission = createGraphModelAdmission(remote, { fetchImpl: forbiddenFetch, lookupImpl });
+      await assert.rejects(createExtractor({ baseUrl: remote.modelBaseUrl, runModelCall: rejectAdmission,
+        fetchImpl: forbiddenFetch, lookupImpl })(sources, signal), /not_local/);
+    }
+    let lookups = 0;
+    const rebindingUrl = `http://provider.example:${server.address().port}`;
+    const lookupImpl = async () => [{ address: ++lookups <= 4 ? '127.0.0.1' : '8.8.8.8' }];
+    const beforeRebinding = posts.length;
+    await assert.rejects(createExtractor({ baseUrl: rebindingUrl, lookupImpl,
+      runModelCall: createGraphModelAdmission({ ...config, modelBaseUrl: rebindingUrl }, { lookupImpl }) })
+    (sources, signal), /not_local/);
+    assert.equal(posts.length, beforeRebinding, 'DNS rebinding after admission must not send an inference request');
+    const privateConfig = { owner: 'fixture', communicationOwner: 'fixture', runId: randomUUID(),
+      liveGraph: 'k_' + 'a'.repeat(60), expectedLegacyCount: 1, timeZone: 'Europe/Amsterdam',
+      socketPath: require('node:path').resolve('unused.sock'), ...config };
+    await assert.rejects(createGraphRuntime({ ...privateConfig, modelBaseUrl: 'http://8.8.8.8' }, {}),
+      /not_local/, 'production runtime must reject public destinations before opening PostgreSQL');
+    await assert.rejects(createGraphRuntime({ ...privateConfig, embeddingBaseUrl: 'http://8.8.8.8' }, {}), /not_local/);
+    assert.throws(() => validateGraphConfig({ ...privateConfig, modelProvider: 'github-copilot' }), /local llama provider/);
+    const runtime = await createGraphRuntime(privateConfig, { PG_HOST: '127.0.0.1', PG_PORT: '5432',
+      PG_DATABASE: 'unused_fixture', PG_USER: 'unused_fixture', PG_PASSWORD: 'unused_fixture' });
+    try {
+      assert.equal(runtime.mode, 'night');
+      assert.deepEqual(await createExtractor({ baseUrl, runModelCall: runtime.runModelCall })(sources, signal),
+        { nodes: [], edges: [] }, 'production runtime supplies admission without an injected callback');
+    } finally { await runtime.pool.end(); }
+    console.log('PASS: production graph admission uses real isolated loopback calls, rejects frontier/public/mixed-DNS/redirect/busy/unserved/unbounded requests without fallback');
+  } finally {
+    const closed = once(server, 'close');
+    server.close();
+    server.closeAllConnections();
+    await closed;
+  }
+}
+
+async function stagingParityTests() {
+  const owner = 'parity-fixture', runId = randomUUID(), queries = [], graphTargets = [];
+  let graphCounts = ['4', '3'];
+  let ledger = { nodes: 4, edges: 3 };
+  let store;
+  const client = {
+    async query(sql, params) {
+      queries.push(sql);
+      if (sql.includes("extname IN ('age','vector')")) return { rows: [{ extname: 'age' }, { extname: 'vector' }] };
+      if (sql.includes('FROM keeper_rebuild.runs WHERE id=$1 FOR UPDATE')) {
+        return { rows: [{ owner, graph_name: store.graph, mode: 'night', campaign: 'graph-rebuild-20261214' }] };
+      }
+      if (sql.includes('ag_catalog.ag_graph') || sql.includes('ag_catalog.create_')) {
+        graphTargets.push(params[0]);
+        return { rows: [] };
+      }
+      if (sql.includes('FROM keeper_rebuild.nodes WHERE run_id=$1')) return { rows: [ledger] };
+      if (sql.includes('FROM pg_settings')) return { rows: [{ loaded: true }] };
+      if (sql.includes('ag_catalog.cypher')) {
+        assert.ok(sql.includes(`'${store.graph}'`), 'parity must read only the staging graph');
+        return { rows: [{ count: sql.includes('MATCH (n)') ? graphCounts[0] : graphCounts[1] }] };
+      }
+      return { rows: [] };
+    },
+    release() {},
+  };
+  store = createGraphRebuildStore({ pool: { connect: async () => client }, owner, runId,
+    mode: 'night', readSources: async () => [], sourceCurrent: async () => true });
+  assert.match(store.graph, /^gr_[a-f0-9]{40}$/);
+  assert.equal(store.promote, undefined);
+  assert.equal((await store.initialize()).graph, store.graph);
+  assert.deepEqual(graphTargets, [store.graph, store.graph, store.graph, store.graph],
+    'initialization must target only the per-run staging graph');
+  queries.length = 0;
+  assert.deepEqual(await store.verifyStagingParity(), {
+    ledger: { nodes: 4, edges: 3 }, graph: { nodes: 4, edges: 3 }, exact: true,
+  });
+  graphCounts = ['5', '3'];
+  assert.equal((await store.verifyStagingParity()).exact, false);
+  graphCounts = ['4', '2'];
+  assert.equal((await store.verifyStagingParity()).exact, false);
+  graphCounts = ['4', null];
+  await assert.rejects(store.verifyStagingParity(), /count is unavailable or invalid/);
+  graphCounts = ['4', '3'];
+  ledger = { nodes: null, edges: 3 };
+  await assert.rejects(store.verifyStagingParity(), /ledger count is unavailable or invalid/);
+  assert.ok(queries.every(sql => !/^\s*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP)\b/i.test(sql)),
+    'parity check must not write either graph');
+  console.log('PASS: staging parity requires exact ledger and isolated graph node and edge counts; missing counts fail closed');
+}
 
 async function nightScopeTests() {
   const db = new PGlite();
@@ -236,7 +412,7 @@ async function retainedSourceTests() {
     await db.exec("UPDATE keeper.revisions SET status='asserted'");
     await assert.rejects(resumed.auditSources(AbortSignal.abort(new Error('stop audit'))), /stop audit/);
     const config = { owner, communicationOwner, runId, liveGraph, expectedLegacyCount: 3,
-      timeZone: 'Europe/Amsterdam', modelBaseUrl: 'http://127.0.0.1:8081',
+      timeZone: 'Europe/Amsterdam', modelProvider: 'llama', modelBaseUrl: 'http://127.0.0.1:8081',
       embeddingBaseUrl: 'http://127.0.0.1:8083',
       socketPath: require('node:path').resolve('fixture-activity.sock') };
     assert.equal(validateGraphConfig(config), config);
@@ -246,6 +422,8 @@ async function retainedSourceTests() {
 }
 
 async function main() {
+  await localAdmissionTests();
+  await stagingParityTests();
   const at = '2026-12-14T10:00:00.000Z';
   const sources = prepareSources(Array.from({ length: 20 }, (_, i) => ({
     source_id: `fixture:${i}`, timestamp: at, content: `Person ${i} works with the documented organisation.`,
@@ -276,7 +454,7 @@ async function main() {
       return execute({ signal, request });
     },
     fetchImpl: async (url, options) => {
-      assert.equal(url.pathname, '/v1/chat/completions');
+      assert.equal(new URL(url).pathname, '/v1/chat/completions');
       calls.push(JSON.parse(options.body));
       return { ok: true, json: async () => ({ model: 'qwen3.8-27b',
         choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(graph) } }] }) };

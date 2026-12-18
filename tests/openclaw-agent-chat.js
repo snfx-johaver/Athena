@@ -399,7 +399,9 @@ async function httpTurnFixture(options = {}) {
       || require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS,
     shouldRecall: require('../lib/keeperChatContext').shouldRecall,
     buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
-    keeperChatContext: options.keeperRecall
+    keeperChatContext: options.keeperSearch
+      ? require('../lib/keeperChatContext').createKeeperChatContext({ search: options.keeperSearch })
+      : options.keeperRecall
       ? async () => {
         if (options.keeperRecallDelayMs) {
           await new Promise(resolve => setTimeout(resolve, options.keeperRecallDelayMs));
@@ -4419,7 +4421,7 @@ async function httpTurnFixture(options = {}) {
       parser.finish();
       assert.strictEqual(text, 'measured reply');
       assert.strictEqual(outcome.cancelled, false);
-      assert.deepStrictEqual(metadata, []);
+      assert.deepStrictEqual(metadata, [{ terminalOutcome: 'success' }]);
       assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / frost-mind');
       assert.match(appJs, /response\.headers\.get\('X-SNFX-AI-Label'\)/);
     });
@@ -4428,6 +4430,8 @@ async function httpTurnFixture(options = {}) {
   await check('greeting template turn emits bounded server timing without a model turn', async () => {
     const outcome = await httpTurnFixture({ prompt: 'Hallo' });
     assert.strictEqual(outcome.calls.length, 0);
+    assert.match(outcome.output, /"terminalOutcome":"success"/);
+    assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
     assert.strictEqual(outcome.timingLogs.length, 1);
     assert.strictEqual(outcome.timingLogs[0].outcome, 'ok');
     assert.strictEqual(outcome.timingLogs[0].earlySse, 'greeting_template');
@@ -4463,14 +4467,151 @@ async function httpTurnFixture(options = {}) {
       assert.strictEqual(outcome.status, 200);
       assert.strictEqual(outcome.calls.length, 0);
       assert.match(outcome.output, /I don't know/);
+      assert.match(outcome.output, new RegExp(`"terminalOutcome":"${status === 'empty' ? 'success' : 'failed'}"`));
       assert.doesNotMatch(outcome.output, /OpenClaw timed out|OpenClaw is unavailable/);
       assert.strictEqual(outcome.timingLogs.length, 1);
-      assert.strictEqual(outcome.timingLogs[0].outcome, 'failed');
+      assert.strictEqual(outcome.timingLogs[0].outcome, status === 'empty' ? 'ok' : 'failed');
       assert.strictEqual(outcome.timingLogs[0].earlySse, 'recall_unknown');
       assert.strictEqual(outcome.timingLogs[0].recall.status, 'unknown');
       assert.strictEqual(outcome.timingLogs[0].routePreDispatchMs, null);
     });
   }
+
+  await check('Keeper generic recall quotes a planted high-confidence fact without a model', async () => {
+    const outcome = await httpTurnFixture({
+      prompt: 'tell me something keeper knows',
+      keeperSearch: async (query, options) => {
+        assert.strictEqual(query, 'tell me something keeper knows');
+        assert.strictEqual(options.limit, 3);
+        return { engine: 'pgvector', retrieval: 'semantic', results: [
+          { predicate: 'preference', value: 'The office is painted blue.', similarity: 0.93 },
+        ] };
+      },
+    });
+    assert.strictEqual(outcome.calls.length, 0);
+    assert.match(outcome.output, /Volgens Keeper:.*The office is painted blue/);
+    assert.match(outcome.output, /"terminalOutcome":"success"/);
+    assert.match(outcome.output, /\[DONE\]/);
+    const metadata = [];
+    let text = '';
+    const parser = createChatStreamParser({
+      onDelta: value => { text += value; },
+      onMetadata: value => metadata.push(value),
+    });
+    parser.push(outcome.output);
+    parser.finish();
+    assert.deepStrictEqual(metadata, [{ terminalOutcome: 'success' }]);
+    assert.match(text, /The office is painted blue/);
+    assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
+    assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'Athena / Keeper recall template');
+    assert.strictEqual(outcome.timingLogs[0].earlySse, 'recall_template');
+  });
+
+  await check('native Chat Keeper recall and weather templates stay on eligible roots', async () => {
+    const seed = 'fast-path-fixture';
+    const taskFor = (agentId, overrides = {}) => ({
+      objective: 'tell me something keeper knows',
+      repository_context: { nativeAgent: {
+        origin: 'openclaw-native-v1', binding: 'native-session-v1', agentId,
+        sessionSeed: seed, sessionKey: `agent:${agentId}:fixture`, sessionId: 'session',
+        runId: 'run', envelope: { experience: 'chat' }, ...overrides,
+      } },
+    });
+    const planted = { predicate: 'preference', value: 'The office is painted blue.', similarity: 0.93 };
+    let rows = [planted];
+    let calls = 0;
+    let searchCalls = 0;
+    let weatherCalls = 0;
+    const adapter = createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      keeperChatContext: require('../lib/keeperChatContext').createKeeperChatContext({
+        search: async () => { searchCalls++; return { engine: 'pgvector', retrieval: 'semantic', results: rows }; },
+      }),
+      weatherFastPath: async text => { weatherCalls++; return text === 'weather now' ? { text: 'Weather unavailable.' } : null; },
+      runConversation: async options => { calls++; return { ok: true, text: options.keeperContext ? 'Synthesized' : 'Native' }; },
+    });
+    for (const agent of ['frost-voice', 'frost-mind']) {
+      const task = taskFor(agent);
+      const answer = await adapter.startNativeTurn(task);
+      assert.strictEqual(answer.text, 'Volgens Keeper: "The office is painted blue."');
+      assert.strictEqual(answer.answerSource, 'keeper-recall-template');
+      assert.strictEqual(answer.nativeSubmission.state, 'not_submitted');
+      assert.strictEqual(calls, 0);
+      const weather = await adapter.startNativeTurn({ ...task, objective: 'weather now' });
+      assert.strictEqual(weather.text, 'Weather unavailable.');
+      assert.strictEqual(weather.answerSource, 'weather-fast-path');
+      assert.strictEqual(calls, 0);
+    }
+    rows = [{ ...planted, similarity: 0.6 }];
+    assert.strictEqual((await adapter.startNativeTurn(taskFor('frost-mind'))).text, 'Synthesized');
+    assert.strictEqual(calls, 1);
+    rows = [{ ...planted, similarity: 0.3 }];
+    const empty = await adapter.startNativeTurn(taskFor('frost-mind'));
+    assert.strictEqual(empty.text, "I don't know");
+    assert.strictEqual(empty.answerSource, 'keeper-recall-unknown');
+    assert.strictEqual(calls, 1);
+    const unavailable = await createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+    }).startNativeTurn(taskFor('frost-mind'));
+    assert.strictEqual(unavailable.text, "I don't know");
+    assert.strictEqual(unavailable.answerSource, 'keeper-recall-unavailable');
+    const priorSearch = searchCalls;
+    const priorWeather = weatherCalls;
+    for (const task of [
+      taskFor('frost-mind', { executionMode: 'background' }),
+      taskFor('frost-mind', { attachments: [{ type: 'text' }] }),
+      { ...taskFor('frost-mind'), parent_task_id: 'parent' },
+      taskFor('frost-mind', { chatHandoff: {} }),
+      taskFor('frost-mind', { envelope: { experience: 'agent' } }),
+    ]) await adapter.startNativeTurn(task);
+    assert.strictEqual(searchCalls, priorSearch);
+    assert.strictEqual(weatherCalls, priorWeather);
+    assert.strictEqual(calls, 6);
+  });
+
+  await check('native weather and clock use real deterministic routes before model dispatch', async () => {
+    const { createWeatherFastPath } = require('../lib/weather');
+    const { createClockFastPath } = require('../lib/frostClock');
+    let models = 0;
+    let household = false;
+    const adapter = createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      householdFastPath: async () => household ? { text: 'Household', kind: 'test', action: 'read', ms: 0 } : null,
+      weatherFastPath: createWeatherFastPath({
+        loadForecast: async () => ({ enabled: true, location: 'Home', timezone: 'Europe/Amsterdam',
+          days: [{ date: '2026-10-01', precipitationPercent: 70 }] }),
+        now: () => new Date('2026-09-30T20:00:00Z'), logger: { warn() {} },
+      }),
+      clockFastPath: createClockFastPath({
+        settings: () => ({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '24' }),
+        now: () => new Date('2026-09-30T22:00:00Z'),
+      }),
+      runConversation: async () => { models++; return { ok: true, text: 'Native' }; },
+    });
+    const task = { objective: '', repository_context: { nativeAgent: {
+      origin: 'openclaw-native-v1', binding: 'native-session-v1', agentId: 'frost-mind',
+      sessionSeed: 'fixture', sessionKey: 'agent:frost-mind:fixture', sessionId: 'session',
+      runId: 'run', envelope: { experience: 'chat' },
+    } } };
+    const weather = await adapter.startNativeTurn({ ...task, objective: 'Gaat het morgen regenen?' });
+    assert.match(weather.text, /70%/);
+    assert.strictEqual(weather.answerSource, 'weather-fast-path');
+    assert.strictEqual(weather.nativeSubmission.state, 'not_submitted');
+    const clock = await adapter.startNativeTurn({ ...task, objective: 'Hoe laat is het?' });
+    assert.strictEqual(clock.text, 'Het is 00:00 (Europe/Amsterdam).');
+    assert.strictEqual(clock.answerSource, 'clock-fast-path');
+    assert.strictEqual(clock.nativeSubmission.state, 'not_submitted');
+    const voice = { ...task, repository_context: { nativeAgent: {
+      ...task.repository_context.nativeAgent, agentId: 'frost-voice', sessionKey: 'agent:frost-voice:fixture',
+    } } };
+    assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Gaat het morgen regenen?' })).answerSource,
+      'weather-fast-path');
+    assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Hoe laat is het?' })).answerSource,
+      'clock-fast-path');
+    household = true;
+    assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: 'Gaat het morgen regenen?' })).text, 'Household');
+    assert.strictEqual(models, 0);
+  });
 
   await check('Keeper retrieval exceeding the overall deadline answers I don\'t know without a model turn', async () => {
     const outcome = await httpTurnFixture({
@@ -4482,6 +4623,7 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.calls.length, 0);
     assert.strictEqual(outcome.status, 200);
     assert.match(outcome.output, /I don't know/);
+    assert.match(outcome.output, /"terminalOutcome":"failed"/);
     assert.strictEqual(outcome.timingLogs.length, 1);
     assert.strictEqual(outcome.timingLogs[0].earlySse, 'recall_timeout');
     assert.strictEqual(outcome.timingLogs[0].recall.status, 'timeout');
@@ -4499,6 +4641,7 @@ async function httpTurnFixture(options = {}) {
     assert(outcome.timingLogs[0].recall.elapsedMs > 0);
     assert.strictEqual(outcome.calls[0].timeoutMs, 3000 - outcome.timingLogs[0].recall.elapsedMs);
     assert.match(outcome.output, /measured reply/);
+    assert.match(outcome.output, /"terminalOutcome":"success"/);
   });
 
   await check('Keeper model failure returns deterministic I don\'t know instead of a generic error', async () => {
@@ -4511,6 +4654,7 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.calls[0].keeperContext.includes('office temperature is 21 C'), true);
     assert.strictEqual(outcome.status, 200);
     assert.match(outcome.output, /I don't know/);
+    assert.match(outcome.output, /"terminalOutcome":"failed"/);
     assert.doesNotMatch(outcome.output, /Generic upstream timeout|OpenClaw timed out/);
     assert.strictEqual(outcome.timingLogs.length, 1);
     assert.strictEqual(outcome.timingLogs[0].outcome, 'failed');
@@ -4533,12 +4677,26 @@ async function httpTurnFixture(options = {}) {
         return true;
       });
       assert.match(outcome.output, /data: \[DONE\]/);
+      assert.match(outcome.output, /"terminalOutcome":"failed"/);
+      assert.strictEqual((outcome.output.match(/"terminalOutcome"/g) || []).length, 1);
+      assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
     });
   }
+
+  await check('empty successful native output is not marked as a successful stream', async () => {
+    const outcome = await httpTurnFixture({ result: { ok: true, text: '' } });
+    assert.match(outcome.output, /"reason":"empty_response"/);
+    assert.match(outcome.output, /"terminalOutcome":"failed"/);
+    assert.strictEqual((outcome.output.match(/"terminalOutcome"/g) || []).length, 1);
+    assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
+  });
 
   await check('unexpected Gateway rejection is an explicit failed stream with no raw error leak', async () => {
     const outcome = await httpTurnFixture({ throwError: true });
     assert.match(outcome.output, /"reason":"upstream_error"/);
+    assert.match(outcome.output, /"terminalOutcome":"failed"/);
+    assert.strictEqual((outcome.output.match(/"terminalOutcome"/g) || []).length, 1);
+    assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
     assert.doesNotMatch(outcome.output, /fixture upstream error/);
     const parser = createChatStreamParser({ onDelta: () => assert.fail('unexpected reply') });
     assert.throws(() => parser.push(outcome.output), error => error.reason === 'upstream_error');

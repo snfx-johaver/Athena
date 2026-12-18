@@ -1,6 +1,6 @@
-import { VOICE_CONFIG } from './config.js?v=22';
+import { VOICE_CONFIG } from './config.js?v=23';
 import { WakeWordDetector } from './WakeWordDetector.js?v=18';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=25';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=26';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=3';
 import { normalizeVoiceTranscript, isMeasuredRoomFloor } from './voiceTranscript.js?v=5';
 
@@ -447,14 +447,6 @@ export class VoiceController {
   constructor(config = VOICE_CONFIG, callbacks = {}) {
     this.config = config;
     this._ackClips = new Map();
-    if (typeof Audio !== 'undefined') {
-      for (const language of ['en', 'nl']) {
-        const audio = new Audio('/audio/frost-ack-' + language + '.mp3');
-        audio.preload = 'auto';
-        audio.load?.();
-        this._ackClips.set(language, audio);
-      }
-    }
     this.onStateChange = callbacks.onStateChange || (() => {});
     this.onTranscript = callbacks.onTranscript || (() => {});
     this.tryBrowserTask = callbacks.tryBrowserTask || (() => null);
@@ -472,6 +464,7 @@ export class VoiceController {
     this.onResponseComplete = callbacks.onResponseComplete || (() => {});
     this.onInterrupted = callbacks.onInterrupted || (() => {});
     this.onError = callbacks.onError || (() => {});
+    this._loadAcknowledgementClips();
     this.onWakeWord = callbacks.onWakeWord || (() => {});
     this.onAudioLevel = callbacks.onAudioLevel || null;
     // Read at dispatch time, not construction time: the user can arm or disarm
@@ -2716,20 +2709,52 @@ export class VoiceController {
     });
   }
 
+  static get acknowledgementAssets() {
+    return {
+      en: { path: '/audio/frost-ack-en.wav', sha256: 'c96519e1e19f772bc0e56dd1ac691747fefbe03fb7a01685d8fef387184ad727' },
+      nl: { path: '/audio/frost-ack-nl.wav', sha256: '7af363d7dbf001cd35e85dd38c30c1b2f0cdf00968d8f0781bdaba82a2fb5ec6' },
+    };
+  }
+
+  async _loadAcknowledgementClips() {
+    for (const [language, asset] of Object.entries(VoiceController.acknowledgementAssets)) {
+      try {
+        if (!globalThis.crypto?.subtle || typeof Audio === 'undefined') throw new Error('Audio verification unavailable');
+        const response = await fetch(asset.path, { cache: 'no-store', redirect: 'error' });
+        if (!response.ok || !/^audio\/(?:x-)?wav(?:;|$)/i.test(response.headers.get('content-type') || '')) {
+          throw new Error('Audio response unavailable or invalid');
+        }
+        const bytes = await response.arrayBuffer();
+        const digest = await crypto.subtle.digest('SHA-256', bytes);
+        const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+        if (hash !== asset.sha256) throw new Error('Audio digest mismatch');
+        const audio = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })));
+        audio.preload = 'auto';
+        audio.load();
+        this._ackClips.set(language, audio);
+      } catch (error) {
+        console.error('[Frost] Acknowledgement asset unavailable:', language, error.message);
+      }
+    }
+  }
+
   _playAcknowledgement(timing) {
     const configured = this._speechLanguage || this.config.WHISPER_LANGUAGE
       || (typeof navigator !== 'undefined' ? navigator.language : 'en');
     const language = /^nl(?:-|$)/i.test(configured) ? 'nl' : 'en';
-    const audio = this._ackClips?.get(language);
+    const audio = this.config.VOICE_ID_VERIFIED && this.config.VOICE_ID === 'frost'
+      ? this._ackClips?.get(language) : null;
     this._audioEvent(timing, 'ack', 'end-of-speech', 'ack');
     if (!audio) {
       this._audioEvent(timing, 'ack', 'playback-error', 'ack');
-      this.onError('The prerecorded acknowledgement is unavailable.');
+      this.onError('Frost XTTS acknowledgement audio is unavailable.');
       return;
     }
     this._cancelAcknowledgement?.();
     audio.currentTime = 0;
     audio.muted = this.outputMuted;
+    const generation = this._speechGeneration || 0;
+    const muteGeneration = this._outputMuteGeneration || 0;
     let ended = false;
     let started = false;
     this._ackPlayback = new Promise(resolve => {
@@ -2754,7 +2779,7 @@ export class VoiceController {
         this._audioEvent(timing, 'ack', 'playback-started', 'ack');
       };
       audio.onended = () => {
-        if (started && !audio.muted && !this.outputMuted && isCurrent()
+        if (started && !audio.muted && !this.outputMuted
             && muteGeneration === (this._outputMuteGeneration || 0)
             && generation === (this._speechGeneration || 0)) {
           this._audioEvent(timing, 'ack', 'playback-ended', 'ack');

@@ -686,8 +686,17 @@ async function voiceTransportControl(source, native) {
     const manifest = JSON.parse(read('integrations/openclaw/snfx-board-publisher/openclaw.plugin.json'));
     assert.doesNotMatch(publisher, /registerHandoffTool/);
     assert(!manifest.contracts.tools.includes('agent_handoff'));
-    assert.match(read('integrations/openclaw/frost-core/v4.cjs'),
-      /name !== 'agent_handoff'/);
+    const { configureV4 } = require('../integrations/openclaw/frost-core/v4.cjs');
+    const config = configureV4({ agents: { defaults: {}, entries: {
+      main: { tools: { allow: ['agent_handoff'] } },
+    } }, models: { providers: {} } }, {
+      mindUrl: 'http://127.0.0.1:8081/v1', voiceUrl: 'http://127.0.0.1:8082/v1',
+      embeddingUrl: 'http://127.0.0.1:8083/v1', frontierModel: 'test/frontier',
+      modelCatalogs: { forge: { models: [{ key: 'test/frontier', available: true }] } },
+    });
+    for (const entry of Object.values(config.agents.entries)) {
+      assert(!entry.tools.allow.includes('agent_handoff'));
+    }
   });
   for (const type of ['file', 'image']) {
     await check(`handoff explicitly rejects an accepted source ${type} instead of silently losing its attachment`, async () => {

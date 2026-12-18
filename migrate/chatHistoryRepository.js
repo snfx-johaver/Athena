@@ -25,15 +25,16 @@ function createChatHistoryRepository(pool) {
     const { rows: tasks } = await client.query(
       `SELECT t.id, t.correlation_id, t.agent_id,
               t.repository_context->'nativeAgent'->>'runId' AS native_run_id,
-              r.result_summary, r.completed_at,
+              r.result_summary, r.completed_at, t.repository_context->>'answerSource' AS answer_source,
               (t.status = 'completed'
-                AND t.repository_context->>'answerSource' = 'greeting-template-v1'
+                AND t.repository_context->>'answerSource' IN ('greeting-template-v1', 'household-fast-path',
+                  'weather-fast-path', 'clock-fast-path', 'keeper-recall-template', 'keeper-recall-unknown', 'keeper-recall-unavailable')
                 AND EXISTS (
                 SELECT 1 FROM frost_agent_events e WHERE e.task_id = t.id
                   AND e.event_type = 'task.template_answer'
                   AND e.metadata->>'runId' = r.id::text
                   AND e.metadata->>'reservedRunId' = t.repository_context->'nativeAgent'->>'runId'
-                  AND e.metadata->>'answerSource' = 'greeting-template-v1'
+                  AND e.metadata->>'answerSource' = t.repository_context->>'answerSource'
               )) AS template_answer
        FROM frost_agent_tasks t
        JOIN frost_chat_conversations c ON c.id::text = t.repository_context->'nativeAgent'->>'conversationId'
@@ -61,16 +62,18 @@ function createChatHistoryRepository(pool) {
              AND e.event_type = 'task.template_answer'
              AND e.metadata->>'runId' = r.id::text
              AND e.metadata->>'reservedRunId' = t.repository_context->'nativeAgent'->>'runId'
-             AND e.metadata->>'answerSource' = 'greeting-template-v1'
+             AND e.metadata->>'answerSource' IN ('greeting-template-v1', 'household-fast-path',
+               'weather-fast-path', 'clock-fast-path', 'keeper-recall-template', 'keeper-recall-unknown', 'keeper-recall-unavailable')
          ) OR (
            t.status = 'completed'
-           AND t.repository_context->>'answerSource' = 'greeting-template-v1'
+           AND t.repository_context->>'answerSource' IN ('greeting-template-v1', 'household-fast-path',
+             'weather-fast-path', 'clock-fast-path', 'keeper-recall-template', 'keeper-recall-unknown', 'keeper-recall-unavailable')
            AND EXISTS (
              SELECT 1 FROM frost_agent_events e WHERE e.task_id = t.id
                AND e.event_type = 'task.template_answer'
                AND e.metadata->>'runId' = r.id::text
                AND e.metadata->>'reservedRunId' = t.repository_context->'nativeAgent'->>'runId'
-               AND e.metadata->>'answerSource' = 'greeting-template-v1'
+               AND e.metadata->>'answerSource' = t.repository_context->>'answerSource'
            )
            AND NOT EXISTS (
              SELECT 1 FROM frost_agent_events e WHERE e.task_id = t.id
@@ -86,7 +89,7 @@ function createChatHistoryRepository(pool) {
     for (const task of tasks) {
       const metadata = task.template_answer
         ? { mode: 'agent', runtimeId: 'athena-template', agentId: task.agent_id,
-          taskId: task.id, turnId: task.correlation_id, answerSource: 'greeting-template-v1' }
+          taskId: task.id, turnId: task.correlation_id, answerSource: task.answer_source }
         : { mode: 'agent', runtimeId: 'openclaw', agentId: task.agent_id,
           taskId: task.id, turnId: task.correlation_id, nativeRunId: task.native_run_id,
           nativeRootResponse: true };

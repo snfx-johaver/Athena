@@ -38,15 +38,12 @@ actual installed Gateway admission, native model execution or live tool effects.
 
 ## Short-term memory review (plugin v1.7.3)
 
-The separate `keeper_memory_review_propose({proposals})` tool stores only
-private, pending-review candidates in `keeper.memory_review_candidates`.
-It is restricted to the current native `main` run and validates bounded
-daily-note paths (`memory/YYYY-MM-DD*.md`), line ranges, excerpts and payload
-size. Candidate capture never calls content-discovery promotion, observation
-writes, graph projection or semantic indexing. Same-run retries are
-idempotent; the same sourced proposal is deduplicated across runs. The
-credential-pattern blocklist is a heuristic, not a guarantee that stored
-content contains no credentials.
+The separate `keeper_memory_review_propose({proposals})` tool is **held
+unavailable**: the API returns 503 without storing candidates or receipts.
+It validates native `main` identity and bounded payload shape, but a model-supplied
+daily-note path, line range and quote do not establish an admitted source,
+originating user, current source version or credential exclusion. The
+credential-pattern blocklist is heuristic, not source verification.
 
 `buildNativeMemoryReview()` produces a **disabled** `main` isolated-session
 cron declaration (`0 4 * * *`, UTC by default), with no channel delivery. It
@@ -55,9 +52,9 @@ submits cited proposals through the Keeper tool. If those stock tools are
 unavailable, the job must stop without trying transcripts, files, legacy
 memory writers or another source. Its native job tool allow-list contains those
 three tools plus `tool_search` and `dispatch_action`. **Keep the job disabled** until
-actual full cron/Gateway denial of fact-writing tools is verified and the source
-and exclusion policy are proven safe under the
-production credential hard stop. This route requires `memory-core` to own the
+the source, owner and exclusion policy are proven safe under the production
+credential hard stop, and a proposal-only implementation replaces the held API.
+This route requires `memory-core` to own the
 memory slot with search enabled and stock dreaming disabled. Apply additive
 `013_keeper_memory_review.sql` through normal startup and stage the complete
 v1.7.3 plugin before enabling the reviewed cron declaration.
@@ -66,8 +63,10 @@ The synthetic `tests/fixtures/native-sdk-acceptance/keeper-cron-allowlist.mjs`
 probe passed in a disposable, network-disabled OpenClaw 2026.12.5 container.
 It invokes that image's native cron allow-list resolver, construction filter and
 deferred dispatcher: a wildcard admits the synthetic writer and the finite
-list rejects it. It does not exercise a complete Gateway cron turn, native
-plugin registration, production data or the actual deployed policy.
+list rejects it. Separately, a disposable Gateway cron test with a synthetic
+plugin and mock model admitted one synthetic writer invocation with a wildcard;
+the finite list rejected the same deferred dispatch with an unknown-tool error
+and no additional write. Neither test establishes production policy or source safety.
 
 With the previously inspected production configuration, the selected
 `knowledge` plugin does not declare `memory_search` or `memory_get`;
@@ -78,15 +77,20 @@ evidence, not the daily-memory corpus this job expects. Record filters and
 response limits do not establish credential exclusion or a safe short-term-only
 source. Do not switch the production slot as part of this change.
 
-An authenticated owner can list up to 100 pending candidates using
-`GET /api/frost/keeper/memory-review` and submit
-`POST /api/frost/keeper/memory-review/{id}/decision` with CSRF protection
-and JSON `{"decision":"approved"}` or `{"decision":"rejected"}`. Decisions
-record the authenticated username and time; an already reviewed item cannot
-be decided again. Approval records a review decision only; no automatic
-candidate-to-fact promotion is implemented. The model-supplied citation is not
-validated against the source by the API; the reviewer must verify it against
-the current daily note.
+`GET /api/frost/keeper/memory-review` and
+`POST /api/frost/keeper/memory-review/{id}/decision` also return 503 for
+well-formed requests. Existing candidate rows and decisions are preserved.
+Authenticated sessions and administrator status do not by themselves establish
+the owner of the shared private Keeper scope. A future proposal-only path must
+bind admitted records and their current versions to that exact owner, enforce
+exclusions and revalidate both owner authority and evidence at review.
+The existing content-chat binding grants discovery of one account's chats;
+it is not a general Keeper ownership grant. Content discovery's completion
+path can promote facts and must not be used as the review queue.
+
+The v4 source config generator explicitly disables stock `memory-core` dreaming,
+including inherited enabled settings, without switching the memory slot or
+enabling the plugin. No candidate becomes a fact through the held review path.
 
 ## Bounded content discovery (plugin v1.7.1)
 

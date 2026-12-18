@@ -164,8 +164,8 @@ function parseArgs(argv) {
 function assertNodeVersion(version = process.versions.node) {
   const [major, minor, patch] = version.split('.').map(Number);
   if (![major, minor, patch].every(Number.isInteger)
-      || major < 24 || (major === 24 && minor < 20)) {
-    die('Node.js 24.20.0 or later is required');
+      || major < 26 || (major === 26 && (minor < 15 || (minor === 15 && patch < 1)))) {
+    die('Node.js 26.15.1 or later is required');
   }
 }
 
@@ -1056,6 +1056,14 @@ function archiveMount(cfg, mount, file, dockerCommand = docker) {
     run('tar', ['-czf', file, '--numeric-owner', '--xattrs', '--acls', '-C', source, '.'],
       { timeout: 900000 });
   } else if (mount.Type === 'volume') {
+    const fd = fs.openSync(file, 'wx', 0o600);
+    let created;
+    try {
+      fs.fchmodSync(fd, 0o600);
+      created = fs.fstatSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
     dockerCommand(['run', '--rm', '--network', 'none', '--user', '0:0',
       '--mount', `type=volume,source=${mount.Name},target=/source,readonly`,
       '--mount', `type=bind,source=${path.dirname(file)},target=/out`,
@@ -1064,8 +1072,9 @@ function archiveMount(cfg, mount, file, dockerCommand = docker) {
       '-czf', `/out/${path.basename(file)}`, '--numeric-owner', '--xattrs', '--acls',
       '-C', '/source', '.'], 900000);
     const archiveStat = fs.lstatSync(file);
-    if (!archiveStat.isFile() || archiveStat.isSymbolicLink()) {
-      die('Named-volume archive helper did not produce a regular file');
+    if (!archiveStat.isFile() || archiveStat.isSymbolicLink()
+        || archiveStat.dev !== created.dev || archiveStat.ino !== created.ino) {
+      die('Named-volume archive helper replaced the private archive file');
     }
     fs.chmodSync(file, 0o600);
   } else {
@@ -1285,9 +1294,7 @@ function checkpoint(name, cfg, { leaveStopped = false, lockHeld = false } = {}) 
       run('docker', ['save', '--output', path.join(dir, fileName), key === 'database' ? dbImage : images[key]],
         { timeout: 900000 });
       run('tar', ['-tf', path.join(dir, fileName)], { timeout: 120000, capture: false });
-      if (dockerSaveImageId(path.join(dir, fileName)) !== (key === 'database' ? dbImage : images[key])) {
-        die(`Checkpoint ${key} Docker-save image identity mismatch`);
-      }
+      assertDockerSaveImageIdentity(path.join(dir, fileName), key === 'database' ? dbImage : images[key]);
       hashList.push(fileName);
     }
     const dump = path.join(dir, 'database.dump');
@@ -1531,7 +1538,7 @@ function archiveMetadata(file) {
   return { tag, imageId };
 }
 
-function dockerSaveImageId(file) {
+function dockerSaveImageMetadata(file) {
   let entries;
   try {
     entries = JSON.parse(require('node:child_process').execFileSync('tar',
@@ -1549,7 +1556,94 @@ function dockerSaveImageId(file) {
     ['-xOf', file, '--', configName], { timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
   const digest = crypto.createHash('sha256').update(configBytes).digest('hex');
   if (!configName.includes(digest)) die('Docker-save config digest mismatch');
-  return `sha256:${digest}`;
+  return { configId: `sha256:${digest}`, configBytes };
+}
+
+function dockerSaveImageId(file) {
+  return dockerSaveImageMetadata(file).configId;
+}
+
+function assertDockerSaveImageIdentity(file, runtimeId, dockerCommand = docker) {
+  if (!IMAGE_ID.test(runtimeId)) die('Invalid Docker runtime image identity');
+  const { configId, configBytes } = dockerSaveImageMetadata(file);
+  if (configId === runtimeId) return;
+
+  const entries = new Set(run('tar', ['-tf', file], { timeout: 120000, maxBuffer: 128 * 1024 * 1024 })
+    .split(/\r?\n/));
+  if (!entries.has('index.json')) die('Docker-save image identity mismatch');
+  const readJson = name => {
+    try {
+      return JSON.parse(require('node:child_process').execFileSync('tar', ['-xOf', file, '--', name],
+        { timeout: 120000, maxBuffer: 16 * 1024 * 1024 }));
+    } catch {
+      die('Invalid Docker-save OCI identity metadata');
+    }
+  };
+  const index = readJson('index.json');
+  if (index?.schemaVersion !== 2 || !Array.isArray(index.manifests)) {
+    die('Invalid Docker-save OCI index');
+  }
+  const roots = index.manifests.filter(item => item?.digest === runtimeId);
+  if (roots.length !== 1) die('Docker-save image identity mismatch');
+  let config, runtime;
+  try {
+    config = JSON.parse(configBytes);
+    runtime = JSON.parse(dockerCommand(['image', 'inspect', '--format', '{{json .}}', runtimeId]));
+  } catch {
+    die('Unable to verify Docker-save image platform');
+  }
+  if (!config || !runtime || typeof config.os !== 'string' || typeof config.architecture !== 'string'
+      || config.os !== runtime.Os || config.architecture !== runtime.Architecture
+      || (config.variant || '') !== (runtime.Variant || '')) {
+    die('Docker-save image platform mismatch');
+  }
+  const indexTypes = new Set([
+    'application/vnd.oci.image.index.v1+json',
+    'application/vnd.docker.distribution.manifest.list.v2+json',
+  ]);
+  const manifestTypes = new Set([
+    'application/vnd.oci.image.manifest.v1+json',
+    'application/vnd.docker.distribution.manifest.v2+json',
+  ]);
+  let visited = 0;
+  const containsConfig = (descriptor, depth) => {
+    if (++visited > 512 || depth > 8 || !IMAGE_ID.test(descriptor?.digest || '')
+        || !Number.isSafeInteger(descriptor.size) || descriptor.size < 0
+        || descriptor.size > 16 * 1024 * 1024) {
+      die('Invalid Docker-save OCI descriptor');
+    }
+    if (descriptor.platform
+        && ((descriptor.platform.os && descriptor.platform.os !== runtime.Os)
+          || (descriptor.platform.architecture && descriptor.platform.architecture !== runtime.Architecture)
+          || (descriptor.platform.variant && descriptor.platform.variant !== (runtime.Variant || '')))) {
+      return false;
+    }
+    if (!indexTypes.has(descriptor.mediaType) && !manifestTypes.has(descriptor.mediaType)) return false;
+    const blob = `blobs/sha256/${descriptor.digest.slice(7)}`;
+    if (!entries.has(blob)) die('Docker-save OCI image manifest is missing');
+    const bytes = require('node:child_process').execFileSync('tar', ['-xOf', file, '--', blob],
+      { timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
+    if (bytes.length !== descriptor.size
+        || `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}` !== descriptor.digest) {
+      die('Docker-save OCI descriptor digest mismatch');
+    }
+    let node;
+    try { node = JSON.parse(bytes); } catch { die('Invalid Docker-save OCI identity metadata'); }
+    if (node?.schemaVersion !== 2) die('Invalid Docker-save OCI identity metadata');
+    if (indexTypes.has(descriptor.mediaType)) {
+      if (!Array.isArray(node.manifests)) die('Invalid Docker-save OCI index');
+      let found = false;
+      for (const item of node.manifests) {
+        if (containsConfig(item, depth + 1)) found = true;
+      }
+      return found;
+    }
+    if (node.config?.digest !== configId || node.config.size !== configBytes.length) {
+      die('Docker-save OCI platform has a different image config');
+    }
+    return true;
+  };
+  if (!containsConfig(roots[0], 0)) die('Docker-save image identity mismatch');
 }
 
 function verifyArchiveFile(file, archive, expectedName) {
@@ -1679,28 +1773,30 @@ function verifyOriginalDatabaseAccess(cfg, signedImage, environmentFile) {
     { timeout: 30000 });
 }
 
-function startDeployWriters(cfg, signed) {
-  compose(cfg, ['up', '-d', '--no-deps', '--no-build', '--force-recreate', cfg.services.app], 900000);
+function startDeployWriters(cfg, signed, {
+  composeCommand = compose, dockerCommand = docker, waitHealthyCommand = waitHealthy,
+} = {}) {
+  composeCommand(cfg, ['up', '-d', '--no-deps', '--no-build', '--force-recreate', cfg.services.app], 900000);
 
   if (signed.operator) {
-    compose(cfg, ['up', '-d', '--no-deps', '--no-build', '--force-recreate',
+    composeCommand(cfg, ['up', '-d', '--no-deps', '--no-build', '--force-recreate',
       cfg.services.operator], 900000);
-  } else if (docker(['inspect', '--format', '{{.State.Running}}', cfg.containers.operator]) !== 'true') {
-    docker(['start', cfg.containers.operator], 300000);
+  } else if (dockerCommand(['inspect', '--format', '{{.State.Running}}', cfg.containers.operator]) !== 'true') {
+    dockerCommand(['start', cfg.containers.operator], 300000);
   }
 
   for (const key of ['kometa', 'gateway']) {
     const container = cfg.containers[key];
-    if (docker(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
-      docker(['start', container], 300000);
+    if (dockerCommand(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
+      dockerCommand(['start', container], 300000);
     }
   }
-  for (const container of coreWriterContainers(cfg)) {
-    if (docker(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
+  for (const container of coreWriterContainers(cfg.containers)) {
+    if (dockerCommand(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
       die(`Required deployment writer did not start: ${container}`);
     }
   }
-  waitHealthy(cfg.containers.app);
+  waitHealthyCommand(cfg.containers.app);
 }
 
 function deploy(values, lockHeld = false) {
@@ -1881,9 +1977,7 @@ function restoreDryRun(values, lockHeld = false) {
     for (const [key, file] of imageArchives) {
       if (!manifest.imageArchives.includes(file)) die(`Checkpoint is missing ${key} image archive`);
       const id = key === 'database' ? manifest.database.image : manifest.images[key];
-      if (dockerSaveImageId(path.join(dir, file)) !== id) {
-        die(`Checkpoint ${key} archive identity mismatch`);
-      }
+      assertDockerSaveImageIdentity(path.join(dir, file), id);
       if (docker(['image', 'inspect', '--format', '{{.Id}}', id]) !== id) {
         die(`Checkpoint ${key} image is not available for isolated restore validation`);
       }
@@ -1987,7 +2081,7 @@ if (require.main === module) {
 
 module.exports = {
   REQUIRED_DESTINATIONS, parseArgs, readConfig, sha256File, loadManifest,
-  verifyArchiveFile, verifySignedRelease, dockerSaveImageId, checkTarEntries,
+  verifyArchiveFile, verifySignedRelease, dockerSaveImageId, assertDockerSaveImageIdentity, checkTarEntries,
   validateTarEntryPaths, extractTarSafely, persistActiveImageSelection,
   archiveDeploymentFiles, restoreDryRun, dbQuiescence,
   assertCheckpointWriterInventory, restoreDatabaseArguments, waitForRestoreDatabase,
@@ -1997,7 +2091,7 @@ module.exports = {
   updateDatabaseWriterFence, restoreDatabaseWriterFence,
   buildDatabaseEnvironmentFile, databaseNamespaceRunArguments, runDatabaseNamespace,
   verifyNoOtherWriters, persistWriterStatesRecovery,
-  writerContainers, captureWriterStates, captureAuxiliaryWriterImages,
+  writerContainers, startDeployWriters, captureWriterStates, captureAuxiliaryWriterImages,
   restoreAuxiliaryWriterStates, restoreWriterStates, stopContainerGracefully,
   assertCheckpointDatabaseIdentity, assertNodeVersion, isPrivateConfigMode, parseLsofPids,
   lsofPids, verifyNoHostOpenFiles,

@@ -3,6 +3,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const assertChatAttribution = require('./chat-attribution-assertions.cjs');
 
 const {
   HOME_ASSISTANT_AGENT_ID,
@@ -919,7 +920,7 @@ const nativeChatRoute = () => {
 check('native Chat is tool-free and never loads household, board or site context itself', () => {
   const route = nativeChatRoute();
   assert.match(route, /agentId: 'frost-mind'/);
-  assert.match(route, /X-SNFX-AI-Label', greeting \? 'Athena \/ greeting template' : 'OpenClaw \/ frost-mind'/);
+  assertChatAttribution(route);
   assert.doesNotMatch(route, /classifyHomeAssistantTurn|HOME_ASSISTANT_|withAgentBoardContext|withSiteRag|listMcpToolsCached|\btools:/,
     'household turns are answered by the native agent, not by pre-routing in the site');
 });

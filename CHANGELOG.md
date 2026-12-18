@@ -3,6 +3,67 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.124.0](https://github.com/snfx-johaver/Athena/compare/v5.123.2...v5.124.0) (2026-12-18)
+
+
+### Added
+
+* **frost:** generate v4.1 agent roster ([#794](https://github.com/snfx-johaver/Athena/issues/794)) ([57aa13a](https://github.com/snfx-johaver/Athena/commit/57aa13af7ed76fbb24a502fd709ba0b61a52f785))
+* **preservation:** map and compare dependent site surfaces ([#816](https://github.com/snfx-johaver/Athena/issues/816)) ([9a2d830](https://github.com/snfx-johaver/Athena/commit/9a2d830c0497d90f76038216161bf7fa210be8fc))
+
+
+### Fixed
+
+* **ci:** document graph admission and check layout in fast CI ([#817](https://github.com/snfx-johaver/Athena/issues/817)) ([e9ff9cf](https://github.com/snfx-johaver/Athena/commit/e9ff9cf2e6b323d528449e861b295479ebe28487))
+* **graph:** admit bounded local inference in staging runtime ([#815](https://github.com/snfx-johaver/Athena/issues/815)) ([c27fd7e](https://github.com/snfx-johaver/Athena/commit/c27fd7e5645441484e48c1bf8bcf2c15606e11ab))
+* settle native clock template answers ([#814](https://github.com/snfx-johaver/Athena/issues/814)) ([92d2f37](https://github.com/snfx-johaver/Athena/commit/92d2f37ed2b7cb0645fccd4f7d05c94e2315ba72))
+
+## [5.123.2](https://github.com/snfx-johaver/Athena/compare/v5.123.1...v5.123.2) (2026-12-18)
+
+
+### Fixed
+
+* **keeper:** hold unverified memory review ([#813](https://github.com/snfx-johaver/Athena/issues/813)) ([7a55fd7](https://github.com/snfx-johaver/Athena/commit/7a55fd71ffcbb072a17d31281a939622ebd4edbe))
+
+## [5.123.1](https://github.com/snfx-johaver/Athena/compare/v5.123.0...v5.123.1) (2026-12-18)
+
+
+### Fixed
+
+* **checkpoint:** verify started deployment writers ([58aec65](https://github.com/snfx-johaver/Athena/commit/58aec65c27d4f4ad5adc16ac53c19e3016797487))
+* **frost:** answer forecasts and time without model dispatch ([6a5f88d](https://github.com/snfx-johaver/Athena/commit/6a5f88d586f02362e49926473b4a37aa2cbe1e2b))
+
+## [5.123.0](https://github.com/snfx-johaver/Athena/compare/v5.122.2...v5.123.0) (2026-12-18)
+
+
+### Added
+
+* **deploy:** add manual full checkpoint route [skip release] ([#779](https://github.com/snfx-johaver/Athena/issues/779)) ([dbdad6f](https://github.com/snfx-johaver/Athena/commit/dbdad6fbbab97cc55f7e5ede4b9089804b18356e))
+
+
+### Fixed
+
+* **checkpoint:** bind OCI archives to runtime image identities ([4b8913a](https://github.com/snfx-johaver/Athena/commit/4b8913a20ec8a3cfca450fa34de924ff9ea27413))
+* **checkpoint:** retain named-volume archive ownership ([816b798](https://github.com/snfx-johaver/Athena/commit/816b798c9fb32b55bf9759f3a6b47d725e509778))
+* **deploy:** expand OpenClaw archive hardlinks [skip release] ([#789](https://github.com/snfx-johaver/Athena/issues/789)) ([db67b83](https://github.com/snfx-johaver/Athena/commit/db67b83348c88ac0c21c23cd7c5982b30887184b))
+* **deploy:** stop writers before checkpoint [skip release] ([d4564d1](https://github.com/snfx-johaver/Athena/commit/d4564d173bbb5b0d06b76e94ef0d8c000ae191e4))
+* **deploy:** support non-root restore and legacy checkpoints [skip release] ([#790](https://github.com/snfx-johaver/Athena/issues/790)) ([28aad0e](https://github.com/snfx-johaver/Athena/commit/28aad0e68e35df94951666bdd31953acda1cd798))
+* **frost:** bound weather and household fast paths ([3a06a9b](https://github.com/snfx-johaver/Athena/commit/3a06a9babd099a76a2c482593a7d134634fa9ea4))
+* **frost:** ship queued XTTS acknowledgement audio [skip release] ([4b94a26](https://github.com/snfx-johaver/Athena/commit/4b94a26d20034eaadf22b1e6c0d1287c3503afd2))
+* **hearth:** reject error-marked office readings [skip release] ([877b779](https://github.com/snfx-johaver/Athena/commit/877b779954e0bd289250d330dc5d7a22f6f7ad8e))
+* **keeper:** add bounded deterministic recall [skip release] ([0f29063](https://github.com/snfx-johaver/Athena/commit/0f290639e14231d72d9c9bbe28c57e18df4eae45))
+* **keeper:** defer ontology serializer dependency [skip release] ([3f89c1e](https://github.com/snfx-johaver/Athena/commit/3f89c1e4222a5da74f23f9dd12ea5d2023eb5c20))
+* **keeper:** disable stock dreaming in v4 source config [skip release] ([c0c60ea](https://github.com/snfx-johaver/Athena/commit/c0c60eaa6c10e78e14ab6a8bcd936dba584cf12a))
+* **keeper:** gate Nomic staging on 50-sample parity [skip release] ([54c4e6f](https://github.com/snfx-johaver/Athena/commit/54c4e6f5b4c0db82f211154dd8ec31e270fd4ea8))
+* **keeper:** report staging graph count parity [skip release] ([ec83f5b](https://github.com/snfx-johaver/Athena/commit/ec83f5b4124e51606d8ea0db0a00d3ab5783f398))
+* **social:** honor saved inference settings for embeddings [skip release] ([4e9df26](https://github.com/snfx-johaver/Athena/commit/4e9df268d89b3efd5c35de2547785fc17f89b017))
+* validate chat measurement terminal outcomes [skip release] ([bc71907](https://github.com/snfx-johaver/Athena/commit/bc719073e9f19ac3dfeaf368ed384ad4b605fbeb))
+
+
+### Documentation
+
+* list chat measurement regression suite ([5b6af06](https://github.com/snfx-johaver/Athena/commit/5b6af06f85357e3009720d84d9ffcc30ed5d6cc1))
+
 ## [5.122.2](https://github.com/snfx-johaver/Athena/compare/v5.122.1...v5.122.2) (2026-12-18)
 
 
