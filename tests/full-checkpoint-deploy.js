@@ -234,10 +234,14 @@ function runLinuxDockerControls(paths) {
       }
     }
     assert(ready, 'disposable PostgreSQL control became ready');
-    execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres', '-d', 'athena',
-      '-v', 'ON_ERROR_STOP=1', '-c',
-      'CREATE ROLE athena; CREATE TABLE checkpoint_control (id integer PRIMARY KEY); INSERT INTO checkpoint_control VALUES (1);'],
-    { stdio: 'ignore' });
+    try {
+      execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres', '-d', 'athena',
+        '-v', 'ON_ERROR_STOP=1', '-c',
+        'CREATE ROLE athena; CREATE TABLE checkpoint_control (id integer PRIMARY KEY); INSERT INTO checkpoint_control VALUES (1);'],
+      { stdio: 'pipe' });
+    } catch (error) {
+      throw new Error(`Disposable PostgreSQL fixture setup failed: ${error.stderr?.toString('utf8').trim() || error.message}`);
+    }
     const systemIdentifier = execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
       '-d', 'athena', '-At', '-c', 'SELECT system_identifier::text FROM pg_control_system();'],
     { encoding: 'utf8' }).trim();
