@@ -111,6 +111,68 @@ Optional private `ATHENA_LLAMA_WARMER_BASE_URL` and
 `ATHENA_LLAMA_WARMER_API_KEY` may supply redacted credentials only for
 the exact same configured endpoint; no redirect or provider fallback is used.
 
+### Optional V1 voice/mind split
+
+`docker-compose.voice.yml` is an explicit overlay for the selected Native AI
+deployment, not part of the core app/PostgreSQL/Redis install. Merge it with the
+reviewed instance Compose topology; the Gateway must share its `application`
+network. It adds only `llama-voice`, not a replacement for the existing local
+27B mind server. No source installer or signed app update implicitly provisions
+or upgrades this independent service.
+
+In private Compose configuration, select `ATHENA_VOICE_IMAGE_TAG` (a reviewed
+stock `server-cuda` build), its `ATHENA_VOICE_IMAGE_SHA256` (64 hex characters),
+`ATHENA_VOICE_GGUF` (an existing absolute file path to the selected
+Qwen3-4B-Instruct-2507 GGUF), `ATHENA_VOICE_GPU_ID`, and the existing
+`ATHENA_ICON_PATH`. The model is mounted read-only and never downloaded by
+Athena. Validate the selected stock build's flags and healthcheck `curl`
+availability before starting it.
+
+The server remains running with one 8192-token slot, `--cache-prompt` enabled
+and a bounded 256 MiB RAM prompt cache. Prompt cache is an inference
+optimization, not conversation history or durable cross-restart state. The
+service has no published host port, no native tool executor, no model router
+or automatic model eviction/fallback. Its API is
+`http://llama-voice:8080/v1`, serving `qwen3-4b-instruct-2507` with
+`enable_thinking:false`. See the stock
+[server options](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md).
+
+The roster owner must configure the separate `llama-voice` OpenAI-compatible
+provider at that endpoint and bind `frost-voice` to
+`llama-voice/qwen3-4b-instruct-2507`, thinking off. Keep `frost-mind` on the
+explicit existing local 27B provider/model. Set `talk.agentId` to `frost-voice`,
+grant its stock `sessions_spawn` and `subagents.allowAgents: ["frost-mind"]`,
+and preserve the existing mind-to-six-specialists grants. These native config
+deltas are not applied by this overlay.
+
+**Integration gate:** stock subagents inherit the requester's effective tool
+ceiling. A successful spawn-policy hook or `allowAgents` check does not prove
+that mind or HEARTH receives its own tools. Before activating this split, run
+the installed-stock qualification described under
+[native tool ceilings](openclaw-gateway.md) against the selected roster and
+observe both child inventories. Do not widen voice/mind tools, add an Athena
+executor, or patch core to work around an inherited-ceiling denial.
+
+Greeting, household and other deterministic fast paths run before model
+dispatch. An unresolved turn enters `runOpenclawConversation` as `frost-voice`
+with a new requester-owned `sessionId` seed for each `reservedRunId`, never a
+borrowed `nativeSession`. Only the last six plain `{role, content}` dialogue
+messages are carried; tool/system/structured or tool-bearing messages are
+excluded. Keeper and work context stay with mind, not voice. Native policy
+permits only an isolated voice-to-mind spawn from the current native voice
+invocation, without model, requester or tool overrides. The native voice
+instructions own the single neutral bridge/handoff; Athena does not dispatch
+a second task or treat acceptance as a completed result.
+
+Run `npm run test:voice-split` and `node tests/openclaw-conversation.js` for the
+offline G1 contracts. They do **not** measure GPU residency, cache hits, latency
+or available VRAM. Before deployment, use the existing read-only GPU telemetry
+in an approved non-production environment with both selected models loaded
+and a representative bounded turn. Record used/total memory and headroom on
+the selected GPU, including the 27B context and other resident consumers.
+An offline fixture or model file size is not a capacity measurement; absent
+such evidence, headroom remains unmeasured rather than zero or passed.
+
 ### Existing private settings migration
 
 Do not run an apply against production state merely to install source.
