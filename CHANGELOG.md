@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.125.0](https://github.com/snfx-johaver/Athena/compare/v5.124.0...v5.125.0) (2026-12-18)
+
+
+### Added
+
+* **voice:** add stock voice runtime and native mind handoff ([#798](https://github.com/snfx-johaver/Athena/issues/798)) ([1b300f4](https://github.com/snfx-johaver/Athena/commit/1b300f42fc0e29e14e9e9c11c4b70f8cc32419d3))
+
+
+### Fixed
+
+* **docker:** ship Keeper Nomic cutover entrypoint ([#818](https://github.com/snfx-johaver/Athena/issues/818)) ([7becb83](https://github.com/snfx-johaver/Athena/commit/7becb83d8e290c09690410660742af0a071afa18))
+
 ## [5.124.0](https://github.com/snfx-johaver/Athena/compare/v5.123.2...v5.124.0) (2026-12-18)
 
 
