@@ -256,6 +256,22 @@ function runLinuxDockerControls(paths) {
     } catch (error) {
       throw new Error(`Disposable PostgreSQL fixture setup failed: ${error.stderr?.toString('utf8').trim() || error.message}`);
     }
+    const hbaPath = execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
+      '-d', 'athena', '-At', '-c', 'SHOW hba_file;'], { encoding: 'utf8' }).trim();
+    const disposableHba = Buffer.from([
+      'local all all trust',
+      'host athena all 127.0.0.1/32 scram-sha-256',
+      'host athena all 127.0.0.2/32 scram-sha-256',
+      'host athena all ::1/128 scram-sha-256',
+      '',
+    ].join('\n'));
+    execFileSync('docker', ['exec', '-u', '0:0', '-i', container, 'sh', '-c',
+      'cat > "$1"', 'sh', hbaPath], { input: disposableHba });
+    execFileSync('docker', ['exec', '-u', '0:0', container, 'chown', 'postgres:postgres', hbaPath]);
+    execFileSync('docker', ['exec', '-u', '0:0', container, 'chmod', '600', hbaPath]);
+    assert.equal(execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
+      '-d', 'athena', '-At', '-v', 'ON_ERROR_STOP=1', '-c', 'SELECT pg_reload_conf();'],
+    { encoding: 'utf8' }).trim(), 't', 'isolated SCRAM HBA policy reloads before testing');
     const systemIdentifier = execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
       '-d', 'athena', '-At', '-c', 'SELECT system_identifier::text FROM pg_control_system();'],
     { encoding: 'utf8' }).trim();
@@ -266,6 +282,9 @@ function runLinuxDockerControls(paths) {
       { encoding: 'utf8', timeout: 30000 });
     assert.notEqual(originalAuth.status, 0, 'disposable original HBA requires authentication');
     assert.match(originalAuth.stderr || '', /no password supplied|password authentication failed/i);
+    assert.equal(execFileSync('docker', ['exec', '-e', 'PGPASSWORD=athena-control-password',
+      container, ...psql], { encoding: 'utf8' }).trim(),
+    '1', 'disposable original HBA accepts its correct SCRAM credential');
     assert.equal(execFileSync('docker', ['exec', '-e', 'PGPASSWORD=athena-control-password',
       container, 'psql', '-X', '-h', '127.0.0.2', '-U', 'athena', '-d', 'athena',
       '-At', '-w', '-c', 'SELECT 1;'], { encoding: 'utf8' }).trim(),
