@@ -4486,6 +4486,19 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.timingLogs[0].routePreDispatchMs, null);
   });
 
+  await check('Keeper model dispatch uses the remaining recall deadline', async () => {
+    const outcome = await httpTurnFixture({
+      prompt: 'What did we decide earlier?',
+      keeperRecallTurnTimeoutMs: 3000,
+      keeperRecallDelayMs: 30,
+      keeperRecall: { status: 'injected', context: 'A prior decision.' },
+    });
+    assert.strictEqual(outcome.calls.length, 1);
+    assert(outcome.timingLogs[0].recall.elapsedMs > 0);
+    assert.strictEqual(outcome.calls[0].timeoutMs, 3000 - outcome.timingLogs[0].recall.elapsedMs);
+    assert.match(outcome.output, /measured reply/);
+  });
+
   await check('Keeper model failure returns deterministic I don\'t know instead of a generic error', async () => {
     const outcome = await httpTurnFixture({
       prompt: 'What did we decide earlier?',
