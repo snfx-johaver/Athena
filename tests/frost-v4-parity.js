@@ -329,6 +329,26 @@ function assertModelRouting() {
   assert.equal(config.talk.agentId, 'frost-voice');
   assert.deepEqual(config.agents.entries['frost-voice'].subagents.allowAgents, ['frost-mind']);
   assert.deepEqual(config.agents.entries['frost-voice'].tools.allow, ['sessions_spawn']);
+  const fallbackInput = source();
+  fallbackInput.bindings = [{ agentId: 'frost-voice', match: { channel: 'fixture' } }];
+  const fallbackOptions = { ...options, voiceEnabled: false };
+  const fallback = configureV4(fallbackInput, fallbackOptions);
+  assert.deepEqual(Object.keys(fallback.agents.entries).sort(), Object.keys(config.agents.entries).sort());
+  assert.equal(fallback.talk.agentId, 'frost-mind');
+  assert.equal(fallback.bindings[0].agentId, 'frost-mind');
+  assert.deepEqual(fallback.agents.entries['frost-voice'].subagents.allowAgents, []);
+  assert.deepEqual(fallback.agents.entries['frost-voice'].tools,
+    { allow: [], deny: ['*'], codeMode: { enabled: false } });
+  assert.equal(fallback.agents.entries['frost-voice'].model.primary, 'llama-voice/qwen3-4b-instruct-2507');
+  assert.deepEqual(fallback.agents.entries['frost-mind'].tools, config.agents.entries['frost-mind'].tools);
+  assert.deepEqual(configureV4(fallback, fallbackOptions), fallback);
+  assert.equal(configureV4(fallback, options).talk.agentId, 'frost-voice');
+  const frontierFallback = configureV4(fallbackInput, { ...fallbackOptions, mode: 'frontier' });
+  assert.equal(frontierFallback.talk.agentId, 'frost-mind');
+  assert.equal(frontierFallback.agents.entries['frost-voice'].model.primary, 'llama-voice/qwen3-4b-instruct-2507');
+  assert.equal(frontierFallback.agents.entries['frost-mind'].model.primary, options.frontierModel);
+  assert.equal(frontierFallback.agents.entries.forge.model.primary, options.frontierModel);
+  assert.throws(() => configureV4(source(), { ...options, voiceEnabled: 'false' }), /voiceEnabled must be a boolean/);
   assert.deepEqual(mindEntry.subagents.allowAgents, ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
   for (const id of ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']) {
     assert.deepEqual(config.agents.entries[id].subagents.allowAgents, [], id);

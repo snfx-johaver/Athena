@@ -177,6 +177,12 @@ the manual global `mode: "local"` or `mode: "frontier"` in its private options.
 FORGE remains frontier and frost-voice remains local 4B in either mode.
 Other roster agents use the selected mode. Per-agent model-source overrides
 and automatic frontier fallbacks are rejected.
+When the dedicated 4B voice service cannot run, explicitly select
+`voiceEnabled: false`: the candidate targets `frost-mind` for Talk and
+disables the retained frost-voice agent's task tools and delegation. Its
+provider configuration remains present; this option neither stops the service
+nor changes ATHENA routing, and the explicit `voiceUrl` is still required.
+Verify those runtime conditions independently.
 `npm run check:model-source -- --config <private-config.json> --options
 <private-options.json>` checks a candidate without printing its contents.
 For retirement evidence, use `npm run check:model-source -- --retirement

@@ -788,6 +788,13 @@ check('complete native target preserves connections but replaces active guidance
   assert.deepEqual(target.config.agents.defaults.model.fallbacks, [], 'No automatic frontier fallback');
   assert.equal(target.config.talk.agentId, 'frost-voice');
   assert.equal(target.config.talk.provider, 'existing-voice');
+  const fallbackTarget = createTarget(source, {
+    ...V4_OPTIONS, voiceEnabled: false,
+    runtimeRoot: '/home/node/.openclaw/frost-native-fallback', useGenericGuidance: true,
+  });
+  assert.equal(fallbackTarget.config.talk.agentId, 'frost-mind');
+  assert.match(fallbackTarget.manifest.voiceProfile, /dedicated frost-voice routing disabled/);
+  assert.match(fallbackTarget.manifest.voiceQualification, /dedicated voice service remains stopped/);
   assert.deepEqual(target.config.bindings.map(binding => binding.match), source.bindings.map(binding => binding.match));
   assert.deepEqual(target.config.bindings.map(binding => binding.agentId), ['grid']);
   assert.deepEqual(target.config.cron, source.cron, 'Existing schedules and trigger settings are preserved');

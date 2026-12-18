@@ -72,10 +72,11 @@ function union(values) {
 }
 
 function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, modelSources = {}, mindUrl, voiceUrl, embeddingUrl,
-  voiceModel = 'qwen3-4b-instruct-2507' } = {}) {
+  voiceModel = 'qwen3-4b-instruct-2507', voiceEnabled = true } = {}) {
   record(source, 'Native configuration');
   resolved(source);
   if (!['local', 'frontier'].includes(mode)) throw new Error('Select the manual global local or frontier mode');
+  if (typeof voiceEnabled !== 'boolean') throw new Error('voiceEnabled must be a boolean');
   if (voiceModel !== 'qwen3-4b-instruct-2507') throw new Error('Recovery requires Qwen3-4B-Instruct-2507');
   assertAvailable(frontierModel, modelCatalogs?.forge, 'forge');
   const config = structuredClone(source);
@@ -139,7 +140,7 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
     // Local 27B with a 1024-token cap: thinking consumes the budget and stalls delegated tool loops.
     entry.thinkingDefault = id === 'forge' ? 'high' : 'off';
     entry.subagents = { ...entry.subagents, requireAgentId: true,
-      allowAgents: id === 'frost-voice' ? ['frost-mind']
+      allowAgents: id === 'frost-voice' ? (voiceEnabled ? ['frost-mind'] : [])
         : id === 'frost-mind' ? PERSONAS.map(persona => persona.id) : [] };
     const tools = {
       allow: union([COMMON_TOOLS, DOMAIN_TOOLS[id]]),
@@ -158,8 +159,9 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
       entry.skills = [];
       entry.contextInjection = 'never';
       entry.memory = { search: { enabled: false } };
-      entry.tools = { allow: ['sessions_spawn'],
-        codeMode: { enabled: false } };
+      entry.tools = voiceEnabled
+        ? { allow: ['sessions_spawn'], codeMode: { enabled: false } }
+        : { allow: [], deny: ['*'], codeMode: { enabled: false } };
     } else {
       if (id === 'frost-mind') {
         tools.allow = union([tools.allow, SESSION_TOOLS, ['ask_user']]);
@@ -191,7 +193,7 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
     ...binding, agentId: ['main', 'hearth', 'frost-voice'].includes(binding.agentId)
       ? 'frost-mind' : MERGED_OWNERS[binding.agentId] || binding.agentId,
   }));
-  config.talk = { ...config.talk, agentId: 'frost-voice' };
+  config.talk = { ...config.talk, agentId: voiceEnabled ? 'frost-voice' : 'frost-mind' };
   const publisher = config.plugins?.entries?.['snfx-board-publisher'];
   if (publisher) {
     publisher.config = { ...publisher.config, greetingModelRouting: false,

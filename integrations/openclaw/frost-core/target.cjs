@@ -53,20 +53,26 @@ function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = fals
     assetMoves, credentialCopies: [],
     mode: options.mode || 'local',
     handoff: 'stock sessions_spawn only from frost-mind to the six specialists; native completion back to the original parent session and ATHENA turn',
-    voiceProfile: 'frost-voice uses local 4B with thinking off; it delegates to frost-mind through stock sessions_spawn',
-    voiceQualification: 'Source candidate only; verify the selected model, requester-bound handoff, original-turn playback and source-verified outcomes on the integrated runtime',
+    voiceProfile: options.voiceEnabled === false
+      ? 'dedicated frost-voice routing disabled; talk targets frost-mind; the voice provider remains configured but must not be started or selected'
+      : 'frost-voice uses local 4B with thinking off; it delegates to frost-mind through stock sessions_spawn',
+    voiceQualification: options.voiceEnabled === false
+      ? 'Source candidate only; verify the application selects frost-mind, the dedicated voice service remains stopped, and original-turn playback is preserved'
+      : 'Source candidate only; verify the selected model, requester-bound handoff, original-turn playback and source-verified outcomes on the integrated runtime',
     dialogue: 'preserve original ATHENA conversation and turn identity; never create a user-visible child conversation',
     boardPolicy: 'preserve existing IDs/slugs/history; persisted rows remain under the app S5 migration',
     schedulerPolicy: 'inventory native jobs read-only and reassign retired owners before cutover; preserve IDs, model routes, payloads, schedules, enabled states and receipts',
     files: Object.fromEntries(Object.entries(files).map(([name, text]) =>
       [name, crypto.createHash('sha256').update(text).digest('hex')])),
     requiresBeforeCutover: [
-      'Production stays v5.121.5 until S7; one pg_dump immediately before the authorized S7 deploy, no other backups.',
+      'Do not apply this candidate until the operator authorizes cutover and verifies current deployment prerequisites.',
       'Stage assetMoves, refusing nonidentical skill collisions rather than overwriting either source.',
       'Validate generated config with the installed stock OpenClaw schema; verify effective tool inventories.',
       'Inventory native cron jobs read-only, map every retired owner to its reviewed replacement, and reassign through supported native interfaces before removing legacy agents; verify job metadata and receipts.',
       'Confirm native ask_user approvals reach ATHENA before lasting or security actions.',
-      'Verify voice uses local 4B with thinking off, the manual global model switch, FORGE frontier and graph local.',
+      options.voiceEnabled === false
+        ? 'Verify application and talk routing target frost-mind, the dedicated voice service is stopped, the global model switch works, FORGE stays frontier and graph stays local.'
+        : 'Verify voice uses local 4B with thinking off, the manual global model switch, FORGE frontier and graph local.',
       'Run the owner-defined S7 ten-turn live acceptance with one audible final answer per original turn, verified source values and completed outcomes.',
     ],
   } };
