@@ -154,7 +154,36 @@ async function keeperIndexControls(pool) {
       assert.equal(bounded.indexed.length, 1);
       assert.equal(bounded.deferred, 'time_budget');
     } finally { Date.now = now; }
-
+    await reset();
+    await observation();
+    await observation();
+    config = {
+      baseUrl: 'http://fixture.invalid',
+      model: 'nomic-fixture',
+      dimensions: 3,
+      indexIdentity: `keeper-generation:${'a'.repeat(64)}`,
+    };
+    const nowForContinuation = Date.now;
+    let continuationElapsed = 0;
+    Date.now = () => nowForContinuation() + continuationElapsed;
+    onEmbed = async () => { continuationElapsed += INDEX_BUDGET_MS; };
+    try {
+      const continued = await service.stageAllIndex({ limit: 50, maxBatches: 20 });
+      assert.equal(continued.indexed, 2,
+        'stageAllIndex continues after time_budget instead of stopping after the first batch');
+      assert.equal(continued.ownerCount, 1);
+      assert.equal(continued.deferred.length, 0);
+      const firstCoverage = await service.coverageAllIndex();
+      assert.equal(firstCoverage.complete, true);
+      assert.equal(firstCoverage.sourceCount, 2);
+      assert.equal(firstCoverage.targetCount, 2);
+      await pool.query(`UPDATE keeper.revision_embeddings
+        SET content_sha256='${'b'.repeat(64)}'
+        WHERE owner=$1 AND embedding_model=$2`, [owner, config.indexIdentity]);
+      const mismatchedCoverage = await service.coverageAllIndex();
+      assert.equal(mismatchedCoverage.complete, false);
+      assert.equal(mismatchedCoverage.mismatched, 2);
+    } finally { Date.now = nowForContinuation; }
     await reset();
     await observation();
     await observation();

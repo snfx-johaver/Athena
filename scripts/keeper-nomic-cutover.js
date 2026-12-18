@@ -14,6 +14,11 @@ async function main() {
   if (process.env.KEEPER_NOMIC_CUTOVER_CONFIRM !== 'stage-all-keepers') {
     throw Object.assign(new Error('Explicit Nomic cutover confirmation required'), { code: 'NOMIC_CUTOVER_CONFIRM_REQUIRED' });
   }
+  if (process.env.KEEPER_NOMIC_CUTOVER_QUIESCED !== 'true') {
+    throw Object.assign(new Error('Explicit quiescence confirmation required for Nomic cutover staging'), {
+      code: 'NOMIC_CUTOVER_NOT_QUIESCED',
+    });
+  }
   process.env.KEEPER_EMBEDDING_STAGE_CONFIRM = 'stage-all-owners';
   await stageMain();
 }

@@ -20,6 +20,12 @@ async function main() {
     }
     const service = createKeeperExtensions(pool, { embeddingConfig: config });
     if (confirm === 'stage-all-owners') {
+      if (process.env.KEEPER_NOMIC_CUTOVER_QUIESCED !== 'true'
+          && process.env.KEEPER_EMBEDDING_STAGE_QUIESCED !== 'true') {
+        throw Object.assign(new Error('Quiescence confirmation required for all-owner staging'), {
+          code: 'STAGE_NOT_QUIESCED',
+        });
+      }
       const result = await service.stageAllIndex({ limit: 50 });
       if (result.deferred.length) {
         throw Object.assign(new Error('Keeper staged indexing deferred eligible vectors'), {
@@ -27,9 +33,20 @@ async function main() {
           result,
         });
       }
+      const firstCoverage = await service.coverageAllIndex();
+      const secondCoverage = await service.coverageAllIndex();
+      if (firstCoverage.receipt !== secondCoverage.receipt
+          || !firstCoverage.complete || !secondCoverage.complete) {
+        throw Object.assign(new Error('Keeper staged source/target coverage did not remain complete and stable'), {
+          code: 'STAGE_COVERAGE_NOT_COMPLETE',
+          first: firstCoverage,
+          second: secondCoverage,
+        });
+      }
       console.log(JSON.stringify({
         indexed: result.indexed, ownerCount: result.ownerCount, batches: result.batches,
         generation: result.generation, dimensions: result.dimensions,
+        coverage: secondCoverage,
       }));
     } else {
       const owner = process.env.KEEPER_EMBEDDING_STAGE_OWNER || PRIVATE_KEEPER_OWNER;

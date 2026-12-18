@@ -741,6 +741,23 @@ allowance is exhausted. It retains legacy vectors and does not activate the targ
 change application settings. Activation remains a separately coordinated quiescence
 and configuration operation.
 
+Activation and rollback-safe ordering:
+
+1. Stop Keeper writers and embedding indexers, establish a fresh verified restorable
+   checkpoint, and confirm no canonical or visibility writes remain.
+2. Run `node scripts/keeper-nomic-cutover.js` with
+   `KEEPER_NOMIC_CUTOVER_CONFIRM=stage-all-keepers` and
+   `KEEPER_NOMIC_CUTOVER_QUIESCED=true`. The command stages every current visible
+   active revision for every owner, continues past the normal 30-second batch
+   budget, and rejects deferred, missing, stale, mismatched, or unstable coverage.
+3. Only after the command returns a stable complete coverage receipt, configure
+   the dedicated target plus `KEEPER_EMBEDDING_TARGET_ACTIVATE=true` and restart
+   the application. The staged command itself never activates search.
+4. Verify the provider/model/dimension and independent source-versus-target receipt
+   after activation. Rollback is configuration-only: restore the previous Keeper
+   embedding configuration under the same quiescence controls. The script deletes
+   no legacy vectors and performs no automatic restore.
+
 This lock is per vector, **not** a durable maintenance gate: writers may run
 between vectors or after a batch, and other data sources can change visibility.
 An empty batch is not an enduring coverage proof. Before any real activation,
