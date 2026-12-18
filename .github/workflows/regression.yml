@@ -89,6 +89,11 @@ jobs:
 
       - run: npm ci --no-audit --no-fund
 
+      # This exercises the comparison contract with fixtures only. It does not
+      # compare a deployment or establish the full 16-surface G7 gate.
+      - name: Verify stored-section comparison contract
+        run: node tests/site-section-compare.js
+
       # Full enrolled regression includes mocked action/publishing contracts.
       # No live Scout/SNFX or actual actions/publishing are invoked here.
       - name: Unit tests

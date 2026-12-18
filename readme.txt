@@ -2191,6 +2191,7 @@ snfx-online/
     security-check.js         Asserts the Security Measures list above
     site-test.js              End-to-end site checks
     site-rag.js               RAG permissions, prompt framing, compatibility, sync, citations
+    site-section-compare.js   Stored-section comparison and source inventory controls
     docker-build-context.js   COPY sources survive .dockerignore
     redis-defaults.js         Redis defaults & compose topology
     compose-db-endpoint.js    No hardcoded DB endpoint in compose environment:
