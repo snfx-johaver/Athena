@@ -40,6 +40,7 @@ const { pathToFileURL } = require('node:url');
   ];
   registered = undefined;
   const calls = [];
+  let mockIsError;
   let mockPayload = {
     data: { states: {
       'light.office_fixture': { state: 'off' },
@@ -81,7 +82,7 @@ const { pathToFileURL } = require('node:url');
     }
     async callTool(params) {
       calls.push(params);
-      return { content: [{ type: 'text', text: JSON.stringify(mockPayload) }] };
+      return { content: [{ type: 'text', text: JSON.stringify(mockPayload) }], isError: mockIsError };
     }
     async close() {}
   }
@@ -152,6 +153,38 @@ const { pathToFileURL } = require('node:url');
     temperature: { value: 21.5, unit: '°C' },
   }]);
   assert.doesNotMatch(JSON.stringify(climateProjection), /battery_level|friendly_name|PRIVATE_BEDROOM_NAME/);
+
+  const childContext = { ...context, sessionId: 'delegated-office-session',
+    sessionKey: 'agent:hearth:subagent:office-fixture' };
+  const childTool = registered.create(childContext);
+  const childHook = { ...childContext, runId: 'delegated-office-run' };
+  const childCallsStart = calls.length;
+  for (const [index, entityId] of ['climate.office_fixture', 'light.office_fixture'].entries()) {
+    const toolCallId = `delegated-office-${index}`;
+    const childPrepared = childTool.prepareBeforeToolCallParams({ entity_id: entityId },
+      { toolCallId, hookContext: childHook });
+    const childFinalized = childTool.finalizeBeforeToolCallParams(childPrepared, childPrepared);
+    const childResult = await childTool.execute(toolCallId, childFinalized);
+    assert.equal(JSON.parse(childResult.content[0].text).states[0].entity_id, entityId);
+    await assert.rejects(() => childTool.execute(toolCallId, childFinalized), /invocation missing/);
+  }
+  assert.deepEqual(calls.slice(childCallsStart).map(call => ({
+    name: call.name, ids: call.arguments.entity_id,
+  })), [
+    { name: 'ha_get_state', ids: ['climate.office_fixture'] },
+    { name: 'ha_get_state', ids: ['light.office_fixture'] },
+  ], 'One delegated child can perform both bounded reads without a write or replay');
+
+  for (const isError of [true, 'false', null]) {
+    mockIsError = isError;
+    const errorPrepared = tool.prepareBeforeToolCallParams({ entity_id: 'light.office_fixture' }, {
+      toolCallId: 'error-call', hookContext: hook,
+    });
+    await assert.rejects(() => tool.execute('error-call',
+      tool.finalizeBeforeToolCallParams(errorPrepared, errorPrepared)), /response unavailable/,
+    'An MCP error or malformed error flag cannot become a successful state reading');
+  }
+  mockIsError = false;
 
   mockPayload = { data: { states: {
     'climate.office_fixture': { state: 'auto', attributes: { friendly_name: 'PRIVATE' } },

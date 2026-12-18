@@ -88,6 +88,13 @@ candidate-to-fact promotion is implemented. The model-supplied citation is not
 validated against the source by the API; the reviewer must verify it against
 the current daily note.
 
+The v4 source config generator explicitly disables stock `memory-core` dreaming,
+including inherited enabled settings, without switching the memory slot or
+enabling the plugin. Daily-memory candidates use the separate review queue;
+resubmission cannot reopen approved or rejected candidates. Competing decisions
+have one winner, and a failed capture batch rolls back both candidates and its
+idempotency receipt. Approval remains a recorded decision, not a fact write.
+
 ## Bounded content discovery (plugin v1.7.1)
 
 The existing plugin adds `keeper_discovery_next({})` and

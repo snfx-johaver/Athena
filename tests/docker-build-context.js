@@ -144,8 +144,8 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   const nodeBases = [...dockerfile.matchAll(/^FROM\s+(node:[^\s]+)(?:\s+AS\s+\S+)?$/gmi)]
     .map((match) => match[1]);
   eq(nodeBases.length, 2, 'both Node image stages are declared');
-  eq(nodeBases.every((image) => image === 'node:24.23.0-alpine'), true,
-    'both Node image stages pin the validated Node 24.23.0 runtime');
+  eq(nodeBases.every((image) => image === 'node:26.15.1-alpine'), true,
+    'both Node image stages pin the validated Node 26.15.1 runtime');
   eq(rules.length >= 5, true, '.dockerignore rules are parsed');
   eq(rules.some((r) => r.negated), true, 'a negation rule is parsed');
 
@@ -376,6 +376,11 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   eq(isExcluded('server.js', guardRules), false, 'server.js is still in the context');
   eq(isExcluded('package-lock.json', guardRules), false, 'package-lock.json is still in the context');
   eq(isExcluded('public/js/app.js', guardRules), false, 'a public/ asset is still in the context');
+  for (const language of ['en', 'nl']) {
+    const clip = `public/audio/frost-ack-${language}.mp3`;
+    eq(fs.existsSync(path.join(ROOT, clip)), true, `${clip} exists in source`);
+    eq(isExcluded(clip, guardRules), false, `${clip} survives the image context`);
+  }
   eq(isExcluded('THIRD_PARTY_NOTICES.md', guardRules), false,
     'THIRD_PARTY_NOTICES.md survives the archive and backup rules too');
 

@@ -620,6 +620,25 @@ async function main() {
   assert.equal(ackSpeech.length, 1, 'the selected acknowledgement must be spoken exactly once');
   assert.equal(ackSpeech[0].text, 'Ik pak het op.');
   assert.equal(ackSpeech[0].options.voiceInput, true);
+  const { controller: ack } = controllerWithTimers();
+  const events = [], errors = [];
+  Object.assign(ack, {
+    config: { WHISPER_LANGUAGE: 'en' },
+    _ackClips: new Map(),
+    _audioEvent: (_timing, _item, event) => events.push(event),
+    onError: message => errors.push(message),
+  });
+  ack._playAcknowledgement({});
+  assert.deepEqual(events, ['end-of-speech', 'playback-error']);
+  assert.match(errors[0], /XTTS acknowledgement audio is unavailable/);
+  const audio = { paused: false, muted: false, volume: 1, play: async () => {}, pause() {} };
+  ack._ackClips.set('en', audio);
+  events.length = 0;
+  ack._playAcknowledgement({});
+  audio.onplaying();
+  audio.onended();
+  await ack._ackPlayback;
+  assert.deepEqual(events, ['end-of-speech', 'playback-started', 'playback-ended']);
   console.log('frost-background-task-speech: 6 checks passed');
 }
 

@@ -690,9 +690,10 @@ try {
   assert.deepEqual(unresponsiveSignals.map(args => args[0]), ['inspect', 'kill', 'inspect'],
     'a nonresponsive writer remains running rather than receiving forced termination');
   assert.throws(() => parseArgs(['checkpoint', 'one', 'ignored']), /Only one checkpoint name/);
-  assert.doesNotThrow(() => assertNodeVersion('24.20.0'));
-  assert.doesNotThrow(() => assertNodeVersion('25.0.0'));
-  assert.throws(() => assertNodeVersion('24.19.9'), /24\.20\.0 or later/);
+  assert.doesNotThrow(() => assertNodeVersion('26.15.1'));
+  assert.doesNotThrow(() => assertNodeVersion('27.0.0'));
+  assert.throws(() => assertNodeVersion('26.15.0'), /26\.15\.1 or later/);
+  assert.throws(() => assertNodeVersion('25.99.99'), /26\.15\.1 or later/);
   assert.equal(isPrivateConfigMode(0o100600), true);
   assert.equal(isPrivateConfigMode(0o100640), false);
   assert.equal(isPrivateConfigMode(0o100700), false);

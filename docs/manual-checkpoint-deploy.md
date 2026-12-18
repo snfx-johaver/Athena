@@ -9,7 +9,7 @@ reviewed manual restore procedure against the named checkpoint.
 
 Run on the Linux deployment host with:
 
-- Node.js 24.20.0 or later (enforced by the script), Docker Engine, Docker Compose v2 and GNU tar.
+- Node.js 26.15.1 or later (enforced by the script), Docker Engine, Docker Compose v2 and GNU tar.
 - Root or equivalent host privileges for Docker inspection and PostgreSQL HBA
   fencing, complete `lsof` inventory, bind-file metadata and private checkpoint
   capture.

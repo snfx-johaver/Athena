@@ -167,7 +167,7 @@ remain in private task history, with **native and effect outcome UNKNOWN**.
 This is not native completion, effect verification or permission to retry.
 Missing, partial, busy or changing observations cannot settle an orphan.
 
-The lifecycle supports **Linux, Node >=24.20, Docker Compose v2, one app
+The lifecycle supports **Linux, Node >=26.15.1, Docker Compose v2, one app
 container and a dedicated PostgreSQL database**. Fresh instances use the managed
 driver. An existing deployment requires the explicit reviewed driver below;
 having a compatible database is not itself permission to adopt it.
@@ -215,7 +215,7 @@ Replace `provider/model` with an explicit model supported by your native
 installation. Missing/invalid `FROST_MODEL` fails before creating state.
 `--start` builds the app, pulls the stock Gateway, checks
 native configuration, and waits for database, Redis, Gateway and app health.
-The host prerequisites remain Linux, Node >=24.20, Docker Compose v2 and the
+The host prerequisites remain Linux, Node >=26.15.1, Docker Compose v2 and the
 permissions required for Docker and bind-mount ownership. Image construction
 requires access to the pinned upstream images and application package downloads.
 This option is source-only; signed app updates do not upgrade the Gateway.
@@ -456,7 +456,7 @@ registrations are not supported by this consumer login flow.
 
 ### From a source checkout (no release publisher required)
 
-Prerequisites: Linux with Node >=24.20 and Docker Compose v2, available build
+Prerequisites: Linux with Node >=26.15.1 and Docker Compose v2, available build
 disk space and internet access for the base images/packages. PostgreSQL and Redis
 are included; do not install them separately or point this at an existing DB.
 Run from a trusted checkout, choosing an **empty, separate** installation root:

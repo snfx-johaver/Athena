@@ -55,7 +55,7 @@ Product version comes from package.json (current release numbering continues).
 Host updates require a configured signed release source and separate host worker;
 the web app never receives Docker access. No release source means unavailable.
 
-Before a PR: npm run ci:fast (Node >=24.20.0).
+Before a PR: npm run ci:fast (Node >=26.15.1).
 The command has a shared 240-second execution budget, runs at most two independent
 checks concurrently and reports each stage's duration. Deadline expiry fails
 the gate and terminates its active process trees
@@ -1201,7 +1201,7 @@ Services:
 
 DOCKERFILE (Dockerfile)
 ----------------------------------
-  Stage 1 (deps):   npm ci --omit=dev in node:24-alpine
+  Stage 1 (deps):   npm ci --omit=dev in node:26.15.1-alpine
   Stage 2 (runtime): Install python3/ffmpeg/yt-dlp, copy node_modules,
                      copy app code, create non-root user, expose 3000
 

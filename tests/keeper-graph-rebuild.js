@@ -12,6 +12,57 @@ const { validateGraphConfig } = require('../lib/keeperGraphRuntime');
 const { applyKeeperMigration } = require('../migrate/keeperMigration');
 const { createCommunicationCorpusRepository } = require('../lib/communicationCorpusRepository');
 
+async function stagingParityTests() {
+  const owner = 'parity-fixture', runId = randomUUID(), queries = [], graphTargets = [];
+  let graphCounts = ['4', '3'];
+  let ledger = { nodes: 4, edges: 3 };
+  let store;
+  const client = {
+    async query(sql, params) {
+      queries.push(sql);
+      if (sql.includes("extname IN ('age','vector')")) return { rows: [{ extname: 'age' }, { extname: 'vector' }] };
+      if (sql.includes('FROM keeper_rebuild.runs WHERE id=$1 FOR UPDATE')) {
+        return { rows: [{ owner, graph_name: store.graph, mode: 'night', campaign: 'graph-rebuild-20261214' }] };
+      }
+      if (sql.includes('ag_catalog.ag_graph') || sql.includes('ag_catalog.create_')) {
+        graphTargets.push(params[0]);
+        return { rows: [] };
+      }
+      if (sql.includes('FROM keeper_rebuild.nodes WHERE run_id=$1')) return { rows: [ledger] };
+      if (sql.includes('FROM pg_settings')) return { rows: [{ loaded: true }] };
+      if (sql.includes('ag_catalog.cypher')) {
+        assert.ok(sql.includes(`'${store.graph}'`), 'parity must read only the staging graph');
+        return { rows: [{ count: sql.includes('MATCH (n)') ? graphCounts[0] : graphCounts[1] }] };
+      }
+      return { rows: [] };
+    },
+    release() {},
+  };
+  store = createGraphRebuildStore({ pool: { connect: async () => client }, owner, runId,
+    mode: 'night', readSources: async () => [], sourceCurrent: async () => true });
+  assert.match(store.graph, /^gr_[a-f0-9]{40}$/);
+  assert.equal(store.promote, undefined);
+  assert.equal((await store.initialize()).graph, store.graph);
+  assert.deepEqual(graphTargets, [store.graph, store.graph, store.graph, store.graph],
+    'initialization must target only the per-run staging graph');
+  queries.length = 0;
+  assert.deepEqual(await store.verifyStagingParity(), {
+    ledger: { nodes: 4, edges: 3 }, graph: { nodes: 4, edges: 3 }, exact: true,
+  });
+  graphCounts = ['5', '3'];
+  assert.equal((await store.verifyStagingParity()).exact, false);
+  graphCounts = ['4', '2'];
+  assert.equal((await store.verifyStagingParity()).exact, false);
+  graphCounts = ['4', null];
+  await assert.rejects(store.verifyStagingParity(), /count is unavailable or invalid/);
+  graphCounts = ['4', '3'];
+  ledger = { nodes: null, edges: 3 };
+  await assert.rejects(store.verifyStagingParity(), /ledger count is unavailable or invalid/);
+  assert.ok(queries.every(sql => !/^\s*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP)\b/i.test(sql)),
+    'parity check must not write either graph');
+  console.log('PASS: staging parity requires exact ledger and isolated graph node and edge counts; missing counts fail closed');
+}
+
 async function nightScopeTests() {
   const db = new PGlite();
   const query = (sql, params) => params === undefined
@@ -246,6 +297,7 @@ async function retainedSourceTests() {
 }
 
 async function main() {
+  await stagingParityTests();
   const at = '2026-12-14T10:00:00.000Z';
   const sources = prepareSources(Array.from({ length: 20 }, (_, i) => ({
     source_id: `fixture:${i}`, timestamp: at, content: `Person ${i} works with the documented organisation.`,

@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { createHash } = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 const { Parser, Store, DataFactory } = require('n3');
 const { PGlite } = require('@electric-sql/pglite');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
@@ -277,6 +278,35 @@ async function migrationControls(vocabulary) {
 }
 
 async function main() {
+  const ontologyModule = path.join(__dirname, '..', 'lib', 'keeperOntology.js');
+  const migrationModule = path.join(__dirname, '..', 'lib', 'frostMigration.js');
+  const stagingModule = path.join(__dirname, '..', 'scripts', 'stage-frost-migration.js');
+  const noN3Script = `
+    const assert = require('node:assert/strict');
+    const Module = require('node:module');
+    const originalLoad = Module._load;
+    Module._load = function(request, parent, isMain) {
+      if (request === 'n3') {
+        const error = new Error("Cannot find module 'n3'");
+        error.code = 'MODULE_NOT_FOUND';
+        throw error;
+      }
+      return originalLoad.call(this, request, parent, isMain);
+    };
+    const { validateVocabulary, serializeOntology } = require(${JSON.stringify(ontologyModule)});
+    const migration = require(${JSON.stringify(migrationModule)});
+    const staging = require(${JSON.stringify(stagingModule)});
+    const vocabulary = { concepts: [{ key: 'entity', description: 'Entity' }], relationship_types: [] };
+    validateVocabulary(vocabulary);
+    assert.equal(typeof migration.createVocabularyCopy, 'function');
+    assert.equal(typeof staging.main, 'function');
+    (async () => {
+      await assert.rejects(serializeOntology(vocabulary),
+        error => error.code === 'MODULE_NOT_FOUND' && /n3/.test(error.message));
+    })().catch(error => { console.error(error); process.exitCode = 1; });
+  `;
+  execFileSync(process.execPath, ['-e', noN3Script], { encoding: 'utf8' });
+
   const { default: Validator } = await import('rdf-validate-shacl');
   const db = new PGlite();
   try {

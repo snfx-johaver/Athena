@@ -288,6 +288,14 @@ Explorer acceptance on the new types. Missing legacy evidence must fail the
 gate, not produce synthetic edges, discard nodes or count an empty manifest
 as success. Preserve source evidence even for unresolved Curator work.
 
+The final staging report includes `staging_parity`: the exact node and edge
+counts in the run's ledger and its isolated AGE graph. Both pairs must match
+before any future promotion. Missing or invalid graph counts fail the report;
+an empty but matching graph is not proof of a complete build. Matching counts
+alone do not establish completeness, content correctness, or permission to
+promote. Recheck parity at the point of any future authorized switch while
+preventing concurrent writes; this report is only a snapshot.
+
 **OPEN consumer boundary:** Explorer currently derives its graph name from
 the owner hash. Changing `keeper.graph_sync_state.graph_name` alone does not
 switch it; the existing synchronizer would still project the old canonical

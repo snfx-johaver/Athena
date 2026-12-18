@@ -173,7 +173,7 @@ Athena ships no bundled model container or Compose profile. Local inference uses
 
 ## 2. Host and storage prerequisites
 
-Use Linux, **Node.js >=24.20.0**, Docker Engine and **Docker Compose v2**.
+Use Linux, **Node.js >=26.15.1**, Docker Engine and **Docker Compose v2**.
 The installer needs root/appropriate host permissions for Docker and bind-mount
 ownership. Image builds need internet access to their pinned base images and
 package/browser downloads. Reserve disk for images, PostgreSQL, uploads, native
