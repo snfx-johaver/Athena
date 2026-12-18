@@ -18,9 +18,10 @@ const REQUIRED_DESTINATIONS = [
 ];
 const IMAGE_ID = /^sha256:[a-f0-9]{64}$/;
 const CHECKPOINT_FILE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
-const CHECKPOINT_MANIFEST_VERSION = 3;
+const CHECKPOINT_MANIFEST_VERSION = 4;
 const DATABASE_HBA_SNAPSHOT = 'database-hba.original';
 const DATABASE_HBA_RECOVERY_METADATA = 'database-hba-recovery.json';
+const WRITER_STATES_RECOVERY_FILE = 'writer-states.original.json';
 
 function die(message) {
   throw new Error(message);
@@ -109,6 +110,37 @@ function fsyncFile(file) {
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function sameRecord(left, right) {
+  if (!isRecord(left) || !isRecord(right)) return false;
+  const leftKeys = Object.keys(left), rightKeys = Object.keys(right);
+  return leftKeys.length === rightKeys.length
+    && leftKeys.every(key => Object.hasOwn(right, key) && left[key] === right[key]);
+}
+
+function validWriterStateRecord(states) {
+  return isRecord(states) && Object.keys(states).length > 0
+    && Object.entries(states).every(([container, running]) =>
+      /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(container) && typeof running === 'boolean');
+}
+
+function validAuxiliaryImageRecord(images) {
+  return isRecord(images) && Object.entries(images).every(([container, image]) =>
+    /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(container) && IMAGE_ID.test(image));
+}
+
+function persistWriterStatesRecovery(checkpointDir, states, auxiliaryWriterImages) {
+  const file = path.join(checkpointDir, WRITER_STATES_RECOVERY_FILE);
+  if (fs.existsSync(file)) die('Original writer-state recovery file already exists');
+  atomicJson(file, { schemaVersion: 1, states, auxiliaryWriterImages });
+  fsyncFile(file);
+  fsyncDirectory(checkpointDir);
+  return WRITER_STATES_RECOVERY_FILE;
+}
+
 function parseArgs(argv) {
   const command = argv.shift();
   const values = {};
@@ -176,6 +208,9 @@ function readConfig(file) {
     && items.every(absolute) && new Set(items).size === items.length;
   const names = items => Array.isArray(items) && items.length > 0
     && items.every(item => typeof item === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(item));
+  const optionalNames = items => Array.isArray(items)
+    && items.every(item => typeof item === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(item))
+    && new Set(items).size === items.length;
   if (value?.schemaVersion !== 2 || !absolute(value.deployDir) || !absolute(value.activeImageFile)
       || !absolute(value.recoveryLock) || !absolute(value.checkpointDir)
       || !absolute(value.openclawConfigDir) || !absolute(value.cronDb)
@@ -184,6 +219,9 @@ function readConfig(file) {
       || !/^[a-z][a-z0-9_-]{0,40}$/.test(value.projectName || '')
       || !value.containers || !['app', 'operator', 'kometa', 'gateway', 'database'].every(key => names([value.containers[key]]))
       || new Set(Object.values(value.containers)).size !== 5
+      || (value.auxiliaryWriterContainers !== undefined
+        && (!optionalNames(value.auxiliaryWriterContainers)
+          || value.auxiliaryWriterContainers.some(container => Object.values(value.containers).includes(container))))
       || !value.services || !['app', 'migration'].every(key => names([value.services[key]]))
       || (value.services.operator !== undefined && !names([value.services.operator]))
       || (value.services.operator !== undefined && value.services.operator === value.services.app)
@@ -195,7 +233,7 @@ function readConfig(file) {
       || !/^[1-9]\d*(?:k|m|g)$/.test(value.database.restoreTmpfsSize || '')
       || !/^[1-9]\d*(?:k|m|g)$/.test(value.database.restoreMemoryLimit || '')
       || !Array.isArray(value.database.writerContainers) || !value.database.writerContainers.length
-      || value.database.writerContainers.some(container => !writerContainers({ containers: value.containers }).includes(container))
+      || value.database.writerContainers.some(container => !coreWriterContainers(value.containers).includes(container))
       || !value.database.writerContainers.includes(value.containers.app)
       || !Array.isArray(value.database.restoreRoles)
       || new Set(value.database.restoreRoles).size !== value.database.restoreRoles.length
@@ -227,6 +265,7 @@ function readConfig(file) {
         || !/^\/[a-zA-Z0-9._/-]+$/.test(pair.kometaDestination))) {
     die('Deployment config does not match the reviewed v2 schema');
   }
+  value.auxiliaryWriterContainers ??= [];
   const expectedTypes = [
     [value.deployDir, 'directory'], [value.activeImageFile, 'file'],
     [value.openclawConfigDir, 'directory'], [value.cronDb, 'file'],
@@ -285,10 +324,9 @@ function inspectMounts(container) {
   return selected;
 }
 
-function stopStack(cfg) {
-  for (const container of [cfg.containers.gateway, cfg.containers.app,
-    cfg.containers.operator, cfg.containers.kometa]) {
-    stopContainerGracefully(container);
+function stopStack(cfg, dockerCommand = docker) {
+  for (const container of writerContainers(cfg)) {
+    stopContainerGracefully(container, dockerCommand);
   }
 }
 
@@ -305,9 +343,12 @@ function stopContainerGracefully(container, dockerCommand = docker, timeoutMs = 
   die(`Container did not stop after SIGTERM; no forced kill was sent: ${container}`);
 }
 
+function coreWriterContainers(containers) {
+  return [containers.app, containers.operator, containers.kometa, containers.gateway];
+}
+
 function writerContainers(cfg) {
-  return [cfg.containers.app, cfg.containers.operator,
-    cfg.containers.kometa, cfg.containers.gateway];
+  return [...coreWriterContainers(cfg.containers), ...(cfg.auxiliaryWriterContainers || [])];
 }
 
 function captureWriterStates(cfg, dockerCommand = docker) {
@@ -322,18 +363,51 @@ function captureWriterStates(cfg, dockerCommand = docker) {
   return states;
 }
 
-function restoreWriterStates(cfg, states, dockerCommand = docker) {
+function captureAuxiliaryWriterImages(cfg, dockerCommand = docker) {
+  const images = {};
+  for (const container of cfg.auxiliaryWriterContainers || []) {
+    const image = dockerCommand(['inspect', '--format', '{{.Image}}', container]);
+    if (!IMAGE_ID.test(image)) die(`Cannot identify auxiliary writer image: ${container}`);
+    images[container] = image;
+  }
+  return images;
+}
+
+function restoreWriterStates(cfg, states, dockerCommand = docker, expectedAuxiliaryImages = {}) {
   const failures = [];
   for (const [container, shouldRun] of Object.entries(states)) {
     try {
       const running = dockerCommand(['inspect', '--format', '{{.State.Running}}', container]) === 'true';
       if (running && !shouldRun) stopContainerGracefully(container, dockerCommand);
-      if (!running && shouldRun) dockerCommand(['start', container], 300000);
+      if (!running && shouldRun) {
+        const expectedImage = expectedAuxiliaryImages[container];
+        if (expectedImage
+            && dockerCommand(['inspect', '--format', '{{.Image}}', container]) !== expectedImage) {
+          throw new Error('auxiliary writer image changed; refusing to start it');
+        }
+        dockerCommand(['start', container], 300000);
+      }
     } catch (error) {
       failures.push(`${container}: ${error.message}`);
     }
   }
   if (failures.length) die(`Unable to restore original writer states: ${failures.join('; ')}`);
+}
+
+function restoreAuxiliaryWriterStates(cfg, writerStates, auxiliaryImages, dockerCommand = docker) {
+  const states = {};
+  for (const container of cfg.auxiliaryWriterContainers || []) {
+    if (typeof writerStates?.[container] !== 'boolean'
+        || !IMAGE_ID.test(auxiliaryImages?.[container] || '')) {
+      die(`Durable auxiliary writer state is incomplete: ${container}`);
+    }
+    const currentImage = dockerCommand(['inspect', '--format', '{{.Image}}', container]);
+    if (currentImage !== auxiliaryImages[container]) {
+      die(`Auxiliary writer image changed; refusing to start it: ${container}`);
+    }
+    states[container] = writerStates[container];
+  }
+  restoreWriterStates(cfg, states, dockerCommand, auxiliaryImages);
 }
 
 function startContainers(containers) {
@@ -345,10 +419,9 @@ function startContainers(containers) {
   if (failures.length) die(`Unable to start required containers: ${failures.join('; ')}`);
 }
 
-function assertContainersStopped(cfg) {
-  for (const container of [cfg.containers.app, cfg.containers.operator,
-    cfg.containers.kometa, cfg.containers.gateway]) {
-    const state = docker(['inspect', '--format', '{{.State.Running}}', container]);
+function assertContainersStopped(cfg, dockerCommand = docker) {
+  for (const container of writerContainers(cfg)) {
+    const state = dockerCommand(['inspect', '--format', '{{.State.Running}}', container]);
     if (state !== 'false') die(`Writer container did not stop: ${container}`);
   }
 }
@@ -1111,6 +1184,7 @@ function checkpoint(name, cfg, { leaveStopped = false, lockHeld = false } = {}) 
   if (fs.existsSync(dir)) die(`Checkpoint already exists: ${dir}`);
 
   const originalWriterStates = captureWriterStates(cfg);
+  const auxiliaryWriterImages = captureAuxiliaryWriterImages(cfg);
   let checkpointComplete = false, databaseFence = null;
   try {
     compose(cfg, ['config', '--quiet']);
@@ -1166,6 +1240,9 @@ function checkpoint(name, cfg, { leaveStopped = false, lockHeld = false } = {}) 
     fs.chmodSync(root, 0o700);
     fs.mkdirSync(dir, { mode: 0o700, recursive: false });
     fs.chmodSync(dir, 0o700);
+    fsyncDirectory(root);
+    const writerStatesFile = persistWriterStatesRecovery(
+      dir, originalWriterStates, auxiliaryWriterImages);
     const appImage = docker(['inspect', '--format', '{{.Image}}', appId]);
     const images = {};
     for (const key of ['app', 'operator', 'kometa', 'gateway']) {
@@ -1188,7 +1265,7 @@ function checkpoint(name, cfg, { leaveStopped = false, lockHeld = false } = {}) 
     assertNoActiveDatabaseTransactions(cfg);
     const dbIdentity = databaseIdentity(cfg);
 
-    const hashList = [];
+    const hashList = [writerStatesFile];
     hashList.push(databaseFence.recovery.snapshot, databaseFence.recovery.metadata);
     for (const key of ['app', 'operator', 'kometa', 'gateway', 'database']) {
       const fileName = `${key}-image.tar`;
@@ -1266,6 +1343,9 @@ function checkpoint(name, cfg, { leaveStopped = false, lockHeld = false } = {}) 
       createdAt: new Date().toISOString(),
       images,
       database: { image: dbImage, ...dbIdentity },
+      writerStates: originalWriterStates,
+      writerStatesFile,
+      auxiliaryWriterImages,
       databaseHbaRecovery: databaseFence.recovery,
       imageArchives: ['app-image.tar', 'operator-image.tar', 'kometa-image.tar',
         'gateway-image.tar', 'database-image.tar'],
@@ -1283,11 +1363,16 @@ function checkpoint(name, cfg, { leaveStopped = false, lockHeld = false } = {}) 
   } finally {
     if ((!leaveStopped || !checkpointComplete) && databaseFence) {
       restoreDatabaseWriterFence(cfg, databaseFence);
-      restoreWriterStates(cfg, originalWriterStates);
+      restoreWriterStates(cfg, originalWriterStates, docker, auxiliaryWriterImages);
     }
   }
   console.log(dir);
-  return { directory: dir, writerStates: originalWriterStates, databaseFence };
+  return {
+    directory: dir,
+    writerStates: originalWriterStates,
+    auxiliaryWriterImages,
+    databaseFence,
+  };
 }
 
 function loadManifest(dir) {
@@ -1307,6 +1392,11 @@ function loadManifest(dir) {
   const hbaRecovery = manifest.databaseHbaRecovery;
   if (manifest.schemaVersion !== CHECKPOINT_MANIFEST_VERSION
       || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(manifest.name)
+      || manifest.writerStatesFile !== WRITER_STATES_RECOVERY_FILE
+      || !validWriterStateRecord(manifest.writerStates)
+      || !validAuxiliaryImageRecord(manifest.auxiliaryWriterImages)
+      || Object.keys(manifest.auxiliaryWriterImages)
+        .some(container => !Object.hasOwn(manifest.writerStates, container))
       || !manifest.images || !['app', 'operator', 'kometa', 'gateway'].every(key => IMAGE_ID.test(manifest.images[key]))
       || !manifest.database || !IMAGE_ID.test(manifest.database.image)
       || typeof manifest.database.name !== 'string'
@@ -1357,6 +1447,7 @@ function loadManifest(dir) {
       || manifest.writable.some(mount => !['bind', 'volume'].includes(mount.type)
         || !CHECKPOINT_FILE.test(mount.archive))) die('Checkpoint writable inventory is invalid');
   const expectedFiles = [...manifest.imageArchives, hbaRecovery.snapshot, hbaRecovery.metadata,
+    manifest.writerStatesFile,
     manifest.databaseDump, manifest.openclawConfig,
     manifest.cronSqlite, manifest.deploymentArchive, ...manifest.writable.map(mount => mount.archive)];
   if (new Set(expectedFiles).size !== expectedFiles.length
@@ -1394,6 +1485,19 @@ function loadManifest(dir) {
       || Object.entries(expectedRecoveryMetadata).some(([key, value]) => recoveryMetadata[key] !== value)
       || sha256File(path.join(dir, hbaRecovery.snapshot)) !== hbaRecovery.sha256) {
     die('Checkpoint HBA recovery metadata does not match its durable snapshot');
+  }
+  let writerStateRecovery;
+  try {
+    writerStateRecovery = JSON.parse(fs.readFileSync(path.join(dir, manifest.writerStatesFile), 'utf8'));
+  } catch {
+    die('Checkpoint writer-state recovery metadata is invalid');
+  }
+  if (!writerStateRecovery || typeof writerStateRecovery !== 'object' || Array.isArray(writerStateRecovery)
+      || writerStateRecovery.schemaVersion !== 1
+      || Object.keys(writerStateRecovery).length !== 3
+      || !sameRecord(writerStateRecovery.states, manifest.writerStates)
+      || !sameRecord(writerStateRecovery.auxiliaryWriterImages, manifest.auxiliaryWriterImages)) {
+    die('Checkpoint writer-state recovery metadata does not match its manifest');
   }
   return manifest;
 }
@@ -1576,7 +1680,7 @@ function startDeployWriters(cfg, signed) {
       docker(['start', container], 300000);
     }
   }
-  for (const container of writerContainers(cfg)) {
+  for (const container of coreWriterContainers(cfg)) {
     if (docker(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
       die(`Required deployment writer did not start: ${container}`);
     }
@@ -1650,6 +1754,8 @@ function deploy(values, lockHeld = false) {
         die(`${key} container did not start after deployment`);
       }
     }
+    restoreAuxiliaryWriterStates(
+      cfg, checkpointState.writerStates, checkpointState.auxiliaryWriterImages);
     verified = true;
     console.log(`Deployment verified at version ${release.version}; checkpoint ${checkpointName}`);
   } finally {
@@ -1661,7 +1767,8 @@ function deploy(values, lockHeld = false) {
       if (checkpointCompleted) {
         if (!imageSelectionChangeAttempted && !migrationStarted && !composeDeploymentStarted) {
           restoreDatabaseWriterFence(cfg, checkpointState.databaseFence);
-          restoreWriterStates(cfg, checkpointState.writerStates);
+          restoreWriterStates(cfg, checkpointState.writerStates,
+            docker, checkpointState.auxiliaryWriterImages);
         } else {
           try { updateDatabaseWriterFence(cfg, checkpointState.databaseFence, []); }
           catch (error) {
@@ -1684,6 +1791,20 @@ function restoreDryRun(values, lockHeld = false) {
   const manifest = loadManifest(dir);
   if (manifest.name !== name) {
     die('Checkpoint identity does not match requested name');
+  }
+  const expectedWriters = [...writerContainers(cfg)].sort();
+  const expectedStateWriters = Object.keys(manifest.writerStates).sort();
+  const expectedAuxiliaries = [...(cfg.auxiliaryWriterContainers || [])].sort();
+  const recordedAuxiliaries = Object.keys(manifest.auxiliaryWriterImages).sort();
+  if (JSON.stringify(expectedWriters) !== JSON.stringify(expectedStateWriters)
+      || JSON.stringify(expectedAuxiliaries) !== JSON.stringify(recordedAuxiliaries)) {
+    die('Checkpoint writer inventory differs from the reviewed configuration');
+  }
+  for (const container of expectedAuxiliaries) {
+    if (docker(['inspect', '--format', '{{.Image}}', container])
+        !== manifest.auxiliaryWriterImages[container]) {
+      die(`Auxiliary writer image changed; refusing restore readiness: ${container}`);
+    }
   }
   assertCheckpointDatabaseIdentity(manifest.database, cfg, databaseIdentity(cfg));
 
@@ -1839,8 +1960,9 @@ module.exports = {
   installDatabaseWriterFence, captureDatabaseWriterFence, applyDatabaseWriterFence,
   updateDatabaseWriterFence, restoreDatabaseWriterFence,
   buildDatabaseEnvironmentFile, databaseNamespaceRunArguments, runDatabaseNamespace,
-  verifyNoOtherWriters,
-  writerContainers, captureWriterStates, restoreWriterStates, stopContainerGracefully,
+  verifyNoOtherWriters, persistWriterStatesRecovery,
+  writerContainers, captureWriterStates, captureAuxiliaryWriterImages,
+  restoreAuxiliaryWriterStates, restoreWriterStates, stopContainerGracefully,
   assertCheckpointDatabaseIdentity, assertNodeVersion, isPrivateConfigMode, parseLsofPids,
   lsofPids, verifyNoHostOpenFiles,
   resourceKey, mountsConflict, archiveMount, assertGatewayConfigMount,

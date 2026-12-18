@@ -43,6 +43,7 @@ Required top-level values:
 | `runtimeMetadataFiles`, `extraHostFiles` | Arrays (empty when none) of absolute regular-file paths, including runtime/image-selection metadata and operator-selected files needed to reconstruct the deployment |
 | `projectName` | The reviewed Compose project |
 | `containers` | Exact `app`, `operator`, `kometa`, `gateway`, and `database` container names |
+| `auxiliaryWriterContainers` | Optional, operator-reviewed list of additional writer container names outside Compose; omitted or empty when none |
 | `services` | Compose service names `app` and `migration`; `operator` is required when the release signs an operator image |
 | `database` | Exact database `name` (verified against `POSTGRES_DB`), application login `user`, database `owner`, reviewed administrative `adminUser`, exact `writerContainers` allowed during deployment, absolute disposable-container `dataDir`, `restoreTmpfsSize`, `restoreMemoryLimit`, and `restoreRoles` needed by the dump (including app login and owner unless owner is admin) |
 | `images.appRepository`, `images.operatorRepository` | Local repository refs used to tag the signed image digests |
@@ -80,6 +81,15 @@ contain exactly these writable destinations. Bind mounts and named volumes are
 both supported; any extra, missing or read-only destination fails before
 checkpoint capture.
 
+Auxiliary writer names must be unique and must not collide with any reviewed
+core or database container. The script captures each auxiliary container's
+original running state and immutable image ID, stops it gracefully with the
+other writers, and includes the state inventory in the durable checkpoint.
+After a verified deployment, only auxiliaries that were originally running are
+restarted, and only if their image ID is unchanged. The restore dry-run checks
+that the checkpoint's auxiliary inventory still matches the reviewed config
+and current container images.
+
 ## Commands
 
 All commands require `--config` with an absolute path. Operations that stop live
@@ -95,8 +105,9 @@ scripts/full-checkpoint-deploy checkpoint \
 
 The script validates normal Compose config and the exact mount inventory,
 checks Kometa's shared mounts and Gateway's writable native-config mount, then
-captures the original running state of app/operator/Kometa/Gateway and installs
-a temporary PostgreSQL HBA fence that rejects new TCP clients to the target
+captures the original running state of app/operator/Kometa/Gateway and any
+reviewed auxiliary writers and installs a temporary PostgreSQL HBA fence that
+rejects new TCP clients to the target
 database. After the original HBA is durably checkpointed, it stops those
 writers gracefully, confirms no other container or host process can write
 protected data, waits for all existing database client sessions to drain, and
@@ -121,6 +132,10 @@ Before the first HBA mutation, the original HBA bytes and a recovery record
 containing its container path, mode, owner/group IDs and SHA-256 are written
 privately into the checkpoint and flushed to disk. These recovery artifacts
 remain available even if the host stops before the full manifest is written.
+Before stopping any writer, its original running state and each auxiliary
+writer's image ID are also written to a private, flushed recovery file. This
+file is hashed and checked against both the manifest and reviewed config during
+restore readiness.
 SHA-256 values for every checkpoint artifact are recorded in the private
 manifest.
 Standalone checkpoint mode restores the original HBA file and exact original

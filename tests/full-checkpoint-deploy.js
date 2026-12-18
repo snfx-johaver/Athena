@@ -10,7 +10,9 @@ const {
   REQUIRED_DESTINATIONS, parseArgs, readConfig, sha256File, loadManifest,
   verifySignedRelease, dockerSaveImageId, checkTarEntries, mountsConflict,
   persistActiveImageSelection, archiveDeploymentFiles, restoreDryRun, extractTarSafely,
-  validateTarEntryPaths, captureWriterStates, restoreWriterStates, writerFenceContent,
+  validateTarEntryPaths, captureWriterStates, captureAuxiliaryWriterImages,
+  restoreAuxiliaryWriterStates, persistWriterStatesRecovery,
+  restoreWriterStates, writerFenceContent,
   assertCheckpointDatabaseIdentity, assertNodeVersion, isPrivateConfigMode,
   assertNoActiveDatabaseTransactions, waitForDatabaseDrain, installDatabaseWriterFence,
   captureDatabaseWriterFence, applyDatabaseWriterFence,
@@ -152,7 +154,7 @@ function writeCheckpoint(dir) {
   fs.mkdirSync(dir);
   const files = [
     'app-image.tar', 'operator-image.tar', 'kometa-image.tar', 'gateway-image.tar', 'database-image.tar',
-    'database-hba.original', 'database-hba-recovery.json', 'database.dump',
+    'database-hba.original', 'database-hba-recovery.json', 'writer-states.original.json', 'database.dump',
     'openclaw-config.tar.gz', 'cron-sqlite.tar.gz', 'deployment-files.tar.gz',
     ...REQUIRED_DESTINATIONS.map(destination => destination.slice(1).replaceAll('/', '__') + '.tar.gz'),
   ];
@@ -185,14 +187,29 @@ function writeCheckpoint(dir) {
   }, null, 2)}\n`, { mode: 0o600 });
   sha256[hbaSnapshot] = sha256File(path.join(dir, hbaSnapshot));
   sha256[hbaMetadata] = sha256File(path.join(dir, hbaMetadata));
+  const writerStates = {
+    'app-test': true,
+    'operator-test': false,
+    'kometa-test': true,
+    'gateway-test': false,
+  };
+  const auxiliaryWriterImages = {};
+  const writerStatesFile = 'writer-states.original.json';
+  fs.writeFileSync(path.join(dir, writerStatesFile), `${JSON.stringify({
+    schemaVersion: 1, states: writerStates, auxiliaryWriterImages,
+  }, null, 2)}\n`, { mode: 0o600 });
+  sha256[writerStatesFile] = sha256File(path.join(dir, writerStatesFile));
   const manifest = {
-    schemaVersion: 3,
+    schemaVersion: 4,
     name: 'test-checkpoint',
     createdAt: '2025-01-01T00:00:00.000Z',
     images: Object.fromEntries(['app', 'operator', 'kometa', 'gateway'].map(key => [
       key, `sha256:${crypto.createHash('sha256').update(key).digest('hex')}`,
     ])),
     database: { image: `sha256:${'d'.repeat(64)}`, name: 'athena', owner: 'postgres', systemIdentifier: '12345' },
+    writerStates,
+    writerStatesFile,
+    auxiliaryWriterImages,
     databaseHbaRecovery,
     imageArchives: ['app-image.tar', 'operator-image.tar', 'kometa-image.tar', 'gateway-image.tar', 'database-image.tar'],
     databaseDump: 'database.dump',
@@ -465,12 +482,18 @@ function runLinuxDockerControls(paths) {
     const deploymentArchive = 'deployment-files.tar.gz';
     const deploymentFiles = archiveDeploymentFiles(paths.config, path.join(checkpointDir, deploymentArchive));
     const manifest = {
-      schemaVersion: 3,
+      schemaVersion: 4,
       name: checkpointName,
       createdAt: new Date().toISOString(),
       images: { app: imageId, operator: imageId, kometa: imageId, gateway: imageId },
       database: { image: imageId, name: 'athena', owner: 'postgres', systemIdentifier },
       databaseHbaRecovery: fence.recovery,
+      writerStates: Object.fromEntries(
+        [paths.config.containers.app, paths.config.containers.operator,
+          paths.config.containers.kometa, paths.config.containers.gateway]
+          .map(container => [container, true])),
+      writerStatesFile: 'writer-states.original.json',
+      auxiliaryWriterImages: {},
       imageArchives,
       databaseDump: 'database.dump',
       openclawConfig,
@@ -480,8 +503,13 @@ function runLinuxDockerControls(paths) {
       writable,
       sha256: {},
     };
+    fs.writeFileSync(path.join(checkpointDir, manifest.writerStatesFile), `${JSON.stringify({
+      schemaVersion: 1,
+      states: manifest.writerStates,
+      auxiliaryWriterImages: manifest.auxiliaryWriterImages,
+    }, null, 2)}\n`, { mode: 0o600 });
     const files = [...imageArchives, manifest.databaseHbaRecovery.snapshot,
-      manifest.databaseHbaRecovery.metadata, manifest.databaseDump, openclawConfig, cronSqlite,
+      manifest.databaseHbaRecovery.metadata, manifest.writerStatesFile, manifest.databaseDump, openclawConfig, cronSqlite,
       deploymentArchive, ...writable.map(mount => mount.archive)];
     for (const file of files) {
       const target = path.join(checkpointDir, file);
@@ -577,6 +605,71 @@ try {
   assert.deepEqual(Object.fromEntries(writerStates), {
     app: 'running', operator: 'exited', kometa: 'running', gateway: 'exited',
   }, 'failure cleanup restores each writer to its exact original running state');
+  const auxiliaryConfig = {
+    containers: writerConfig.containers,
+    auxiliaryWriterContainers: ['bridge-running', 'bridge-stopped'],
+  };
+  const auxiliaryStates = new Map([
+    ...Object.values(writerConfig.containers).map(container => [container, 'exited']),
+    ['bridge-running', 'exited'], ['bridge-stopped', 'exited'],
+  ]);
+  const auxiliaryImages = new Map([
+    ['bridge-running', `sha256:${'a'.repeat(64)}`],
+    ['bridge-stopped', `sha256:${'b'.repeat(64)}`],
+  ]);
+  const auxiliaryDocker = args => {
+    if (args[0] === 'inspect' && args[2] === '{{.State.Status}}') {
+      return auxiliaryStates.get(args[3]);
+    }
+    if (args[0] === 'inspect' && args[2] === '{{.Image}}') {
+      return auxiliaryImages.get(args[3]);
+    }
+    if (args[0] === 'inspect' && args[2] === '{{.State.Running}}') {
+      return String(auxiliaryStates.get(args[3]) === 'running');
+    }
+    if (args[0] === 'kill') {
+      auxiliaryStates.set(args[3], 'exited');
+      return args[3];
+    }
+    if (args[0] === 'start') {
+      auxiliaryStates.set(args[1], 'running');
+      return args[1];
+    }
+    throw new Error(`Unexpected auxiliary writer control: ${args.join(' ')}`);
+  };
+  const capturedAuxiliaryStates = captureWriterStates(auxiliaryConfig, auxiliaryDocker);
+  const capturedAuxiliaryImages = captureAuxiliaryWriterImages(auxiliaryConfig, auxiliaryDocker);
+  assert.equal(capturedAuxiliaryStates['bridge-running'], false);
+  assert.equal(capturedAuxiliaryImages['bridge-running'], auxiliaryImages.get('bridge-running'));
+  const recoveryDirectory = path.join(temp, 'durable-writer-state');
+  const recoveryFile = path.join(recoveryDirectory, persistWriterStatesRecovery(
+    recoveryDirectory, capturedAuxiliaryStates, capturedAuxiliaryImages));
+  const durableWriterState = JSON.parse(fs.readFileSync(recoveryFile, 'utf8'));
+  assert.deepEqual(durableWriterState.states, capturedAuxiliaryStates);
+  assert.deepEqual(durableWriterState.auxiliaryWriterImages, capturedAuxiliaryImages);
+  if (process.platform === 'linux') {
+    assert.equal(fs.statSync(recoveryFile).mode & 0o777, 0o600,
+      'durable writer recovery data is private');
+  }
+  const originalAuxiliaryStates = {
+    ...capturedAuxiliaryStates,
+    'bridge-running': true,
+    'bridge-stopped': false,
+  };
+  auxiliaryStates.set('bridge-running', 'exited');
+  auxiliaryStates.set('bridge-stopped', 'exited');
+  restoreAuxiliaryWriterStates(auxiliaryConfig, originalAuxiliaryStates,
+    capturedAuxiliaryImages, auxiliaryDocker);
+  assert.equal(auxiliaryStates.get('bridge-running'), 'running');
+  assert.equal(auxiliaryStates.get('bridge-stopped'), 'exited',
+    'success restores only auxiliaries that were originally running');
+  auxiliaryStates.set('bridge-running', 'exited');
+  auxiliaryImages.set('bridge-running', `sha256:${'c'.repeat(64)}`);
+  assert.throws(() => restoreAuxiliaryWriterStates(auxiliaryConfig, originalAuxiliaryStates,
+    capturedAuxiliaryImages, auxiliaryDocker), /image changed/,
+  'an auxiliary image change prevents restart');
+  assert.equal(auxiliaryStates.get('bridge-running'), 'exited',
+    'image mismatch leaves the auxiliary writer stopped');
   const signals = [];
   stopContainerGracefully('signal-control', args => {
     signals.push(args);
@@ -759,6 +852,24 @@ try {
   fs.writeFileSync(invalidConfig, JSON.stringify({ schemaVersion: 1 }), { mode: 0o600 });
   fs.chmodSync(invalidConfig, 0o600);
   assert.throws(() => readConfig(invalidConfig), /reviewed v2 schema/);
+  const auxiliaryConfigFile = path.join(temp, 'auxiliary-config.json');
+  const writeAuxiliaryConfig = auxiliaryWriterContainers => {
+    const config = JSON.parse(JSON.stringify(paths.config));
+    config.auxiliaryWriterContainers = auxiliaryWriterContainers;
+    fs.writeFileSync(auxiliaryConfigFile, JSON.stringify(config), { mode: 0o600 });
+    fs.chmodSync(auxiliaryConfigFile, 0o600);
+  };
+  writeAuxiliaryConfig(['bridge-test']);
+  assert.deepEqual(readConfig(auxiliaryConfigFile).auxiliaryWriterContainers, ['bridge-test']);
+  for (const invalidAuxiliaries of [
+    ['bridge-test', 'bridge-test'],
+    ['app-test'],
+    ['db-test'],
+  ]) {
+    writeAuxiliaryConfig(invalidAuxiliaries);
+    assert.throws(() => readConfig(auxiliaryConfigFile), /reviewed v2 schema/,
+      `invalid auxiliary writer inventory is rejected: ${invalidAuxiliaries.join(',')}`);
+  }
 
   const checkpointDir = path.join(paths.config.checkpointDir, 'test-checkpoint');
   fs.mkdirSync(paths.config.checkpointDir, { recursive: true });
@@ -787,6 +898,19 @@ try {
     gid: recoveryInfo.gid,
     sha256: recoveryInfo.sha256,
   }, 'checkpoint inventory binds durable HBA bytes to exact recovery metadata');
+  const writerRecoveryPath = path.join(checkpointDir, recoveredManifest.writerStatesFile);
+  const originalWriterRecovery = fs.readFileSync(writerRecoveryPath, 'utf8');
+  const mismatchedWriterRecovery = JSON.parse(originalWriterRecovery);
+  mismatchedWriterRecovery.states['app-test'] = false;
+  fs.writeFileSync(writerRecoveryPath, `${JSON.stringify(mismatchedWriterRecovery)}\n`, { mode: 0o600 });
+  recoveredManifest.sha256[recoveredManifest.writerStatesFile] = sha256File(writerRecoveryPath);
+  fs.writeFileSync(path.join(checkpointDir, 'manifest.json'), JSON.stringify(recoveredManifest), { mode: 0o600 });
+  assert.throws(() => loadManifest(checkpointDir),
+    /writer-state recovery metadata does not match its manifest/,
+    'restore validation rejects durable writer state that differs from the manifest');
+  fs.writeFileSync(writerRecoveryPath, originalWriterRecovery, { mode: 0o600 });
+  recoveredManifest.sha256[recoveredManifest.writerStatesFile] = sha256File(writerRecoveryPath);
+  fs.writeFileSync(path.join(checkpointDir, 'manifest.json'), JSON.stringify(recoveredManifest), { mode: 0o600 });
   fs.appendFileSync(path.join(checkpointDir, recoveryInfo.snapshot), 'tamper');
   assert.throws(() => loadManifest(checkpointDir),
     /Checkpoint hash mismatch: database-hba\.original/,
