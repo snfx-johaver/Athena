@@ -47,6 +47,7 @@ const {
 const { createKeeperGraphSyncService } = require('./lib/keeperGraphSyncService');
 const { createKeeperAthenaEnrichment } = require('./lib/keeperAthenaEnrichment');
 const { createKeeperContentDiscovery, MANUAL_NATIVE_TIMEOUT_MS } = require('./lib/keeperContentDiscovery');
+const { createKeeperMemoryReview } = require('./lib/keeperMemoryReview');
 const { keeperDiagnosticCode } = require('./lib/keeperLockDiagnostics');
 const { PRIVATE_KEEPER_OWNER } = require('./lib/keeperScope');
 const { createFrostPresentationRouter, COUNCIL_PERSONA_KEYS, presentationBoardTabs } = require('./lib/frostPresentation');
@@ -1801,6 +1802,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
       ...context, code: keeperDiagnosticCode(error),
     }),
   });
+  const keeperMemoryReview = createKeeperMemoryReview({ pool: keeperPool });
   const enrichKeeper = createKeeperAthenaEnrichment({
     pool: keeperPool,
     onDiagnostic: keeperDiagnostic,
@@ -1889,6 +1891,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     repository: createKeeperRepository(keeperPool, { onDiagnostic: keeperDiagnostic }),
     extensions: keeperExtensions,
     contentDiscovery: keeperContentDiscovery,
+    memoryReview: keeperMemoryReview,
     requireReadAuth: requireFrostKnowledgeAccess('read'),
     requireWriteAuth: requireFrostKnowledgeAccess('write'),
   }));

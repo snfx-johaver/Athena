@@ -30,6 +30,7 @@ async function main() {
     'keeper_graph_traverse', 'keeper_semantic_search',
     'keeper_board_snapshot', 'keeper_board_publish',
     'keeper_discovery_next', 'keeper_discovery_complete',
+    'keeper_memory_review_propose',
     'keeper_knowledge_project',
     'keeper_inventory_reconcile',
     'keeper_entity_resolve', 'keeper_observation_write', 'keeper_state_write', 'keeper_semantic_index',
@@ -116,7 +117,7 @@ async function main() {
           /native final effect authority/);
         await assert.rejects(operator.keeper_knowledge_project.execute('rpc-too-large', {
           ...projection, ontology: { description: 'x'.repeat(64 * 1024) },
-        }), /exceeds 64KB/);
+        }), /exceeds 65536 bytes/);
         await operator.keeper_capabilities.execute('rpc-operator-read', {});
         assert.equal(requests.at(-1).init.headers['x-openclaw-invocation-kind'], 'operator');
         await operator.keeper_inventory_reconcile.execute('rpc-operator-write', input);
@@ -269,7 +270,11 @@ async function main() {
       const inputs = { keeper_discovery_next: {}, keeper_discovery_complete: {
         lease_id: '123e4567-e89b-42d3-a456-426614174001',
         candidates: [{ subject: { label: 'Fixture' }, evidence: [{ quote: 'fixture' }] }],
-      } };
+      }, keeper_memory_review_propose: { proposals: [{
+        kind: 'preference', claim: 'Keep proposals out of facts until reviewed.',
+        evidence: [{ path: 'memory/2026-12-18.md', start_line: 1, end_line: 1,
+          quote: 'Keep proposals out of facts until reviewed.' }],
+      }] } };
       const prepare = (tool, input, extra = {}) => tool.prepareBeforeToolCallParams(input, {
         toolCallId: 'discovery-call', hookContext, ...extra,
       });
@@ -505,7 +510,7 @@ async function main() {
         hookContext: { ...hookContext, runId: '223e4567-e89b-42d3-a456-426614174000' },
       }), /matching native run invocation/);
       await assert.rejects(prepare(name, { ...inputByName[name], value: undefined }), /must be JSON/);
-      await assert.rejects(prepare(name, { ...inputByName[name], value: 'x'.repeat(17000) }), /exceeds 16KB/);
+      await assert.rejects(prepare(name, { ...inputByName[name], value: 'x'.repeat(17000) }), /exceeds 16384 bytes/);
       const retraction = { ...inputByName[name], id: '123e4567-e89b-42d3-a456-426614174001',
         status: 'retracted', reason: 'user requested forgetting', expected_revision: 1 };
       assert.equal(hooks[0].handler({ toolName: name, params: {

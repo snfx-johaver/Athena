@@ -10,7 +10,7 @@ knowledge maintenance does not add an always-ask approval boundary.
 It adds no separate Frost agent, model router, owner policy engine, SQL/Cypher
 surface, or SNFX admission/approval layer.
 
-## Complete isolated package (plugin v1.7.2)
+## Complete isolated package (plugin v1.7.3)
 
 Build a new distribution directory with
 `node integrations/openclaw/package-keeper-native.js NEW_OUTPUT_DIRECTORY`.
@@ -32,9 +32,61 @@ configuration, credential, policy change or auto-activation is included.
 
 The isolated regression supplies only a registration-level host SDK fixture,
 excludes Publisher and repository directories, imports the real package and
-registers all 18 tools. Its raw-old-package control fails with
+registers all 19 tools. Its raw-old-package control fails with
 `ERR_MODULE_NOT_FOUND`. This is offline package qualification, not evidence of
 actual installed Gateway admission, native model execution or live tool effects.
+
+## Short-term memory review (plugin v1.7.3)
+
+The separate `keeper_memory_review_propose({proposals})` tool stores only
+private, pending-review candidates in `keeper.memory_review_candidates`.
+It is restricted to the current native `main` run and validates bounded
+daily-note paths (`memory/YYYY-MM-DD*.md`), line ranges, excerpts and payload
+size. Candidate capture never calls content-discovery promotion, observation
+writes, graph projection or semantic indexing. Same-run retries are
+idempotent; the same sourced proposal is deduplicated across runs. The
+credential-pattern blocklist is a heuristic, not a guarantee that stored
+content contains no credentials.
+
+`buildNativeMemoryReview()` produces a **disabled** `main` isolated-session
+cron declaration (`0 4 * * *`, UTC by default), with no channel delivery. It
+uses only stock `memory_search` and `memory_get` as read-only sources, then
+submits cited proposals through the Keeper tool. If those stock tools are
+unavailable, the job must stop without trying transcripts, files, legacy
+memory writers or another source. Its native job tool allow-list contains those
+three tools plus `tool_search` and `dispatch_action`. **Keep the job disabled** until
+actual full cron/Gateway denial of fact-writing tools is verified and the source
+and exclusion policy are proven safe under the
+production credential hard stop. This route requires `memory-core` to own the
+memory slot with search enabled and stock dreaming disabled. Apply additive
+`013_keeper_memory_review.sql` through normal startup and stage the complete
+v1.7.3 plugin before enabling the reviewed cron declaration.
+
+The synthetic `tests/fixtures/native-sdk-acceptance/keeper-cron-allowlist.mjs`
+probe passed in a disposable, network-disabled OpenClaw 2026.12.5 container.
+It invokes that image's native cron allow-list resolver, construction filter and
+deferred dispatcher: a wildcard admits the synthetic writer and the finite
+list rejects it. It does not exercise a complete Gateway cron turn, native
+plugin registration, production data or the actual deployed policy.
+
+With the previously inspected production configuration, the selected
+`knowledge` plugin does not declare `memory_search` or `memory_get`;
+`memory-core` is disabled and registers these tools only when it owns the slot.
+Its read-only `knowledge_grep`, `knowledge_records`, `knowledge_record` and
+`knowledge_evidence_read` tools expose saved Knowledge records and referenced
+evidence, not the daily-memory corpus this job expects. Record filters and
+response limits do not establish credential exclusion or a safe short-term-only
+source. Do not switch the production slot as part of this change.
+
+An authenticated owner can list up to 100 pending candidates using
+`GET /api/frost/keeper/memory-review` and submit
+`POST /api/frost/keeper/memory-review/{id}/decision` with CSRF protection
+and JSON `{"decision":"approved"}` or `{"decision":"rejected"}`. Decisions
+record the authenticated username and time; an already reviewed item cannot
+be decided again. Approval records a review decision only; no automatic
+candidate-to-fact promotion is implemented. The model-supplied citation is not
+validated against the source by the API; the reviewer must verify it against
+the current daily note.
 
 ## Bounded content discovery (plugin v1.7.1)
 
@@ -73,8 +125,8 @@ The existing configured native model policy selects the model and any fallback.
 No model name or provider is hard-coded or made an Athena setting.
 
 Activation belongs to the runtime operator: apply the additive
-`012_keeper_content.sql` migration through normal startup, stage the complete
-v1.7.2 plugin, validate native registration/permissions, explicitly opt in the
+`012_keeper_content.sql` and `013_keeper_memory_review.sql` migrations through normal startup, stage the complete
+v1.7.3 plugin, validate native registration/permissions, explicitly opt in the
 intended Admin account's retained chats if desired, and review the disabled
 declaration before enabling it. This is not a new token, agent, model policy,
 vector database or backup system. Keep synthetic qualification turns excluded
@@ -105,7 +157,7 @@ export a corpus, add backup machinery or copy instance values into source.
 2. **Verify the staged artifact and boundaries.** Finish other serialized
    releases first; update this branch against the final main/release and rerun
    `npm run ci:fast` before source publication. The runtime owner then stages the
-   exact approved app revision, additive migration and complete Keeper v1.7.2
+   exact approved app revision, additive migrations and complete Keeper v1.7.3
    plugin through existing procedures, preserving native policy/credentials.
    Confirm the actual running revision, Off readback, both native tool
    registrations, zero new content work/candidate changes and no discovery job

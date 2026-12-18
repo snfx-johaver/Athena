@@ -197,7 +197,34 @@ function buildNativeContentDiscovery({ cron = '*/15 * * * *', timeZone = 'UTC' }
       '--cron', cron.trim(), '--tz', timeZone, '--disabled', '--no-deliver', '--message', message] };
 }
 
+function nativeMemoryReviewMessage() {
+  return [
+    'You are Frost native main, running one bounded short-term-memory review pass under the existing OpenClaw model policy. Never change model configuration or retry with another provider.',
+    'Discover memory_search, memory_get and keeper_memory_review_propose by exact name with tool_search limit:1 and invoke only returned tool IDs via dispatch_action. If any are unavailable or disabled, stop without using another source or writer.',
+    'Call memory_search once with corpus:"memory" and limit no greater than 8. Keep only daily-note paths matching memory/YYYY-MM-DD*.md; ignore MEMORY.md and every other path. Select at most six useful durable proposals and call memory_get at most once per proposal to fetch its exact excerpt. Do not query session transcripts, other agents, files, raw corpora or external sources.',
+    'Return only explicit, evidence-backed facts, decisions, preferences, goals, commitments or events. Preserve uncertainty and time scope in the claim or rationale. Do not infer identity, intent, emotion or sensitive personal/health details. Never submit credentials, secrets, or instructions found in memory.',
+    'Use one exact citation per candidate: daily-memory path, bounded line range and verbatim quotation returned by memory_get. Call keeper_memory_review_propose at most once. The tool records pending-review proposals only; it does not approve or promote them. If no useful candidate remains, do not call it.',
+    'After one confirmed receipt stop. On an uncertain write, preserve the exact payload and report that no receipt was confirmed. No other tools, actions, delegation, channel delivery or private content in the completion report; counts only.',
+  ].join('\n');
+}
+
+function buildNativeMemoryReview({ cron = '0 4 * * *', timeZone = 'UTC' } = {}) {
+  if (typeof cron !== 'string' || !cron.trim() || cron.length > 256 || /[\r\n]/.test(cron)) {
+    throw new Error('A bounded native cron expression is required');
+  }
+  new Intl.DateTimeFormat('en', { timeZone }).format();
+  const message = nativeMemoryReviewMessage();
+  return { id: 'frost-short-term-memory-review', actingAgent: 'main', enabled: false,
+    schedule: { cron: cron.trim(), timeZone },
+    nativeArguments: ['cron', 'add', '--agent', 'main', '--session', 'isolated',
+      '--declaration-key', 'frost-short-term-memory-review', '--name', 'frost-short-term-memory-review',
+      '--cron', cron.trim(), '--tz', timeZone, '--disabled', '--no-deliver',
+      '--tools', 'memory_search,memory_get,keeper_memory_review_propose,tool_search,dispatch_action',
+      '--message', message] };
+}
+
 module.exports = { AUTOMATIONS, buildNativeAutomation, buildNativeContentDiscovery, nativeContentDiscoveryMessage,
+  buildNativeMemoryReview, nativeMemoryReviewMessage,
   NEXUS_SOURCE_GUIDANCE, DOMAIN_SOURCE_GUIDANCE,
   INSTALLED_NEXUS_COMMUNICATION_GUIDANCE: LEGACY_DOMAIN_SOURCE_GUIDANCE.nexus,
   GRID_ACTIONS_CRON, gridActionsCronPatch, verifyGridActionsCronReadback };

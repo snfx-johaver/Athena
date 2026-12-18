@@ -16,6 +16,7 @@ const { createKeeperChatContext } = require('../lib/keeperChatContext');
 const { createKeeperGraphSyncService } = require('../lib/keeperGraphSyncService');
 const { createKeeperAthenaEnrichment } = require('../lib/keeperAthenaEnrichment');
 const { createKeeperContentDiscovery } = require('../lib/keeperContentDiscovery');
+const { createKeeperMemoryReview } = require('../lib/keeperMemoryReview');
 const { knowledgeDiscoverySettings } = require('../lib/architecture/config');
 const { PRIVATE_KEEPER_OWNER } = require('../lib/keeperScope');
 const { TARGETS, MARKER, boardContentHash, createEchoReceiptService } = require('../lib/echoReceipt');
@@ -187,7 +188,10 @@ async function main() {
   assert.ok(widgetRouteStart > 0);
   assert.match(source.slice(widgetRouteStart, widgetRouteStart + 400), /const enabled = frostEnabledWidgetIds\(settings\)/);
 
-  const pool = { query: async () => { throw new Error('Unexpected fixture database call'); } };
+  const pool = {
+    query: async () => { throw new Error('Unexpected fixture database call'); },
+    connect: async () => { throw new Error('Unexpected fixture database connection'); },
+  };
   let embeddingSettings = { embeddings: { enabled: false, model: 'fixture-model', dimensions: 3 } };
   let activeTarget = null;
   const embeddingConfig = vm.runInNewContext(`${serverFunction('getKeeperEmbeddingConfig')}; getKeeperEmbeddingConfig`, {
@@ -622,7 +626,7 @@ async function main() {
     productModules: { widgetEnabled: () => true },
     createKeeperNativeRouter, createKeeperRepository, createKeeperExtensions,
     createKeeperChatContext, createKeeperGraphSyncService, createKeeperAthenaEnrichment, PRIVATE_KEEPER_OWNER,
-    createKeeperContentDiscovery, knowledgeDiscoverySettings, activeFrostRequests: 0,
+    createKeeperContentDiscovery, createKeeperMemoryReview, knowledgeDiscoverySettings, activeFrostRequests: 0,
     architectureConfig: { read: async () => ({ knowledgeDiscovery: { backgroundAI: 'off' } }) },
     requireFrostKnowledgeAccess: readAuth,
     requireFrostToken: requireToken, frostIngestLimiter: (_req, _res, next) => next(),
