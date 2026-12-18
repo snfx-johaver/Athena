@@ -427,8 +427,10 @@ function createAgentFabricRepository(pool) {
         params.push(JSON.stringify(patch.replyMedia));
         contextUpdate = `jsonb_set(${contextUpdate}, '{nativeReplyMedia}', $${params.length}::jsonb)`;
       }
-      if (patch.answerSource === 'greeting-template-v1') {
-        contextUpdate = `jsonb_set(${contextUpdate}, '{answerSource}', '"greeting-template-v1"'::jsonb)`;
+      if (['greeting-template-v1', 'household-fast-path', 'weather-fast-path',
+        'keeper-recall-template', 'keeper-recall-unknown', 'keeper-recall-unavailable'].includes(patch.answerSource)) {
+        params.push(JSON.stringify(patch.answerSource));
+        contextUpdate = `jsonb_set(${contextUpdate}, '{answerSource}', $${params.length}::jsonb)`;
       }
       if (contextUpdate !== 'repository_context') fields.push(`repository_context = ${contextUpdate}`);
       if (patch.status === 'running') fields.push('started_at = COALESCE(started_at, NOW())');
