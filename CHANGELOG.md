@@ -3,6 +3,55 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.122.1](https://github.com/snfx-johaver/Athena/compare/v5.122.0...v5.122.1) (2026-12-18)
+
+
+### Added
+
+* add opt-in dedicated embedding route ([4ae9be6](https://github.com/snfx-johaver/Athena/commit/4ae9be6f992a5df1e71b3a7ad7cfcbee87be7f8b))
+* add opt-in dedicated embedding route [skip release] ([1fe40a1](https://github.com/snfx-johaver/Athena/commit/1fe40a1c7b8bccb544cc7bac2b43b68ebed40b5c))
+* compare selected site section projections ([919b2f2](https://github.com/snfx-johaver/Athena/commit/919b2f2b569d849f36dde8aa5d2cde937509e72a))
+* compare selected site section projections [skip release] ([dabf520](https://github.com/snfx-johaver/Athena/commit/dabf520e9dc1463e3aea74ae5a35d75988deef48)), closes [#755](https://github.com/snfx-johaver/Athena/issues/755)
+* **frost:** answer pure greetings with local template ([8bd880a](https://github.com/snfx-johaver/Athena/commit/8bd880a5341f1acf756852bd543ced1a8e34b6dc))
+* inventory stored section source dependencies ([75bb6a5](https://github.com/snfx-johaver/Athena/commit/75bb6a52651603b1bc3e299e345dfbaedd83b87c))
+* stage isolated Keeper embedding generations ([0c84460](https://github.com/snfx-johaver/Athena/commit/0c84460f6a6de993859d09c3c473acca9c222ab7))
+* stage isolated Keeper embedding generations [skip release] ([efa0a48](https://github.com/snfx-johaver/Athena/commit/efa0a482cd8dacf05bfb1697726d196eff37f4a1)), closes [#773](https://github.com/snfx-johaver/Athena/issues/773)
+
+
+### Fixed
+
+* answer standalone greetings without a model [skip release] ([cb375c0](https://github.com/snfx-johaver/Athena/commit/cb375c0778cee121ce313b3e9a1943d66a668d1a)), closes [#774](https://github.com/snfx-johaver/Athena/issues/774)
+* **frost:** include named and English greetings ([4cf58ae](https://github.com/snfx-johaver/Athena/commit/4cf58aebfbf7fe7db92a5d7a78c4fc203e059662))
+* **frost:** support completion token limit field ([ed320c7](https://github.com/snfx-johaver/Athena/commit/ed320c7da0c9535d482bb23d93884ed5a4f08f48))
+* **frost:** support completion token limit field ([#772](https://github.com/snfx-johaver/Athena/issues/772)) ([889bf1c](https://github.com/snfx-johaver/Athena/commit/889bf1c9b05501ea3d91973569219226cb39ddc4))
+* **openclaw:** preserve delegated hearth tools ([1aa8773](https://github.com/snfx-johaver/Athena/commit/1aa8773cce40094d67793c6c8e80e897602aa007))
+* **openclaw:** preserve delegated hearth tools ([64b156c](https://github.com/snfx-johaver/Athena/commit/64b156c07752abeabd630990ba754c21a884722e))
+* **openclaw:** preserve fail-closed delegation ceiling ([94191fb](https://github.com/snfx-johaver/Athena/commit/94191fbc621e1e906897a307659c45d8c282e41d))
+* **openclaw:** preserve fail-closed delegation ceiling ([2df8dbd](https://github.com/snfx-johaver/Athena/commit/2df8dbdd74ceb7f85ed42f8657eb2bb03c33ee10))
+* **openclaw:** retain hearth in provider policy ([6b24e11](https://github.com/snfx-johaver/Athena/commit/6b24e11d652884f4aaf9b15087b1b31d3e0668c2))
+* preserve delegated HEARTH tools [skip release] ([2012219](https://github.com/snfx-johaver/Athena/commit/20122192fd481ca1ed87f532cbb0cec68ab980e0)), closes [#764](https://github.com/snfx-johaver/Athena/issues/764)
+* suppress private compose parser diagnostics ([bc9e543](https://github.com/snfx-johaver/Athena/commit/bc9e543569f578c6b8d3740e898ced7dc632a6a5))
+* validate private model retirement inputs ([0b2d57c](https://github.com/snfx-johaver/Athena/commit/0b2d57c8929b98c741dc1398c72d7d845b089b4d))
+* validate private model retirement inputs [skip release] ([ce7b21d](https://github.com/snfx-johaver/Athena/commit/ce7b21d9901a796efddb33a0bbc80d971e67ccd0)), closes [#771](https://github.com/snfx-johaver/Athena/issues/771)
+
+
+### Documentation
+
+* clarify Keeper cutover prerequisites ([0b423b1](https://github.com/snfx-johaver/Athena/commit/0b423b1e6f7cefd4b2f5cf984a58732d49f09d5a))
+* **frost:** list local greeting module ([4a8f6db](https://github.com/snfx-johaver/Athena/commit/4a8f6db1d909b2ab72835c6c2a17af212b94913f))
+* list Keeper embedding target ([dccb4c6](https://github.com/snfx-johaver/Athena/commit/dccb4c62a4d070bcce443b0571f7cfea4f024bae))
+* list section comparison test ([a8a85dc](https://github.com/snfx-johaver/Athena/commit/a8a85dcacc15802e50dd817998da478cee372f74))
+
+
+### Maintenance
+
+* add isolated stock greeting hook repro [skip release] ([a5a578a](https://github.com/snfx-johaver/Athena/commit/a5a578a8d53de2c0db2dbebda0e60a9388e250d5))
+* merge main into greeting repro ([a65e19f](https://github.com/snfx-johaver/Athena/commit/a65e19fcd4e4b9ba0391032ab23aa97c0b43f7c5))
+* merge main into section comparison ([a5da250](https://github.com/snfx-johaver/Athena/commit/a5da2500351b4d276d8b0f41201db1af09db3c0d))
+* merge origin/main ([655d3ab](https://github.com/snfx-johaver/Athena/commit/655d3ab56f80ed87a4a7ea8bd5676c79901a235b))
+* merge origin/main into embedding route ([36ce888](https://github.com/snfx-johaver/Athena/commit/36ce88898c7df258fcf506e1d0d5d7b72a534a19))
+* synchronize main into hearth branch ([64c1e1a](https://github.com/snfx-johaver/Athena/commit/64c1e1a651c64f90830dfa4f91dd9a21c5123b08))
+
 ## [5.122.0](https://github.com/snfx-johaver/Athena/compare/v5.121.6...v5.122.0) (2026-12-17)
 
 
