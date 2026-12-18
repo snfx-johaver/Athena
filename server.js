@@ -164,11 +164,12 @@ const {
   applyWeatherUpdate,
   buildForecastUrl,
   currentWeatherAnswer,
+  createWeatherFastPath,
   normalizeForecastPayload,
   resolveWeatherConfig,
   weatherCacheKey,
 } = require('./lib/weather');
-const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
+const { buildClockContext, currentTimeAnswer, createClockFastPath } = require('./lib/frostClock');
 const siteTime = require('./public/utils/siteTime');
 const { configure: configureFrostPersona, simpleCommandKind, simpleReply, displayText: assistantDisplayText } = require('./public/js/frost/persona');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
@@ -488,6 +489,11 @@ const agentFabricService = createAgentFabric({
       areaAliases: () => readJSON('settings.json')?.householdAreaAliases,
       deviceAliases: () => readJSON('settings.json')?.householdDeviceAliases,
     }),
+    weatherFastPath: createWeatherFastPath({
+      loadForecast: signal => loadWeatherForecast(undefined, undefined, signal),
+      logger,
+    }),
+    clockFastPath: createClockFastPath({ settings: () => readJSON('settings.json') }),
     keeperChatContext: query => keeperChatContext
       ? keeperChatContext(query) : Promise.resolve({ status: 'unavailable', context: '' }),
     dataDir: DATA_DIR,
@@ -3998,6 +4004,7 @@ app.use('/api/communication/calls/history', requireAuth, moduleAdministrator, ve
     onError: communicationError,
   }));
 social.configureActivity(() => productModules.isEnabled('social'));
+social.configureEmbeddingIntegrations(() => readJSON('settings.json').integrations || {});
 
 const connectionMonitoringEnabled = () => mediaProcessingIntegrations().connectionMonitoring?.enabled === true;
 const sabMonitoringEnabled = () => productModules.isEnabled('media')

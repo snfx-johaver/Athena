@@ -8,7 +8,7 @@ const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const {
   REQUIRED_DESTINATIONS, parseArgs, readConfig, sha256File, loadManifest,
-  verifySignedRelease, dockerSaveImageId, checkTarEntries, mountsConflict,
+  verifySignedRelease, dockerSaveImageId, assertDockerSaveImageIdentity, checkTarEntries, mountsConflict,
   persistActiveImageSelection, archiveDeploymentFiles, restoreDryRun, extractTarSafely,
   assertCheckpointWriterInventory, restoreDatabaseArguments, waitForRestoreDatabase,
   validateTarEntryPaths, captureWriterStates, captureAuxiliaryWriterImages,
@@ -21,6 +21,7 @@ const {
   parseLsofPids, lsofArguments, archiveMount, archiveOpenclawConfig, verifyNamedVolumeArchive,
   stopContainerGracefully, cidrContainsAddress, buildDatabaseEnvironmentFile,
   databaseNamespaceRunArguments, runDatabaseNamespace,
+  startDeployWriters,
 } = require('../scripts/full-checkpoint-deploy.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-checkpoint-test-'));
@@ -251,6 +252,14 @@ function waitForDisposablePsql(args, outcome, description) {
     `${(lastResult?.stderr || '').trim()}`);
 }
 
+function assertSavedImageInspectable(imageId, runtimeId, taggedId, inspection) {
+  const context = `archive=${imageId}, runtime=${runtimeId}, loaded-tag=${taggedId}`;
+  assert.equal(inspection.status, 0,
+    `saved image inspection failed (${context}): ${inspection.stderr || inspection.error || ''}`);
+  assert.equal(inspection.stdout.trim(), runtimeId, `saved image inspection returned another identity (${context})`);
+  assert.equal(taggedId, runtimeId, `loaded tag differs from the running container image (${context})`);
+}
+
 function runLinuxDockerControls(paths) {
   const image = 'postgres:16';
   execFileSync('docker', ['info', '--format', '{{.ServerVersion}}'], { encoding: 'utf8' });
@@ -270,6 +279,7 @@ function runLinuxDockerControls(paths) {
   const openclawDir = path.join(temp, 'docker-openclaw');
   const network = `athena-checkpoint-control-net-${crypto.randomUUID()}`;
   const trafficClient = `athena-checkpoint-traffic-${crypto.randomUUID()}`;
+  const imageTag = `athena-checkpoint-control:${crypto.randomUUID()}`;
   fs.mkdirSync(paths.config.checkpointDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(paths.config.checkpointDir, 0o700);
   fs.mkdirSync(checkpointDir, { mode: 0o700 });
@@ -280,6 +290,7 @@ function runLinuxDockerControls(paths) {
   let createAttempted = false;
   let trafficClientCreateAttempted = false;
   let networkCreateAttempted = false;
+  let imageTagCreated = false;
   try {
     networkCreateAttempted = true;
     const networkId = execFileSync('docker', ['network', 'create', '--internal', network],
@@ -441,9 +452,22 @@ function runLinuxDockerControls(paths) {
 
     const dump = execFileSync('docker', ['exec', container, 'pg_dump', '-U', 'postgres', '-d', 'athena', '-Fc']);
     fs.writeFileSync(path.join(checkpointDir, 'database.dump'), dump, { mode: 0o600 });
-    execFileSync('docker', ['save', '--output', path.join(imageDir, 'postgres.tar'), image], { stdio: 'ignore' });
-    const imageId = dockerSaveImageId(path.join(imageDir, 'postgres.tar'));
-    execFileSync('docker', ['load', '--input', path.join(imageDir, 'postgres.tar')], { stdio: 'ignore' });
+    const runtimeId = execFileSync('docker', ['inspect', '--format', '{{.Image}}', container],
+      { encoding: 'utf8' }).trim();
+    execFileSync('docker', ['tag', image, imageTag], { stdio: 'ignore' });
+    imageTagCreated = true;
+    execFileSync('docker', ['save', '--output', path.join(imageDir, 'postgres.tar'), runtimeId], { stdio: 'ignore' });
+    const archiveConfigId = dockerSaveImageId(path.join(imageDir, 'postgres.tar'));
+    const taggedArchive = path.join(imageDir, 'tagged-postgres.tar');
+    execFileSync('docker', ['save', '--output', taggedArchive, imageTag], { stdio: 'ignore' });
+    execFileSync('docker', ['load', '--input', taggedArchive], { stdio: 'ignore' });
+    const taggedId = execFileSync('docker', ['image', 'inspect', '--format', '{{.Id}}', imageTag],
+      { encoding: 'utf8' }).trim();
+    const imageInspection = spawnSync('docker', ['image', 'inspect', '--format', '{{.Id}}', runtimeId],
+      { encoding: 'utf8', timeout: 30000 });
+    assertSavedImageInspectable(archiveConfigId, runtimeId, taggedId, imageInspection);
+    assertDockerSaveImageIdentity(path.join(imageDir, 'postgres.tar'), runtimeId);
+    const imageId = runtimeId;
     const imageArchives = ['app-image.tar', 'operator-image.tar', 'kometa-image.tar',
       'gateway-image.tar', 'database-image.tar'];
     for (const archive of imageArchives) {
@@ -565,10 +589,19 @@ function runLinuxDockerControls(paths) {
           'disposable Docker network absence is verified');
       }
     }
+    if (imageTagCreated) {
+      execFileSync('docker', ['image', 'rm', imageTag], { stdio: 'ignore' });
+    }
   }
 }
 
 try {
+  assertSavedImageInspectable('archive-id', 'runtime-id', 'runtime-id',
+    { status: 0, stdout: 'runtime-id\n' });
+  assert.throws(() => assertSavedImageInspectable('archive-id', 'runtime-id', 'tag-id',
+    { status: 1, stderr: 'image not found' }), /archive=archive-id, runtime=runtime-id, loaded-tag=tag-id.*image not found/);
+  assert.throws(() => assertSavedImageInspectable('archive-id', 'runtime-id', 'tag-id',
+    { status: 0, stdout: 'runtime-id\n' }), /loaded tag differs from the running container image/);
   const entrypoint = path.join(__dirname, '..', 'scripts', 'full-checkpoint-deploy');
   const implementation = path.join(__dirname, '..', 'scripts', 'full-checkpoint-deploy.cjs');
   assert(fs.existsSync(entrypoint), 'host entrypoint exists');
@@ -583,6 +616,58 @@ try {
   const writerConfig = {
     containers: { app: 'app', operator: 'operator', kometa: 'kometa', gateway: 'gateway' },
   };
+  const startConfig = {
+    ...writerConfig,
+    services: { app: 'app-service', operator: 'operator-service' },
+  };
+  const startControl = (signedOperator, failedContainer) => {
+    const states = new Map(Object.values(startConfig.containers).map(container => [container, false]));
+    const inspections = [];
+    const composeCalls = [];
+    const starts = [];
+    const healthy = [];
+    const dependencies = {
+      composeCommand: (config, args, timeout) => {
+        assert.equal(config, startConfig);
+        assert.deepEqual(args.slice(0, -1), ['up', '-d', '--no-deps', '--no-build', '--force-recreate']);
+        assert.equal(timeout, 900000);
+        const container = args.at(-1) === 'app-service' ? 'app' : 'operator';
+        assert.equal(args.at(-1), `${container}-service`);
+        composeCalls.push(container);
+        if (container !== failedContainer) states.set(container, true);
+      },
+      dockerCommand: (args, timeout) => {
+        const container = args.at(-1);
+        assert(states.has(container), `unexpected container ${container}`);
+        if (args[0] === 'inspect') {
+          assert.deepEqual(args.slice(0, 3), ['inspect', '--format', '{{.State.Running}}']);
+          inspections.push(container);
+          return String(states.get(container));
+        }
+        assert.deepEqual(args, ['start', container]);
+        assert.equal(timeout, 300000);
+        starts.push(container);
+        if (container !== failedContainer) states.set(container, true);
+        return container;
+      },
+      waitHealthyCommand: container => healthy.push(container),
+    };
+    const invoke = () => startDeployWriters(startConfig, { operator: signedOperator }, dependencies);
+    if (failedContainer) {
+      assert.throws(invoke, new RegExp(`Required deployment writer did not start: ${failedContainer}`));
+      assert.deepEqual(healthy, [], 'app health is not accepted while a required writer is stopped');
+    } else {
+      assert.doesNotThrow(invoke);
+      assert.deepEqual(inspections.slice(-4), ['app', 'operator', 'kometa', 'gateway'],
+        'deployment verifies every actual core writer before app health');
+      assert.deepEqual(healthy, ['app']);
+    }
+    assert.deepEqual(composeCalls, signedOperator ? ['app', 'operator'] : ['app']);
+    assert.deepEqual(starts, signedOperator ? ['kometa', 'gateway'] : ['operator', 'kometa', 'gateway']);
+  };
+  startControl(true);
+  startControl(false);
+  for (const container of Object.values(startConfig.containers)) startControl(true, container);
   const writerStates = new Map([
     ['app', 'running'], ['operator', 'exited'], ['kometa', 'running'], ['gateway', 'exited'],
   ]);
@@ -818,6 +903,12 @@ try {
   let volumeArchiveCommand;
   archiveMount(paths.config, { Type: 'volume', Name: 'test-volume' }, volumeArchive, args => {
     volumeArchiveCommand = args;
+    const precreated = fs.lstatSync(volumeArchive);
+    assert(precreated.isFile(), 'archive is created by the caller before invoking the helper');
+    if (process.platform === 'linux') {
+      assert.equal(precreated.mode & 0o777, 0o600);
+      assert.equal(precreated.uid, process.getuid());
+    }
     const imageIndex = args.indexOf(paths.config.images.archiveHelper);
     assert(imageIndex > 0);
     assert.deepEqual(args.slice(imageIndex + 1, imageIndex + 3),
@@ -831,6 +922,20 @@ try {
       'helper-created named-volume archives are private before checkpoint hashing');
   }
   assert.deepEqual(checkTarEntries(volumeArchive), ['marker.txt']);
+  assert.throws(() => archiveMount(paths.config, { Type: 'volume', Name: 'test-volume' },
+    volumeArchive, () => assert.fail('must not overwrite an existing archive')), /EEXIST/);
+  const failedArchive = path.join(temp, 'volume-failed.tar.gz');
+  assert.throws(() => archiveMount(paths.config, { Type: 'volume', Name: 'test-volume' },
+    failedArchive, () => { throw new Error('helper failed'); }), /helper failed/);
+  const invalidArchive = path.join(temp, 'volume-invalid.tar.gz');
+  assert.throws(() => archiveMount(paths.config, { Type: 'volume', Name: 'test-volume' },
+    invalidArchive, () => fs.writeFileSync(invalidArchive, 'not a tar archive')), /tar failed/);
+  const replacedArchive = path.join(temp, 'volume-replaced.tar.gz');
+  assert.throws(() => archiveMount(paths.config, { Type: 'volume', Name: 'test-volume' },
+    replacedArchive, () => {
+      fs.renameSync(replacedArchive, `${replacedArchive}.original`);
+      fs.writeFileSync(replacedArchive, 'replacement');
+    }), /replaced the private archive file/);
   if (process.platform === 'linux') {
     const deploymentArchive = path.join(temp, 'deployment-files.tar.gz');
     const archivedFiles = archiveDeploymentFiles(paths.config, deploymentArchive);
@@ -979,6 +1084,66 @@ try {
   const operatorId = dockerArchive(path.join(archiveRoot, 'operator'), path.join(archiveRoot, 'operator.tar'),
     'example.test/athena/operator:v5.122.1', Buffer.from('operator-image-config'));
   assert.equal(dockerSaveImageId(path.join(archiveRoot, 'app.tar')), appId);
+  assert.doesNotThrow(() => assertDockerSaveImageIdentity(path.join(archiveRoot, 'app.tar'), appId));
+  assert.throws(() => assertDockerSaveImageIdentity(path.join(archiveRoot, 'app.tar'),
+    `sha256:${'f'.repeat(64)}`), /identity mismatch/);
+  const ociRoot = path.join(archiveRoot, 'oci');
+  const ociTar = path.join(archiveRoot, 'oci.tar');
+  const ociConfig = Buffer.from(JSON.stringify({ os: 'linux', architecture: 'amd64' }));
+  const runtimeInspect = args => {
+    assert.deepEqual(args.slice(0, 4), ['image', 'inspect', '--format', '{{json .}}']);
+    return JSON.stringify({ Os: 'linux', Architecture: 'amd64' });
+  };
+  const ociConfigId = dockerArchive(ociRoot, ociTar, 'example.test/oci:test', ociConfig);
+  const blobs = path.join(ociRoot, 'blobs', 'sha256');
+  fs.mkdirSync(blobs, { recursive: true });
+  fs.renameSync(path.join(ociRoot, `${ociConfigId.slice(7)}.json`),
+    path.join(blobs, ociConfigId.slice(7)));
+  fs.writeFileSync(path.join(ociRoot, 'manifest.json'), JSON.stringify([{
+    Config: `blobs/sha256/${ociConfigId.slice(7)}`, RepoTags: ['example.test/oci:test'], Layers: [],
+  }]));
+  const writeOciBlob = (value, mediaType) => {
+    const bytes = Buffer.from(JSON.stringify(value));
+    const digest = crypto.createHash('sha256').update(bytes).digest('hex');
+    fs.writeFileSync(path.join(blobs, digest), bytes);
+    return { mediaType, digest: `sha256:${digest}`, size: bytes.length };
+  };
+  const ociManifestType = 'application/vnd.oci.image.manifest.v1+json';
+  const ociIndexType = 'application/vnd.oci.image.index.v1+json';
+  const manifestDescriptor = writeOciBlob({
+    schemaVersion: 2, config: { digest: ociConfigId, size: ociConfig.length }, layers: [],
+  }, ociManifestType);
+  const indexDescriptor = writeOciBlob({ schemaVersion: 2, manifests: [manifestDescriptor] }, ociIndexType);
+  const saveOci = descriptor => {
+    fs.writeFileSync(path.join(ociRoot, 'index.json'), JSON.stringify({ schemaVersion: 2, manifests: [descriptor] }));
+    tar(['-cf', ociTar, '-C', ociRoot, 'manifest.json', 'index.json', 'blobs']);
+  };
+  saveOci(indexDescriptor);
+  assert.doesNotThrow(() => assertDockerSaveImageIdentity(ociTar, indexDescriptor.digest, runtimeInspect),
+    'OCI runtime index is bound through the platform manifest to the archived config');
+  assert.throws(() => assertDockerSaveImageIdentity(ociTar, indexDescriptor.digest,
+    () => JSON.stringify({ Os: 'linux', Architecture: 'arm64' })), /platform mismatch/);
+  assert.throws(() => assertDockerSaveImageIdentity(ociTar, `sha256:${'f'.repeat(64)}`),
+    /identity mismatch/, 'a different runtime image is rejected');
+  fs.writeFileSync(path.join(blobs, manifestDescriptor.digest.slice(7)), 'tampered');
+  saveOci(indexDescriptor);
+  assert.throws(() => assertDockerSaveImageIdentity(ociTar, indexDescriptor.digest, runtimeInspect),
+    /descriptor digest mismatch/, 'a modified platform manifest is rejected');
+  const wrongConfig = writeOciBlob({
+    schemaVersion: 2, config: { digest: `sha256:${'f'.repeat(64)}`, size: ociConfig.length }, layers: [],
+  }, ociManifestType);
+  saveOci(wrongConfig);
+  assert.throws(() => assertDockerSaveImageIdentity(ociTar, wrongConfig.digest, runtimeInspect),
+    /different image config/, 'an OCI root cannot authorize an unrelated archived config');
+  writeOciBlob({
+    schemaVersion: 2, config: { digest: ociConfigId, size: ociConfig.length }, layers: [],
+  }, ociManifestType);
+  const ambiguousIndex = writeOciBlob({
+    schemaVersion: 2, manifests: [manifestDescriptor, wrongConfig],
+  }, ociIndexType);
+  saveOci(ambiguousIndex);
+  assert.throws(() => assertDockerSaveImageIdentity(ociTar, ambiguousIndex.digest, runtimeInspect),
+    /different image config/, 'an ambiguous matching platform cannot authorize a different config');
   const invalidDockerArchive = path.join(archiveRoot, 'invalid.tar');
   fs.writeFileSync(invalidDockerArchive, 'not a Docker-save archive');
   assert.throws(() => dockerSaveImageId(invalidDockerArchive), /Invalid Docker-save archive/);

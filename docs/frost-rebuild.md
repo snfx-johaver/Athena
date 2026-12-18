@@ -42,17 +42,13 @@ contain interim delegation narration; it is not the final-answer selector.
 Missing or mismatched terminal receipts fail without replaying the request.
 An observed spawn start or a rejected spawn is not accepted delegation.
 
-Spoken HTTP turns preload two local prerecorded acknowledgements:
-`public/audio/frost-ack-en.mp3` ("One moment.") and
-`public/audio/frost-ack-nl.mp3` ("Een moment."). These assets were generated
-offline with `@echogarden/espeak-ng-emscripten` 0.3.5, at rate 185, and encoded
-as mono MP3; no runtime
-inference or TTS service is involved. Language follows the previous detected
-input, then the explicit transcription language or browser locale. The current
-turn's detected language is not available before transcription.
-
-Acknowledgement playback starts at the accepted recording endpoint, in parallel
-with WAV conversion and transcription. Answers wait for this clip to settle.
+The prerecorded acknowledgements are `public/audio/frost-ack-en.wav` ("One
+moment.") and `public/audio/frost-ack-nl.wav` ("Een moment."), synthesized
+through the app's single-flight XTTS route using the configured `frost` speaker.
+Playback requires a verified configured `frost` voice, an audio response and
+the pinned SHA-256 for each recording. Missing or substituted recordings and
+other configured voices report unavailable rather than substituting a voice.
+Answers do not wait for a missing clip.
 Muting, interruption, playback rejection and incomplete playback produce errors,
 not an audibility success. Existing text admission feedback remains separate.
 No acknowledgement is a completed result.

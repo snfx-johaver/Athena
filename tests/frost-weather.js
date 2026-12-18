@@ -8,6 +8,7 @@ const {
   applyWeatherUpdate,
   buildForecastUrl,
   currentWeatherAnswer,
+  createWeatherFastPath,
   normalizeForecastPayload,
   resolveWeatherConfig,
   weatherCodeInfo,
@@ -251,4 +252,84 @@ ok(/\.frost-cc-rail > \.frost-cc-panel\s*\{\s*flex-shrink:\s*0;\s*\}/.test(css)
   && /\.frost-cc-rail\s*\{[^}]*overflow-y:\s*auto/.test(css),
   'crowded rails scroll instead of shrinking and clipping the expanded forecast');
 
-console.log(`\npassed ${pass}\n`);
+async function fastPathCases() {
+  let calls = 0;
+  const run = createWeatherFastPath({
+    loadForecast: async () => { calls++; return forecast; },
+    logger: { warn() {} },
+    now: () => new Date('2026-09-25T20:15:00Z'),
+  });
+  for (const phrase of ["What's the weather today?", "What's the weather?",
+    "What’s the weather?", 'Wat voor weer is het vandaag?', 'Hoe is het weer nu?']) {
+    assert.ok((await run(phrase)).text.includes('14 °C'), phrase);
+  }
+  assert.equal(await run('What is the weather in Tokyo?'), null);
+  for (const phrase of ['Gaat het morgen regenen?', 'Will it rain tomorrow?', 'Is it going to rain tomorrow?']) {
+    const answer = (await run(phrase)).text;
+    assert.match(answer, /30%/, phrase);
+    assert.doesNotMatch(answer, /14 °C|20%/, phrase);
+  }
+  for (const phrase of ['Wat voor weer wordt het morgen?', 'What is the weather tomorrow?',
+    'Hoeveel graden wordt het buiten morgen?', 'What is the forecast tomorrow?', 'Wordt het morgen koud buiten?']) {
+    const answer = (await run(phrase)).text;
+    assert.match(answer, /9.*15 °C/, phrase);
+    assert.match(answer, /30%/, phrase);
+  }
+  for (const phrase of ['Hoe is het weer buiten vandaag?', 'Hoeveel graden is het buiten nu?',
+    'What is the wind now?', 'Is it raining now?']) {
+    assert.ok((await run(phrase)).text.includes('14 °C'), phrase);
+  }
+  for (const phrase of ['Gaat het morgen waaien?', 'Will it be windy tomorrow?', 'Hoe hard waait het morgen?']) {
+    assert.match((await run(phrase)).text, /niet controleren|cannot check/i, phrase);
+  }
+  for (const phrase of ['Hoe warm is het in de woonkamer?', 'Zet de verwarming morgen aan',
+    'When is my meeting tomorrow?', 'Hoe is het?', 'What is the weather and time?', 'Open the weather widget']) {
+    assert.equal(await run(phrase), null, phrase);
+  }
+  assert.equal(calls, 20);
+  const missingTomorrow = createWeatherFastPath({
+    loadForecast: async () => ({ ...forecast, days: [] }), logger: { warn() {} },
+    now: () => new Date('2026-09-25T20:15:00Z'),
+  });
+  assert.match((await missingTomorrow('Gaat het morgen regenen?')).text, /niet controleren/);
+  const acrossMidnight = createWeatherFastPath({
+    loadForecast: async () => forecast, logger: { warn() {} },
+    now: () => new Date('2026-09-25T22:15:00Z'),
+  });
+  assert.match((await acrossMidnight('Gaat het morgen regenen?')).text, /80%/);
+  const unavailable = createWeatherFastPath({ loadForecast: async () => ({ enabled: false }), logger: { warn() {} } });
+  assert.match((await unavailable("What's the weather?")).text, /cannot check/i);
+  let aborted = false;
+  const slow = createWeatherFastPath({ loadForecast: signal => new Promise(() => {
+    signal.addEventListener('abort', () => { aborted = true; });
+  }), logger: { warn() {} } });
+  const start = Date.now();
+  assert.match((await slow("What's the weather today?")).text, /cannot check/i);
+  const elapsed = Date.now() - start;
+  assert.ok(elapsed >= 2900 && elapsed < 4000, `source deadline was ${elapsed} ms`);
+  assert.equal(aborted, true);
+  const express = require('express');
+  const { createMusicAdmission } = require('../lib/instanceMusic');
+  const app = express();
+  app.use(createMusicAdmission(() => ({})));
+  app.use(express.static(path.join(ROOT, 'public'), { index: false, redirect: false }));
+  app.use((_req, res) => res.type('html').send('SPA fallback'));
+  const server = await new Promise(resolve => {
+    const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  try {
+    for (const language of ['en', 'nl']) {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/audio/frost-ack-${language}.wav`);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type'), /^audio\/(?:x-)?wav\b/);
+      const body = Buffer.from(await response.arrayBuffer());
+      assert.deepEqual(body, fs.readFileSync(path.join(ROOT, 'public', 'audio', `frost-ack-${language}.wav`)));
+      assert.ok(body.length > 1000 && !body.subarray(0, 100).includes(Buffer.from('<html')));
+    }
+  } finally {
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+  console.log(`\npassed ${pass} plus fast-path cases\n`);
+}
+
+fastPathCases().catch(error => { console.error(error); process.exitCode = 1; });

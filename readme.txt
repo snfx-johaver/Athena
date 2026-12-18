@@ -2213,6 +2213,7 @@ snfx-online/
     compose-db-endpoint.js    No hardcoded DB endpoint in compose environment:
     compose-bind-address.js   Bind address & Kometa host paths come from .env
     readme-layout.js          This structure tree matches the repo
+    measure-first-three-chat-turns.js Content-free SSE terminal and measurement failure controls
     csp-external-origins.js   CSP permits every fetched external origin
     ws-origin.js              WebSocket origin allowlist
     websocket-session-store.js  HTTP and WebSocket auth share one session store

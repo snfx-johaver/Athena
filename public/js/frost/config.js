@@ -107,6 +107,7 @@ export const VOICE_CONFIG = {
 
   // TTS settings (Coqui XTTS — Frost custom voice)
   VOICE_ID: 'frost',
+  VOICE_ID_VERIFIED: false,
   SPEECH_SPEED: 1.0,
 
   SYSTEM_PROMPT: globalThis.FrostPersona?.voice?.() || ''
@@ -114,6 +115,7 @@ export const VOICE_CONFIG = {
 
 // Load dynamic config from server (updates VOICE_CONFIG in place)
 export async function loadVoiceConfig() {
+  VOICE_CONFIG.VOICE_ID_VERIFIED = false;
   try {
     if (!globalThis.FrostWakeProfiles) throw new Error('Wake settings module did not load');
     const wake = await globalThis.FrostWakeProfiles.load();
@@ -136,7 +138,10 @@ export async function loadVoiceConfig() {
       if (cfg.chatModel) VOICE_CONFIG.CHAT_MODEL = cfg.chatModel;
       if (cfg.whisperModel) VOICE_CONFIG.WHISPER_MODEL = cfg.whisperModel;
       if (cfg.ttsModel) VOICE_CONFIG.TTS_MODEL = cfg.ttsModel;
-      if (cfg.ttsVoice) VOICE_CONFIG.VOICE_ID = cfg.ttsVoice;
+      if (typeof cfg.ttsVoice === 'string' && cfg.ttsVoice) {
+        VOICE_CONFIG.VOICE_ID = cfg.ttsVoice;
+        VOICE_CONFIG.VOICE_ID_VERIFIED = true;
+      }
       if (cfg.speechSpeed) VOICE_CONFIG.SPEECH_SPEED = cfg.speechSpeed;
       if (cfg.wakeWordThreshold) VOICE_CONFIG.WAKE_WORD_THRESHOLD = cfg.wakeWordThreshold;
 

@@ -3,6 +3,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const {
   DEFAULT_ENABLED,
   normalizeHttpUrl,
@@ -577,7 +578,6 @@ check('browser routes are separate from chat and preserve request-scoped provide
     server.indexOf("app.post('/api/frost/voice/events'"));
   assert.doesNotMatch(chatRoute, /'provider' in req\.body|req\.body\??\.provider/,
     'native Chat ignores request-scoped provider selection');
-  assert.match(chatRoute, /setExecutionVisibilityHeaders\(res, greeting \? \{[^]*?runtimeId: 'athena-template'[^]*?\} : executionVisibility\('openclaw', 'native-binding'\)\)/);
 });
 
 check('browser task creation rejects invalid initial URLs before ownership lookup or worker dispatch', () => {
@@ -591,6 +591,111 @@ check('browser task creation rejects invalid initial URLs before ownership looku
 });
 
 (async () => {
+  const visibilityStart = server.indexOf('function setExecutionVisibilityHeaders(res, metadata) {');
+  const visibilityEnd = server.indexOf('\n}', visibilityStart);
+  assert(visibilityStart >= 0 && visibilityEnd > visibilityStart, 'execution visibility header writer must exist');
+  const setExecutionVisibilityHeaders = vm.runInNewContext(
+    `(${server.slice(visibilityStart, visibilityEnd + 2)})`);
+  const routeStart = server.indexOf("app.post('/api/ai/chat',");
+  const routeEnd = server.indexOf("\n});\n\napp.post('/api/frost/voice/events'", routeStart);
+  assert(routeStart >= 0 && routeEnd > routeStart, 'native Chat route must exist');
+  const route = server.slice(routeStart, routeEnd) + '\n});';
+  let handler;
+  let recall;
+  let nativeResult;
+  let nativeCalls;
+  let nativeThrows;
+  const keeper = require('../lib/keeperChatContext');
+  const environment = {
+    app: { post(_path, ...handlers) { handler = handlers.at(-1); } },
+    aiLimiter() {}, requireAuth() {}, AbortController, AbortSignal,
+    crypto: { randomUUID: () => 'attribution-fixture' },
+    DIRECT_CHAT_TIMEOUT_MS: 60000,
+    KEEPER_RECALL_TURN_TIMEOUT_MS: keeper.KEEPER_RECALL_TURN_TIMEOUT_MS,
+    shouldRecall: keeper.shouldRecall,
+    buildKeeperRecallWorkContext: keeper.buildKeeperRecallWorkContext,
+    keeperChatContext: async () => recall,
+    greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
+    executionVisibility: require('../lib/runtimeRegistry').executionVisibility,
+    setExecutionVisibilityHeaders,
+    bindClientAbandonment: () => () => {},
+    startStreamingAiResponse() {},
+    mcpContentChunk: text => `data: ${JSON.stringify({ text })}\n\n`,
+    runOpenclawConversation: async () => {
+      nativeCalls++;
+      if (nativeThrows) throw new Error('fixture failure');
+      return nativeResult;
+    },
+    getGatewayEnv: () => ({}), pkg: { version: 'fixture' },
+    console: { log() {}, error() {} }, setInterval, clearInterval,
+  };
+  vm.runInNewContext(route, environment);
+  assert.strictEqual(typeof handler, 'function');
+  const scenarios = [
+    { prompt: 'Hallo', expected: 'greeting', calls: 0 },
+    { prompt: 'tell me something keeper knows', recall: { status: 'injected', context: 'fact', answer: 'Keeper fact' },
+      expected: 'keeper-recall', calls: 0 },
+    { prompt: 'tell me something keeper knows', recall: { status: 'empty', context: '' },
+      expected: 'keeper-recall', calls: 0 },
+    { prompt: 'tell me something keeper knows', recall: { status: 'unavailable', context: '' },
+      expected: 'keeper-recall', calls: 0 },
+    { prompt: 'tell me something keeper knows', recall: { status: 'timeout', context: '' },
+      expected: 'keeper-recall', calls: 0 },
+    { prompt: 'tell me something keeper knows', recall: { status: 'injected', context: 'fact' },
+      result: { ok: true, text: 'Native answer' }, expected: 'native-binding', calls: 1 },
+    { prompt: 'tell me something keeper knows', recall: { status: 'injected', context: 'fact' },
+      result: { ok: false, reason: 'fixture_failure' }, expected: 'native-binding', calls: 1 },
+    { prompt: 'What time is it?', result: { ok: true, text: 'Native answer' }, expected: 'native-binding', calls: 1 },
+    { prompt: 'What time is it?', result: { ok: false, reason: 'fixture_failure' },
+      expected: 'native-binding', calls: 1 },
+    { prompt: 'What time is it?', throws: true, expected: 'native-binding', calls: 1 },
+  ];
+  for (const scenario of scenarios) {
+    recall = scenario.recall;
+    nativeResult = scenario.result;
+    nativeCalls = 0;
+    nativeThrows = scenario.throws;
+    const headers = {};
+    const frames = [];
+    const response = {
+      setHeader(name, value) { headers[name] = value; },
+      write(frame) { frames.push(frame); },
+      end() { this.writableEnded = true; },
+    };
+    await handler({ sessionID: 'fixture', app: { locals: {} },
+      body: { messages: [{ role: 'user', content: scenario.prompt }] } }, response);
+    const outcome = scenario.throws || scenario.result?.ok === false
+      || ['unavailable', 'timeout'].includes(scenario.recall?.status) ? 'failed' : 'success';
+    check(`Chat attribution reflects ${scenario.expected} with ${outcome}`, () => {
+      const local = scenario.expected !== 'native-binding';
+      assert.strictEqual(nativeCalls, scenario.calls);
+      assert.strictEqual(response.writableEnded, true);
+      assert.match(frames.join(''), new RegExp(`"terminalOutcome":"${outcome}"`));
+      assert.strictEqual(headers['X-SNFX-Runtime-Id'], local ? 'athena-template' : 'openclaw');
+      assert.strictEqual(headers['X-SNFX-Execution-Class'], local ? 'template' : 'agent-runtime');
+      assert.strictEqual(headers['X-SNFX-Data-Boundary'], local ? 'local' : 'runtime');
+      assert.strictEqual(headers['X-SNFX-Privacy-Label'], local ? 'Local template' : 'Agent runtime');
+      assert.strictEqual(headers['X-SNFX-Routing-Reason'], scenario.expected);
+      assert.strictEqual(headers['X-SNFX-AI-Label'], scenario.expected === 'greeting'
+        ? 'Athena / greeting template' : local ? 'Athena / Keeper recall template' : 'OpenClaw / frost-mind');
+    });
+  }
+  const mutated = route.replace('setExecutionVisibilityHeaders(res, greeting || recallTemplate ?',
+    'setExecutionVisibilityHeaders(res, greeting ?');
+  assert.notStrictEqual(mutated, route, 'the negative control must change the route');
+  vm.runInNewContext(mutated, environment);
+  recall = { status: 'injected', context: 'fact', answer: 'Keeper fact' };
+  nativeCalls = 0;
+  nativeThrows = false;
+  const mutatedHeaders = {};
+  await handler({ sessionID: 'fixture', app: { locals: {} },
+    body: { messages: [{ role: 'user', content: 'tell me something keeper knows' }] } }, {
+    setHeader(name, value) { mutatedHeaders[name] = value; }, write() {}, end() {},
+  });
+  check('Chat attribution control detects a Keeper template mislabeled as native', () => {
+    assert.throws(() => assert.strictEqual(mutatedHeaders['X-SNFX-Runtime-Id'], 'athena-template'));
+    assert.strictEqual(nativeCalls, 0);
+  });
   const market = await marketSnapshot(['MSFT'], {
     now: 1_700_000_100_000,
     fetchImpl: async () => ({ ok: true, text: async () => JSON.stringify({ chart: { result: [{ meta: {

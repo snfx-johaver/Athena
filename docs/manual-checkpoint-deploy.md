@@ -142,7 +142,9 @@ writer's image ID are also written to a private, flushed recovery file. This
 file is hashed and checked against both the manifest and reviewed config during
 restore readiness.
 SHA-256 values for every checkpoint artifact are recorded in the private
-manifest.
+manifest. Image archives are bound to the exact runtime image ID: classic
+Docker-save archives match the config digest directly, while OCI archives
+verify the runtime descriptor and its digest-linked path to the saved config.
 Standalone checkpoint mode restores the original HBA file and exact original
 writer states only after the complete manifest is written.
 Before stopping production writers, it creates a uniquely named disposable
