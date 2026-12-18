@@ -774,7 +774,15 @@ Against that fixture, use the same target/database configuration with
 `KEEPER_EMBEDDING_SEED_PARITY_FILE` to those private artifacts, and
 `KEEPER_EMBEDDING_SEED_FILE` to a new private output path. The receipts are the
 original complete staging JSON record and passing parity JSON record (optionally
-wrapped as `{"parity":...}`). Export requires PostgreSQL read-only defaults,
+wrapped as `{"parity":...}`). Original `kind: "stageComplete"` records may omit
+top-level dimensions when their embedded target-generation parity supplies them.
+They must retain their isolated-run, unchanged-legacy, zero-production-write,
+inactive-target and completed 3/3 spot-check fields. Those self-match spots do not
+replace independent known-fact acceptance. The same unmodified original record can
+serve as both receipt inputs; its embedded parity must exactly match the supplied
+parity proof. A separate `readonly-parity:` qualification is not target-generation
+parity and cannot substitute for it. Never rewrite a receipt to fit this protocol.
+Export requires PostgreSQL read-only defaults,
 verifies each archived vector against its exact joined canonical revision, and
 reconstructs the original complete coverage receipt from the archived target
 identities/fingerprints. It does not reinterpret historical eligibility at today's
@@ -784,7 +792,8 @@ Protect these private vectors and receipts like the underlying database.
 
 Set `KEEPER_EMBEDDING_SEED_FILE` and `KEEPER_EMBEDDING_SEED_SHA256` together for
 `KEEPER_EMBEDDING_STAGE_CONFIRM=inventory-seed` to obtain a read-only intersection
-inventory, preferably against a fresh isolated source clone. `remaining` counts
+inventory, preferably against a fresh isolated source clone. The output binds its
+counts to `seedSha256`, `generation` and `dimensions`. `remaining` counts
 the revisions that still need provider generation after seeding, not an ETA or
 acceptance result. In a subsequent authorized quiescent cutover, supply those same
 two variables to the normal Nomic cutover command. The fresh 50-sample parity gate
