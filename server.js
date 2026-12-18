@@ -215,7 +215,7 @@ const {
   shouldClassifyHomeAssistantTurn,
   storeHomeAssistantContext,
 } = require('./lib/homeAssistantOpenclaw');
-const { createOpenclawRealtimeSession } = require('./lib/openclawRealtime');
+const { createOpenclawRealtimeSession, loadTalkAgent } = require('./lib/openclawRealtime');
 const { bindClientAbandonment } = require('./lib/clientAbandonment');
 const { getHermesStatus } = require('./lib/hermesAgent');
 const {
@@ -10413,7 +10413,7 @@ initData().then(async () => {
   // remain server-side. The browser sends PCM16 and receives only bounded
   // transcript/audio protocol events.
   function openOpenclawRealtime(req, socket, head, url, clientIp) {
-    wss.handleUpgrade(req, socket, head, (clientWs) => {
+    wss.handleUpgrade(req, socket, head, async (clientWs) => {
       const settings = readJSON('settings.json');
       const integrations = settings.integrations || {};
       if (integrations.ttsProvider === 'elevenlabs' || integrations.sttProvider === 'elevenlabs') {
@@ -10421,10 +10421,7 @@ initData().then(async () => {
         wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
         return;
       }
-      const voiceSplitEnabled = integrations.openclawEnabled === true
-        && process.env.OPENCLAW_BROWSER_TALK_ENABLED === 'true';
-      const talkAgentId = voiceSplitEnabled ? 'frost-voice' : 'frost-mind';
-      if (!voiceSplitEnabled) {
+      if (integrations.openclawEnabled !== true || process.env.OPENCLAW_BROWSER_TALK_ENABLED !== 'true') {
         clientWs.close(1013, 'OpenClaw browser Talk is disabled');
         wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
         return;
@@ -10450,6 +10447,48 @@ initData().then(async () => {
         wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
         return;
       }
+      let realtime = null;
+      let released = false;
+      let queuedBytes = 0;
+      const pendingMessages = [];
+      const release = () => {
+        if (released) return;
+        released = true;
+        realtime?.close();
+        pendingMessages.length = 0;
+        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
+      };
+      clientWs.on('close', release);
+      clientWs.on('error', release);
+      clientWs.on('message', (data) => {
+        if (!wsSttRateCheck(clientIp)) {
+          clientWs.close(1008, 'Rate limit exceeded');
+          return;
+        }
+        if (realtime) {
+          realtime.handleMessage(data);
+          return;
+        }
+        queuedBytes += Buffer.byteLength(data);
+        if (queuedBytes > 1024 * 1024) {
+          clientWs.close(1009, 'Realtime setup buffer exceeded');
+          return;
+        }
+        pendingMessages.push(data);
+      });
+
+      const readTalkAgent = () => loadTalkAgent(options => connectGateway({
+        ...options, env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+      }));
+      let talkAgentId;
+      try {
+        talkAgentId = await readTalkAgent();
+      } catch {
+        logger.warn('voice', 'Native Talk agent configuration unavailable', {}, clientIp);
+        if (!released) clientWs.close(1013, 'Native Talk agent configuration unavailable');
+        return;
+      }
+      if (released || clientWs.readyState !== WebSocket.OPEN) return;
       const wsBase = getSttBase().replace(/^http/, 'ws').replace(/\/+$/, '');
       const whisperUrl = `${wsBase}/v1/audio/transcriptions`
         + `?model=${encodeURIComponent(model)}`
@@ -10458,7 +10497,7 @@ initData().then(async () => {
       const sessionId = `browser-talk-${crypto.randomUUID()}`;
       const dialogue = [];
 
-      const realtime = createOpenclawRealtimeSession({
+      realtime = createOpenclawRealtimeSession({
         clientWs,
         allowedLanguages,
         sessionId,
@@ -10469,6 +10508,9 @@ initData().then(async () => {
         },
         createWhisperSocket: () => new WebSocket(whisperUrl),
         runAgentTurn: async (turn) => {
+          if (await readTalkAgent() !== talkAgentId) {
+            throw new Error('Native Talk agent changed; reconnect to continue');
+          }
           const runId = crypto.randomUUID();
           const greeting = turn.messages?.length === 1 && turn.messages[0]?.role === 'user'
             ? greetingTemplate(turn.messages[0].content) : null;
@@ -10501,23 +10543,8 @@ initData().then(async () => {
         }),
       });
 
-      clientWs.on('message', (data) => {
-        if (!wsSttRateCheck(clientIp)) {
-          clientWs.close(1008, 'Rate limit exceeded');
-          return;
-        }
-        realtime.handleMessage(data);
-      });
-
-      let released = false;
-      const release = () => {
-        if (released) return;
-        released = true;
-        realtime.close();
-        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
-      };
-      clientWs.on('close', release);
-      clientWs.on('error', release);
+      for (const data of pendingMessages) realtime.handleMessage(data);
+      pendingMessages.length = 0;
     });
   }
 

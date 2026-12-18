@@ -187,6 +187,12 @@ disables the retained frost-voice agent's task tools and delegation. Its
 provider configuration remains present; this option neither stops the service
 nor changes ATHENA routing, and the explicit `voiceUrl` is still required.
 Verify those runtime conditions independently.
+The Athena browser Talk transport reads the native `talk.agentId` from a
+validated Gateway configuration snapshot using its already-paired
+`operator.admin` grant; it does not request a new grant. Only `frost-mind` and
+`frost-voice` are accepted. Missing access or an unsupported configuration
+closes the transport rather than guessing, and an agent change requires
+reconnecting the realtime socket.
 `npm run check:model-source -- --config <private-config.json> --options
 <private-options.json>` checks a candidate without printing its contents.
 For retirement evidence, use `npm run check:model-source -- --retirement

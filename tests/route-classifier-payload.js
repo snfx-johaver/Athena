@@ -292,7 +292,8 @@ async function main() {
   assert.ok(realtimeStart > 0 && realtimeEnd > realtimeStart);
   for (const talkAgentId of ['frost-voice', 'frost-mind']) {
     const realtime = vm.runInNewContext('({' + serverSource.slice(realtimeStart, realtimeEnd) + '})', {
-      crypto, dialogue: [], sessionId: 'realtime-logical', talkAgentId, getGatewayEnv: () => ({}),
+      crypto, dialogue: [], sessionId: 'realtime-logical', talkAgentId,
+      readTalkAgent: async () => talkAgentId, getGatewayEnv: () => ({}),
       pkg: { version: 'test' }, runOpenclawConversation: openclaw,
       greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
     });
