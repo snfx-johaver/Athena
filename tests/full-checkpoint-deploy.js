@@ -251,6 +251,14 @@ function waitForDisposablePsql(args, outcome, description) {
     `${(lastResult?.stderr || '').trim()}`);
 }
 
+function assertSavedImageInspectable(imageId, runtimeId, taggedId, inspection) {
+  const context = `archive=${imageId}, runtime=${runtimeId}, loaded-tag=${taggedId}`;
+  assert.equal(inspection.status, 0,
+    `saved image inspection failed (${context}): ${inspection.stderr || inspection.error || ''}`);
+  assert.equal(inspection.stdout.trim(), imageId, `saved image inspection returned another identity (${context})`);
+  assert.equal(imageId, runtimeId, `saved image differs from the running container image (${context})`);
+}
+
 function runLinuxDockerControls(paths) {
   const image = 'postgres:16';
   execFileSync('docker', ['info', '--format', '{{.ServerVersion}}'], { encoding: 'utf8' });
@@ -270,6 +278,7 @@ function runLinuxDockerControls(paths) {
   const openclawDir = path.join(temp, 'docker-openclaw');
   const network = `athena-checkpoint-control-net-${crypto.randomUUID()}`;
   const trafficClient = `athena-checkpoint-traffic-${crypto.randomUUID()}`;
+  const imageTag = `athena-checkpoint-control:${crypto.randomUUID()}`;
   fs.mkdirSync(paths.config.checkpointDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(paths.config.checkpointDir, 0o700);
   fs.mkdirSync(checkpointDir, { mode: 0o700 });
@@ -280,6 +289,7 @@ function runLinuxDockerControls(paths) {
   let createAttempted = false;
   let trafficClientCreateAttempted = false;
   let networkCreateAttempted = false;
+  let imageTagCreated = false;
   try {
     networkCreateAttempted = true;
     const networkId = execFileSync('docker', ['network', 'create', '--internal', network],
@@ -441,9 +451,18 @@ function runLinuxDockerControls(paths) {
 
     const dump = execFileSync('docker', ['exec', container, 'pg_dump', '-U', 'postgres', '-d', 'athena', '-Fc']);
     fs.writeFileSync(path.join(checkpointDir, 'database.dump'), dump, { mode: 0o600 });
-    execFileSync('docker', ['save', '--output', path.join(imageDir, 'postgres.tar'), image], { stdio: 'ignore' });
+    execFileSync('docker', ['tag', image, imageTag], { stdio: 'ignore' });
+    imageTagCreated = true;
+    execFileSync('docker', ['save', '--output', path.join(imageDir, 'postgres.tar'), imageTag], { stdio: 'ignore' });
     const imageId = dockerSaveImageId(path.join(imageDir, 'postgres.tar'));
     execFileSync('docker', ['load', '--input', path.join(imageDir, 'postgres.tar')], { stdio: 'ignore' });
+    const runtimeId = execFileSync('docker', ['inspect', '--format', '{{.Image}}', container],
+      { encoding: 'utf8' }).trim();
+    const taggedId = execFileSync('docker', ['image', 'inspect', '--format', '{{.Id}}', imageTag],
+      { encoding: 'utf8' }).trim();
+    const imageInspection = spawnSync('docker', ['image', 'inspect', '--format', '{{.Id}}', imageId],
+      { encoding: 'utf8', timeout: 30000 });
+    assertSavedImageInspectable(imageId, runtimeId, taggedId, imageInspection);
     const imageArchives = ['app-image.tar', 'operator-image.tar', 'kometa-image.tar',
       'gateway-image.tar', 'database-image.tar'];
     for (const archive of imageArchives) {
@@ -565,10 +584,19 @@ function runLinuxDockerControls(paths) {
           'disposable Docker network absence is verified');
       }
     }
+    if (imageTagCreated) {
+      execFileSync('docker', ['image', 'rm', imageTag], { stdio: 'ignore' });
+    }
   }
 }
 
 try {
+  assertSavedImageInspectable('archive-id', 'archive-id', 'tag-id',
+    { status: 0, stdout: 'archive-id\n' });
+  assert.throws(() => assertSavedImageInspectable('archive-id', 'runtime-id', 'tag-id',
+    { status: 1, stderr: 'image not found' }), /archive=archive-id, runtime=runtime-id, loaded-tag=tag-id.*image not found/);
+  assert.throws(() => assertSavedImageInspectable('archive-id', 'runtime-id', 'tag-id',
+    { status: 0, stdout: 'archive-id\n' }), /saved image differs from the running container image/);
   const entrypoint = path.join(__dirname, '..', 'scripts', 'full-checkpoint-deploy');
   const implementation = path.join(__dirname, '..', 'scripts', 'full-checkpoint-deploy.cjs');
   assert(fs.existsSync(entrypoint), 'host entrypoint exists');
