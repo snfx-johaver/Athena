@@ -5,10 +5,10 @@ The new worker is **not wired into application startup, a Gateway hook, a
 persona, or any existing cron**. Background AI remains Off. The existing graph,
 sources and schedules are not changed by importing these modules.
 
-**Status: disabled and unqualified.** The worker has never run against real data
-(no 40-ID / 2-batch staging smoke). It refuses to start without a caller-supplied
-`runModelCall` shared background admission, which this repository does not
-provide, so it cannot run by default. Writes are staging-only.
+**Runtime admission is implemented; live qualification is separate.** The
+`--config` runtime supplies local llama-server admission without an injected
+callback. This is not evidence that a deployed worker, nightly schedule or
+staging extraction has passed. Writes remain staging-only.
 
 ## Contract
 
@@ -22,7 +22,26 @@ The deterministic worker calls only the OpenAI-compatible `qwen3.8-27b`
 extraction endpoint (`modelBaseUrl`) and the separate `nomic-embed` endpoint
 (`embeddingBaseUrl`), with temperature zero, no
 tools, no fallback and a JSON schema. It does not use 4B or start a Keeper
-chat. Batches contain at most 20 admitted source records. Normal inference
+chat. The private configuration must explicitly select `modelProvider: "llama"`;
+frontier providers are rejected independently of the global agent mode.
+Both endpoints must resolve exclusively to loopback/private addresses.
+The existing local inference transport revalidates DNS for every request,
+pins the admitted addresses to the connection and rejects redirects.
+Fixed model names or URL syntax alone do not establish locality.
+
+`lib/keeperGraphModelAdmission.js` serializes calls within the worker and
+checks the existing local `/health`, `/slots` and `/v1/models` endpoints before
+each inference. Unavailable or missing models fail explicitly; busy slots
+pause without a fallback. Slot observation is not an exclusive reservation
+against other clients. Extraction retains the fixed schema, temperature zero,
+1,024 output-token limit, 30,000-byte request limit and 180-second deadline.
+Embedding is limited to one bounded entity name with a 15-second deadline.
+The inference transport also enforces locality for private `--adapter`
+callers; adapters still supply their own `runModelCall` admission.
+The two endpoints are explicit graph runtime bindings, not an automatic copy
+of Keeper embedding activation or a global local/frontier selection.
+
+Batches contain at most 20 admitted source records. Normal inference
 is restricted to 01:00 inclusive through 06:00 exclusive in the explicit
 local IANA timezone; a deadline aborts an in-flight batch at the window end.
 Items are extracted and committed individually within that batch. The worker
@@ -70,6 +89,8 @@ must export:
 |---|---|
 | `pool`, `owner`, `runId`, `mode`, `timeZone` | Existing private PostgreSQL pool/scope, stable UUID, `sample` or `night`, explicit local IANA zone. |
 | `modelBaseUrl` | Existing private OpenAI-compatible extraction endpoint; no new model, proxy or service. |
+| `embeddingBaseUrl` | Existing separate local llama-server embedding endpoint serving `nomic-embed`. |
+| `runModelCall(call, execute)` | Model admission for private adapters. The call includes `priority:'graph'`, `signal`, `request` and `url`; execute receives the admitted signal and request. The built-in `--config` runtime provides bounded local admission. |
 | `listSources()` | Async iterable of pages of at most 20 current authorized references. Each has `source_id`, `source_version`, `timestamp`, `old_node_ids`. Full builds must include old graph evidence and all admitted sources; a sample must enumerate only its intended 20 records. |
 | `readSources(refs)` | Reauthorize and read exactly the requested versions, returning references plus bounded `content`, `identifiers`, `subject`, and `channel`. |
 | `sourceCurrent(ref)` | Recheck private scope, retention and exact version; must accept queue rows (`source_at`) and input references (`timestamp`). Never return true merely because an ID exists. |
@@ -162,7 +183,9 @@ NODE_PATH=/app/node_modules node "$WORKER_ROOT/scripts/keeper-graph-rebuild.js" 
 `lib/keeperGraphRuntime.js` accepts an absolute, regular mode-0600 JSON file
 owned by the worker UID, with **exactly** these fields:
 `owner`, `communicationOwner`, `runId`, `liveGraph`, `expectedLegacyCount`,
-`timeZone`, `modelBaseUrl`, `socketPath`. Bind them from coordinated existing
+`timeZone`, `modelProvider`, `modelBaseUrl`, `embeddingBaseUrl`, `socketPath`.
+`modelProvider` must be `llama`; other or missing providers fail closed.
+Bind the remaining fields from coordinated existing
 owner/source/graph inventory, a stable staging-run UUID, a fresh explicit
 positive census and the actual deployed socket receipt. Do not copy instance
 values into source. The pool reuses existing `PG_HOST`, `PG_PORT`,
@@ -177,8 +200,10 @@ clearance, place a checksum-verified immutable source bundle beneath an
 relative paths. Include the CLI and the local dependency closure of
 `keeperGraphRuntime`, `keeperGraphMessageSources`, `keeperGraphRebuild`,
 `keeperGraphRebuildStore`, `keeperGraphActivity`, `keeperContentSources`,
-`keeperInventory`, `keeperKnowledge`, `communicationCorpusRepository` and
-`communicationPhoneIdentity.cjs`. Use the existing `/app/node_modules`; do not
+`keeperInventory`, `keeperKnowledge`, `communicationCorpusRepository`,
+`communicationPhoneIdentity.cjs`, `keeperGraphModelAdmission`, `llamaConnection`,
+`llamaRuntime`, `llamaExplorer` and `architectureStatus`. Use the existing
+`/app/node_modules` (including `undici`); do not
 install dependencies into production or replace the application image.
 Keep source readable and configuration/receipts private to the verified app
 UID. Never modify the updater, application startup or `operation.json`.
