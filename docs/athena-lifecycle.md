@@ -874,6 +874,11 @@ For an explicitly reviewed existing Compose deployment using the separate
 manual host procedure, see [manual full checkpoint and deployment](manual-checkpoint-deploy.md).
 That format is independent of the managed host executor's checkpoint and restore
 contract; do not exchange checkpoints between the two procedures.
+The manual route stops app/operator/Kometa/Gateway, isolates the database from
+all Docker networks during snapshot capture, and includes the reviewed Compose
+inputs, active image selection and operator-selected host files in its private
+checkpoint. It has no automatic restore or rollback; failed migration/deploy
+leaves writers stopped for operator-directed manual recovery.
 
 Host operation order:
 

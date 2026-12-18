@@ -10,15 +10,19 @@ reviewed manual restore procedure against the named checkpoint.
 Run on the Linux deployment host with:
 
 - Node.js 24.20.0 or later (enforced by the script), Docker Engine, Docker Compose v2 and GNU tar.
+- Root or equivalent host privileges for Docker network changes, complete
+  `lsof` inventory, bind-file metadata and private checkpoint capture.
 - `sqlite3` CLI for SQLite's online `.backup` and `PRAGMA integrity_check`, plus
   `lsof` for a host-process open-file inventory.
-- Docker access to the already-running app, operator, Kometa and database
-  containers; the pinned archive-helper image must already be loaded.
-- Enough private storage for four saved images, a PostgreSQL custom-format
-  dump, six writable-mount archives, OpenClaw configuration and a SQLite copy.
+- Docker access to the already-running app, operator, Kometa, Gateway and
+  database containers; the pinned archive-helper image must already be loaded.
+- Enough private storage for five saved images, a PostgreSQL custom-format
+  dump, six writable-mount archives, OpenClaw configuration, a SQLite copy,
+  and the reviewed deployment/runtime files.
 - An operator-reviewed JSON config that records the actual Compose project,
-  file, services, container names, mount mapping, database identity and image
-  references. Do not copy identity values from another installation.
+  ordered Compose files, active image selection, services, container names,
+  mount mapping, database identity, recovery lock and image references. Do not
+  copy identity values from another installation.
 - The release manifest, pinned public key, and signed app archive; also the
   signed operator archive when the signed release includes one.
 
@@ -32,12 +36,13 @@ Required top-level values:
 
 | Key | Meaning |
 |---|---|
-| `schemaVersion` | Integer `1` |
-| `deployDir`, `composeFile`, `checkpointDir`, `openclawConfigDir`, `cronDb` | Existing absolute paths on the host |
+| `schemaVersion` | Integer `2` |
+| `deployDir`, `composeFiles`, `activeImageFile`, `checkpointDir`, `openclawConfigDir`, `cronDb`, `recoveryLock` | Existing absolute paths on the host; Compose files are ordered and the lock is the host's existing recovery lock |
+| `runtimeMetadataFiles`, `extraHostFiles` | Arrays (empty when none) of absolute regular-file paths, including runtime/image-selection metadata and operator-selected files needed to reconstruct the deployment |
 | `projectName` | The reviewed Compose project |
-| `containers` | Exact `app`, `operator`, `kometa`, and `database` container names |
+| `containers` | Exact `app`, `operator`, `kometa`, `gateway`, and `database` container names |
 | `services` | Compose service names `app` and `migration`; `operator` is required when the release signs an operator image |
-| `database` | Exact database `name` (verified against the database container's `POSTGRES_DB`), dump `user` (verified against the live database owner), reviewed administrative `adminUser`, absolute `dataDir` in the disposable DB container, explicit `restoreTmpfsSize`, and `restoreRoles` needed by the dump (including `user`) |
+| `database` | Exact database `name` (verified against `POSTGRES_DB`), application login `user`, database `owner`, reviewed administrative `adminUser`, absolute disposable-container `dataDir`, `restoreTmpfsSize`, `restoreMemoryLimit`, and `restoreRoles` needed by the dump (including app login and owner unless owner is admin) |
 | `images.appRepository`, `images.operatorRepository` | Local repository refs used to tag the signed image digests |
 | `images.archiveHelper` | Already-loaded immutable `name@sha256:<digest>` image used only to archive/restore Docker named volumes in disposable containers |
 | `releaseTrust.manifestUrl`, `releaseTrust.repository`, `releaseTrust.publicKeySha256` | Signed release URL, canonical `github.com/OWNER/REPOSITORY`, and SHA-256 pin of the trusted Ed25519 public key file |
@@ -58,6 +63,15 @@ Required top-level values:
 ]
 ```
 
+The active-image file is a Compose services override. The recovery lock path
+must be the same exclusive lock used by other host recovery operations.
+Runtime metadata and `extraHostFiles` must include every reviewed file needed to
+reconstruct Compose/runtime selection, including operator-selected external
+files; each is archived with its path, mode, owner/group IDs and SHA-256.
+The deployment config itself, ordered Compose inputs, and active-image selection
+are included automatically. These are stored only in the private checkpoint,
+not in the repository.
+
 The shared Kometa mapping must be populated from the actual reviewed deployment;
 the script refuses an empty or mismatched mapping. The app mount inventory must
 contain exactly these writable destinations. Bind mounts and named volumes are
@@ -77,23 +91,32 @@ scripts/full-checkpoint-deploy checkpoint \
   pre-v5.122.1 --yes
 ```
 
-The script validates Compose and the exact mount inventory, checks Kometa's
-shared mount identities, stops app/operator/Kometa, verifies those containers
-are stopped, confirms no remaining running container has write access to the
-checkpointed storage (including overlapping bind subdirectories), runs an
-`lsof` positive control and confirms no host process has files open under the
-bind, OpenClaw config or cron sources, checks the
-live database container's configured database name and actual database owner,
-and rejects any other running container with writable mounts overlapping the
-OpenClaw config or cron database sources. It also requires zero active
-PostgreSQL client queries and open client transactions at the dump boundaries.
-It records app/operator/Kometa/database image archives and verifies each Docker-save
-config ID, dumps the configured PostgreSQL database and verifies its dump list,
-archives each writable destination (including named volumes), saves OpenClaw
-configuration, and takes a consistent SQLite online backup with an integrity
-check. SHA-256 values for every archive and dump are stored in the checkpoint
-manifest. Standalone checkpoint mode starts the three stopped writers after
-the manifest is durably written.
+The script validates normal Compose config and the exact mount inventory,
+checks Kometa's shared mounts and Gateway's writable native-config mount, then
+stops app/operator/Kometa/Gateway and verifies each is stopped. It confirms no
+other running container can write the protected mounts/config/metadata, and
+uses file-aware `lsof` controls to reject host processes with open files in
+binds, named-volume mountpoints, OpenClaw config, cron or deployment inputs.
+For the database snapshot it disconnects the database container from every
+reviewed Docker network, verifies it is isolated, terminates remaining client
+sessions, then keeps it isolated through all snapshot capture. It restores the
+same network aliases and static addresses in a `finally` path and verifies the
+attachments before restarting writers. Host/container-network database modes
+and network metadata the script cannot restore exactly fail closed.
+
+It verifies database name, actual owner and system identifier; saves and
+validates app/operator/Kometa/Gateway/database image archives; dumps PostgreSQL
+as the reviewed admin and checks the dump list; archives all six writable
+destinations (including named volumes); saves OpenClaw configuration and a
+WAL-consistent SQLite online backup with an integrity check; and archives the
+reviewed deployment files with path, mode, owner/group IDs and per-file hashes.
+SHA-256 values for every archive and dump are recorded in the private manifest.
+Standalone checkpoint mode starts the stopped writers only after the complete
+manifest is written and the database network is restored.
+Before stopping production writers, it creates a uniquely named disposable
+Docker volume, exercises the pinned helper's extraction and archive commands,
+checks the marker's recovered bytes, and verifies that the test volume was
+removed.
 
 ### Verify restore readiness in disposable targets
 
@@ -104,15 +127,16 @@ scripts/full-checkpoint-deploy restore-dry-run \
 ```
 
 This checks every recorded hash, validates the uncompressed Docker-save tar
-archives and the compressed mount/config/cron archives, loads the saved images,
-extracts archived files only beneath a temporary directory, integrity-checks
-the restored cron database, confirms the checkpoint database name, owner and
-system identifier match the reviewed live database, and restores the PostgreSQL
-dump into a new `--network none` disposable container using the saved database image and
-reviewed restore roles. Its temporary data filesystem is limited by the
-reviewed `database.restoreTmpfsSize` value and the container is removed on exit.
-This does not write to the live database, live mounts, config, or SQLite
-database.
+archives and the compressed mount/config/cron/deployment archives, and extracts
+all checkpointed files only beneath a temporary directory. It verifies
+deployment-file hashes, modes and ownership, integrity-checks the restored cron
+database, confirms database name/owner/system ID against the reviewed live
+database, and restores the PostgreSQL dump into a `--network none` disposable
+container. The exact saved image identities must already be available locally;
+the dry-run does not load images into the host daemon. The disposable container
+uses a one-time password file, explicit memory/tmpfs bounds rechecked against
+currently available memory, `--rm`, and verified cleanup. It does not write to
+live database/mount/config/SQLite state.
 
 ### Verify signed assets, checkpoint, migrate and deploy
 
@@ -127,24 +151,20 @@ scripts/full-checkpoint-deploy deploy \
 ```
 
 Omit `--operator-archive` only when the signed manifest does not contain an
-operator asset. The script checks the public-key pin, signed manifest, release
-repository, archive byte counts, SHA-256 values and the signed exported-image
-IDs before stopping writers. It creates the checkpoint while leaving the
-writers stopped, and runs the same disposable restore dry-run before loading
-the signed release images. The publisher image identity and exported archive
-identity may differ; the script requires and verifies the signed
-`archive.image` value. If the manifest requires migration, it runs the configured migration
-argv via the reviewed Compose project/service with `--rm --no-deps` and a
-unique one-off name. It then uses a temporary Compose override to select the
-verified image references and recreates only the configured app service (and
-operator service when that release includes an operator image), with
-`--no-deps --no-build`. It checks the running app image ID and package version
-against the signed release and the operator image ID when applicable, then
-starts/verifies operator and Kometa. If migration or deployment fails, the
-script does not restore. It leaves the app stopped after an unverified
-post-migration attempt, leaves the operator stopped, starts only Kometa and
-reports the failure for manual recovery. It does not start an unverified
-operator image or attempt a rollback.
+operator asset. The script checks the pinned public key, signed manifest, repository, archive
+byte counts, hashes and exported-image IDs before stopping writers. It creates
+the checkpoint while leaving writers stopped, then runs the disposable restore
+dry-run before loading signed release images. The publisher image identity and
+exported archive identity may differ; it verifies the signed `archive.image`.
+It writes the signed app/operator refs into the checkpointed active-image
+selection and verifies that an ordinary Compose config resolves to those refs;
+the selection persists after the script exits. A required migration runs via
+the reviewed Compose service with `--rm --no-deps` and a unique one-off name.
+It recreates only the configured app and signed operator services with
+`--no-deps --no-build`, verifies the running image IDs and app package version,
+then starts and verifies operator, Kometa and Gateway. If selection, migration
+or deployment fails, it does not restore and leaves writers stopped for manual
+recovery; no unverified operator is started.
 
 There is intentionally no rollback command. The restore dry-run establishes
 that a human has a validated checkpoint available; it never replaces
