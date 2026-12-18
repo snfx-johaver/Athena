@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { assertModelSources } = require('../integrations/openclaw/frost-core/model-sources.cjs');
+const { assertGlobalModelMode, assertModelSources } = require('../integrations/openclaw/frost-core/model-sources.cjs');
 const { configureV4 } = require('../integrations/openclaw/frost-core/v4.cjs');
 
 const forbidden = /ollama|:\s*11434\b|\b[\w-]*port["']?\s*[:=]\s*["']?11434\b/i;
@@ -231,17 +231,25 @@ function assertRetirementInputs(config, options, composePaths, envPaths, inputPa
 
 function check(root = path.resolve(__dirname, '..'), configPath, optionsPath, retirement) {
   assertControls();
+  const checkConfig = (config, options = {}) => {
+    if (options.mode !== undefined) {
+      if (options.modelSources && Object.keys(options.modelSources).length) {
+        throw new Error('Select global mode without per-agent model source settings');
+      }
+      assertGlobalModelMode(config, options.mode);
+    } else assertModelSources(config, options.modelSources);
+  };
   if (configPath) {
     if (retirement) {
       const config = readRetirementJson(configPath);
       const options = optionsPath ? readRetirementJson(optionsPath) : null;
       assertRetirementInputs(config, options, retirement.compose, retirement.env, retirement.inputs,
         retirement.retiredEndpointSource);
-      try { assertModelSources(config.value, options?.value?.modelSources); }
+      try { checkConfig(config.value, options?.value); }
       catch { throw new Error('Invalid private model-source configuration'); }
     } else {
       const options = optionsPath ? readPrivateJson(optionsPath) : {};
-      assertModelSources(readPrivateJson(configPath), options.modelSources);
+      checkConfig(readPrivateJson(configPath), options);
     }
   }
   const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],

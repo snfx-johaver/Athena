@@ -90,14 +90,14 @@ async function offlineControls() {
     embeddingUrl: 'http://127.0.0.1:8083/v1', frontierModel: 'github-copilot/gpt-5.3-codex',
     modelCatalogs: { forge: { models: [{ key: 'github-copilot/gpt-5.3-codex', available: true }] } } };
   const local = configureV4(source, options);
-  assert.equal(Object.keys(local.agents.entries).length, 13);
+  assert.equal(Object.keys(local.agents.entries).length, 8);
   assert.equal(Object.keys(source.agents.entries).length, 7, 'source must not be mutated');
   assert.deepEqual(local.agents.entries['frost-voice'].tools, {
-    allow: [], deny: ['*'], codeMode: { enabled: false },
+    allow: ['sessions_spawn'], codeMode: { enabled: false },
   });
   assert.deepEqual(local.agents.entries['frost-mind'].subagents.allowAgents,
     ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
-  assert(local.agents.entries.hearth.tools.allow.includes('media__get_library'));
+  assert(!local.agents.entries.hearth.tools.allow.includes('media__get_library'));
   assert.deepEqual(local.agents.entries.grid.skills, ['security', 'voice-quality']);
   assert.equal(local.agents.entries.forge.model.primary, options.frontierModel);
   assert.equal(local.agents.entries['frost-voice'].thinkingDefault, 'off');
@@ -109,8 +109,8 @@ async function offlineControls() {
   assert.equal(local.models.providers.llama.models[0].compat.thinkingFormat, 'qwen-chat-template');
   assert.equal(local.plugins.entries['snfx-board-publisher'].config.greetingModelRouting, false);
   assert.equal(local.agents.defaults.subagents.thinking, 'off');
-  assert.deepEqual(local.agents.entries['frost-mind'].tools.byProvider['llama-voice'], { deny: ['*'] });
-  assert.throws(() => configureV4(local, { ...options, mode: 'frontier' }));
+  assert.equal(configureV4(local, { ...options, mode: 'frontier' }).agents.entries.grid.model.primary,
+    options.frontierModel);
   assert.throws(() => configureV4(source, { ...options, mode: 'auto' }));
   const { frostSpawnPolicy, frostEffectPolicy } = await import(pathToFileURL(path.join(__dirname, '..', 'snfx-board-publisher', 'v4-policy.mjs')));
   const event = { toolName: 'sessions_spawn', params: { agentId: 'frost-mind', context: 'isolated', task: 'Explain the sky' } };
