@@ -27,7 +27,6 @@ function createTarget(source, { runtimeRoot, guidance, useGenericGuidance = fals
     throw new Error('Supply both bounded complete guidance files');
   }
   for (const [id, entry] of Object.entries(config.agents.entries)) {
-    if (id === 'main' || Object.hasOwn(MERGED_OWNERS, id)) continue;
     entry.workspace = `${runtimeRoot}/workspaces/${id}`;
     const root = `workspaces/${id}`;
     const persona = PERSONAS.find(persona => persona.id === id);
