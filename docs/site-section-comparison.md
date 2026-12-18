@@ -16,6 +16,35 @@ Other top-level document keys are preserved as a third document projection.
 Neither adding these components to a page count nor counting template cards
 establishes the owner's requested 16 surface identities.
 
+### Sixteen-label reference map
+
+The [sample-site screenshot](https://github.com/snfx-johaver/Athena/issues/624#issuecomment-7721364699)
+shows these 16 navigation labels. It is not a production identity manifest:
+each label-to-current-instance association below remains unverified. Candidate
+keys describe source contracts, not proof that the label identifies that key.
+Where a label refers to a saved page, its shared dependencies include
+`content.json:sections[id]`, module selection and presentation/assets. A
+captured shared projection is not a per-label or complete preservation pass.
+
+| Sample label | Candidate source or identity | Coverage gap |
+| --- | --- | --- |
+| ADMIN | `/admin`; `public/admin/index.html`, `public/js/admin.js`; `admin_users.id` | Label-to-route or section unknown; account/security and mixed-secret settings excluded |
+| FROST AI | `/frost`; `public/js/frost/Frost.js`; `frost_widget_layouts.owner_id` | Label-to-route or section unknown; layouts, chat and native runtime not compared |
+| ABOUT | Built-in `sections[id=about]`, about photo | Label mapping unknown; media can be unavailable |
+| BLOG | Built-in `sections[id=blog]`; `blog_posts.id` and selected image metadata | Label mapping unknown; opaque metadata and external media excluded |
+| SYSTEMS | Built-in `sections[id=infra].links` | Label mapping unknown; live infrastructure external |
+| GALLERY | Editable `template=gallery` and referenced uploads | Label/template mapping unknown; asset bytes can be unavailable |
+| CONTACT | Built-in `sections[id=contact]` and links | Label mapping unknown; separate from Communication contacts |
+| TINYTUBEQR | Built-in `sections[id=tubeqr]`; `short_links.slug` | Label mapping unknown; downloads root and external providers may be unavailable |
+| SECURITY | Candidate `public/js/account-security.js`; `admin_account_security.user_id`, `admin_passkeys.credential_id` | Independent identity unresolved; credentials and security tables never read |
+| HOME | Candidate `template=heart`, Home Assistant / UniFi | Label/template mapping unknown; devices external and widget settings mixed-secret |
+| BUILD | Candidate saved section; `template=forge`, `public/js/frost/forgeBoard.js` | Label/template mapping unresolved; native runtime and opaque board payloads excluded |
+| COMMUNICATION | Communication parent and grouped children; `communication_sources.id`, `communication_messages.id` and related composite keys | Label mapping unknown; provider/native state, account envelopes, journal and opaque payloads excluded |
+| SOCIAL | Built-in `sections[id=social]`; `social_posts.id`, `social_accounts.id`, `publish_logs.id` | Label mapping unknown; tokens, opaque metadata and providers excluded |
+| BOARDS | Candidate `template=command`; `frost_agents.key`, `frost_boards.id`, `athena_board_publications.id` | Label mapping unknown; board payloads and native runtime excluded |
+| MEDIA | Candidate `template=kometa` and separator-poster files | Label mapping unknown; mixed-secret Kometa config, jobs and providers excluded |
+| GRID | Candidate `template=architecture`; `instance_settings(system,architecture)` selected leaves | Label mapping unknown; live topology, telemetry and endpoint values excluded |
+
 `lib/siteSurfaceSources.js` is the explicit projection contract: each source
 names its storage identity, exact allowed columns/JSON leaves, and source
 file. Its map is private because saved IDs are instance data. A mapped row
@@ -67,7 +96,11 @@ only; non-media entries are counted as excluded without reading their values.
 Referenced local media URLs, HTML `src`/`poster`/`srcset`, CSS `url(...)`, and
 navigation defaults are resolved under `PUBLIC_ROOT`. Missing/external assets
 are explicit; traversal, symlinks, hardlinks, non-media paths and files changing
-during a read fail capture. Remote assets are never fetched.
+during a read fail capture. Built-in aliases resolve to their actual served
+target bytes using the application's `builtInAssetAliases.js`; the input copy's
+alias contract must match the comparison tool or capture fails explicitly.
+Embedded data URLs are fingerprinted offline. Remote URLs are never fetched:
+matching URL references show only reference equality, not remote-byte equality.
 
 `PUBLIC_ROOT` and the script's repository must belong to the same input copy.
 The exporter fingerprints the actual rendering/storage source files in that
