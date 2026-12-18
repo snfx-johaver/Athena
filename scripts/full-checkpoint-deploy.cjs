@@ -189,10 +189,6 @@ function readConfig(file) {
       || !Array.isArray(value.database.writerContainers) || !value.database.writerContainers.length
       || value.database.writerContainers.some(container => !writerContainers({ containers: value.containers }).includes(container))
       || !value.database.writerContainers.includes(value.containers.app)
-      || !Array.isArray(value.database.writerUsers) || !value.database.writerUsers.length
-      || value.database.writerUsers.some(role => typeof role !== 'string'
-        || !/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(role))
-      || !value.database.writerUsers.includes(value.database.user)
       || !Array.isArray(value.database.restoreRoles)
       || new Set(value.database.restoreRoles).size !== value.database.restoreRoles.length
       || value.database.restoreRoles.some(role => typeof role !== 'string'
@@ -454,20 +450,88 @@ function waitForDatabaseDrain(cfg, timeoutMs = 60000, stableMs = 3000, dockerCom
   die('Database client sessions did not drain; no session was terminated or disconnected');
 }
 
+function ipAddressValue(address) {
+  const version = net.isIP(address);
+  if (version === 4) {
+    return address.split('.').reduce((value, octet) => (value << 8n) | BigInt(octet), 0n);
+  }
+  if (version !== 6) die('Writer fence requires valid IPv4 or IPv6 addresses');
+  let expanded = address;
+  if (expanded.includes('.')) {
+    const separator = expanded.lastIndexOf(':');
+    const octets = expanded.slice(separator + 1).split('.').map(Number);
+    const high = ((octets[0] << 8) | octets[1]).toString(16);
+    const low = ((octets[2] << 8) | octets[3]).toString(16);
+    expanded = `${expanded.slice(0, separator + 1)}${high}:${low}`;
+  }
+  const halves = expanded.split('::');
+  if (halves.length > 2) die('Writer fence received an invalid IPv6 address');
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - left.length - right.length;
+  if ((halves.length === 1 && missing !== 0) || (halves.length === 2 && missing < 1)) {
+    die('Writer fence received an invalid IPv6 address');
+  }
+  return [...left, ...Array(missing).fill('0'), ...right]
+    .reduce((value, group) => (value << 16n) | BigInt(`0x${group}`), 0n);
+}
+
+function ipAddressString(value, version) {
+  if (version === 4) {
+    return [24n, 16n, 8n, 0n].map(shift => Number((value >> shift) & 255n)).join('.');
+  }
+  const groups = [];
+  for (let shift = 112n; shift >= 0n; shift -= 16n) {
+    groups.push(((value >> shift) & 65535n).toString(16));
+  }
+  return groups.join(':');
+}
+
+function cidrContainsAddress(address, cidr) {
+  const [network, prefixText] = cidr.split('/');
+  const version = net.isIP(address);
+  if (!version || net.isIP(network) !== version || !/^\d+$/.test(prefixText || '')) return false;
+  const width = version === 4 ? 32 : 128;
+  const prefix = Number(prefixText);
+  if (prefix < 0 || prefix > width) return false;
+  const shift = BigInt(width - prefix);
+  return (ipAddressValue(address) >> shift) === (ipAddressValue(network) >> shift);
+}
+
+function complementCidrs(addresses, version) {
+  const width = version === 4 ? 32 : 128;
+  const allowed = [...new Set(addresses.map(address => ipAddressValue(address).toString()))]
+    .map(BigInt).sort((left, right) => left < right ? -1 : left > right ? 1 : 0);
+  const networks = [];
+  function visit(prefix, depth, blocked) {
+    if (!blocked.length) {
+      const network = prefix << BigInt(width - depth);
+      networks.push(`${ipAddressString(network, version)}/${depth}`);
+      return;
+    }
+    if (depth === width) return;
+    const bit = 1n << BigInt(width - depth - 1);
+    const left = [], right = [];
+    for (const value of blocked) ((value & bit) === 0n ? left : right).push(value);
+    visit(prefix << 1n, depth + 1, left);
+    visit((prefix << 1n) | 1n, depth + 1, right);
+  }
+  visit(0n, 0, allowed);
+  return networks;
+}
+
 function writerFenceContent(cfg, addresses = []) {
-  const lines = [];
+  const allowed = { 4: [], 6: [] };
   for (const address of [...new Set(addresses)]) {
     const [ip, prefix] = address.split('/');
-    const maxPrefix = net.isIP(ip) === 4 ? 32 : net.isIP(ip) === 6 ? 128 : 0;
-    if (!maxPrefix || Number(prefix) !== maxPrefix) die('Writer fence requires exact container IP addresses');
-    for (const user of cfg.database.writerUsers) {
-      lines.push(`host ${cfg.database.name} ${user} ${address} trust`);
-    }
+    const version = net.isIP(ip);
+    const width = version === 4 ? 32 : version === 6 ? 128 : 0;
+    if (!width || Number(prefix) !== width) die('Writer fence requires exact container IP addresses');
+    allowed[version].push(ip);
   }
-  lines.push(
-    `host ${cfg.database.name} all 0.0.0.0/0 reject`,
-    `host ${cfg.database.name} all ::/0 reject`,
-  );
+  const lines = [4, 6].flatMap(version =>
+    complementCidrs(allowed[version], version).map(cidr =>
+      `host ${cfg.database.name} all ${cidr} reject`));
   return `${lines.join('\n')}\n`;
 }
 
@@ -482,10 +546,11 @@ function writeDatabaseFile(cfg, file, bytes, metadata) {
   run('docker', [...baseArgs, 'mv', '-f', tempFile, file]);
 }
 
-function reloadWriterFence(cfg, fence, expectedRules) {
+function reloadWriterFence(cfg, fence, expectedRules, allowedAddresses = [], verifyEnforcement = true) {
   if (databaseQuery(cfg, 'SELECT pg_reload_conf();', 'postgres') !== 't') {
     die('PostgreSQL did not confirm writer-fence reload');
   }
+  // This view checks the on-disk syntax; a live TCP probe below verifies enforcement.
   const escapedPath = fence.includePath.replaceAll("'", "''");
   const deadline = Date.now() + 5000;
   let errors, rules;
@@ -507,9 +572,10 @@ function reloadWriterFence(cfg, fence, expectedRules) {
   if (rules !== String(expectedRules)) {
     die(`PostgreSQL writer-fence rule count mismatch (found ${rules}, expected ${expectedRules})`);
   }
+  if (verifyEnforcement) verifyWriterFenceEnforced(cfg, allowedAddresses);
 }
 
-function installDatabaseWriterFence(cfg) {
+function installDatabaseWriterFence(cfg, { verifyEnforcement = true } = {}) {
   const hbaPath = databaseQuery(cfg, 'SHOW hba_file;', 'postgres');
   if (!/^\/[A-Za-z0-9._/-]+$/.test(hbaPath)) die('PostgreSQL HBA path is not a safe absolute path');
   const metadataText = docker(['exec', '-u', '0:0', cfg.containers.database, 'stat', '-c',
@@ -543,7 +609,7 @@ function installDatabaseWriterFence(cfg) {
       fence.original,
     ]);
     writeDatabaseFile(cfg, hbaPath, updatedHba, fence.metadata);
-    reloadWriterFence(cfg, fence, 2);
+    reloadWriterFence(cfg, fence, 2, [], verifyEnforcement);
     return fence;
   } catch (error) {
     try {
@@ -555,17 +621,46 @@ function installDatabaseWriterFence(cfg) {
   }
 }
 
-function updateDatabaseWriterFence(cfg, fence, addresses) {
-  writeDatabaseFile(cfg, fence.includePath, Buffer.from(writerFenceContent(cfg, addresses)),
+function updateDatabaseWriterFence(cfg, fence, addresses, { verifyEnforcement = true } = {}) {
+  const contents = writerFenceContent(cfg, addresses);
+  writeDatabaseFile(cfg, fence.includePath, Buffer.from(contents),
     { ...fence.metadata, mode: 0o600 });
-  reloadWriterFence(cfg, fence, new Set(addresses).size * cfg.database.writerUsers.length + 2);
+  reloadWriterFence(cfg, fence, contents.trimEnd().split('\n').length, addresses, verifyEnforcement);
+}
+
+function inspectContainerNetworks(container) {
+  return JSON.parse(docker(['inspect', '--format', '{{json .NetworkSettings.Networks}}', container]));
+}
+
+function databaseNetworkAddresses(cfg) {
+  const networks = inspectContainerNetworks(cfg.containers.database);
+  const addresses = Object.values(networks || {}).flatMap(network =>
+    [network.IPAddress, network.GlobalIPv6Address].filter(Boolean));
+  return [...new Set(addresses)];
+}
+
+function verifyWriterFenceEnforced(cfg, allowedAddresses) {
+  const allowed = new Set(allowedAddresses.map(address => address.split('/')[0]));
+  const candidates = [...new Set(['127.0.0.1', '127.0.0.2', '::1', ...databaseNetworkAddresses(cfg)])]
+    .filter(address => !allowed.has(address));
+  if (!candidates.length) die('No unallowlisted database address is available to verify the writer fence');
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    for (const address of candidates) {
+      const probe = spawnSync('docker', ['exec', cfg.containers.database, 'psql', '-X',
+        '-h', address, '-U', cfg.database.user, '-d', cfg.database.name, '-At', '-w',
+        '-c', 'SELECT 1;'], { encoding: 'utf8', timeout: 10000 });
+      if (probe.error) die('Unable to verify live PostgreSQL writer-fence behavior');
+      if (probe.status !== 0 && /pg_hba\.conf rejects connection/i.test(probe.stderr || '')) return;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+  die('PostgreSQL did not enforce the writer fence on a live TCP connection after reload');
 }
 
 function containerDatabaseAddresses(cfg, container) {
-  const databaseNetworks = JSON.parse(docker(['inspect', '--format',
-    '{{json .NetworkSettings.Networks}}', cfg.containers.database]));
-  const containerNetworks = JSON.parse(docker(['inspect', '--format',
-    '{{json .NetworkSettings.Networks}}', container]));
+  const databaseNetworks = inspectContainerNetworks(cfg.containers.database);
+  const containerNetworks = inspectContainerNetworks(container);
   const addresses = [];
   for (const [network, database] of Object.entries(databaseNetworks || {})) {
     const client = containerNetworks?.[network];
@@ -1576,6 +1671,7 @@ module.exports = {
   validateTarEntryPaths, extractTarSafely, persistActiveImageSelection,
   archiveDeploymentFiles, restoreDryRun, dbQuiescence,
   assertNoActiveDatabaseTransactions, waitForDatabaseDrain, writerFenceContent,
+  cidrContainsAddress,
   installDatabaseWriterFence, updateDatabaseWriterFence, restoreDatabaseWriterFence,
   containerDatabaseAddresses, verifyNoOtherWriters,
   writerContainers, captureWriterStates, restoreWriterStates, stopContainerGracefully,

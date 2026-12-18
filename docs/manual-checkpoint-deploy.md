@@ -43,7 +43,7 @@ Required top-level values:
 | `projectName` | The reviewed Compose project |
 | `containers` | Exact `app`, `operator`, `kometa`, `gateway`, and `database` container names |
 | `services` | Compose service names `app` and `migration`; `operator` is required when the release signs an operator image |
-| `database` | Exact database `name` (verified against `POSTGRES_DB`), application login `user`, database `owner`, reviewed administrative `adminUser`, exact `writerContainers` and `writerUsers` allowed during deployment, absolute disposable-container `dataDir`, `restoreTmpfsSize`, `restoreMemoryLimit`, and `restoreRoles` needed by the dump (including app login and owner unless owner is admin) |
+| `database` | Exact database `name` (verified against `POSTGRES_DB`), application login `user`, database `owner`, reviewed administrative `adminUser`, exact `writerContainers` allowed during deployment, absolute disposable-container `dataDir`, `restoreTmpfsSize`, `restoreMemoryLimit`, and `restoreRoles` needed by the dump (including app login and owner unless owner is admin) |
 | `images.appRepository`, `images.operatorRepository` | Local repository refs used to tag the signed image digests |
 | `images.archiveHelper` | Already-loaded immutable `name@sha256:<digest>` image used only to archive/restore Docker named volumes in disposable containers |
 | `releaseTrust.manifestUrl`, `releaseTrust.repository`, `releaseTrust.publicKeySha256` | Signed release URL, canonical `github.com/OWNER/REPOSITORY`, and SHA-256 pin of the trusted Ed25519 public key file |
@@ -166,11 +166,13 @@ exported archive identity may differ; it verifies the signed `archive.image`.
 It writes the signed app/operator refs into the checkpointed active-image
 selection and verifies that an ordinary Compose config resolves to those refs;
 the selection persists after the script exits. A required migration runs inside a uniquely named, disposable Compose runner.
-The HBA fence allows only that runner's exact shared-network IP while migration
-executes; it then returns to deny-all. Deployment starts only the reviewed app
-and operator, obtains their exact Docker-network addresses, and allows only the
-configured `writerContainers` and `writerUsers` while verifying health and
-image identities. The original HBA file is restored only after the app,
+The HBA fence rejects every TCP source except that runner's exact shared-network
+IP while migration executes; the allowlisted IP continues through the original
+HBA rules and authentication unchanged. The fence then returns to deny-all.
+Deployment starts only the reviewed app and operator, obtains their exact
+Docker-network addresses, and rejects all other source addresses while
+verifying health and image identities. It never adds a trust rule or otherwise
+weakens authentication. The original HBA file is restored only after the app,
 operator, Kometa and Gateway are verified. If selection, migration or
 deployment fails, the fence stays closed and writers remain stopped for manual
 recovery; no unverified operator is started. Any client not listed in the

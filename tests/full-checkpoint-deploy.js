@@ -15,7 +15,7 @@ const {
   assertNoActiveDatabaseTransactions, installDatabaseWriterFence,
   updateDatabaseWriterFence, restoreDatabaseWriterFence,
   parseLsofPids, lsofArguments, archiveMount, verifyNamedVolumeArchive,
-  stopContainerGracefully,
+  stopContainerGracefully, cidrContainsAddress,
 } = require('../scripts/full-checkpoint-deploy.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-checkpoint-test-'));
@@ -125,7 +125,6 @@ function makeConfig(root) {
       restoreMemoryLimit: '1g',
       restoreRoles: ['athena', 'postgres'],
       writerContainers: ['app-test'],
-      writerUsers: ['athena'],
     },
     images: {
       appRepository: 'example.test/athena/app',
@@ -193,6 +192,19 @@ function writeCheckpoint(dir) {
   return { manifest, files };
 }
 
+function waitForDisposablePsql(args, outcome, description) {
+  const deadline = Date.now() + 10000;
+  let lastResult;
+  while (Date.now() < deadline) {
+    lastResult = spawnSync('docker', args, { encoding: 'utf8', timeout: 30000 });
+    if (lastResult.error) throw lastResult.error;
+    if (outcome(lastResult)) return lastResult;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+  throw new Error(`Disposable PostgreSQL control did not reach expected state: ${description}; ` +
+    `${(lastResult?.stderr || '').trim()}`);
+}
+
 function runLinuxDockerControls(paths) {
   const image = 'postgres:16';
   execFileSync('docker', ['info', '--format', '{{.ServerVersion}}'], { encoding: 'utf8' });
@@ -222,7 +234,8 @@ function runLinuxDockerControls(paths) {
     createAttempted = true;
     execFileSync('docker', ['run', '-d', '--rm', '--network', 'none', '--name', container,
       '-e', 'POSTGRES_USER=postgres', '-e', 'POSTGRES_DB=athena',
-      '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', image], { encoding: 'utf8' });
+      '-e', 'POSTGRES_PASSWORD=postgres-control-password',
+      '-e', 'POSTGRES_HOST_AUTH_METHOD=scram-sha-256', image], { encoding: 'utf8' });
     let ready = false;
     for (let attempt = 0; attempt < 120 && !ready; attempt++) {
       try {
@@ -237,7 +250,8 @@ function runLinuxDockerControls(paths) {
     try {
       execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres', '-d', 'athena',
         '-v', 'ON_ERROR_STOP=1', '-c',
-        'CREATE ROLE athena; CREATE TABLE checkpoint_control (id integer PRIMARY KEY); INSERT INTO checkpoint_control VALUES (1);'],
+        "CREATE ROLE athena LOGIN PASSWORD 'athena-control-password'; " +
+          'CREATE TABLE checkpoint_control (id integer PRIMARY KEY); INSERT INTO checkpoint_control VALUES (1);'],
       { stdio: 'pipe' });
     } catch (error) {
       throw new Error(`Disposable PostgreSQL fixture setup failed: ${error.stderr?.toString('utf8').trim() || error.message}`);
@@ -246,19 +260,34 @@ function runLinuxDockerControls(paths) {
       '-d', 'athena', '-At', '-c', 'SELECT system_identifier::text FROM pg_control_system();'],
     { encoding: 'utf8' }).trim();
     assert.match(systemIdentifier, /^\d+$/, 'disposable database system identifier is measured');
+    const psql = ['psql', '-X', '-h', '127.0.0.1', '-U', 'athena', '-d', 'athena',
+      '-At', '-w', '-c', 'SELECT 1;'];
+    const originalAuth = spawnSync('docker', ['exec', container, ...psql],
+      { encoding: 'utf8', timeout: 30000 });
+    assert.notEqual(originalAuth.status, 0, 'disposable original HBA requires authentication');
+    assert.match(originalAuth.stderr || '', /no password supplied|password authentication failed/i);
+    assert.equal(execFileSync('docker', ['exec', '-e', 'PGPASSWORD=athena-control-password',
+      container, 'psql', '-X', '-h', '127.0.0.2', '-U', 'athena', '-d', 'athena',
+      '-At', '-w', '-c', 'SELECT 1;'], { encoding: 'utf8' }).trim(),
+    '1', 'disposable peer address can prove non-allowlisted rejection after reload');
+
     const fence = installDatabaseWriterFence(paths.config);
-    const blockedConnection = spawnSync('docker', ['exec', container, 'psql', '-X',
-      '-h', '127.0.0.1', '-U', 'athena', '-d', 'athena', '-At', '-c', 'SELECT 1;'],
-    { encoding: 'utf8', timeout: 30000 });
-    assert.notEqual(blockedConnection.status, 0, 'unlisted TCP clients are rejected by the writer fence');
-    assert.match(blockedConnection.stderr || '', /pg_hba\.conf/i);
+    waitForDisposablePsql(['exec', container, ...psql],
+      result => result.status !== 0 && /pg_hba\.conf rejects connection/i.test(result.stderr || ''),
+      'deny-all fence blocks new TCP clients after reload');
     updateDatabaseWriterFence(paths.config, fence, ['127.0.0.1/32']);
-    assert.equal(execFileSync('docker', ['exec', container, 'psql', '-X', '-h', '127.0.0.1',
-      '-U', 'athena', '-d', 'athena', '-At', '-c', 'SELECT 1;'], { encoding: 'utf8' }).trim(),
-    '1', 'the fence admits only the explicitly allowed writer address');
+    const allowlistedWithoutPassword = waitForDisposablePsql(['exec', container, ...psql],
+      result => result.status !== 0 && /no password supplied|password authentication failed/i.test(result.stderr || ''),
+      'allowlisted peer reaches the original authentication rule');
+    assert(!/pg_hba\.conf rejects connection/i.test(allowlistedWithoutPassword.stderr || ''),
+    'allowlisted peer is not rejected by the fence');
+    assert.equal(execFileSync('docker', ['exec', '-e', 'PGPASSWORD=athena-control-password',
+      container, ...psql], { encoding: 'utf8' }).trim(),
+    '1', 'allowlisted address succeeds with the original valid credential');
     restoreDatabaseWriterFence(paths.config, fence);
 
-    execFileSync('docker', ['exec', '-d', container, 'psql', '-X', '-h', '127.0.0.1',
+    execFileSync('docker', ['exec', '-d', '-e', 'PGPASSWORD=athena-control-password',
+      container, 'psql', '-X', '-h', '127.0.0.1',
       '-U', 'athena', '-d', 'athena', '-c', 'SELECT pg_sleep(3);'], { encoding: 'utf8' });
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
     assert.throws(() => assertNoActiveDatabaseTransactions(paths.config),
@@ -449,9 +478,21 @@ try {
   paths.config = readConfig(paths.configFile);
   assert.equal(paths.config.projectName, 'athena-test');
   const fenceRules = writerFenceContent(paths.config, ['172.30.0.4/32']);
-  assert.match(fenceRules, /host athena athena 172\.30\.0\.4\/32 trust/);
-  assert.match(fenceRules, /host athena all 0\.0\.0\.0\/0 reject/);
-  assert.match(fenceRules, /host athena all ::\/0 reject/);
+  assert.doesNotMatch(fenceRules, /\btrust\b/i, 'writer allowlisting never adds trust authentication');
+  assert(fenceRules.split(/\r?\n/).filter(Boolean).every(rule => /\breject$/.test(rule)),
+    'writer fence only rejects non-allowlisted addresses');
+  const rejectCidrs = fenceRules.split(/\r?\n/).filter(Boolean).map(rule => rule.split(/\s+/)[3]);
+  assert(!rejectCidrs.some(cidr => cidrContainsAddress('172.30.0.4', cidr)),
+    'allowlisted address falls through to the original HBA authentication rules');
+  assert(rejectCidrs.some(cidr => cidrContainsAddress('172.30.0.5', cidr)),
+    'adjacent non-allowlisted address is rejected');
+  const defaultFence = writerFenceContent(paths.config);
+  assert.match(defaultFence, /host athena all 0\.0\.0\.0\/0 reject/);
+  assert.match(defaultFence, /host athena all 0:0:0:0:0:0:0:0\/0 reject/);
+  const dualStackFence = writerFenceContent(paths.config, ['172.30.0.4/32', '2001:db8::1/128']);
+  const dualStackCidrs = dualStackFence.split(/\r?\n/).filter(Boolean).map(rule => rule.split(/\s+/)[3]);
+  assert(!dualStackCidrs.some(cidr => cidrContainsAddress('2001:db8::1', cidr)));
+  assert(dualStackCidrs.some(cidr => cidrContainsAddress('2001:db8::2', cidr)));
   assert.throws(() => writerFenceContent(paths.config, ['172.30.0.0/24']),
     /exact container IP addresses/);
   let activitySql = '';

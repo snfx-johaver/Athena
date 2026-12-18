@@ -879,11 +879,12 @@ PostgreSQL HBA fence, gracefully stops app/operator/Kometa/Gateway, and waits
 for every existing database client session to drain without force-disconnecting
 networks or terminating backends. It keeps unlisted TCP writers blocked through
 the complete checkpoint and deployment, allowing only exact reviewed Compose
-writer-container addresses during migration and verification. It includes the
-reviewed Compose inputs, active image selection and operator-selected host
-files in its private checkpoint. It has no automatic restore or rollback;
-failed migration/deploy leaves the database fence closed and writers stopped
-for operator-directed manual recovery.
+writer-container addresses during migration and verification while preserving
+the original PostgreSQL authentication rules. It includes the reviewed Compose
+inputs, active image selection and operator-selected host files in its private
+checkpoint. It has no automatic restore or rollback; failed migration/deploy
+leaves the database fence closed and writers stopped for operator-directed
+manual recovery.
 
 Host operation order:
 
