@@ -736,7 +736,8 @@ For a complete staged Nomic cutover, set `KEEPER_NOMIC_CUTOVER_CONFIRM=stage-all
 and `KEEPER_NOMIC_CUTOVER_QUIESCED=true`,
 `KEEPER_NOMIC_CUTOVER_CHECKPOINT_VERIFIED=true`, and
 `KEEPER_NOMIC_CUTOVER_CHECKPOINT_RECEIPT=<verified-checkpoint-id>` alongside the
-dedicated target variables and staging database variables, then run
+dedicated target variables and staging database variables. Set
+`KEEPER_NOMIC_PARITY_SAMPLES_FILE` to a private JSON artifact, then run
 `node scripts/keeper-nomic-cutover.js`. The checkpoint receipt value is an
 operator-supplied reference, not a credential; never put its artifact contents or
 private checkpoint paths in logs.
@@ -745,6 +746,21 @@ owner, reindexes all existing vector revisions (including historical and no-long
 active revisions) plus any active visible current revisions without source vectors,
 and continues across bounded batches. It retains legacy vectors, never activates
 the target, and does not change application settings.
+
+The parity artifact has shape
+`{"samples":[{"input":"<exact original model input>","embedding":[0.1,0.2]}]}`,
+with exactly **50 distinct inputs** and their retained baseline vectors, each
+matching the configured dimensions. Keep actual samples and vectors outside source
+and logs. Inputs must be nonempty, already trimmed and at most 8,000 UTF-16 code
+units so the shared embedding adapter sends the exact supplied input without
+truncation. Use representative original embedding inputs, not reconstructed
+summaries. The command regenerates every sample through the dedicated endpoint
+and requires **minimum cosine >= 0.9999**, not an average, before invoking any
+staging/database operation. Missing/malformed samples, invalid/zero vectors,
+provider failures or one below-threshold sample fail closed.
+The redacted parity receipt includes sample count, minimum, threshold, generation,
+dimensions and an artifact digest; it does not establish sample provenance or
+representativeness. Synthetic fixture parity is not real Nomic qualification.
 
 The read-only baseline inventory command is
 `node scripts/keeper-nomic-inventory.js` with
@@ -773,6 +789,8 @@ Activation and rollback-safe ordering:
    `KEEPER_NOMIC_CUTOVER_CONFIRM=stage-all-keepers` and
    `KEEPER_NOMIC_CUTOVER_QUIESCED=true`,
    `KEEPER_NOMIC_CUTOVER_CHECKPOINT_VERIFIED=true`, and the verified receipt ID.
+   Supply the private 50-sample parity artifact described above; retain the
+   passing parity receipt with the full coverage receipt.
    The command stages the full existing
    vector revision inventory plus active visible current revisions, continues
    past the normal 30-second batch budget, and rejects missing, unexpected,
