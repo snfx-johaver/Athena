@@ -6,6 +6,7 @@ cookie_file="${ATHENA_SESSION_COOKIE_FILE:?set ATHENA_SESSION_COOKIE_FILE to a p
 
 # This is not a browser login, cookie export, or credential creator. It uses
 # only a preexisting server-authorized session supplied by the operator.
+# It does not read a browser profile or emit prompts or credential values.
 if [[ ! -f "$cookie_file" || ! -r "$cookie_file" ]]; then
   echo "Private session cookie jar is unavailable." >&2
   exit 1

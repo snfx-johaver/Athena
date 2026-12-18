@@ -4370,6 +4370,7 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.timingLogs[0].preProviderRequestMs, 123);
     assert.strictEqual(outcome.timingLogs[0].promptEval.status, 'unavailable');
     assert.match(outcome.timingLogs[0].promptEval.reason, /does_not_report_separate/);
+    assert.match(outcome.timingLogs[0].promptEval.correlation, /controlled_single_inference_window/);
     assert.strictEqual(outcome.timingLogs[0].eval.status, 'unavailable');
     assert.match(outcome.timingLogs[0].eval.reason, /does_not_report_separate/);
     assert.strictEqual(outcome.timingLogs[0].providerProcessingMs, 456);
