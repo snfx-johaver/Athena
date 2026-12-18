@@ -54,13 +54,20 @@ uses only stock `memory_search` and `memory_get` as read-only sources, then
 submits cited proposals through the Keeper tool. If those stock tools are
 unavailable, the job must stop without trying transcripts, files, legacy
 memory writers or another source. Its native job tool allow-list contains those
-three tools plus `tool_search` and `tool_call`. **Keep the job disabled** until
-actual native denial of fact-writing tools, including deferred calls, is
-verified and the source and exclusion policy are proven safe under the
+three tools plus `tool_search` and `dispatch_action`. **Keep the job disabled** until
+actual full cron/Gateway denial of fact-writing tools is verified and the source
+and exclusion policy are proven safe under the
 production credential hard stop. This route requires `memory-core` to own the
 memory slot with search enabled and stock dreaming disabled. Apply additive
 `013_keeper_memory_review.sql` through normal startup and stage the complete
 v1.7.3 plugin before enabling the reviewed cron declaration.
+
+The synthetic `tests/fixtures/native-sdk-acceptance/keeper-cron-allowlist.mjs`
+probe passed in a disposable, network-disabled OpenClaw 2026.12.5 container.
+It invokes that image's native cron allow-list resolver, construction filter and
+deferred dispatcher: a wildcard admits the synthetic writer and the finite
+list rejects it. It does not exercise a complete Gateway cron turn, native
+plugin registration, production data or the actual deployed policy.
 
 With the previously inspected production configuration, the selected
 `knowledge` plugin does not declare `memory_search` or `memory_get`;

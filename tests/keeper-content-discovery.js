@@ -607,7 +607,7 @@ async function main() {
     const toolIndex = memoryReview.nativeArguments.indexOf('--tools');
     assert(toolIndex >= 0);
     assert.deepEqual(memoryReview.nativeArguments[toolIndex + 1].split(','), [
-      'memory_search', 'memory_get', 'keeper_memory_review_propose', 'tool_search', 'tool_call',
+      'memory_search', 'memory_get', 'keeper_memory_review_propose', 'tool_search', 'dispatch_action',
     ]);
     assert.match(nativeMemoryReviewMessage(), /memory_search, memory_get and keeper_memory_review_propose/);
     assert.match(nativeMemoryReviewMessage(), /daily-note paths matching memory\/YYYY-MM-DD\*\.md/);
