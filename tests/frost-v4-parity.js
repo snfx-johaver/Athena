@@ -252,9 +252,25 @@ function assertModelRouting() {
   const input = source();
   const config = configureV4(input, options);
   const main = effective(input.agents.entries.main, MAIN_PROVIDER);
-  const mind = new Set(effective(config.agents.entries['frost-mind'], MAIN_PROVIDER));
+  const mindEntry = config.agents.entries['frost-mind'];
+  const mind = new Set(effective(mindEntry, MAIN_PROVIDER));
   const missing = main.filter(name => !mind.has(name));
   assert.deepEqual(missing, [], `frost-mind lacks main's live-turn tools: ${missing.join(', ')}`);
+  assert.ok(Array.isArray(mindEntry.tools.allow), 'frost-mind remains an exact restrictive allowlist');
+  assert.equal(mindEntry.subagents.delegateToolsTo, undefined);
+  assert.ok(mind.has('hearth_assist'), 'frost-mind carries HEARTH authority into the child inheritance ceiling');
+  assert.ok(mindEntry.tools.byProvider[MAIN_PROVIDER].alsoAllow.includes('hearth_assist'),
+    'restrictive provider profiles retain the HEARTH inheritance carrier');
+  assert.equal(mindEntry.tools.byProvider[MAIN_PROVIDER].profile, 'minimal',
+    'the existing provider profile remains restrictive');
+  const deniedInput = source();
+  deniedInput.agents.entries.main.tools.byProvider[MAIN_PROVIDER].deny.push('hearth_assist');
+  const deniedMind = configureV4(deniedInput, options).agents.entries['frost-mind'];
+  assert.ok(deniedMind.tools.byProvider[MAIN_PROVIDER].deny.includes('hearth_assist'),
+    'an explicit provider denial remains in force');
+  assert.ok(!mind.has('future_new_mcp__unknown'), 'unknown future tools remain unavailable to frost-mind');
+  assert.ok(config.agents.entries.hearth.tools.allow.includes('hearth_assist'),
+    'HEARTH retains its delegated Home Assistant tool');
 
   const services = config.plugins.entries['microsoft-graph'].config.policy.services;
   for (const name of ['mail', 'calendar', 'todo']) {

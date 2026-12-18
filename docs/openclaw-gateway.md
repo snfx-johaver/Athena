@@ -200,6 +200,22 @@ context-window resolver, not merely an application label. Frontier input budgets
 also require the task supervisor's request admission; local server capacities
 are not frontier limits.
 
+Stock subagents inherit a restrictive requester's effective allowlist as their
+tool ceiling. `tools.subagents.tools.alsoAllow` cannot restore a tool already
+removed by that ceiling, and `delegateToolsTo` intentionally rejects
+restrictive requesters rather than widening them. The generated `frost-mind`
+allowlist and local-model provider allowance therefore carry `hearth_assist`
+through restrictive provider profiles into the inherited ceiling, while
+the wrapper itself fails closed unless its current native invocation belongs to
+HEARTH. HEARTH's child policy retains the wrapper, but unknown future tools and
+raw HA MCP names remain excluded by the parent's exact allowlist and the
+child's own exact allowlist.
+Run the no-I/O stock qualification with:
+
+```text
+node integrations/openclaw/frost-core/qualify-subagent-policy.cjs --native-root <installed-openclaw-root>
+```
+
 The stock subagent queue owns model scheduling. The publisher no longer
 registers an ATHENA model-admission handler or calls the
 `/api/frost/native-tasks/model-admissions` bridge. Its separate voice-profile

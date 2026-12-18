@@ -19,6 +19,16 @@ const SESSION_TOOLS = Object.freeze([
 const COMMON_TOOLS = ['keeper_semantic_search', 'keeper_entities_search', 'keeper_graph_traverse',
   'presentation_catalog', 'presentation_publish_board', 'presentation_present_widget',
   'web_search', 'web_fetch'];
+const DOMAIN_TOOLS = Object.freeze({
+  grid: ['infrastructure_inspect', 'frost_health_inspect', 'grid_finding_submit',
+    'unifi_network__read', 'unifi_network__manage', 'unifi_protect__read', 'unifi_protect__configure', 'unifi_camera_widget'],
+  hearth: ['hearth_assist', 'pulse_boards_refresh'],
+  atlas: ['envoy_queue_inspect', 'communication_read', 'messaging_draft', 'messaging_send',
+    'signal_history_read', 'outlook_mail_read', 'outlook_mail_write',
+    'outlook_calendar_read', 'outlook_calendar_write'],
+  nexus: ['nexus_brief_inspect'], forge: ['repository_inspect'],
+  keeper: ['keeper_board_snapshot', 'keeper_board_publish'],
+});
 
 function record(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`);
@@ -154,17 +164,19 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
         codeMode: { enabled: false } };
     } else {
       if (id === 'frost-mind') {
-        tools.allow = union([tools.allow, SESSION_TOOLS, ['ask_user']]);
-        tools.deny = tools.deny.filter(name => name !== 'group:sessions');
+        tools.allow = union([tools.allow, SESSION_TOOLS, ['ask_user', 'hearth_assist']]);
+        tools.deny = tools.deny.filter(name => !['group:sessions', 'hearth_assist'].includes(name));
         const mindProvider = tools.byProvider?.[localMind] || {};
         tools.byProvider = { ...tools.byProvider, 'llama-voice': { deny: ['*'] },
           [localVoice]: { deny: ['*'] },
           [localMind]: { ...mindProvider, alsoAllow: union([mindProvider.alsoAllow,
-            ['weather_inspect', 'outlook_calendar_read', 'presentation_present_widget']]) } };
+            ['weather_inspect', 'outlook_calendar_read', 'presentation_present_widget', 'hearth_assist']]) } };
       }
       else tools.deny = union([tools.deny, SESSION_TOOLS]);
-      if (id !== 'hearth') tools.deny = union([tools.deny,
-        ['hearth_assist', 'haassist', 'homeassistant', 'haassist__*', 'homeassistant__*']]);
+      if (id !== 'hearth') tools.deny = union([tools.deny, [
+        ...(id === 'frost-mind' ? [] : ['hearth_assist']),
+        'haassist', 'homeassistant', 'haassist__*', 'homeassistant__*',
+      ]]);
       entry.tools = tools;
       if (donors.some(donor => donor.skills !== undefined)) {
         entry.skills = union(donors.map(donor => donor.skills ?? defaults.skills));
@@ -183,17 +195,7 @@ function configureV4(source, { mode = 'local', frontierModel, modelCatalogs, mod
     }
     entries[id] = entry;
   }
-  const domainTools = {
-    grid: ['infrastructure_inspect', 'frost_health_inspect', 'grid_finding_submit',
-      'unifi_network__read', 'unifi_network__manage', 'unifi_protect__read', 'unifi_protect__configure', 'unifi_camera_widget'],
-    hearth: ['hearth_assist', 'pulse_boards_refresh'],
-    atlas: ['envoy_queue_inspect', 'communication_read', 'messaging_draft', 'messaging_send',
-      'signal_history_read', 'outlook_mail_read', 'outlook_mail_write',
-      'outlook_calendar_read', 'outlook_calendar_write'],
-    nexus: ['nexus_brief_inspect'], forge: ['repository_inspect'],
-    keeper: ['keeper_board_snapshot', 'keeper_board_publish'],
-  };
-  for (const [id, names] of Object.entries(domainTools)) {
+  for (const [id, names] of Object.entries(DOMAIN_TOOLS)) {
     entries[id].tools.allow = union([entries[id].tools.allow, names]);
   }
   config.agents.entries = entries;
