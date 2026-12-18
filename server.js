@@ -488,6 +488,8 @@ const agentFabricService = createAgentFabric({
       areaAliases: () => readJSON('settings.json')?.householdAreaAliases,
       deviceAliases: () => readJSON('settings.json')?.householdDeviceAliases,
     }),
+    keeperChatContext: query => keeperChatContext
+      ? keeperChatContext(query) : Promise.resolve({ status: 'unavailable', context: '' }),
     dataDir: DATA_DIR,
     clientVersion: pkg.version,
     integrations: {},
@@ -8734,25 +8736,44 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(DIRECT_CHAT_TIMEOUT_MS)]);
   const runId = crypto.randomUUID();
   const routeStartedAt = Date.now();
+  const preRequestStartedAt = routeStartedAt;
   const locals = req.app?.locals || {};
   const measurementPosition = locals.serverChatMeasurementTurn
     = Math.min((Number.isSafeInteger(locals.serverChatMeasurementTurn) ? locals.serverChatMeasurementTurn : 0) + 1, 4);
   const greeting = greetingTemplate(messages.at(-1).content);
-  setExecutionVisibilityHeaders(res, greeting ? {
+  const recallTurn = !greeting && shouldRecall(messages.at(-1).content);
+  const recallStartedAt = Date.now();
+  let recall;
+  if (recallTurn) {
+    try {
+      recall = keeperChatContext
+        ? await keeperChatContext(messages.at(-1).content)
+        : { status: 'unavailable', context: '' };
+    } catch (error) {
+      logger.info('keeper', 'Chat recall unavailable', { code: keeperDiagnosticCode(error) });
+      recall = { status: 'unavailable', context: '' };
+    }
+  }
+  const recallElapsedMs = recallTurn ? Math.max(0, Date.now() - recallStartedAt) : null;
+  if (res.destroyed || res.writableEnded || abort.signal.aborted) {
+    unbind();
+    return;
+  }
+  const recallTemplate = recallTurn && (recall.status !== 'injected'
+    || recallElapsedMs >= KEEPER_RECALL_TURN_TIMEOUT_MS || recall.answer);
+  setExecutionVisibilityHeaders(res, greeting || recallTemplate ? {
     runtimeId: 'athena-template', executionClass: 'template', dataBoundary: 'local',
-    privacyLabel: 'Local template', routingReason: 'greeting',
+    privacyLabel: 'Local template', routingReason: greeting ? 'greeting' : 'keeper-recall',
   } : executionVisibility('openclaw', 'native-binding'));
-  res.setHeader('X-SNFX-AI-Label', greeting ? 'Athena / greeting template' : 'OpenClaw / frost-mind');
+  res.setHeader('X-SNFX-AI-Label', greeting ? 'Athena / greeting template'
+    : recallTemplate ? 'Athena / Keeper recall template' : 'OpenClaw / frost-mind');
   startStreamingAiResponse(res);
-  res.write(greeting ? ': template pending\n\n' : ': openclaw pending\n\n');
+  res.write(greeting || recallTemplate ? ': template pending\n\n' : ': openclaw pending\n\n');
   const keepalive = setInterval(() => {
     if (!res.writableEnded && !res.destroyed) res.write(': keepalive\n\n');
   }, 4000);
   keepalive.unref?.();
-  const preRequestStartedAt = Date.now();
-  let recallTurn = false;
   let recallStatus = 'not_recalled';
-  let recallElapsedMs = null;
   let routePreDispatchMs = null;
   const logServerChatTiming = (details = {}) => {
     if (measurementPosition > 3) return;
@@ -8799,25 +8820,23 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       }));
     }
   };
+  const endChatStream = outcome => {
+    if (recallTurn) res.write('data: ' + JSON.stringify({ snfx: { terminalOutcome: outcome } }) + '\n\n');
+    res.write('data: [DONE]\n\n');
+    res.end();
+  };
   try {
     let turnMessages = messages.slice(-13);
     let turnSignal = signal;
     let turnTimeoutMs = DIRECT_CHAT_TIMEOUT_MS;
     let keeperContext;
-    if (!greeting && shouldRecall(messages.at(-1).content)) {
-      recallTurn = true;
-      const recallStartedAt = Date.now();
-      const recall = keeperChatContext
-        ? await keeperChatContext(messages.at(-1).content)
-        : { status: 'unavailable', context: '' };
-      recallElapsedMs = Math.max(0, Date.now() - recallStartedAt);
+    if (recallTurn) {
       if (recall.status !== 'injected') {
         recallStatus = 'unknown';
-        logServerChatTiming({ outcome: 'failed', earlySse: 'recall_unknown',
-          failurePhase: 'keeper_recall' });
+        logServerChatTiming({ outcome: recall.status === 'empty' ? 'ok' : 'failed', earlySse: 'recall_unknown',
+          failurePhase: recall.status === 'empty' ? null : 'keeper_recall' });
         res.write(mcpContentChunk("I don't know"));
-        res.write('data: [DONE]\n\n');
-        res.end();
+        endChatStream(recall.status === 'empty' ? 'success' : 'failed');
         return;
       }
       recallStatus = 'injected';
@@ -8827,8 +8846,15 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         logServerChatTiming({ outcome: 'failed', earlySse: 'recall_timeout',
           failurePhase: 'keeper_recall_timeout' });
         res.write(mcpContentChunk("I don't know"));
-        res.write('data: [DONE]\n\n');
-        res.end();
+        endChatStream('failed');
+        return;
+      }
+      if (recall.answer) {
+        recallStatus = 'template';
+        routePreDispatchMs = Math.max(0, Math.round(Date.now() - preRequestStartedAt));
+        logServerChatTiming({ outcome: 'ok', earlySse: 'recall_template' });
+        res.write(mcpContentChunk(recall.answer));
+        endChatStream('success');
         return;
       }
       const recallSignal = AbortSignal.any([
@@ -8857,8 +8883,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     if (!result.ok) {
       if (recallTurn) {
         res.write(mcpContentChunk("I don't know"));
-        res.write('data: [DONE]\n\n');
-        res.end();
+        endChatStream('failed');
         return;
       }
       res.write('data: ' + JSON.stringify({ error: result.summary || 'OpenClaw is unavailable',
@@ -8866,8 +8891,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     } else {
       res.write(mcpContentChunk(result.text));
     }
-    res.write('data: [DONE]\n\n');
-    res.end();
+    endChatStream(result.ok ? 'success' : 'failed');
   } catch (error) {
     logServerChatTiming({
       nativeTimings: null,
@@ -8879,8 +8903,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     if (!res.destroyed && !res.writableEnded) {
       if (recallTurn) {
         res.write(mcpContentChunk("I don't know"));
-        res.write('data: [DONE]\n\n');
-        res.end();
+        endChatStream('failed');
         return;
       }
       res.write('data: ' + JSON.stringify({ error: 'OpenClaw is unavailable',

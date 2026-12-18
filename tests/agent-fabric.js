@@ -1080,6 +1080,39 @@ function memoryRepository() {
     assert.ok(!repository.events.some(event => event.event_type === 'task.native_projection'));
   });
 
+  await check('Keeper recall template persists as local evidence without a native submission', async () => {
+    const repository = memoryRepository();
+    const persistedAnswers = [];
+    let modelCalls = 0;
+    const adapter = require('../lib/agentRuntimeAdapters').createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      keeperChatContext: require('../lib/keeperChatContext').createKeeperChatContext({
+        search: async () => ({ engine: 'pgvector', retrieval: 'semantic', results: [
+          { predicate: 'preference', value: 'The office is painted blue.', similarity: 0.93 },
+        ] }),
+      }),
+      runConversation: async () => { modelCalls++; return { ok: true, text: 'Unexpected' }; },
+    });
+    const service = createAgentFabric({ env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+      readConversation: async () => ({ mode: 'agent' }),
+      persistNativeAnswers: async (...args) => persistedAnswers.push(args),
+      adapters: new Map([['openclaw', adapter]]) });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const conversationId = require('crypto').randomUUID();
+    const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+      experience: 'chat', objective: 'tell me something keeper knows', conversationId,
+      turnId: require('crypto').randomUUID() }, 'alice');
+    await service.executeTask(created.task.id);
+    const task = await service.readTask(created.task.id, 'alice');
+    assert.equal(modelCalls, 0);
+    assert.equal(task.status, 'completed');
+    assert.equal(task.result_summary, 'Volgens Keeper: "The office is painted blue."');
+    assert.equal(task.repository_context.answerSource, 'keeper-recall-template');
+    assert.deepEqual(persistedAnswers, [['alice', conversationId]]);
+    assert.ok(repository.events.some(event => event.event_type === 'task.template_answer'));
+    assert.ok(!repository.events.some(event => event.event_type === 'task.native_projection'));
+  });
+
   await check('cancelling an unsubmitted greeting does not leave an uncertain native run', async () => {
     const crypto = require('crypto');
     const repository = memoryRepository();
