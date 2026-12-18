@@ -390,6 +390,7 @@ async function httpTurnFixture(options = {}) {
   let cancelled = false;
   let unbound = false;
   let settled;
+  const timingLogs = [];
   const finished = new Promise(resolve => { settled = resolve; });
   const dependencies = {
     crypto,
@@ -432,7 +433,13 @@ async function httpTurnFixture(options = {}) {
       return timer;
     },
     clearInterval(timer) { clearInterval(timer); timers.delete(timer); },
-    console: { error: () => {} },
+    console: {
+      error: () => {},
+      log: (label, value) => {
+        if (label === '[Frost] server chat timing') timingLogs.push(JSON.parse(value));
+        if (label === '[Frost] server chat timing instrumentation failure') timingLogs.push(JSON.parse(value));
+      },
+    },
     runOpenclawConversation(turn) {
       calls.push(turn);
       return new Promise((resolve, reject) => {
@@ -457,6 +464,7 @@ async function httpTurnFixture(options = {}) {
   const handler = new Function(...Object.keys(dependencies),
     `return async function(req, res) { ${body} };`)(...Object.values(dependencies));
   const app = express();
+  if (options.appLocals) app.locals = options.appLocals;
   app.use(compression());
   app.use(express.json());
   app.post('/', (req, res) => {
@@ -492,7 +500,7 @@ async function httpTurnFixture(options = {}) {
     if (failure instanceof Error) throw failure;
     assert.strictEqual(unbound, true);
     assert.strictEqual(timers.size, 0, 'heartbeat timer must be cleaned on every outcome');
-    return { output, headers, status, transportError, calls, cancelled };
+    return { output, headers, status, transportError, calls, cancelled, timingLogs };
   } finally {
     for (const timer of timers) clearInterval(timer);
     await new Promise(resolve => server.close(resolve));
@@ -4335,8 +4343,38 @@ async function httpTurnFixture(options = {}) {
     assert.doesNotMatch(outcome.output, /measured reply|\[DONE\]/);
   });
 
+  await check('thrown chat turns emit bounded server timing failure records', async () => {
+    const outcome = await httpTurnFixture({ throwError: true });
+    assert.strictEqual(outcome.transportError, undefined);
+    assert.strictEqual(outcome.timingLogs.length, 1);
+    const record = outcome.timingLogs[0];
+    assert.strictEqual(record.outcome, 'failed');
+    assert.strictEqual(record.nativeToStartingModelMs, null);
+    assert.strictEqual(record.providerProcessingMs, null);
+    assert.strictEqual(record.promptEval.status, 'unavailable');
+    assert.strictEqual(record.eval.status, 'unavailable');
+    assert.deepStrictEqual(record.modelSubdivisions, {
+      loadMs: null, prefillMs: null, firstTokenMs: null,
+    });
+  });
+
   await check('conversation dispatch is bound to the native frost-mind conversation without requiring an execution receipt', async () => {
-    const outcome = await httpTurnFixture({ sessionId: 'conversation-owner' });
+    const outcome = await httpTurnFixture({
+      sessionId: 'conversation-owner',
+      result: {
+        ok: true,
+        text: 'measured reply',
+        agentName: 'Frost',
+        agentId: 'main',
+        nativeTimings: {
+          providerStartMs: 123,
+          sessionPreparationMs: 11,
+          subscriptionMs: 3,
+          dispatchMs: 4,
+          providerProcessingMs: 456,
+        },
+      },
+    });
     assert.strictEqual(outcome.transportError, undefined);
     assert.strictEqual(outcome.calls.length, 1);
     assert.strictEqual(outcome.calls[0].agentId, 'frost-mind');
@@ -4345,6 +4383,18 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / frost-mind');
     assert.match(outcome.output, /measured reply/);
     assert.doesNotMatch(outcome.output, /SNFX_EXECUTION_RECEIPT/);
+    assert.strictEqual(outcome.timingLogs.length, 1);
+    assert.strictEqual(outcome.timingLogs[0].nativeToStartingModelMs, 123);
+    assert(Number.isFinite(outcome.timingLogs[0].routePreDispatchMs));
+    assert(outcome.timingLogs[0].routePreDispatchMs >= 0);
+    assert.strictEqual(outcome.timingLogs[0].nativeToStartingModelDefinition,
+      'native_turn_start_to_native_starting_model_event');
+    assert.strictEqual(outcome.timingLogs[0].promptEval.status, 'unavailable');
+    assert.match(outcome.timingLogs[0].promptEval.reason, /does_not_report_separate/);
+    assert.match(outcome.timingLogs[0].promptEval.correlation, /controlled_single_inference_window/);
+    assert.strictEqual(outcome.timingLogs[0].eval.status, 'unavailable');
+    assert.match(outcome.timingLogs[0].eval.reason, /does_not_report_separate/);
+    assert.strictEqual(outcome.timingLogs[0].providerProcessingMs, 456);
   });
 
   for (const sessionId of ['new-conversation-cookie', 'existing-conversation-cookie']) {
@@ -4375,6 +4425,34 @@ async function httpTurnFixture(options = {}) {
     });
   }
 
+  await check('greeting template turn emits bounded server timing without a model turn', async () => {
+    const outcome = await httpTurnFixture({ prompt: 'Hallo' });
+    assert.strictEqual(outcome.calls.length, 0);
+    assert.strictEqual(outcome.timingLogs.length, 1);
+    assert.strictEqual(outcome.timingLogs[0].outcome, 'ok');
+    assert.strictEqual(outcome.timingLogs[0].earlySse, 'greeting_template');
+    assert.strictEqual(outcome.timingLogs[0].recall.status, 'not_recalled');
+  });
+
+  await check('server timing stops after the first three accepted chat turns', async () => {
+    const appLocals = {};
+    for (let position = 1; position <= 4; position++) {
+      const outcome = await httpTurnFixture({ prompt: 'Hallo', appLocals });
+      assert.strictEqual(outcome.status, 200);
+      assert.match(outcome.output, /\[DONE\]/);
+      assert.strictEqual(outcome.timingLogs.length, position <= 3 ? 1 : 0);
+      if (position <= 3) {
+        assert.strictEqual(outcome.timingLogs[0].measurementPosition, position);
+        assert.strictEqual(outcome.timingLogs[0].promptEval.status, 'unavailable');
+        assert.strictEqual(outcome.timingLogs[0].eval.status, 'unavailable');
+      }
+    }
+    const failure = await httpTurnFixture({ appLocals, throwError: true });
+    assert.strictEqual(failure.timingLogs.length, 0);
+    assert.match(failure.output, /OpenClaw is unavailable/);
+    assert.strictEqual(appLocals.serverChatMeasurementTurn, 4);
+  });
+
   for (const status of ['empty', 'timeout', 'unavailable']) {
     await check(`Keeper ${status} recall returns deterministic I don't know without a model turn`, async () => {
       const outcome = await httpTurnFixture({
@@ -4386,6 +4464,11 @@ async function httpTurnFixture(options = {}) {
       assert.strictEqual(outcome.calls.length, 0);
       assert.match(outcome.output, /I don't know/);
       assert.doesNotMatch(outcome.output, /OpenClaw timed out|OpenClaw is unavailable/);
+      assert.strictEqual(outcome.timingLogs.length, 1);
+      assert.strictEqual(outcome.timingLogs[0].outcome, 'failed');
+      assert.strictEqual(outcome.timingLogs[0].earlySse, 'recall_unknown');
+      assert.strictEqual(outcome.timingLogs[0].recall.status, 'unknown');
+      assert.strictEqual(outcome.timingLogs[0].routePreDispatchMs, null);
     });
   }
 
@@ -4399,6 +4482,23 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.calls.length, 0);
     assert.strictEqual(outcome.status, 200);
     assert.match(outcome.output, /I don't know/);
+    assert.strictEqual(outcome.timingLogs.length, 1);
+    assert.strictEqual(outcome.timingLogs[0].earlySse, 'recall_timeout');
+    assert.strictEqual(outcome.timingLogs[0].recall.status, 'timeout');
+    assert.strictEqual(outcome.timingLogs[0].routePreDispatchMs, null);
+  });
+
+  await check('Keeper model dispatch uses the remaining recall deadline', async () => {
+    const outcome = await httpTurnFixture({
+      prompt: 'What did we decide earlier?',
+      keeperRecallTurnTimeoutMs: 3000,
+      keeperRecallDelayMs: 30,
+      keeperRecall: { status: 'injected', context: 'A prior decision.' },
+    });
+    assert.strictEqual(outcome.calls.length, 1);
+    assert(outcome.timingLogs[0].recall.elapsedMs > 0);
+    assert.strictEqual(outcome.calls[0].timeoutMs, 3000 - outcome.timingLogs[0].recall.elapsedMs);
+    assert.match(outcome.output, /measured reply/);
   });
 
   await check('Keeper model failure returns deterministic I don\'t know instead of a generic error', async () => {
@@ -4412,6 +4512,10 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.status, 200);
     assert.match(outcome.output, /I don't know/);
     assert.doesNotMatch(outcome.output, /Generic upstream timeout|OpenClaw timed out/);
+    assert.strictEqual(outcome.timingLogs.length, 1);
+    assert.strictEqual(outcome.timingLogs[0].outcome, 'failed');
+    assert.strictEqual(outcome.timingLogs[0].earlySse, 'native_recall');
+    assert.strictEqual(outcome.timingLogs[0].recall.status, 'injected');
   });
 
   for (const reason of ['model_timeout', 'tool_timeout', 'synthesis_timeout', 'device_pairing_required']) {

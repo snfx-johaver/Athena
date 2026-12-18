@@ -693,6 +693,20 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/frost/voice/events'", start));
     assert.match(route, /X-SNFX-AI-Label', greeting \? 'Athena \/ greeting template' : 'OpenClaw \/ frost-mind'/);
   });
+
+  await check('/api/ai/chat exposes server-side first-turn timing without browser state', () => {
+    const start = serverJs.indexOf("app.post('/api/ai/chat'");
+    const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/frost/voice/events'", start));
+    assert.match(route, /req\.app\?\.\locals \|\| \{\}/);
+    assert.match(route, /locals\.serverChatMeasurementTurn/);
+    assert.match(route, /\[Frost\] server chat timing/);
+    assert.match(route, /nativeToStartingModelMs:/);
+    assert.match(route, /routePreDispatchMs\s*[:,]/);
+    assert.match(route, /native_gateway_contract_does_not_report_separate_prompt_eval/);
+    assert.match(route, /native_gateway_contract_does_not_report_separate_eval/);
+    assert.match(route, /providerProcessingMs:/);
+    assert.match(route, /nativeTimings/);
+  });
   await check('/api/ai/config exposes configuredProviders as the single source of truth for the picker', () => {
     assert.match(serverJs, /configuredProviders: CHAT_PROVIDERS\.filter\(\(p\) => isChatProviderUsable\(p, int\)\)/);
   });
