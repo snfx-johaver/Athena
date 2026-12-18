@@ -44,24 +44,38 @@ It is restricted to the current native `main` run and validates bounded
 daily-note paths (`memory/YYYY-MM-DD*.md`), line ranges, excerpts and payload
 size. Candidate capture never calls content-discovery promotion, observation
 writes, graph projection or semantic indexing. Same-run retries are
-idempotent; the same sourced proposal is deduplicated across runs. Potential
-credential strings are rejected.
+idempotent; the same sourced proposal is deduplicated across runs. The
+credential-pattern blocklist is a heuristic, not a guarantee that stored
+content contains no credentials.
 
 `buildNativeMemoryReview()` produces a **disabled** `main` isolated-session
 cron declaration (`0 4 * * *`, UTC by default), with no channel delivery. It
 uses only stock `memory_search` and `memory_get` as read-only sources, then
 submits cited proposals through the Keeper tool. If those stock tools are
 unavailable, the job must stop without trying transcripts, files, legacy
-memory writers or another source. This route requires `memory-core` to own the
+memory writers or another source. Its native job tool allow-list contains those
+three tools plus `tool_search` and `tool_call`. **Keep the job disabled** until
+actual native denial of fact-writing tools, including deferred calls, is
+verified and the source and exclusion policy are proven safe under the
+production credential hard stop. This route requires `memory-core` to own the
 memory slot with search enabled and stock dreaming disabled. Apply additive
 `013_keeper_memory_review.sql` through normal startup and stage the complete
 v1.7.3 plugin before enabling the reviewed cron declaration.
 
-Rows remain pending until an explicit human review outside this capture job.
-This change adds no approval endpoint or candidate-to-fact promotion path;
-the job and proposal API cannot change review status or create canonical facts.
-The source excerpt is stored as a proposal citation and must be checked by the
-reviewer against the current daily note before any separate approval process.
+With the previously inspected production configuration, the selected
+`knowledge` plugin does not declare `memory_search` or `memory_get`;
+`memory-core` is disabled and registers these tools only when it owns the slot.
+Do not switch the production slot as part of this change.
+
+An authenticated owner can list up to 100 pending candidates using
+`GET /api/frost/keeper/memory-review` and submit
+`POST /api/frost/keeper/memory-review/{id}/decision` with CSRF protection
+and JSON `{"decision":"approved"}` or `{"decision":"rejected"}`. Decisions
+record the authenticated username and time; an already reviewed item cannot
+be decided again. Approval records a review decision only; no automatic
+candidate-to-fact promotion is implemented. The model-supplied citation is not
+validated against the source by the API; the reviewer must verify it against
+the current daily note.
 
 ## Bounded content discovery (plugin v1.7.1)
 

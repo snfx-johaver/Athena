@@ -14,3 +14,5 @@ CREATE TABLE IF NOT EXISTS keeper.memory_review_candidates (
 CREATE INDEX IF NOT EXISTS keeper_memory_review_pending
   ON keeper.memory_review_candidates(owner,created_at)
   WHERE status='pending_review';
+ALTER TABLE keeper.memory_review_candidates ADD COLUMN IF NOT EXISTS reviewed_by TEXT;
+ALTER TABLE keeper.memory_review_candidates ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;

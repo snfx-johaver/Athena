@@ -604,6 +604,11 @@ async function main() {
     ]);
     assert(memoryReview.nativeArguments.includes('--disabled'));
     assert(memoryReview.nativeArguments.includes('--no-deliver'));
+    const toolIndex = memoryReview.nativeArguments.indexOf('--tools');
+    assert(toolIndex >= 0);
+    assert.deepEqual(memoryReview.nativeArguments[toolIndex + 1].split(','), [
+      'memory_search', 'memory_get', 'keeper_memory_review_propose', 'tool_search', 'tool_call',
+    ]);
     assert.match(nativeMemoryReviewMessage(), /memory_search, memory_get and keeper_memory_review_propose/);
     assert.match(nativeMemoryReviewMessage(), /daily-note paths matching memory\/YYYY-MM-DD\*\.md/);
     assert.match(nativeMemoryReviewMessage(), /pending-review proposals only; it does not approve or promote them/);

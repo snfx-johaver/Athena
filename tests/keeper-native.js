@@ -11,7 +11,7 @@ const { createKeeperRouter } = require('../lib/keeperRouter');
 const { PRIVATE_KEEPER_OWNER } = require('../lib/keeperScope');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { KeeperError } = require('../lib/keeperKnowledge');
-const { createKeeperMemoryReview } = require('../lib/keeperMemoryReview');
+const { createKeeperMemoryReview, normalizeProposals } = require('../lib/keeperMemoryReview');
 
 async function main() {
   const db = new PGlite();
@@ -107,7 +107,8 @@ async function main() {
         req.session = { authenticated: true, username: req.get('x-fixture-login') };
         next();
       },
-      verifyCsrfUnsafe: (_req, _res, next) => next(),
+      verifyCsrfUnsafe: (req, res, next) => req.method === 'GET' || req.get('x-fixture-csrf') === 'valid'
+        ? next() : res.sendStatus(403),
     }));
     server = http.createServer(app);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -182,6 +183,10 @@ async function main() {
         evidence: [{ ...proposal.proposals[0].evidence[0], path: 'memory/MEMORY.md' }] }] })).status, 400);
       assert.equal((await request({ proposals: [{ ...proposal.proposals[0],
         claim: 'password=fixture-secret-value' }] })).status, 400);
+      const opaqueFixture = structuredClone(proposal);
+      opaqueFixture.proposals[0].claim = 'Opaque sample: fixture-opaque-value-123456789';
+      assert.equal(normalizeProposals(opaqueFixture).length, 1,
+        'the pattern filter is heuristic and cannot establish absence of unlabelled credentials');
 
       let response = await request(proposal);
       assert.equal(response.status, 200);
@@ -214,6 +219,37 @@ async function main() {
       assert.equal((await response.json()).candidates_existing, 1);
       assert.equal((await db.query('SELECT COUNT(*)::int AS count FROM keeper.memory_review_candidates')).rows[0].count, 1,
         'same sourced proposal is deduplicated across runs without changing its pending status');
+      const ownerHeaders = { 'x-fixture-login': 'admin-one', 'content-type': 'application/json' };
+      const decisionUrl = `${base}/browser/memory-review/${receipt.candidate_ids[0]}/decision`;
+      const decide = (body, extra = {}) => fetch(decisionUrl, {
+        method: 'POST', headers: { ...ownerHeaders, ...extra }, body: JSON.stringify(body),
+      });
+      assert.equal((await fetch(base + '/browser/memory-review')).status, 401);
+      response = await fetch(base + '/browser/memory-review', { headers: ownerHeaders });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).candidates[0].proposal.claim, proposal.proposals[0].claim);
+      assert.equal((await decide({ decision: 'approved' })).status, 403, 'owner decision requires CSRF protection');
+      assert.equal((await decide({ decision: 'approved', owner: 'forged' }, { 'x-fixture-csrf': 'valid' })).status, 400);
+      assert.equal((await decide({ decision: 'unknown' }, { 'x-fixture-csrf': 'valid' })).status, 400);
+      response = await decide({ decision: 'approved' }, { 'x-fixture-csrf': 'valid' });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).candidate.reviewed_by, 'admin-one');
+      assert.equal((await decide({ decision: 'rejected' }, { 'x-fixture-csrf': 'valid' })).status, 409);
+      assert.equal((await (await fetch(base + '/browser/memory-review', { headers: ownerHeaders })).json()).candidates.length, 0);
+      assert.equal((await db.query('SELECT COUNT(*)::int AS count FROM keeper.observations')).rows[0].count,
+        before.rows[0].count, 'approval does not automatically create a canonical observation');
+      const newRun = { ...headers, 'x-openclaw-run-id': '123e4567-e89b-42d3-a456-426614174002' };
+      response = await request(differentPayload, newRun);
+      assert.equal(response.status, 200);
+      const second = await response.json();
+      response = await fetch(`${base}/browser/memory-review/${second.candidate_ids[0]}/decision`, {
+        method: 'POST', headers: { ...ownerHeaders, 'x-fixture-csrf': 'valid' },
+        body: JSON.stringify({ decision: 'rejected' }),
+      });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).candidate.status, 'rejected');
+      assert.equal((await db.query('SELECT COUNT(*)::int AS count FROM keeper.observations')).rows[0].count,
+        before.rows[0].count, 'rejection does not create a canonical observation');
     }
     {
       let result = await fetch(base + '/native/entities', { headers: operatorHeaders });

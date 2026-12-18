@@ -218,7 +218,9 @@ function buildNativeMemoryReview({ cron = '0 4 * * *', timeZone = 'UTC' } = {}) 
     schedule: { cron: cron.trim(), timeZone },
     nativeArguments: ['cron', 'add', '--agent', 'main', '--session', 'isolated',
       '--declaration-key', 'frost-short-term-memory-review', '--name', 'frost-short-term-memory-review',
-      '--cron', cron.trim(), '--tz', timeZone, '--disabled', '--no-deliver', '--message', message] };
+      '--cron', cron.trim(), '--tz', timeZone, '--disabled', '--no-deliver',
+      '--tools', 'memory_search,memory_get,keeper_memory_review_propose,tool_search,tool_call',
+      '--message', message] };
 }
 
 module.exports = { AUTOMATIONS, buildNativeAutomation, buildNativeContentDiscovery, nativeContentDiscoveryMessage,
