@@ -44,10 +44,8 @@ const WRITE_TOOLS = {
   },
   keeper_memory_review_propose: {
     method: 'POST', path: '/memory-review/propose', maxBytes: 12 * 1024,
-    description: 'Frost main background job only: store up to six explicit proposals from exact OpenClaw daily-memory excerpts. '
-      + 'This writes only private Keeper pending-review candidates; it cannot approve, promote or create facts. '
-      + 'Use only source paths and quotations returned by native memory_search/memory_get. '
-      + 'Never submit credentials, secrets, transcript content or unsupported inferences. Reuse an identical payload on retry.',
+    description: 'Unavailable: Keeper cannot verify daily-memory provenance or current owner authority. '
+      + 'Do not submit proposals or use another source or writer to bypass this hold.',
     properties: { proposals: { type: 'array', maxItems: 6, items: memoryReviewProposal } },
     required: ['proposals'],
   },
