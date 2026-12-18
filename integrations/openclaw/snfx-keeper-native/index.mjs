@@ -11,6 +11,15 @@ const timestamp = { type: 'string', format: 'date-time' };
 const revision = { type: 'integer', minimum: 0, maximum: 2147483646 };
 const source = { type: 'object', additionalProperties: false,
   properties: { system: string(80), key: string(240) }, required: ['system', 'key'] };
+const memoryReviewEvidence = { type: 'object', additionalProperties: false,
+  properties: { path: string(120), start_line: { type: 'integer', minimum: 1 },
+    end_line: { type: 'integer', minimum: 1 }, quote: string(500) },
+  required: ['path', 'start_line', 'end_line', 'quote'] };
+const memoryReviewProposal = { type: 'object', additionalProperties: false,
+  properties: { kind: { type: 'string', enum: ['fact', 'decision', 'preference', 'goal', 'commitment', 'event'] },
+    claim: string(500), rationale: string(300),
+    evidence: { type: 'array', minItems: 1, maxItems: 1, items: memoryReviewEvidence } },
+  required: ['kind', 'claim', 'evidence'] };
 const GRAPH_TRAVERSE_TIMEOUT_MS = 22000;
 const KNOWLEDGE_PROJECTION_TIMEOUT_MS = 50000;
 const WRITE_TOOLS = {
@@ -32,6 +41,15 @@ const WRITE_TOOLS = {
       + 'Uncertain results remain candidates; canonical source changes reject the batch. Exact retry is lease-idempotent.',
     properties: { lease_id: id, candidates: { type: 'array', maxItems: 12, items: { type: 'object' } } },
     required: ['lease_id', 'candidates'],
+  },
+  keeper_memory_review_propose: {
+    method: 'POST', path: '/memory-review/propose', maxBytes: 12 * 1024,
+    description: 'Frost main background job only: store up to six explicit proposals from exact OpenClaw daily-memory excerpts. '
+      + 'This writes only private Keeper pending-review candidates; it cannot approve, promote or create facts. '
+      + 'Use only source paths and quotations returned by native memory_search/memory_get. '
+      + 'Never submit credentials, secrets, transcript content or unsupported inferences. Reuse an identical payload on retry.',
+    properties: { proposals: { type: 'array', maxItems: 6, items: memoryReviewProposal } },
+    required: ['proposals'],
   },
   keeper_knowledge_project: {
     method: 'POST', path: '/knowledge/projection',
@@ -118,8 +136,9 @@ function effectInput(name, input) {
         || typeof value === 'number' && !Number.isFinite(value)) throw new Error('Keeper write input must be JSON');
     return value;
   });
-  if (Buffer.byteLength(encoded, 'utf8') > (definition.maxBytes || 16 * 1024)) {
-    throw new Error(`Keeper write input exceeds ${definition.maxBytes ? '64KB' : '16KB'}`);
+  const maxBytes = definition.maxBytes || 16 * 1024;
+  if (Buffer.byteLength(encoded, 'utf8') > maxBytes) {
+    throw new Error(`Keeper write input exceeds ${maxBytes} bytes`);
   }
   const value = canonical(JSON.parse(encoded));
   function freeze(item) {
@@ -339,7 +358,8 @@ async function withKeeperPermissionMode(hookContext, assertOwner, action) {
 
 function createWriteTool({ name, config, context, fetchImpl, now }) {
   const definition = WRITE_TOOLS[name];
-  const nativeDiscovery = name === 'keeper_discovery_next' || name === 'keeper_discovery_complete';
+  const nativeBackground = name === 'keeper_discovery_next' || name === 'keeper_discovery_complete'
+    || name === 'keeper_memory_review_propose';
   const prepared = new WeakMap();
   const finalized = new WeakMap();
   const configuredEndpoint = () => endpointFor(config).toString();
@@ -359,7 +379,7 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
       properties: definition.properties, required: definition.required },
     async prepareBeforeToolCallParams(input, { toolCallId, hookContext, signal } = {}) {
       if (definition.operatorOnly && !isDirectOperator(context)) effectDenied();
-      if (!nativeDiscovery && typeof hookContext?.getPermissionMode !== 'function') effectDenied();
+      if (!nativeBackground && typeof hookContext?.getPermissionMode !== 'function') effectDenied();
       const current = bindNativeRun(context, toolCallId, hookContext);
       assertCurrent(toolCallId, current);
       const params = effectInput(name, input);
@@ -369,8 +389,8 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
         assertCurrent(toolCallId, current);
         if (now() >= deadline) effectDenied();
       };
-      // Discovery uses stock native effect admission; its factory/signal revoke stale generations.
-      const assertAllowed = nativeDiscovery
+      // Bounded background tools use stock native effect admission; their factory/signal revoke stale generations.
+      const assertAllowed = nativeBackground
         ? action => { assertOwner(); action?.(); }
         : action => withKeeperPermissionMode(hookContext, assertOwner, action);
       await assertAllowed();
@@ -389,7 +409,7 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
     },
     async execute(toolCallId, params, signal) {
       if (definition.operatorOnly && !isDirectOperator(context)) effectDenied();
-      if (nativeDiscovery && isDirectOperator(context)) effectDenied();
+      if (nativeBackground && isDirectOperator(context)) effectDenied();
       let binding = finalized.get(params);
       finalized.delete(params);
       if (isDirectOperator(context)) {

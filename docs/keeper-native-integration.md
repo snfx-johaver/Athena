@@ -10,7 +10,7 @@ knowledge maintenance does not add an always-ask approval boundary.
 It adds no separate Frost agent, model router, owner policy engine, SQL/Cypher
 surface, or SNFX admission/approval layer.
 
-## Complete isolated package (plugin v1.7.2)
+## Complete isolated package (plugin v1.7.3)
 
 Build a new distribution directory with
 `node integrations/openclaw/package-keeper-native.js NEW_OUTPUT_DIRECTORY`.
@@ -32,9 +32,36 @@ configuration, credential, policy change or auto-activation is included.
 
 The isolated regression supplies only a registration-level host SDK fixture,
 excludes Publisher and repository directories, imports the real package and
-registers all 18 tools. Its raw-old-package control fails with
+registers all 19 tools. Its raw-old-package control fails with
 `ERR_MODULE_NOT_FOUND`. This is offline package qualification, not evidence of
 actual installed Gateway admission, native model execution or live tool effects.
+
+## Short-term memory review (plugin v1.7.3)
+
+The separate `keeper_memory_review_propose({proposals})` tool stores only
+private, pending-review candidates in `keeper.memory_review_candidates`.
+It is restricted to the current native `main` run and validates bounded
+daily-note paths (`memory/YYYY-MM-DD*.md`), line ranges, excerpts and payload
+size. Candidate capture never calls content-discovery promotion, observation
+writes, graph projection or semantic indexing. Same-run retries are
+idempotent; the same sourced proposal is deduplicated across runs. Potential
+credential strings are rejected.
+
+`buildNativeMemoryReview()` produces a **disabled** `main` isolated-session
+cron declaration (`0 4 * * *`, UTC by default), with no channel delivery. It
+uses only stock `memory_search` and `memory_get` as read-only sources, then
+submits cited proposals through the Keeper tool. If those stock tools are
+unavailable, the job must stop without trying transcripts, files, legacy
+memory writers or another source. This route requires `memory-core` to own the
+memory slot with search enabled and stock dreaming disabled. Apply additive
+`013_keeper_memory_review.sql` through normal startup and stage the complete
+v1.7.3 plugin before enabling the reviewed cron declaration.
+
+Rows remain pending until an explicit human review outside this capture job.
+This change adds no approval endpoint or candidate-to-fact promotion path;
+the job and proposal API cannot change review status or create canonical facts.
+The source excerpt is stored as a proposal citation and must be checked by the
+reviewer against the current daily note before any separate approval process.
 
 ## Bounded content discovery (plugin v1.7.1)
 
@@ -73,8 +100,8 @@ The existing configured native model policy selects the model and any fallback.
 No model name or provider is hard-coded or made an Athena setting.
 
 Activation belongs to the runtime operator: apply the additive
-`012_keeper_content.sql` migration through normal startup, stage the complete
-v1.7.2 plugin, validate native registration/permissions, explicitly opt in the
+`012_keeper_content.sql` and `013_keeper_memory_review.sql` migrations through normal startup, stage the complete
+v1.7.3 plugin, validate native registration/permissions, explicitly opt in the
 intended Admin account's retained chats if desired, and review the disabled
 declaration before enabling it. This is not a new token, agent, model policy,
 vector database or backup system. Keep synthetic qualification turns excluded
@@ -105,7 +132,7 @@ export a corpus, add backup machinery or copy instance values into source.
 2. **Verify the staged artifact and boundaries.** Finish other serialized
    releases first; update this branch against the final main/release and rerun
    `npm run ci:fast` before source publication. The runtime owner then stages the
-   exact approved app revision, additive migration and complete Keeper v1.7.2
+   exact approved app revision, additive migrations and complete Keeper v1.7.3
    plugin through existing procedures, preserving native policy/credentials.
    Confirm the actual running revision, Off readback, both native tool
    registrations, zero new content work/candidate changes and no discovery job

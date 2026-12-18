@@ -18,7 +18,8 @@ const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { createArchitectureConfig } = require('../lib/architecture/config');
 const { visibleStatement } = require('../lib/keeperGraphVisibility');
 const { keeperLockTrace, keeperDiagnosticCode } = require('../lib/keeperLockDiagnostics');
-const { buildNativeContentDiscovery, nativeContentDiscoveryMessage } = require('../integrations/openclaw/frost-core/automations.cjs');
+const { buildNativeContentDiscovery, nativeContentDiscoveryMessage, buildNativeMemoryReview,
+  nativeMemoryReviewMessage } = require('../integrations/openclaw/frost-core/automations.cjs');
 
 async function main() {
   const diagnosticEvents = [];
@@ -594,6 +595,21 @@ async function main() {
     assert.match(nativeContentDiscoveryMessage({ manual: true }), /invoke the matching function directly as tool\(arguments\)/);
     assert.match(nativeContentDiscoveryMessage({ manual: true }), /complete\(\{ lease_id, candidates \}\)/);
     assert.doesNotMatch(nativeContentDiscoveryMessage({ manual: true }), /prefer the policy default\/local model/i);
+    const memoryReview = buildNativeMemoryReview();
+    assert.equal(memoryReview.enabled, false);
+    assert.deepEqual(memoryReview.schedule, { cron: '0 4 * * *', timeZone: 'UTC' });
+    assert.deepEqual(memoryReview.nativeArguments.slice(0, 9), [
+      'cron', 'add', '--agent', 'main', '--session', 'isolated',
+      '--declaration-key', 'frost-short-term-memory-review', '--name',
+    ]);
+    assert(memoryReview.nativeArguments.includes('--disabled'));
+    assert(memoryReview.nativeArguments.includes('--no-deliver'));
+    assert.match(nativeMemoryReviewMessage(), /memory_search, memory_get and keeper_memory_review_propose/);
+    assert.match(nativeMemoryReviewMessage(), /daily-note paths matching memory\/YYYY-MM-DD\*\.md/);
+    assert.match(nativeMemoryReviewMessage(), /pending-review proposals only; it does not approve or promote them/);
+    assert.match(nativeMemoryReviewMessage(), /Do not query session transcripts/);
+    assert.throws(() => buildNativeMemoryReview({ cron: '0 4 * * *\n--run-now' }));
+    assert.throws(() => buildNativeMemoryReview({ timeZone: 'not/a-timezone' }));
     const offRecord = randomUUID();
     await query(`INSERT INTO knowledge_documents(id,source_system,source_key,content,title,trust_domain)
       VALUES($1,'openclaw','paused-handoff',$2,'Fixture paused handoff','private')`, [offRecord, sentence]);
