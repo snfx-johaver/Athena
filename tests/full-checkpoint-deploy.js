@@ -12,7 +12,7 @@ const {
   persistActiveImageSelection, archiveDeploymentFiles, restoreDryRun, extractTarSafely,
   validateTarEntryPaths, captureWriterStates, restoreWriterStates, writerFenceContent,
   assertCheckpointDatabaseIdentity, assertNodeVersion, isPrivateConfigMode,
-  assertNoActiveDatabaseTransactions, installDatabaseWriterFence,
+  assertNoActiveDatabaseTransactions, waitForDatabaseDrain, installDatabaseWriterFence,
   captureDatabaseWriterFence, applyDatabaseWriterFence,
   updateDatabaseWriterFence, restoreDatabaseWriterFence,
   parseLsofPids, lsofArguments, archiveMount, verifyNamedVolumeArchive,
@@ -251,6 +251,7 @@ function runLinuxDockerControls(paths) {
   const cronDir = path.join(temp, 'docker-cron');
   const openclawDir = path.join(temp, 'docker-openclaw');
   const network = `athena-checkpoint-control-net-${crypto.randomUUID()}`;
+  const trafficClient = `athena-checkpoint-traffic-${crypto.randomUUID()}`;
   fs.mkdirSync(paths.config.checkpointDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(paths.config.checkpointDir, 0o700);
   fs.mkdirSync(checkpointDir, { mode: 0o700 });
@@ -259,6 +260,7 @@ function runLinuxDockerControls(paths) {
   fs.mkdirSync(cronDir);
   fs.mkdirSync(openclawDir);
   let createAttempted = false;
+  let trafficClientCreateAttempted = false;
   let networkCreateAttempted = false;
   try {
     networkCreateAttempted = true;
@@ -384,19 +386,40 @@ function runLinuxDockerControls(paths) {
       { timeout: 30000, capture: true }).trim(),
     '1', 'original HBA authentication succeeds after byte-verified restoration');
 
-    execFileSync('docker', ['exec', '-d', '-e', 'PGPASSWORD=athena-control-password',
-      container, 'psql', '-X', '-h', '127.0.0.1',
-      '-U', 'athena', '-d', 'athena', '-c', 'SELECT pg_sleep(3);'], { encoding: 'utf8' });
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    trafficClientCreateAttempted = true;
+    execFileSync('docker', ['run', '-d', '--name', trafficClient,
+      '--network', `container:${container}`, '-e', 'PGPASSWORD=athena-control-password',
+      '--entrypoint', 'psql', image, '-X', '-h', '127.0.0.1',
+      '-U', 'athena', '-d', 'athena', '-c', 'SELECT pg_sleep(8);'], { encoding: 'utf8' });
+    const activeQuerySql = "SELECT count(*) FROM pg_stat_activity WHERE datname = 'athena' " +
+      "AND query LIKE 'SELECT pg_sleep%' AND state = 'active';";
+    let activeQuery = '';
+    const activeDeadline = Date.now() + 10000;
+    while (Date.now() < activeDeadline && activeQuery !== '1') {
+      activeQuery = execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
+        '-d', 'athena', '-At', '-c', activeQuerySql], { encoding: 'utf8' }).trim();
+      if (activeQuery !== '1') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+    assert.equal(activeQuery, '1', 'in-flight application query is visible before checkpoint fencing');
     assert.throws(() => assertNoActiveDatabaseTransactions(paths.config),
       /active queries or transactions/, 'active client work blocks checkpointing');
-    const activeQuery = execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
-      '-d', 'athena', '-At', '-c',
-      "SELECT count(*) FROM pg_stat_activity WHERE datname = 'athena' AND query LIKE 'SELECT pg_sleep%' AND state = 'active';"],
-    { encoding: 'utf8' }).trim();
-    assert.equal(activeQuery, '1', 'the rejected quiescence check does not terminate an active client');
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+    const trafficCheckpointDir = path.join(checkpointDir, 'traffic-race');
+    fs.mkdirSync(trafficCheckpointDir, { mode: 0o700 });
+    const trafficFence = captureDatabaseWriterFence(paths.config, trafficCheckpointDir);
+    applyDatabaseWriterFence(paths.config, trafficFence);
+    activeQuery = execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
+      '-d', 'athena', '-At', '-c', activeQuerySql], { encoding: 'utf8' }).trim();
+    assert.equal(activeQuery, '1', 'applying the reject-only fence leaves the in-flight query untouched');
+    stopContainerGracefully(trafficClient);
+    assert.equal(execFileSync('docker', ['inspect', '--format', '{{.State.Status}}', trafficClient],
+      { encoding: 'utf8' }).trim(), 'exited', 'reviewed writer stops gracefully before database drain');
+    waitForDatabaseDrain(paths.config, 10000, 250);
     assertNoActiveDatabaseTransactions(paths.config);
+    restoreDatabaseWriterFence(paths.config, trafficFence);
+    assert.equal(execFileSync('docker', ['exec', '-e', 'PGPASSWORD=athena-control-password',
+      container, ...psql], { encoding: 'utf8' }).trim(),
+    '1', 'traffic-race control restores original HBA authentication after drain');
+    fs.rmSync(trafficCheckpointDir, { recursive: true });
 
     const dump = execFileSync('docker', ['exec', container, 'pg_dump', '-U', 'postgres', '-d', 'athena', '-Fc']);
     fs.writeFileSync(path.join(checkpointDir, 'database.dump'), dump, { mode: 0o600 });
@@ -470,6 +493,21 @@ function runLinuxDockerControls(paths) {
     restoreDryRun({ config: paths.configFile, positional: checkpointName });
     assert(!fs.existsSync(paths.config.recoveryLock), 'restore dry-run released the host recovery lock');
   } finally {
+    if (trafficClientCreateAttempted) {
+      const inspection = spawnSync('docker', ['inspect', trafficClient],
+        { encoding: 'utf8', timeout: 30000 });
+      if (inspection.status === 0) {
+        execFileSync('docker', ['rm', '-f', trafficClient], { stdio: 'ignore' });
+        const afterRemoval = spawnSync('docker', ['inspect', trafficClient],
+          { encoding: 'utf8', timeout: 30000 });
+        assert.equal(afterRemoval.status, 1, 'disposable traffic client was removed');
+        assert.match(afterRemoval.stderr || '', /No such (?:object|container)/i,
+          'disposable traffic client absence is verified');
+      } else {
+        assert.match(inspection.stderr || '', /No such (?:object|container)/i,
+          'disposable traffic client absence is verified');
+      }
+    }
     if (createAttempted) {
       const inspection = spawnSync('docker', ['inspect', container], { encoding: 'utf8', timeout: 30000 });
       if (inspection.status === 0) {
@@ -650,6 +688,18 @@ try {
   assert.match(activitySql, /backend_xmin IS NOT NULL/);
   assert.throws(() => assertNoActiveDatabaseTransactions(activityConfig, () => '1'),
     /active queries or transactions/);
+  let drainPolls = 0;
+  assert.doesNotThrow(() => waitForDatabaseDrain(activityConfig, 1000, 0, args => {
+    assert.equal(args[0], 'exec');
+    assert.equal(args[1], 'db-test');
+    assert.match(args.at(-1), /backend_type = 'client backend'/);
+    drainPolls++;
+    return drainPolls === 1 ? '1' : '0';
+  }), 'database drain waits for existing sessions to close');
+  assert.equal(drainPolls, 2, 'database drain retries while a client session remains');
+  assert.throws(() => waitForDatabaseDrain(activityConfig, 0, 0, () => '1'),
+    /client sessions did not drain/,
+    'database drain fails closed when an unsupported client remains');
   const volumeSeed = path.join(temp, 'volume-seed');
   fs.mkdirSync(volumeSeed);
   fs.writeFileSync(path.join(volumeSeed, 'marker.txt'), 'named-volume archive control');
