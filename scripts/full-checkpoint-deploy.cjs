@@ -1056,6 +1056,14 @@ function archiveMount(cfg, mount, file, dockerCommand = docker) {
     run('tar', ['-czf', file, '--numeric-owner', '--xattrs', '--acls', '-C', source, '.'],
       { timeout: 900000 });
   } else if (mount.Type === 'volume') {
+    const fd = fs.openSync(file, 'wx', 0o600);
+    let created;
+    try {
+      fs.fchmodSync(fd, 0o600);
+      created = fs.fstatSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
     dockerCommand(['run', '--rm', '--network', 'none', '--user', '0:0',
       '--mount', `type=volume,source=${mount.Name},target=/source,readonly`,
       '--mount', `type=bind,source=${path.dirname(file)},target=/out`,
@@ -1064,8 +1072,9 @@ function archiveMount(cfg, mount, file, dockerCommand = docker) {
       '-czf', `/out/${path.basename(file)}`, '--numeric-owner', '--xattrs', '--acls',
       '-C', '/source', '.'], 900000);
     const archiveStat = fs.lstatSync(file);
-    if (!archiveStat.isFile() || archiveStat.isSymbolicLink()) {
-      die('Named-volume archive helper did not produce a regular file');
+    if (!archiveStat.isFile() || archiveStat.isSymbolicLink()
+        || archiveStat.dev !== created.dev || archiveStat.ino !== created.ino) {
+      die('Named-volume archive helper replaced the private archive file');
     }
     fs.chmodSync(file, 0o600);
   } else {

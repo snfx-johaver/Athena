@@ -818,6 +818,12 @@ try {
   let volumeArchiveCommand;
   archiveMount(paths.config, { Type: 'volume', Name: 'test-volume' }, volumeArchive, args => {
     volumeArchiveCommand = args;
+    const precreated = fs.lstatSync(volumeArchive);
+    assert(precreated.isFile(), 'archive is created by the caller before invoking the helper');
+    if (process.platform === 'linux') {
+      assert.equal(precreated.mode & 0o777, 0o600);
+      assert.equal(precreated.uid, process.getuid());
+    }
     const imageIndex = args.indexOf(paths.config.images.archiveHelper);
     assert(imageIndex > 0);
     assert.deepEqual(args.slice(imageIndex + 1, imageIndex + 3),
@@ -831,6 +837,20 @@ try {
       'helper-created named-volume archives are private before checkpoint hashing');
   }
   assert.deepEqual(checkTarEntries(volumeArchive), ['marker.txt']);
+  assert.throws(() => archiveMount(paths.config, { Type: 'volume', Name: 'test-volume' },
+    volumeArchive, () => assert.fail('must not overwrite an existing archive')), /EEXIST/);
+  const failedArchive = path.join(temp, 'volume-failed.tar.gz');
+  assert.throws(() => archiveMount(paths.config, { Type: 'volume', Name: 'test-volume' },
+    failedArchive, () => { throw new Error('helper failed'); }), /helper failed/);
+  const invalidArchive = path.join(temp, 'volume-invalid.tar.gz');
+  assert.throws(() => archiveMount(paths.config, { Type: 'volume', Name: 'test-volume' },
+    invalidArchive, () => fs.writeFileSync(invalidArchive, 'not a tar archive')), /tar failed/);
+  const replacedArchive = path.join(temp, 'volume-replaced.tar.gz');
+  assert.throws(() => archiveMount(paths.config, { Type: 'volume', Name: 'test-volume' },
+    replacedArchive, () => {
+      fs.renameSync(replacedArchive, `${replacedArchive}.original`);
+      fs.writeFileSync(replacedArchive, 'replacement');
+    }), /replaced the private archive file/);
   if (process.platform === 'linux') {
     const deploymentArchive = path.join(temp, 'deployment-files.tar.gz');
     const archivedFiles = archiveDeploymentFiles(paths.config, deploymentArchive);
