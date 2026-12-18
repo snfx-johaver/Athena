@@ -13,6 +13,7 @@ const {
   validateTarEntryPaths, captureWriterStates, restoreWriterStates, writerFenceContent,
   assertCheckpointDatabaseIdentity, assertNodeVersion, isPrivateConfigMode,
   assertNoActiveDatabaseTransactions, installDatabaseWriterFence,
+  captureDatabaseWriterFence, applyDatabaseWriterFence,
   updateDatabaseWriterFence, restoreDatabaseWriterFence,
   parseLsofPids, lsofArguments, archiveMount, verifyNamedVolumeArchive,
   stopContainerGracefully, cidrContainsAddress, buildDatabaseEnvironmentFile,
@@ -151,7 +152,8 @@ function writeCheckpoint(dir) {
   fs.mkdirSync(dir);
   const files = [
     'app-image.tar', 'operator-image.tar', 'kometa-image.tar', 'gateway-image.tar', 'database-image.tar',
-    'database.dump', 'openclaw-config.tar.gz', 'cron-sqlite.tar.gz', 'deployment-files.tar.gz',
+    'database-hba.original', 'database-hba-recovery.json', 'database.dump',
+    'openclaw-config.tar.gz', 'cron-sqlite.tar.gz', 'deployment-files.tar.gz',
     ...REQUIRED_DESTINATIONS.map(destination => destination.slice(1).replaceAll('/', '__') + '.tar.gz'),
   ];
   const sha256 = {};
@@ -159,14 +161,39 @@ function writeCheckpoint(dir) {
     fs.writeFileSync(path.join(dir, file), `disposable:${file}`, { mode: 0o600 });
     sha256[file] = sha256File(path.join(dir, file));
   }
+  const hbaSnapshot = 'database-hba.original';
+  const hbaMetadata = 'database-hba-recovery.json';
+  const hbaBytes = Buffer.from('host all all 127.0.0.1/32 scram-sha-256\n');
+  fs.writeFileSync(path.join(dir, hbaSnapshot), hbaBytes, { mode: 0o600 });
+  const databaseHbaRecovery = {
+    snapshot: hbaSnapshot,
+    metadata: hbaMetadata,
+    path: '/var/lib/postgresql/data/pg_hba.conf',
+    mode: 0o600,
+    uid: 999,
+    gid: 999,
+    sha256: crypto.createHash('sha256').update(hbaBytes).digest('hex'),
+  };
+  fs.writeFileSync(path.join(dir, hbaMetadata), `${JSON.stringify({
+    schemaVersion: 1,
+    snapshot: databaseHbaRecovery.snapshot,
+    path: databaseHbaRecovery.path,
+    mode: databaseHbaRecovery.mode,
+    uid: databaseHbaRecovery.uid,
+    gid: databaseHbaRecovery.gid,
+    sha256: databaseHbaRecovery.sha256,
+  }, null, 2)}\n`, { mode: 0o600 });
+  sha256[hbaSnapshot] = sha256File(path.join(dir, hbaSnapshot));
+  sha256[hbaMetadata] = sha256File(path.join(dir, hbaMetadata));
   const manifest = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     name: 'test-checkpoint',
     createdAt: '2025-01-01T00:00:00.000Z',
     images: Object.fromEntries(['app', 'operator', 'kometa', 'gateway'].map(key => [
       key, `sha256:${crypto.createHash('sha256').update(key).digest('hex')}`,
     ])),
     database: { image: `sha256:${'d'.repeat(64)}`, name: 'athena', owner: 'postgres', systemIdentifier: '12345' },
+    databaseHbaRecovery,
     imageArchives: ['app-image.tar', 'operator-image.tar', 'kometa-image.tar', 'gateway-image.tar', 'database-image.tar'],
     databaseDump: 'database.dump',
     openclawConfig: 'openclaw-config.tar.gz',
@@ -300,7 +327,25 @@ function runLinuxDockerControls(paths) {
       '-At', '-w', '-c', 'SELECT 1;'], { encoding: 'utf8' }).trim(),
     '1', 'disposable peer address can prove non-allowlisted rejection after reload');
 
-    const fence = installDatabaseWriterFence(paths.config);
+    const fence = captureDatabaseWriterFence(paths.config, checkpointDir);
+    const originalDatabaseHba = execFileSync('docker', ['exec', '-u', '0:0', container,
+      'cat', fence.hbaPath]);
+    assert.deepEqual(fs.readFileSync(path.join(checkpointDir, fence.recovery.snapshot)),
+      originalDatabaseHba, 'durable HBA snapshot is complete before the live file is changed');
+    const recoveryMetadata = JSON.parse(fs.readFileSync(
+      path.join(checkpointDir, fence.recovery.metadata), 'utf8'));
+    assert.deepEqual(recoveryMetadata, {
+      schemaVersion: 1,
+      snapshot: fence.recovery.snapshot,
+      path: fence.hbaPath,
+      mode: fence.metadata.mode,
+      uid: Number(fence.metadata.uid),
+      gid: Number(fence.metadata.gid),
+      sha256: fence.recovery.sha256,
+    }, 'durable pre-mutation metadata records the exact HBA path, mode and ownership');
+    assert.equal(fs.statSync(path.join(checkpointDir, fence.recovery.snapshot)).mode & 0o777,
+      0o600, 'HBA recovery snapshot is private');
+    applyDatabaseWriterFence(paths.config, fence);
     waitForDisposablePsql(['exec', container, ...psql],
       result => result.status !== 0 && /pg_hba\.conf rejects connection/i.test(result.stderr || ''),
       'deny-all fence blocks new TCP clients after reload');
@@ -397,11 +442,12 @@ function runLinuxDockerControls(paths) {
     const deploymentArchive = 'deployment-files.tar.gz';
     const deploymentFiles = archiveDeploymentFiles(paths.config, path.join(checkpointDir, deploymentArchive));
     const manifest = {
-      schemaVersion: 2,
+      schemaVersion: 3,
       name: checkpointName,
       createdAt: new Date().toISOString(),
       images: { app: imageId, operator: imageId, kometa: imageId, gateway: imageId },
       database: { image: imageId, name: 'athena', owner: 'postgres', systemIdentifier },
+      databaseHbaRecovery: fence.recovery,
       imageArchives,
       databaseDump: 'database.dump',
       openclawConfig,
@@ -411,7 +457,8 @@ function runLinuxDockerControls(paths) {
       writable,
       sha256: {},
     };
-    const files = [...imageArchives, manifest.databaseDump, openclawConfig, cronSqlite,
+    const files = [...imageArchives, manifest.databaseHbaRecovery.snapshot,
+      manifest.databaseHbaRecovery.metadata, manifest.databaseDump, openclawConfig, cronSqlite,
       deploymentArchive, ...writable.map(mount => mount.archive)];
     for (const file of files) {
       const target = path.join(checkpointDir, file);
@@ -550,6 +597,9 @@ try {
   const paths = makeConfig(path.join(temp, 'config-test'));
   paths.config = readConfig(paths.configFile);
   assert.equal(paths.config.projectName, 'athena-test');
+  assert.throws(() => installDatabaseWriterFence(paths.config),
+    /private checkpoint directory is required/,
+    'fence installation cannot proceed without durable checkpoint recovery storage');
   const databaseEnvironmentFile = buildDatabaseEnvironmentFile(paths.config, [
     'PG_HOST=host-routed.example',
     'PG_PORT=5432',
@@ -675,6 +725,22 @@ try {
   }), /hash mismatch/);
   assert.deepEqual(files.map(file => sha256File(path.join(checkpointDir, file))), beforeDryRun,
     'a rejected restore dry-run leaves every checkpoint archive unchanged');
+  fs.writeFileSync(path.join(checkpointDir, files[0]), `disposable:${files[0]}`);
+  const recoveredManifest = loadManifest(checkpointDir);
+  const recoveryInfo = recoveredManifest.databaseHbaRecovery;
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(checkpointDir, recoveryInfo.metadata), 'utf8')), {
+    schemaVersion: 1,
+    snapshot: recoveryInfo.snapshot,
+    path: recoveryInfo.path,
+    mode: recoveryInfo.mode,
+    uid: recoveryInfo.uid,
+    gid: recoveryInfo.gid,
+    sha256: recoveryInfo.sha256,
+  }, 'checkpoint inventory binds durable HBA bytes to exact recovery metadata');
+  fs.appendFileSync(path.join(checkpointDir, recoveryInfo.snapshot), 'tamper');
+  assert.throws(() => loadManifest(checkpointDir),
+    /Checkpoint hash mismatch: database-hba\.original/,
+    'restore validation rejects a modified original HBA snapshot');
 
   const archiveRoot = path.join(temp, 'archives');
   const appId = dockerArchive(path.join(archiveRoot, 'app'), path.join(archiveRoot, 'app.tar'),

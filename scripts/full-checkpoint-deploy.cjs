@@ -18,6 +18,9 @@ const REQUIRED_DESTINATIONS = [
 ];
 const IMAGE_ID = /^sha256:[a-f0-9]{64}$/;
 const CHECKPOINT_FILE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+const CHECKPOINT_MANIFEST_VERSION = 3;
+const DATABASE_HBA_SNAPSHOT = 'database-hba.original';
+const DATABASE_HBA_RECOVERY_METADATA = 'database-hba-recovery.json';
 
 function die(message) {
   throw new Error(message);
@@ -98,6 +101,11 @@ function atomicJson(file, value) {
 function fsyncDirectory(dir) {
   if (process.platform === 'win32') return;
   const fd = fs.openSync(dir, 'r');
+  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
+
+function fsyncFile(file) {
+  const fd = fs.openSync(file, 'r+');
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
@@ -546,6 +554,47 @@ function writeDatabaseFile(cfg, file, bytes, metadata) {
   run('docker', [...baseArgs, 'mv', '-f', tempFile, file]);
 }
 
+function persistDatabaseHbaRecovery(checkpointDir, fence) {
+  const dirStat = fs.lstatSync(checkpointDir);
+  if (!dirStat.isDirectory() || dirStat.isSymbolicLink()
+      || (dirStat.mode & 0o077) !== 0) {
+    die('Database HBA recovery requires a private checkpoint directory');
+  }
+  const uid = Number(fence.metadata.uid), gid = Number(fence.metadata.gid);
+  if (!Number.isSafeInteger(uid) || uid < 0 || !Number.isSafeInteger(gid) || gid < 0) {
+    die('Database HBA recovery ownership metadata is invalid');
+  }
+  const snapshotPath = path.join(checkpointDir, DATABASE_HBA_SNAPSHOT);
+  fs.writeFileSync(snapshotPath, fence.original, { mode: 0o600, flag: 'wx' });
+  fs.chmodSync(snapshotPath, 0o600);
+  fsyncFile(snapshotPath);
+  const recovery = {
+    snapshot: DATABASE_HBA_SNAPSHOT,
+    metadata: DATABASE_HBA_RECOVERY_METADATA,
+    path: fence.hbaPath,
+    mode: fence.metadata.mode,
+    uid,
+    gid,
+    sha256: sha256File(snapshotPath),
+  };
+  const recoveryMetadata = {
+    schemaVersion: 1,
+    snapshot: recovery.snapshot,
+    path: recovery.path,
+    mode: recovery.mode,
+    uid: recovery.uid,
+    gid: recovery.gid,
+    sha256: recovery.sha256,
+  };
+  const metadataPath = path.join(checkpointDir, recovery.metadata);
+  fs.writeFileSync(metadataPath, `${JSON.stringify(recoveryMetadata, null, 2)}\n`,
+    { mode: 0o600, flag: 'wx' });
+  fs.chmodSync(metadataPath, 0o600);
+  fsyncFile(metadataPath);
+  fsyncDirectory(checkpointDir);
+  return recovery;
+}
+
 function reloadWriterFence(cfg, fence, expectedRules, allowedAddresses = [], verifyEnforcement = true) {
   if (databaseQuery(cfg, 'SELECT pg_reload_conf();', 'postgres') !== 't') {
     die('PostgreSQL did not confirm writer-fence reload');
@@ -577,7 +626,8 @@ function reloadWriterFence(cfg, fence, expectedRules, allowedAddresses = [], ver
   if (verifyEnforcement) verifyWriterFenceEnforced(cfg, allowedAddresses);
 }
 
-function installDatabaseWriterFence(cfg, { verifyEnforcement = true } = {}) {
+function captureDatabaseWriterFence(cfg, checkpointDir) {
+  if (!checkpointDir) die('A private checkpoint directory is required before installing the database fence');
   const hbaPath = databaseQuery(cfg, 'SHOW hba_file;', 'postgres');
   if (!/^\/[A-Za-z0-9._/-]+$/.test(hbaPath)) die('PostgreSQL HBA path is not a safe absolute path');
   const metadataText = docker(['exec', '-u', '0:0', cfg.containers.database, 'stat', '-c',
@@ -600,10 +650,16 @@ function installDatabaseWriterFence(cfg, { verifyEnforcement = true } = {}) {
   if (existingFence.status === 0 || fence.original.includes(staleFencePath)) {
     die('A stale PostgreSQL writer fence requires manual recovery before deployment');
   }
+  fence.recovery = persistDatabaseHbaRecovery(checkpointDir, fence);
+  return fence;
+}
+
+function applyDatabaseWriterFence(cfg, fence, { verifyEnforcement = true } = {}) {
+  if (!fence?.recovery) die('A durable HBA recovery snapshot is required before changing PostgreSQL HBA');
   try {
     const contents = writerFenceContent(cfg);
     const updatedHba = Buffer.concat([Buffer.from(contents), fence.original]);
-    writeDatabaseFile(cfg, hbaPath, updatedHba, fence.metadata);
+    writeDatabaseFile(cfg, fence.hbaPath, updatedHba, fence.metadata);
     reloadWriterFence(cfg, fence, contents.trimEnd().split('\n').length, [], verifyEnforcement);
     return fence;
   } catch (error) {
@@ -616,7 +672,14 @@ function installDatabaseWriterFence(cfg, { verifyEnforcement = true } = {}) {
   }
 }
 
+function installDatabaseWriterFence(cfg, { verifyEnforcement = true, checkpointDir } = {}) {
+  const fence = captureDatabaseWriterFence(cfg, checkpointDir);
+  applyDatabaseWriterFence(cfg, fence, { verifyEnforcement });
+  return fence;
+}
+
 function updateDatabaseWriterFence(cfg, fence, addresses, { verifyEnforcement = true } = {}) {
+  if (!fence?.recovery) die('A durable HBA recovery snapshot is required before changing PostgreSQL HBA');
   const contents = writerFenceContent(cfg, addresses);
   const updatedHba = Buffer.concat([Buffer.from(contents), fence.original]);
   writeDatabaseFile(cfg, fence.hbaPath, updatedHba, fence.metadata);
@@ -763,6 +826,7 @@ function verifyRestoredHba(cfg, fence) {
 }
 
 function restoreDatabaseWriterFence(cfg, fence) {
+  if (!fence?.recovery) die('A durable HBA recovery snapshot is required before changing PostgreSQL HBA');
   writeDatabaseFile(cfg, fence.hbaPath, fence.original, fence.metadata);
   if (databaseQuery(cfg, 'SELECT pg_reload_conf();', 'postgres') !== 't') {
     die('PostgreSQL did not confirm restoration of its original HBA file');
@@ -1116,7 +1180,7 @@ function checkpoint(name, cfg, { leaveStopped = false, lockHeld = false } = {}) 
     }
 
     assertNoActiveDatabaseTransactions(cfg);
-    databaseFence = installDatabaseWriterFence(cfg);
+    databaseFence = installDatabaseWriterFence(cfg, { checkpointDir: dir });
     assertNoActiveDatabaseTransactions(cfg);
     stopStack(cfg);
     assertContainersStopped(cfg);
@@ -1126,6 +1190,7 @@ function checkpoint(name, cfg, { leaveStopped = false, lockHeld = false } = {}) 
     const dbIdentity = databaseIdentity(cfg);
 
     const hashList = [];
+    hashList.push(databaseFence.recovery.snapshot, databaseFence.recovery.metadata);
     for (const key of ['app', 'operator', 'kometa', 'gateway', 'database']) {
       const fileName = `${key}-image.tar`;
       run('docker', ['save', '--output', path.join(dir, fileName), key === 'database' ? dbImage : images[key]],
@@ -1197,11 +1262,12 @@ function checkpoint(name, cfg, { leaveStopped = false, lockHeld = false } = {}) 
     const sha256 = {};
     for (const fileName of hashList) sha256[fileName] = sha256File(path.join(dir, fileName));
     const manifest = {
-      schemaVersion: 2,
+      schemaVersion: CHECKPOINT_MANIFEST_VERSION,
       name,
       createdAt: new Date().toISOString(),
       images,
       database: { image: dbImage, ...dbIdentity },
+      databaseHbaRecovery: databaseFence.recovery,
       imageArchives: ['app-image.tar', 'operator-image.tar', 'kometa-image.tar',
         'gateway-image.tar', 'database-image.tar'],
       databaseDump: 'database.dump',
@@ -1239,12 +1305,25 @@ function loadManifest(dir) {
     die('Checkpoint manifest must be a private regular file');
   }
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-  if (manifest.schemaVersion !== 2 || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(manifest.name)
+  const hbaRecovery = manifest.databaseHbaRecovery;
+  if (manifest.schemaVersion !== CHECKPOINT_MANIFEST_VERSION
+      || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(manifest.name)
       || !manifest.images || !['app', 'operator', 'kometa', 'gateway'].every(key => IMAGE_ID.test(manifest.images[key]))
       || !manifest.database || !IMAGE_ID.test(manifest.database.image)
       || typeof manifest.database.name !== 'string'
       || typeof manifest.database.owner !== 'string'
       || !/^\d+$/.test(manifest.database.systemIdentifier || '')
+      || !hbaRecovery || typeof hbaRecovery.snapshot !== 'string'
+      || typeof hbaRecovery.metadata !== 'string'
+      || !CHECKPOINT_FILE.test(hbaRecovery.snapshot)
+      || !CHECKPOINT_FILE.test(hbaRecovery.metadata)
+      || hbaRecovery.snapshot === hbaRecovery.metadata
+      || typeof hbaRecovery.path !== 'string'
+      || !/^\/[A-Za-z0-9._/-]+$/.test(hbaRecovery.path || '')
+      || !Number.isInteger(hbaRecovery.mode) || hbaRecovery.mode < 0 || hbaRecovery.mode > 0o777
+      || !Number.isSafeInteger(hbaRecovery.uid) || hbaRecovery.uid < 0
+      || !Number.isSafeInteger(hbaRecovery.gid) || hbaRecovery.gid < 0
+      || !/^[a-f0-9]{64}$/.test(hbaRecovery.sha256 || '')
       || !CHECKPOINT_FILE.test(manifest.databaseDump)
       || !CHECKPOINT_FILE.test(manifest.openclawConfig)
       || !CHECKPOINT_FILE.test(manifest.cronSqlite)
@@ -1278,7 +1357,8 @@ function loadManifest(dir) {
       || REQUIRED_DESTINATIONS.some(destination => !destinations.has(destination))
       || manifest.writable.some(mount => !['bind', 'volume'].includes(mount.type)
         || !CHECKPOINT_FILE.test(mount.archive))) die('Checkpoint writable inventory is invalid');
-  const expectedFiles = [...manifest.imageArchives, manifest.databaseDump, manifest.openclawConfig,
+  const expectedFiles = [...manifest.imageArchives, hbaRecovery.snapshot, hbaRecovery.metadata,
+    manifest.databaseDump, manifest.openclawConfig,
     manifest.cronSqlite, manifest.deploymentArchive, ...manifest.writable.map(mount => mount.archive)];
   if (new Set(expectedFiles).size !== expectedFiles.length
       || Object.keys(manifest.sha256).length !== expectedFiles.length
@@ -1294,6 +1374,27 @@ function loadManifest(dir) {
         || sha256File(file) !== expected) {
       die(`Checkpoint hash mismatch: ${fileName}`);
     }
+  }
+  let recoveryMetadata;
+  try {
+    recoveryMetadata = JSON.parse(fs.readFileSync(path.join(dir, hbaRecovery.metadata), 'utf8'));
+  } catch {
+    die('Checkpoint HBA recovery metadata is invalid');
+  }
+  const expectedRecoveryMetadata = {
+    schemaVersion: 1,
+    snapshot: hbaRecovery.snapshot,
+    path: hbaRecovery.path,
+    mode: hbaRecovery.mode,
+    uid: hbaRecovery.uid,
+    gid: hbaRecovery.gid,
+    sha256: hbaRecovery.sha256,
+  };
+  if (!recoveryMetadata || typeof recoveryMetadata !== 'object' || Array.isArray(recoveryMetadata)
+      || Object.keys(recoveryMetadata).length !== Object.keys(expectedRecoveryMetadata).length
+      || Object.entries(expectedRecoveryMetadata).some(([key, value]) => recoveryMetadata[key] !== value)
+      || sha256File(path.join(dir, hbaRecovery.snapshot)) !== hbaRecovery.sha256) {
+    die('Checkpoint HBA recovery metadata does not match its durable snapshot');
   }
   return manifest;
 }
@@ -1736,7 +1837,8 @@ module.exports = {
   archiveDeploymentFiles, restoreDryRun, dbQuiescence,
   assertNoActiveDatabaseTransactions, waitForDatabaseDrain, writerFenceContent,
   cidrContainsAddress,
-  installDatabaseWriterFence, updateDatabaseWriterFence, restoreDatabaseWriterFence,
+  installDatabaseWriterFence, captureDatabaseWriterFence, applyDatabaseWriterFence,
+  updateDatabaseWriterFence, restoreDatabaseWriterFence,
   buildDatabaseEnvironmentFile, databaseNamespaceRunArguments, runDatabaseNamespace,
   verifyNoOtherWriters,
   writerContainers, captureWriterStates, restoreWriterStates, stopContainerGracefully,

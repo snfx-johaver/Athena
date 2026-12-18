@@ -117,7 +117,12 @@ as the reviewed admin and checks the dump list; archives all six writable
 destinations (including named volumes); saves OpenClaw configuration and a
 WAL-consistent SQLite online backup with an integrity check; and archives the
 reviewed deployment files with path, mode, owner/group IDs and per-file hashes.
-SHA-256 values for every archive and dump are recorded in the private manifest.
+Before the first HBA mutation, the original HBA bytes and a recovery record
+containing its container path, mode, owner/group IDs and SHA-256 are written
+privately into the checkpoint and flushed to disk. These recovery artifacts
+remain available even if the host stops before the full manifest is written.
+SHA-256 values for every checkpoint artifact are recorded in the private
+manifest.
 Standalone checkpoint mode restores the original HBA file and exact original
 writer states only after the complete manifest is written.
 Before stopping production writers, it creates a uniquely named disposable
@@ -133,7 +138,8 @@ scripts/full-checkpoint-deploy restore-dry-run \
   pre-v5.122.1
 ```
 
-This checks every recorded hash, validates the uncompressed Docker-save tar
+This checks every recorded hash, verifies the HBA snapshot against its recovery
+metadata, validates the uncompressed Docker-save tar
 archives and the compressed mount/config/cron/deployment archives, and extracts
 all checkpointed files only beneath a temporary directory. It verifies
 deployment-file hashes, modes and ownership, integrity-checks the restored cron
