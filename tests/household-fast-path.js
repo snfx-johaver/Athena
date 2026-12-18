@@ -41,7 +41,7 @@ function fake(entities, states = {}) {
 
   await check('a temperature read answers from state without a model', async () => {
     const { options, calls } = fake([{ entity_id: 'climate.office', friendly_name: 'Office' }],
-      { 'climate.office': { entity_id: 'climate.office', state: 'auto', attributes: { current_temperature: 21.5 } } });
+      { 'climate.office': { entity_id: 'climate.office', state: 'auto', attributes: { current_temperature: 21.5, unit_of_measurement: '°C' } } });
     const hit = await createHouseholdFastPath(options)('wat is de temperatuur in het kantoor');
     assert.match(hit.text, /Office is 21\.5/);
     assert.ok(!calls.some(([name]) => name === 'ha_call_service'));
@@ -50,9 +50,29 @@ function fake(entities, states = {}) {
   await check('settings aliases map a Dutch area name to the exact Home Assistant area', async () => {
     assert.strictEqual(parseIntent('wat is de temperatuur in het kantoor', { kantoor: 'Office Joris' }).area, 'office joris');
     const { options } = fake([{ entity_id: 'climate.office_joris', friendly_name: 'Office Joris' }, { entity_id: 'climate.office', friendly_name: 'Office' }],
-      { 'climate.office_joris': { entity_id: 'climate.office_joris', state: 'auto', attributes: { current_temperature: 19 } } });
+      { 'climate.office_joris': { entity_id: 'climate.office_joris', state: 'auto', attributes: { current_temperature: 19, temperature_unit: '°C' } } });
     const hit = await createHouseholdFastPath({ ...options, areaAliases: () => ({ kantoor: 'Office Joris' }) })('wat is de temperatuur in het kantoor');
     assert.strictEqual(hit.entityId, 'climate.office_joris');
+  });
+
+  await check('the logged office question reads the actual keyed state and unit without actions', async () => {
+    const f = fake([{ entity_id: 'climate.kantoor', friendly_name: 'Kantoor' }]);
+    const call = f.options.callTool;
+    f.options.callTool = async (route, name, args) => name === 'ha_get_state'
+      ? (f.calls.push([name, args]), { ok: true, text: JSON.stringify({ data: { states: {
+        'climate.kantoor': { state: 'heat', attributes: { current_temperature: 20.7, unit_of_measurement: '°F' } },
+      } } }) }) : call(route, name, args);
+    const result = await createHouseholdFastPath(f.options)("What's the temperature in my office?");
+    assert.equal(result.text, 'The temperature at Kantoor is 20.7 °F.');
+    assert.equal(result.entityId, 'climate.kantoor');
+    assert.ok(f.calls.some(([name, args]) => name === 'ha_search' && args.query === 'kantoor'));
+    assert.ok(!f.calls.some(([name]) => name === 'ha_call_service'));
+    const missingUnit = fake([{ entity_id: 'climate.office', friendly_name: 'Office' }],
+      { 'climate.office': { entity_id: 'climate.office', attributes: { current_temperature: 20 } } });
+    assert.equal(await createHouseholdFastPath(missingUnit.options)("What's the temperature in my office?"), null);
+    const wrong = fake([{ entity_id: 'climate.bedroom', friendly_name: 'Bedroom' }]);
+    assert.equal(await createHouseholdFastPath(wrong.options)("What's the temperature in my office?"), null);
+    assert.ok(!wrong.calls.some(([name]) => name === 'ha_call_service'));
   });
 
   await check('settings device aliases map a spoken phrase to one exact device and keep ambiguity safe', async () => {
