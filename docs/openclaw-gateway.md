@@ -709,6 +709,19 @@ rather than treating HTTP 200 as a successful answer. Result timings and the
 selected agent label arrive as SSE metadata instead of late response headers.
 Disconnects still cancel the Gateway run, and heartbeats do not extend its budget.
 
+For an explicitly authorized post-deploy first-three-turn sample, use
+`scripts/measure-first-three-chat-turns.sh` with an existing private
+`ATHENA_SESSION_COOKIE_FILE` and the selected `ATHENA_CHAT_BASE_URL`.
+It sends greeting, clock and office-temperature probes sequentially. The
+stream validator discards answer content and emits only terminal metadata;
+each turn must contain exactly one `snfx.terminalOutcome: "success"` followed
+by `[DONE]`. Failed, missing, duplicate or malformed terminals and transport
+errors stop the sample without retrying. Older endpoints without this marker
+fail closed. This is not a standalone timing benchmark: correlate the sample
+with server timing records, preserve their clock origins and retain unavailable
+provider timings as null. Do not claim post-deploy metrics until the sample
+has actually run.
+
 Agent Fabric runs persist completed OpenClaw text as result artifacts. When
 `OPENCLAW_AGENT_APPROVAL_EVENTS=true`, the task connection also requests
 `operator.approvals`, accepts only documented approval events tied to its
