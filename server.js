@@ -10421,7 +10421,10 @@ initData().then(async () => {
         wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
         return;
       }
-      if (integrations.openclawEnabled !== true || process.env.OPENCLAW_BROWSER_TALK_ENABLED !== 'true') {
+      const voiceSplitEnabled = integrations.openclawEnabled === true
+        && process.env.OPENCLAW_BROWSER_TALK_ENABLED === 'true';
+      const talkAgentId = voiceSplitEnabled ? 'frost-voice' : 'frost-mind';
+      if (!voiceSplitEnabled) {
         clientWs.close(1013, 'OpenClaw browser Talk is disabled');
         wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
         return;
@@ -10459,7 +10462,7 @@ initData().then(async () => {
         clientWs,
         allowedLanguages,
         sessionId,
-        agentId: 'frost-mind',
+        agentId: talkAgentId,
         logger: {
           warn: (message, meta) => logger.warn('voice', message, meta, clientIp),
           error: (message, meta) => logger.error('voice', message, meta, clientIp),
@@ -10470,7 +10473,7 @@ initData().then(async () => {
           const greeting = turn.messages?.length === 1 && turn.messages[0]?.role === 'user'
             ? greetingTemplate(turn.messages[0].content) : null;
           const result = greeting ? { ok: true, text: greeting } : await runOpenclawConversation({
-            ...turn, agentId: 'frost-mind', env: getGatewayEnv(), reservedRunId: runId,
+            ...turn, agentId: talkAgentId, env: getGatewayEnv(), reservedRunId: runId,
             sessionId: `${sessionId}:voice:${runId}`, liveRequestKey: sessionId,
             messages: [...dialogue.slice(-12), ...turn.messages], clientVersion: pkg.version,
           });

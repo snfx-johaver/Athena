@@ -247,8 +247,12 @@ function configureV4(source, { mode, frontierModel, modelCatalogs, modelSources 
   memoryCore.config = { ...memoryCore.config,
     dreaming: { ...memoryCore.config?.dreaming, enabled: false } };
   if (config.memory?.search?.enabled) {
+    const remote = config.memory.search.remote;
+    const apiKey = typeof remote?.baseUrl === 'string'
+      && remote.baseUrl.replace(/\/$/, '') === providers['llama-embed'].baseUrl
+      && Object.hasOwn(remote, 'apiKey') ? remote.apiKey : 'local-llama';
     config.memory.search = { ...config.memory.search, provider: 'openai', model: 'nomic-embed',
-      fallback: 'none', remote: { baseUrl: providers['llama-embed'].baseUrl, apiKey: 'local-llama' } };
+      fallback: 'none', remote: { baseUrl: providers['llama-embed'].baseUrl, apiKey } };
   }
   for (const [id, entry] of Object.entries(entries)) {
     if (entry.memory?.search) {

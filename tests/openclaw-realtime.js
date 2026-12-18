@@ -107,7 +107,10 @@ async function main() {
     sessionId: 'browser-talk-test',
   });
 
-  session.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  session.handleMessage(JSON.stringify({
+    type: 'session.update',
+    session: { agentId: 'forge', model: 'client-selected-model' },
+  }));
   assert.strictEqual(whisperSockets.length, 1);
   whisperSockets[0].open();
   whisperSockets[0].emit('message', Buffer.from('{"text":"Turn on the lights"}'));
@@ -115,6 +118,7 @@ async function main() {
 
   assert.strictEqual(agentRequest.agentId, 'main');
   assert.strictEqual(agentRequest.sessionId, 'browser-talk-test');
+  assert.strictEqual(agentRequest.model, undefined, 'client session fields cannot select the model');
   assert.strictEqual(agentRequest.messages[0].content, 'Turn on the lights');
   const events = client.sent.map((value) => JSON.parse(value));
   assert(events.some((event) => event.type === 'session.created'));
@@ -131,6 +135,20 @@ async function main() {
   assert(events.some((event) => event.type === 'response.done'));
   assert.strictEqual(whisperSockets.length, 2);
   session.close();
+
+  const server = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const realtimeStart = server.indexOf('function openOpenclawRealtime(');
+  const realtimeEnd = server.indexOf('\n  server.listen(', realtimeStart);
+  assert.ok(realtimeStart >= 0 && realtimeEnd > realtimeStart, 'actual OpenClaw realtime route extracted');
+  const realtimeRoute = server.slice(realtimeStart, realtimeEnd);
+  assert.match(realtimeRoute, /const voiceSplitEnabled = integrations\.openclawEnabled === true\s*&& process\.env\.OPENCLAW_BROWSER_TALK_ENABLED === 'true';/);
+  assert.match(realtimeRoute, /const talkAgentId = voiceSplitEnabled \? 'frost-voice' : 'frost-mind';/);
+  assert.match(realtimeRoute, /createOpenclawRealtimeSession\(\{[\s\S]*?agentId: talkAgentId,/);
+  assert.match(realtimeRoute, /runOpenclawConversation\(\{[\s\S]*?\.\.\.turn, agentId: talkAgentId,/);
+  assert.strictEqual((realtimeRoute.match(/agentId: talkAgentId/g) || []).length, 2,
+    'one trusted agent id is used at both realtime boundaries');
+  assert.doesNotMatch(realtimeRoute, /\b(?:req|url|session)\.(?:agentId|model)\b/,
+    'client-controlled agent and model fields are not read');
 
   const interruptClient = new FakeSocket();
   interruptClient.readyState = 1;

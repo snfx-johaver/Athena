@@ -314,7 +314,71 @@ test('surface export compares DB rows, document fields and asset bytes without r
     assert.equal(assetCoverage.after.capturedObservations, 0);
     assert.equal(assetCoverage.after.unavailableObservations, 1);
     assert.throws(() => captureAssets(['<img src="/uploads/../content.json">'], dir, key), /unsafe-asset-path/);
-    assert.equal(captureAssets(['https://example.test/a.png'], dir, key)[0].reason, 'external-or-embedded-asset');
+    assert.equal(captureAssets(['https://example.test/a.png'], dir, key)[0].reason, 'external-reference-bytes-not-fetched');
+    const differentRepo = path.join(dir, 'other-repo', 'lib');
+    fs.mkdirSync(differentRepo, { recursive: true });
+    fs.writeFileSync(path.join(differentRepo, 'builtInAssetAliases.js'), 'different alias contract');
+    await assert.rejects(() => capture({ contentFile, publicRoot: dir, repoRoot: path.dirname(differentRepo),
+      client: databaseFixture(), key }), /asset-alias-contract-differs/);
+  } finally { fs.rmSync(dir, { recursive: true }); }
+});
+
+test('asset aliases use target bytes and embedded data is distinct from unfetched external references', async () => {
+  const root = path.join(__dirname, '..', '.tmp');
+  fs.mkdirSync(root, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(root, 'surface-alias-'));
+  try {
+    const agents = path.join(dir, 'images', 'agents');
+    fs.mkdirSync(agents, { recursive: true });
+    const alias = '/images/agents/grid-tag.png';
+    const target = path.join(agents, 'grid.png');
+    const literal = path.join(agents, 'grid-tag.png');
+    fs.writeFileSync(literal, 'not served');
+    assert.equal(captureAssets([alias], dir, key)[0].reason, 'missing-local-asset',
+      'a literal alias file must not hide a missing target');
+    const contentFile = path.join(dir, 'content.json');
+    fs.writeFileSync(contentFile, JSON.stringify({ sections: [{ id: 'grid', template: 'architecture' }] }));
+    const missing = await capture({ contentFile, publicRoot: dir, repoRoot: path.join(__dirname, '..'),
+      client: databaseFixture(), key });
+    const missingReport = compareSurfaces(missing, missing, key);
+    assert.equal(missingReport.capturedDataMatches, null);
+    assert.ok(missingReport.unavailable.some(source => source.source === 'assets'));
+    assert.equal(missingReport.g7Accepted, false);
+    fs.writeFileSync(target, 'first target');
+    const before = captureAssets([alias], dir, key)[0];
+    assert.equal(before.status, 'captured');
+    fs.writeFileSync(literal, 'still not served');
+    assert.deepEqual(captureAssets([alias], dir, key)[0], before);
+    fs.writeFileSync(target, 'changed target');
+    assert.notEqual(captureAssets([alias], dir, key)[0].fingerprint, before.fingerprint);
+    const base64 = captureAssets(['<img src="data:image/png;base64,AP8=">'], dir, key)[0];
+    const encoded = captureAssets(['data:image/png,%00%FF'], dir, key)[0];
+    assert.equal(base64.status, 'captured');
+    assert.equal(base64.bytes, 2);
+    assert.equal(base64.fingerprint, encoded.fingerprint);
+    assert.notEqual(base64.fingerprint, captureAssets(['data:image/png;base64,AQA='], dir, key)[0].fingerprint);
+    assert.equal(captureAssets(['data:image/png;base64,AP8'], dir, key)[0].fingerprint, base64.fingerprint);
+    const srcset = captureAssets(['<img srcset="data:image/png;base64,AP8= 1x, /images/agents/grid-tag.png 2x">'], dir, key);
+    assert.equal(srcset.length, 2);
+    assert.equal(srcset.find(row => row.bytes === 2).fingerprint, base64.fingerprint);
+    assert.throws(() => captureAssets(['data:image/png;base64,%%%'], dir, key), /invalid-embedded-asset/);
+    const remote = captureAssets(['https://example.test/image.png'], dir, key)[0];
+    assert.equal(remote.reason, 'external-reference-bytes-not-fetched');
+    assert.notEqual(remote.identity, captureAssets(['https://example.test/other.png'], dir, key)[0].identity);
+    const take = () => capture({ contentFile, publicRoot: dir, repoRoot: path.join(__dirname, '..'),
+      client: databaseFixture(), key });
+    const writeReference = url => fs.writeFileSync(contentFile, JSON.stringify({
+      sections: [{ id: 'grid', template: 'architecture', body: `<img src="${url}">` }],
+    }));
+    writeReference('https://example.test/image.png');
+    const externalBefore = await take();
+    const sameReference = compareSurfaces(externalBefore, await take(), key);
+    assert.equal(sameReference.capturedDataMatches, null, 'unchanged remote URL is not equal remote bytes');
+    assert.equal(sameReference.differences.some(diff => diff.source === 'assets'), false);
+    writeReference('https://example.test/other.png');
+    const changedReference = compareSurfaces(externalBefore, await take(), key);
+    assert.deepEqual(changedReference.differences.find(diff => diff.source === 'assets').changes
+      .map(change => change.change).sort(), ['added', 'removed']);
   } finally { fs.rmSync(dir, { recursive: true }); }
 });
 
