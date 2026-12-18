@@ -101,7 +101,7 @@ test('authenticated snapshots reject altered data, different keys and different 
   assert.throws(() => compare(original, snapshot(makeContent(), manifest, key), key), /manifests differ/);
 });
 
-test('source inventory maps known Admin paths and leaves G7 unsupported', () => {
+test('source inventory maps actual groups without inventing sixteen identities', () => {
   const content = { sections: [
     { id: 'blog', template: 'builtin', body: 'private fixture' },
     { id: 'page-1', template: 'heart', email: 'private fixture' },
@@ -109,14 +109,14 @@ test('source inventory maps known Admin paths and leaves G7 unsupported', () => 
     { id: 'page-3', template: 'unknown' },
   ] };
   const report = mapSections(content);
-  assert.equal(report.status, 'incomplete');
-  assert.ok(report.unsupported.includes('authoritative-16-surface-membership'));
-  assert.ok(report.unsupported.includes('owner-field-exceptions'));
-  assert.ok(report.rows[0].sources.includes('blog_posts:id,slug'));
-  assert.ok(report.rows[1].sources.includes('/api/frost/widgets/home-assistant'));
-  assert.ok(report.rows[2].sources.includes('/api/communication/contacts'));
+  assert.equal(report.status, 'unmapped-renderer');
+  assert.equal(report.membership, 'requested-count-not-established');
+  assert.deepEqual(report.counts, { storedRecords: 4, pageGroups: 4, groupedRecords: 0, requestedPageGroups: 16 });
+  assert.ok(report.rows[0].sources.includes('blog'));
+  assert.ok(report.rows[1].sources.includes('home'));
+  assert.ok(report.rows[2].sources.includes('corpusMessages'));
   assert.ok(report.rows[3].unsupported.includes('unrecognized-section-renderer'));
-  assert.ok(report.rows.every(row => row.unsupported.includes('complete-surface-dependencies')));
+  assert.deepEqual(report.rows.slice(0, 3).map(row => row.unsupported), [[], [], []]);
   assert.ok(!JSON.stringify(report).includes('private fixture'));
   assert.equal(mapSections({ sections: [{ id: 'page', template: '' }] }).rows[0].kind, 'editable');
   assert.throws(() => mapSections({ sections: [content.sections[0], content.sections[0]] }), /Duplicate/);
@@ -159,7 +159,7 @@ test('CLI reports matching and changed projections and refuses overwrite', () =>
     const map = spawnSync(process.execPath, [mapper, path.join(dir, 'content.json'), path.join(dir, 'map.json')],
       { encoding: 'utf8' });
     assert.equal(map.status, 1, 'incomplete inventory must not pass a release gate');
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'map.json'))).status, 'incomplete');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'map.json'))).status, 'mapped');
     assert.ok(!map.stdout.includes('Private fixture'));
     const overwrite = spawnSync(process.execPath, [mapper, path.join(dir, 'content.json'), path.join(dir, 'map.json')],
       { encoding: 'utf8' });
@@ -169,4 +169,228 @@ test('CLI reports matching and changed projections and refuses overwrite', () =>
   } finally {
     fs.rmSync(dir, { recursive: true });
   }
+});
+
+const { SOURCES, configuredViews } = require('../lib/siteSurfaceSources');
+const { capture, compareSurfaces, projectionSql, fingerprintRows, captureAssets } = require('../lib/siteSurfaceSnapshot');
+
+function databaseFixture(overrides = {}) {
+  const calls = [];
+  return {
+    calls,
+    async query(text, values) {
+      calls.push({ text, values });
+      if (text.startsWith('SELECT to_regclass')) return { rows: [{ present: !overrides.missingRelation }] };
+      if (!text.startsWith('SELECT')) return { rows: [] };
+      const entry = Object.entries(SOURCES).find(([, source]) =>
+        ['table', 'setting'].includes(source.type) && projectionSql(Object.keys(SOURCES)
+          .find(id => SOURCES[id] === source)).text === text
+          && (source.type !== 'setting' || source.key === values[1]));
+      assert.ok(entry, 'fixture must recognize actual projection query');
+      const [id, source] = entry;
+      if (Object.hasOwn(overrides, id)) return { rows: overrides[id] };
+      if (source.type === 'setting') return { rows: [{ value: id === 'modules'
+        ? { version: 1, modules: {} } : { fixture: id } }] };
+      return { rows: [] };
+    },
+  };
+}
+
+test('communication grouping follows shared renderer including hidden and absent children', () => {
+  const content = { sections: [
+    { id: 'one', template: 'communication', visible: true },
+    { id: 'two', template: 'communication-calendar', visible: false },
+    { id: 'three', template: 'communication-contacts', visible: true },
+    { id: 'four', template: 'gallery', visible: false },
+  ] };
+  const report = mapSections(content);
+  assert.equal(report.counts.pageGroups, 2);
+  assert.deepEqual(report.rows[0].members, ['one', 'three', 'two'], 'hidden saved children are preserved too');
+  assert.equal(report.rows[0].views.length, 7, 'renderer supplies all seven child views');
+  assert.equal(report.rows[0].views.find(view => view.template === 'communication-history').storedId, null);
+  assert.deepEqual(report.rows[1].members, ['four']);
+  assert.deepEqual(report.rows[0].modules, ['communication']);
+  assert.deepEqual(report.documentComponents.map(row => row.id), ['hero', 'seo', 'document']);
+  const moduleSelection = enabled => ({ version: 1, modules: { communication: { installed: true, enabled } } });
+  assert.equal(configuredViews(content, moduleSelection(false)).moduleFilteredPageGroups, 1);
+  assert.equal(configuredViews(content, moduleSelection(true)).moduleFilteredPageGroups, 2);
+  assert.equal(configuredViews(content).status, 'module-selection-unavailable');
+  content.sections.shift();
+  assert.equal(mapSections(content).counts.pageGroups, 3, 'children stand alone without a parent');
+});
+
+test('positive SQL projections never request credential stores or opaque provider payloads', () => {
+  for (const [id, source] of Object.entries(SOURCES)) {
+    if (!['table', 'setting'].includes(source.type)) continue;
+    const query = projectionSql(id);
+    assert.doesNotMatch(query.text, /SELECT \*|access_token|refresh_token|token_expires|retrieval_reference|provenance|ciphertext/);
+    if (source.type === 'setting') {
+      assert.notEqual(query.values[0], 'secrets');
+      assert.notEqual(query.values[1], 'settings');
+      assert.notEqual(query.values[1], 'communicationAccounts');
+    }
+  }
+  assert.match(projectionSql('blog').text, /metadata->'gallery'/);
+  assert.doesNotMatch(projectionSql('blog').text, /"metadata",/);
+  const make = time => [{ slug: 'fixture', ...Object.fromEntries(SOURCES.shortLinks.columns
+    .filter(field => field !== 'slug').map(field => [field, field === 'updated_at' ? time : null])) }];
+  const before = fingerprintRows('shortLinks', make(new Date('2026-01-01')), key);
+  const after = fingerprintRows('shortLinks', make(new Date('2026-01-02')), key);
+  assert.notDeepEqual(before, after, 'Date values must not canonicalize to empty objects');
+  assert.throws(() => fingerprintRows('shortLinks', [...make(null), ...make(null)], key), /Duplicate/);
+  assert.throws(() => fingerprintRows('shortLinks', [{ slug: 'fixture' }], key), /fields differ/);
+});
+
+test('surface export compares DB rows, document fields and asset bytes without raw output', async () => {
+  const root = path.join(__dirname, '..', '.tmp');
+  fs.mkdirSync(root, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(root, 'surface-compare-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'uploads'));
+    const asset = path.join(dir, 'uploads', 'fixture.png');
+    fs.writeFileSync(asset, 'first bytes');
+    const contentFile = path.join(dir, 'content.json');
+    const content = { hero: { title: 'Private hero' }, seo: { title: 'Private SEO' },
+      sections: [{ id: 'blog', template: 'builtin', body: '<img src="/uploads/fixture.png">' }] };
+    const write = () => fs.writeFileSync(contentFile, JSON.stringify(content));
+    write();
+    const makePost = title => Object.fromEntries([...SOURCES.blog.columns,
+      ...Object.entries(SOURCES.blog.jsonFields).flatMap(([column, fields]) => fields.map(field => `${column}.${field}`))]
+      .map(field => [field, field === 'id' ? 'private-post-identity' : field === 'title' ? title : null]));
+    const take = client => capture({ contentFile, publicRoot: dir, repoRoot: path.join(__dirname, '..'), client, key });
+    const client = databaseFixture({ blog: [makePost('Private post')] });
+    const before = await take(client);
+    assert.equal(client.calls[0].text, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    assert.equal(client.calls.at(-1).text, 'COMMIT');
+    assert.doesNotMatch(JSON.stringify(before), /Private hero|Private SEO|Private post|private-post-identity|first bytes/);
+    const equal = compareSurfaces(before, await take(databaseFixture({ blog: [makePost('Private post')] })), key);
+    assert.equal(equal.capturedDataMatches, true);
+    assert.equal(equal.g7Accepted, false);
+    assert.equal(equal.status, 'incomplete');
+    assert.ok(equal.unavailable.some(source => source.source === 'blogMetadata'));
+    assert.equal(equal.sourceCoverage.find(source => source.source === 'blog').before.observations, 1);
+    const changedDb = compareSurfaces(before, await take(databaseFixture({ blog: [makePost('Changed private post')] })), key);
+    assert.deepEqual(changedDb.differences.find(diff => diff.source === 'blog').changes,
+      [{ change: 'modified', fields: ['title'] }]);
+    assert.deepEqual(changedDb.surfaces[0].changedSources, ['blog']);
+    const removed = compareSurfaces(before, await take(databaseFixture()), key);
+    assert.deepEqual(removed.differences.find(diff => diff.source === 'blog').changes, [{ change: 'removed' }]);
+    const missing = compareSurfaces(before, await take(databaseFixture({ missingRelation: true })), key);
+    assert.ok(missing.unavailable.some(source => source.source === 'blog' && source.after === 'missing-relation'));
+    assert.equal(missing.capturedDataMatches, null, 'unavailable measurable data must not report a match');
+    fs.writeFileSync(asset, 'other bytes');
+    content.hero.title = 'Changed hero';
+    content.seo.title = 'Changed SEO';
+    write();
+    const changed = compareSurfaces(before, await take(databaseFixture()), key);
+    assert.deepEqual(changed.differences.map(diff => diff.source).sort(), ['assets', 'blog', 'content.hero', 'content.seo']);
+    assert.doesNotMatch(JSON.stringify(changed), /Private|fixture.png|private-post-identity/);
+    const cli = path.join(__dirname, '..', 'scripts', 'compare-site-surfaces.js');
+    fs.writeFileSync(path.join(dir, 'before'), JSON.stringify(before));
+    fs.writeFileSync(path.join(dir, 'after'), JSON.stringify(await take(databaseFixture())));
+    fs.writeFileSync(path.join(dir, 'key'), key);
+    const invoke = output => spawnSync(process.execPath, [cli, 'compare', ...['before', 'after', 'key', output]
+      .map(file => path.join(dir, file))], { encoding: 'utf8' });
+    const compared = invoke('report');
+    assert.equal(compared.status, 1, 'differences/incomplete G7 must never pass a shell gate');
+    assert.equal(compared.stderr, '', 'nonzero comparison must still produce its explicit difference report');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'report'))).g7Accepted, false);
+    assert.doesNotMatch(compared.stdout, /private-post-identity|fixture.png|Private/);
+    assert.equal(invoke('report').status, 1, 'report overwrite must fail');
+    content['private-field-name-canary'] = 'private value';
+    write();
+    const redacted = compareSurfaces(before, await take(databaseFixture()), key);
+    assert.doesNotMatch(JSON.stringify(redacted), /private-field-name-canary|private value/);
+    assert.ok(redacted.differences.find(diff => diff.source === 'content.document').changes[0].fields.includes('unrecognized-field'));
+    const tampered = structuredClone(before);
+    tampered.sources.blog.rows = [];
+    assert.throws(() => compareSurfaces(before, tampered, key), /authentication failed/);
+    assert.throws(() => compareSurfaces(before, before, Buffer.alloc(32, 9)), /authentication failed/);
+    fs.unlinkSync(asset);
+    const missingAsset = captureAssets(['/uploads/fixture.png'], dir, key);
+    assert.equal(missingAsset[0].reason, 'missing-local-asset');
+    assert.throws(() => captureAssets(['<img src="/uploads/../content.json">'], dir, key), /unsafe-asset-path/);
+    assert.equal(captureAssets(['https://example.test/a.png'], dir, key)[0].reason, 'external-or-embedded-asset');
+  } finally { fs.rmSync(dir, { recursive: true }); }
+});
+
+test('optional media directories preserve bytes but never read non-media settings', async () => {
+  const root = path.join(__dirname, '..', '.tmp');
+  fs.mkdirSync(root, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(root, 'surface-file-roots-'));
+  try {
+    const contentFile = path.join(dir, 'content.json');
+    fs.writeFileSync(contentFile, JSON.stringify({ sections: [{ id: 'tubeqr', template: 'builtin' }] }));
+    const downloads = path.join(dir, 'downloads');
+    fs.mkdirSync(downloads);
+    fs.writeFileSync(path.join(downloads, 'fixture.mp4'), 'private media bytes');
+    fs.writeFileSync(path.join(downloads, 'settings.json'), 'credential-canary-do-not-read');
+    const take = fileRoots => capture({ contentFile, publicRoot: dir, repoRoot: path.join(__dirname, '..'),
+      client: databaseFixture(), key, fileRoots });
+    const absent = await take({});
+    assert.equal(absent.sources.downloads.reason, 'file-root-not-supplied');
+    const before = await take({ downloads });
+    assert.equal(before.sources.downloads.rows.length, 1);
+    assert.equal(before.sources.downloads.excludedFiles, 1);
+    assert.doesNotMatch(JSON.stringify(before), /private media bytes|credential-canary/);
+    fs.writeFileSync(path.join(downloads, 'fixture.mp4'), 'modified private media bytes');
+    const report = compareSurfaces(before, await take({ downloads }), key);
+    assert.deepEqual(report.differences.find(diff => diff.source === 'downloads').changes[0].fields, ['bytes', 'fingerprint']);
+    assert.ok(report.unavailable.some(source => source.source === 'downloads' && source.reason === 'non-media-files-not-read'));
+    await assert.rejects(() => take({ secrets: dir }), /Unknown file source/);
+  } finally { fs.rmSync(dir, { recursive: true }); }
+});
+
+test('failed database projections roll back and expose no database error values', async () => {
+  const root = path.join(__dirname, '..', '.tmp');
+  fs.mkdirSync(root, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(root, 'surface-db-failure-'));
+  try {
+    const contentFile = path.join(dir, 'content.json');
+    fs.writeFileSync(contentFile, JSON.stringify({ sections: [{ id: 'blog' }] }));
+    const client = databaseFixture();
+    const query = client.query.bind(client);
+    client.query = async (text, values) => {
+      if (text.includes('FROM public."blog_posts"')) throw new Error('private database detail');
+      return query(text, values);
+    };
+    await assert.rejects(() => capture({ contentFile, publicRoot: dir, repoRoot: path.join(__dirname, '..'), client, key }),
+      /^Error: Surface capture failed: database-projection$/);
+    assert.equal(client.calls.at(-1).text, 'ROLLBACK');
+  } finally { fs.rmSync(dir, { recursive: true }); }
+});
+
+test('all positive projections execute against disposable PostgreSQL with actual source DDL', async () => {
+  const { PGlite } = require('@electric-sql/pglite');
+  const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+  const db = new PGlite({ extensions: { uuid_ossp } });
+  try {
+    await db.waitReady;
+    for (const migration of ['schema.sql', '006_instance_settings.sql', '009_communication_corpus.sql']) {
+      await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', migration), 'utf8'));
+    }
+    const social = fs.readFileSync(path.join(__dirname, '..', 'social', 'db.js'), 'utf8');
+    for (const table of ['social_accounts', 'social_posts', 'publish_logs']) {
+      const match = social.match(new RegExp(`CREATE TABLE IF NOT EXISTS ${table} \\([\\s\\S]*?\\n    \\)`));
+      assert.ok(match, `actual ${table} DDL must be found`);
+      await db.exec(match[0]);
+    }
+    for (const [id, source] of Object.entries(SOURCES)) {
+      if (['table', 'setting'].includes(source.type)) {
+        const query = projectionSql(id);
+        await db.query(query.text, query.values);
+      }
+    }
+    await db.query("INSERT INTO blog_posts(title, metadata) VALUES ('fixture', '{}')");
+    const absent = await db.query(projectionSql('blog').text);
+    await db.exec("UPDATE blog_posts SET metadata='{\"image\":null}'");
+    const explicitNull = await db.query(projectionSql('blog').text);
+    assert.notDeepEqual(fingerprintRows('blog', absent.rows, key), fingerprintRows('blog', explicitNull.rows, key),
+      'missing and explicit null JSON leaves differ');
+    await assert.rejects(db.exec('BEGIN READ ONLY; CREATE TABLE forbidden_write(id integer);'));
+    await db.exec('ROLLBACK');
+    await db.exec('BEGIN READ ONLY');
+    await assert.rejects(db.exec("INSERT INTO frost_agents(key,name) VALUES ('reject','reject')"));
+    await db.exec('ROLLBACK');
+  } finally { await db.close(); }
 });
