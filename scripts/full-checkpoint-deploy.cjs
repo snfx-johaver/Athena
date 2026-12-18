@@ -1773,28 +1773,30 @@ function verifyOriginalDatabaseAccess(cfg, signedImage, environmentFile) {
     { timeout: 30000 });
 }
 
-function startDeployWriters(cfg, signed) {
-  compose(cfg, ['up', '-d', '--no-deps', '--no-build', '--force-recreate', cfg.services.app], 900000);
+function startDeployWriters(cfg, signed, {
+  composeCommand = compose, dockerCommand = docker, waitHealthyCommand = waitHealthy,
+} = {}) {
+  composeCommand(cfg, ['up', '-d', '--no-deps', '--no-build', '--force-recreate', cfg.services.app], 900000);
 
   if (signed.operator) {
-    compose(cfg, ['up', '-d', '--no-deps', '--no-build', '--force-recreate',
+    composeCommand(cfg, ['up', '-d', '--no-deps', '--no-build', '--force-recreate',
       cfg.services.operator], 900000);
-  } else if (docker(['inspect', '--format', '{{.State.Running}}', cfg.containers.operator]) !== 'true') {
-    docker(['start', cfg.containers.operator], 300000);
+  } else if (dockerCommand(['inspect', '--format', '{{.State.Running}}', cfg.containers.operator]) !== 'true') {
+    dockerCommand(['start', cfg.containers.operator], 300000);
   }
 
   for (const key of ['kometa', 'gateway']) {
     const container = cfg.containers[key];
-    if (docker(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
-      docker(['start', container], 300000);
+    if (dockerCommand(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
+      dockerCommand(['start', container], 300000);
     }
   }
-  for (const container of coreWriterContainers(cfg)) {
-    if (docker(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
+  for (const container of coreWriterContainers(cfg.containers)) {
+    if (dockerCommand(['inspect', '--format', '{{.State.Running}}', container]) !== 'true') {
       die(`Required deployment writer did not start: ${container}`);
     }
   }
-  waitHealthy(cfg.containers.app);
+  waitHealthyCommand(cfg.containers.app);
 }
 
 function deploy(values, lockHeld = false) {
@@ -2089,7 +2091,7 @@ module.exports = {
   updateDatabaseWriterFence, restoreDatabaseWriterFence,
   buildDatabaseEnvironmentFile, databaseNamespaceRunArguments, runDatabaseNamespace,
   verifyNoOtherWriters, persistWriterStatesRecovery,
-  writerContainers, captureWriterStates, captureAuxiliaryWriterImages,
+  writerContainers, startDeployWriters, captureWriterStates, captureAuxiliaryWriterImages,
   restoreAuxiliaryWriterStates, restoreWriterStates, stopContainerGracefully,
   assertCheckpointDatabaseIdentity, assertNodeVersion, isPrivateConfigMode, parseLsofPids,
   lsofPids, verifyNoHostOpenFiles,

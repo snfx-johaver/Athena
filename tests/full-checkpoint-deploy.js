@@ -21,6 +21,7 @@ const {
   parseLsofPids, lsofArguments, archiveMount, archiveOpenclawConfig, verifyNamedVolumeArchive,
   stopContainerGracefully, cidrContainsAddress, buildDatabaseEnvironmentFile,
   databaseNamespaceRunArguments, runDatabaseNamespace,
+  startDeployWriters,
 } = require('../scripts/full-checkpoint-deploy.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-checkpoint-test-'));
@@ -615,6 +616,58 @@ try {
   const writerConfig = {
     containers: { app: 'app', operator: 'operator', kometa: 'kometa', gateway: 'gateway' },
   };
+  const startConfig = {
+    ...writerConfig,
+    services: { app: 'app-service', operator: 'operator-service' },
+  };
+  const startControl = (signedOperator, failedContainer) => {
+    const states = new Map(Object.values(startConfig.containers).map(container => [container, false]));
+    const inspections = [];
+    const composeCalls = [];
+    const starts = [];
+    const healthy = [];
+    const dependencies = {
+      composeCommand: (config, args, timeout) => {
+        assert.equal(config, startConfig);
+        assert.deepEqual(args.slice(0, -1), ['up', '-d', '--no-deps', '--no-build', '--force-recreate']);
+        assert.equal(timeout, 900000);
+        const container = args.at(-1) === 'app-service' ? 'app' : 'operator';
+        assert.equal(args.at(-1), `${container}-service`);
+        composeCalls.push(container);
+        if (container !== failedContainer) states.set(container, true);
+      },
+      dockerCommand: (args, timeout) => {
+        const container = args.at(-1);
+        assert(states.has(container), `unexpected container ${container}`);
+        if (args[0] === 'inspect') {
+          assert.deepEqual(args.slice(0, 3), ['inspect', '--format', '{{.State.Running}}']);
+          inspections.push(container);
+          return String(states.get(container));
+        }
+        assert.deepEqual(args, ['start', container]);
+        assert.equal(timeout, 300000);
+        starts.push(container);
+        if (container !== failedContainer) states.set(container, true);
+        return container;
+      },
+      waitHealthyCommand: container => healthy.push(container),
+    };
+    const invoke = () => startDeployWriters(startConfig, { operator: signedOperator }, dependencies);
+    if (failedContainer) {
+      assert.throws(invoke, new RegExp(`Required deployment writer did not start: ${failedContainer}`));
+      assert.deepEqual(healthy, [], 'app health is not accepted while a required writer is stopped');
+    } else {
+      assert.doesNotThrow(invoke);
+      assert.deepEqual(inspections.slice(-4), ['app', 'operator', 'kometa', 'gateway'],
+        'deployment verifies every actual core writer before app health');
+      assert.deepEqual(healthy, ['app']);
+    }
+    assert.deepEqual(composeCalls, signedOperator ? ['app', 'operator'] : ['app']);
+    assert.deepEqual(starts, signedOperator ? ['kometa', 'gateway'] : ['operator', 'kometa', 'gateway']);
+  };
+  startControl(true);
+  startControl(false);
+  for (const container of Object.values(startConfig.containers)) startControl(true, container);
   const writerStates = new Map([
     ['app', 'running'], ['operator', 'exited'], ['kometa', 'running'], ['gateway', 'exited'],
   ]);
