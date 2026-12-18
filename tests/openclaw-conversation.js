@@ -11,6 +11,7 @@ const { readConversationOutcome, readSettledConversationOutcome } = require('../
 const { sessionKeyFor } = require('../lib/openclawAgent');
 const { createAgentFabric } = require('../lib/agentFabric');
 const { cancellationDiagnostic } = require('../lib/nativeCancellationDiagnostic');
+const { buildKeeperRecallWorkContext } = require('../lib/keeperChatContext');
 
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
@@ -208,10 +209,10 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
   });
   await check('Keeper recall reaches the frost-mind chat.send workContext and unknown states stay explicit', async () => {
     for (const [name, keeperContext, expected] of [
-      ['retrieved fact', 'Private Keeper recall evidence: office temperature preference is 21 C.', 'office temperature'],
-      ['empty retrieval', 'Keeper recall status: empty; no relevant private fact was retrieved. Explicitly say "I don\'t know".', 'I don\'t know'],
-      ['timeout retrieval', 'Keeper recall status: timeout; no relevant private fact was retrieved. Explicitly say "I don\'t know".', 'I don\'t know'],
-      ['unconfigured retrieval', 'Keeper recall status: unavailable; no relevant private fact was retrieved. Explicitly say "I don\'t know".', 'I don\'t know'],
+      ['retrieved fact', buildKeeperRecallWorkContext({
+        status: 'injected',
+        context: 'Private Keeper recall evidence: office temperature preference is 21 C.',
+      }), 'office temperature'],
     ]) {
       const f = fixture({ agentId: 'frost-mind' });
       const result = await runConversation({

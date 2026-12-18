@@ -42,10 +42,13 @@ async function main() {
     status: 'injected',
     context: 'Private fact: keep the office at 21 C.',
   }), /Private fact: keep the office at 21 C/);
-  assert.match(buildKeeperRecallWorkContext({ status: 'empty', context: '' }),
-    /I don't know/);
-  assert.match(buildKeeperRecallWorkContext({ status: 'timeout', context: '' }),
-    /I don't know/);
+  assert.throws(() => buildKeeperRecallWorkContext({ status: 'empty', context: '' }),
+    /Only injected Keeper recall evidence/);
+  assert.throws(() => buildKeeperRecallWorkContext({ status: 'timeout', context: '' }),
+    /Only injected Keeper recall evidence/);
+  const longFact = 'F'.repeat(1000);
+  assert.equal(buildKeeperRecallWorkContext({ status: 'injected', context: longFact }).includes(longFact), true,
+    'the Keeper workContext must not introduce a duplicate 640-character truncation');
 
   let searchCalls = 0;
   const context = createKeeperChatContext({
