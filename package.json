@@ -166,6 +166,9 @@
   "author": "",
   "license": "ISC",
   "type": "commonjs",
+  "engines": {
+    "node": ">=26.15.1"
+  },
   "dependencies": {
     "@mdi/js": "7.4.47",
     "@modelcontextprotocol/sdk": "^1.32.2",

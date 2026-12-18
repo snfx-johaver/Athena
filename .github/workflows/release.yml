@@ -139,7 +139,7 @@ jobs:
       # asks for npm explicitly.
       - uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: '26.15.1'
           cache: npm
 
       - run: npm ci
