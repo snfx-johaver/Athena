@@ -4342,7 +4342,22 @@ async function httpTurnFixture(options = {}) {
   });
 
   await check('conversation dispatch is bound to the native frost-mind conversation without requiring an execution receipt', async () => {
-    const outcome = await httpTurnFixture({ sessionId: 'conversation-owner' });
+    const outcome = await httpTurnFixture({
+      sessionId: 'conversation-owner',
+      result: {
+        ok: true,
+        text: 'measured reply',
+        agentName: 'Frost',
+        agentId: 'main',
+        nativeTimings: {
+          providerStartMs: 123,
+          sessionPreparationMs: 11,
+          subscriptionMs: 3,
+          dispatchMs: 4,
+          providerProcessingMs: 456,
+        },
+      },
+    });
     assert.strictEqual(outcome.transportError, undefined);
     assert.strictEqual(outcome.calls.length, 1);
     assert.strictEqual(outcome.calls[0].agentId, 'frost-mind');
@@ -4351,6 +4366,13 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / frost-mind');
     assert.match(outcome.output, /measured reply/);
     assert.doesNotMatch(outcome.output, /SNFX_EXECUTION_RECEIPT/);
+    assert.strictEqual(outcome.timingLogs.length, 1);
+    assert.strictEqual(outcome.timingLogs[0].preProviderRequestMs, 123);
+    assert.strictEqual(outcome.timingLogs[0].promptEval.status, 'unavailable');
+    assert.match(outcome.timingLogs[0].promptEval.reason, /does_not_report_separate/);
+    assert.strictEqual(outcome.timingLogs[0].eval.status, 'unavailable');
+    assert.match(outcome.timingLogs[0].eval.reason, /does_not_report_separate/);
+    assert.strictEqual(outcome.timingLogs[0].providerProcessingMs, 456);
   });
 
   for (const sessionId of ['new-conversation-cookie', 'existing-conversation-cookie']) {

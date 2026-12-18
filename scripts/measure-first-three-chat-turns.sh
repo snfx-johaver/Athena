@@ -4,6 +4,8 @@ set -euo pipefail
 base_url="${ATHENA_CHAT_BASE_URL:-http://127.0.0.1:3000}"
 cookie_file="${ATHENA_SESSION_COOKIE_FILE:?set ATHENA_SESSION_COOKIE_FILE to a private Netscape cookie jar}"
 
+# This is not a browser login, cookie export, or credential creator. It uses
+# only a preexisting server-authorized session supplied by the operator.
 if [[ ! -f "$cookie_file" || ! -r "$cookie_file" ]]; then
   echo "Private session cookie jar is unavailable." >&2
   exit 1

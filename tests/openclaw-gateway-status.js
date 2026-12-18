@@ -700,9 +700,10 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     assert.match(route, /req\.app\?\.\locals \|\| \{\}/);
     assert.match(route, /locals\.serverChatMeasurementTurn/);
     assert.match(route, /\[Frost\] server chat timing/);
-    assert.match(route, /preRequestMs:/);
-    assert.match(route, /promptEvalMs: null/);
-    assert.match(route, /evalMs: null/);
+    assert.match(route, /preProviderRequestMs:/);
+    assert.match(route, /routePreDispatchMs:/);
+    assert.match(route, /native_gateway_contract_does_not_report_separate_prompt_eval/);
+    assert.match(route, /native_gateway_contract_does_not_report_separate_eval/);
     assert.match(route, /providerProcessingMs:/);
     assert.match(route, /nativeTimings/);
   });
