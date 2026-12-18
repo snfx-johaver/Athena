@@ -377,7 +377,7 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   eq(isExcluded('package-lock.json', guardRules), false, 'package-lock.json is still in the context');
   eq(isExcluded('public/js/app.js', guardRules), false, 'a public/ asset is still in the context');
   for (const language of ['en', 'nl']) {
-    const clip = `public/audio/frost-ack-${language}.mp3`;
+    const clip = `public/audio/frost-ack-${language}.wav`;
     eq(fs.existsSync(path.join(ROOT, clip)), true, `${clip} exists in source`);
     eq(isExcluded(clip, guardRules), false, `${clip} survives the image context`);
   }

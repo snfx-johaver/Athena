@@ -12,7 +12,7 @@ const frostPath = path.join(root, 'public', 'js', 'frost', 'Frost.js');
 const voiceSource = fs.readFileSync(voicePath, 'utf8');
 const frostSource = fs.readFileSync(frostPath, 'utf8');
 
-function controllerWithTimers() {
+function controllerWithTimers(globals = {}) {
   const timers = [];
   const context = {
     console: { error() {}, log() {}, warn() {} },
@@ -22,6 +22,7 @@ function controllerWithTimers() {
       return timers.length;
     },
     clearTimeout() {},
+    ...globals,
   };
   vm.createContext(context);
   const classSource = voiceSource.slice(voiceSource.indexOf('export class VoiceController'))
@@ -623,7 +624,7 @@ async function main() {
   const { controller: ack } = controllerWithTimers();
   const events = [], errors = [];
   Object.assign(ack, {
-    config: { WHISPER_LANGUAGE: 'en' },
+    config: { WHISPER_LANGUAGE: 'en', VOICE_ID: 'frost', VOICE_ID_VERIFIED: true },
     _ackClips: new Map(),
     _audioEvent: (_timing, _item, event) => events.push(event),
     onError: message => errors.push(message),
@@ -639,6 +640,52 @@ async function main() {
   audio.onended();
   await ack._ackPlayback;
   assert.deepEqual(events, ['end-of-speech', 'playback-started', 'playback-ended']);
+  ack.config.VOICE_ID = 'frost_clean';
+  events.length = 0;
+  ack._playAcknowledgement({});
+  assert.deepEqual(events, ['end-of-speech', 'playback-error'], 'a different voice cannot use these clips');
+  ack.config.VOICE_ID = 'frost';
+  ack.config.VOICE_ID_VERIFIED = false;
+  events.length = 0;
+  ack._playAcknowledgement({});
+  assert.deepEqual(events, ['end-of-speech', 'playback-error'], 'an unverified voice cannot use these clips');
+
+  const { webcrypto, createHash } = require('node:crypto');
+  const assets = {};
+  const audioPaths = [];
+  const globals = {
+    crypto: webcrypto,
+    URL: { createObjectURL(blob) { audioPaths.push(blob); return 'blob:verified'; } },
+    Audio: class { load() {} },
+    fetch: async assetPath => {
+      const bytes = fs.readFileSync(path.join(root, 'public', assetPath.slice(1)));
+      assets[assetPath] = bytes;
+      return { ok: true, headers: { get: () => 'audio/wav' },
+        arrayBuffer: async () => Uint8Array.from(bytes).buffer };
+    },
+  };
+  const loaded = controllerWithTimers(globals).controller;
+  loaded._ackClips = new Map();
+  await loaded._loadAcknowledgementClips();
+  assert.equal(loaded._ackClips.size, 2);
+  assert.equal(audioPaths.length, 2);
+  for (const asset of Object.values(loaded.constructor.acknowledgementAssets)) {
+    const bytes = assets[asset.path];
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), asset.sha256);
+    assert.equal(bytes.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(bytes.toString('ascii', 8, 12), 'WAVE');
+    assert.ok(bytes.length > 1000 && bytes.some((byte, index) => index > 44 && byte !== 0));
+  }
+  for (const badResponse of [
+    { ok: true, headers: { get: () => 'text/html' }, arrayBuffer: async () => new ArrayBuffer(16) },
+    { ok: true, headers: { get: () => 'audio/wav' }, arrayBuffer: async () => new ArrayBuffer(16) },
+    { ok: false, headers: { get: () => 'audio/wav' } },
+  ]) {
+    const rejected = controllerWithTimers({ ...globals, fetch: async () => badResponse }).controller;
+    rejected._ackClips = new Map();
+    await rejected._loadAcknowledgementClips();
+    assert.equal(rejected._ackClips.size, 0, 'fallback, changed bytes and failed responses never become playable');
+  }
   console.log('frost-background-task-speech: 6 checks passed');
 }
 
