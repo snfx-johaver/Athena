@@ -679,6 +679,53 @@ async function main() {
         assert.ok(clockHooks.some(hook => hook({}, { agentId: 'frost-voice',
           sessionKey: 'agent:frost-voice:main' })?.appendContext?.includes('[UTC]')),
         'The packaged entry must register the enabled frost-voice clock hook');
+        const ingressConfig = { plugins: { entries: { 'snfx-board-publisher': {
+          enabled: true, hooks: { allowConversationAccess: true }, config: { ingressReplies: true },
+        } } } };
+        const ingressHooks = [];
+        let weatherReads = 0, weatherUnavailable = false;
+        process.env.SNFX_FROST_INGEST_TOKEN = 'x'.repeat(32);
+        global.fetch = async (url, options) => {
+          weatherReads++;
+          assert.equal(String(url), 'https://snfx.invalid/api/frost/presentation/weather');
+          assert.equal(options.headers.authorization, 'Bearer ' + 'x'.repeat(32));
+          assert.ok(options.signal instanceof AbortSignal);
+          if (weatherUnavailable) return { ok: false, status: 503 };
+          return { ok: true, json: async () => ({ schema_version: 1,
+            checkedAt: '2026-12-17T10:00:00Z', sections: [], kpis: [],
+            location: 'Home', timezone: 'Europe/Amsterdam',
+            days: [{ date: '2026-12-18', minC: 2, maxC: 8, condition: 'Rain', precipitationPercent: 75 }],
+            eveningHours: Array.from({ length: 6 }, (_, i) => ({
+              time: '2026-12-17T' + (18 + i) + ':00', temperatureC: 6 - i, precipitationPercent: i * 10,
+            })) }) };
+        };
+        entry.default.register({
+          pluginConfig: { endpoint: 'https://snfx.invalid/api/frost/boards', ingressReplies: true },
+          config: ingressConfig, runtime: { config: { current: () => ingressConfig } },
+          logger: { error() {}, info() {} },
+          registerTool() {}, registerService() {}, registerGatewayMethod() {},
+          on(name, handler) { if (name === 'before_agent_reply') ingressHooks.push(handler); },
+        });
+        assert.equal(ingressHooks.length, 1, 'Packaged ingress must register on the native entry');
+        const originalDate = Date;
+        global.Date = class extends originalDate {
+          constructor(...args) { super(...(args.length ? args : ['2026-12-17T10:00:00Z'])); }
+        };
+        const context = { agentId: 'frost-mind', trigger: 'user', runId: 'r', sessionId: 's', sessionKey: 'k' };
+        const ingress = ingressHooks[0];
+        const tomorrow = await ingress({ cleanedBody: 'Hey Frost, what is tomorrow’s forecast please?' }, context);
+        assert.match(tomorrow.reply.text, /2 to 8 °C.*75%/);
+        assert.match((await ingress({ cleanedBody: 'Should I bring an umbrella tomorrow?' }, context)).reply.text,
+          /75%.*advisable/);
+        assert.match((await ingress({ cleanedBody: 'Will it be cold tonight?' }, context)).reply.text,
+          /1 to 6 °C.*50%/);
+        assert.equal(await ingress({ cleanedBody: 'What is the office temperature?' }, context), undefined);
+        assert.equal(await ingress({ cleanedBody: 'Will it be cold tonight?' },
+          { ...context, agentId: 'frost-voice' }), undefined);
+        assert.equal(weatherReads, 3, 'Only frost-mind weather requests access the configured source');
+        weatherUnavailable = true;
+        assert.match((await ingress({ cleanedBody: 'Will it be cold tonight?' }, context)).reply.text, /cannot check/);
+        global.Date = originalDate;
         const expected = ${JSON.stringify(CATALOG.map(({ id, title }) => ({ id, title })))};
         const catalog = {
           version: 1, catalog: expected.map(widget => ({ ...widget, enabled: true })),
@@ -741,6 +788,9 @@ async function main() {
       'widget-coordinator.cjs',
       'widget-catalog.cjs',
       'frost-executive-metadata.cjs',
+      'weather.cjs',
+      'persona.cjs',
+      'site-time.cjs',
     ]) {
       const missing = path.join(extension, dependency);
       const saved = fs.readFileSync(missing);
