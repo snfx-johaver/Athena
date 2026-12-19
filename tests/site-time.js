@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const time = require('../public/utils/siteTime');
+const { createHouseholdFastPath, validateHouseholdSetting } = require('../lib/householdFastPath');
 const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const server = read('server.js');
@@ -87,24 +88,47 @@ async function main() {
   await check('real settings write handler validates atomically, persists both fields, and preserves unrelated settings', async () => {
     let stored = { siteName: 'Fixture', defaults: { music: 'off' }, unrelated: 'keep' };
     let writes = 0;
+    let failWrite = false;
     let put;
     let get;
+    let adminGet;
+    const requireAuth = () => {};
+    const verifyCsrf = () => {};
     const context = vm.createContext({
-      app: { put(_route, ...handlers) { put = handlers.at(-1); }, get(_route, handler) { get = handler; } },
-      requireAuth() {}, verifyCsrf() {}, RangeError, console: { log() {}, warn() {} },
-      siteTime: time, readJSON: () => stored,
+      app: {
+        put(_route, ...handlers) {
+          assert.equal(handlers[0], requireAuth);
+          assert.equal(handlers[1], verifyCsrf);
+          put = handlers.at(-1);
+        },
+        get(route, ...handlers) {
+          if (route === '/api/admin/settings') {
+            assert.equal(handlers[0], requireAuth);
+            adminGet = handlers.at(-1);
+          } else get = handlers.at(-1);
+        },
+      },
+      requireAuth, verifyCsrf, RangeError, console: { log() {}, warn() {} },
+      siteTime: time, readJSON: () => stored, validateHouseholdSetting,
       normalizeSettingsStore: value => ({ settings: value, changed: false }),
       FROST_CC_SETTING: 'frostCommandCenter',
-      persistSettingsForRequest: async (_req, _res, value) => { stored = structuredClone(value); writes++; return true; },
+      persistSettingsForRequest: async (_req, res, value) => {
+        if (failWrite) { res.status(503).json({ error: 'Persistence failed' }); return false; }
+        stored = structuredClone(value); writes++; return true;
+      },
       dal: { audit: { log() {} } },
       instancePresentationSettings: null, resolveDefaults: () => ({}),
+      redactSettingsCredentials: value => ({ ...value }),
+      logger: { DEFAULT_VOICE_TEXT_RETENTION_DAYS: 30, validateVoiceTextRetentionDays: value => value },
       publicGaId: () => '', getPublicMicrosoftAuthSettings: () => ({}), publicFlagPayload: () => ({}),
     });
     const putStart = server.indexOf("app.put('/api/admin/settings'");
     const putEnd = server.indexOf('\n// --- SECURITY: Only allow known content fields', putStart);
+    const adminGetStart = server.indexOf("app.get('/api/admin/settings'");
     const getStart = server.indexOf("app.get('/api/settings/public'");
     const getEnd = server.indexOf('\nconst weatherForecastCache', getStart);
-    assert.ok(putStart > 0 && putEnd > putStart && getStart > 0 && getEnd > getStart);
+    assert.ok(adminGetStart > 0 && putStart > adminGetStart && putEnd > putStart && getStart > 0 && getEnd > getStart);
+    vm.runInContext(server.slice(adminGetStart, putStart), context);
     vm.runInContext(server.slice(putStart, putEnd), context);
     vm.runInContext(server.slice(getStart, getEnd), context);
     function response() {
@@ -130,6 +154,74 @@ async function main() {
       assert.equal(writes, 1);
       assert.equal(stored.siteTimeFormat, '12');
     }
+    const mappings = { householdAreaAliases: { study: 'Room A' },
+      householdTemperatureEntities: { 'Room A': 'sensor.room_a_temperature' } };
+    const accepted = response();
+    await put({ body: { ...mappings, unknownSetting: { admin: true }, _csrf: 'fixture' },
+      session: { username: 'fixture' } }, accepted);
+    assert.equal(accepted.body.success, true);
+    assert.deepEqual(Array.from(accepted.body.ignored), ['unknownSetting']);
+    assert.deepEqual(stored.householdAreaAliases, mappings.householdAreaAliases);
+    assert.deepEqual(stored.householdTemperatureEntities, mappings.householdTemperatureEntities);
+    assert.equal(stored.unknownSetting, undefined);
+    assert.equal(stored.unrelated, 'keep');
+    const loaded = response();
+    await adminGet({}, loaded);
+    assert.deepEqual(loaded.body.householdAreaAliases, mappings.householdAreaAliases);
+    assert.deepEqual(loaded.body.householdTemperatureEntities, mappings.householdTemperatureEntities);
+    const calls = [];
+    const run = createHouseholdFastPath({
+      areaAliases: () => stored.householdAreaAliases,
+      temperatureEntities: () => stored.householdTemperatureEntities,
+      resolveMcp: () => ({ servers: [{ id: 'ha', url: 'http://example.invalid', enabled: true }] }),
+      listTools: async () => ({ ok: true, routes: { ha_search: 'r', ha_get_state: 'r' } }),
+      callTool: async (_route, name, args) => {
+        calls.push([name, args]);
+        return { ok: true, text: JSON.stringify({ data: { entity_id: args.entity_id, state: '20',
+          attributes: { device_class: 'temperature', unit_of_measurement: '°C' } } }) };
+      },
+    });
+    assert.equal((await run('what is the temperature in the study')).entityId, 'sensor.room_a_temperature');
+    assert.deepEqual(calls, [['ha_get_state', { entity_id: 'sensor.room_a_temperature' }]]);
+    for (const body of [
+      { householdAreaAliases: null }, { householdAreaAliases: [] },
+      { householdAreaAliases: { study: { nested: 'Room A' } } },
+      { householdAreaAliases: { study: 'Room A', Study: 'Room B' } },
+      { householdAreaAliases: JSON.parse('{"__proto__":"Room A"}') },
+      { householdAreaAliases: { x: 'Room A' } },
+      { householdTemperatureEntities: { 'Room A': 'light.room_a' } },
+      { householdTemperatureEntities: { 'Room A': 'sensor.ROOM' } },
+      { householdTemperatureEntities: { 'Room A': ['sensor.room_a'] } },
+      { householdTemperatureEntities: { 'Room A': 'sensor.room_a', 'room a': 'climate.room_a' } },
+      { householdTemperatureEntities: Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`room ${i}`, 'sensor.room'])) },
+    ]) {
+      const rejected = response();
+      await put({ body: { ...body, siteTimeFormat: '24' }, session: { username: 'fixture' } }, rejected);
+      assert.equal(rejected.statusCode, 400, JSON.stringify(body));
+      assert.match(rejected.body.error, /^household/);
+      assert.equal(writes, 2);
+      assert.equal(stored.siteTimeFormat, '12');
+    }
+    failWrite = true;
+    const failed = response();
+    await put({ body: { householdTemperatureEntities: { 'Room A': 'climate.room_a' } },
+      session: { username: 'fixture' } }, failed);
+    assert.equal(failed.statusCode, 503);
+    assert.deepEqual(stored.householdTemperatureEntities, mappings.householdTemperatureEntities);
+    failWrite = false;
+    const partial = response();
+    await put({ body: { householdTemperatureEntities: { 'Room A': 'climate.room_a' } },
+      session: { username: 'fixture' } }, partial);
+    assert.equal(partial.body.success, true);
+    assert.deepEqual(stored.householdAreaAliases, mappings.householdAreaAliases);
+    assert.equal(stored.householdTemperatureEntities['Room A'], 'climate.room_a');
+    const cleared = response();
+    await put({ body: { householdAreaAliases: {}, householdTemperatureEntities: {} },
+      session: { username: 'fixture' } }, cleared);
+    assert.equal(cleared.body.success, true);
+    assert.deepEqual(stored.householdAreaAliases, {});
+    assert.deepEqual(stored.householdTemperatureEntities, {});
+    assert.equal(writes, 4);
   });
   await check('clock hands and digital rows share site parts and every entrypoint loads the formatter first', () => {
     const frost = read('public/js/frost/Frost.js');
