@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.126.1](https://github.com/snfx-johaver/Athena/compare/v5.126.0...v5.126.1) (2026-12-19)
+
+
+### Fixed
+
+* **frost:** retire legacy plugin authorities ([#828](https://github.com/snfx-johaver/Athena/issues/828)) ([b6e2952](https://github.com/snfx-johaver/Athena/commit/b6e295208f2e3850e1bb36f3805f37868cb1ca61))
+
 ## [5.126.0](https://github.com/snfx-johaver/Athena/compare/v5.125.1...v5.126.0) (2026-12-19)
 
 
