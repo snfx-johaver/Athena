@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.127.0](https://github.com/snfx-johaver/Athena/compare/v5.126.6...v5.127.0) (2026-12-19)
+
+
+### Added
+
+* **keeper:** quote uniquely matched entity facts ([#836](https://github.com/snfx-johaver/Athena/issues/836)) ([1c2a000](https://github.com/snfx-johaver/Athena/commit/1c2a00040dd90676769dc4deaabcf8a3093489cf))
+
 ## [5.126.6](https://github.com/snfx-johaver/Athena/compare/v5.126.5...v5.126.6) (2026-12-19)
 
 
