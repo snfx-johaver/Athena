@@ -148,7 +148,8 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
     'integrations/openclaw/guidance-sync.cjs', 'integrations/openclaw/local-endpoint.cjs',
     'integrations/openclaw/README.md', 'integrations/openclaw/snfx-todo/', 'integrations/openclaw/snfx-unifi/',
     'integrations/openclaw/contracts/FORGE.md', 'integrations/openclaw/contracts/GRID.md',
-    'integrations/openclaw/package-board-publisher.js', 'integrations/openclaw/snfx-board-publisher/']) {
+    'integrations/openclaw/package-board-publisher.js', 'integrations/openclaw/snfx-board-publisher/',
+    'integrations/openclaw/skills/', 'integrations/openclaw/safe-mcp-catalogue.js']) {
     eq(contextCopies.some(copy => copy.sources.includes(source)), true,
       `reusable OpenClaw deployment source is shipped: ${source}`);
   }

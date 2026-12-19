@@ -30,20 +30,15 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-checkpoint-test-'));
 
 assert.deepEqual(boardPublisherInstallArguments('/tmp/snfx-board-publisher'),
   ['plugins', 'install', '--force', '--no-enable', '/tmp/snfx-board-publisher']);
-const boardPublisherFixtureDigest = 'a'.repeat(64);
 assert.deepEqual(verifyBoardPublisherReloadReceipt(
-  `{"restartRequired":false,"sourceDigest":"${boardPublisherFixtureDigest}"}`, boardPublisherFixtureDigest),
-  { restartRequired: false, sourceDigest: boardPublisherFixtureDigest });
+  '{"restartRequired":false,"status":"loaded"}'),
+  { restartRequired: false, status: 'loaded' });
 assert.throws(() => verifyBoardPublisherReloadReceipt(
-  `{"restartRequired":true,"sourceDigest":"${boardPublisherFixtureDigest}"}`, boardPublisherFixtureDigest), /coordinated Gateway restart/);
-assert.throws(() => verifyBoardPublisherReloadReceipt(`{"restartRequired":false,"sourceDigest":"${'b'.repeat(64)}"}`, boardPublisherFixtureDigest),
-  /signed app release manifest/);
+  '{"restartRequired":true,"status":"loaded"}'), /coordinated Gateway restart/);
 
 const boardPublisherManifestStage = fs.mkdtempSync(path.join(temp, 'board-publisher-stage-'));
 fs.writeFileSync(path.join(boardPublisherManifestStage, 'index.mjs'), 'source');
-const boardPublisherManifest = boardPublisherFullManifest(
-  boardPublisherManifestStage, `sha256:${'a'.repeat(64)}`, '5.128.11');
-assert.match(boardPublisherManifest.digest, /^[a-f0-9]{64}$/);
+const boardPublisherManifest = boardPublisherFullManifest(boardPublisherManifestStage);
 const staleManifest = boardPublisherManifest.files.map(file => ({ ...file }));
 staleManifest[0].sha256 = 'b'.repeat(64);
 assert.throws(() => verifyBoardPublisherInstalledFiles(boardPublisherManifest.files, staleManifest),
