@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.1](https://github.com/snfx-johaver/Athena/compare/v5.128.0...v5.128.1) (2026-12-19)
+
+
+### Fixed
+
+* support exact household temperature sensors ([#841](https://github.com/snfx-johaver/Athena/issues/841)) ([bd01704](https://github.com/snfx-johaver/Athena/commit/bd017042b8b3c5915dd1a83cf2af2b80763669e8))
+
 ## [5.128.0](https://github.com/snfx-johaver/Athena/compare/v5.127.1...v5.128.0) (2026-12-19)
 
 
