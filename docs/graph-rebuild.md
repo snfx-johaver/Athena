@@ -94,6 +94,8 @@ must export:
 | `listSources()` | Async iterable of pages of at most 20 current authorized references. Each has `source_id`, `source_version`, `timestamp`, `old_node_ids`. Full builds must include old graph evidence and all admitted sources; a sample must enumerate only its intended 20 records. |
 | `readSources(refs)` | Reauthorize and read exactly the requested versions, returning references plus bounded `content`, `identifiers`, `subject`, and `channel`. |
 | `sourceCurrent(ref)` | Recheck private scope, retention and exact version; must accept queue rows (`source_at`) and input references (`timestamp`). Never return true merely because an ID exists. |
+| `sourcesCurrent(refs)` | Optional bounded batch equivalent of `sourceCurrent`: return exactly `true` only when every one of 1-20 references is still current. Enqueue uses this when supplied, otherwise retains per-reference checks. Claim and precommit checks remain independent. |
+| `sourceScope` | The built-in message adapter declares `messages_only`, allowing night staging to drain each admitted page before enumerating another. Other adapters keep complete enumeration before inference; sample behavior is unchanged. |
 | `activity.snapshot()` | Authoritative current `{chat:boolean,voice:boolean,agent:boolean}`; unknown is an error, not idle. |
 | `activity.subscribe(callback)` | In-flight monitoring, returning an unsubscribe function. The built-in adapter polls every second and aborts background requests on active or unavailable signals. Fresh checkpoints also poll before work; database task rows alone are insufficient. |
 | `activityHttp` | Alternative built-in polling configuration: either a verified private `socketPath`, or a loopback `url` plus `headers()` injecting an existing authenticated session. Never create a credential for this worker. |
@@ -155,7 +157,7 @@ all fragments have separate stable IDs and versions. Oversized attribution or
 more than 20 exact identifiers fails explicitly instead of dropping data.
 Empty iterable pages are read-only activity checkpoints, not completion.
 
-Reads, enqueue, precommit checks and pre/post-run audits revalidate source
+Reads, enqueue, precommit checks and end-of-enumeration/final audits revalidate source
 authority, retention, version, attribution and canonical old-node pointers.
 Changing or revoking a source stops the run, including when a previously
 completed item changed. Restart reuses the same sealed manifest and run UUID;
@@ -163,6 +165,17 @@ identical references do not replace committed receipts or replay completed
 items. A different evidence version cannot overwrite that run's queue.
 Keep the authoritative corpus and run ledger: this worker does not make an
 independent archival copy or exempt sources from their retention rules.
+
+The built-in message adapter revalidates up to 20 references together, sharing
+fresh manifest, message and canonical-pointer reads without caching authority
+between operations. It selects `messages_only` scope before enumeration and
+stages each admitted page immediately, rather than queueing the whole corpus
+before the first extraction. A persisted different scope fails closed.
+Enumeration must still reach its coverage check and both audits before the
+runner emits a final staging report. An interrupted or conflicting prefix is
+only partial staging, never completeness or promotion evidence. Restart still
+enumerates the complete sealed manifest; no enumeration cursor or completion
+shortcut is introduced.
 
 Valid extraction with no actual edge evidence for an old node creates an
 `unmapped_legacy_evidence` Curator proposal with source/version/hash references,
