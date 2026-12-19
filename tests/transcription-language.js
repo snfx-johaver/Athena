@@ -101,6 +101,7 @@ async function requestBatch(source, route, language, filtered = false, failure =
     logger: {
       withoutVoiceText: require('../lib/logger').withoutVoiceText,
       info(category, event, row) { rows.push({ category, event, row }); },
+      error(category, event, row) { rows.push({ category, event, row }); },
     },
     fetch: async (_url, fetchOptions) => {
       upstream = fetchOptions;
@@ -138,6 +139,13 @@ async function requestBatch(source, route, language, filtered = false, failure =
   assert.doesNotMatch(upstream.body.toString(), /name="(?:prompt|prefix|hotwords|task)"/);
   assert.equal(upstream.headers['X-SNFX-STT-Request-ID'], requestId, 'forward only middleware-owned ID');
   assert.equal(headers['X-SNFX-STT-Request-ID'], requestId);
+  if (options.guardFailure) {
+    assert.equal(status, 503);
+    assert.equal(response.error, 'Voice duplicate guard unavailable');
+    assert.equal(response.text, undefined);
+    assert.equal(rows[0].event, 'transcription-duplicate-guard');
+    return { response };
+  }
   if (failure === 'abandoned') {
     assert.equal(response, undefined, 'never write to a departed caller');
     assert.equal(upstream.signal.aborted, true, 'abandonment must cancel upstream body processing');
@@ -192,6 +200,9 @@ async function checkBatchVad(source) {
   const guard = createVoiceTurnDedup({ now: () => now });
   await requestBatch(handlerSource, 'local', 'en', false, null, 'en', [],
     { turnId: 'not-a-uuid', invalidTurn: true });
+  await requestBatch(handlerSource, 'local', 'en', false, null, 'en', [], {
+    turnId, guard: { check() { throw new Error('test guard failure'); } }, guardFailure: true,
+  });
   const batch = options => requestBatch(handlerSource, 'local', 'en', false, null, 'en', [],
     { guard, turnId, startedAt: now, ...options });
   const first = await batch({ text: 'one two three four five' });
