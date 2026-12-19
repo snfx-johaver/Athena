@@ -15,6 +15,41 @@ const { createGraphModelAdmission } = require('../lib/keeperGraphModelAdmission'
 const { applyKeeperMigration } = require('../migrate/keeperMigration');
 const { createCommunicationCorpusRepository } = require('../lib/communicationCorpusRepository');
 
+async function extractionRejectionTests() {
+  const secret = 'synthetic-response-value-must-not-be-logged';
+  const sources = prepareSources([{ source_id: 'rejection-fixture',
+    timestamp: '2026-12-19T04:00:00.000Z', content: 'Harmless synthetic evidence.' }]);
+  const good = { model: MODEL, choices: [{ finish_reason: 'stop',
+    message: { content: '{"nodes":[],"edges":[]}' } }] };
+  for (const [code, change] of [
+    ['GRAPH_EXTRACTION_MODEL_MISMATCH', result => { result.model = secret; }],
+    ['GRAPH_EXTRACTION_CHOICE_COUNT', result => { result.choices = []; }],
+    ['GRAPH_EXTRACTION_CHOICE_COUNT', result => { result.choices.push(structuredClone(result.choices[0])); }],
+    ['GRAPH_EXTRACTION_FINISH_REASON', result => { result.choices[0].finish_reason = 'length'; }],
+    ['GRAPH_EXTRACTION_FINISH_REASON', result => { result.choices[0].finish_reason = secret; }],
+    ['GRAPH_EXTRACTION_TOOL_CALLS', result => { result.choices[0].message.tool_calls = [{ arguments: secret }]; }],
+    ['GRAPH_EXTRACTION_MODEL_MISMATCH', result => {
+      result.model = secret; result.choices[0].finish_reason = 'length';
+      result.choices[0].message.tool_calls = [{ arguments: secret }];
+    }],
+  ]) {
+    const result = structuredClone(good);
+    result.choices[0].message.content = secret;
+    change(result);
+    const extract = createExtractor({ baseUrl: 'http://127.0.0.1:8081',
+      runModelCall: async ({ signal, request }, execute) => execute({ signal, request }),
+      fetchImpl: async () => ({ ok: true, json: async () => result }) });
+    await assert.rejects(extract(sources, new AbortController().signal), error => {
+      assert.equal(error.code, code);
+      assert.equal(error.status, 503);
+      assert.match(error.message, /required tool-free 27B model/);
+      assert.equal(JSON.stringify({ ...error, message: error.message }).includes(secret), false);
+      return true;
+    });
+  }
+  console.log('PASS: unchanged four extraction guards expose only discriminating fixed codes, never response model/reason/content/tool arguments (offline synthetic responses)');
+}
+
 async function streamingEnumerationTests() {
   const fs = require('node:fs');
   const path = require('node:path');
@@ -532,6 +567,7 @@ async function retainedSourceTests() {
 }
 
 async function main() {
+  await extractionRejectionTests();
   await streamingEnumerationTests();
   await localAdmissionTests();
   await stagingParityTests();

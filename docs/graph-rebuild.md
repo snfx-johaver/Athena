@@ -41,6 +41,14 @@ callers; adapters still supply their own `runModelCall` admission.
 The two endpoints are explicit graph runtime bindings, not an automatic copy
 of Keeper embedding activation or a global local/frontier selection.
 
+Rejected extraction responses retain the same four output guards. The first
+failed guard supplies a content-free code: `GRAPH_EXTRACTION_MODEL_MISMATCH`,
+`GRAPH_EXTRACTION_CHOICE_COUNT`, `GRAPH_EXTRACTION_FINISH_REASON`, or
+`GRAPH_EXTRACTION_TOOL_CALLS`, in that order. The CLI already records the error
+code; it does not retain response model identifiers, finish-reason values,
+generated text or tool arguments. Older generic failures cannot be attributed
+to one of these predicates retrospectively from their worker receipts.
+
 Batches contain at most 20 admitted source records. Normal inference
 is restricted to 01:00 inclusive through 06:00 exclusive in the explicit
 local IANA timezone; a deadline aborts an in-flight batch at the window end.
