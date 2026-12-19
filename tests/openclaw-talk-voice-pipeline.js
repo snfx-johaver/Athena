@@ -47,12 +47,29 @@ async function main() {
     FrostSpeechPipeline: { createSpeechPipeline },
     FrostSpeechText: require('../public/js/frost/speechText'),
   };
+  let nextTimer = 0;
+  const timers = new Map();
+  const setTimer = (callback, delay) => {
+    const id = ++nextTimer;
+    timers.set(id, { callback, delay });
+    return id;
+  };
+  const clearTimer = id => timers.delete(id);
+  const fireHoldingTimer = () => {
+    const entry = [...timers.entries()].find(([, timer]) => timer.delay === 12000);
+    assert(entry, 'a voice turn must schedule the 12-second holding line');
+    timers.delete(entry[0]);
+    entry[1].callback();
+  };
   const Controller = vm.runInNewContext(`(class {
     ${source.slice(backgroundStart, backgroundEnd)}
     ${source.slice(nativeStart, nativeEnd)}
   })`, {
     window: browserWindow,
     console,
+    setTimeout: setTimer,
+    clearTimeout: clearTimer,
+    URL: { revokeObjectURL() {} },
   });
   function nativeFixture() {
     const synthesized = [];
@@ -76,6 +93,115 @@ async function main() {
       get resumed() { return resumed; }, get ended() { return ended; } };
   }
   const tick = () => new Promise(resolve => setImmediate(resolve));
+  {
+    const f = nativeFixture();
+    const revealed = [];
+    const timings = [];
+    f.controller._markVoiceTiming = (_timing, event) => timings.push(event);
+    const speech = f.controller.createNativeSpeech({
+      voiceInput: true, timing: {}, onReveal: text => revealed.push(text),
+    });
+    fireHoldingTimer();
+    await tick();
+    assert.strictEqual(f.played.join(' '), 'Still working on that, one moment.');
+    assert.deepStrictEqual(revealed, [], 'holding speech is not answer text');
+    assert(!timings.some(event => ['first_model_token', 'first_answer_text', 'first_audio_played'].includes(event)));
+    assert.strictEqual(f.resumed, 0, 'holding speech must not finish the voice turn');
+    speech.update('The actual answer. ');
+    await speech.finish('The actual answer.');
+    assert.strictEqual(f.played.join(' '), 'Still working on that, one moment. The actual answer.');
+    assert.strictEqual(f.resumed, 1);
+  }
+  for (const completion of ['answer', 'model-token', 'cancel', 'finish']) {
+    const f = nativeFixture();
+    f.controller._markVoiceTiming = () => {};
+    const speech = f.controller.createNativeSpeech({ voiceInput: true, timing: {} });
+    const timer = [...timers.entries()].find(([, item]) => item.delay === 12000);
+    assert(timer);
+    if (completion === 'answer') speech.update('A timely answer. ');
+    if (completion === 'model-token') speech.modelDelta('run');
+    if (completion === 'cancel') speech.stop();
+    if (completion === 'finish') await speech.finish('A final answer.');
+    assert(!timers.has(timer[0]), `${completion} must clear the holding timer`);
+    timer[1].callback();
+    await tick();
+    assert(!f.synthesized.some(text => text.startsWith('Still working')), `${completion} must suppress a stale timer`);
+    speech.stop();
+  }
+  {
+    const f = nativeFixture();
+    const before = timers.size;
+    const typed = f.controller.createNativeSpeech({ voiceInput: false });
+    assert.strictEqual(timers.size, before, 'typed turns do not schedule a voice holding line');
+    typed.stop();
+    const old = f.controller.createNativeSpeech({ voiceInput: true });
+    const timer = [...timers.entries()].find(([, item]) => item.delay === 12000);
+    const next = f.controller.createNativeSpeech({ voiceInput: true });
+    assert(!timers.has(timer[0]), 'a replacement conversation retires the old timer');
+    timer[1].callback();
+    await tick();
+    assert.deepStrictEqual(f.synthesized, [], 'an old conversation cannot speak into its replacement');
+    old.stop();
+    next.stop();
+  }
+  {
+    const f = nativeFixture();
+    let releaseHolding;
+    f.controller._playSynthesized = handle => handle.text.startsWith('Still working')
+      ? new Promise(resolve => { releaseHolding = resolve; })
+      : Promise.resolve();
+    const speech = f.controller.createNativeSpeech({ voiceInput: true });
+    fireHoldingTimer();
+    await tick();
+    speech.update('An answer arrived. ');
+    const done = speech.finish('An answer arrived.');
+    releaseHolding();
+    await done;
+    assert.strictEqual(f.synthesized[0], 'Still working on that,');
+    assert.strictEqual(f.synthesized.at(-1), 'An answer arrived.');
+    assert.strictEqual(f.resumed, 1, 'a late bridge completion cannot resume or replace the answer');
+  }
+  {
+    const f = nativeFixture();
+    let releaseSynthesis;
+    f.controller._synthesizeSpeech = text => {
+      f.synthesized.push(text);
+      return new Promise(resolve => { releaseSynthesis = () => resolve({ text }); });
+    };
+    const speech = f.controller.createNativeSpeech({ voiceInput: true });
+    fireHoldingTimer();
+    await tick();
+    speech.stop();
+    releaseSynthesis();
+    await tick();
+    assert.deepStrictEqual(f.played, [], 'cancellation prevents late holding synthesis from playing');
+    assert.strictEqual(f.resumed, 0);
+  }
+  {
+    const chunker = browserWindow.FrostSpeechChunker;
+    browserWindow.FrostSpeechChunker = null;
+    try {
+      const f = nativeFixture();
+      const spoken = [];
+      let releaseHolding;
+      f.controller.speak = text => {
+        spoken.push(text);
+        return text.startsWith('Still working')
+          ? new Promise(resolve => { releaseHolding = resolve; }) : Promise.resolve();
+      };
+      const speech = f.controller.createNativeSpeech({ voiceInput: true });
+      fireHoldingTimer();
+      await tick();
+      speech.update('The fallback answer.');
+      await speech.finish('The fallback answer.');
+      releaseHolding();
+      await tick();
+      assert.deepStrictEqual(spoken, ['Still working on that, one moment.', 'The fallback answer.'],
+        'stopping buffered bridge playback must not invalidate the answer owner');
+    } finally {
+      browserWindow.FrostSpeechChunker = chunker;
+    }
+  }
   {
     const f = nativeFixture();
     const revealed = [];
