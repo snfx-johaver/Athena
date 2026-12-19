@@ -37,6 +37,33 @@ function matchingTask(candidates, mode, text) {
     ...(UUID.test(matches[0].turnId || '') ? { turnId: matches[0].turnId } : {}) } : null;
 }
 
+function taskResultEvidence(reference, snapshots) {
+  const empty = { status: 'unavailable', terminal: null, text: null };
+  if (!reference || !UUID.test(reference.taskId || '') || !UUID.test(reference.runId || '')) return empty;
+  const matching = snapshots.filter(item => (item.requestedTaskId || item.taskId) === reference.taskId);
+  if (matching.some(item => item.taskId !== reference.taskId || item.runId !== reference.runId)) {
+    return { ...empty, status: 'invalid_evidence' };
+  }
+  const terminal = matching.filter(item => ['completed', 'failed', 'cancelled'].includes(item.status));
+  if (!terminal.length) return empty;
+  const first = terminal[0];
+  if (terminal.some(item => item.status !== first.status || item.text !== first.text)) {
+    return { ...empty, status: 'conflicting_evidence' };
+  }
+  return { status: 'observed', terminal: first.status,
+    text: first.status === 'completed' && typeof first.text === 'string' && first.text.trim()
+      ? first.text : null };
+}
+
+function requestPathTotal(paths, reference, terminal) {
+  if (!reference || !terminal) return null;
+  const matches = paths.filter(item => item.taskId === reference.taskId && item.route === 'agent-task'
+    && ['completed', 'failed', 'interrupted'].includes(item.status));
+  const path = matches[0];
+  return matches.length === 1 && path.status === terminal && Number.isFinite(path.totalMs)
+    && path.totalMs >= 0 ? path.totalMs : null;
+}
+
 function scopedVoiceTelemetry(state, reference) {
   if (!reference?.turnId || !UUID.test(reference.turnId) || !UUID.test(reference.runId || '')) {
     return { ...state, timings: [], audio: [] };
@@ -103,8 +130,8 @@ function taskEvidence(reference, events) {
 
 function summarize({ timings = [], audio = [], paths = [], frames = [] }) {
   const path = paths.find(item => typeof item.route === 'string') || null;
-  const transcripts = frames.filter(item => item.type === 'conversation.item.input_audio_transcription.completed'
-    && typeof item.transcript === 'string' && item.transcript.trim());
+  const completions = frames.filter(item => item.type === 'conversation.item.input_audio_transcription.completed');
+  const transcripts = completions.filter(item => typeof item.transcript === 'string' && item.transcript.trim());
   const audioStart = audio.find(item => item.item === 'ack' && item.event === 'playback-started');
   const ready = timings.find(item => item.event === 'transcript_ready' && typeof item.turn === 'string'
     && item.turn && Number.isFinite(item.elapsedMs));
@@ -114,6 +141,9 @@ function summarize({ timings = [], audio = [], paths = [], frames = [] }) {
     ? Math.round(audioStart.elapsedMs - ready.elapsedMs) : null;
   return {
     transcript: transcripts.length === 1 ? transcripts[0].transcript : null,
+    observedTranscriptCompletionCount: completions.length,
+    observedNonemptyTranscriptCount: transcripts.length,
+    transcriptEvidenceStatus: transcripts.length === 0 ? 'missing' : transcripts.length === 1 ? 'unique' : 'ambiguous',
     route: null,
     observedPath: path?.route || null,
     ackMs,
@@ -130,4 +160,5 @@ function summarize({ timings = [], audio = [], paths = [], frames = [] }) {
   };
 }
 
-module.exports = { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, ttsHttpEvidence, taskEvidence };
+module.exports = { summarize, matchingPaths, matchingTask, taskResultEvidence, requestPathTotal,
+  scopedVoiceTelemetry, ttsHttpEvidence, taskEvidence };

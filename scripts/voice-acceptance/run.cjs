@@ -5,7 +5,8 @@ const path = require('node:path');
 const { chromium, request } = require('playwright-core');
 const { SILENCE_AFTER_SPEECH_MAX_MS } = require('../../lib/voiceTuning');
 const { cases, variants, adjustWav } = require('./corpus.cjs');
-const { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, ttsHttpEvidence, taskEvidence } = require('./evidence.cjs');
+const { summarize, matchingPaths, matchingTask, taskResultEvidence, requestPathTotal,
+  scopedVoiceTelemetry, ttsHttpEvidence, taskEvidence } = require('./evidence.cjs');
 
 function createBudget(minutes, now = Date.now) {
   const deadline = minutes === null ? Infinity : now() + minutes * 60000;
@@ -179,6 +180,7 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
   const pending = new Set();
   const evidenceRequests = new Map();
   const taskCandidates = [];
+  const taskSnapshots = [];
   const ttsRequests = [];
   const ttsStatuses = new WeakMap();
   let bodyReadFailures = 0;
@@ -224,6 +226,7 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
       window.addEventListener('frost:request-path', event => window.__acceptance.paths.push({
         route: event.detail.route, status: event.detail.status,
         surface: event.detail.surface, request: event.detail.request,
+        taskId: event.detail.taskId, totalMs: event.detail.totalMs,
       }));
     }, { voice: mode === 'voice' });
     if (mode === 'voice') await page.addInitScript(retainFakeCapture);
@@ -240,9 +243,12 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
       });
     });
     page.on('request', request => {
-      if (!active || request.method() !== 'POST') return;
+      if (!active) return;
       const url = new URL(request.url());
-      if (url.origin !== origin || !['/api/frost/tasks', '/api/ai/transcribe'].includes(url.pathname)) return;
+      const taskRead = request.method() === 'GET'
+        && /^\/api\/frost\/tasks\/[0-9a-f-]{36}$/i.test(url.pathname);
+      if (url.origin !== origin || (!taskRead && (request.method() !== 'POST'
+        || !['/api/frost/tasks', '/api/ai/transcribe'].includes(url.pathname)))) return;
       if (url.pathname === '/api/ai/transcribe') {
         if (mode !== 'voice') return;
         try {
@@ -263,6 +269,15 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
       finishEvidenceRequest(response.request(), !response.ok());
       if (pathname === '/api/ai/tts') ttsStatuses.set(response.request(), response.status());
       if (!response.ok()) return;
+      if (response.request().method() === 'GET' && /^\/api\/frost\/tasks\/[0-9a-f-]{36}$/i.test(pathname)) {
+        readBody(response, data => {
+          const task = data?.task;
+          taskSnapshots.push({ requestedTaskId: pathname.slice('/api/frost/tasks/'.length),
+            taskId: task?.id, runId: task?.repository_context?.nativeAgent?.runId,
+            status: task?.status, text: task?.result_summary });
+        });
+        return;
+      }
       if (pathname === '/api/frost/tasks' && response.request().method() === 'POST') {
         let body;
         try { body = response.request().postDataJSON(); } catch { return; }
@@ -322,8 +337,6 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
       step('grant-microphone');
       await context.grantPermissions(['microphone'], { origin });
     }
-    step('count-assistant-messages');
-    const previous = await page.locator('.frost-msg-assistant').count();
     step('reset-telemetry');
     await page.evaluate(() => { window.__acceptance = { timings: [], audio: [], paths: [] }; });
     active = true;
@@ -368,15 +381,6 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
     state = await page.evaluate(() => window.__acceptance);
     const preliminary = summarize({ ...state, paths: relatedPaths, frames });
     if (mode === 'voice' && !preliminary.transcript) terminal = null;
-    let finalText = null;
-    const renderDeadline = Date.now() + 3000;
-    step('wait-answer-render');
-    while (terminal && Date.now() < renderDeadline && !finalText) {
-      checkInterrupt();
-      const messages = await page.locator('.frost-msg-assistant').allTextContents();
-      finalText = messages.slice(previous).join('\n').trim() || null;
-      if (!finalText) await page.waitForTimeout(100);
-    }
     const reference = matchingTask(taskCandidates, mode, mode === 'voice' ? preliminary.transcript : phrase);
     if (mode === 'voice' && terminal && reference) {
       step('wait-first-audio');
@@ -393,7 +397,7 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
     const evidence = reference && terminal ? await readTaskEvidence(context.request, origin, reference)
       : { status: reference ? 'turn_not_terminal' : 'task_not_observed', route: null,
         foregroundCap: null, firstTextDeltaFromDispatchMs: null };
-    observation = { reference, evidence, finalText, terminal, state: scopedState, transcript: preliminary.transcript };
+    observation = { reference, evidence, terminal, state: scopedState, transcript: preliminary.transcript };
   } catch (error) {
     observationError = error;
     error.observation = {};
@@ -415,6 +419,7 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
       if (observationError?.observation) {
         const partial = summarize({ frames });
         observationError.observation = { ...partial, terminal: null, finalText: null,
+          transcriptEvidenceStatus: mode === 'voice' ? 'incomplete' : 'not_applicable',
           taskEvidenceStatus: 'interrupted', ...(mode === 'voice' ? { voiceStartObserved } : {}),
           bodyReadFailures, evidenceRequestFailures, evidenceIncomplete };
       }
@@ -431,18 +436,28 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
   const expected = mode === 'voice' ? transcript : phrase;
   const finalState = attributed ? observation.state : { ...state, timings: [], audio: [] };
   const result = summarize({ ...finalState, paths: attributed ? matchingPaths(state.paths, mode, expected) : [], frames });
+  const taskResult = taskResultEvidence(attributed ? reference : null, taskSnapshots);
+  const verifiedTerminal = taskResult.terminal === observation.terminal ? taskResult.terminal : null;
   const evidence = attributed ? observation.evidence : {
     status: contextCloseError ? 'context_close_failed' : evidenceIncomplete ? 'evidence_incomplete'
       : bodyReadFailures ? 'body_read_failed' : evidenceRequestFailures ? 'evidence_request_failed' : 'uncorrelated',
     route: null, foregroundCap: null, firstTextDeltaFromDispatchMs: null,
   };
-  const finalObservation = { ...result, route: evidence.route, foregroundCap: evidence.foregroundCap,
+  const finalObservation = { ...result,
+    transcriptEvidenceStatus: mode !== 'voice' ? 'not_applicable'
+      : contextCloseError || evidenceIncomplete || bodyReadFailures || evidenceRequestFailures
+        ? 'incomplete' : result.transcriptEvidenceStatus,
+    route: evidence.route, foregroundCap: evidence.foregroundCap,
     firstTextDeltaFromDispatchMs: evidence.firstTextDeltaFromDispatchMs,
     ...(mode === 'voice' ? { ttsHttp: ttsHttpEvidence(attributed ? reference : null, ttsRequests),
       correlation: attributed ? { turnId: reference.turnId, nativeRunId: reference.runId, taskId: reference.taskId } : null,
       voiceStartObserved } : {}),
     taskEvidenceStatus: evidence.status, ...(evidence.httpStatus ? { taskEvidenceHttpStatus: evidence.httpStatus } : {}),
-    finalText: attributed ? observation.finalText : null, terminal: attributed ? observation.terminal : null,
+    taskResultStatus: !attributed ? 'uncorrelated'
+      : taskResult.terminal && !verifiedTerminal ? 'terminal_mismatch' : taskResult.status,
+    taskResultText: verifiedTerminal ? taskResult.text : null,
+    requestPathTotalMs: attributed ? requestPathTotal(matchingPaths(state.paths, mode, expected), reference, verifiedTerminal) : null,
+    finalText: null, terminal: verifiedTerminal,
     bodyReadFailures, evidenceRequestFailures, evidenceIncomplete };
   if (contextCloseError) {
     contextCloseError.observation = finalObservation;
