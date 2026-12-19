@@ -14,6 +14,26 @@ function createBudget(minutes, now = Date.now) {
   };
 }
 
+function installInterruptHandlers(target = process) {
+  let interrupted = false;
+  const onSignal = () => { interrupted = true; };
+  target.on('SIGINT', onSignal);
+  target.on('SIGTERM', onSignal);
+  return {
+    check() {
+      if (interrupted) {
+        const error = new Error('Interrupted');
+        error.code = 'INTERRUPTED';
+        throw error;
+      }
+    },
+    dispose() {
+      target.off('SIGINT', onSignal);
+      target.off('SIGTERM', onSignal);
+    },
+  };
+}
+
 function browserLaunchOptions(clip, browserExecutable) {
   return {
     ...(browserExecutable ? { executablePath: browserExecutable } : { channel: 'msedge' }),
@@ -115,15 +135,26 @@ async function readTaskEvidence(api, origin, reference) {
   return taskEvidence(reference, payload?.events);
 }
 
-async function observe(browser, origin, storageState, mode, phrase) {
+async function observe(browser, origin, storageState, mode, phrase, progress = () => {}, checkInterrupt = () => {}) {
   const context = await browser.newContext({ storageState });
   const frames = [];
   const pending = [];
   const taskCandidates = [];
   const ttsRequests = [];
   const ttsStatuses = new WeakMap();
+  let bodyReadFailures = 0;
+  let observationError = null;
+  let observation = null;
+  let state = { timings: [], audio: [], paths: [] };
+  let voiceStartObserved = false;
+  const step = name => { progress(name); checkInterrupt(); };
+  function readBody(response, consume) {
+    pending.push(Promise.resolve().then(() => response.json()).then(consume).catch(() => { bodyReadFailures++; }));
+  }
   try {
+    step('context-permissions');
     if (mode === 'voice') await context.grantPermissions([], { origin });
+    step('new-page');
     const page = await context.newPage();
     let startupPermissionDenied = false;
     page.on('console', message => {
@@ -165,22 +196,22 @@ async function observe(browser, origin, storageState, mode, phrase) {
       if (pathname === '/api/frost/tasks' && response.request().method() === 'POST') {
         let body;
         try { body = response.request().postDataJSON(); } catch { return; }
-        pending.push(response.json().then(data => {
+        readBody(response, data => {
           taskCandidates.push({ objective: body?.objective, surface: body?.surface,
             turnId: body?.turnId, taskId: data?.task?.id,
             runId: data?.task?.repository_context?.nativeAgent?.runId });
-        }));
+        });
         return;
       }
       if (mode !== 'voice' || pathname !== '/api/ai/transcribe') return;
       let source;
       try { source = response.request().postDataJSON()?.source; } catch { return; }
       if (source !== 'frost-voice') return;
-      pending.push(response.json().then(data => {
+      readBody(response, data => {
         if (typeof data.text === 'string') frames.push({
           type: 'conversation.item.input_audio_transcription.completed', transcript: data.text,
         });
-      }));
+      });
     });
     function captureTtsRequest(request, failed) {
       if (!active || mode !== 'voice' || request.method() !== 'POST') return;
@@ -196,33 +227,48 @@ async function observe(browser, origin, storageState, mode, phrase) {
     }
     page.on('requestfinished', request => captureTtsRequest(request, false));
     page.on('requestfailed', request => captureTtsRequest(request, true));
+    step('navigate-frost');
     await page.goto(`${origin}/frost`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    step('wait-frost-input');
     await page.waitForFunction(() => window.Frost && document.querySelector('.frost-input'), null, { timeout: 30000 });
     if (mode === 'voice') {
+      step('wait-microphone-unarmed');
       const permissionDeadline = Date.now() + 30000;
-      while (!startupPermissionDenied && Date.now() < permissionDeadline) await page.waitForTimeout(100);
+      while (!startupPermissionDenied && Date.now() < permissionDeadline) {
+        checkInterrupt();
+        await page.waitForTimeout(100);
+      }
       if (!startupPermissionDenied) {
         const error = new Error('Voice startup did not confirm microphone remained unarmed');
         error.code = 'VOICE_STARTUP_UNCONFIRMED';
         throw error;
       }
+      step('grant-microphone');
       await context.grantPermissions(['microphone'], { origin });
     }
+    step('count-assistant-messages');
     const previous = await page.locator('.frost-msg-assistant').count();
+    step('reset-telemetry');
     await page.evaluate(() => { window.__acceptance = { timings: [], audio: [], paths: [] }; });
     active = true;
     if (mode === 'voice') {
+      step('click-microphone');
       await page.locator('.frost-mic-btn').click();
     } else {
+      step('fill-input');
       await page.locator('.frost-input').fill(phrase);
+      step('click-send');
       await page.locator('.frost-send-btn').click();
     }
     let terminal = null;
-    let voiceStartObserved = false;
     const deadline = Date.now() + 35000;
     let relatedPaths = [];
+    step('wait-turn-terminal');
     while (Date.now() < deadline) {
-      const state = await page.evaluate(() => window.__acceptance);
+      checkInterrupt();
+      progress('read-turn-telemetry');
+      state = await page.evaluate(() => window.__acceptance);
+      if (mode === 'voice') progress('read-microphone-pressed');
       if (mode === 'voice' && await page.locator('.frost-mic-btn').getAttribute('aria-pressed') === 'true') {
         voiceStartObserved = true;
       }
@@ -240,21 +286,27 @@ async function observe(browser, origin, storageState, mode, phrase) {
       }
       await page.waitForTimeout(100);
     }
+    step('read-response-bodies');
     await Promise.all(pending);
-    let state = await page.evaluate(() => window.__acceptance);
+    step('read-telemetry');
+    state = await page.evaluate(() => window.__acceptance);
     const preliminary = summarize({ ...state, paths: relatedPaths, frames });
     if (mode === 'voice' && !preliminary.transcript) terminal = null;
     let finalText = null;
     const renderDeadline = Date.now() + 3000;
+    step('wait-answer-render');
     while (terminal && Date.now() < renderDeadline && !finalText) {
+      checkInterrupt();
       const messages = await page.locator('.frost-msg-assistant').allTextContents();
       finalText = messages.slice(previous).join('\n').trim() || null;
       if (!finalText) await page.waitForTimeout(100);
     }
     const reference = matchingTask(taskCandidates, mode, mode === 'voice' ? preliminary.transcript : phrase);
     if (mode === 'voice' && terminal && reference) {
+      step('wait-first-audio');
       const audioDeadline = Date.now() + 3000;
       do {
+        checkInterrupt();
         state = await page.evaluate(() => window.__acceptance);
         if (scopedVoiceTelemetry(state, reference).timings.some(item => item.event === 'first_audio_played')) break;
         await page.waitForTimeout(100);
@@ -262,35 +314,68 @@ async function observe(browser, origin, storageState, mode, phrase) {
     }
     const scopedState = mode === 'voice' ? scopedVoiceTelemetry(state, reference) : state;
     const result = summarize({ ...scopedState, paths: relatedPaths, frames });
+    step('read-task-evidence');
     const evidence = reference && terminal ? await readTaskEvidence(context.request, origin, reference)
       : { status: reference ? 'turn_not_terminal' : 'task_not_observed', route: null,
         foregroundCap: null, firstTextDeltaFromDispatchMs: null };
-    return { ...result, route: evidence.route, foregroundCap: evidence.foregroundCap,
+    observation = { ...result, route: evidence.route, foregroundCap: evidence.foregroundCap,
       firstTextDeltaFromDispatchMs: evidence.firstTextDeltaFromDispatchMs,
       ...(mode === 'voice' ? { ttsHttp: ttsHttpEvidence(reference, ttsRequests) } : {}),
       ...(mode === 'voice' ? { correlation: reference?.turnId ? {
         turnId: reference.turnId, nativeRunId: reference.runId, taskId: reference.taskId,
       } : null } : {}),
       taskEvidenceStatus: evidence.status, ...(evidence.httpStatus ? { taskEvidenceHttpStatus: evidence.httpStatus } : {}),
-      ...(mode === 'voice' ? { voiceStartObserved } : {}), finalText, terminal };
+      ...(mode === 'voice' ? { voiceStartObserved } : {}), finalText, terminal, bodyReadFailures };
+  } catch (error) {
+    observationError = error;
+    const transcript = summarize({ frames }).transcript;
+    const reference = matchingTask(taskCandidates, mode, mode === 'voice' ? transcript : phrase);
+    const scopedState = mode === 'voice' ? scopedVoiceTelemetry(state, reference) : state;
+    error.observation = { ...summarize({ ...scopedState, paths: matchingPaths(state.paths, mode,
+      mode === 'voice' ? transcript : phrase), frames }), terminal: null, finalText: null,
+    taskEvidenceStatus: 'interrupted', ...(mode === 'voice' ? { voiceStartObserved } : {}) };
+    throw error;
   } finally {
-    await context.close();
+    try {
+      await context.close();
+    } catch (error) {
+      if (!observationError) {
+        error.contextCloseFailed = true;
+        if (observation) error.observation = observation;
+        throw error;
+      }
+      observationError.contextCloseFailed = true;
+    } finally {
+      await Promise.all(pending);
+      if (observation) observation.bodyReadFailures = bodyReadFailures;
+      if (observationError?.observation) observationError.observation.bodyReadFailures = bodyReadFailures;
+    }
   }
+  return observation;
 }
 
-async function main(args = process.argv.slice(2), env = process.env) {
+async function main(args = process.argv.slice(2), env = process.env, runtime = {}) {
   const config = options(args, env);
+  const io = runtime.fs || fs;
+  const http = runtime.request || request;
+  const browserType = runtime.chromium || chromium;
+  const observeTurn = runtime.observe || observe;
+  const checkInterrupt = runtime.checkInterrupt || (() => {});
   const root = path.resolve('.tmp');
-  await fs.mkdir(root, { recursive: true, mode: 0o700 });
-  const directory = await fs.mkdtemp(path.join(root, 'voice-acceptance-'));
-  const api = await request.newContext({ baseURL: config.origin, timeout: 30000 });
+  await io.mkdir(root, { recursive: true, mode: 0o700 });
+  const directory = await io.mkdtemp(path.join(root, 'voice-acceptance-'));
+  const api = await http.newContext({ baseURL: config.origin, timeout: 30000 });
   const rows = [];
   let loginAttempted = false;
   let stage = 'login';
   let outcome = 'failed';
   let failure = null;
+  let logoutStatus = 'not_attempted';
+  const cleanupFailures = [];
+  let thrown = null;
   const ensureBudget = createBudget(config.budgetMinutes);
   function checkBudget() {
+    checkInterrupt();
     try {
       ensureBudget();
     } catch (error) {
@@ -299,6 +384,7 @@ async function main(args = process.argv.slice(2), env = process.env) {
     }
   }
   try {
+    checkInterrupt();
     loginAttempted = true;
     await login(api, env);
     const storageState = await api.storageState();
@@ -317,53 +403,90 @@ async function main(args = process.argv.slice(2), env = process.env) {
           trailingSilenceMs: SILENCE_AFTER_SPEECH_MAX_MS + 1000,
         });
         const clip = path.join(directory, `${item.id}-${variant.name}.wav`);
-        await fs.writeFile(clip, bytes, { mode: 0o600, flag: 'wx' });
+        await io.writeFile(clip, bytes, { mode: 0o600, flag: 'wx' });
         checkBudget();
         stage = `case ${item.id} ${variant.name} browser`;
-        const browser = await chromium.launch(browserLaunchOptions(clip, config.browserExecutable));
+        const browser = await browserType.launch(browserLaunchOptions(clip, config.browserExecutable));
+        let browserFailure = null;
         try {
           for (const mode of config.modes) {
             checkBudget();
             stage = `case ${item.id} ${variant.name} ${mode}`;
-            rows.push({ caseId: item.id, variant: variant.name, phrase: variant.text, mode,
-              ...(await observe(browser, config.origin, storageState, mode, variant.text)) });
+            let browserStep = 'start';
+            try {
+              const observation = await observeTurn(browser, config.origin, storageState, mode, variant.text,
+                value => { browserStep = value; }, checkInterrupt);
+              rows.push({ caseId: item.id, variant: variant.name, phrase: variant.text, mode, ...observation });
+            } catch (error) {
+              if (error.contextCloseFailed) cleanupFailures.push('context_close');
+              rows.push({ caseId: item.id, variant: variant.name, phrase: variant.text, mode,
+                ...summarize({}), terminal: null, finalText: null, ...error.observation,
+                browserStep, failure: { kind: error?.name === 'TimeoutError' ? 'TimeoutError' : 'Error',
+                  ...(error?.code === 'INTERRUPTED' ? { code: 'INTERRUPTED' } : {}) } });
+              throw error;
+            }
           }
+        } catch (error) {
+          browserFailure = error;
+          throw error;
         } finally {
-          await browser.close();
+          try { await browser.close(); } catch (error) {
+            cleanupFailures.push('browser_close');
+            if (!browserFailure) throw error;
+          }
         }
       }
     }
     if (args.includes('--all')) rows.push({ caseId: 17, mode: 'forced-voice-failure', terminal: null, pass: null,
       reason: 'No non-invasive forced-failure control is available in this harness' });
+    checkInterrupt();
     outcome = 'completed_unverified';
   } catch (error) {
+    thrown = error;
+    if (error?.code === 'INTERRUPTED') outcome = 'interrupted';
     failure = {
       kind: error?.name === 'TimeoutError' ? 'TimeoutError' : 'Error',
-      ...(error?.code === 'VOICE_STARTUP_UNCONFIRMED' ? { code: error.code } : {}),
+      ...(['VOICE_STARTUP_UNCONFIRMED', 'INTERRUPTED'].includes(error?.code) ? { code: error.code } : {}),
     };
-    throw error;
   } finally {
     try {
-      if (loginAttempted) await logout(api);
+      if (loginAttempted) {
+        logoutStatus = 'unconfirmed';
+        await logout(api);
+        logoutStatus = 'confirmed';
+      }
     } catch (error) {
       outcome = 'logout_unconfirmed';
-      throw error;
-    } finally {
-      await api.dispose();
-      await fs.writeFile(path.join(directory, 'report.json'), JSON.stringify({ stage, outcome, failure, rows }, null, 2), { mode: 0o600 });
+      cleanupFailures.push('logout');
+      thrown ||= error;
     }
+    try { await api.dispose(); } catch (error) {
+      cleanupFailures.push('api_dispose');
+      thrown ||= error;
+      if (outcome === 'completed_unverified') outcome = 'cleanup_failed';
+    }
+    await io.writeFile(path.join(directory, 'report.json'),
+      JSON.stringify({ stage, outcome, failure, logoutStatus, cleanupFailures, rows }, null, 2), { mode: 0o600 });
+  }
+  if (thrown) {
+    thrown.reportDirectory = directory;
+    throw thrown;
   }
   return { directory, rows };
 }
 
 if (require.main === module) {
-  main().then(({ directory }) => {
+  const interrupts = installInterruptHandlers();
+  main(process.argv.slice(2), process.env, { checkInterrupt: interrupts.check }).then(({ directory }) => {
     console.log(`Evidence saved locally in ${directory}; unverified fields are null.`);
     process.exitCode = 1;
-  }, () => {
+  }, error => {
     console.error('Voice acceptance did not complete; inspect the private local report and service status.');
+    if (error.reportDirectory) console.error(`Evidence saved locally in ${error.reportDirectory}.`);
     process.exitCode = 1;
+  }).finally(() => {
+    interrupts.dispose();
   });
 }
 
-module.exports = { createBudget, browserLaunchOptions, options, login, logout, synthesize, readTaskEvidence, observe, main };
+module.exports = { createBudget, installInterruptHandlers, browserLaunchOptions, options, login, logout, synthesize, readTaskEvidence, observe, main };
