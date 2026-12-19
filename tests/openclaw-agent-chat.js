@@ -4777,6 +4777,7 @@ async function httpTurnFixture(options = {}) {
   await check('native weather and clock use real deterministic routes before model dispatch', async () => {
     const { createWeatherFastPath } = require('../lib/weather');
     const { createClockFastPath } = require('../lib/frostClock');
+    const { parseIntent } = require('../lib/householdFastPath');
     let models = 0;
     let household = false;
     const householdCalls = [];
@@ -4784,12 +4785,14 @@ async function httpTurnFixture(options = {}) {
       nativeAgentAdmission: async () => ({ ok: true }),
       householdFastPath: async text => {
         householdCalls.push(text);
-        return household && text === 'Gaat het morgen regenen?'
+        return household && (text === 'Gaat het morgen regenen?' || parseIntent(text)?.kind === 'climate')
           ? { text: 'Household', kind: 'test', action: 'read', ms: 0 } : null;
       },
       weatherFastPath: createWeatherFastPath({
         loadForecast: async () => ({ enabled: true, location: 'Home', timezone: 'Europe/Amsterdam',
-          days: [{ date: '2026-10-01', precipitationPercent: 70 }] }),
+          days: [{ date: '2026-10-01', precipitationPercent: 70 }],
+          eveningHours: [{ time: '2026-09-30T22:00', temperatureC: 12, precipitationPercent: 20 },
+            { time: '2026-09-30T23:00', temperatureC: 11, precipitationPercent: 30 }] }),
         now: () => new Date('2026-09-30T20:00:00Z'), logger: { warn() {} },
       }),
       clockFastPath: createClockFastPath({
@@ -4819,7 +4822,19 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Hoe laat is het?' })).answerSource,
       'clock-fast-path');
     household = true;
-    assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: 'Gaat het morgen regenen?' })).text, 'Household');
+    const tonight = 'How cold will it be tonight?';
+    assert.strictEqual(parseIntent(tonight)?.kind, 'climate', 'fixture reproduces the competing household intent');
+    const householdCount = householdCalls.length;
+    const evening = await adapter.startNativeTurn({ ...task, objective: tonight });
+    assert.strictEqual(evening.answerSource, 'weather-fast-path');
+    assert.match(evening.text, /22:00 to midnight.*11 to 12 °C.*30%/);
+    assert.strictEqual(householdCalls.length, householdCount, 'weather bypasses the competing household read');
+    assert.match((await adapter.startNativeTurn({ ...task, objective: 'Gaat het morgen regenen?' })).text, /70%/);
+    for (const objective of ["What's the temperature in the office?", 'How warm is it in the office?',
+      'How cold is it inside tonight?']) {
+      assert.strictEqual((await adapter.startNativeTurn({ ...task, objective })).text, 'Household', objective);
+      assert.strictEqual(householdCalls.at(-1), objective);
+    }
     assert.strictEqual(models, 1);
     const householdCallsBeforeCalendar = householdCalls.length;
     for (const objective of ["What's on my calendar tomorrow?", 'Wat staat er morgen in mijn agenda?']) {
