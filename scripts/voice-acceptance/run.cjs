@@ -135,21 +135,52 @@ async function readTaskEvidence(api, origin, reference) {
   return taskEvidence(reference, payload?.events);
 }
 
+async function drainBodies(pending, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  while (pending.size) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return false;
+    let timer;
+    const settled = await Promise.race([
+      Promise.all([...pending]).then(() => true),
+      new Promise(resolve => { timer = setTimeout(() => resolve(false), remaining); }),
+    ]);
+    clearTimeout(timer);
+    if (!settled) return false;
+  }
+  return true;
+}
+
 async function observe(browser, origin, storageState, mode, phrase, progress = () => {}, checkInterrupt = () => {}) {
   const context = await browser.newContext({ storageState });
   const frames = [];
-  const pending = [];
+  const pending = new Set();
+  const evidenceRequests = new Map();
   const taskCandidates = [];
   const ttsRequests = [];
   const ttsStatuses = new WeakMap();
   let bodyReadFailures = 0;
+  let evidenceRequestFailures = 0;
+  let evidenceIncomplete = false;
   let observationError = null;
+  let contextCloseError = null;
   let observation = null;
   let state = { timings: [], audio: [], paths: [] };
   let voiceStartObserved = false;
+  let active = false;
   const step = name => { progress(name); checkInterrupt(); };
   function readBody(response, consume) {
-    pending.push(Promise.resolve().then(() => response.json()).then(consume).catch(() => { bodyReadFailures++; }));
+    const body = Promise.resolve().then(() => response.json()).then(consume)
+      .catch(() => { bodyReadFailures++; });
+    pending.add(body);
+    body.then(() => pending.delete(body));
+  }
+  function finishEvidenceRequest(request, failed) {
+    const resolve = evidenceRequests.get(request);
+    if (!resolve) return;
+    evidenceRequests.delete(request);
+    if (failed) evidenceRequestFailures++;
+    resolve();
   }
   try {
     step('context-permissions');
@@ -173,7 +204,6 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
         surface: event.detail.surface, request: event.detail.request,
       }));
     }, { voice: mode === 'voice' });
-    let active = false;
     page.on('websocket', socket => {
       if (new URL(socket.url()).pathname !== '/api/ai/openclaw/realtime') return;
       socket.on('framereceived', frame => {
@@ -186,11 +216,28 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
         } catch { /* Binary and non-JSON frames are not telemetry. */ }
       });
     });
+    page.on('request', request => {
+      if (!active || request.method() !== 'POST') return;
+      const url = new URL(request.url());
+      if (url.origin !== origin || !['/api/frost/tasks', '/api/ai/transcribe'].includes(url.pathname)) return;
+      if (url.pathname === '/api/ai/transcribe') {
+        if (mode !== 'voice') return;
+        try {
+          if (request.postDataJSON()?.source !== 'frost-voice') return;
+        } catch { return; }
+      }
+      let resolve;
+      const task = new Promise(done => { resolve = done; });
+      evidenceRequests.set(request, resolve);
+      pending.add(task);
+      task.then(() => pending.delete(task));
+    });
     page.on('response', response => {
       if (!active) return;
       const url = new URL(response.url());
       if (url.origin !== origin) return;
       const pathname = url.pathname;
+      finishEvidenceRequest(response.request(), !response.ok());
       if (pathname === '/api/ai/tts') ttsStatuses.set(response.request(), response.status());
       if (!response.ok()) return;
       if (pathname === '/api/frost/tasks' && response.request().method() === 'POST') {
@@ -225,8 +272,14 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
         responseStart: timing.responseStart, responseEnd: timing.responseEnd,
         httpStatus: ttsStatuses.get(request), failed });
     }
-    page.on('requestfinished', request => captureTtsRequest(request, false));
-    page.on('requestfailed', request => captureTtsRequest(request, true));
+    page.on('requestfinished', request => {
+      finishEvidenceRequest(request, true);
+      captureTtsRequest(request, false);
+    });
+    page.on('requestfailed', request => {
+      finishEvidenceRequest(request, true);
+      captureTtsRequest(request, true);
+    });
     step('navigate-frost');
     await page.goto(`${origin}/frost`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     step('wait-frost-input');
@@ -287,7 +340,7 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
       await page.waitForTimeout(100);
     }
     step('read-response-bodies');
-    await Promise.all(pending);
+    evidenceIncomplete = !(await drainBodies(pending));
     step('read-telemetry');
     state = await page.evaluate(() => window.__acceptance);
     const preliminary = summarize({ ...state, paths: relatedPaths, frames });
@@ -313,45 +366,66 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
       } while (Date.now() < audioDeadline);
     }
     const scopedState = mode === 'voice' ? scopedVoiceTelemetry(state, reference) : state;
-    const result = summarize({ ...scopedState, paths: relatedPaths, frames });
     step('read-task-evidence');
     const evidence = reference && terminal ? await readTaskEvidence(context.request, origin, reference)
       : { status: reference ? 'turn_not_terminal' : 'task_not_observed', route: null,
         foregroundCap: null, firstTextDeltaFromDispatchMs: null };
-    observation = { ...result, route: evidence.route, foregroundCap: evidence.foregroundCap,
-      firstTextDeltaFromDispatchMs: evidence.firstTextDeltaFromDispatchMs,
-      ...(mode === 'voice' ? { ttsHttp: ttsHttpEvidence(reference, ttsRequests) } : {}),
-      ...(mode === 'voice' ? { correlation: reference?.turnId ? {
-        turnId: reference.turnId, nativeRunId: reference.runId, taskId: reference.taskId,
-      } : null } : {}),
-      taskEvidenceStatus: evidence.status, ...(evidence.httpStatus ? { taskEvidenceHttpStatus: evidence.httpStatus } : {}),
-      ...(mode === 'voice' ? { voiceStartObserved } : {}), finalText, terminal, bodyReadFailures };
+    observation = { reference, evidence, finalText, terminal, state: scopedState, transcript: preliminary.transcript };
   } catch (error) {
     observationError = error;
-    const transcript = summarize({ frames }).transcript;
-    const reference = matchingTask(taskCandidates, mode, mode === 'voice' ? transcript : phrase);
-    const scopedState = mode === 'voice' ? scopedVoiceTelemetry(state, reference) : state;
-    error.observation = { ...summarize({ ...scopedState, paths: matchingPaths(state.paths, mode,
-      mode === 'voice' ? transcript : phrase), frames }), terminal: null, finalText: null,
-    taskEvidenceStatus: 'interrupted', ...(mode === 'voice' ? { voiceStartObserved } : {}) };
+    error.observation = {};
     throw error;
   } finally {
     try {
+      evidenceIncomplete = !(await drainBodies(pending)) || evidenceIncomplete;
       await context.close();
     } catch (error) {
       if (!observationError) {
         error.contextCloseFailed = true;
-        if (observation) error.observation = observation;
-        throw error;
+        contextCloseError = error;
+      } else {
+        observationError.contextCloseFailed = true;
       }
-      observationError.contextCloseFailed = true;
     } finally {
-      await Promise.all(pending);
-      if (observation) observation.bodyReadFailures = bodyReadFailures;
-      if (observationError?.observation) observationError.observation.bodyReadFailures = bodyReadFailures;
+      active = false;
+      evidenceIncomplete = !(await drainBodies(pending)) || evidenceIncomplete;
+      if (observationError?.observation) {
+        const partial = summarize({ frames });
+        observationError.observation = { ...partial, terminal: null, finalText: null,
+          taskEvidenceStatus: 'interrupted', ...(mode === 'voice' ? { voiceStartObserved } : {}),
+          bodyReadFailures, evidenceRequestFailures, evidenceIncomplete };
+      }
     }
   }
-  return observation;
+  const transcript = summarize({ frames }).transcript;
+  const finalReference = matchingTask(taskCandidates, mode, mode === 'voice' ? transcript : phrase);
+  const reference = observation.reference;
+  const attributed = !contextCloseError && !evidenceIncomplete && bodyReadFailures === 0
+    && evidenceRequestFailures === 0 && reference && finalReference
+    && reference.taskId === finalReference.taskId && reference.runId === finalReference.runId
+    && reference.turnId === finalReference.turnId
+    && (mode !== 'voice' || transcript === observation.transcript);
+  const expected = mode === 'voice' ? transcript : phrase;
+  const finalState = attributed ? observation.state : { ...state, timings: [], audio: [] };
+  const result = summarize({ ...finalState, paths: attributed ? matchingPaths(state.paths, mode, expected) : [], frames });
+  const evidence = attributed ? observation.evidence : {
+    status: contextCloseError ? 'context_close_failed' : evidenceIncomplete ? 'evidence_incomplete'
+      : bodyReadFailures ? 'body_read_failed' : evidenceRequestFailures ? 'evidence_request_failed' : 'uncorrelated',
+    route: null, foregroundCap: null, firstTextDeltaFromDispatchMs: null,
+  };
+  const finalObservation = { ...result, route: evidence.route, foregroundCap: evidence.foregroundCap,
+    firstTextDeltaFromDispatchMs: evidence.firstTextDeltaFromDispatchMs,
+    ...(mode === 'voice' ? { ttsHttp: ttsHttpEvidence(attributed ? reference : null, ttsRequests),
+      correlation: attributed ? { turnId: reference.turnId, nativeRunId: reference.runId, taskId: reference.taskId } : null,
+      voiceStartObserved } : {}),
+    taskEvidenceStatus: evidence.status, ...(evidence.httpStatus ? { taskEvidenceHttpStatus: evidence.httpStatus } : {}),
+    finalText: attributed ? observation.finalText : null, terminal: attributed ? observation.terminal : null,
+    bodyReadFailures, evidenceRequestFailures, evidenceIncomplete };
+  if (contextCloseError) {
+    contextCloseError.observation = finalObservation;
+    throw contextCloseError;
+  }
+  return finalObservation;
 }
 
 async function main(args = process.argv.slice(2), env = process.env, runtime = {}) {
@@ -489,4 +563,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createBudget, installInterruptHandlers, browserLaunchOptions, options, login, logout, synthesize, readTaskEvidence, observe, main };
+module.exports = { createBudget, installInterruptHandlers, browserLaunchOptions, options, login, logout, synthesize, readTaskEvidence, drainBodies, observe, main };
