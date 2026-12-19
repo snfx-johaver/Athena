@@ -33,6 +33,24 @@ function fake(entities, states = {}) {
     assert.strictEqual(parseIntent('pause the music').action, 'pause');
   });
 
+  await check('conversational English does not turn negated or combined requests into actions', async () => {
+    const f = fake([{ entity_id: 'light.desk', friendly_name: 'Desk' }]);
+    const run = createHouseholdFastPath(f.options);
+    for (const text of ['Hey, Frost, um, could you please TURN THE LIGHT ON, please?',
+      'Frost, can you turn the light on?']) {
+      assert.equal((await run(text)).action, 'on', text);
+    }
+    const before = f.calls.length;
+    for (const text of ["Frost, don't turn the light on", 'Frost, do not turn the light off',
+      'Hey Frost, turn the light on and tell me the time', 'Turn the light on, tell me the weather',
+      'Turn the light on. What time is it?', 'Turn the light on tell me the time',
+      'Turn the light on if the office is empty', 'Turn the light on but leave the music alone',
+      'Zet het licht niet aan']) {
+      assert.equal(await run(text), null, text);
+    }
+    assert.equal(f.calls.length, before, 'rejected requests do not reach Home Assistant');
+  });
+
   await check('unmatched, weather and set-point turns fall back to chat', () => {
     for (const text of ['wat voor weer is het', 'what is on my calendar on friday', 'add a meeting to my calendar tomorrow',
       'set the heating to 21 degrees',

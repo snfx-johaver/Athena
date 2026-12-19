@@ -95,6 +95,7 @@ asyncTest('voice timing records actual playback and native deltas once without r
     console: { log: (...args) => logs.push(args), warn() {}, error() {} },
     performance: { now: () => 110 },
     setTimeout: fn => queued.push(fn),
+    clearTimeout() {},
     window: { dispatchEvent: event => logs.push(['event', event]), snfxCsrfFetch: async () => ({ ok: true }) },
   };
   vm.createContext(context);
@@ -147,7 +148,7 @@ asyncTest('native speech correlates eligible chunks and TTS requests without cha
   const vm = require('vm'), queued = [], logs = [], requests = [], played = [];
   const context = {
     console: { log: (...args) => logs.push(args), warn() {}, error() {} },
-    performance: { now: () => 120 }, setTimeout: fn => queued.push(fn),
+    performance: { now: () => 120 }, setTimeout: fn => queued.push(fn), clearTimeout() {},
     window: {
       FrostSpeechText: require('../public/js/frost/speechText'),
       FrostSpeechChunker: require('../public/js/frost/speechChunker'),

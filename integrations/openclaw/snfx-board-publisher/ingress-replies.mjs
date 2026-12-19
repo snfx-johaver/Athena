@@ -1,3 +1,9 @@
+import { normalizeTranscript } from "./transcript-normalization.cjs";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { createWeatherFastPath, weatherLanguage } = require("../../../lib/weather");
+
 const phrases = new Map([
   ["hoe laat is het", ["nl", "time"]],
   ["wat is de tijd", ["nl", "time"]],
@@ -105,11 +111,19 @@ async function weatherReply(config, entityId, language, fetchImpl, instant) {
     : `It is ${conditions[state.state][index]} and ${degrees} degrees ${scale}.`;
 }
 
-export function registerIngressReplies(api, { now = () => new Date(), fetchImpl = globalThis.fetch } = {}) {
+export function registerIngressReplies(api, { now = () => new Date(), fetchImpl = globalThis.fetch, loadForecast } = {}) {
   if (api.pluginConfig?.ingressReplies !== true) return;
   if (api.config?.plugins?.entries?.["snfx-board-publisher"]?.hooks?.allowConversationAccess !== true) {
     throw new Error("Frost ingress replies require native conversation hook access");
   }
+  const forecastReply = createWeatherFastPath({
+    loadForecast: signal => {
+      if (typeof loadForecast !== "function") throw new Error("Weather forecast source unavailable");
+      return loadForecast(signal);
+    },
+    now, timeoutMs: 2000,
+    logger: { warn: () => api.logger.error("Frost ingress forecast unavailable") },
+  });
   api.on("before_agent_reply", async (event, context) => {
     if (context?.agentId !== "frost-mind" || context.trigger !== "user"
         || !context.runId || !context.sessionId || !context.sessionKey
@@ -120,8 +134,16 @@ export function registerIngressReplies(api, { now = () => new Date(), fetchImpl 
     const phrase = typeof event.cleanedBody === "string"
       ? event.cleanedBody.split(/\n\nWorking context captured at send time\./, 1)[0].trim().toLowerCase()
         .replace(/[.!?]+$/, "").replace(/(?:\s+[a-z]{1,8}-\d+)+\s*$/, "").replace(/[.!?]+$/, "").trim() : "";
-    const selected = phrases.get(phrase);
-    if (!selected) return;
+    const normalized = normalizeTranscript(phrase).replace(/[’]/g, "'").replace(/\bwhat's\b/g, "what is").replace(/\s+/g, " ")
+      .replace(/[.!?]+$/, "").trim();
+    const normalizedSelection = phrases.get(normalized);
+    const selected = phrases.get(phrase) || (normalizedSelection?.[0] === "en"
+      && normalizedSelection[1] !== "weather" ? normalizedSelection : undefined);
+    if (!selected) {
+      if (weatherLanguage(phrase) !== "en") return;
+      const answer = await forecastReply(phrase);
+      return { handled: true, reply: { text: answer.text } };
+    }
     const [language, kind] = selected;
     try {
       const instant = now();

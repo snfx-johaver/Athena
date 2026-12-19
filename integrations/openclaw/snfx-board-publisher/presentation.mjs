@@ -125,8 +125,8 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     return data;
   }
 
-  async function inspect(domain) {
-    const data = await request(`/presentation/${domain}`, {});
+  async function inspect(domain, signal) {
+    const data = await request(`/presentation/${domain}`, {}, undefined, signal);
     if (data?.schema_version !== 1 || !Number.isFinite(Date.parse(data.checkedAt))
         || !Array.isArray(data.sections) || !Array.isArray(data.kpis)) {
       throw new Error(`Athena returned invalid ${domain} evidence`);
@@ -511,5 +511,5 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
       }, signal),
     }),
   }, { optional: true, names: ["pulse_boards_refresh"] });
-  return { inspectInfrastructure: () => inspect("infrastructure") };
+  return { inspectInfrastructure: () => inspect("infrastructure"), inspectWeather: signal => inspect("weather", signal) };
 }

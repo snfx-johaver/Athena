@@ -4588,6 +4588,86 @@ async function httpTurnFixture(options = {}) {
     assert.doesNotMatch(JSON.stringify(injected.timingLogs), /secret/);
   });
 
+  await check('foreground cap telemetry reports bounded route and input class with actual deadlines', async () => {
+    const records = [];
+    const originalLog = console.log;
+    const originalNow = Date.now;
+    const keepAlive = setTimeout(() => {}, 2000);
+    const runId = crypto.randomUUID();
+    const task = { objective: 'private transcript content', repository_context: { nativeAgent: {
+      origin: 'openclaw-native-v1', binding: 'native-session-v1', agentId: 'frost-mind',
+      sessionSeed: 'fixture', sessionKey: 'agent:frost-mind:fixture', sessionId: 'session',
+      runId, envelope: { experience: 'chat' },
+    } } };
+    let aborted = 0;
+    const common = {
+      nativeAgentAdmission: async () => ({ ok: true }),
+      runConversation: ({ signal }) => {
+        Date.now = originalNow;
+        signal.addEventListener('abort', () => { aborted++; }, { once: true });
+        return new Promise(() => {});
+      },
+    };
+    try {
+      console.log = (prefix, payload) => {
+        if (prefix === '[Frost] latency') records.push(JSON.parse(payload));
+      };
+      const configured = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 15 })
+        .startNativeTurn(task);
+      assert.strictEqual(configured.nativeOutcome.evidenceSource, 'foreground-cap');
+      assert.deepStrictEqual(records[0], { clock: 'server', unit: 'ms', turn: runId, model: null,
+        event: 'foreground_cap', route: 'native_chat', transcriptClass: 'short',
+        capMs: 15, capBasis: 'configured', elapsedMs: records[0].elapsedMs });
+      assert(records[0].elapsedMs >= 10);
+
+      const now = originalNow();
+      Date.now = () => now;
+      const recall = createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 100,
+        keeperChatContext: async () => {
+          Date.now = () => now + require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS - 20;
+          return { status: 'injected', context: 'private recall context' };
+        },
+      });
+      const recalled = await recall.startNativeTurn({ ...task, objective: 'remember private content' });
+      assert.strictEqual(recalled.nativeOutcome.evidenceSource, 'foreground-cap');
+      assert.strictEqual(records[1].route, 'native_chat_recall');
+      assert.strictEqual(records[1].capBasis, 'recall_deadline');
+      assert.strictEqual(records[1].capMs, 20);
+      assert(records[1].elapsedMs >= 15);
+
+      const other = { ...task, objective: 'private'.repeat(30), repository_context: {
+        nativeAgent: { ...task.repository_context.nativeAgent, runId: 'private invalid run id',
+          envelope: { experience: 'agent' } },
+      } };
+      await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 5 }).startNativeTurn(other);
+      assert.strictEqual(records[2].route, 'native_other');
+      assert.strictEqual(records[2].transcriptClass, 'long');
+      assert.strictEqual(records[2].turn, null);
+      assert.strictEqual(records[2].capMs, 5);
+      assert.strictEqual(aborted, 3);
+      assert.doesNotMatch(JSON.stringify(records), /private|remember/);
+
+      const abortWinner = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 0.5,
+        runConversation: ({ signal }) => new Promise(resolve => {
+          signal.addEventListener('abort', () => resolve({ ok: false, reason: 'aborted' }), { once: true });
+        }),
+      }).startNativeTurn({ ...task, objective: ' ' });
+      assert.strictEqual(abortWinner.reason, 'aborted');
+      assert.strictEqual(records[3].transcriptClass, 'empty');
+      assert.strictEqual(records[3].capMs, 1);
+      assert.strictEqual(records[3].capBasis, 'configured');
+
+      const completed = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 5,
+        runConversation: async () => ({ ok: true, text: 'completed' }) }).startNativeTurn(task);
+      assert.strictEqual(completed.text, 'completed');
+      assert.strictEqual(records.length, 4);
+    } finally {
+      Date.now = originalNow;
+      console.log = originalLog;
+      clearTimeout(keepAlive);
+    }
+  });
+
   await check('native Chat Keeper recall and weather templates stay on eligible roots', async () => {
     const seed = 'fast-path-fixture';
     const taskFor = (agentId, overrides = {}) => ({
@@ -4611,26 +4691,30 @@ async function httpTurnFixture(options = {}) {
       weatherFastPath: async text => { weatherCalls++; return text === 'weather now' ? { text: 'Weather unavailable.' } : null; },
       runConversation: async options => { calls++; return { ok: true, text: options.keeperContext ? 'Synthesized' : 'Native' }; },
     });
-    for (const agent of ['frost-voice', 'frost-mind']) {
-      const task = taskFor(agent);
-      const answer = await adapter.startNativeTurn(task);
-      assert.strictEqual(answer.text, 'Volgens Keeper: "The office is painted blue."');
-      assert.strictEqual(answer.answerSource, 'keeper-recall-template');
-      assert.strictEqual(answer.nativeSubmission.state, 'not_submitted');
-      assert.strictEqual(calls, 0);
-      const weather = await adapter.startNativeTurn({ ...task, objective: 'weather now' });
-      assert.strictEqual(weather.text, 'Weather unavailable.');
-      assert.strictEqual(weather.answerSource, 'weather-fast-path');
-      assert.strictEqual(calls, 0);
+    const task = taskFor('frost-mind');
+    const answer = await adapter.startNativeTurn(task);
+    assert.strictEqual(answer.text, 'Volgens Keeper: "The office is painted blue."');
+    assert.strictEqual(answer.answerSource, 'keeper-recall-template');
+    assert.strictEqual(answer.nativeSubmission.state, 'not_submitted');
+    assert.strictEqual(calls, 0);
+    const weather = await adapter.startNativeTurn({ ...task, objective: 'weather now' });
+    assert.strictEqual(weather.text, 'Weather unavailable.');
+    assert.strictEqual(weather.answerSource, 'weather-fast-path');
+    assert.strictEqual(calls, 0);
+    for (const objective of ['Hey Frost, what do you remember about Maple Office, please?',
+      'weather now', 'Hey Frost, turn on the light']) {
+      const answer = await adapter.startNativeTurn({ ...taskFor('frost-voice'), objective });
+      assert.strictEqual(answer.text, 'Native', objective);
     }
+    assert.strictEqual(calls, 3, 'non-clock voice requests enter the native voice session');
     rows = [{ ...planted, similarity: 0.6 }];
     assert.strictEqual((await adapter.startNativeTurn(taskFor('frost-mind'))).text, 'Synthesized');
-    assert.strictEqual(calls, 1);
+    assert.strictEqual(calls, 4);
     rows = [{ ...planted, similarity: 0.3 }];
     const empty = await adapter.startNativeTurn(taskFor('frost-mind'));
     assert.strictEqual(empty.text, "I don't know");
     assert.strictEqual(empty.answerSource, 'keeper-recall-unknown');
-    assert.strictEqual(calls, 1);
+    assert.strictEqual(calls, 4);
     const unavailable = await createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
     }).startNativeTurn(taskFor('frost-mind'));
@@ -4647,7 +4731,7 @@ async function httpTurnFixture(options = {}) {
     ]) await adapter.startNativeTurn(task);
     assert.strictEqual(searchCalls, priorSearch);
     assert.strictEqual(weatherCalls, priorWeather);
-    assert.strictEqual(calls, 6);
+    assert.strictEqual(calls, 9);
   });
 
   await check('exact Keeper fact answers legacy and bound native Chat without model calls', async () => {
@@ -4725,13 +4809,13 @@ async function httpTurnFixture(options = {}) {
     const voice = { ...task, repository_context: { nativeAgent: {
       ...task.repository_context.nativeAgent, agentId: 'frost-voice', sessionKey: 'agent:frost-voice:fixture',
     } } };
-    assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Gaat het morgen regenen?' })).answerSource,
-      'weather-fast-path');
+    assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Gaat het morgen regenen?' })).text,
+      'Native');
     assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Hoe laat is het?' })).answerSource,
       'clock-fast-path');
     household = true;
     assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: 'Gaat het morgen regenen?' })).text, 'Household');
-    assert.strictEqual(models, 0);
+    assert.strictEqual(models, 1);
   });
 
   await check('Keeper retrieval exceeding the overall deadline answers I don\'t know without a model turn', async () => {

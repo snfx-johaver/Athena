@@ -1,5 +1,7 @@
 'use strict';
 
+const { normalizeTranscript } = require('./transcript-normalization.cjs');
+
 const VOICE_PROMPT = `You are Frost's greeting voice. Use the user's Dutch or English language.
 Answer only a greeting, pleasantry or simple social small talk. You have no tools, delegation or factual-answer authority.
 Never answer time, date, weather, knowledge, planning or action requests. Never claim to have dispatched work. If anything is ambiguous or outside social small talk, say only "I cannot answer that here." or "Dat kan ik hier niet beantwoorden."
@@ -28,9 +30,10 @@ const VOICE_MODEL = 'qwen3-4b-instruct-2507';
 const GREETING_MAX_TOKENS = 256;
 
 function greetingPhrase(text) {
-  if (typeof text !== 'string' || text.length > 100 || text.includes('?')) return;
-  const phrase = text.normalize('NFKC').trim().toLowerCase()
-    .replace(/[!.,]+$/u, '').replace(/\s+/gu, ' ').trim();
+  if (typeof text !== 'string' || text.length > 100) return;
+  const phrase = normalizeTranscript(text).normalize('NFKC').trim().toLowerCase()
+    .replace(/[!.,?]+$/u, '').replace(/,\s*(?=frost$)/u, ' ').replace(/\s+/gu, ' ').trim();
+  if (text.includes('?') && !/^(?:hello|hi|hey|good morning|good afternoon|good evening)(?: frost)?$/.test(phrase)) return;
   return GREETINGS.has(phrase) ? phrase : undefined;
 }
 

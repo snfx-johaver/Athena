@@ -134,6 +134,9 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
     eq(runtimeCopies.some(copy => copy.sources.includes(source) && copy.dest === `./${source}`), true,
       `Keeper maintenance entrypoint is copied to its runtime import path: ${source}`);
   }
+  const normalizer = 'integrations/openclaw/snfx-board-publisher/transcript-normalization.cjs';
+  eq(runtimeCopies.some(copy => copy.sources.includes(normalizer) && copy.dest === `./${normalizer}`), true,
+    'shared transcript normalizer is present at the application runtime import path');
 
   // -------------------------------------------------------------------------
   // Control assertions on the two parsers. Without these, the real checks

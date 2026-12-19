@@ -3,6 +3,16 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.3](https://github.com/snfx-johaver/Athena/compare/v5.128.2...v5.128.3) (2026-12-19)
+
+
+### Fixed
+
+* answer English weather forecasts after voice handoff ([#844](https://github.com/snfx-johaver/Athena/issues/844)) ([0d4a702](https://github.com/snfx-johaver/Athena/commit/0d4a702b04ea697407fcd5555d4aecebf0972c24))
+* **frost:** record foreground cap telemetry ([#845](https://github.com/snfx-johaver/Athena/issues/845)) ([1a82706](https://github.com/snfx-johaver/Athena/commit/1a8270691d05ce5716e960d715b0ff965a1e6249))
+* normalize conversational fast-path requests ([930b83c](https://github.com/snfx-johaver/Athena/commit/930b83c5f80ddf8c82ac80751a9c2f27f4946c5b))
+* provide a holding line for slow voice turns ([#843](https://github.com/snfx-johaver/Athena/issues/843)) ([c03523d](https://github.com/snfx-johaver/Athena/commit/c03523ddc184e86a267d70939e352c2a7c3d69c6))
+
 ## [5.128.2](https://github.com/snfx-johaver/Athena/compare/v5.128.1...v5.128.2) (2026-12-19)
 
 
