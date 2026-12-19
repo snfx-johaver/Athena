@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.8](https://github.com/snfx-johaver/Athena/compare/v5.128.7...v5.128.8) (2026-12-19)
+
+
+### Fixed
+
+* normalize filler in voice fast paths ([#858](https://github.com/snfx-johaver/Athena/issues/858)) ([055268c](https://github.com/snfx-johaver/Athena/commit/055268c98d4379a0dfa1e2e05a055329ec930e59))
+
 ## [5.128.7](https://github.com/snfx-johaver/Athena/compare/v5.128.6...v5.128.7) (2026-12-19)
 
 
