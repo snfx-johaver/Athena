@@ -54,7 +54,8 @@ async function main({ PoolClass = Pool } = {}) {
         const exported = await service.exportIndexSeed(header);
         console.log(JSON.stringify({ seed: await writeEmbeddingSeed(seedFile, exported, config) }));
       } else {
-        console.log(JSON.stringify({ seed: await service.seedAllIndex(seed) }));
+        console.log(JSON.stringify({ seedSha256, generation: config.indexIdentity,
+          dimensions: config.dimensions, seed: await service.seedAllIndex(seed) }));
       }
     } else if (confirm === 'stage-all-owners') {
       if (process.env.KEEPER_NOMIC_CUTOVER_QUIESCED !== 'true') {

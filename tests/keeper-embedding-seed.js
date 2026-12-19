@@ -84,6 +84,26 @@ async function main() {
     await fs.writeFile(completionFile, JSON.stringify({ generation: config.indexIdentity, dimensions: 3, coverage }));
     await fs.writeFile(parityFile, JSON.stringify({ parity }));
     const header = await readSeedProvenance({ dumpFile, completionFile, parityFile }, config);
+    const originalCompletion = { kind: 'stageComplete', generation: config.indexIdentity,
+      separateDatabase: true, unixSocket: true, productionWrites: 0, activated: false,
+      legacyVectorsUnchanged: true, coverage, parity, spotRecall: { queries: 3, matches: 3, limit: 12 } };
+    await fs.writeFile(completionFile, JSON.stringify(originalCompletion));
+    const originalHeader = await readSeedProvenance({ dumpFile, completionFile, parityFile: completionFile }, config);
+    assert.deepEqual(originalHeader.provenance.parity, parity);
+    assert.equal(originalHeader.provenance.parityReceiptSha256, originalHeader.provenance.completionReceiptSha256);
+    for (const change of [{ dimensions: 4 }, { kind: undefined }, { legacyVectorsUnchanged: false },
+      { productionWrites: 1 }, { activated: true }, { separateDatabase: false }, { unixSocket: false },
+      { spotRecall: { queries: 3, matches: 2 } }, { parity: { ...parity, minimumCosine: 0.9 } }]) {
+      await fs.writeFile(completionFile, JSON.stringify({ ...originalCompletion, ...change }));
+      await assert.rejects(readSeedProvenance({ dumpFile, completionFile, parityFile }, config),
+        error => ['STAGE_SEED_BINDING_INVALID', 'STAGE_SEED_COMPLETION_INVALID'].includes(error.code));
+    }
+    await fs.writeFile(completionFile, JSON.stringify(originalCompletion));
+    await fs.writeFile(parityFile, JSON.stringify({ parity: { ...parity, generation: 'readonly-parity:fixture' } }));
+    await assert.rejects(readSeedProvenance({ dumpFile, completionFile, parityFile }, config),
+      error => error.code === 'STAGE_SEED_COMPLETION_INVALID');
+    await fs.writeFile(completionFile, JSON.stringify({ generation: config.indexIdentity, dimensions: 3, coverage }));
+    await fs.writeFile(parityFile, JSON.stringify({ parity }));
     const seed = await service.exportIndexSeed(header);
     const output = await writeEmbeddingSeed(seedFile, seed, config);
     assert.equal(output.rows, 6);
@@ -222,6 +242,9 @@ async function main() {
       writes.length = 0;
       await stageMain({ PoolClass: FixturePool });
       assert.equal(records.at(-1).seed.remaining, 0);
+      assert.equal(records.at(-1).seedSha256, output.sha256);
+      assert.equal(records.at(-1).generation, config.indexIdentity);
+      assert.equal(records.at(-1).dimensions, config.dimensions);
       assert.equal(writes.length, 0, 'successful inventory remains read-only');
       process.env.KEEPER_EMBEDDING_STAGE_CONFIRM = 'stage-all-owners';
       process.env.KEEPER_NOMIC_CUTOVER_QUIESCED = 'false';
