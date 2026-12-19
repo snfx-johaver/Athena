@@ -1311,8 +1311,10 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.ok(start >= 0 && end > start);
     const children = [];
     const activity = { open: true };
+    let holdingCleared = 0;
     const message = { innerHTML: '', appendChild(node) { children.push(node); } };
     const context = vm.createContext({ taskMessage: message, cancelControl: {}, nativeActivity: activity,
+      turn: { clearHolding() { holdingCleared++; } },
       surface: 'text', nativeSpeech: null, nativeVoiceSpokenText: '', nativeVoiceRender: null,
       assistantText: require('../public/js/frost/persona').displayText,
       formatMarkdown: value => value });
@@ -1327,6 +1329,10 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(message.innerHTML, 'Thinking...');
     context.renderNativeProgress(null, { metadata: { code: 'tool_failed' } });
     assert.match(message.innerHTML, /could not complete/);
+    context.renderNativeProgress(null, { metadata: { rootTerminal: true, rootAnswer: '  ' } });
+    assert.equal(holdingCleared, 0, 'an empty root response cannot clear the holding status');
+    context.renderNativeProgress(null, { metadata: { rootTerminal: true, rootAnswer: 'Root answer' } });
+    assert.equal(holdingCleared, 1, 'a substantive root response clears the holding status');
     context.renderNativeProgress({ error_code: 'native_delegation_unreconciled', result_summary: 'Root answer' });
     assert.match(message.innerHTML, /Root answer[\s\S]*Checking unfinished work/);
     assert.doesNotMatch(message.innerHTML, /confirmed complete/);
