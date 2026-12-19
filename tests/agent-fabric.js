@@ -323,6 +323,124 @@ function memoryRepository() {
 (async () => {
   console.log('Agent fabric\n');
 
+  await check('first three newly admitted native Chat turns have owned end-to-end timing summaries', async () => {
+    const crypto = require('node:crypto');
+    const { createRuntimeAdapters } = require('../lib/agentRuntimeAdapters');
+    const repository = memoryRepository();
+    const summaries = [];
+    const delivered = [];
+    const adapters = createRuntimeAdapters({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      runConversation: async options => {
+        const runId = options.reservedRunId;
+        const delta = id => ({ type: 'runtime.answer_delta', purpose: 'interactive_chat',
+          callerComponent: 'openclawConversation', correlationId: id, runtimeRunId: id,
+          sequence: 1, text: 'private answer', replace: true });
+        options.onNativeRequest({ runtimeRunId: crypto.randomUUID() });
+        await options.onLifecycleEvent(delta(crypto.randomUUID()));
+        if (options.messages[0].content === 'failure') {
+          return { ok: false, code: 'native_timeout', protocol: 'openclaw-chat-v1',
+            nativeSubmission: { runId: crypto.randomUUID(), state: 'submission_unknown' },
+            nativeTimings: { providerProcessingMs: 999 } };
+        }
+        options.onNativeRequest({ runtimeRunId: runId });
+        await options.onLifecycleEvent(delta(runId));
+        return { ok: true, protocol: 'openclaw-chat-v1', text: 'private answer',
+          nativeSubmission: { runId, state: 'terminal' },
+          nativeTimings: { providerProcessingMs: 42, totalMs: 70, ignored: 999 } };
+      },
+    });
+    const service = createAgentFabric({ repository, adapters, logChatTiming: value => summaries.push(value),
+      readConversation: async () => ({ mode: 'agent' }) });
+    service.setDispatcher({ async enqueue(id) {
+      service.events.on(id, event => { if (event.event_type === 'task.answer_delta') delivered.push(event); });
+      await service.executeTask(id);
+    }, async cancel() { return true; } });
+    const input = objective => ({ mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
+      objective, conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() });
+    assert.equal((await service.createTask({ ...input(''), objective: '' }, 'alice')).ok, false);
+    const oldInput = input('hello');
+    const { nativeAgentContext } = require('../lib/nativeAgentMode');
+    const oldContext = await nativeAgentContext(oldInput, 'alice', async () => ({ mode: 'agent' }));
+    const historic = await repository.createTask({ owner: 'alice', title: 'old', objective: 'hello',
+      runtimeId: 'openclaw', agentId: 'frost-mind', repositoryContext: oldContext.context,
+      correlationId: oldInput.turnId });
+    await service.executeTask(historic.id);
+    assert.equal(summaries.length, 0);
+    const background = await service.createTask({ ...input('background'), mode: 'native-task',
+      experience: 'agent' }, 'alice');
+    assert.equal(background.ok, true);
+    assert.equal(summaries.length, 0);
+    delivered.length = 0;
+    const inputs = [input('hello'), input('private question'), input('failure')];
+    const created = await Promise.all(inputs.map(item => service.createTask(item, 'alice')));
+    assert(created.every(result => result.ok));
+    assert.equal((await service.createTask(inputs[0], 'alice')).task.id, created[0].task.id);
+    await service.createTask(input('fourth'), 'alice');
+    assert.equal(summaries.length, 3);
+    assert.deepEqual(summaries.map(row => row.position).sort(), [1, 2, 3]);
+    const byTask = new Map(summaries.map(row => [row.taskId, row]));
+    for (const result of created) {
+      const row = byTask.get(result.task.id);
+      assert.equal(row.reservedRunId, result.task.repository_context.nativeAgent.runId);
+      assert(Number.isFinite(row.admittedAtMs));
+      assert(Number.isFinite(row.queuedAtMs));
+      assert(Number.isFinite(row.executionStartedAtMs));
+      assert(Number.isFinite(row.adapterStartedAtMs));
+      assert(Number.isFinite(row.returnedAtMs));
+      assert(row.executionStartedAtMs >= row.queuedAtMs);
+    }
+    const template = byTask.get(created[0].task.id);
+    assert.equal(template.modelMetrics, 'not_applicable');
+    assert.equal(template.nativeRequestAtMs, null);
+    assert.equal(template.firstAnswerSource, 'adapter_result');
+    const model = byTask.get(created[1].task.id);
+    assert.equal(model.modelMetrics, 'partial');
+    assert.equal(model.nativeTimings.providerProcessingMs, 42);
+    assert.equal(model.nativeTimings.ignored, undefined);
+    assert(Number.isFinite(model.nativeRequestAtMs));
+    assert.equal(model.firstAnswerSource, 'answer_delta');
+    const failure = byTask.get(created[2].task.id);
+    assert.equal(failure.outcome, 'returned_failure');
+    assert.equal(failure.firstAnswerAtMs, null);
+    assert.equal(failure.nativeRequestAtMs, null);
+    assert.equal(failure.modelMetrics, 'unavailable');
+    assert.equal(failure.nativeTimings, null);
+    assert.equal(delivered.length, 2, 'foreign deltas are not delivered, including on the fourth turn');
+    assert(!JSON.stringify(summaries).includes('private'));
+  });
+
+  await check('rejected dispatch and recovered work do not consume Chat timing positions; queued cancellation does', async () => {
+    const crypto = require('node:crypto');
+    const repository = memoryRepository();
+    const summaries = [];
+    const service = createAgentFabric({ repository, logChatTiming: value => summaries.push(value),
+      logger: { error() {} }, readConversation: async () => ({ mode: 'agent' }),
+      adapters: new Map([['openclaw', { capabilities: {}, admitNativeTurn: async () => ({ ok: true }),
+        startNativeTurn: async () => { throw new Error('inert failure'); } }]]) });
+    let rejectDispatch = true;
+    service.setDispatcher({ async enqueue() { if (rejectDispatch) throw new Error('unavailable'); },
+      async cancel() { return true; } });
+    const input = () => ({ mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
+      objective: 'private input', conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() });
+    assert.equal((await service.createTask(input(), 'alice')).ok, false);
+    rejectDispatch = false;
+    const task = await service.createTask(input(), 'alice');
+    assert.equal(task.ok, true);
+    assert.equal((await service.cancelTask(task.task.id, 'alice')).ok, true);
+    assert.equal(summaries.length, 1);
+    assert.equal(summaries[0].position, 1);
+    assert.equal(summaries[0].outcome, 'cancellation_unconfirmed');
+    assert.equal(summaries[0].executionStartedAtMs, null);
+    assert.equal(summaries[0].nativeRequestAtMs, null);
+    const failing = await service.createTask(input(), 'alice');
+    await service.executeTask(failing.task.id);
+    assert.equal(summaries.length, 2);
+    assert.equal(summaries[1].position, 2);
+    assert.equal(summaries[1].outcome, 'failed');
+    assert(Number.isFinite(summaries[1].returnedAtMs));
+  });
+
   await check('orphan reconciliation observes ownership only and rejects incomplete, active or recoverable work', async () => {
     const { observeNativeOrphan, assertOrphanEvidence } = require('../lib/nativeOrphanReconciliation');
     const binding = { runId: 'original', sessionKey: 'agent:main:orphan-fixture', agentId: 'main' };
@@ -1070,6 +1188,7 @@ function memoryRepository() {
       const repository = createAgentFabricRepository(pool);
       const history = createChatHistoryRepository(pool);
       const conversation = await history.create('alice', { mode: 'agent', provider: 'openclaw' });
+      const timingSummaries = [];
       let modelCalls = 0;
       let reconciliations = 0;
       const adapters = createRuntimeAdapters({
@@ -1083,6 +1202,7 @@ function memoryRepository() {
       adapters.get('openclaw').reconcileNativeTurn = async () => { reconciliations++; return { ok: false }; };
       const service = createAgentFabric({
         env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository, adapters,
+        logChatTiming: summary => timingSummaries.push(summary),
         readConversation: async (owner, id) => owner === 'alice' && await history.getMetadata(owner, id)
           ? { mode: 'agent' } : null,
         persistNativeAnswers: (owner, id) => history.recoverNativeAnswers(owner, id),
@@ -1131,6 +1251,11 @@ function memoryRepository() {
       assert.equal(evidence.metadata.reservedRunId, task.repository_context.nativeAgent.runId);
       assert.ok(events.some(event => event.event_type === 'task.completed'));
       assert.ok(!events.some(event => event.event_type === 'task.native_projection'));
+      assert.equal(timingSummaries.length, 1);
+      assert.equal(timingSummaries[0].taskId, task.id);
+      assert.equal(timingSummaries[0].reservedRunId, task.repository_context.nativeAgent.runId);
+      assert.equal(timingSummaries[0].modelMetrics, 'not_applicable');
+      assert.equal(timingSummaries[0].firstAnswerSource, 'answer_delta');
       assert.match(chunks.join(''), /event: task\.answer_delta/);
       assert.match(chunks.join(''), /event: task\.completed/);
       assert.match(chunks.join(''), /Het is 00:00/);

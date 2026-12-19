@@ -152,6 +152,25 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
+  await check('native request observation is bound to the reserved run and precedes chat.send', async () => {
+    const f = fixture();
+    const requests = [];
+    const result = await f.adapter.startNativeTurn(f.task, {
+      onNativeRequest(event) {
+        assert.equal(f.calls.some(call => call.method === 'chat.send'), false);
+        requests.push(event);
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(requests, [{ runtimeRunId: f.task.repository_context.nativeAgent.runId }]);
+    const rejected = fixture({ failure: 'sessions.describe' });
+    const absent = [];
+    assert.equal((await rejected.adapter.startNativeTurn(rejected.task, {
+      onNativeRequest: event => absent.push(event),
+    })).ok, false);
+    assert.deepEqual(absent, []);
+  });
+
   await check('G1 voice sends one fresh thinking-off native turn with only six plain dialogue messages', async () => {
     const f = fixture({ agentId: 'frost-voice', describe: { session: null } });
     const dialogue = Array.from({ length: 10 }, (_, index) =>
