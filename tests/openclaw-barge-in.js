@@ -1460,6 +1460,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   const requests = [];
   const events = [];
   const messages = [];
+  const elements = [];
   const voiceTurns = [];
   const speechUpdates = [];
   const speechFinishes = [];
@@ -1471,14 +1472,18 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   let now = 0, nextTimer = 0;
   const timers = new Map();
   function element(tag) {
-    return {
-      tagName: tag, textContent: '', innerHTML: '', children: [],
+    const node = {
+      tagName: tag, textContent: '', innerHTML: '', children: [], attributes: {}, removed: false,
       appendChild(child) { this.children.push(child); },
       append(child) { this.children.push(child); },
       before(node) { this.precedingSibling = node; },
       replaceChildren(...children) { this.children = children; },
+      setAttribute(name, value) { this.attributes[name] = value; },
+      remove() { this.removed = true; },
       updateTask() {},
     };
+    elements.push(node);
+    return node;
   }
   const voice = {
     _endConversation() { voiceEnds++; },
@@ -1590,7 +1595,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
     return fn[0];
   }).join('\n');
   vm.runInContext(visibility + source.slice(agentStart, agentEnd) + source.slice(chatStart, chatEnd), sandbox);
-  return { sandbox, requests, messages, voiceTurns, events, speechUpdates, speechFinishes,
+  return { sandbox, requests, messages, elements, voiceTurns, events, speechUpdates, speechFinishes,
     advance(ms) {
       now += ms;
       for (const [id, timer] of [...timers]) {
@@ -1608,6 +1613,81 @@ async function settle() {
 }
 
 async function appPendingControls(source) {
+  for (const muted of [true, false]) {
+    for (const outcome of ['answer', 'early-answer', 'completed', 'failed', 'cancel', 'switch', 'reconnect']) {
+      const native = appHarness(source, false, true);
+      native.sandbox.experience = 'chat';
+      native.sandbox.window.Frost.voiceController.outputMuted = muted;
+      const started = native.sandbox.doOpenclawTurn('A question.', 'text', 'openclaw');
+      await settle();
+      native.requests[0].resolve({ ok: true, json: async () => ({ task: {
+        id: 'holding-task', status: 'running',
+        repository_context: { nativeAgent: { runId: 'owned-run' } },
+      } }) });
+      await settle();
+      const answer = () => native.recovery.onEvent('task.answer_delta', { metadata: {
+        purpose: 'interactive_chat', callerComponent: 'openclawConversation',
+        correlationId: 'owned-run', runtimeRunId: 'owned-run',
+        sequence: 1, replace: true, text: 'The answer.',
+      } });
+      if (outcome === 'early-answer') answer();
+      native.advance(11999);
+      assert(!native.elements.some(node => node.attributes.role === 'status'), 'no holding line before 12 seconds');
+      native.advance(1);
+      const status = native.elements.find(node => node.attributes.role === 'status');
+      if (outcome === 'early-answer') assert(!status, 'an early answer suppresses the timer');
+      else {
+        assert(status && !status.removed, 'a pending typed Chat turn displays a live status at 12 seconds');
+        assert.equal(status.textContent, 'Still working on that, one moment.');
+      }
+      if (outcome === 'answer') answer();
+      if (outcome === 'cancel') native.sandbox.activeClientTurn.interrupt();
+      if (outcome === 'switch') {
+        native.sandbox.activeClientTurn.clearHolding();
+        native.sandbox.browserConversationGeneration++;
+      }
+      if (outcome === 'reconnect') native.recovery.onReconnecting();
+      if (status && !['completed', 'failed'].includes(outcome)) assert(status.removed, `${outcome} removes the status`);
+      native.recovery.onTerminal({ id: 'holding-task', status: outcome === 'failed' ? 'failed' : 'completed',
+        result_summary: 'The answer.', repository_context: { nativeAgent: {
+          conversationId: 'conversation', runId: 'owned-run',
+        } } });
+      await settle();
+      if (status) assert(status.removed, 'terminal outcomes remove the status');
+      if (!muted && native.speechFinishes.length) native.releasePlayback();
+      await started;
+      assert(!native.sandbox.chatHistory.some(message => message.content === 'Still working on that, one moment.'),
+        'the transient status never enters conversation history');
+    }
+  }
+  for (const outcome of ['cancel-before-delay', 'creation-error']) {
+    const native = appHarness(source, false, true);
+    native.sandbox.experience = 'chat';
+    const started = native.sandbox.doOpenclawTurn('A question.', 'text', 'openclaw');
+    await settle();
+    if (outcome === 'cancel-before-delay') {
+      native.sandbox.activeClientTurn.interrupt();
+      native.requests[0].resolve({ ok: true, json: async () => ({ task: { id: 'holding-task', status: 'queued' } }) });
+    } else {
+      native.advance(12000);
+      native.requests[0].reject(new Error('Task creation failed'));
+    }
+    await started;
+    native.advance(20000);
+    assert(!native.elements.some(node => node.attributes.role === 'status' && !node.removed),
+      `${outcome} cannot leave or revive a holding status`);
+  }
+  {
+    const voice = appHarness(source, false, true);
+    voice.sandbox.experience = 'chat';
+    const started = voice.sandbox.doOpenclawTurn('A question.', 'voice', 'openclaw');
+    await settle();
+    voice.advance(12000);
+    assert(!voice.elements.some(node => node.attributes.role === 'status'), 'voice does not show a typed holding line');
+    voice.sandbox.activeClientTurn.interrupt();
+    voice.requests[0].resolve({ ok: true, json: async () => ({ task: { id: 'holding-task', status: 'queued' } }) });
+    await started;
+  }
   const ordinary = appHarness(source);
   const completed = ordinary.sandbox.doChat();
   assert.strictEqual(ordinary.sandbox.stopResponseBtn.hidden, false, 'Pending turns expose Stop response');
