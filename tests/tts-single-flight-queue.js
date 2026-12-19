@@ -69,7 +69,11 @@ console.log('tts-single-flight-queue');
   await test('latency metadata keeps only bounded generated IDs and chunk numbers', async () => {
     const value = { turn: 'mivrmg00-abcdefgh', chunk: 1, nativeRun: '12345678-1234-1234-1234-123456789abc' };
     assert.deepStrictEqual(speechLatencyMetadata({ ...value, text: 'private-tripwire', key: 'secret-tripwire' }), value);
+    const uuid = { ...value, turn: 'A0B13130-1F91-4B89-A51A-11E23A2ABCDE' };
+    assert.deepStrictEqual(speechLatencyMetadata({ ...uuid, text: 'private-tripwire' }), uuid);
     for (const invalid of [null, [], {}, { ...value, turn: 'private text' }, { ...value, chunk: 0 },
+      { ...value, turn: 'a0b13130-1f91-4b89-a51a-11e23a2abcdeg' },
+      { ...value, turn: 'a0b13130-1f91-4b89-a51a-11e23a2abcde-extra' },
       { ...value, chunk: 1.5 }, { ...value, chunk: 10001 }, { ...value, nativeRun: 'private-tripwire' }]) {
       assert.strictEqual(speechLatencyMetadata(invalid), null);
     }
