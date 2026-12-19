@@ -33,6 +33,12 @@ function ok(condition, name) {
 console.log('\nFrost weather\n');
 
 assert.equal(normalizeTranscript('What do you remember about Um Studio?'), 'What do you remember about Um Studio?');
+for (const prefix of ['Frost', 'Hey Frost', 'OK Frost', 'Okay Frost']) {
+  assert.equal(normalizeTranscript(`${prefix}, what time is it?`), 'what time is it?');
+}
+assert.equal(normalizeTranscript('Frost'), 'Frost');
+assert.equal(normalizeTranscript('Okay frosted glass'), 'Okay frosted glass');
+assert.equal(normalizeTranscript('Is Frost okay?'), 'Is Frost okay?');
 
 const defaults = resolveWeatherConfig({});
 ok(defaults.enabled === false, 'weather stays off until the instance configures it');

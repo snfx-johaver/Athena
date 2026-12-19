@@ -6,7 +6,7 @@ function normalizeTranscript(value, { removeFillers = false } = {}) {
   let text = value.trim();
   for (;;) {
     const previous = text;
-    text = text.replace(/^(?:(?:hey|hi|hello)[\s,]+)?frost(?:\s*[,!:.?]\s*|\s+)(?=\S)/i, '')
+    text = text.replace(/^(?:(?:hey|hi|hello|ok|okay)[\s,]+)?frost(?:\s*[,!:.?]\s*|\s+)(?=\S)/i, '')
       .replace(/^(?:um+|uh+|erm|well|please)\b[\s,!:]*/i, '')
       .replace(/^(?:could|would|can)\s+you\s+please\s+/i, '')
       .replace(/^(?:could|would|can)\s+you\s+(?=(?:turn|switch|put|play|pause|resume|tell)\b)/i, '')
