@@ -718,15 +718,25 @@ async function main() {
         assert.match((await ingress({ cleanedBody: "What's the weather going to be tomorrow?" }, context)).reply.text,
           /2 to 8 °C.*75%/);
         assert.match((await ingress({ cleanedBody: 'forecast for tomorrow' }, context)).reply.text, /2 to 8 °C.*75%/);
+        for (const phrase of ['Erm, Frost, weather,  tomorrow?', 'Will it be sunny tomorrow?',
+          'Will it snow tomorrow?', 'Will it be hot tomorrow?']) {
+          assert.match((await ingress({ cleanedBody: phrase }, context)).reply.text, /2 to 8 °C.*75%/, phrase);
+        }
+        assert.match((await ingress({ cleanedBody: 'Will it be wet tomorrow?' }, context)).reply.text, /75%/);
+        assert.match((await ingress({ cleanedBody: 'Will it be hot this afternoon?' }, context)).reply.text,
+          /cannot check/);
+        assert.match((await ingress({ cleanedBody: 'Will it be cold this evening?' }, context)).reply.text,
+          /1 to 6 °C.*50%/);
         assert.match((await ingress({ cleanedBody: 'Should I bring an umbrella tomorrow?' }, context)).reply.text,
           /75%.*advisable/);
         assert.match((await ingress({ cleanedBody: 'Will it be cold tonight?' }, context)).reply.text,
           /1 to 6 °C.*50%/);
         assert.equal(await ingress({ cleanedBody: 'What is the office temperature?' }, context), undefined);
         assert.equal(await ingress({ cleanedBody: 'Forecast for tomorrow and set a reminder' }, context), undefined);
+        assert.equal(await ingress({ cleanedBody: 'Weather, tomorrow in London?' }, context), undefined);
         assert.equal(await ingress({ cleanedBody: 'Will it be cold tonight?' },
           { ...context, agentId: 'frost-voice' }), undefined);
-        assert.equal(weatherReads, 5, 'Only frost-mind weather requests access the configured source');
+        assert.equal(weatherReads, 12, 'Only frost-mind weather requests access the configured source');
         weatherUnavailable = true;
         assert.match((await ingress({ cleanedBody: 'Will it be cold tonight?' }, context)).reply.text, /cannot check/);
         global.Date = originalDate;
