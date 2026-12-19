@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.127.1](https://github.com/snfx-johaver/Athena/compare/v5.127.0...v5.127.1) (2026-12-19)
+
+
+### Fixed
+
+* measure first native chat turns ([#837](https://github.com/snfx-johaver/Athena/issues/837)) ([e693533](https://github.com/snfx-johaver/Athena/commit/e693533a8ef72a1903ab4d40a2b3c640da5df217))
+
 ## [5.127.0](https://github.com/snfx-johaver/Athena/compare/v5.126.6...v5.127.0) (2026-12-19)
 
 
