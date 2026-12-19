@@ -36,7 +36,32 @@ registers all 19 tools. Its raw-old-package control fails with
 `ERR_MODULE_NOT_FOUND`. This is offline package qualification, not evidence of
 actual installed Gateway admission, native model execution or live tool effects.
 
-## Short-term memory review (plugin v1.7.3)
+## Short-term memory review
+
+`keeper_turn_propose({claim,confidence})` records only the proposed text and
+native agent, session, run, timestamp and confidence in `keeper.turn_proposals`.
+It does not create facts, vectors or graph entries. Exact retries are
+idempotent and a full queue returns an error. Credential-pattern detection is
+heuristic, not a guarantee. A proposal must match a running, private
+`frost-mind` task belonging to the configured owner, including its reserved
+native run and session. The stock plugin also requires its finalized native
+call. The service credential is shared; task correlation is not a cryptographic
+attestation of the caller.
+
+The operator supplies `KEEPER_REVIEW_OWNER_USER_ID` privately as the existing
+owner's authenticated local-account principal (`admin:<account UUID>`), not a
+new account, role or grant. Unconfigured, other-account and stale sessions fail
+closed. The app's Knowledge discovery panel lists proposals and allows the
+owner to approve, edit-then-approve or reject. Approval atomically creates an
+`owner-approved` Keeper fact, followed by semantic indexing; an indexing
+failure is reported separately and must not be presented as successful recall.
+Rejected proposals are deleted on the hourly cleanup after 30 days. No existing
+legacy review rows are changed.
+
+Only turns represented by a currently running `frost_agent_tasks` native
+binding can propose. The direct voice conversation route in `server.js`
+does not create such a task and is therefore rejected. Do not activate this
+feature until its live runtime and owner provisioning have been verified.
 
 The separate `keeper_memory_review_propose({proposals})` tool is **held
 unavailable**: the API returns 503 without storing candidates or receipts.
@@ -81,9 +106,9 @@ source. Do not switch the production slot as part of this change.
 `POST /api/frost/keeper/memory-review/{id}/decision` also return 503 for
 well-formed requests. Existing candidate rows and decisions are preserved.
 Authenticated sessions and administrator status do not by themselves establish
-the owner of the shared private Keeper scope. A future proposal-only path must
-bind admitted records and their current versions to that exact owner, enforce
-exclusions and revalidate both owner authority and evidence at review.
+which account belongs to the owner of the shared private Keeper scope. These
+legacy routes stay unavailable; the owner selector applies only to the new
+turn-proposal routes.
 The existing content-chat binding grants discovery of one account's chats;
 it is not a general Keeper ownership grant. Content discovery's completion
 path can promote facts and must not be used as the review queue.

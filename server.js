@@ -49,6 +49,7 @@ const { createKeeperGraphSyncService } = require('./lib/keeperGraphSyncService')
 const { createKeeperAthenaEnrichment } = require('./lib/keeperAthenaEnrichment');
 const { createKeeperContentDiscovery, MANUAL_NATIVE_TIMEOUT_MS } = require('./lib/keeperContentDiscovery');
 const { createKeeperMemoryReview } = require('./lib/keeperMemoryReview');
+const { createKeeperTurnProposals } = require('./lib/keeperTurnProposals');
 const { keeperDiagnosticCode } = require('./lib/keeperLockDiagnostics');
 const { PRIVATE_KEEPER_OWNER } = require('./lib/keeperScope');
 const { createFrostPresentationRouter, COUNCIL_PERSONA_KEYS, presentationBoardTabs } = require('./lib/frostPresentation');
@@ -1813,6 +1814,15 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     }),
   });
   const keeperMemoryReview = createKeeperMemoryReview({ pool: keeperPool });
+  const keeperTurnProposals = createKeeperTurnProposals({ pool: keeperPool });
+  const purgeReviewRejections = () => {
+    void keeperTurnProposals.purgeRejected(PRIVATE_KEEPER_OWNER).catch(error => {
+      console.error('[Keeper] Rejected proposal cleanup failed:', error?.name || 'Error');
+    });
+  };
+  const reviewCleanupTimer = setInterval(purgeReviewRejections, 60 * 60 * 1000);
+  reviewCleanupTimer.unref();
+  purgeReviewRejections();
   const enrichKeeper = createKeeperAthenaEnrichment({
     pool: keeperPool,
     onDiagnostic: keeperDiagnostic,
@@ -1895,6 +1905,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     verifyCsrfUnsafe,
     embeddingConfig: getKeeperEmbeddingConfig,
     extensions: keeperExtensions,
+    turnProposals: keeperTurnProposals,
   }));
   app.use('/api/frost/keeper-native', frostIngestLimiter, createKeeperNativeRouter({
     pool: keeperPool,
@@ -1902,6 +1913,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     extensions: keeperExtensions,
     contentDiscovery: keeperContentDiscovery,
     memoryReview: keeperMemoryReview,
+    turnProposals: keeperTurnProposals,
     requireReadAuth: requireFrostKnowledgeAccess('read'),
     requireWriteAuth: requireFrostKnowledgeAccess('write'),
   }));

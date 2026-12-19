@@ -32,7 +32,7 @@ function load(directory) {
         names.push(...options.names); definitions.push(definition);
       } });
     const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'openclaw.plugin.json')));
-    assert.equal(names.length, 19);
+    assert.equal(names.length, 20);
     assert.deepEqual(names, manifest.contracts.tools);
     const context = { agentId: 'main', sessionKey: 'agent:main:isolated-fixture',
       assertInvocationCurrent() {} };
@@ -81,7 +81,7 @@ try {
   assert.equal(JSON.parse(positive.stdout).version, expectedPluginVersion);
   const packageVersion = JSON.parse(fs.readFileSync(path.join(output, 'package.json'))).version;
   assert.equal(packageVersion, expectedVersion);
-  console.log('Keeper package: isolated 14-file import and all 19 registrations passed; raw old five-file import rejected without Publisher. Host SDK is a registration-only fixture, not native execution acceptance.');
+  console.log('Keeper package: isolated 14-file import and all 20 registrations passed; raw old five-file import rejected without Publisher. Host SDK is a registration-only fixture, not native execution acceptance.');
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });
 }

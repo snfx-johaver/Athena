@@ -49,6 +49,13 @@ const WRITE_TOOLS = {
     properties: { proposals: { type: 'array', maxItems: 6, items: memoryReviewProposal } },
     required: ['proposals'],
   },
+  keeper_turn_propose: {
+    method: 'POST', path: '/memory-review/turn-proposals',
+    description: 'Submit one frost-mind turn proposal only. It is not a Keeper fact and cannot be recalled. '
+      + 'Send only the proposed fact text and confidence, never credentials or conversation excerpts.',
+    properties: { claim: string(500), confidence: { type: 'number', minimum: 0, maximum: 1 } },
+    required: ['claim', 'confidence'],
+  },
   keeper_knowledge_project: {
     method: 'POST', path: '/knowledge/projection',
     requestTimeoutMs: KNOWLEDGE_PROJECTION_TIMEOUT_MS, maxBytes: 64 * 1024, operatorOnly: true,
@@ -357,7 +364,7 @@ async function withKeeperPermissionMode(hookContext, assertOwner, action) {
 function createWriteTool({ name, config, context, fetchImpl, now }) {
   const definition = WRITE_TOOLS[name];
   const nativeBackground = name === 'keeper_discovery_next' || name === 'keeper_discovery_complete'
-    || name === 'keeper_memory_review_propose';
+    || name === 'keeper_memory_review_propose' || name === 'keeper_turn_propose';
   const prepared = new WeakMap();
   const finalized = new WeakMap();
   const configuredEndpoint = () => endpointFor(config).toString();

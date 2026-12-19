@@ -12,6 +12,7 @@ const { PRIVATE_KEEPER_OWNER } = require('../lib/keeperScope');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { KeeperError } = require('../lib/keeperKnowledge');
 const { createKeeperMemoryReview, normalizeProposals } = require('../lib/keeperMemoryReview');
+const { createKeeperTurnProposals } = require('../lib/keeperTurnProposals');
 
 async function main() {
   const db = new PGlite();
@@ -20,9 +21,14 @@ async function main() {
   } };
   let server;
   try {
-    for (const file of ['003_keeper.sql', '004_keeper_ontology.sql', '013_keeper_memory_review.sql']) {
+    for (const file of ['003_keeper.sql', '004_keeper_ontology.sql', '013_keeper_memory_review.sql', '014_keeper_turn_proposals.sql']) {
       await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', file), 'utf8'));
     }
+    await db.exec(`CREATE TABLE admin_users(id uuid PRIMARY KEY,username text,credential_version integer,must_change_credentials boolean);
+      CREATE TABLE frost_agent_tasks(id uuid PRIMARY KEY,owner text,runtime_id text,status text,agent_id text,sensitivity text,repository_context jsonb);
+      INSERT INTO admin_users VALUES('123e4567-e89b-42d3-a456-426614174002','owner-fixture',1,false);
+      INSERT INTO frost_agent_tasks VALUES('123e4567-e89b-42d3-a456-426614174003','owner-fixture','openclaw','running','frost-mind','private',
+        '{"nativeAgent":{"origin":"openclaw-native-v1","agentId":"frost-mind","sessionKey":"agent:frost-mind:fixture","runId":"123e4567-e89b-42d3-a456-426614174000"}}'::jsonb)`);
     const repository = createKeeperRepository(pool);
     const input = {
       idempotency_key: 'native-shared-fixture', kind: 'service', name: 'Shared home service',
@@ -48,6 +54,8 @@ async function main() {
     let graphUnavailable = false;
     const discoveryCalls = [];
     const memoryReview = createKeeperMemoryReview({ pool });
+    const turnProposals = createKeeperTurnProposals({ pool,
+      ownerPrincipal: () => 'admin:123e4567-e89b-42d3-a456-426614174002' });
     let waitForDisconnect = false;
     let completionStarted;
     let completionAborted;
@@ -56,6 +64,7 @@ async function main() {
     app.use('/native', createKeeperNativeRouter({
       pool, repository,
       memoryReview,
+      turnProposals,
       contentDiscovery: {
         next: async (owner, binding) => { discoveryCalls.push({ owner, binding }); return { status: 'idle' }; },
         complete: async (owner, binding, payload, { signal }) => {
@@ -102,9 +111,12 @@ async function main() {
     }));
     app.use('/browser', createKeeperRouter({
       pool,
+      turnProposals,
       requireAuth(req, res, next) {
         if (!req.get('x-fixture-login')) return res.sendStatus(401);
-        req.session = { authenticated: true, username: req.get('x-fixture-login') };
+        req.session = { authenticated: true, username: req.get('x-fixture-login'),
+          ...(req.get('x-fixture-login') === 'owner-fixture'
+            ? { userId: 'admin:123e4567-e89b-42d3-a456-426614174002', credentialVersion: 1 } : {}) };
         next();
       },
       verifyCsrfUnsafe: (req, res, next) => req.method === 'GET' || req.get('x-fixture-csrf') === 'valid'
@@ -119,6 +131,31 @@ async function main() {
       'x-openclaw-session-key': identity.sessionKey,
       'x-openclaw-run-id': identity.runId,
     };
+    {
+      const request = (identityHeaders, authorization = 'Bearer write-fixture', body = { claim: 'Fixture fact.', confidence: 0.9 }) =>
+        fetch(base + '/native/memory-review/turn-proposals', {
+          method: 'POST', headers: { ...headers, ...identityHeaders, authorization, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      const mind = { 'x-openclaw-agent-id': 'frost-mind', 'x-openclaw-session-key': 'agent:frost-mind:fixture' };
+      assert.equal((await request(mind, 'Bearer fixture-read')).status, 401);
+      assert.equal((await request({})).status, 403);
+      assert.equal((await request(mind, 'Bearer write-fixture', { claim: 'Fixture fact.', confidence: 0.9, agentId: 'main' })).status, 400);
+      const created = await request(mind);
+      assert.equal(created.status, 200);
+      const proposalId = (await created.json()).id;
+      assert.equal((await db.query('SELECT count(*)::int AS n FROM keeper.turn_proposals')).rows[0].n, 1);
+      const browserHeaders = { 'x-fixture-login': 'owner-fixture', 'content-type': 'application/json' };
+      assert.equal((await fetch(base + '/browser/turn-proposals')).status, 401);
+      assert.equal((await fetch(base + '/browser/turn-proposals', { headers: { 'x-fixture-login': 'other-fixture' } })).status, 403);
+      const pending = await fetch(base + '/browser/turn-proposals', { headers: browserHeaders });
+      assert.equal((await pending.json()).candidates[0].id, proposalId);
+      const decision = (csrf) => fetch(base + `/browser/turn-proposals/${proposalId}/decision`, {
+        method: 'POST', headers: { ...browserHeaders, 'x-fixture-csrf': csrf }, body: JSON.stringify({ decision: 'rejected' }),
+      });
+      assert.equal((await decision('bad')).status, 403);
+      assert.equal((await decision('valid')).status, 200);
+    }
     const get = (route, overrides = {}) => fetch(base + route, { headers: { ...headers, ...overrides } });
     const operatorHeaders = { ...headers };
     delete operatorHeaders['x-openclaw-run-id'];

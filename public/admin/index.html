@@ -1437,6 +1437,13 @@
           <!-- Architecture discovery -->
           <div class="content-block" id="int-architecture-discovery" data-integration-section="tools">
             <h3>🏗️ Architecture discovery and probes</h3>
+            <section data-keeper-review aria-label="Keeper memory review">
+              <h4>Keeper memory review</h4>
+              <p>Proposals are not facts until you approve them. Edit the text before approval if needed.</p>
+              <button type="button" class="btn btn-secondary" data-review-load>Load pending proposals</button>
+              <p data-review-status role="status" aria-live="polite"></p>
+              <div data-review-list></div>
+            </section>
             <section data-keeper-discovery aria-label="Knowledge discovery">
               <header><h4>Knowledge discovery</h4><div class="kd-pipeline" aria-label="Authorized sources to Keeper to derived graph"><span>Sources</span><span aria-hidden="true">&#8594;</span><span>Keeper</span><span aria-hidden="true">&#8594;</span><span data-kd="sync">AGE sync unknown</span></div></header>
               <fieldset disabled>
@@ -2658,6 +2665,7 @@
   <script src="/js/frost/forgeBoard.js?v=2"></script>
   <script src="/js/admin.js?v=190"></script>
   <script src="/js/keeper-discovery-admin.js?v=7"></script>
+  <script src="/js/keeper-review.js?v=1"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=5"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=3"></script>
