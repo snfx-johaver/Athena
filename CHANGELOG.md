@@ -3,6 +3,34 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.126.0](https://github.com/snfx-johaver/Athena/compare/v5.125.1...v5.126.0) (2026-12-19)
+
+
+### Added
+
+* **keeper:** seed vectors from verified staging intersection ([80ea768](https://github.com/snfx-johaver/Athena/commit/80ea76878005d32d8840e771e5676f4dbc7b6be1))
+* **keeper:** seed vectors from verified staging intersection ([#825](https://github.com/snfx-johaver/Athena/issues/825)) ([4847e04](https://github.com/snfx-johaver/Athena/commit/4847e04441099ee34889a6b9a7c3d9c943c360af))
+
+
+### Fixed
+
+* **docker:** ship Keeper Nomic cutover entrypoint ([1bb893d](https://github.com/snfx-johaver/Athena/commit/1bb893d2497a9ec55ec5a8175e5f9654eacfb20d))
+* **frost:** preserve unchanged embedding credential ([afc5b23](https://github.com/snfx-johaver/Athena/commit/afc5b23700f80ebac060d3be3ea47fdde05e3cbd))
+* **keeper:** accept original isolated-stage receipts ([25967ac](https://github.com/snfx-johaver/Athena/commit/25967acebec88fafe18c78bda5e552b5db5609dc))
+* **keeper:** accept original isolated-stage receipts ([#827](https://github.com/snfx-johaver/Athena/issues/827)) ([1c1af02](https://github.com/snfx-johaver/Athena/commit/1c1af029bb5a67085ffe3a2243892b1fe7f6d406))
+* **keeper:** gate nomic staging on sample parity ([2306f69](https://github.com/snfx-johaver/Athena/commit/2306f69cb9909b1c8e38ef05cb50d10d28e39b31))
+* **preservation:** fingerprint served asset aliases ([#822](https://github.com/snfx-johaver/Athena/issues/822)) ([c86a237](https://github.com/snfx-johaver/Athena/commit/c86a23788c1783448cd22459e34b764e40ec377d))
+* **voice:** route browser talk by native agent ([#826](https://github.com/snfx-johaver/Athena/issues/826)) ([2c32865](https://github.com/snfx-johaver/Athena/commit/2c328652a7d6cfb4715120a257b256f87c9e1b3f))
+* **voice:** route browser Talk through configured agent ([#821](https://github.com/snfx-johaver/Athena/issues/821)) ([d7b4f6f](https://github.com/snfx-johaver/Athena/commit/d7b4f6f54a0bd2f27c9c5eef5b74892035191820))
+
+
+### Maintenance
+
+* retain merged Keeper lane history ([7bec259](https://github.com/snfx-johaver/Athena/commit/7bec259287870b336acf1844d90f55f61e050791))
+* sync keeper staging lane with main ([246da5d](https://github.com/snfx-johaver/Athena/commit/246da5db68987842e11417c563b328c2fa7566ce))
+* sync keeper staging lane with main ([94088a8](https://github.com/snfx-johaver/Athena/commit/94088a809c47c7ebabdb9f3a9c7e300c17a92896))
+* sync verified seed source baseline ([d9775b2](https://github.com/snfx-johaver/Athena/commit/d9775b22cf77dfb00d99891d8fe6b4ffb92ff781))
+
 ## [5.125.1](https://github.com/snfx-johaver/Athena/compare/v5.125.0...v5.125.1) (2026-12-18)
 
 
