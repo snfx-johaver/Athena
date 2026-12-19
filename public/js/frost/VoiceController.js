@@ -3490,17 +3490,31 @@ export class VoiceController {
   createNativeSpeech({ voiceInput = false, timing = null, onReveal = null,
     language = timing ? timing.language : this._speechLanguage } = {}) {
     this.stopNativeSpeech();
-    const generation = this._speechGeneration || 0;
+    let generation = this._speechGeneration || 0;
     let text = '';
     let speech = null;
+    let holdingSpeech = null;
+    let holdingTimer = null;
+    let holdingEligible = true;
     let stopped = false;
     let finished = false;
     let revised = false;
     const current = () => !stopped && this._nativeSpeech === handle
       && generation === (this._speechGeneration || 0);
     const reveal = onReveal ? chunk => { if (current()) onReveal(chunk); } : null;
+    const stopHolding = () => {
+      holdingEligible = false;
+      clearTimeout(holdingTimer);
+      holdingTimer = null;
+      if (holdingSpeech) {
+        holdingSpeech.stop();
+        holdingSpeech = null;
+        generation = this._speechGeneration || 0;
+      }
+    };
     const stop = () => {
       stopped = true;
+      stopHolding();
       if (speech) speech.stop();
     };
     const bindRun = nativeRun => {
@@ -3509,6 +3523,7 @@ export class VoiceController {
     };
     const update = (next) => {
       if (!current() || finished || typeof next !== 'string') return;
+      if (next.trim()) stopHolding();
       if (revised) { text = next; return; }
       if (!next.startsWith(text)) {
         if (voiceInput) {
@@ -3535,10 +3550,14 @@ export class VoiceController {
       bindRun,
       modelDelta: (nativeRun) => {
         bindRun(nativeRun);
-        if (timing && current()) this._markVoiceTiming(timing, 'first_model_token');
+        if (current()) {
+          stopHolding();
+          if (timing) this._markVoiceTiming(timing, 'first_model_token');
+        }
       },
       finish: async (finalText) => {
         if (this._nativeSpeech !== handle || generation !== (this._speechGeneration || 0) || finished) return;
+        stopHolding();
         if (!stopped && finalText.trimEnd() !== text.trimEnd()) update(finalText);
         finished = true;
         if (!stopped && revised) {
@@ -3554,6 +3573,17 @@ export class VoiceController {
       },
     };
     this._nativeSpeech = handle;
+    if (voiceInput) {
+      holdingTimer = setTimeout(() => {
+        holdingTimer = null;
+        if (!current() || finished || !holdingEligible || text.trim()) return;
+        holdingSpeech = this._createStreamingSpeech({ syncText: false, voiceInput: false, language });
+        holdingSpeech.feed('Still working on that, one moment.');
+        holdingSpeech.finish().catch(error => {
+          console.error('[Frost] Holding speech failed:', error);
+        });
+      }, 12000);
+    }
     if (voiceInput && timing) this._markVoiceTiming(timing, 'llama_durations', {
       prompt_ms: 'unavailable', predicted_ms: 'unavailable',
     });
