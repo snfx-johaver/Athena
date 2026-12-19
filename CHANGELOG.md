@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.4](https://github.com/snfx-johaver/Athena/compare/v5.128.3...v5.128.4) (2026-12-19)
+
+
+### Fixed
+
+* show holding status for slow typed chat ([f67b42a](https://github.com/snfx-johaver/Athena/commit/f67b42a55d820b80835550d21ef41bb5b4acce48))
+
 ## [5.128.3](https://github.com/snfx-johaver/Athena/compare/v5.128.2...v5.128.3) (2026-12-19)
 
 
