@@ -15,7 +15,7 @@
     "test:ci-fast-controls": "node tests/ci-fast.js --fast",
     "pretest:unit": "node tests/frost-background-tasks-flag.js && node tests/frost-background-task-speech.js && node tests/frost-background-tasks-wiring.js",
     "test:ci-controls": "node tests/llama-source.js && node tests/ci-fast.js && node tests/cross-spawn-backport.js",
-    "test:voice-split": "node tests/voice-mind-split.js",
+    "test:voice-split": "node tests/voice-mind-split.js && node tests/voice-acceptance.js",
     "test:board-framework": "node tests/board-framework.js && node tests/curator-pulse.js && node tests/media-executive.js && node tests/media-workbench.js && node tests/media-processing.js --integration && node tests/executive-boards.js && node tests/council-board-evidence.js",
     "validate:schema": "node scripts/validate-schema.js",
     "scan:secrets": "node scripts/scan-secrets.js",
@@ -218,6 +218,7 @@
     "commit-and-tag-version": "^12.7.3",
     "eslint": "10.15.0",
     "husky": "^9.1.7",
+    "playwright-core": "1.60.0",
     "rdf-validate-shacl": "^0.6.5",
     "secretlint": "13.1.0"
   }

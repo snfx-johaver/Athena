@@ -1,0 +1,219 @@
+'use strict';
+
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { chromium, request } = require('playwright-core');
+const { cases, variants, adjustWav } = require('./corpus.cjs');
+const { summarize, matchingPaths } = require('./evidence.cjs');
+
+function options(args, env) {
+  const origin = new URL(env.ATHENA_VOICE_TEST_ORIGIN || '');
+  if (origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash
+    || (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname)))) {
+    throw new Error('Test origin must be an HTTPS origin or loopback HTTP origin');
+  }
+  if (!env.ATHENA_VOICE_TEST_USER || !env.ATHENA_VOICE_TEST_PASSWORD) throw new Error('Private test authentication is missing');
+  const all = args.includes('--all');
+  const selected = args.find(arg => /^--case=\d+$/.test(arg));
+  if (all === Boolean(selected)) throw new Error('Specify exactly one of --all or --case=N');
+  if (args.some(arg => arg !== '--all' && !/^--case=\d+$/.test(arg) && !/^--variant=[a-z]+$/.test(arg))) {
+    throw new Error('Unrecognized argument');
+  }
+  const variant = args.find(arg => arg.startsWith('--variant='))?.slice(10);
+  if (variant && !variants('test').some(item => item.name === variant)) throw new Error('Unknown variant');
+  if ((all || Number(selected.slice(7)) === 13) && !env.ATHENA_VOICE_KEEPER_PHRASE?.trim()) {
+    throw new Error('A private Keeper test phrase is required for case 13');
+  }
+  const list = cases(env.ATHENA_VOICE_KEEPER_PHRASE || 'Keeper case not selected');
+  const chosen = all ? list : list.filter(item => item.id === Number(selected.slice(7)));
+  if (!chosen.length) throw new Error('Unknown case');
+  return { origin: origin.origin, chosen, variant };
+}
+
+async function login(api, env) {
+  const csrf = await api.get('/api/csrf', { maxRedirects: 0 });
+  if (!csrf.ok()) throw new Error('CSRF setup failed');
+  const { token } = await csrf.json();
+  if (typeof token !== 'string' || !token) throw new Error('CSRF response was invalid');
+  const payload = { username: env.ATHENA_VOICE_TEST_USER, password: env.ATHENA_VOICE_TEST_PASSWORD };
+  if (env.ATHENA_VOICE_TEST_CODE) payload.code = env.ATHENA_VOICE_TEST_CODE;
+  const response = await api.post('/api/login', {
+    maxRedirects: 0, headers: { 'X-CSRF-Token': token }, data: payload,
+  });
+  if (!response.ok()) throw new Error(`Test login failed (HTTP ${response.status()})`);
+  const check = await api.get('/api/auth/check', { maxRedirects: 0 });
+  const state = check.ok() ? await check.json() : null;
+  if (!state?.authenticated || state.mustChangeCredentials) throw new Error('Test session was not authenticated and ready');
+}
+
+async function logout(api) {
+  const response = await api.post('/api/logout', { maxRedirects: 0 });
+  if (!response.ok() || (await response.json()).success !== true) throw new Error('Test logout was not confirmed');
+  const check = await api.get('/api/auth/check', { maxRedirects: 0 });
+  if (!check.ok() || (await check.json()).authenticated !== false) throw new Error('Test session remains authenticated');
+}
+
+async function synthesize(api, text) {
+  const response = await api.post('/api/ai/tts', {
+    maxRedirects: 0, timeout: 120000,
+    data: { input: text, voice: 'frost', language: 'en', providerPin: 'xtts' },
+  });
+  if (!response.ok() || response.headers()['x-tts-provider'] !== 'xtts') {
+    throw new Error(`Pinned XTTS synthesis failed (HTTP ${response.status()})`);
+  }
+  return adjustWav(await response.body());
+}
+
+async function observe(browser, origin, storageState, mode, phrase) {
+  const context = await browser.newContext({ storageState, permissions: ['microphone'] });
+  const frames = [];
+  const pending = [];
+  try {
+    const page = await context.newPage();
+    await page.addInitScript(({ voice }) => {
+      localStorage.setItem('frost:muted', voice ? 'false' : 'true');
+      window.__acceptance = { timings: [], audio: [], paths: [] };
+      window.addEventListener('frost:voice-timing', event => window.__acceptance.timings.push(event.detail));
+      window.addEventListener('frost:audio-event', event => window.__acceptance.audio.push(event.detail));
+      window.addEventListener('frost:request-path', event => window.__acceptance.paths.push({
+        route: event.detail.route, status: event.detail.status,
+        surface: event.detail.surface, request: event.detail.request,
+      }));
+    }, { voice: mode === 'voice' });
+    let active = false;
+    page.on('websocket', socket => {
+      if (new URL(socket.url()).pathname !== '/api/ai/openclaw/realtime') return;
+      socket.on('framereceived', frame => {
+        if (!active) return;
+        try {
+          const event = JSON.parse(String(frame.payload));
+          if (['conversation.item.input_audio_transcription.completed', 'response.done', 'error'].includes(event.type)) {
+            frames.push({ type: event.type, transcript: event.transcript });
+          }
+        } catch { /* Binary and non-JSON frames are not telemetry. */ }
+      });
+    });
+    page.on('response', response => {
+      if (!active || mode !== 'voice' || new URL(response.url()).pathname !== '/api/ai/transcribe' || !response.ok()) return;
+      let source;
+      try { source = response.request().postDataJSON()?.source; } catch { return; }
+      if (source !== 'frost-voice') return;
+      pending.push(response.json().then(data => {
+        if (typeof data.text === 'string') frames.push({
+          type: 'conversation.item.input_audio_transcription.completed', transcript: data.text,
+        });
+      }));
+    });
+    await page.goto(`${origin}/frost`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForFunction(() => window.Frost && document.querySelector('.frost-input'), null, { timeout: 30000 });
+    const previous = await page.locator('.frost-msg-assistant').count();
+    await page.evaluate(() => { window.__acceptance = { timings: [], audio: [], paths: [] }; });
+    active = true;
+    if (mode === 'voice') {
+      await page.locator('.frost-mic-btn').click();
+    } else {
+      await page.locator('.frost-input').fill(phrase);
+      await page.locator('.frost-send-btn').click();
+    }
+    let terminal = null;
+    const deadline = Date.now() + 35000;
+    let relatedPaths = [];
+    while (Date.now() < deadline) {
+      const state = await page.evaluate(() => window.__acceptance);
+      const transcript = frames.find(frame => frame.type === 'conversation.item.input_audio_transcription.completed');
+      const expected = mode === 'voice' ? transcript?.transcript : phrase;
+      relatedPaths = matchingPaths(state.paths, mode, expected);
+      if (transcript && frames.some(frame => frame.type === 'response.done')) {
+        terminal = 'completed';
+        break;
+      }
+      const last = relatedPaths.findLast(item => item.status === 'completed' || item.status === 'failed');
+      if (last) {
+        terminal = last.status;
+        break;
+      }
+      await page.waitForTimeout(100);
+    }
+    await Promise.all(pending);
+    const state = await page.evaluate(() => window.__acceptance);
+    let finalText = null;
+    const renderDeadline = Date.now() + 3000;
+    while (terminal && Date.now() < renderDeadline && !finalText) {
+      const messages = await page.locator('.frost-msg-assistant').allTextContents();
+      finalText = messages.slice(previous).join('\n').trim() || null;
+      if (!finalText) await page.waitForTimeout(100);
+    }
+    const result = summarize({ ...state, paths: relatedPaths, frames });
+    return { ...result, finalText, terminal };
+  } finally {
+    await context.close();
+  }
+}
+
+async function main(args = process.argv.slice(2), env = process.env) {
+  const config = options(args, env);
+  const root = path.resolve('.tmp');
+  await fs.mkdir(root, { recursive: true, mode: 0o700 });
+  const directory = await fs.mkdtemp(path.join(root, 'voice-acceptance-'));
+  const api = await request.newContext({ baseURL: config.origin, timeout: 30000 });
+  const rows = [];
+  let loginAttempted = false;
+  let stage = 'login';
+  try {
+    loginAttempted = true;
+    await login(api, env);
+    const storageState = await api.storageState();
+    for (const item of config.chosen) {
+      const selectedVariants = variants(item.phrase).filter(v => !config.variant || v.name === config.variant);
+      let clean;
+      for (const variant of selectedVariants) {
+        stage = `case ${item.id} ${variant.name} synthesis`;
+        if (!clean || !['quiet', 'silence'].includes(variant.name)) {
+          const bytes = await synthesize(api, variant.text);
+          if (variant.name === 'clean' || ['quiet', 'silence'].includes(variant.name)) clean = bytes;
+          if (!['quiet', 'silence'].includes(variant.name)) variant.bytes = bytes;
+        }
+        const bytes = variant.bytes || adjustWav(clean, variant);
+        const clip = path.join(directory, `${item.id}-${variant.name}.wav`);
+        await fs.writeFile(clip, bytes, { mode: 0o600, flag: 'wx' });
+        stage = `case ${item.id} ${variant.name} browser`;
+        const browser = await chromium.launch({
+          channel: 'msedge', headless: false,
+          args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
+            `--use-file-for-fake-audio-capture=${clip}`],
+        });
+        try {
+          for (const mode of ['voice', 'typed']) {
+            stage = `case ${item.id} ${variant.name} ${mode}`;
+            rows.push({ caseId: item.id, variant: variant.name, phrase: variant.text, mode,
+              ...(await observe(browser, config.origin, storageState, mode, variant.text)) });
+          }
+        } finally {
+          await browser.close();
+        }
+      }
+    }
+    if (args.includes('--all')) rows.push({ caseId: 17, mode: 'forced-voice-failure', terminal: null, pass: null,
+      reason: 'No non-invasive forced-failure control is available in this harness' });
+  } finally {
+    try {
+      if (loginAttempted) await logout(api);
+    } finally {
+      await api.dispose();
+      await fs.writeFile(path.join(directory, 'report.json'), JSON.stringify({ stage, rows }, null, 2), { mode: 0o600 });
+    }
+  }
+  return { directory, rows };
+}
+
+if (require.main === module) {
+  main().then(({ directory }) => {
+    console.log(`Evidence saved locally in ${directory}; unverified fields are null.`);
+    process.exitCode = 1;
+  }, () => {
+    console.error('Voice acceptance did not complete; inspect the private local report and service status.');
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { options, login, logout, synthesize, observe, main };
