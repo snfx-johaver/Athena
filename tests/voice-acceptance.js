@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { cases, variants, adjustWav } = require('../scripts/voice-acceptance/corpus.cjs');
 const { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, taskEvidence } = require('../scripts/voice-acceptance/evidence.cjs');
-const { createBudget, options, login, logout, synthesize, readTaskEvidence } = require('../scripts/voice-acceptance/run.cjs');
+const { createBudget, browserLaunchOptions, options, login, logout, synthesize, readTaskEvidence } = require('../scripts/voice-acceptance/run.cjs');
 const { extractPcm16Wav } = require('../lib/openclawRealtime');
 
 function wav(samples, rate = 16000) {
@@ -45,8 +45,12 @@ test('WAV variations really change samples and preserve exact 300ms silence', ()
   assert.equal(delayed.pcm.length, 9600 + 6);
   assert(delayed.pcm.subarray(0, 9600).every(value => value === 0));
   assert.equal(delayed.pcm.readInt16LE(9600), 1000);
+  const ended = extractPcm16Wav(adjustWav(original, { trailingSilenceMs: 6000 }));
+  assert.equal(ended.pcm.length, 6 + 192000);
+  assert(ended.pcm.subarray(6).every(value => value === 0));
   assert.throws(() => adjustWav(Buffer.from('not a wav')));
   assert.throws(() => adjustWav(original, { gain: 2 }));
+  assert.throws(() => adjustWav(original, { trailingSilenceMs: -1 }));
 });
 
 test('missing evidence never becomes a passing result', () => {
@@ -83,6 +87,10 @@ test('only explicit selections and secure origins are accepted', () => {
   };
   assert.equal(options(['--case=1', '--variant=clean'], env).chosen[0].phrase, 'Hello');
   assert.equal(options(['--case=1', '--budget-minutes=120'], env).budgetMinutes, 120);
+  assert.deepEqual(options(['--case=1'], env).modes, ['voice', 'typed']);
+  assert.deepEqual(options(['--case=1', '--mode=voice'], env).modes, ['voice']);
+  assert.equal(options(['--case=1'], env).browserExecutable, null);
+  assert.throws(() => options(['--case=1'], { ...env, ATHENA_VOICE_BROWSER_EXECUTABLE: 'relative-browser' }), /absolute/);
   assert.throws(() => options([], env), /Specify/);
   assert.throws(() => options(['--all'], env), /Keeper/);
   assert.throws(() => options(['--case=13'], env), /Keeper/);
@@ -90,6 +98,7 @@ test('only explicit selections and secure origins are accepted', () => {
   assert.throws(() => options(['--case=1'], { ...env, ATHENA_VOICE_TEST_ORIGIN: 'https://user:pass@test.invalid' }), /HTTPS/);
   assert.throws(() => options(['--case=1', '--budget-minutes=0'], env), /budget/);
   assert.throws(() => options(['--case=1', '--budget-minutes=241'], env), /budget/);
+  assert.throws(() => options(['--case=1', '--mode=voice', '--mode=typed'], env), /mode/);
 });
 
 test('soft budget stops new operations at its exact deadline', () => {
@@ -100,6 +109,16 @@ test('soft budget stops new operations at its exact deadline', () => {
   time = 61000;
   assert.throws(check, /Run budget reached/);
   assert.doesNotThrow(createBudget(null, () => Number.MAX_SAFE_INTEGER));
+});
+
+test('fake capture plays once in a headed browser', () => {
+  const defaults = browserLaunchOptions('clip.wav', null);
+  assert.equal(defaults.headless, false);
+  assert.equal(defaults.channel, 'msedge');
+  assert(defaults.args.includes('--use-file-for-fake-audio-capture=clip.wav%noloop'));
+  const custom = browserLaunchOptions('clip.wav', 'browser');
+  assert.equal(custom.executablePath, 'browser');
+  assert.equal(custom.channel, undefined);
 });
 
 test('session login is verified, logout is confirmed and XTTS must be pinned', async () => {

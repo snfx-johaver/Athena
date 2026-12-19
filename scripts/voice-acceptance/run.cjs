@@ -3,6 +3,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium, request } = require('playwright-core');
+const { SILENCE_AFTER_SPEECH_MAX_MS } = require('../../lib/voiceTuning');
 const { cases, variants, adjustWav } = require('./corpus.cjs');
 const { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, taskEvidence } = require('./evidence.cjs');
 
@@ -13,6 +14,15 @@ function createBudget(minutes, now = Date.now) {
   };
 }
 
+function browserLaunchOptions(clip, browserExecutable) {
+  return {
+    ...(browserExecutable ? { executablePath: browserExecutable } : { channel: 'msedge' }),
+    headless: false,
+    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
+      `--use-file-for-fake-audio-capture=${clip}%noloop`],
+  };
+}
+
 function options(args, env) {
   const origin = new URL(env.ATHENA_VOICE_TEST_ORIGIN || '');
   if (origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash
@@ -20,13 +30,18 @@ function options(args, env) {
     throw new Error('Test origin must be an HTTPS origin or loopback HTTP origin');
   }
   if (!env.ATHENA_VOICE_TEST_USER || !env.ATHENA_VOICE_TEST_PASSWORD) throw new Error('Private test authentication is missing');
+  const browserExecutable = env.ATHENA_VOICE_BROWSER_EXECUTABLE || null;
+  if (browserExecutable && !path.isAbsolute(browserExecutable)) throw new Error('Browser executable path must be absolute');
   const all = args.includes('--all');
   const selected = args.find(arg => /^--case=\d+$/.test(arg));
   if (all === Boolean(selected)) throw new Error('Specify exactly one of --all or --case=N');
   if (args.some(arg => arg !== '--all' && !/^--case=\d+$/.test(arg) && !/^--variant=[a-z]+$/.test(arg)
-    && !/^--budget-minutes=\d+$/.test(arg))) {
+    && !/^--budget-minutes=\d+$/.test(arg) && !/^--mode=(voice|typed)$/.test(arg))) {
     throw new Error('Unrecognized argument');
   }
+  const modes = args.filter(arg => arg.startsWith('--mode='));
+  if (modes.length > 1) throw new Error('Specify at most one mode');
+  const selectedModes = modes.length ? [modes[0].slice(7)] : ['voice', 'typed'];
   const budgets = args.filter(arg => arg.startsWith('--budget-minutes='));
   if (budgets.length > 1) throw new Error('Specify at most one run budget');
   const budgetMinutes = budgets.length ? Number(budgets[0].slice(17)) : null;
@@ -41,7 +56,7 @@ function options(args, env) {
   const list = cases(env.ATHENA_VOICE_KEEPER_PHRASE || 'Keeper case not selected');
   const chosen = all ? list : list.filter(item => item.id === Number(selected.slice(7)));
   if (!chosen.length) throw new Error('Unknown case');
-  return { origin: origin.origin, chosen, variant, budgetMinutes };
+  return { origin: origin.origin, chosen, variant, budgetMinutes, browserExecutable, modes: selectedModes };
 }
 
 async function login(api, env) {
@@ -101,12 +116,20 @@ async function readTaskEvidence(api, origin, reference) {
 }
 
 async function observe(browser, origin, storageState, mode, phrase) {
-  const context = await browser.newContext({ storageState, permissions: ['microphone'] });
+  const context = await browser.newContext({ storageState });
   const frames = [];
   const pending = [];
   const taskCandidates = [];
   try {
+    if (mode === 'voice') await context.grantPermissions([], { origin });
     const page = await context.newPage();
+    let startupPermissionDenied = false;
+    page.on('console', message => {
+      const text = message.text();
+      if (text.startsWith('[Frost] Not arming at load') && text.includes('permission "denied"')) {
+        startupPermissionDenied = true;
+      }
+    });
     await page.addInitScript(({ voice }) => {
       localStorage.setItem('frost:muted', voice ? 'false' : 'true');
       window.__acceptance = { timings: [], audio: [], paths: [] };
@@ -157,6 +180,16 @@ async function observe(browser, origin, storageState, mode, phrase) {
     });
     await page.goto(`${origin}/frost`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForFunction(() => window.Frost && document.querySelector('.frost-input'), null, { timeout: 30000 });
+    if (mode === 'voice') {
+      const permissionDeadline = Date.now() + 30000;
+      while (!startupPermissionDenied && Date.now() < permissionDeadline) await page.waitForTimeout(100);
+      if (!startupPermissionDenied) {
+        const error = new Error('Voice startup did not confirm microphone remained unarmed');
+        error.code = 'VOICE_STARTUP_UNCONFIRMED';
+        throw error;
+      }
+      await context.grantPermissions(['microphone'], { origin });
+    }
     const previous = await page.locator('.frost-msg-assistant').count();
     await page.evaluate(() => { window.__acceptance = { timings: [], audio: [], paths: [] }; });
     active = true;
@@ -167,10 +200,14 @@ async function observe(browser, origin, storageState, mode, phrase) {
       await page.locator('.frost-send-btn').click();
     }
     let terminal = null;
+    let voiceStartObserved = false;
     const deadline = Date.now() + 35000;
     let relatedPaths = [];
     while (Date.now() < deadline) {
       const state = await page.evaluate(() => window.__acceptance);
+      if (mode === 'voice' && await page.locator('.frost-mic-btn').getAttribute('aria-pressed') === 'true') {
+        voiceStartObserved = true;
+      }
       const transcript = frames.find(frame => frame.type === 'conversation.item.input_audio_transcription.completed');
       const expected = mode === 'voice' ? transcript?.transcript : phrase;
       relatedPaths = matchingPaths(state.paths, mode, expected);
@@ -213,7 +250,7 @@ async function observe(browser, origin, storageState, mode, phrase) {
     return { ...result, route: evidence.route, foregroundCap: evidence.foregroundCap,
       firstTextDeltaFromDispatchMs: evidence.firstTextDeltaFromDispatchMs,
       taskEvidenceStatus: evidence.status, ...(evidence.httpStatus ? { taskEvidenceHttpStatus: evidence.httpStatus } : {}),
-      finalText, terminal };
+      ...(mode === 'voice' ? { voiceStartObserved } : {}), finalText, terminal };
   } finally {
     await context.close();
   }
@@ -229,6 +266,7 @@ async function main(args = process.argv.slice(2), env = process.env) {
   let loginAttempted = false;
   let stage = 'login';
   let outcome = 'failed';
+  let failure = null;
   const ensureBudget = createBudget(config.budgetMinutes);
   function checkBudget() {
     try {
@@ -253,18 +291,16 @@ async function main(args = process.argv.slice(2), env = process.env) {
           if (variant.name === 'clean' || ['quiet', 'silence'].includes(variant.name)) clean = bytes;
           if (!['quiet', 'silence'].includes(variant.name)) variant.bytes = bytes;
         }
-        const bytes = variant.bytes || adjustWav(clean, variant);
+        const bytes = adjustWav(variant.bytes || adjustWav(clean, variant), {
+          trailingSilenceMs: SILENCE_AFTER_SPEECH_MAX_MS + 1000,
+        });
         const clip = path.join(directory, `${item.id}-${variant.name}.wav`);
         await fs.writeFile(clip, bytes, { mode: 0o600, flag: 'wx' });
         checkBudget();
         stage = `case ${item.id} ${variant.name} browser`;
-        const browser = await chromium.launch({
-          channel: 'msedge', headless: false,
-          args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
-            `--use-file-for-fake-audio-capture=${clip}`],
-        });
+        const browser = await chromium.launch(browserLaunchOptions(clip, config.browserExecutable));
         try {
-          for (const mode of ['voice', 'typed']) {
+          for (const mode of config.modes) {
             checkBudget();
             stage = `case ${item.id} ${variant.name} ${mode}`;
             rows.push({ caseId: item.id, variant: variant.name, phrase: variant.text, mode,
@@ -278,6 +314,12 @@ async function main(args = process.argv.slice(2), env = process.env) {
     if (args.includes('--all')) rows.push({ caseId: 17, mode: 'forced-voice-failure', terminal: null, pass: null,
       reason: 'No non-invasive forced-failure control is available in this harness' });
     outcome = 'completed_unverified';
+  } catch (error) {
+    failure = {
+      kind: error?.name === 'TimeoutError' ? 'TimeoutError' : 'Error',
+      ...(error?.code === 'VOICE_STARTUP_UNCONFIRMED' ? { code: error.code } : {}),
+    };
+    throw error;
   } finally {
     try {
       if (loginAttempted) await logout(api);
@@ -286,7 +328,7 @@ async function main(args = process.argv.slice(2), env = process.env) {
       throw error;
     } finally {
       await api.dispose();
-      await fs.writeFile(path.join(directory, 'report.json'), JSON.stringify({ stage, outcome, rows }, null, 2), { mode: 0o600 });
+      await fs.writeFile(path.join(directory, 'report.json'), JSON.stringify({ stage, outcome, failure, rows }, null, 2), { mode: 0o600 });
     }
   }
   return { directory, rows };
@@ -302,4 +344,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createBudget, options, login, logout, synthesize, readTaskEvidence, observe, main };
+module.exports = { createBudget, browserLaunchOptions, options, login, logout, synthesize, readTaskEvidence, observe, main };

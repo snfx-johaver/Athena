@@ -5,6 +5,8 @@ XTTS route, then uses a new, headed Edge context with fake microphone input and
 the normal Frost Talk and typed controls. It does not modify runtime routing.
 Select an approved test environment and use an isolated test account. The
 account is logged in for the run and logged out and checked afterward.
+Set `ATHENA_VOICE_BROWSER_EXECUTABLE` to an absolute executable path to use a
+trusted Chromium-compatible browser instead of Edge.
 
 Set `ATHENA_VOICE_TEST_ORIGIN`, `ATHENA_VOICE_TEST_USER`, and
 `ATHENA_VOICE_TEST_PASSWORD` in private process configuration. An optional
@@ -22,6 +24,15 @@ Use `--all` for the whole set, or `--case=N` to select a case. Variants are
 `clean`, `wake`, `polite`, `filler`, `quiet`, and `silence`. Without
 `--variant`, all six are run. `--all` can query real services, including
 household and calendar data; run it only against an approved test environment.
+Both voice and typed modes run by default; `--mode=voice` or `--mode=typed`
+selects just one for a targeted diagnostic and is not full parity coverage.
+The fake microphone plays each clip once, followed by six seconds of silence
+to allow the configured end-of-speech detector to finish without replaying it.
+The isolated browser initially denies microphone access so Frost cannot consume
+the clip during load-time wake-word arming. After Frost reports that it stayed
+unarmed, the harness grants microphone permission and presses Talk. If that
+startup confirmation is unavailable, the run stops rather than assuming the
+clip was preserved.
 For a bounded post-deploy run use `--all --budget-minutes=120`. This is a soft
 budget checked between operations, not a hard wall-clock timeout: the current
 operation and logout must finish. A budget-expired report is incomplete.

@@ -56,13 +56,15 @@ function pcmWav(samples, sampleRate) {
   return Buffer.concat([header, samples]);
 }
 
-function adjustWav(input, { gain = 1, silenceMs = 0 } = {}) {
-  if (!Number.isFinite(gain) || gain < 0 || gain > 1 || !Number.isInteger(silenceMs) || silenceMs < 0 || silenceMs > 5000) {
+function adjustWav(input, { gain = 1, silenceMs = 0, trailingSilenceMs = 0 } = {}) {
+  if (!Number.isFinite(gain) || gain < 0 || gain > 1 || !Number.isInteger(silenceMs) || silenceMs < 0 || silenceMs > 5000
+    || !Number.isInteger(trailingSilenceMs) || trailingSilenceMs < 0 || trailingSilenceMs > 10000) {
     throw new Error('Invalid WAV transformation');
   }
   const { pcm, sampleRate } = extractPcm16Wav(input);
   const leading = Math.round(sampleRate * silenceMs / 1000) * 2;
-  const output = Buffer.alloc(leading + pcm.length);
+  const trailing = Math.round(sampleRate * trailingSilenceMs / 1000) * 2;
+  const output = Buffer.alloc(leading + pcm.length + trailing);
   for (let i = 0; i < pcm.length; i += 2) {
     output.writeInt16LE(Math.round(pcm.readInt16LE(i) * gain), leading + i);
   }
