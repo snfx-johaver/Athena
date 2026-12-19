@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.126.5](https://github.com/snfx-johaver/Athena/compare/v5.126.4...v5.126.5) (2026-12-19)
+
+
+### Fixed
+
+* **graph:** distinguish extraction output contract rejections ([#833](https://github.com/snfx-johaver/Athena/issues/833)) ([96e25a4](https://github.com/snfx-johaver/Athena/commit/96e25a4d38362954567f2682abb38632f3d6a2a2))
+
 ## [5.126.4](https://github.com/snfx-johaver/Athena/compare/v5.126.3...v5.126.4) (2026-12-19)
 
 
