@@ -158,6 +158,15 @@ may map a normalized HA area name to one exact `sensor` or `climate` entity in
 }
 ```
 
+Send these fields to the authenticated, CSRF-protected `PUT /api/admin/settings`
+route. Each supplied map replaces that map; send `{}` to clear it. Maps allow
+at most 100 entries with nonempty, unique normalized area names (up to 100
+characters); spoken alias keys must normalize to 2–40 characters. Alias
+targets are nonempty area names up to 100 characters. Entity IDs must be
+lowercase `sensor.<id>` or `climate.<id>`, with letters, digits or underscores
+in the ID, and at most 255 characters. Invalid maps return HTTP 400 without
+saving any settings.
+
 The configured entity is read directly, never selected by a broad area search;
 invalid or ambiguous matching mappings and unavailable values fail closed.
 Unmapped areas retain the existing search behavior. Temperature sensors must
