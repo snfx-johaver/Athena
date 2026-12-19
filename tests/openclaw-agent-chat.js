@@ -4784,6 +4784,9 @@ async function httpTurnFixture(options = {}) {
       nativeAgentAdmission: async () => ({ ok: true }),
       householdFastPath: async text => {
         householdCalls.push(text);
+        if (/calendar|agenda/i.test(text) && !/\b(add|create|delete|cancel|move|reschedule)\b/i.test(text)) {
+          return { text: 'Calendar', kind: 'calendar', action: 'day', ms: 1 };
+        }
         return household && text === 'Gaat het morgen regenen?'
           ? { text: 'Household', kind: 'test', action: 'read', ms: 0 } : null;
       },
@@ -4821,17 +4824,18 @@ async function httpTurnFixture(options = {}) {
     household = true;
     assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: 'Gaat het morgen regenen?' })).text, 'Household');
     assert.strictEqual(models, 1);
-    const householdCallsBeforeCalendar = householdCalls.length;
+    householdCalls.length = 0;
     for (const objective of ["What's on my calendar tomorrow?", 'Wat staat er morgen in mijn agenda?']) {
-      assert.strictEqual((await adapter.startNativeTurn({ ...task, objective })).text, 'Native');
+      const hit = await adapter.startNativeTurn({ ...task, objective });
+      assert.strictEqual(hit.answerSource, 'calendar-fast-path');
+      assert.strictEqual(hit.nativeSubmission.state, 'not_submitted');
     }
-    assert.strictEqual(householdCalls.length, householdCallsBeforeCalendar,
-      'calendar reads bypass the household integration and enter Frost Mind');
-    assert.strictEqual(models, 3);
+    assert.strictEqual(householdCalls.length, 2, 'plain calendar reads use the existing direct calendar fast path');
+    assert.strictEqual(models, 1);
     const write = 'Add a meeting to my calendar tomorrow';
     assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: write })).text, 'Native');
     assert.strictEqual(householdCalls.at(-1), write, 'calendar writes retain the existing fast-path check');
-    assert.strictEqual(models, 4);
+    assert.strictEqual(models, 2);
   });
 
   await check('Keeper retrieval exceeding the overall deadline answers I don\'t know without a model turn', async () => {

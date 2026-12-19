@@ -268,6 +268,22 @@ function fake(entities, states = {}) {
     assert.strictEqual(parseIntent('volgende afspraak').action, 'next');
   });
 
+  await check('calendar today, tomorrow and this week use direct bounded ranges', async () => {
+    const { options, calls } = fake([{ entity_id: 'calendar.main', friendly_name: 'Calendar' }]);
+    options.listTools = async () => ({ ok: true, routes: { ha_search: 'r', ha_get_state: 'r', ha_config_get_calendar_events: 'r' } });
+    const inner = options.callTool;
+    options.callTool = async (route, name, args) => name === 'ha_config_get_calendar_events'
+      ? (calls.push([name, args]), { ok: true, text: JSON.stringify({ success: true, events: [] }) })
+      : inner(route, name, args);
+    const run = createHouseholdFastPath({ ...options, now: () => Date.parse('2026-12-16T10:00:00+01:00') });
+    assert.match((await run("What's on my calendar today?")).text, /no events today/i);
+    assert.deepStrictEqual(calls.at(-1)[1], { entity_id: 'calendar.main', start: '2026-12-16', end: '2026-12-17', max_results: 20 });
+    assert.match((await run("What's on my calendar tomorrow?")).text, /no events tomorrow/i);
+    assert.deepStrictEqual(calls.at(-1)[1], { entity_id: 'calendar.main', start: '2026-12-17', end: '2026-12-18', max_results: 20 });
+    assert.match((await run("What's on my calendar this week?")).text, /no events this week/i);
+    assert.deepStrictEqual(calls.at(-1)[1], { entity_id: 'calendar.main', start: '2026-12-14', end: '2026-12-21', max_results: 20 });
+  });
+
   await check('calendar fast path projects synthetic Graph events on a non-empty day', async () => {
     const { options, calls } = fake([{ entity_id: 'calendar.main', friendly_name: 'Calendar' }]);
     options.listTools = async () => ({ ok: true, routes: { ha_search: 'r', ha_get_state: 'r', ha_config_get_calendar_events: 'r' } });
@@ -283,7 +299,7 @@ function fake(entities, states = {}) {
     options.callTool = async (route, name, args) => name === 'ha_config_get_calendar_events'
       ? (calls.push([name, args]), { ok: true, text: JSON.stringify({ success: true, events }) })
       : inner(route, name, args);
-    const run = createHouseholdFastPath({ ...options, now: () => Date.parse('2026-12-17T10:00:00Z') });
+    const run = createHouseholdFastPath({ ...options, now: () => Date.parse('2026-12-17T10:00:00Z'), ttlMs: 0 });
     assert.strictEqual((await run("what's on my calendar tomorrow")).text,
       'Tomorrow: 2 events. all day Fixture all day; 09:30 Fixture meeting.');
     assert.deepStrictEqual(calls.find(([name]) => name === 'ha_config_get_calendar_events')[1],
