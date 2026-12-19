@@ -91,6 +91,9 @@ check('English conversational framing leaves only exact clock requests', () => {
     'Uh, Frost, what is the date today, please?']) {
     assert.match(currentTimeAnswer([{ role: 'user', content: text }], amsterdam), /^It is /, text);
   }
+  for (const text of ['OK Frost, what time is it?', 'Okay Frost, what is the date today?']) {
+    assert.match(currentTimeAnswer([{ role: 'user', content: text }], amsterdam), /^It is /, text);
+  }
   for (const text of ['Hey Frost, what time is it and turn off the lights?',
     'Frost, what time is it? Also check the weather.', 'Frost, do not tell me the time']) {
     assert.equal(currentTimeAnswer([{ role: 'user', content: text }], amsterdam), null, text);

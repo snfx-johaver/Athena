@@ -3,6 +3,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { normalizeTranscript } = require('../integrations/openclaw/snfx-board-publisher/transcript-normalization.cjs');
 const {
   DEFAULT_WEATHER,
   applyWeatherUpdate,
@@ -12,6 +13,7 @@ const {
   normalizeForecastPayload,
   resolveWeatherConfig,
   weatherCodeInfo,
+  weatherLanguage,
 } = require('../lib/weather');
 
 const ROOT = path.join(__dirname, '..');
@@ -29,6 +31,14 @@ function ok(condition, name) {
 }
 
 console.log('\nFrost weather\n');
+
+assert.equal(normalizeTranscript('What do you remember about Um Studio?'), 'What do you remember about Um Studio?');
+for (const prefix of ['Frost', 'Hey Frost', 'OK Frost', 'Okay Frost']) {
+  assert.equal(normalizeTranscript(`${prefix}, what time is it?`), 'what time is it?');
+}
+assert.equal(normalizeTranscript('Frost'), 'Frost');
+assert.equal(normalizeTranscript('Okay frosted glass'), 'Okay frosted glass');
+assert.equal(normalizeTranscript('Is Frost okay?'), 'Is Frost okay?');
 
 const defaults = resolveWeatherConfig({});
 ok(defaults.enabled === false, 'weather stays off until the instance configures it');
@@ -309,6 +319,16 @@ async function fastPathCases() {
     'Will it be hot tomorrow?']) {
     assert.match((await english(phrase)).text, /9 to 15 °C.*30%/, phrase);
   }
+  for (const phrase of ['What is the weather, uh, tomorrow?', 'What is the weather, uh... tomorrow?',
+    'What is the weather, um... tomorrow?', 'OK Frost, what is the weather um tomorrow?',
+    'Hey Frost, erm, what is the weather tomorrow?', 'What is the weather, erm, tomorrow please?']) {
+    assert.equal(weatherLanguage(phrase), 'en', phrase);
+    assert.match((await english(phrase)).text, /9 to 15 °C.*30%/, phrase);
+  }
+  assert.equal(weatherLanguage('Wat wordt het weer, uh, morgen?'), 'nl');
+  assert.equal(weatherLanguage('What is the weather?!'), 'en');
+  assert.match((await english('Wat wordt het weer, uh, morgen?')).text, /9 tot 15 °C.*30%/);
+  assert.match((await english('Will it be cold this, uh, evening?')).text, /18:00 to midnight/);
   assert.match((await english('Should I bring an umbrella tomorrow?')).text, /30%.*may not be necessary/);
   assert.match((await english('Do I need an umbrella today?')).text, /20%/);
   assert.match((await english("Frost? What's the weather?")).text, /14 °C/);
@@ -332,6 +352,13 @@ async function fastPathCases() {
     'What is the weather and time?', 'Forecast for tomorrow and set a reminder',
     'What is the weather? Turn on the lights.', 'weather? will it rain tomorrow?',
     'weather - tomorrow and turn on the heating', 'Tell me the weather then turn on the heating']) {
+    assert.equal(await english(phrase), null, phrase);
+  }
+  for (const phrase of ['What is the temperature, uh, inside?', 'What is the weather, um, in the office?',
+    'What is the weather, uh, and the time?', 'Weather? Uh, will it rain tomorrow?',
+    'Weather, uh, then turn on the lights', 'What is the weather, uh, in London?',
+    'Weather? Uh, tomorrow?', 'Weather? Uh... tomorrow?']) {
+    assert.equal(weatherLanguage(phrase), null, phrase);
     assert.equal(await english(phrase), null, phrase);
   }
   const missingEvening = createWeatherFastPath({
