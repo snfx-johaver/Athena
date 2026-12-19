@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.2](https://github.com/snfx-johaver/Athena/compare/v5.128.1...v5.128.2) (2026-12-19)
+
+
+### Fixed
+
+* allow household temperature settings in admin ([#842](https://github.com/snfx-johaver/Athena/issues/842)) ([16b8e47](https://github.com/snfx-johaver/Athena/commit/16b8e47176e8535ddd0d87dbfc1f3f6c1eff54e5))
+
 ## [5.128.1](https://github.com/snfx-johaver/Athena/compare/v5.128.0...v5.128.1) (2026-12-19)
 
 
