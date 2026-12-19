@@ -38,8 +38,9 @@ function record(value, label) {
 const AGENT_LIST_KEYS = ['agents', 'agentIds', 'allowedAgents', 'allowed_agents'];
 
 // Move legacy main grants without replacing an explicit frost-mind policy.
-function migrateMainGrants(value) {
-  if (Array.isArray(value)) { value.forEach(migrateMainGrants); return; }
+function migrateMainGrants(value, excluded) {
+  if (value === excluded) return;
+  if (Array.isArray(value)) { value.forEach(child => migrateMainGrants(child, excluded)); return; }
   if (!value || typeof value !== 'object') return;
   for (const [key, child] of Object.entries(value)) {
     if (AGENT_LIST_KEYS.includes(key) && Array.isArray(child) && child.includes('main')) {
@@ -55,7 +56,18 @@ function migrateMainGrants(value) {
         && Object.hasOwn(child, 'main')) {
       if (!Object.hasOwn(child, 'frost-mind')) child['frost-mind'] = structuredClone(child.main);
       delete child.main;
-    } else migrateMainGrants(child);
+    } else migrateMainGrants(child, excluded);
+  }
+}
+
+function retireGraphGrants(graph) {
+  const services = graph?.config?.policy?.services;
+  const maps = [services?.mail?.agents, services?.calendar?.agents, services?.todo?.agents,
+    ...(Array.isArray(services?.onedrive?.allowed_roots)
+      ? services.onedrive.allowed_roots.map(root => root?.agents) : [])];
+  for (const agents of maps) {
+    if (!agents || typeof agents !== 'object' || Array.isArray(agents)) continue;
+    for (const id of ['main', ...Object.keys(MERGED_OWNERS)]) delete agents[id];
   }
 }
 
@@ -240,7 +252,13 @@ function configureV4(source, { mode, frontierModel, modelCatalogs, modelSources 
     if (publisher.llm) publisher.llm = { ...publisher.llm,
       allowedCompletionModels: [entries.atlas.model.primary] };
   }
-  migrateMainGrants(config.plugins);
+  const graph = config.plugins?.entries?.['microsoft-graph'];
+  migrateMainGrants(config.plugins, graph);
+  retireGraphGrants(graph);
+  const voiceCall = config.plugins?.entries?.['voice-call'];
+  if (voiceCall?.enabled === true && voiceCall.config?.agentId === 'main') {
+    voiceCall.config.agentId = 'frost-mind';
+  }
   config.plugins ||= {};
   config.plugins.entries ||= {};
   const memoryCore = config.plugins.entries['memory-core'] ||= {};

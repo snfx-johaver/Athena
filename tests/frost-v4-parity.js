@@ -453,15 +453,23 @@ function assertMemoryCredentialPreservation() {
 
   const services = config.plugins.entries['microsoft-graph'].config.policy.services;
   for (const name of ['mail', 'calendar', 'todo']) {
-    assert.deepEqual(services[name].agents['frost-mind'],
-      input.plugins.entries['microsoft-graph'].config.policy.services[name].agents.main, `${name} grant migrated`);
-    assert.equal(Object.hasOwn(services[name].agents, 'main'), false);
+    assert.deepEqual(services[name].agents, {}, `${name} retired grant removed without reassignment`);
   }
-  assert.deepEqual(services.onedrive.allowed_roots[0].agents['frost-mind'],
-    input.plugins.entries['microsoft-graph'].config.policy.services.onedrive.allowed_roots[0].agents.main);
-  assert.equal(Object.hasOwn(services.onedrive.allowed_roots[0].agents, 'main'), false);
+  assert.deepEqual(services.onedrive.allowed_roots[0].agents, {});
 
   const grantSeed = source();
+  grantSeed.plugins.entries['voice-call'] = { enabled: true, config: { agentId: 'main', token: 'fixture' } };
+  const graph = grantSeed.plugins.entries['microsoft-graph'];
+  graph.config.account = { credential: 'fixture-account' };
+  graph.config.agents = { main: { credential: 'fixture-agent' } };
+  const graphServices = graph.config.policy.services;
+  const graphMaps = [graphServices.mail.agents, graphServices.calendar.agents, graphServices.todo.agents,
+    graphServices.onedrive.allowed_roots[0].agents];
+  for (const agents of graphMaps) {
+    Object.assign(agents, { sentinel: { write: true }, echo: { write: true }, curator: { write: true },
+      aureus: { write: true }, pulse: { write: true }, envoy: { write: true },
+      'frost-mind': { read: true, write: false }, atlas: { read: false }, unknown: { read: true } });
+  }
   grantSeed.plugins.entries.fixture = { config: {
     agentIds: ['grid', 'main', 'main', 'atlas'],
     nested: { allowedAgents: ['main', 'frost-mind', 'keeper'] },
@@ -472,6 +480,21 @@ function assertMemoryCredentialPreservation() {
   grantSeed.models.providers.other = { baseUrl: 'http://example.test/v1', models: [{ id: 'existing' }] };
   const grantBefore = structuredClone(grantSeed);
   const grantConfig = configureV4(grantSeed, options);
+  assert.deepEqual(grantConfig.plugins.entries['voice-call'],
+    { enabled: true, config: { agentId: 'frost-mind', token: 'fixture' } });
+  const outputGraph = grantConfig.plugins.entries['microsoft-graph'];
+  const expectedGraph = structuredClone(graph);
+  for (const agents of [expectedGraph.config.policy.services.mail.agents,
+    expectedGraph.config.policy.services.calendar.agents, expectedGraph.config.policy.services.todo.agents,
+    expectedGraph.config.policy.services.onedrive.allowed_roots[0].agents]) {
+    for (const id of ['main', 'sentinel', 'echo', 'curator', 'aureus', 'pulse', 'envoy']) delete agents[id];
+  }
+  assert.deepEqual(outputGraph, expectedGraph, 'only retired Graph policy grants change');
+  for (const [enabled, agentId] of [[false, 'main'], [true, 'atlas']]) {
+    const seed = source();
+    seed.plugins.entries['voice-call'] = { enabled, config: { agentId } };
+    assert.deepEqual(configureV4(seed, options).plugins.entries['voice-call'], seed.plugins.entries['voice-call']);
+  }
   const grant = grantConfig.plugins.entries.fixture.config;
   assert.deepEqual(grant.agentIds, ['grid', 'frost-mind', 'atlas']);
   assert.deepEqual(grant.nested.allowedAgents, ['frost-mind', 'keeper']);

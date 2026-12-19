@@ -1957,6 +1957,12 @@ job IDs, owners, schedule and time zone, payload, model route, enabled state,
 delivery settings and existing receipts in private evidence. Count jobs for
 each schedule and owner; inaccessible or incomplete inventory is unknown.
 
+The generator redirects an enabled voice-call plugin owned by `main` to
+`frost-mind`. It removes retired agent entries from Microsoft Graph service
+grant maps without transferring their permissions; existing target-agent grants
+and account credentials are preserved. Review the resulting loss of authority
+before applying the candidate.
+
 Review a mapping for every retired owner (`main` to `frost-mind`, `sentinel`
 and `echo` to `grid`, `curator`, `aureus` and `pulse` to `hearth`, and
 `envoy` to `atlas`). Resolve any unsupported or unassignable jobs before
