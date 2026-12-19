@@ -21,22 +21,12 @@ assert.ok(routeStart > 0 && chatRouteEnd > routeStart && routeEnd > chatRouteEnd
 assert.doesNotMatch(serverSource, /NO_MCP_TOOL|classifyMcpTurn|classifyHomeAssistantTurn|\/v1\/chat\/completions/);
 assert.doesNotMatch(appSource, /doAgentTask\(|fetch\('\/api\/ai\/route'/);
 const rpc = [];
-const leases = [];
 let modelServerCalls = 0;
 let failAcceptance = false;
 let checkProgress = false;
 let gatewayCalls = 0;
 let lastOptions;
 
-const supervisor = {
-  async registerNativeRun(input) {
-    const lease = { input, ended: false, readyCount: 0, signal: input.signal,
-      ready() { this.readyCount++; },
-      async end(hold) { this.ended = true; this.hold = hold; } };
-    leases.push(lease);
-    return lease;
-  },
-};
 async function openclaw(options) {
   gatewayCalls++;
   lastOptions = options;
@@ -59,8 +49,17 @@ async function openclaw(options) {
         session = { key: params.key, sessionId: crypto.randomUUID(), agentId: params.agentId };
         return { ok: true, key: params.key, sessionId: session.sessionId, runStarted: false };
       }
-      if (method === 'sessions.patch') return { ok: true, key: params.key,
-        entry: { sessionId: session.sessionId } };
+      if (method === 'sessions.patch') {
+        if (params.thinkingLevel === 'off') {
+          assert.equal(params.agentId, 'frost-voice');
+          assert.equal(session.agentId, 'frost-voice');
+          assert.equal(params.key, session.key);
+          assert.equal(params.expectedSessionId, session.sessionId);
+          session.thinkingLevel = 'off';
+        }
+        return { ok: true, key: params.key, entry: { sessionId: session.sessionId,
+          ...(session.thinkingLevel === 'off' ? { thinkingLevel: session.thinkingLevel } : {}) } };
+      }
       if (method === 'sessions.messages.subscribe') return {
         subscribed: true, key: params.key, agentId: params.agentId,
         approvalReplay: { sessionKey: params.key, approvals: [], truncated: false },
@@ -71,12 +70,12 @@ async function openclaw(options) {
           this.config.onEvent({ event: 'chat', payload: { sessionKey: params.sessionKey,
             runId: options.reservedRunId, state: 'status', phase: 'starting_model' } });
           await new Promise(resolve => setImmediate(resolve));
-          assert.equal(leases.at(-1).readyCount, 0, 'model dispatch alone is not progress');
+          assert.equal(options.supervisorLease.readyCount, 0, 'model dispatch alone is not progress');
           this.config.onEvent({ event: 'agent', payload: { sessionKey: params.sessionKey,
             runId: options.reservedRunId, seq: 1, stream: 'tool',
             data: { phase: 'start', toolCallId: 'progress-control', name: 'time' } } });
           await new Promise(resolve => setImmediate(resolve));
-          assert.ok(leases.at(-1).readyCount > 0, 'actual tool execution is progress');
+          assert.ok(options.supervisorLease.readyCount > 0, 'actual tool execution is progress');
         }
         this.config.onEvent({ event: 'chat', payload: { sessionKey: params.sessionKey,
           runId: options.reservedRunId, seq: 2, state: 'final',
@@ -89,7 +88,7 @@ async function openclaw(options) {
   return runConversation({ ...options, clientPackages: { GatewayClient, PROTOCOL_VERSION: 4 },
     deviceStore: { loadOrCreateDeviceIdentity: async () => ({}) } }, {
     readAgentConfig: () => ({ configured: true, password: 'inert-test-only', url: 'ws://stub.invalid' }),
-    sessionKeyFor, taskSupervisor: supervisor,
+    sessionKeyFor,
   });
 }
 
@@ -210,14 +209,20 @@ async function main() {
     assert.equal(gatewayCalls, callsBeforeInvalid + 2, 'lost transport is never replayed');
 
     failAcceptance = 'lost';
+    const leaseRunId = crypto.randomUUID();
+    const voiceLease = { ended: false, readyCount: 0, signal: new AbortController().signal,
+      ready() { this.readyCount++; }, async end() { this.ended = true; } };
+    const sendsBeforeLeaseControl = rpc.filter(call => call.method === 'chat.send').length;
     const leaseControl = await openclaw({
-      agentId: 'frost-voice', reservedRunId: crypto.randomUUID(),
-      sessionId: 'voice-lease-control', liveRequestKey: 'voice-lease-control',
+      agentId: 'frost-voice', reservedRunId: leaseRunId,
+      sessionId: 'voice-lease-control', liveRequestKey: 'voice-lease-control', supervisorLease: voiceLease,
       messages: [{ role: 'user', content: 'Unknown outcome lease control.' }],
     });
     assert.equal(leaseControl.reason, 'native_submission_unknown');
-    assert.equal(leases.at(-1).input.priority, 'live');
-    assert.equal(leases.at(-1).hold, true, 'unknown native custody retains the shared lease');
+    assert.deepEqual(leaseControl.nativeSubmission, { runId: leaseRunId, state: 'submission_unknown' });
+    assert.equal(rpc.filter(call => call.method === 'chat.send').length, sendsBeforeLeaseControl + 1,
+      'unknown-submission lease control reaches its injected chat.send delivery error');
+    assert.equal(voiceLease.ended, false, 'the caller retains its lease while the outcome requires reconciliation');
 
     const voiceUrl = url.replace('/api/ai/chat', `/api/frost/tasks/${taskId}/voice-response`);
     const voiceBody = { conversationId: voiceTask.repository_context.nativeAgent.conversationId,
@@ -256,7 +261,6 @@ async function main() {
   assert.equal(first.dialogue.length, 12, 'at most six prior dialogue pairs');
   assert.equal(nativeSessionOptions(first).conversationDialogue[0].content, 'Dialogue 4');
   assert.equal(nativeSessionOptions(first).liveRequestKey, nativeSessionOptions(second).liveRequestKey);
-  const leaseCount = leases.length;
   let borrowedReady = 0;
   let borrowedEnded = false;
   failAcceptance = false;
@@ -264,43 +268,54 @@ async function main() {
     agentId: 'frost-voice', supervisorLease: {
       ready: () => { borrowedReady++; }, end: () => { borrowedEnded = true; },
     }, messages: [{ role: 'user', content: 'Borrowed lease control.' }] })).ok, true);
-  assert.equal(leases.length, leaseCount, 'adapter-owned admission is not acquired twice');
   assert.ok(borrowedReady > 0);
   assert.equal(borrowedEnded, false, 'the owner, not the conversation, ends an adapter lease');
   const wordingRunId = crypto.randomUUID();
+  const sendsBeforeWording = rpc.filter(call => call.method === 'chat.send').length;
   assert.equal((await openclaw({ reservedRunId: wordingRunId, sessionId: 'wording-registration',
     agentId: 'frost-voice', backgroundTask: true,
     messages: [{ role: 'user', content: 'Phrase the authoritative task result.' }] })).ok, true);
-  assert.equal(leases.at(-1).input.priority, 'task');
-  assert.equal(leases.at(-1).input.runId, wordingRunId);
-  assert.equal(leases.at(-1).input.sessionKey, sessionKeyFor('wording-registration', 'frost-voice'));
+  const wordingSend = rpc.filter(call => call.method === 'chat.send').at(-1);
+  assert.equal(rpc.filter(call => call.method === 'chat.send').length, sendsBeforeWording + 1);
+  assert.equal(wordingSend.params.idempotencyKey, wordingRunId);
+  assert.equal(wordingSend.params.timeoutMs, undefined, 'background task wording uses its caller-owned deadline');
   checkProgress = true;
+  const progressLease = { readyCount: 0, signal: new AbortController().signal,
+    ready() { this.readyCount++; }, async end() {} };
   assert.equal((await openclaw({ reservedRunId: crypto.randomUUID(), sessionId: 'progress-control',
-    agentId: 'frost-voice', messages: [{ role: 'user', content: 'Progress control.' }] })).ok, true);
+    agentId: 'frost-voice', supervisorLease: progressLease,
+    messages: [{ role: 'user', content: 'Progress control.' }] })).ok, true);
   checkProgress = false;
 
   const realtimeStart = serverSource.indexOf('        runAgentTurn: async (turn) => {');
   const realtimeEnd = serverSource.indexOf('        synthesize:', realtimeStart);
   assert.ok(realtimeStart > 0 && realtimeEnd > realtimeStart);
-  const realtime = vm.runInNewContext('({' + serverSource.slice(realtimeStart, realtimeEnd) + '})', {
-    crypto, dialogue: [], sessionId: 'realtime-logical', getGatewayEnv: () => ({}),
-    pkg: { version: 'test' }, runOpenclawConversation: openclaw,
-    greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
-  });
-  const realtimeKeys = [];
-  for (let turn = 0; turn < 2; turn++) {
-    const before = gatewayCalls;
-    assert.equal((await realtime.runAgentTurn({ messages: [{ role: 'user', content: `Voice ${turn}` }] })).ok, true);
-    assert.equal(gatewayCalls - before, 1);
-    assert.equal(lastOptions.agentId, 'frost-mind');
-    assert.equal(lastOptions.messages.length, 2 * turn + 1);
-    assert.equal(lastOptions.liveRequestKey, 'realtime-logical');
-    realtimeKeys.push(lastOptions.sessionId);
+  for (const talkAgentId of ['frost-voice', 'frost-mind']) {
+    const realtime = vm.runInNewContext('({' + serverSource.slice(realtimeStart, realtimeEnd) + '})', {
+      crypto, dialogue: [], sessionId: 'realtime-logical', talkAgentId,
+      readTalkAgent: async () => talkAgentId, getGatewayEnv: () => ({}),
+      pkg: { version: 'test' }, runOpenclawConversation: openclaw,
+      greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
+    });
+    const realtimeKeys = [];
+    for (let turn = 0; turn < 2; turn++) {
+      const before = gatewayCalls;
+      const sends = rpc.filter(call => call.method === 'chat.send').length;
+      assert.equal((await realtime.runAgentTurn({
+        agentId: 'forge', messages: [{ role: 'user', content: `Voice ${turn}` }],
+      })).ok, true);
+      assert.equal(gatewayCalls - before, 1);
+      assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
+      assert.equal(lastOptions.agentId, talkAgentId);
+      assert.equal(lastOptions.messages.length, 2 * turn + 1);
+      assert.equal(lastOptions.liveRequestKey, 'realtime-logical');
+      realtimeKeys.push(lastOptions.sessionId);
+    }
+    assert.notEqual(realtimeKeys[0], realtimeKeys[1], 'realtime voice also uses fresh physical turns');
+    const beforeGreeting = gatewayCalls;
+    assert.equal((await realtime.runAgentTurn({ messages: [{ role: 'user', content: 'Hallo' }] })).text, 'Hallo!');
+    assert.equal(gatewayCalls, beforeGreeting, 'realtime greeting does not submit a native turn');
   }
-  assert.notEqual(realtimeKeys[0], realtimeKeys[1], 'realtime voice also uses fresh physical turns');
-  const beforeGreeting = gatewayCalls;
-  assert.equal((await realtime.runAgentTurn({ messages: [{ role: 'user', content: 'Hallo' }] })).text, 'Hallo!');
-  assert.equal(gatewayCalls, beforeGreeting, 'realtime greeting does not submit a native turn');
 
   for (const surface of ['text', 'voice']) {
     const text = surface === 'text' ? 'Plain Chat request.' : 'Plain voice-text request.';

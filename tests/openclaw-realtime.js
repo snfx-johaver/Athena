@@ -4,9 +4,12 @@ const assert = require('assert');
 const { EventEmitter } = require('events');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
+const crypto = require('crypto');
 const {
   createOpenclawRealtimeSession,
   extractPcm16Wav,
+  loadTalkAgent,
   parseTranscript,
   resamplePcm16,
 } = require('../lib/openclawRealtime');
@@ -107,7 +110,10 @@ async function main() {
     sessionId: 'browser-talk-test',
   });
 
-  session.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  session.handleMessage(JSON.stringify({
+    type: 'session.update',
+    session: { agentId: 'forge', model: 'client-selected-model' },
+  }));
   assert.strictEqual(whisperSockets.length, 1);
   whisperSockets[0].open();
   whisperSockets[0].emit('message', Buffer.from('{"text":"Turn on the lights"}'));
@@ -115,6 +121,7 @@ async function main() {
 
   assert.strictEqual(agentRequest.agentId, 'main');
   assert.strictEqual(agentRequest.sessionId, 'browser-talk-test');
+  assert.strictEqual(agentRequest.model, undefined, 'client session fields cannot select the model');
   assert.strictEqual(agentRequest.messages[0].content, 'Turn on the lights');
   const events = client.sent.map((value) => JSON.parse(value));
   assert(events.some((event) => event.type === 'session.created'));
@@ -131,6 +138,89 @@ async function main() {
   assert(events.some((event) => event.type === 'response.done'));
   assert.strictEqual(whisperSockets.length, 2);
   session.close();
+
+  const server = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const realtimeStart = server.indexOf('function openOpenclawRealtime(');
+  const realtimeEnd = server.indexOf('\n  server.listen(', realtimeStart);
+  assert.ok(realtimeStart >= 0 && realtimeEnd > realtimeStart, 'actual OpenClaw realtime route extracted');
+  const realtimeRoute = server.slice(realtimeStart, realtimeEnd);
+  async function routeCase(snapshot, expectedAgent) {
+    const clientWs = new FakeSocket();
+    clientWs.readyState = 1;
+    const counts = new Map([['fixture', 1]]);
+    let callback;
+    let options;
+    let requestOptions;
+    let stopped = 0;
+    let submitted;
+    const delivered = [];
+    let resolveSnapshot;
+    const snapshotPromise = new Promise(resolve => { resolveSnapshot = resolve; });
+    let activeSnapshot = snapshotPromise;
+    const context = {
+      wss: { handleUpgrade: (_req, _socket, _head, fn) => { callback = fn(clientWs); } },
+      wsConnectionCounts: counts,
+      readJSON: () => ({ integrations: { openclawEnabled: true } }),
+      process: { env: { OPENCLAW_BROWSER_TALK_ENABLED: 'true' } },
+      getSttBase: () => 'http://stt.invalid', getCoquiTtsUrl: () => 'http://tts.invalid',
+      transcriptionLanguage: () => undefined, allowedTranscriptionLanguages: () => [],
+      wsSttRateCheck: () => true, logger: { warn() {}, error() {} },
+      loadTalkAgent, connectGateway: async value => {
+        requestOptions = value;
+        return { request: async method => { assert.equal(method, 'config.get'); return activeSnapshot; },
+          stop: async () => { stopped++; } };
+      },
+      getGatewayEnv: () => ({}), DATA_DIR: 'test', pkg: { version: 'test' }, crypto, Buffer,
+      WebSocket: Object.assign(function FakeWebSocket() {}, { OPEN: 1 }),
+      greetingTemplate: () => null,
+      runOpenclawConversation: async value => { submitted = value; return { ok: true, text: 'answer' }; },
+      createOpenclawRealtimeSession: value => {
+        options = value;
+        return { handleMessage: data => delivered.push(data), close() {} };
+      },
+    };
+    vm.runInNewContext(realtimeRoute, context);
+    context.openOpenclawRealtime({}, {}, {}, new URL('http://fixture.invalid/?agentId=forge&model=invalid'), 'fixture');
+    const message = Buffer.from('{"type":"session.update","session":{"agentId":"forge","model":"invalid"}}');
+    clientWs.emit('message', message);
+    assert.equal(options, undefined, 'frames wait for native configuration');
+    resolveSnapshot(snapshot);
+    await callback;
+    assert.equal(stopped, 1, 'configuration connection is closed');
+    assert.deepEqual(requestOptions.scopes, ['operator.admin']);
+    assert.equal(requestOptions.requireExistingScopes, true);
+    if (!expectedAgent) {
+      assert.equal(options, undefined, 'unverified or unsupported configuration rejects the socket');
+      assert.equal(clientWs.readyState, 3);
+      assert.equal(counts.get('fixture'), 0);
+      return;
+    }
+    assert.equal(options.agentId, expectedAgent, 'session uses configured native Talk agent');
+    assert.deepEqual(delivered, [message], 'setup preserves the initial client frame');
+    await options.runAgentTurn({ agentId: 'forge', messages: [{ role: 'user', content: 'A request' }] });
+    assert.equal(submitted.agentId, expectedAgent, 'native turn uses the same server-selected agent');
+    assert.equal(submitted.model, undefined);
+    activeSnapshot = { valid: true, config: { talk: {
+      agentId: expectedAgent === 'frost-mind' ? 'frost-voice' : 'frost-mind',
+    } } };
+    submitted = undefined;
+    await assert.rejects(options.runAgentTurn({ messages: [{ role: 'user', content: 'Another request' }] }),
+      /Native Talk agent changed/);
+    assert.equal(submitted, undefined, 'a stale socket never dispatches after configuration changes');
+    clientWs.close();
+    assert.equal(counts.get('fixture'), 0);
+  }
+  await routeCase({ valid: true, config: { talk: { agentId: 'frost-mind' } } }, 'frost-mind');
+  await routeCase({ valid: true, config: { talk: { agentId: 'frost-voice' } } }, 'frost-voice');
+  await routeCase({ valid: true, config: { talk: { agentId: 'forge' } } }, null);
+  await routeCase({ valid: false, config: { talk: { agentId: 'frost-voice' } } }, null);
+  await routeCase({ valid: true, config: {} }, null);
+  let closedAfterFailure = false;
+  await assert.rejects(loadTalkAgent(async () => ({
+    request: async () => { throw new Error('gateway unavailable'); },
+    stop: async () => { closedAfterFailure = true; },
+  })), /gateway unavailable/);
+  assert.equal(closedAfterFailure, true, 'failed configuration reads still close the Gateway connection');
 
   const interruptClient = new FakeSocket();
   interruptClient.readyState = 1;

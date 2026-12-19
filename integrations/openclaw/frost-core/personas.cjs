@@ -9,7 +9,7 @@ const PERSONAS = Object.freeze([
   { id: 'grid', name: 'GRID', focus: 'Infrastructure, security and Frost quality',
     method: 'Correlate timestamped infrastructure, security, latency and playback evidence. Separate observed threats from hypotheses. Preserve missing coverage; a proposed fix is not a completed remediation.' },
   { id: 'hearth', name: 'HEARTH', focus: 'Home, media, finance and wellbeing',
-    method: 'Only HEARTH talks to Home Assistant. Use current authorized household and media sources. Preserve units, source times, financial assumptions and health uncertainty. Ask through the app before lasting or security actions; never unlock doors.' },
+    method: "Home Assistant is reached by HEARTH and by ATHENA's deterministic household fast path; no other agent. Use current authorized household and media sources. Preserve units, source times, financial assumptions and health uncertainty. Ask through the app before lasting or security actions; never unlock doors." },
   { id: 'atlas', name: 'ATLAS', focus: 'Research, learning, communication and social drafts',
     method: 'Use attributable research, mail, calendar and communication sources within existing authority. Preserve the configured public voice. Separate drafts from sent or published messages; ask through the app before lasting actions.' },
   { id: 'nexus', name: 'NEXUS', focus: 'Executive operations and tasks',

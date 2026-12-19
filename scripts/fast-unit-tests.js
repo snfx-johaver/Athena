@@ -6,6 +6,7 @@ const { performance } = require('node:perf_hooks');
 
 // Explicit pure-function allowlist, not the historical "unit" regression chain.
 const suites = [
+  'readme-layout.js',
   'trusted-ip.js',
   'ws-origin.js',
   'link-url-safety.js',
@@ -24,6 +25,7 @@ const suites = [
   'media-model-policy.js',
   'media-capture.js',
   'openclaw-conversation.js',
+  'openclaw-realtime.js',
   'agent-task-recovery.js',
   'plugin-effect-async-probe.mjs',
   'plugin-effect-async-consumers.mjs',

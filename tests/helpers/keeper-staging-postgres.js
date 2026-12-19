@@ -78,6 +78,32 @@ async function runKeeperStagingPostgres() {
       new Map([[legacyConfig.model, 2], [targetConfig.indexIdentity, 2]]));
     console.log('  ok actual pgvector cosine ranking and separate immutable generations');
 
+    const seedCoverage = await target.coverageAllIndex();
+    const seed = await target.exportIndexSeed({
+      format: 'keeper-embedding-seed-v1', generation: targetConfig.indexIdentity,
+      model: targetConfig.model, dimensions: targetConfig.dimensions,
+      provenance: { dumpSha256: 'a'.repeat(64), completionReceiptSha256: 'b'.repeat(64),
+        parityReceiptSha256: 'c'.repeat(64), coverage: seedCoverage,
+        parity: { passed: true, samples: 50, threshold: 0.9999, minimumCosine: 1,
+          generation: targetConfig.indexIdentity, dimensions: targetConfig.dimensions, sampleSha256: 'd'.repeat(64) } },
+    });
+    const legacyBeforeSeed = await pool.query(`SELECT observation_id,embedding::text,content_sha256
+      FROM keeper.revision_embeddings WHERE owner=$1 AND embedding_model=$2 ORDER BY observation_id`,
+    [owner, legacyConfig.model]);
+    await pool.query(`DELETE FROM keeper.revision_embeddings
+      WHERE owner=$1 AND observation_id=$2 AND embedding_model=$3`, [owner, north.id, targetConfig.indexIdentity]);
+    const seeded = await createKeeperExtensions(pool, {
+      embeddingConfig: targetConfig, generateEmbedding: async () => assert.fail('complete fixture seed called provider'),
+    }).stageAllIndex({ seed });
+    assert.equal(seeded.seeded.inserted, 1);
+    assert.equal(seeded.seeded.existingTargetRows, 1);
+    assert.equal(seeded.indexed, 0);
+    assert.deepEqual(await target.coverageAllIndex(), seedCoverage);
+    assert.deepEqual((await pool.query(`SELECT observation_id,embedding::text,content_sha256
+      FROM keeper.revision_embeddings WHERE owner=$1 AND embedding_model=$2 ORDER BY observation_id`,
+    [owner, legacyConfig.model])).rows, legacyBeforeSeed.rows);
+    console.log('  ok actual pgvector bulk seed insert, partial reuse and unchanged legacy vectors; synthetic provenance only');
+
     async function waitForLock(pid) {
       const end = Date.now() + 3000;
       while (Date.now() < end) {

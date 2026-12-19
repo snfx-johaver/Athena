@@ -780,7 +780,7 @@ async function testNativeRootRecovery() {
     assert.equal(recoveredTemplate.messages[0].metadata.nativeRootResponse, undefined);
     assert.equal(recoveredTemplate.messages[0].metadata.nativeRunId, undefined);
     for (const source of ['keeper-recall-template', 'keeper-recall-unknown', 'keeper-recall-unavailable',
-      'weather-fast-path', 'household-fast-path']) {
+      'weather-fast-path', 'household-fast-path', 'clock-fast-path']) {
       const local = await fixture({ template: source, answer: 'Fixture answer' });
       const recovered = await repository.get('alice', local.conversation.id);
       assert.equal(recovered.messages[0].metadata.answerSource, source);

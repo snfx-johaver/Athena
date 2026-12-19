@@ -1049,8 +1049,10 @@ async function main() {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const handler = app.match(/onTerminal: function\(latest\) \{([\s\S]*?)\n            \},/);
     assert.ok(handler, 'real task completion renderer must be extractable');
-    for (const { status, nativeTurn } of ['completed', 'failed', 'cancelled']
-      .flatMap(status => [false, true].map(nativeTurn => ({ status, nativeTurn })))) {
+    for (const { status, nativeTurn, clockTemplate } of [
+      ...['completed', 'failed', 'cancelled'].flatMap(status => [false, true].map(nativeTurn => ({ status, nativeTurn }))),
+      { status: 'completed', nativeTurn: true, clockTemplate: true },
+    ]) {
       let unlocked = 0;
       let voiceSettled = 0;
       let activityFinished = 0;
@@ -1099,7 +1101,9 @@ async function main() {
         fetch: () => Promise.resolve({
           ok: true,
           json: () => Promise.resolve({ task: { ...task, status, result_summary: 'Actual GRID result',
-            repository_context: { nativeAgent: { conversationId: 'fixture-conversation', runId: 'fixture-run' } } } }),
+            repository_context: { ...(clockTemplate ? { answerSource: 'clock-fast-path' } : {}),
+              nativeAgent: { conversationId: 'fixture-conversation', runId: 'fixture-run',
+                ...(clockTemplate ? { origin: 'openclaw-native-v1' } : {}) } } } }),
         }),
         onProgress() {},
         onReconnecting() {},
@@ -1109,12 +1113,13 @@ async function main() {
       await flush();
       assert.strictEqual(unlocked, 1, `${status} must execute actual composer cleanup`);
       assert.strictEqual(voiceSettled, 1, `${status} must settle the voice delegation lifetime`);
-      assert.strictEqual(activityFinished, nativeTurn ? 1 : 0,
+      assert.strictEqual(activityFinished, nativeTurn && !clockTemplate ? 1 : 0,
         `${status} must stop live activity without replacing its open disclosure`);
       assert.strictEqual(history[0].content, 'Actual GRID result');
       assert.strictEqual(context.taskMessage.innerHTML, nativeTurn
         ? 'Actual GRID result' : '**GRID ' + status + '**\n\nActual GRID result');
-      assert.strictEqual(persisted[0][2].runtimeId, 'openclaw');
+      if (clockTemplate) assert.equal(persisted.length, 0, 'native clock history is server-owned');
+      else assert.strictEqual(persisted[0][2].runtimeId, 'openclaw');
       context.formatMarkdown = () => { throw new Error('planted renderer failure'); };
       assert.throws(() => onTerminal({ ...task, status }), /planted renderer failure/);
       assert.strictEqual(unlocked, 2, 'renderer failure must still unlock composer in finally');
