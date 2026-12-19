@@ -39,6 +39,8 @@ function fake(entities, states = {}) {
       ['what is the temperature in the office', 'What, uh, is the temperature in the office?'],
     ]) assert.deepStrictEqual(parseIntent(spoken), parseIntent(clean), spoken);
     assert.equal(parseIntent('turn the light on in uh office'), null);
+    assert.equal(parseIntent("What's the temperature in, uh, the office?"), null);
+    assert.equal(parseIntent('turn the light on in, uh, office'), null);
     assert.equal(parseIntent('turn the uh light on', {}, { 'uh light': 'Desk Alpha' }), null);
     for (const text of ['turn, uh, the light on, tell me the time',
       "do not, uh, turn the light on", 'turn, uh, the light on and turn off the music']) {
@@ -51,6 +53,7 @@ function fake(entities, states = {}) {
     const run = createHouseholdFastPath({ resolveMcp: () => { calls++; return null; },
       deviceAliases: () => ({ 'uh light': 'Desk Alpha' }) });
     for (const text of ['turn the uh light on', 'turn the light on in uh office',
+      "What's the temperature in, uh, the office?", 'turn the light on in, uh, office',
       'turn, uh, the light on, tell me the time', "do not, uh, turn the light on"]) {
       assert.equal(await run(text), null, text);
     }
