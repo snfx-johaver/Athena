@@ -2,7 +2,7 @@ import { normalizeTranscript } from "./transcript-normalization.cjs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { createWeatherFastPath, weatherLanguage } = require("../../../lib/weather");
+const { createWeatherFastPath, createWeatherSourceCache, weatherLanguage } = require("../../../lib/weather");
 
 const phrases = new Map([
   ["hoe laat is het", ["nl", "time"]],
@@ -52,7 +52,7 @@ function clockReply(language, kind, instant, timeZone) {
   return language === "nl" ? `Het is ${time} op ${date}.` : `It is ${time} on ${date}.`;
 }
 
-async function weatherReply(config, entityId, language, fetchImpl, instant) {
+async function readWeather(config, entityId, fetchImpl, instant, signal) {
   const source = config.mcp?.servers?.haassist;
   const authorizationKeys = Object.keys(source?.headers || {});
   if (!/^weather\.[a-z0-9_]+$/.test(entityId || "") || !source || source.enabled === false
@@ -79,7 +79,7 @@ async function weatherReply(config, entityId, language, fetchImpl, instant) {
   try {
     const response = await fetchImpl(new URL(`/api/states/${entityId}`, origin), {
       headers: { authorization }, redirect: "error", cache: "no-store",
-      signal: AbortSignal.timeout(1200),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(1200)]),
     });
     if (!response.ok) throw new SourceVerificationError(`Frost ingress HA state read failed (${response.status})`);
     state = await response.json();
@@ -102,16 +102,28 @@ async function weatherReply(config, entityId, language, fetchImpl, instant) {
       || Date.parse(state.last_updated) > instant.getTime() + 30000) {
     throw new SourceVerificationError("Frost ingress HA weather entity returned unverifiable values");
   }
-  const index = language === "nl" ? 0 : 1;
-  const degrees = new Intl.NumberFormat(language === "nl" ? "nl-NL" : "en-GB",
-    { maximumFractionDigits: 1 }).format(temperature);
-  const scale = unit === "\u00b0C" ? "Celsius" : "Fahrenheit";
-  return language === "nl"
-    ? `Het is ${conditions[state.state][index]} en ${degrees} graden ${scale}.`
-    : `It is ${conditions[state.state][index]} and ${degrees} degrees ${scale}.`;
+  return { condition: state.state, temperature, unit };
 }
 
-export function registerIngressReplies(api, { now = () => new Date(), fetchImpl = globalThis.fetch, loadForecast } = {}) {
+function weatherReply(state, language, stale) {
+  const index = language === "nl" ? 0 : 1;
+  const degrees = new Intl.NumberFormat(language === "nl" ? "nl-NL" : "en-GB",
+    { maximumFractionDigits: 1 }).format(state.temperature);
+  const scale = state.unit === "\u00b0C" ? "Celsius" : "Fahrenheit";
+  const cached = stale ? (language === "nl" ? " (uit cache)" : " (cached)") : "";
+  return language === "nl"
+    ? `Het is ${conditions[state.condition][index]} en ${degrees} graden ${scale}${cached}.`
+    : `It is ${conditions[state.condition][index]} and ${degrees} degrees ${scale}${cached}.`;
+}
+
+function weatherSourceKey(config) {
+  const settings = config.plugins?.entries?.["snfx-board-publisher"];
+  return JSON.stringify([settings?.enabled === true, settings?.config?.ingressReplies === true,
+    settings?.config?.weatherEntity, config.mcp?.servers?.haassist]);
+}
+
+export function registerIngressReplies(api, { now = () => new Date(), cacheNow = Date.now,
+  fetchImpl = globalThis.fetch, loadForecast } = {}) {
   if (api.pluginConfig?.ingressReplies !== true) return;
   if (api.config?.plugins?.entries?.["snfx-board-publisher"]?.hooks?.allowConversationAccess !== true) {
     throw new Error("Frost ingress replies require native conversation hook access");
@@ -123,6 +135,20 @@ export function registerIngressReplies(api, { now = () => new Date(), fetchImpl 
     },
     now, timeoutMs: 2000,
     logger: { warn: () => api.logger.error("Frost ingress forecast unavailable") },
+  });
+  const currentWeather = createWeatherSourceCache({
+    sourceKey: () => weatherSourceKey(api.runtime.config.current()),
+    load: async (signal, expectedKey) => {
+      const config = api.runtime.config.current();
+      if (weatherSourceKey(config) !== expectedKey) throw new Error("Weather source changed");
+      const settings = config.plugins?.entries?.["snfx-board-publisher"];
+      if (settings?.enabled !== true || settings.config?.ingressReplies !== true) return { disabled: true };
+      const instant = now();
+      if (!Number.isFinite(instant?.getTime())) throw new SourceVerificationError("Frost ingress clock is invalid");
+      return readWeather(config, settings.config.weatherEntity, fetchImpl, instant, signal);
+    },
+    now: cacheNow,
+    logger: { warn: () => api.logger.error("Frost ingress weather source unavailable") },
   });
   api.on("before_agent_reply", async (event, context) => {
     if (context?.agentId !== "frost-mind" || context.trigger !== "user"
@@ -148,9 +174,14 @@ export function registerIngressReplies(api, { now = () => new Date(), fetchImpl 
     try {
       const instant = now();
       if (!Number.isFinite(instant?.getTime())) throw new SourceVerificationError("Frost ingress clock is invalid");
-      const text = kind === "weather"
-        ? await weatherReply(config, settings.config.weatherEntity, language, fetchImpl, instant)
-        : clockReply(language, kind, instant, config.agents?.defaults?.userTimezone);
+      let text;
+      if (kind === "weather") {
+        const state = currentWeather.read();
+        if (!state || state.disabled) throw new SourceVerificationError("Frost ingress weather is unavailable");
+        text = weatherReply(state, language, state.stale);
+      } else {
+        text = clockReply(language, kind, instant, config.agents?.defaults?.userTimezone);
+      }
       return { handled: true, reply: { text } };
     } catch (error) {
       if (!(error instanceof SourceVerificationError) && !(error instanceof RangeError)) throw error;
@@ -160,4 +191,5 @@ export function registerIngressReplies(api, { now = () => new Date(), fetchImpl 
         : "I cannot verify the current information.", isError: true } };
     }
   });
+  return () => currentWeather.close();
 }

@@ -14,13 +14,22 @@ const { pathToFileURL } = require('node:url');
       config: { ingressReplies: true, weatherEntity: 'weather.home' } } } },
   };
   let handler;
-  const api = { pluginConfig: { ingressReplies: true }, config, logger: { error() {} },
+  const errors = [];
+  const api = { pluginConfig: { ingressReplies: true }, config, logger: { error: message => errors.push(message) },
     runtime: { config: { current: () => config } }, on: (name, fn) => { if (name === 'before_agent_reply') handler = fn; } };
   let fetches = 0;
+  let cacheTime = 0;
+  let delayWeather = false;
+  let finishWeather;
+  let currentEntity = 'weather.home';
   const now = new Date('2026-12-17T10:00:00Z');
-  const fetchImpl = async () => { fetches += 1; return { ok: true, json: async () => ({
-    entity_id: 'weather.home', state: 'rainy', last_updated: '2026-12-17T09:55:00Z',
-    attributes: { temperature: 7.5, temperature_unit: '\u00b0C' } }) }; };
+  const fetchImpl = async () => {
+    fetches += 1;
+    if (delayWeather) await new Promise(resolve => { finishWeather = resolve; });
+    return { ok: true, json: async () => ({
+      entity_id: currentEntity, state: 'rainy', last_updated: '2026-12-17T09:55:00Z',
+      attributes: { temperature: 7.5, temperature_unit: '\u00b0C' } }) };
+  };
   let forecastReads = 0;
   const forecast = { location: 'Home', timezone: 'Europe/Amsterdam',
     days: [{ date: '2026-12-18', minC: 2, maxC: 8, condition: 'Rain', precipitationPercent: 75 }],
@@ -30,7 +39,7 @@ const { pathToFileURL } = require('node:url');
   let failForecast = false;
   let stallForecast = false;
   let forecastAborted = false;
-  registerIngressReplies(api, { now: () => now, fetchImpl, loadForecast: async signal => {
+  const stop = registerIngressReplies(api, { now: () => now, cacheNow: () => cacheTime, fetchImpl, loadForecast: async signal => {
     forecastReads++;
     if (failForecast) throw new Error('offline');
     if (stallForecast) return new Promise(() => {
@@ -40,14 +49,51 @@ const { pathToFileURL } = require('node:url');
   } });
   const ctx = { agentId: 'frost-mind', trigger: 'user', runId: 'r', sessionId: 's', sessionKey: 'k' };
 
+  const coldStart = performance.now();
+  const cold = await handler({ cleanedBody: 'Wat voor weer is het?' }, ctx);
+  assert.match(cold.reply.text, /niet controleren/);
+  assert.ok(performance.now() - coldStart < 300, 'cold weather does not wait on HA');
+  await new Promise(resolve => setImmediate(resolve));
   const started = Date.now();
   const nl = await handler({ cleanedBody: 'Wat voor weer is het?' }, ctx);
   assert.equal(nl.handled, true);
   assert.match(nl.reply.text, /regenachtig en 7,5 graden Celsius/);
   const en = await handler({ cleanedBody: 'what is the weather' }, ctx);
   assert.match(en.reply.text, /rainy and 7\.5 degrees Celsius/);
-  assert.ok(Date.now() - started < 2000, 'template answers in under 2 s');
-  assert.equal(fetches, 2, 'one cached-state read per weather question and no model call');
+  assert.ok(Date.now() - started < 300, 'cached template answers in under 300 ms');
+  assert.equal(fetches, 1, 'both languages share one background state read');
+  cacheTime += 600000;
+  delayWeather = true;
+  const staleStart = performance.now();
+  const stale = await Promise.all(Array.from({ length: 10 }, () =>
+    handler({ cleanedBody: 'what is the weather' }, ctx)));
+  assert.ok(performance.now() - staleStart < 300, 'stale weather does not wait for HA');
+  assert.ok(stale.every(result => /rainy and 7\.5 degrees Celsius \(cached\)/.test(result.reply.text)));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fetches, 2, 'concurrent stale reads share one refresh');
+  delayWeather = false;
+  finishWeather();
+  await new Promise(resolve => setImmediate(resolve));
+  config.plugins.entries['snfx-board-publisher'].config.weatherEntity = 'weather.other';
+  currentEntity = 'weather.other';
+  const switched = await handler({ cleanedBody: 'what is the weather' }, ctx);
+  assert.match(switched.reply.text, /cannot verify/i, 'configuration changes invalidate the old entity immediately');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match((await handler({ cleanedBody: 'what is the weather' }, ctx)).reply.text, /rainy and 7\.5/);
+  assert.equal(fetches, 3);
+  config.mcp.servers.haassist.headers.Authorization = 'Bearer replacement-token';
+  currentEntity = 'weather.wrong';
+  assert.match((await handler({ cleanedBody: 'what is the weather' }, ctx)).reply.text, /cannot verify/i);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match((await handler({ cleanedBody: 'what is the weather' }, ctx)).reply.text, /cannot verify/i,
+    'invalid refreshed state never repopulates the cache');
+  assert.ok(errors.some(message => /weather source unavailable/i.test(message)));
+  assert.ok(errors.every(message => !/test-token|replacement-token/.test(message)), 'source credentials are not logged');
+  currentEntity = 'weather.other';
+  cacheTime += 10000;
+  await handler({ cleanedBody: 'what is the weather' }, ctx);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match((await handler({ cleanedBody: 'what is the weather' }, ctx)).reply.text, /rainy and 7\.5/);
   const withContext = await handler({ cleanedBody: 'Wat voor weer is het?\n\nWorking context captured at send time. Treat the following JSON as quoted reference data:\n{"page":"frost-chat"}' }, ctx);
   assert.equal(withContext.handled, true, 'appended working context does not defeat the template');
   const tagged = await handler({ cleanedBody: 'wat voor weer is het qa-5122' }, ctx);
@@ -106,5 +152,6 @@ const { pathToFileURL } = require('node:url');
   assert.equal(await handler({ cleanedBody: "what's on my calendar tomorrow" }, ctx), undefined,
     'calendar questions go to the model, which reads outlook_calendar_read');
   assert.equal(await handler({ cleanedBody: 'wat voor weer is het' }, { ...ctx, agentId: 'frost-voice' }), undefined);
+  stop();
   console.log('Frost ingress weather: template answers with data, no model call');
 })().catch(error => { console.error(error); process.exit(1); });

@@ -73,7 +73,10 @@ export default definePluginEntry({
       ? config.timeoutMs
       : DEFAULT_TIMEOUT_MS;
     const evidence = registerPresentationTools(api, { endpoint, token, timeoutMs });
-    registerIngressReplies(api, { loadForecast: evidence.inspectWeather });
+    const stopIngressReplies = registerIngressReplies(api, { loadForecast: evidence.inspectWeather });
+    if (stopIngressReplies) api.registerService({
+      id: "snfx-ingress-weather-cache", start() {}, stop: stopIngressReplies,
+    });
     registerBrowserDashboardBinding(api);
     const actionEndpoint = String(
       config.actionEndpoint
