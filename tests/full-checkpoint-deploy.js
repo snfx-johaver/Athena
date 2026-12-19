@@ -31,10 +31,13 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-checkpoint-test-'));
 assert.deepEqual(boardPublisherInstallArguments('/tmp/snfx-board-publisher'),
   ['plugins', 'install', '--force', '--no-enable', '/tmp/snfx-board-publisher']);
 assert.deepEqual(verifyBoardPublisherReloadReceipt(
-  '{"restartRequired":false,"status":"loaded"}'),
-  { restartRequired: false, status: 'loaded' });
+  '{"restartRequired":false,"runtime":{"generation":42}}'),
+  { restartRequired: false, runtime: { generation: 42 } });
+assert.throws(() => verifyBoardPublisherReloadReceipt('{}'), /runtime generation/);
+assert.throws(() => verifyBoardPublisherReloadReceipt('null'), /stock runtime object/);
+assert.throws(() => verifyBoardPublisherReloadReceipt('{"ok":false,"runtime":{"generation":42}}'), /error or partial/);
 assert.throws(() => verifyBoardPublisherReloadReceipt(
-  '{"restartRequired":true,"status":"loaded"}'), /coordinated Gateway restart/);
+  '{"restartRequired":true,"runtime":{"generation":42}}'), /coordinated Gateway restart/);
 
 const boardPublisherManifestStage = fs.mkdtempSync(path.join(temp, 'board-publisher-stage-'));
 fs.writeFileSync(path.join(boardPublisherManifestStage, 'index.mjs'), 'source');
@@ -50,12 +53,15 @@ assert.throws(() => verifyBoardPublisherInstalledFiles(boardPublisherManifest.fi
 const missingManifest = boardPublisherManifest.files.slice(1);
 assert.throws(() => verifyBoardPublisherInstalledFiles(boardPublisherManifest.files, missingManifest),
   /differ from the signed app release/);
-assert.throws(() => boardPublisherInspectPath(
-  '{"plugin":{"source":"/home/node/.openclaw/extensions/snfx-board-publisher/index.mjs"},"extra":{"root":"/tmp/snfx-board-publisher-extra"}}'),
-  /exactly one installed plugin directory/);
 assert.equal(boardPublisherInspectPath(
-  '{"plugin":{"source":"/home/node/.openclaw/extensions/snfx-board-publisher/index.mjs"}}'),
-  '/home/node/.openclaw/extensions/snfx-board-publisher');
+  '{"plugin":{"id":"snfx-board-publisher","status":"loaded","enabled":true,"activated":true,"imported":true,"source":"/home/node/.openclaw/athena-release/publisher/index.mjs","rootDir":"/home/node/.openclaw/athena-release/publisher","dependencyStatus":{"requiredInstalled":true,"missing":[]}},"gatewayRuntime":{"state":"active"}}'),
+  '/home/node/.openclaw/athena-release/publisher');
+assert.throws(() => boardPublisherInspectPath(
+  '{"plugin":{"id":"snfx-board-publisher","status":"loaded","enabled":true,"activated":false,"imported":true,"source":"/home/node/.openclaw/athena-release/publisher/index.mjs","rootDir":"/home/node/.openclaw/athena-release/publisher","dependencyStatus":{"requiredInstalled":true,"missing":[]}},"gatewayRuntime":{"state":"active"}}'),
+  /positively loaded and active/);
+assert.throws(() => boardPublisherInspectPath(
+  '{"plugin":{"id":"snfx-board-publisher","status":"loaded","enabled":true,"activated":true,"imported":true,"source":"/home/node/.openclaw/athena-release/publisher/index.mjs","rootDir":"/home/node/.openclaw/athena-release/publisher","dependencyStatus":{"requiredInstalled":true,"missing":[]}},"gatewayRuntime":{"state":"inactive"}}'),
+  /active Gateway runtime/);
 
 function tar(args) {
   execFileSync('tar', args, { stdio: 'pipe', timeout: 30000 });

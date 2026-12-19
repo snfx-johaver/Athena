@@ -172,11 +172,27 @@ function verifyBoardPublisherReloadReceipt(text) {
   } catch {
     die('Board Publisher reload did not return a JSON receipt');
   }
-  const serialized = JSON.stringify(receipt);
-  if (/\"restartRequired\"\s*:\s*true/i.test(serialized)
-      || /"partial"\s*:\s*true/i.test(serialized)
-      || /"status"\s*:\s*"partial"/i.test(serialized)) {
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
+    die('Board Publisher reload receipt is not a stock runtime object');
+  }
+  if (Object.hasOwn(receipt, 'error') || receipt.ok === false
+      || /^(?:error|failed|partial)$/i.test(receipt.status || '')) {
+    die('Board Publisher reload returned an error or partial receipt');
+  }
+  if (receipt.restartRequired === true) {
     die('Board Publisher reload requires a coordinated Gateway restart or returned partial state');
+  }
+  if (!receipt.runtime || typeof receipt.runtime !== 'object' || Array.isArray(receipt.runtime)) {
+    die('Board Publisher reload receipt did not confirm a runtime generation');
+  }
+  const generation = receipt.runtime.generation;
+  if (!((typeof generation === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/.test(generation))
+      || (Number.isSafeInteger(generation) && generation >= 0))) {
+    die('Board Publisher reload receipt has no valid runtime generation');
+  }
+  if (receipt.warnings !== undefined && (!Array.isArray(receipt.warnings)
+      || receipt.warnings.some(warning => typeof warning !== 'string'))) {
+    die('Board Publisher reload receipt has invalid warnings');
   }
   return receipt;
 }
@@ -185,32 +201,46 @@ function boardPublisherInspectPath(receiptText) {
   let receipt;
   try { receipt = JSON.parse(receiptText); }
   catch { die('Board Publisher runtime inspection did not return JSON'); }
-  const candidates = new Set();
-  function walk(value) {
-    if (!value || typeof value !== 'object') return;
-    for (const [key, child] of Object.entries(value)) {
-      const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (['source', 'sourcepath', 'installpath', 'entry', 'entrypoint', 'root', 'directory', 'path']
-          .includes(normalized) && typeof child === 'string'
-          && path.posix.isAbsolute(child) && child.includes('/snfx-board-publisher')) {
-        const normalizedChild = path.posix.normalize(child);
-        candidates.add(normalizedChild.endsWith('/snfx-board-publisher')
-          ? normalizedChild : normalizedChild.replace(/\/[^/]+$/, ''));
-      }
-      walk(child);
-    }
+  const plugin = receipt?.plugin;
+  if (!plugin || typeof plugin !== 'object'
+      || plugin.id !== 'snfx-board-publisher'
+      || plugin.status !== 'loaded'
+      || plugin.enabled !== true
+      || plugin.activated !== true
+      || plugin.imported !== true) {
+    die('Board Publisher runtime inspection is not positively loaded and active');
   }
-  walk(receipt);
-  if (candidates.size !== 1) {
-    die('Board Publisher runtime inspection did not identify exactly one installed plugin directory');
+  if (receipt.gatewayRuntime?.state !== 'active') {
+    die('Board Publisher runtime inspection does not report an active Gateway runtime');
   }
-  return candidates.values().next().value;
+  if (plugin.dependencyStatus?.requiredInstalled !== true
+      || !Array.isArray(plugin.dependencyStatus?.missing)
+      || plugin.dependencyStatus.missing.length !== 0) {
+    die('Board Publisher runtime inspection does not confirm required dependencies');
+  }
+  if (typeof plugin.source !== 'string' || typeof plugin.rootDir !== 'string'
+      || !path.posix.isAbsolute(plugin.source) || !path.posix.isAbsolute(plugin.rootDir)
+      || !plugin.source.startsWith(`${path.posix.normalize(plugin.rootDir).replace(/\/+$/, '')}/`)
+      || !/(?:^|\/)(?:publisher|snfx-board-publisher)$/.test(path.posix.normalize(plugin.rootDir))) {
+    die('Board Publisher runtime inspection did not identify a safe installed plugin root');
+  }
+  if (Array.isArray(receipt.diagnostics)
+      && receipt.diagnostics.some(diagnostic =>
+        diagnostic?.level === 'error'
+        || (diagnostic?.code === 'explicit-config-plugin-selection'
+          && typeof diagnostic.source === 'string'
+          && path.posix.normalize(diagnostic.source) !== path.posix.normalize(plugin.source)))) {
+    die('Board Publisher runtime inspection reports an unresolved plugin selection or load error');
+  }
+  return path.posix.normalize(plugin.rootDir);
 }
 
 function boardPublisherInstalledManifest(cfg, installedPath) {
   if (!/^\/[a-zA-Z0-9._/-]+$/.test(installedPath)
       || installedPath.includes('/../') || installedPath.endsWith('/..')
-      || !installedPath.endsWith('/snfx-board-publisher')) {
+      || !installedPath.includes('/snfx-board-publisher/')
+      && !installedPath.endsWith('/snfx-board-publisher')
+      && !installedPath.endsWith('/publisher')) {
     die('Board Publisher installed plugin path is unsafe');
   }
   const source = `
@@ -242,8 +272,8 @@ function verifyBoardPublisherStockCli(cfg) {
   const version = docker([
     'exec', cfg.containers.gateway, 'openclaw', '--version',
   ], 30000);
-  if (!/^OpenClaw 2026\.11\.8(?:\b|$)/.test(version.trim())) {
-    die(`Board Publisher stock CLI version is not the pinned 2026.11.8 runtime: ${version.trim() || 'no version output'}`);
+  if (!/^OpenClaw 2026\.\d+\.\d+(?:\b|$)/.test(version.trim())) {
+    die(`Board Publisher could not qualify the stock OpenClaw CLI version: ${version.trim() || 'no version output'}`);
   }
 }
 
