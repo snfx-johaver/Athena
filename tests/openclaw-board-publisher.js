@@ -577,6 +577,7 @@ async function main() {
     assert(staged.files.some(file => file.path === 'transcript-normalization.cjs'));
     assert.equal(require(path.join(extension, 'voice-profile.cjs')).greetingPhrase('Hey Frost, um, hello!'), 'hello');
     assert.equal(require(path.join(extension, 'weather.cjs')).weatherLanguage('What is the weather, uh, tomorrow?'), 'en');
+    assert.equal(require(path.join(extension, 'weather.cjs')).weatherLanguage('What is the weather, uh... tomorrow?'), 'en');
     assert(staged.files.some(file => file.path === 'pulse-refresh.mjs'),
       'The standalone publisher must include its source-backed PULSE dependency');
     assert(staged.files.some(file => file.path === 'hearth-assist.mjs'));

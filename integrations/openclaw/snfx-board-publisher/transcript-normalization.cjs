@@ -15,7 +15,8 @@ function normalizeTranscript(value, { removeFillers = false } = {}) {
   }
   text = text.replace(/(?:[\s,]+please)[\s.!?]*$/i, '').trim();
   if (removeFillers) {
-    text = text.replace(/,?\s*\b(?:um+|uh+|erm)\b\s*,?/gi, ' ').replace(/\s+/g, ' ').trim();
+    text = text.replace(/,?\s*\b(?:um+|uh+|erm)\b(?:\.{2,})?\s*,?/gi, ' ')
+      .replace(/\s+/g, ' ').trim();
   }
   return text;
 }

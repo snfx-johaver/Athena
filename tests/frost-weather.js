@@ -313,7 +313,8 @@ async function fastPathCases() {
     'Will it be hot tomorrow?']) {
     assert.match((await english(phrase)).text, /9 to 15 °C.*30%/, phrase);
   }
-  for (const phrase of ['What is the weather, uh, tomorrow?', 'OK Frost, what is the weather um tomorrow?',
+  for (const phrase of ['What is the weather, uh, tomorrow?', 'What is the weather, uh... tomorrow?',
+    'What is the weather, um... tomorrow?', 'OK Frost, what is the weather um tomorrow?',
     'Hey Frost, erm, what is the weather tomorrow?', 'What is the weather, erm, tomorrow please?']) {
     assert.equal(weatherLanguage(phrase), 'en', phrase);
     assert.match((await english(phrase)).text, /9 to 15 °C.*30%/, phrase);
@@ -350,7 +351,7 @@ async function fastPathCases() {
   for (const phrase of ['What is the temperature, uh, inside?', 'What is the weather, um, in the office?',
     'What is the weather, uh, and the time?', 'Weather? Uh, will it rain tomorrow?',
     'Weather, uh, then turn on the lights', 'What is the weather, uh, in London?',
-    'Weather? Uh, tomorrow?']) {
+    'Weather? Uh, tomorrow?', 'Weather? Uh... tomorrow?']) {
     assert.equal(weatherLanguage(phrase), null, phrase);
     assert.equal(await english(phrase), null, phrase);
   }
