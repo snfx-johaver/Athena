@@ -4611,26 +4611,30 @@ async function httpTurnFixture(options = {}) {
       weatherFastPath: async text => { weatherCalls++; return text === 'weather now' ? { text: 'Weather unavailable.' } : null; },
       runConversation: async options => { calls++; return { ok: true, text: options.keeperContext ? 'Synthesized' : 'Native' }; },
     });
-    for (const agent of ['frost-voice', 'frost-mind']) {
-      const task = taskFor(agent);
-      const answer = await adapter.startNativeTurn(task);
-      assert.strictEqual(answer.text, 'Volgens Keeper: "The office is painted blue."');
-      assert.strictEqual(answer.answerSource, 'keeper-recall-template');
-      assert.strictEqual(answer.nativeSubmission.state, 'not_submitted');
-      assert.strictEqual(calls, 0);
-      const weather = await adapter.startNativeTurn({ ...task, objective: 'weather now' });
-      assert.strictEqual(weather.text, 'Weather unavailable.');
-      assert.strictEqual(weather.answerSource, 'weather-fast-path');
-      assert.strictEqual(calls, 0);
+    const task = taskFor('frost-mind');
+    const answer = await adapter.startNativeTurn(task);
+    assert.strictEqual(answer.text, 'Volgens Keeper: "The office is painted blue."');
+    assert.strictEqual(answer.answerSource, 'keeper-recall-template');
+    assert.strictEqual(answer.nativeSubmission.state, 'not_submitted');
+    assert.strictEqual(calls, 0);
+    const weather = await adapter.startNativeTurn({ ...task, objective: 'weather now' });
+    assert.strictEqual(weather.text, 'Weather unavailable.');
+    assert.strictEqual(weather.answerSource, 'weather-fast-path');
+    assert.strictEqual(calls, 0);
+    for (const objective of ['Hey Frost, what do you remember about Maple Office, please?',
+      'weather now', 'Hey Frost, turn on the light']) {
+      const answer = await adapter.startNativeTurn({ ...taskFor('frost-voice'), objective });
+      assert.strictEqual(answer.text, 'Native', objective);
     }
+    assert.strictEqual(calls, 3, 'non-clock voice requests enter the native voice session');
     rows = [{ ...planted, similarity: 0.6 }];
     assert.strictEqual((await adapter.startNativeTurn(taskFor('frost-mind'))).text, 'Synthesized');
-    assert.strictEqual(calls, 1);
+    assert.strictEqual(calls, 4);
     rows = [{ ...planted, similarity: 0.3 }];
     const empty = await adapter.startNativeTurn(taskFor('frost-mind'));
     assert.strictEqual(empty.text, "I don't know");
     assert.strictEqual(empty.answerSource, 'keeper-recall-unknown');
-    assert.strictEqual(calls, 1);
+    assert.strictEqual(calls, 4);
     const unavailable = await createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
     }).startNativeTurn(taskFor('frost-mind'));
@@ -4647,7 +4651,7 @@ async function httpTurnFixture(options = {}) {
     ]) await adapter.startNativeTurn(task);
     assert.strictEqual(searchCalls, priorSearch);
     assert.strictEqual(weatherCalls, priorWeather);
-    assert.strictEqual(calls, 6);
+    assert.strictEqual(calls, 9);
   });
 
   await check('exact Keeper fact answers legacy and bound native Chat without model calls', async () => {
@@ -4725,13 +4729,13 @@ async function httpTurnFixture(options = {}) {
     const voice = { ...task, repository_context: { nativeAgent: {
       ...task.repository_context.nativeAgent, agentId: 'frost-voice', sessionKey: 'agent:frost-voice:fixture',
     } } };
-    assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Gaat het morgen regenen?' })).answerSource,
-      'weather-fast-path');
+    assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Gaat het morgen regenen?' })).text,
+      'Native');
     assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Hoe laat is het?' })).answerSource,
       'clock-fast-path');
     household = true;
     assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: 'Gaat het morgen regenen?' })).text, 'Household');
-    assert.strictEqual(models, 0);
+    assert.strictEqual(models, 1);
   });
 
   await check('Keeper retrieval exceeding the overall deadline answers I don\'t know without a model turn', async () => {

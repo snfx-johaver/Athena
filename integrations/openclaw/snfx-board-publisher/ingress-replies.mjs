@@ -1,3 +1,5 @@
+import { normalizeTranscript } from "./transcript-normalization.cjs";
+
 const phrases = new Map([
   ["hoe laat is het", ["nl", "time"]],
   ["wat is de tijd", ["nl", "time"]],
@@ -120,7 +122,11 @@ export function registerIngressReplies(api, { now = () => new Date(), fetchImpl 
     const phrase = typeof event.cleanedBody === "string"
       ? event.cleanedBody.split(/\n\nWorking context captured at send time\./, 1)[0].trim().toLowerCase()
         .replace(/[.!?]+$/, "").replace(/(?:\s+[a-z]{1,8}-\d+)+\s*$/, "").replace(/[.!?]+$/, "").trim() : "";
-    const selected = phrases.get(phrase);
+    const normalized = normalizeTranscript(phrase).replace(/[’]/g, "'").replace(/\bwhat's\b/g, "what is").replace(/\s+/g, " ")
+      .replace(/[.!?]+$/, "").trim();
+    const normalizedSelection = phrases.get(normalized);
+    const selected = phrases.get(phrase) || (normalizedSelection?.[0] === "en"
+      && normalizedSelection[1] !== "weather" ? normalizedSelection : undefined);
     if (!selected) return;
     const [language, kind] = selected;
     try {

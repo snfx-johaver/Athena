@@ -574,6 +574,8 @@ async function main() {
   try {
     const extension = path.join(packageRoot, 'snfx-board-publisher');
     const staged = packageBoardPublisher(extension);
+    assert(staged.files.some(file => file.path === 'transcript-normalization.cjs'));
+    assert.equal(require(path.join(extension, 'voice-profile.cjs')).greetingPhrase('Hey Frost, um, hello!'), 'hello');
     assert(staged.files.some(file => file.path === 'pulse-refresh.mjs'),
       'The standalone publisher must include its source-backed PULSE dependency');
     assert(staged.files.some(file => file.path === 'hearth-assist.mjs'));

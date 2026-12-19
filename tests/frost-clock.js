@@ -86,6 +86,16 @@ check('exact time answers ignore stale assistant history', () => {
   assert.equal(currentTimeAnswer([{ role: 'user', content: 'Hoe laat is het?' }], amsterdam),
     'Het is 23:57 (Europe/Amsterdam).');
 });
+check('English conversational framing leaves only exact clock requests', () => {
+  for (const text of ['Hey, Frost, um, WHAT TIME IS IT, please?', 'Frost, could you please tell me the time!',
+    'Uh, Frost, what is the date today, please?']) {
+    assert.match(currentTimeAnswer([{ role: 'user', content: text }], amsterdam), /^It is /, text);
+  }
+  for (const text of ['Hey Frost, what time is it and turn off the lights?',
+    'Frost, what time is it? Also check the weather.', 'Frost, do not tell me the time']) {
+    assert.equal(currentTimeAnswer([{ role: 'user', content: text }], amsterdam), null, text);
+  }
+});
 check('unrelated, combined and named-location questions stay on the normal route', () => {
   for (const text of ['Lots of time.', 'What is the time in Tokyo?', 'What is the time and weather?',
     'What time is my meeting?', 'Explain what time is', 'Translate "What is the time?"']) {
