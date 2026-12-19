@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.126.2](https://github.com/snfx-johaver/Athena/compare/v5.126.1...v5.126.2) (2026-12-19)
+
+
+### Fixed
+
+* preserve Keeper recall diagnostic status ([#829](https://github.com/snfx-johaver/Athena/issues/829)) ([617eae7](https://github.com/snfx-johaver/Athena/commit/617eae782ab4f17906283d6edd6fc5889ee92b64))
+
 ## [5.126.1](https://github.com/snfx-johaver/Athena/compare/v5.126.0...v5.126.1) (2026-12-19)
 
 
