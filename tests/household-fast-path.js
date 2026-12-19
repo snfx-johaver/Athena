@@ -291,7 +291,16 @@ function fake(entities, states = {}) {
       'Are there overlaps in my agenda tomorrow?',
       "What's on my calendar this week on Monday?",
       "What's on my calendar this week 15 December?",
+      "What's on my calendar next Monday?",
+      "What's on my calendar next week?",
+      "What's on my calendar next month?",
+      "What's my next calendar event this week?",
+      "What's on my calendar this week in October?",
+      "What's on my calendar this week in November?",
+      "What's on my calendar this week in December?",
     ]) assert.strictEqual(parseIntent(text), null, text);
+    assert.deepStrictEqual(parseIntent('What is my next calendar event?'), { kind: 'calendar', action: 'next' });
+    assert.deepStrictEqual(parseIntent("What's on my calendar this week?"), { kind: 'calendar', action: 'week' });
   });
 
   await check('this-week answers include a date for every event', async () => {
