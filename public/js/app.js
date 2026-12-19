@@ -9791,6 +9791,7 @@
       function openConversation(id) {
         if (!id) return Promise.resolve();
         if (historyClearing) return Promise.resolve();
+        if (activeClientTurn && activeClientTurn.clearHolding) activeClientTurn.clearHolding();
         if (visionPreviousModel !== null && experience === 'code') codeModelSelection = visionPreviousModel;
         visionPreviousModel = null;
         window.Frost?.voiceController?.stopNativeSpeech?.();
@@ -10128,6 +10129,7 @@
           'Erase all your chat history? Agent tasks and external actions will not be cancelled; task and audit records are kept.'
         )) return Promise.resolve(false);
         historyClearing = true;
+        if (activeClientTurn && activeClientTurn.clearHolding) activeClientTurn.clearHolding();
         historyClearGeneration += 1;
         if (activeClientTurn && activeClientTurn.speech) {
           activeClientTurn.speech.stop();
@@ -12796,6 +12798,25 @@
           ? backgroundAcknowledgement
           : nativeTurn ? 'Thinking...' : 'Requesting agent task...',
           nativeTurn ? undefined : taskExecution);
+        if (nativeTurn && taskExperience === 'chat' && surface === 'text' && !backgroundMode) {
+          var holdingStatus = null;
+          var holdingActive = true;
+          var holdingTimer = setTimeout(function() {
+            holdingTimer = null;
+            if (!holdingActive || !ownsConversation() || turn.generation !== clientTurnGeneration) return;
+            holdingStatus = document.createElement('div');
+            holdingStatus.className = 'frost-typing';
+            holdingStatus.setAttribute('role', 'status');
+            holdingStatus.textContent = 'Still working on that, one moment.';
+            taskMessage.before(holdingStatus);
+          }, 12000);
+          turn.clearHolding = function() {
+            holdingActive = false;
+            clearTimeout(holdingTimer);
+            if (holdingStatus) holdingStatus.remove();
+            holdingStatus = null;
+          };
+        }
         if (nativeTurn && !backgroundMode) {
           nativeAdmissionTimer = setTimeout(function() {
             nativeAdmissionTimer = null;
@@ -13068,6 +13089,8 @@
             }
             var text = 'Thinking...';
             var metadata = progress && progress.metadata;
+            if (metadata && metadata.rootTerminal === true && typeof metadata.rootAnswer === 'string'
+                && metadata.rootAnswer.trim() && turn.clearHolding) turn.clearHolding();
             if (waitingForNativeContinuation) {
               text = nativeContinuationNotice;
             } else if (metadata && metadata.rootTerminal === true && typeof metadata.rootAnswer === 'string') {
@@ -13124,7 +13147,10 @@
                 || typeof metadata.text !== 'string' || metadata.text.length > 4096
                 || typeof metadata.replace !== 'boolean') return;
             nativeAnswerLastSequence = metadata.sequence;
-            if (metadata.text.trim()) clearNativeAdmissionTimer();
+            if (metadata.text.trim()) {
+              clearNativeAdmissionTimer();
+              if (turn.clearHolding) turn.clearHolding();
+            }
             if (!nativeModelDeltaObserved && metadata.text && metadata.observedModelDelta === true) {
               nativeModelDeltaObserved = true;
               nativeSpeech?.modelDelta?.(metadata.correlationId);
@@ -13146,6 +13172,7 @@
             }
           }
           function renderVisibleApproval(envelope) {
+            if (turn.clearHolding) turn.clearHolding();
             var nativeSignature = envelope.nativeOwner ? JSON.stringify(envelope) : null;
             if (envelope.nativeOwner && (nativeDecisionInFlight || nativeDecisionNeedsRefresh
                 || nativeSignature === visibleNativeApproval)) return;
@@ -13529,6 +13556,7 @@
             },
             onReconnecting: function(latest) {
               if (turn.interrupted) return;
+              if (turn.clearHolding) turn.clearHolding();
               clearNativeToolTimers();
               if (nativeTurn && unconfirmedOutcomePending) return;
               updateRequestPath('interrupted', null, requestPath.id);
@@ -13565,6 +13593,7 @@
             },
             onTerminal: function(latest) {
               nativeTaskFinished = true;
+              if (turn.clearHolding) turn.clearHolding();
               clearNativeAdmissionTimer();
               clearNativeToolTimers();
               clearNativeAnswerPreview(true);
@@ -13665,6 +13694,7 @@
           if (backgroundMode) detachBackgroundTurn();
         }).catch(function(error) {
           clearNativeAdmissionTimer();
+          if (turn.clearHolding) turn.clearHolding();
           finishVoiceTask();
           if (error.task && error.task.id) {
             createdTask = error.task;
@@ -14423,6 +14453,7 @@
         if (turn && activeClientTurn !== turn) return;
         turn = turn || activeClientTurn;
         if (turn) {
+          if (turn.clearHolding) turn.clearHolding();
           if (turn.signal) turn.signal.removeEventListener('abort', turn.interrupt);
           if (turn.voice) turn.voice.finish({ keepMonitor: keepMonitor === true });
         }
