@@ -290,25 +290,32 @@ async function main() {
   const realtimeStart = serverSource.indexOf('        runAgentTurn: async (turn) => {');
   const realtimeEnd = serverSource.indexOf('        synthesize:', realtimeStart);
   assert.ok(realtimeStart > 0 && realtimeEnd > realtimeStart);
-  const realtime = vm.runInNewContext('({' + serverSource.slice(realtimeStart, realtimeEnd) + '})', {
-    crypto, dialogue: [], sessionId: 'realtime-logical', getGatewayEnv: () => ({}),
-    pkg: { version: 'test' }, runOpenclawConversation: openclaw,
-    greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
-  });
-  const realtimeKeys = [];
-  for (let turn = 0; turn < 2; turn++) {
-    const before = gatewayCalls;
-    assert.equal((await realtime.runAgentTurn({ messages: [{ role: 'user', content: `Voice ${turn}` }] })).ok, true);
-    assert.equal(gatewayCalls - before, 1);
-    assert.equal(lastOptions.agentId, 'frost-mind');
-    assert.equal(lastOptions.messages.length, 2 * turn + 1);
-    assert.equal(lastOptions.liveRequestKey, 'realtime-logical');
-    realtimeKeys.push(lastOptions.sessionId);
+  for (const talkAgentId of ['frost-voice', 'frost-mind']) {
+    const realtime = vm.runInNewContext('({' + serverSource.slice(realtimeStart, realtimeEnd) + '})', {
+      crypto, dialogue: [], sessionId: 'realtime-logical', talkAgentId,
+      readTalkAgent: async () => talkAgentId, getGatewayEnv: () => ({}),
+      pkg: { version: 'test' }, runOpenclawConversation: openclaw,
+      greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
+    });
+    const realtimeKeys = [];
+    for (let turn = 0; turn < 2; turn++) {
+      const before = gatewayCalls;
+      const sends = rpc.filter(call => call.method === 'chat.send').length;
+      assert.equal((await realtime.runAgentTurn({
+        agentId: 'forge', messages: [{ role: 'user', content: `Voice ${turn}` }],
+      })).ok, true);
+      assert.equal(gatewayCalls - before, 1);
+      assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
+      assert.equal(lastOptions.agentId, talkAgentId);
+      assert.equal(lastOptions.messages.length, 2 * turn + 1);
+      assert.equal(lastOptions.liveRequestKey, 'realtime-logical');
+      realtimeKeys.push(lastOptions.sessionId);
+    }
+    assert.notEqual(realtimeKeys[0], realtimeKeys[1], 'realtime voice also uses fresh physical turns');
+    const beforeGreeting = gatewayCalls;
+    assert.equal((await realtime.runAgentTurn({ messages: [{ role: 'user', content: 'Hallo' }] })).text, 'Hallo!');
+    assert.equal(gatewayCalls, beforeGreeting, 'realtime greeting does not submit a native turn');
   }
-  assert.notEqual(realtimeKeys[0], realtimeKeys[1], 'realtime voice also uses fresh physical turns');
-  const beforeGreeting = gatewayCalls;
-  assert.equal((await realtime.runAgentTurn({ messages: [{ role: 'user', content: 'Hallo' }] })).text, 'Hallo!');
-  assert.equal(gatewayCalls, beforeGreeting, 'realtime greeting does not submit a native turn');
 
   for (const surface of ['text', 'voice']) {
     const text = surface === 'text' ? 'Plain Chat request.' : 'Plain voice-text request.';

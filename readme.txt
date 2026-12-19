@@ -1625,6 +1625,7 @@ snfx-online/
     keeperChatContext.js      Selective deadline-bounded private Keeper recall for Chat
     keeperContentDiscovery.js Bounded native content candidates, canonical promotion and Off staging gates
     keeperContentSources.js   Authorized retained content, source fingerprints and exact contact resolution
+    keeperEmbeddingSeed.js    Bounded private staged-vector artifacts and provenance/digest validation
     keeperEmbeddingTarget.js  Dedicated Keeper embedding generation identity and activation
     keeperExtensions.js       Keeper graph and vector extensions
     keeperGraphActivity.js    Fail-closed Chat/voice/Agent activity snapshot for the graph worker
@@ -2021,7 +2022,7 @@ snfx-online/
     keeper-nomic-inventory.js   Read-only Keeper source-vector versus active-visible count comparison
     keeper-nomic-cutover.js     Quiesced all-owner Nomic reindex and deterministic source/target coverage proof
     keeper-vector-fingerprint-audit.js Read-only stored versus historical-revision fingerprint counts
-    keeper-embedding-stage.js   Explicit bounded Keeper embedding generation staging
+    keeper-embedding-stage.js   Bounded generation staging and read-only verified seed export/inventory
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
     release-as.js             prebump hook: honours a Release-As commit footer
     deploy-drift.js           Decides if the production gap contains anything that can execute
@@ -2107,6 +2108,7 @@ snfx-online/
     keeper-content-discovery.js Content admission, native batch bounds, provenance, authority and Off controls
     keeper-discovery-postgres.js Disposable PostgreSQL completion, abort and reconciliation controls
     keeper-extensions.js    Keeper graph/vector contracts
+    keeper-embedding-seed.js Insert-only staged-vector intersection, partial reuse and failing provenance/race controls
     keeper-nomic-cutover.js Nomic cutover stage-only guards and all-owner reindex contract
     keeper-vector-fingerprint-audit.js Historical revision fingerprint audit uses revision number from the joined revision, counts only
     keeper-graph-rebuild.js Disabled staging-only graph rebuild worker contracts

@@ -762,6 +762,56 @@ The redacted parity receipt includes sample count, minimum, threshold, generatio
 dimensions and an artifact digest; it does not establish sample provenance or
 representativeness. Synthetic fixture parity is not real Nomic qualification.
 
+An optional **insert-only seed** avoids regenerating vectors already present in a
+genuine completed-stage dump. Restore that dump only into a separate isolated
+fixture, never over live facts or source tables. Authenticate the original dump,
+completion receipt and parity receipt through the operator's retained evidence;
+hashes and self-consistent JSON alone do not establish their provenance.
+
+Against that fixture, use the same target/database configuration with
+`KEEPER_EMBEDDING_STAGE_CONFIRM=export-isolated-seed`. Set
+`KEEPER_EMBEDDING_SEED_DUMP_FILE`, `KEEPER_EMBEDDING_SEED_COMPLETION_FILE` and
+`KEEPER_EMBEDDING_SEED_PARITY_FILE` to those private artifacts, and
+`KEEPER_EMBEDDING_SEED_FILE` to a new private output path. The receipts are the
+original complete staging JSON record and passing parity JSON record (optionally
+wrapped as `{"parity":...}`). Original `kind: "stageComplete"` records may omit
+top-level dimensions when their embedded target-generation parity supplies them.
+They must retain their isolated-run, unchanged-legacy, zero-production-write,
+inactive-target and completed 3/3 spot-check fields. Those self-match spots do not
+replace independent known-fact acceptance. The same unmodified original record can
+serve as both receipt inputs; its embedded parity must exactly match the supplied
+parity proof. A separate `readonly-parity:` qualification is not target-generation
+parity and cannot substitute for it. Never rewrite a receipt to fit this protocol.
+Export requires PostgreSQL read-only defaults,
+verifies each archived vector against its exact joined canonical revision, and
+reconstructs the original complete coverage receipt from the archived target
+identities/fingerprints. It does not reinterpret historical eligibility at today's
+clock time. Output is bounded JSONL (50,000 rows / 256 MiB), with actual source-file
+digests and a returned seed SHA-256; no credentials or fact text are exported.
+Protect these private vectors and receipts like the underlying database.
+
+Set `KEEPER_EMBEDDING_SEED_FILE` and `KEEPER_EMBEDDING_SEED_SHA256` together for
+`KEEPER_EMBEDDING_STAGE_CONFIRM=inventory-seed` to obtain a read-only intersection
+inventory, preferably against a fresh isolated source clone. The output binds its
+counts to `seedSha256`, `generation` and `dimensions`. `remaining` counts
+the revisions that still need provider generation after seeding, not an ETA or
+acceptance result. In a subsequent authorized quiescent cutover, supply those same
+two variables to the normal Nomic cutover command. The fresh 50-sample parity gate
+still runs first. Seeded staging permits **zero** cold revisions by default.
+After measuring the real intersection and overhead, explicitly set
+`KEEPER_EMBEDDING_SEED_MAX_REMAINING` to a nonnegative ceiling that fits the
+unchanged maintenance deadline. An initially larger remainder fails before any
+seeding; it is rechecked after import before cold provider work, rather than
+silently falling back to a full serial reindex.
+Seeding uses the exact live coverage source set and shared
+`revisionContent` fingerprint, scoped by owner, observation and revision. It
+validates/reuses partial targets and bulk-inserts only missing matches; stale or
+ineligible archived rows are not imported, and normal staging computes the
+remaining eligible revisions. Conflicting partial targets or source drift fail
+closed, with an owner transaction rolled back. Facts, legacy vectors, activation,
+checkpoint requirements and final stable full-coverage/acceptance gates are
+unchanged. No seed is used by default or by single-batch staging.
+
 The read-only baseline inventory command is
 `node scripts/keeper-nomic-inventory.js` with
 `KEEPER_NOMIC_INVENTORY_CONFIRM=read-only-counts`. It enforces PostgreSQL's
