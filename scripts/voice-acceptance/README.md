@@ -36,6 +36,12 @@ clip was preserved.
 For a bounded post-deploy run use `--all --budget-minutes=120`. This is a soft
 budget checked between operations, not a hard wall-clock timeout: the current
 operation and logout must finish. A budget-expired report is incomplete.
+SIGINT and SIGTERM request a graceful stop: the current browser or API
+operation may finish first, then the harness attempts and verifies logout and
+writes its report. Forced termination, a process crash, or loss of the host
+cannot guarantee cleanup. A report's `logoutStatus` is `confirmed` only after
+both logout and the subsequent authentication check succeed; `unconfirmed`
+requires independent session reconciliation.
 
 Audio and the JSON report contain private conversation data. They are saved
 under a newly created `.tmp/voice-acceptance-*` directory; restrict access using
@@ -43,6 +49,11 @@ the host's filesystem permissions. No credential or cookie is saved there.
 The private report can include correlated opaque turn, native-run and task IDs;
 do not include them when publishing redacted results.
 The report includes only actual exposed telemetry; `null` means unverified.
+When a browser step fails, its case row retains available partial evidence,
+`pass` and `terminal` remain null, and `browserStep` identifies the operation
+without recording selector or error text. Failed response-body reads are
+counted as `bodyReadFailures`, not treated as evidence. Cleanup failures are
+listed separately so they do not erase the original failure.
 Client timing values are relative to the transcript milestone, and a negative
 acknowledgement value means playback started before it. Realtime response
 text/audio frames are not mistaken for first model token or audio playback.
