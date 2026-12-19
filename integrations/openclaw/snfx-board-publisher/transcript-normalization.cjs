@@ -1,7 +1,7 @@
 'use strict';
 
-// Remove only conversational framing at the edges; never rewrite entity text.
-function normalizeTranscript(value) {
+// Entity-bearing callers retain interior text; closed-vocabulary callers may remove fillers.
+function normalizeTranscript(value, { removeFillers = false } = {}) {
   if (typeof value !== 'string') return '';
   let text = value.trim();
   for (;;) {
@@ -13,7 +13,11 @@ function normalizeTranscript(value) {
       .trim();
     if (text === previous) break;
   }
-  return text.replace(/(?:[\s,]+please)[\s.!?]*$/i, '').trim();
+  text = text.replace(/(?:[\s,]+please)[\s.!?]*$/i, '').trim();
+  if (removeFillers) {
+    text = text.replace(/,?\s*\b(?:um+|uh+|erm)\b\s*,?/gi, ' ').replace(/\s+/g, ' ').trim();
+  }
+  return text;
 }
 
 module.exports = { normalizeTranscript };

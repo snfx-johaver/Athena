@@ -75,6 +75,8 @@ const { pathToFileURL } = require('node:url');
     ['Hey Frost, what is tomorrow’s forecast please?', /2 to 8 °C.*75%/],
     ["What's the weather going to be tomorrow?", /2 to 8 °C.*75%/],
     ['forecast for tomorrow', /2 to 8 °C.*75%/],
+    ['What is the weather, uh, tomorrow?', /2 to 8 °C.*75%/],
+    ['OK Frost, what is the weather um tomorrow?', /2 to 8 °C.*75%/],
     ['Should I bring an umbrella tomorrow?', /75%.*advisable/],
     ['Will it be cold tonight?', /1 to 6 °C.*50%/],
   ]) {
@@ -83,6 +85,10 @@ const { pathToFileURL } = require('node:url');
     assert.match(result.reply.text, expected, phrase);
   }
   assert.equal(await handler({ cleanedBody: 'What is the office temperature?' }, ctx), undefined);
+  for (const text of ['What is the temperature, uh, inside?', 'What is the weather, um, and the time?',
+    'Weather? Uh, will it rain tomorrow?', 'Weather? Uh, tomorrow?']) {
+    assert.equal(await handler({ cleanedBody: text }, ctx), undefined, text);
+  }
   const beforeVoice = forecastReads;
   assert.equal(await handler({ cleanedBody: 'Will it be cold tonight?' }, { ...ctx, agentId: 'frost-voice' }), undefined);
   assert.equal(forecastReads, beforeVoice, 'voice does not invoke forecast before its native handoff');

@@ -52,10 +52,12 @@ function packageBoardPublisher(destination) {
     files.get('ingress-replies.mjs').toString('utf8'),
     'require("../../../lib/weather")', 'require("./weather.cjs")',
   )));
-  files.set('weather.cjs', Buffer.from(replaceOnce(replaceOnce(
+  files.set('weather.cjs', Buffer.from(replaceOnce(replaceOnce(replaceOnce(
     fs.readFileSync(path.join(__dirname, '..', '..', 'lib', 'weather.js'), 'utf8'),
     "require('../public/js/frost/persona')", "require('./persona.cjs')"),
-    "require('../public/utils/siteTime')", "require('./site-time.cjs')")));
+    "require('../public/utils/siteTime')", "require('./site-time.cjs')"),
+    "require('../integrations/openclaw/snfx-board-publisher/transcript-normalization.cjs')",
+    "require('./transcript-normalization.cjs')")));
   files.set('persona.cjs', fs.readFileSync(
     path.join(__dirname, '..', '..', 'public', 'js', 'frost', 'persona.js')));
   files.set('site-time.cjs', fs.readFileSync(
