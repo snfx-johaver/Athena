@@ -24,7 +24,7 @@ function fixture(source = app, startup = false) {
   const requests = [], effects = [], storage = new Map();
   const c = {
     Promise, Error, String, Set, encodeURIComponent, console,
-    nativeConversationMode: false,
+    nativeConversationMode: false, activeClientTurn: null,
     visionPreviousModel: null,
     experience: 'chat', experienceStore: { setSession() {} },
     conversationApi: () => '/api/frost/conversations',

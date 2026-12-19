@@ -431,7 +431,7 @@ async function browserState() {
     assistantText: require('../public/js/frost/persona').displayText,
     window: { SNFXChatHistoryState: require('../public/js/chat-history-state'), SNFXAccountScope: 'a'.repeat(64) },
     nativeConversationMode: true, nativeIncludeBackground: false, nativeHistoryLoadError: false,
-    visionPreviousModel: null,
+    visionPreviousModel: null, activeClientTurn: null,
     nativeAgents: [], collapsedHistoryAgents: new Set(), nativeNextOffset: null, nativeFrostAgentId: 'main', nativeLatestFrostId: '',
     currentNativeAgentId: 'forge', nativeConversationReadOnly: false, nativeLoadedMessages: [],
     nativeAgentSelect: new Element('select'), historyStatus: {}, historyList: new Element('div'),
