@@ -10,6 +10,7 @@ const {
   buildForecastUrl,
   currentWeatherAnswer,
   createWeatherFastPath,
+  createWeatherSourceCache,
   normalizeForecastPayload,
   resolveWeatherConfig,
   weatherCodeInfo,
@@ -263,6 +264,7 @@ ok(/\.frost-cc-rail > \.frost-cc-panel\s*\{\s*flex-shrink:\s*0;\s*\}/.test(css)
   'crowded rails scroll instead of shrinking and clipping the expanded forecast');
 
 async function fastPathCases() {
+  await sourceCacheCases();
   let calls = 0;
   const run = createWeatherFastPath({
     loadForecast: async () => { calls++; return forecast; },
@@ -415,6 +417,114 @@ async function fastPathCases() {
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
   console.log(`\npassed ${pass} plus fast-path cases\n`);
+}
+
+async function sourceCacheCases() {
+  let clock = 0;
+  let key = 'location-a';
+  const requests = [];
+  const warnings = [];
+  const cache = createWeatherSourceCache({
+    sourceKey: () => key,
+    load: (signal, requestedKey) => new Promise((resolve, reject) => {
+      requests.push({ signal, requestedKey, resolve, reject });
+    }),
+    now: () => clock,
+    logger: { warn: (...args) => warnings.push(args) },
+  });
+  const run = createWeatherFastPath({
+    loadForecast: () => cache.read(),
+    logger: { warn() {} },
+    now: () => new Date('2026-09-25T20:15:00Z'),
+  });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    const start = performance.now();
+    const cold = await Promise.all(Array.from({ length: 10 }, () => run("What's the weather?")));
+    assert.ok(performance.now() - start < 300, 'cold fast paths do not wait for the source');
+    assert.ok(cold.every(answer => /cannot check/i.test(answer.text)));
+    await settle();
+    assert.equal(requests.length, 1, 'cold concurrent reads share one refresh');
+    requests[0].resolve(forecast);
+    await settle();
+    const phrases = ["What's the weather?", "What's the weather like outside?",
+      'Will it rain tomorrow?', 'Is it going to rain tomorrow?',
+      "What's the weather going to be tomorrow?", "What's the forecast for tomorrow?",
+      'Do I need an umbrella tomorrow?'];
+    const hotStart = performance.now();
+    for (const phrase of phrases) {
+      assert.doesNotMatch((await run(phrase)).text, /cannot check/i, phrase);
+    }
+    assert.ok(performance.now() - hotStart < 300, 'warm forecast phrases complete within 300 ms');
+    assert.equal(requests.length, 1);
+
+    clock = 600000;
+    const staleStart = performance.now();
+    const stale = await Promise.all(Array.from({ length: 10 }, () => run('Will it rain tomorrow?')));
+    assert.ok(performance.now() - staleStart < 300, 'stale fast paths do not wait for the source');
+    assert.ok(stale.every(answer => /30%.*cached/i.test(answer.text)));
+    await settle();
+    assert.equal(requests.length, 2, 'stale concurrent reads share one refresh');
+    requests[1].reject(new Error('offline fixture'));
+    await settle();
+    assert.match((await run('Will it rain tomorrow?')).text, /30%.*cached/i);
+    assert.equal(requests.length, 2, 'failed refresh is throttled');
+    assert.ok(warnings.some(args => args[1] === 'Forecast cache refresh failed'));
+
+    clock += 10000;
+    await run('Will it rain tomorrow?');
+    await settle();
+    assert.equal(requests.length, 3);
+    key = 'location-b';
+    assert.match((await run("What's the weather?")).text, /cannot check/i);
+    assert.equal(requests[2].signal.aborted, true);
+    await settle();
+    assert.equal(requests.length, 4);
+    assert.equal(requests[3].requestedKey, 'location-b');
+    requests[2].resolve(forecast);
+    await settle();
+    assert.equal(cache.read(), null, 'an obsolete source cannot populate the new cache');
+    requests[3].resolve({ ...forecast, location: 'New location' });
+    await settle();
+    assert.match((await run("What's the weather?")).text, /New location/);
+  } finally {
+    cache.close();
+  }
+
+  let timedOut = false;
+  let timeoutWarning = false;
+  const stalled = createWeatherSourceCache({
+    sourceKey: () => 'stalled',
+    load: signal => new Promise(() => {
+      signal.addEventListener('abort', () => { timedOut = true; });
+    }),
+    timeoutMs: 20,
+    logger: { warn: () => { timeoutWarning = true; } },
+  });
+  try {
+    assert.equal(stalled.read(), null);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(timedOut, true, 'a stalled refresh is aborted');
+    assert.equal(timeoutWarning, true, 'a stalled refresh is reported');
+    assert.equal(stalled.read(), null);
+  } finally {
+    stalled.close();
+  }
+
+  let periodicCalls = 0;
+  const periodic = createWeatherSourceCache({
+    sourceKey: () => 'periodic',
+    load: async () => { periodicCalls++; return forecast; },
+    refreshMs: 20,
+    now: () => 0,
+    logger: { warn() {} },
+  });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 75));
+    assert.ok(periodicCalls >= 2, 'refresh runs periodically without reads');
+  } finally {
+    periodic.close();
+  }
 }
 
 fastPathCases().catch(error => { console.error(error); process.exitCode = 1; });

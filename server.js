@@ -167,6 +167,7 @@ const {
   buildForecastUrl,
   currentWeatherAnswer,
   createWeatherFastPath,
+  createWeatherSourceCache,
   normalizeForecastPayload,
   resolveWeatherConfig,
   weatherCacheKey,
@@ -455,6 +456,15 @@ const nativeConversations = createNativeConversations({
     scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native conversations',
   }),
 });
+const weatherSourceCache = createWeatherSourceCache({
+  sourceKey: () => {
+    const normalized = normalizeSettingsStore(readJSON('settings.json')).settings;
+    const config = resolveWeatherConfig({ ...defaultIntegrations(normalized), ...(normalized.integrations || {}) });
+    return `${config.enabled}|${weatherCacheKey(config)}`;
+  },
+  load: (signal, expectedKey) => loadWeatherForecast(undefined, undefined, signal, { forceRefresh: true, expectedKey }),
+  logger,
+});
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
   backgroundTasksEnabled: () => isBackgroundTasksEnabled(readJSON('settings.json'), process.env),
@@ -493,7 +503,7 @@ const agentFabricService = createAgentFabric({
       temperatureEntities: () => readJSON('settings.json')?.householdTemperatureEntities,
     }),
     weatherFastPath: createWeatherFastPath({
-      loadForecast: signal => loadWeatherForecast(undefined, undefined, signal),
+      loadForecast: () => weatherSourceCache.read(),
       logger,
     }),
     clockFastPath: createClockFastPath({ settings: () => readJSON('settings.json') }),
@@ -6102,10 +6112,13 @@ app.get('/api/settings/public', (req, res) => {
 
 const weatherForecastCache = new Map();
 
-async function loadWeatherForecast(ip, destination, signal) {
+async function loadWeatherForecast(ip, destination, signal, { forceRefresh = false, expectedKey } = {}) {
   const normalized = normalizeSettingsStore(readJSON('settings.json')).settings;
   const integrations = { ...defaultIntegrations(normalized), ...(normalized.integrations || {}) };
   let config = resolveWeatherConfig(integrations);
+  if (expectedKey !== undefined && expectedKey !== `${config.enabled}|${weatherCacheKey(config)}`) {
+    throw new Error('Weather source configuration changed during refresh');
+  }
   if (!config.enabled) return { enabled: false };
   if (destination) {
     if (!Number.isFinite(destination.latitude) || Math.abs(destination.latitude) > 90
@@ -6120,7 +6133,7 @@ async function loadWeatherForecast(ip, destination, signal) {
   const key = weatherCacheKey(config);
   const now = Date.now();
   const cached = weatherForecastCache.get(key);
-  if (cached && cached.expiresAt > now) {
+  if (!forceRefresh && cached && cached.expiresAt > now) {
     return { ...cached.data, stale: false };
   }
 
@@ -6145,7 +6158,7 @@ async function loadWeatherForecast(ip, destination, signal) {
   } catch (err) {
     signal?.throwIfAborted();
     logger.warn('weather', 'Forecast refresh failed', { message: err.message }, ip);
-    if (cached && cached.data) {
+    if (!forceRefresh && cached && cached.data) {
       return { ...cached.data, stale: true };
     }
     throw err;
@@ -10575,6 +10588,7 @@ initData().then(async () => {
 
   server.listen(PORT, () => {
     console.log(`Athena server running at http://localhost:${PORT}`);
+    server.once('close', () => weatherSourceCache.close());
     try {
       const activityServer = require('./lib/frost/graphActivity').startActivitySocket({
         chatState: () => ({ active: activeFrostRequests > 0, revision: frostChatActivityRevision }),
