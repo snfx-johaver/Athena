@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium, request } = require('playwright-core');
 const { cases, variants, adjustWav } = require('./corpus.cjs');
-const { summarize, matchingPaths } = require('./evidence.cjs');
+const { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, taskEvidence } = require('./evidence.cjs');
 
 function createBudget(minutes, now = Date.now) {
   const deadline = minutes === null ? Infinity : now() + minutes * 60000;
@@ -78,10 +78,33 @@ async function synthesize(api, text) {
   return adjustWav(await response.body());
 }
 
+async function readTaskEvidence(api, origin, reference) {
+  const validity = taskEvidence(reference, []);
+  if (validity.status === 'invalid_evidence') return validity;
+  let response;
+  try {
+    response = await api.get(`${origin}/api/frost/tasks/${reference.taskId}/events`, { maxRedirects: 0, timeout: 10000 });
+  } catch {
+    return { status: 'request_error', route: null, foregroundCap: null, firstTextDeltaFromDispatchMs: null };
+  }
+  if (!response.ok()) return {
+    status: 'request_failed', httpStatus: response.status(), route: null,
+    foregroundCap: null, firstTextDeltaFromDispatchMs: null,
+  };
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    return { status: 'invalid_response', route: null, foregroundCap: null, firstTextDeltaFromDispatchMs: null };
+  }
+  return taskEvidence(reference, payload?.events);
+}
+
 async function observe(browser, origin, storageState, mode, phrase) {
   const context = await browser.newContext({ storageState, permissions: ['microphone'] });
   const frames = [];
   const pending = [];
+  const taskCandidates = [];
   try {
     const page = await context.newPage();
     await page.addInitScript(({ voice }) => {
@@ -108,7 +131,21 @@ async function observe(browser, origin, storageState, mode, phrase) {
       });
     });
     page.on('response', response => {
-      if (!active || mode !== 'voice' || new URL(response.url()).pathname !== '/api/ai/transcribe' || !response.ok()) return;
+      if (!active || !response.ok()) return;
+      const url = new URL(response.url());
+      if (url.origin !== origin) return;
+      const pathname = url.pathname;
+      if (pathname === '/api/frost/tasks' && response.request().method() === 'POST') {
+        let body;
+        try { body = response.request().postDataJSON(); } catch { return; }
+        pending.push(response.json().then(data => {
+          taskCandidates.push({ objective: body?.objective, surface: body?.surface,
+            turnId: body?.turnId, taskId: data?.task?.id,
+            runId: data?.task?.repository_context?.nativeAgent?.runId });
+        }));
+        return;
+      }
+      if (mode !== 'voice' || pathname !== '/api/ai/transcribe') return;
       let source;
       try { source = response.request().postDataJSON()?.source; } catch { return; }
       if (source !== 'frost-voice') return;
@@ -149,7 +186,9 @@ async function observe(browser, origin, storageState, mode, phrase) {
       await page.waitForTimeout(100);
     }
     await Promise.all(pending);
-    const state = await page.evaluate(() => window.__acceptance);
+    let state = await page.evaluate(() => window.__acceptance);
+    const preliminary = summarize({ ...state, paths: relatedPaths, frames });
+    if (mode === 'voice' && !preliminary.transcript) terminal = null;
     let finalText = null;
     const renderDeadline = Date.now() + 3000;
     while (terminal && Date.now() < renderDeadline && !finalText) {
@@ -157,8 +196,24 @@ async function observe(browser, origin, storageState, mode, phrase) {
       finalText = messages.slice(previous).join('\n').trim() || null;
       if (!finalText) await page.waitForTimeout(100);
     }
-    const result = summarize({ ...state, paths: relatedPaths, frames });
-    return { ...result, finalText, terminal };
+    const reference = matchingTask(taskCandidates, mode, mode === 'voice' ? preliminary.transcript : phrase);
+    if (mode === 'voice' && terminal && reference) {
+      const audioDeadline = Date.now() + 3000;
+      do {
+        state = await page.evaluate(() => window.__acceptance);
+        if (scopedVoiceTelemetry(state, reference).timings.some(item => item.event === 'first_audio_played')) break;
+        await page.waitForTimeout(100);
+      } while (Date.now() < audioDeadline);
+    }
+    const scopedState = mode === 'voice' ? scopedVoiceTelemetry(state, reference) : state;
+    const result = summarize({ ...scopedState, paths: relatedPaths, frames });
+    const evidence = reference && terminal ? await readTaskEvidence(context.request, origin, reference)
+      : { status: reference ? 'turn_not_terminal' : 'task_not_observed', route: null,
+        foregroundCap: null, firstTextDeltaFromDispatchMs: null };
+    return { ...result, route: evidence.route, foregroundCap: evidence.foregroundCap,
+      firstTextDeltaFromDispatchMs: evidence.firstTextDeltaFromDispatchMs,
+      taskEvidenceStatus: evidence.status, ...(evidence.httpStatus ? { taskEvidenceHttpStatus: evidence.httpStatus } : {}),
+      finalText, terminal };
   } finally {
     await context.close();
   }
@@ -247,4 +302,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createBudget, options, login, logout, synthesize, observe, main };
+module.exports = { createBudget, options, login, logout, synthesize, readTaskEvidence, observe, main };

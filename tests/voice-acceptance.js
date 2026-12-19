@@ -3,8 +3,8 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { cases, variants, adjustWav } = require('../scripts/voice-acceptance/corpus.cjs');
-const { summarize, matchingPaths } = require('../scripts/voice-acceptance/evidence.cjs');
-const { createBudget, options, login, logout, synthesize } = require('../scripts/voice-acceptance/run.cjs');
+const { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, taskEvidence } = require('../scripts/voice-acceptance/evidence.cjs');
+const { createBudget, options, login, logout, synthesize, readTaskEvidence } = require('../scripts/voice-acceptance/run.cjs');
 const { extractPcm16Wav } = require('../lib/openclawRealtime');
 
 function wav(samples, rate = 16000) {
@@ -156,4 +156,87 @@ test('only the current request and surface can supply path completion', () => {
   assert.deepEqual(matchingPaths(paths, 'typed', ' Hello '), [paths[2]]);
   assert.deepEqual(matchingPaths(paths, 'voice', 'Hello'), [paths[1]]);
   assert.deepEqual(matchingPaths(paths, 'voice', null), []);
+});
+
+test('only one matching native task can supply evidence', () => {
+  const taskId = 'c0b13130-1f91-4b89-a51a-11e23a2abcde';
+  const runId = 'b0b13130-1f91-4b89-a51a-11e23a2abcde';
+  const turnId = 'a0b13130-1f91-4b89-a51a-11e23a2abcde';
+  const task = { surface: 'voice', objective: 'private phrase', taskId, runId, turnId };
+  assert.deepEqual(matchingTask([task], 'voice', 'private phrase'), { taskId, runId, turnId });
+  assert.equal(matchingTask([task], 'typed', 'private phrase'), null);
+  assert.equal(matchingTask([task, task], 'voice', 'private phrase'), null);
+  assert.equal(matchingTask([{ ...task, taskId: '../other' }], 'voice', 'private phrase'), null);
+  assert.equal(matchingTask([{ ...task, turnId: undefined }], 'voice', 'private phrase'), null);
+});
+
+test('voice timings require the task turn and a matching run for model tokens', () => {
+  const turnId = 'a0b13130-1f91-4b89-a51a-11e23a2abcde';
+  const runId = 'b0b13130-1f91-4b89-a51a-11e23a2abcde';
+  const state = {
+    timings: [{ turn: turnId, event: 'transcript_ready', elapsedMs: 20 },
+      { turn: turnId, nativeRun: 'other', event: 'first_model_token', elapsedMs: 30 },
+      { turn: 'other', nativeRun: runId, event: 'first_audio_played', elapsedMs: 40 }],
+    audio: [{ turnId: 'other', item: 'ack', event: 'playback-started', elapsedMs: 10 }],
+  };
+  const ref = { turnId, runId };
+  assert.equal(summarize(scopedVoiceTelemetry(state, ref)).firstTokenMs, null);
+  assert.equal(summarize(scopedVoiceTelemetry(state, ref)).firstAudioMs, null);
+  assert.equal(summarize(scopedVoiceTelemetry(state, ref)).ackMs, null);
+  state.timings.push({ turn: turnId, nativeRun: runId, event: 'first_model_token', elapsedMs: 50 });
+  assert.equal(summarize(scopedVoiceTelemetry(state, ref)).firstTokenMs, 30);
+  assert.equal(scopedVoiceTelemetry(state, null).timings.length, 0);
+});
+
+test('run-bound native receipts expose templates, caps, and distinct native delta timing', () => {
+  const ref = { taskId: 'c0b13130-1f91-4b89-a51a-11e23a2abcde', runId: 'b0b13130-1f91-4b89-a51a-11e23a2abcde' };
+  const template = { task_id: ref.taskId, event_type: 'task.template_answer',
+    metadata: { reservedRunId: ref.runId, answerSource: 'weather-fast-path', privateText: 'PRIVATE_SENTINEL' } };
+  const cap = { task_id: ref.taskId, event_type: 'task.native_projection', metadata: {
+    nativeSubmission: { runId: ref.runId, state: 'terminal' },
+    nativeOutcome: { runId: ref.runId, status: 'reply_observed', evidenceSource: 'foreground-cap' },
+    nativeTimings: { timeToFirstTextDeltaMs: 42, prompt: 'PRIVATE_SENTINEL' },
+  } };
+  const local = taskEvidence(ref, [template]);
+  assert.deepEqual(local, { status: 'observed', route: 'weather', foregroundCap: false, firstTextDeltaFromDispatchMs: null });
+  assert.deepEqual(taskEvidence(ref, [cap]),
+    { status: 'observed', route: null, foregroundCap: true, firstTextDeltaFromDispatchMs: 42 });
+  assert.equal(taskEvidence(ref, [template, cap]).status, 'conflicting_evidence');
+  assert.equal(taskEvidence(ref, [{ ...template, task_id: 'other' }]).status, 'unavailable');
+  assert.equal(taskEvidence(ref, [{ ...template, metadata: { ...template.metadata, reservedRunId: 'other' } }]).status, 'unavailable');
+  assert.equal(taskEvidence(ref, [{ ...cap, metadata: { ...cap.metadata,
+    nativeOutcome: { ...cap.metadata.nativeOutcome, runId: 'other' }, nativeTimings: {} } }]).foregroundCap, null);
+  assert.equal(taskEvidence(ref, [{ ...template, metadata: { ...template.metadata, answerSource: 'untrusted' } }]).route, null);
+  assert.doesNotMatch(JSON.stringify([local, taskEvidence(ref, [cap])]), /PRIVATE_SENTINEL/);
+});
+
+test('native event reads surface HTTP and malformed responses without inventing evidence', async () => {
+  const ref = { taskId: 'c0b13130-1f91-4b89-a51a-11e23a2abcde', runId: 'b0b13130-1f91-4b89-a51a-11e23a2abcde' };
+  let called = false;
+  const api = { get: async (url, opts) => {
+    called = true;
+    assert.equal(url, `https://test.invalid/api/frost/tasks/${ref.taskId}/events`);
+    assert.equal(opts.maxRedirects, 0);
+    return { ok: () => false, status: () => 403 };
+  } };
+  assert.equal((await readTaskEvidence(api, 'https://test.invalid', { ...ref, taskId: '../other' })).status, 'invalid_evidence');
+  assert.equal(called, false);
+  assert.deepEqual(await readTaskEvidence(api, 'https://test.invalid', ref), {
+    status: 'request_failed', httpStatus: 403, route: null, foregroundCap: null, firstTextDeltaFromDispatchMs: null,
+  });
+  api.get = async () => ({ ok: () => true, json: async () => ({ events: 'bad' }) });
+  assert.equal((await readTaskEvidence(api, 'https://test.invalid', ref)).status, 'invalid_evidence');
+});
+
+test('anonymous timing events cannot be attributed to a turn', () => {
+  const result = summarize({ timings: [{ event: 'transcript_ready', elapsedMs: 1 },
+    { event: 'first_model_token', elapsedMs: 2 }],
+  audio: [{ item: 'ack', event: 'playback-started', elapsedMs: 1 }] });
+  assert.equal(result.firstTokenMs, null);
+  assert.equal(result.ackMs, null);
+});
+
+test('multiple transcript completions are ambiguous, even when their text matches', () => {
+  const frame = { type: 'conversation.item.input_audio_transcription.completed', transcript: 'Hello' };
+  assert.equal(summarize({ frames: [frame, frame] }).transcript, null);
 });

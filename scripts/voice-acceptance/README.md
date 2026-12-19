@@ -33,10 +33,20 @@ The report includes only actual exposed telemetry; `null` means unverified.
 Client timing values are relative to the transcript milestone, and a negative
 acknowledgement value means playback started before it. Realtime response
 text/audio frames are not mistaken for first model token or audio playback.
-An observed generic request path is not a verified agent route.
+Voice timing and acknowledgement measurements require a uniquely matched
+native task and the same client turn ID; a model-token event must also match
+the native run ID. Multiple transcript completions are ambiguous. Missing
+correlation leaves these measurements unverified, including on realtime paths.
+An observed generic request path is not a verified agent route. For a uniquely
+matched native task, the harness also reads its authenticated event records:
+run-correlated template receipts identify the local route, and a correlated
+foreground-cap receipt identifies a cap hit. A native first-text-delta
+measurement is reported separately from first-token latency because its
+baseline is native dispatch, not transcript arrival.
 
-**Not an acceptance gate yet:** speaker identities, actual route, cap status,
-data correctness, and forced-failure fallback are not verified. The runner
+**Not an acceptance gate yet:** speaker identities, native model routes, cap
+status without a matching receipt, data correctness, and forced-failure
+fallback are not verified. The runner
 always exits nonzero, even after producing a report. A timeout or missing
 telemetry is not a pass. Capturing the full requested measurements requires
 additional reliable runtime evidence and real end-to-end validation.
