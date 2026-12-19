@@ -4617,20 +4617,20 @@ async function httpTurnFixture(options = {}) {
       assert.strictEqual(answer.text, 'Volgens Keeper: "The office is painted blue."');
       assert.strictEqual(answer.answerSource, 'keeper-recall-template');
       assert.strictEqual(answer.nativeSubmission.state, 'not_submitted');
-      assert.strictEqual(calls, 0);
+      assert.strictEqual(calls, agent === 'frost-voice' ? 0 : 1);
       const weather = await adapter.startNativeTurn({ ...task, objective: 'weather now' });
-      assert.strictEqual(weather.text, 'Weather unavailable.');
-      assert.strictEqual(weather.answerSource, 'weather-fast-path');
-      assert.strictEqual(calls, 0);
+      assert.strictEqual(weather.text, agent === 'frost-voice' ? 'Native' : 'Weather unavailable.');
+      assert.strictEqual(weather.answerSource, agent === 'frost-voice' ? undefined : 'weather-fast-path');
+      assert.strictEqual(calls, 1);
     }
     rows = [{ ...planted, similarity: 0.6 }];
     assert.strictEqual((await adapter.startNativeTurn(taskFor('frost-mind'))).text, 'Synthesized');
-    assert.strictEqual(calls, 1);
+    assert.strictEqual(calls, 2);
     rows = [{ ...planted, similarity: 0.3 }];
     const empty = await adapter.startNativeTurn(taskFor('frost-mind'));
     assert.strictEqual(empty.text, "I don't know");
     assert.strictEqual(empty.answerSource, 'keeper-recall-unknown');
-    assert.strictEqual(calls, 1);
+    assert.strictEqual(calls, 2);
     const unavailable = await createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
     }).startNativeTurn(taskFor('frost-mind'));
@@ -4647,7 +4647,7 @@ async function httpTurnFixture(options = {}) {
     ]) await adapter.startNativeTurn(task);
     assert.strictEqual(searchCalls, priorSearch);
     assert.strictEqual(weatherCalls, priorWeather);
-    assert.strictEqual(calls, 6);
+    assert.strictEqual(calls, 7);
   });
 
   await check('exact Keeper fact answers legacy and bound native Chat without model calls', async () => {
@@ -4726,12 +4726,12 @@ async function httpTurnFixture(options = {}) {
       ...task.repository_context.nativeAgent, agentId: 'frost-voice', sessionKey: 'agent:frost-voice:fixture',
     } } };
     assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Gaat het morgen regenen?' })).answerSource,
-      'weather-fast-path');
+      undefined);
     assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Hoe laat is het?' })).answerSource,
       'clock-fast-path');
     household = true;
     assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: 'Gaat het morgen regenen?' })).text, 'Household');
-    assert.strictEqual(models, 0);
+    assert.strictEqual(models, 1);
   });
 
   await check('Keeper retrieval exceeding the overall deadline answers I don\'t know without a model turn', async () => {

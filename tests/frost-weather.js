@@ -287,6 +287,48 @@ async function fastPathCases() {
     assert.equal(await run(phrase), null, phrase);
   }
   assert.equal(calls, 20);
+  const eveningPayload = structuredClone(forecastPayload);
+  eveningPayload.hourly = {
+    time: Array.from({ length: 6 }, (_, index) => `2026-09-25T${18 + index}:00`),
+    temperature_2m: [15, 14, 12, 11, 10, 9],
+    precipitation_probability: [10, 20, 40, 60, 30, 0],
+    weather_code: [2, 2, 3, 61, 3, 0],
+    is_day: [1, 1, 0, 0, 0, 0],
+  };
+  const evening = normalizeForecastPayload(eveningPayload, configured);
+  const english = createWeatherFastPath({
+    loadForecast: async () => evening, logger: { warn() {} },
+    now: () => new Date('2026-09-25T15:00:00Z'),
+  });
+  for (const phrase of ["Hey Frost, could you please tell me what is tomorrow's forecast, please?",
+    "What's the forecast for tomorrow?", 'What will the weather be like tomorrow?',
+    "What's the weather going to be like tomorrow?"]) {
+    assert.match((await english(phrase)).text, /9 to 15 °C.*30%/, phrase);
+  }
+  assert.match((await english('Should I bring an umbrella tomorrow?')).text, /30%.*may not be necessary/);
+  assert.match((await english('Do I need an umbrella today?')).text, /20%/);
+  assert.match((await english('Hey Frost, is it going to be cold tonight please?')).text,
+    /18:00 to midnight.*9 to 15 °C.*60%/);
+  const later = createWeatherFastPath({
+    loadForecast: async () => evening, logger: { warn() {} },
+    now: () => new Date('2026-09-25T19:15:00Z'),
+  });
+  assert.match((await later('How cold will it be tonight?')).text, /21:00 to midnight.*9 to 11 °C.*60%/);
+  for (const phrase of ['What is the temperature in the office?', 'Is the office going to be cold tonight?',
+    'Should I bring an umbrella in London tomorrow?', 'What is the weather and time?']) {
+    assert.equal(await english(phrase), null, phrase);
+  }
+  const missingEvening = createWeatherFastPath({
+    loadForecast: async () => ({ ...evening, eveningHours: evening.eveningHours.slice(1) }),
+    now: () => new Date('2026-09-25T15:00:00Z'), logger: { warn() {} },
+  });
+  assert.match((await missingEvening('Will it be cold tonight?')).text, /cannot check/);
+  const rainy = createWeatherFastPath({
+    loadForecast: async () => ({ ...evening, days: evening.days.map((day, i) =>
+      i === 1 ? { ...day, precipitationPercent: 80 } : day) }),
+    now: () => new Date('2026-09-25T15:00:00Z'), logger: { warn() {} },
+  });
+  assert.match((await rainy('Do I need an umbrella tomorrow?')).text, /80%.*advisable/);
   const missingTomorrow = createWeatherFastPath({
     loadForecast: async () => ({ ...forecast, days: [] }), logger: { warn() {} },
     now: () => new Date('2026-09-25T20:15:00Z'),
