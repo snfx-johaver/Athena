@@ -67,6 +67,17 @@ correlation leaves these measurements unverified, including on realtime paths.
 Attribution is checked again after browser-context cleanup; an ambiguous or
 changed transcript or task leaves route, terminal, answer text and correlated
 timings unverified rather than attaching earlier evidence to a later result.
+The browser's own task-recovery reads can supply `taskResultText` only when a
+terminal snapshot matches the unique task and native run. `taskResultStatus`
+reports unavailable, invalid, conflicting or mismatched evidence rather than
+guessing. This is the task's stored result, not proof it was displayed or
+spoken; `finalText` remains null because unrelated assistant messages cannot
+be safely attributed from their order in the page. A terminal status also
+requires the matching snapshot and request-path completion to agree.
+`requestPathTotalMs`, when present, is the client wall-clock interval from
+request-path creation to terminal update for that task. It is not a typed
+first-token or audible-playback measurement. Paths without task IDs, repeated
+terminal updates, direct-chat turns and missing snapshots remain unverified.
 An observed generic request path is not a verified agent route. For a uniquely
 matched native task, the harness also reads its authenticated event records:
 run-correlated template receipts identify the local route, and a correlated
