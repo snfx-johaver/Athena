@@ -64,6 +64,15 @@ Voice timing and acknowledgement measurements require a uniquely matched
 native task and the same client turn ID; a model-token event must also match
 the native run ID. Multiple transcript completions are ambiguous. Missing
 correlation leaves these measurements unverified, including on realtime paths.
+`observedTranscriptCompletionCount` counts recognized realtime completion
+frames and successful voice transcription responses containing text, including
+empty text; `observedNonemptyTranscriptCount` counts only nonblank transcripts.
+`transcriptEvidenceStatus` is `missing`, `unique`, or `ambiguous` according to
+the nonempty count; `incomplete` marks interrupted or recorded failed evidence
+collection, and typed turns use `not_applicable`. These are observations, not
+proof that all completions were captured or that a unique transcript matches a
+task. Source or frame parsing can prevent observation without a recorded
+failure, and no status identifies why voice input was missed.
 Attribution is checked again after browser-context cleanup; an ambiguous or
 changed transcript or task leaves route, terminal, answer text and correlated
 timings unverified rather than attaching earlier evidence to a later result.

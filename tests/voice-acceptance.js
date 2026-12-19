@@ -313,9 +313,26 @@ test('anonymous timing events cannot be attributed to a turn', () => {
   assert.equal(result.ackMs, null);
 });
 
-test('multiple transcript completions are ambiguous, even when their text matches', () => {
+test('transcript completion diagnostics distinguish absent, empty, unique and ambiguous evidence', () => {
   const frame = { type: 'conversation.item.input_audio_transcription.completed', transcript: 'Hello' };
-  assert.equal(summarize({ frames: [frame, frame] }).transcript, null);
+  const empty = { ...frame, transcript: '' };
+  for (const [frames, count, nonempty, status, transcript] of [
+    [[], 0, 0, 'missing', null],
+    [[empty], 1, 0, 'missing', null],
+    [[frame], 1, 1, 'unique', 'Hello'],
+    [[frame, empty], 2, 1, 'unique', 'Hello'],
+    [[frame, frame], 2, 2, 'ambiguous', null],
+    [[frame, { ...frame, transcript: 'Different' }], 2, 2, 'ambiguous', null],
+  ]) {
+    const result = summarize({ frames });
+    assert.equal(result.observedTranscriptCompletionCount, count);
+    assert.equal(result.observedNonemptyTranscriptCount, nonempty);
+    assert.equal(result.transcriptEvidenceStatus, status);
+    assert.equal(result.transcript, transcript);
+  }
+  const secret = 'PRIVATE_TRANSCRIPT_SENTINEL';
+  const ambiguous = summarize({ frames: [{ ...frame, transcript: secret }, { ...frame, transcript: secret }] });
+  assert.doesNotMatch(JSON.stringify(ambiguous), /PRIVATE_TRANSCRIPT_SENTINEL/);
 });
 
 test('body collection has a deadline and drains work added while awaiting', async () => {
@@ -342,7 +359,7 @@ test('final voice attribution includes late transcripts and task responses befor
   const runId = 'b0b13130-1f91-4b89-a51a-11e23a2abcde';
   const taskId = 'c0b13130-1f91-4b89-a51a-11e23a2abcde';
   const taskBody = { task: { id: taskId, repository_context: { nativeAgent: { runId } } } };
-  for (const scenario of ['late-render', 'late-transcript', 'close-transcript', 'close-snapshot',
+  for (const scenario of ['late-render', 'late-transcript', 'late-empty', 'close-transcript', 'close-snapshot',
     'late-task', 'late-body-failure', 'late-request', 'failed-request', 'close-failure', 'unique']) {
     const page = new EventEmitter();
     const state = { paths: [{ surface: 'voice', request: 'Hello', route: 'direct-chat', status: 'completed' }],
@@ -379,10 +396,10 @@ test('final voice attribution includes late transcripts and task responses befor
     const context = {
       grantPermissions: async () => {}, newPage: async () => page,
       request: { get: async () => {
-        if (['late-render', 'late-transcript', 'late-task', 'late-body-failure'].includes(scenario)) {
+        if (['late-render', 'late-transcript', 'late-empty', 'late-task', 'late-body-failure'].includes(scenario)) {
           const late = new Promise((resolve, reject) => {
             releaseLate = () => scenario === 'late-body-failure' ? reject(new Error('private'))
-              : resolve(scenario === 'late-task' ? taskBody : { text: 'Another phrase' });
+              : resolve(scenario === 'late-task' ? taskBody : { text: scenario === 'late-empty' ? '' : 'Another phrase' });
           });
           if (scenario === 'late-task') response('/api/frost/tasks', { objective: 'Hello', surface: 'voice', turnId }, late);
           else response('/api/ai/transcribe', { source: 'frost-voice' }, late);
@@ -423,7 +440,12 @@ test('final voice attribution includes late transcripts and task responses befor
     }
     assert.equal(closed, true, scenario);
     assert.equal(result.pass, null, scenario);
-    if (scenario === 'unique') {
+    const ambiguous = ['late-render', 'late-transcript', 'close-transcript', 'late-request'].includes(scenario);
+    const incomplete = ['late-body-failure', 'failed-request', 'close-failure'].includes(scenario);
+    assert.equal(result.observedTranscriptCompletionCount, ambiguous || scenario === 'late-empty' ? 2 : 1, scenario);
+    assert.equal(result.observedNonemptyTranscriptCount, ambiguous ? 2 : 1, scenario);
+    assert.equal(result.transcriptEvidenceStatus, incomplete ? 'incomplete' : ambiguous ? 'ambiguous' : 'unique', scenario);
+    if (scenario === 'unique' || scenario === 'late-empty') {
       assert.equal(result.transcript, 'Hello');
       assert.equal(result.route, 'clock');
       assert.equal(result.terminal, 'completed');
@@ -497,6 +519,7 @@ test('typed native clock fast path reads its task result rather than unrelated r
     assert.equal(result.observedPath, ['native', 'wrong-run', 'wrong-id', 'missing-snapshot'].includes(scenario) ? 'agent-task' : null, scenario);
     assert.doesNotMatch(JSON.stringify(result), /Unrelated progress/);
     assert.equal(result.pass, null, scenario);
+    assert.equal(result.transcriptEvidenceStatus, 'not_applicable', scenario);
   }
 });
 
@@ -531,7 +554,9 @@ test('response-body rejection is handled immediately even before a browser timeo
     observe({ newContext: async () => context }, 'https://test.invalid', {}, process.argv[1], 'private')
       .then(() => { throw new Error('expected failure'); }, error => {
         if (error.name !== 'TimeoutError' || error.observation.bodyReadFailures !== 1
-            || error.observation.pass !== null || !closed) process.exitCode = 2;
+            || error.observation.pass !== null || !closed
+            || error.observation.transcriptEvidenceStatus !== (process.argv[1] === 'voice'
+              ? 'incomplete' : 'not_applicable')) process.exitCode = 2;
       });
   `;
   for (const mode of ['voice', 'typed']) {

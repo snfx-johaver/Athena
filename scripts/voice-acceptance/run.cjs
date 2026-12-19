@@ -396,6 +396,7 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
       if (observationError?.observation) {
         const partial = summarize({ frames });
         observationError.observation = { ...partial, terminal: null, finalText: null,
+          transcriptEvidenceStatus: mode === 'voice' ? 'incomplete' : 'not_applicable',
           taskEvidenceStatus: 'interrupted', ...(mode === 'voice' ? { voiceStartObserved } : {}),
           bodyReadFailures, evidenceRequestFailures, evidenceIncomplete };
       }
@@ -419,7 +420,11 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
       : bodyReadFailures ? 'body_read_failed' : evidenceRequestFailures ? 'evidence_request_failed' : 'uncorrelated',
     route: null, foregroundCap: null, firstTextDeltaFromDispatchMs: null,
   };
-  const finalObservation = { ...result, route: evidence.route, foregroundCap: evidence.foregroundCap,
+  const finalObservation = { ...result,
+    transcriptEvidenceStatus: mode !== 'voice' ? 'not_applicable'
+      : contextCloseError || evidenceIncomplete || bodyReadFailures || evidenceRequestFailures
+        ? 'incomplete' : result.transcriptEvidenceStatus,
+    route: evidence.route, foregroundCap: evidence.foregroundCap,
     firstTextDeltaFromDispatchMs: evidence.firstTextDeltaFromDispatchMs,
     ...(mode === 'voice' ? { ttsHttp: ttsHttpEvidence(attributed ? reference : null, ttsRequests),
       correlation: attributed ? { turnId: reference.turnId, nativeRunId: reference.runId, taskId: reference.taskId } : null,

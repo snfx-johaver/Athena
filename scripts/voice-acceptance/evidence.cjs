@@ -130,8 +130,8 @@ function taskEvidence(reference, events) {
 
 function summarize({ timings = [], audio = [], paths = [], frames = [] }) {
   const path = paths.find(item => typeof item.route === 'string') || null;
-  const transcripts = frames.filter(item => item.type === 'conversation.item.input_audio_transcription.completed'
-    && typeof item.transcript === 'string' && item.transcript.trim());
+  const completions = frames.filter(item => item.type === 'conversation.item.input_audio_transcription.completed');
+  const transcripts = completions.filter(item => typeof item.transcript === 'string' && item.transcript.trim());
   const audioStart = audio.find(item => item.item === 'ack' && item.event === 'playback-started');
   const ready = timings.find(item => item.event === 'transcript_ready' && typeof item.turn === 'string'
     && item.turn && Number.isFinite(item.elapsedMs));
@@ -141,6 +141,9 @@ function summarize({ timings = [], audio = [], paths = [], frames = [] }) {
     ? Math.round(audioStart.elapsedMs - ready.elapsedMs) : null;
   return {
     transcript: transcripts.length === 1 ? transcripts[0].transcript : null,
+    observedTranscriptCompletionCount: completions.length,
+    observedNonemptyTranscriptCount: transcripts.length,
+    transcriptEvidenceStatus: transcripts.length === 0 ? 'missing' : transcripts.length === 1 ? 'unique' : 'ambiguous',
     route: null,
     observedPath: path?.route || null,
     ackMs,
