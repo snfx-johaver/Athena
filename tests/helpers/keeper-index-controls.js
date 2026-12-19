@@ -28,11 +28,15 @@ async function keeperIndexControls(pool) {
   }
   await pool.query(`INSERT INTO keeper.identities(owner,namespace,source_key,entity_id,observed_at)
     VALUES($1,'athena:content','hidden-index-fixture',$2,now())`, [owner, hidden]);
-  let onQuery = () => {};
+  let onQuery = () => {}, simulateSearch = false;
   const query = async (sql, params) => {
     await onQuery(sql, params);
     if (sql.includes('FROM pg_extension')) return { rows: [{ extname: 'vector', nspname: 'public' }] };
-    if (sql.includes('OPERATOR(public.<=>)')) return { rows: [] };
+    if (sql.includes('OPERATOR(public.<=>)')) {
+      if (!simulateSearch) return { rows: [] };
+      sql = sql.replaceAll('e.embedding OPERATOR(public.<=>) $4::public.vector',
+        '((e.embedding->>0)::double precision + 0 * jsonb_array_length($4::jsonb))');
+    }
     if (sql.includes('INSERT INTO keeper.revision_embeddings')) {
       assert(sql.includes('$4::public.vector'), 'the canonical indexer owns vector writes');
       sql = sql.replace('$4::public.vector', '$4::jsonb');
@@ -233,12 +237,15 @@ async function keeperIndexControls(pool) {
     assert.throws(() => keeperEmbeddingTarget({ ...env, KEEPER_EMBEDDING_TARGET_DIMENSIONS: '3x' }), /configuration_invalid/);
     await pool.query("CREATE TEMP TABLE embeddings (content text); INSERT INTO embeddings VALUES ('site fixture')");
     let ownerLocked = false;
-    let searchIdentity;
+    let searchIdentity, candidateIds;
     onQuery = (sql, params) => {
       if (sql === 'BEGIN') ownerLocked = false;
       if (sql === 'SELECT owner FROM keeper.owners WHERE owner=$1 FOR UPDATE') ownerLocked = true;
       if (sql === 'COMMIT' || sql === 'ROLLBACK') ownerLocked = false;
-      if (sql.includes('OPERATOR(public.<=>)')) searchIdentity = params[1];
+      if (sql.includes('OPERATOR(public.<=>)')) {
+        searchIdentity = params[1];
+        candidateIds = params[6];
+      }
       assert(!/^\s*(DELETE FROM|UPDATE|INSERT INTO)\s+(public\.)?embeddings\b/i.test(sql),
         'Keeper staging must never mutate Site RAG embeddings');
     };
@@ -252,8 +259,29 @@ async function keeperIndexControls(pool) {
     assert.deepEqual({ embedding: retained.embedding, content_sha256: retained.content_sha256 }, legacy.rows[0]);
     assert(stagedRows.rows.some(row => row.embedding_model === config.indexIdentity));
     onEmbed = async () => {};
-    await service.search(owner, { query: 'fixture' });
+    const hiddenSearchId = await observation({ entity: hidden });
+    const otherSearchId = await observation();
+    const searchRows = (await pool.query(`SELECT o.*,r.* FROM keeper.observations o JOIN keeper.revisions r
+      ON r.owner=o.owner AND r.observation_id=o.id AND r.revision=o.revision
+      WHERE o.owner=$1 AND o.id=ANY($2::uuid[])`, [owner, [hiddenSearchId, otherSearchId]])).rows;
+    await pool.query(`INSERT INTO keeper.revision_embeddings
+      (owner,observation_id,revision,embedding,embedding_model,embedding_dimensions,content_sha256)
+      VALUES ($1,$2,1,'[0,1,1]',$4,3,$5),($1,$3,1,'[0.1,1,1]',$4,3,$6)`,
+    [owner, hiddenSearchId, otherSearchId, config.indexIdentity,
+      fingerprint(revisionContent(searchRows.find(row => row.id === hiddenSearchId))),
+      fingerprint(revisionContent(searchRows.find(row => row.id === otherSearchId)))]);
+    simulateSearch = true;
+    const scopedSearch = await service.search(owner, { query: 'fixture', limit: 1 });
+    simulateSearch = false;
     assert.equal(searchIdentity, config.indexIdentity, 'target searches use the staged identity, not the provider model');
+    assert.deepEqual([...candidateIds].sort(), [stagedId, hiddenSearchId, otherSearchId].sort(),
+      'visibility sees all current vectors, including denied and lower-ranked candidates');
+    assert.deepEqual(scopedSearch.results.map(row => row.id), [otherSearchId],
+      'denied nearer vectors cannot crowd out a visible lower-ranked result');
+    await pool.query('DELETE FROM keeper.revision_embeddings WHERE owner=$1 AND observation_id=ANY($2::uuid[])',
+      [owner, [hiddenSearchId, otherSearchId]]);
+    await pool.query("UPDATE keeper.revisions SET status='retracted' WHERE owner=$1 AND observation_id=ANY($2::uuid[])",
+      [owner, [hiddenSearchId, otherSearchId]]);
     const competingId = await observation();
     const callsBeforeCompeting = calls;
     let injected = false;

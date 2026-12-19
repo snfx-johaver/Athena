@@ -64,8 +64,12 @@ async function semanticControls(client) {
     { key: 'zero-support', ...base, category: 'pattern', identity: 'absent', support_threshold: 0 },
   ]);
   const normal = ['channel', 'conversation', 'address', 'pattern', 'address-conversation-fallback', 'zero-support'];
+  const scopedKeys = ['channel', 'pattern', 'threshold-four', 'wrong-source', 'foreign-owner'];
+  const scope = { entityIds: scopedKeys.map(key => ids[key]), observationIds: [] };
   async function expect(keys, reason) {
     assert.deepEqual((await graphVisibility(client, owner)).sort(), keys.map(key => ids[key]).sort(), reason);
+    assert.deepEqual((await graphVisibility(client, owner, scope)).sort(),
+      keys.filter(key => scopedKeys.includes(key)).map(key => ids[key]).sort(), `scoped: ${reason}`);
   }
   await expect(normal, 'exact corpus owner differs from Keeper owner; duplicate participant roles never inflate support');
   assert.deepEqual(await graphVisibility(client, owner + '-other'), [], 'Keeper observations remain exact-owner scoped');
@@ -139,6 +143,36 @@ async function runKeeperVisibilityControls(pool) {
     assert.equal(visible.length, 120, 'paused connected acquisition and unknown retention retain all exact-source proofs');
     assert(elapsed < 5000, `166000 retained messages / 118 patterns exceeded the unchanged five-second budget: ${elapsed.toFixed(0)}ms`);
     console.log(`Keeper visibility fixture: 166000 retained messages / 118 patterns in ${elapsed.toFixed(0)}ms (five-second budget).`);
+    const scopedStart = performance.now();
+    const scoped = await graphVisibility(client, owner, { entityIds: [visible.at(-1)], observationIds: [] });
+    const scopedElapsed = performance.now() - scopedStart;
+    assert.deepEqual(scoped, [visible.at(-1)], 'one candidate retains the same live visibility');
+    console.log(`Keeper scoped visibility: ${scoped.length} of ${visible.length} metadata results in ${scopedElapsed.toFixed(0)}ms.`);
+    const explain = async scope => {
+      let plan;
+      const instrumented = { query: async (sql, params) => {
+        if (sql.startsWith('SELECT o.entity_id FROM keeper.observations')) {
+          plan = (await client.query(`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`, params)).rows[0]['QUERY PLAN'][0].Plan;
+        }
+        return client.query(sql, params);
+      } };
+      await graphVisibility(instrumented, owner, scope);
+      return plan;
+    };
+    const fullPlan = await explain();
+    const scopedPlan = await explain({ entityIds: [visible.at(-1)], observationIds: [] });
+    const supportLoops = plan => {
+      if (plan['Subplan Name'] === 'SubPlan 1' && plan['Node Type'] === 'Aggregate') return plan['Actual Loops'];
+      for (const child of plan.Plans || []) {
+        const found = supportLoops(child);
+        if (found !== undefined) return found;
+      }
+      return undefined;
+    };
+    const fullLoops = supportLoops(fullPlan), scopedLoops = supportLoops(scopedPlan);
+    assert.equal(fullLoops, 118, 'control must execute each pattern support check');
+    assert.equal(scopedLoops, 1, 'scoped query executes only the candidate support check');
+    console.log(`Keeper visibility executor: ${fullLoops} versus ${scopedLoops} pattern support checks.`);
     await semanticControls(client);
     console.log('Keeper visibility semantics: exact source/owner/conversation/identity, distinct support, withdrawal/restoration and paused acquisition passed.');
   } finally {
