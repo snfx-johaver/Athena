@@ -92,6 +92,13 @@ async function main() {
   }
   assert.match(persona.simpleReply('Who are you?'), /cognitive partner and virtual Council lead/);
   assert.equal(persona.simpleCommandKind('What is the time and weather?'), null);
+  const { greetingTemplate } = require('../lib/frostGreetingTemplate');
+  for (const text of ['Hello, uh', 'HEY FROST, erm, HELLO!', 'Ok Frost, um, hello']) {
+    assert.equal(greetingTemplate(text), 'Hello!', text);
+  }
+  for (const text of ['Hello, uh, turn on the light', 'Hello? Turn on the light', 'Hello, not now']) {
+    assert.equal(greetingTemplate(text), null, text);
+  }
 
   for (const text of phrases) {
     for (const surface of ['text', 'voice']) {
