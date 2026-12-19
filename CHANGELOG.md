@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.9](https://github.com/snfx-johaver/Athena/compare/v5.128.8...v5.128.9) (2026-12-19)
+
+
+### Fixed
+
+* route calendar reads through Frost Mind ([#859](https://github.com/snfx-johaver/Athena/issues/859)) ([4b9d878](https://github.com/snfx-johaver/Athena/commit/4b9d8780f92e2ec1c8fef33a1edc7df1d411c27a))
+
 ## [5.128.8](https://github.com/snfx-johaver/Athena/compare/v5.128.7...v5.128.8) (2026-12-19)
 
 
