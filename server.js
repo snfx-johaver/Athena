@@ -8783,8 +8783,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   keepalive.unref?.();
   let recallStatus = 'not_recalled';
   let routePreDispatchMs = null;
+  const recallDecision = safeRecallDiagnostic(recall?.diagnostic);
   const logServerChatTiming = (details = {}) => {
-    if (measurementPosition > 3) return;
+    if (measurementPosition > 3 && !recallDecision) return;
     try {
       const nativeTimings = details.nativeTimings || null;
       const providerProcessingMs = nativeTimings?.providerProcessingMs;
@@ -8793,7 +8794,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         unit: 'ms',
         appVersion: pkg.version,
         turn: runId,
-        measurementPosition,
+        measurementPosition: measurementPosition <= 3 ? measurementPosition : null,
         firstThree: measurementPosition <= 3,
         nativeToStartingModelMs: Number.isFinite(nativeTimings?.providerStartMs)
           ? nativeTimings.providerStartMs : null,
@@ -8802,7 +8803,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         routeMs: Math.max(0, Math.round(Date.now() - routeStartedAt)),
         recall: { turn: recallTurn, status: recallStatus,
           elapsedMs: Number.isFinite(recallElapsedMs) ? recallElapsedMs : null,
-          decision: safeRecallDiagnostic(recall?.diagnostic) },
+          decision: recallDecision },
         promptEval: { status: 'unavailable',
           reason: 'native_gateway_contract_does_not_report_separate_prompt_eval',
           correlation: 'requires_controlled_single_inference_window_with_llama_logs' },
@@ -8823,7 +8824,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         clock: 'server',
         appVersion: pkg.version,
         turn: runId,
-        measurementPosition,
+        measurementPosition: measurementPosition <= 3 ? measurementPosition : null,
         status: 'instrumentation_failed',
         reason: 'timing_record_not_available',
       }));

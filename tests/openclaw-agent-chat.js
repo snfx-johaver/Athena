@@ -4460,6 +4460,31 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(appLocals.serverChatMeasurementTurn, 4);
   });
 
+  await check('Keeper decision after the first three turns retains its own timing record', async () => {
+    const appLocals = {};
+    for (let position = 1; position <= 4; position++) {
+      const ordinary = await httpTurnFixture({ prompt: 'Hallo', appLocals });
+      assert.strictEqual(ordinary.timingLogs.length, position <= 3 ? 1 : 0);
+    }
+    const outcome = await httpTurnFixture({
+      prompt: 'What do you remember about the secretgarden?',
+      appLocals,
+      keeperSearch: async () => ({ engine: 'pgvector', retrieval: 'semantic', results: [
+        { predicate: 'secretpredicate', value: 'secretgarden value', similarity: 0.7 },
+      ] }),
+    });
+    assert.strictEqual(outcome.calls.length, 1);
+    assert.match(outcome.output, /measured reply/);
+    assert.strictEqual(outcome.timingLogs.length, 1);
+    assert.strictEqual(outcome.timingLogs[0].measurementPosition, null);
+    assert.strictEqual(outcome.timingLogs[0].firstThree, false);
+    assert.strictEqual(outcome.timingLogs[0].recall.decision.reason, 'low_confidence');
+    assert.doesNotMatch(JSON.stringify(outcome.timingLogs), /secretgarden|secretpredicate/);
+    assert.strictEqual(appLocals.serverChatMeasurementTurn, 4);
+    const later = await httpTurnFixture({ prompt: 'Hallo', appLocals });
+    assert.strictEqual(later.timingLogs.length, 0);
+  });
+
   for (const status of ['empty', 'timeout', 'unavailable', 'busy']) {
     await check(`Keeper ${status} recall returns deterministic I don't know without a model turn`, async () => {
       const outcome = await httpTurnFixture({
