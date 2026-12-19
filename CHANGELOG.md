@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.6](https://github.com/snfx-johaver/Athena/compare/v5.128.5...v5.128.6) (2026-12-19)
+
+
+### Fixed
+
+* route weather requests with filler words ([#853](https://github.com/snfx-johaver/Athena/issues/853)) ([f63e579](https://github.com/snfx-johaver/Athena/commit/f63e57987b3017bc4a68a94079bd54e7e2c97a75))
+
 ## [5.128.5](https://github.com/snfx-johaver/Athena/compare/v5.128.4...v5.128.5) (2026-12-19)
 
 
