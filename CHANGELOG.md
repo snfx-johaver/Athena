@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.5](https://github.com/snfx-johaver/Athena/compare/v5.128.4...v5.128.5) (2026-12-19)
+
+
+### Fixed
+
+* preserve voice acceptance evidence on browser failures ([#852](https://github.com/snfx-johaver/Athena/issues/852)) ([23d6ec2](https://github.com/snfx-johaver/Athena/commit/23d6ec22513640f38b79fc7eb61d98d757a0df0f))
+
 ## [5.128.4](https://github.com/snfx-johaver/Athena/compare/v5.128.3...v5.128.4) (2026-12-19)
 
 
