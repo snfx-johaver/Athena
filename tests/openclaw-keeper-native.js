@@ -30,7 +30,7 @@ async function main() {
     'keeper_graph_traverse', 'keeper_semantic_search',
     'keeper_board_snapshot', 'keeper_board_publish',
     'keeper_discovery_next', 'keeper_discovery_complete',
-    'keeper_memory_review_propose',
+    'keeper_memory_review_propose', 'keeper_turn_propose',
     'keeper_knowledge_project',
     'keeper_inventory_reconcile',
     'keeper_entity_resolve', 'keeper_observation_write', 'keeper_state_write', 'keeper_semantic_index',
@@ -274,7 +274,7 @@ async function main() {
         kind: 'preference', claim: 'Keep proposals out of facts until reviewed.',
         evidence: [{ path: 'memory/2026-12-18.md', start_line: 1, end_line: 1,
           quote: 'Keep proposals out of facts until reviewed.' }],
-      }] } };
+      }] }, keeper_turn_propose: { claim: 'The fixture project prefers blue.', confidence: 0.8 } };
       const prepare = (tool, input, extra = {}) => tool.prepareBeforeToolCallParams(input, {
         toolCallId: 'discovery-call', hookContext, ...extra,
       });

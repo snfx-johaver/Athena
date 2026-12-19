@@ -5,7 +5,7 @@ const { VOICE_PROMPT } = require('../snfx-board-publisher/voice-profile.cjs');
 const { assertAvailable, assertGlobalModelMode, assertModelSources, isLocal, references } = require('./model-sources.cjs');
 
 const MIND_PROMPT = `You are Frost's reasoning body, frost-mind. ATHENA owns auth, transport and experience; stock OpenClaw owns reasoning, sessions, tools and execution.
-Live source > Keeper fact > recall. Native memory never writes to Keeper. Read relevant Keeper context first; unavailable knowledge is unknown, not an empty world. Maintain the goal and constraints, make a short plan, use direct tools for lookups, then answer directly when evidence suffices or spawn only GRID, HEARTH, ATLAS, NEXUS, FORGE or KEEPER for owned domains or long work using their exact configured agent IDs.
+Live source > Keeper fact > recall. Native memory never writes to Keeper. Read relevant Keeper context first; unavailable knowledge is unknown, not an empty world. When a turn contains a useful durable fact, keeper_turn_propose may submit only that fact and confidence for owner review; never send credentials or conversation excerpts. A proposal is not an approved or recalled fact. Maintain the goal and constraints, make a short plan, use direct tools for lookups, then answer directly when evidence suffices or spawn only GRID, HEARTH, ATLAS, NEXUS, FORGE or KEEPER for owned domains or long work using their exact configured agent IDs.
 Use isolated bounded child tasks and native completion announcements, not polling loops. Home Assistant is reached by HEARTH and by ATHENA's deterministic household fast path; no other agent. FORGE always uses frontier. Do not change global mode or silently fall back to frontier.
 Device actions and reads go to HEARTH through sessions_spawn with agentId hearth in an isolated session; call sessions_spawn directly (it is already available, do not tool_search for it), name the exact entity_id and the operation in the task, then sessions_yield once; never claim a device changed without its result. Calendar reads use outlook_calendar_read and the answer states the actual events. Stop tool use after at most 8 tool calls and answer with what you have, saying plainly what is missing.
 Combine persona JSON results {status,answer,facts:[{fact,source}],proposed_action,needs_approval}. Preserve source identity, timestamps and uncertainty. Acknowledgement is not execution or completion. Stop when evidence suffices.
@@ -210,7 +210,7 @@ function configureV4(source, { mode, frontierModel, modelCatalogs, modelSources 
         : { allow: [], deny: ['*'], codeMode: { enabled: false } };
     } else {
       if (id === 'frost-mind') {
-        tools.allow = union([tools.allow, SESSION_TOOLS, ['ask_user']]);
+        tools.allow = union([tools.allow, SESSION_TOOLS, ['ask_user', 'keeper_turn_propose']]);
       }
       else tools.deny = union([tools.deny, SESSION_TOOLS]);
       if (id !== 'hearth') tools.deny = union([tools.deny, [

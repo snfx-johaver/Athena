@@ -18,6 +18,7 @@
       "keeper_discovery_next",
       "keeper_discovery_complete",
       "keeper_memory_review_propose",
+      "keeper_turn_propose",
       "keeper_knowledge_project",
       "keeper_inventory_reconcile",
       "keeper_entity_resolve",

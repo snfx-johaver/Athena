@@ -1643,6 +1643,7 @@ snfx-online/
     keeperKnowledgeProjection.js Stock Knowledge vocabulary, source identity and explicit relationship reconciliation
     keeperLockDiagnostics.js Bounded privacy-safe Keeper transaction diagnostics
     keeperMemoryReview.js     Bounded memory proposals and owner review decisions
+    keeperTurnProposals.js    Native turn proposal storage without fact writes
     keeperNativeRouter.js     Native Keeper routes
     keeperOntology.js         Keeper ontology
     keeperRouter.js           Keeper routes
@@ -2121,6 +2122,8 @@ snfx-online/
     keeper-native-unifi-refresh-postgres.js Disposable native UniFi refresh
     keeper-native.js        Native Keeper integration
     keeper-native-package.js Isolated complete Keeper import and rejecting old-package dependency control
+    keeper-turn-proposals.js Native turn proposal isolation and validation controls
+    keeper-review-ui.js     Owner review controls and indexing retry
     keeper-source-boards.js Exact source-generated Keeper facts, immutable snapshots, authority and receipts
     keeper-ontology.js      Keeper ontology controls
     keeper-real-gateway-acceptance.js Isolated real Gateway Keeper integration
