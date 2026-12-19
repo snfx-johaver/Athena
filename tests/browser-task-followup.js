@@ -910,6 +910,7 @@ async function check(label, fn) {
           const context = {
             Promise, encodeURIComponent, nativeConversationMode: native,
             nativeConversationReadOnly: false, visionPreviousModel: null,
+            activeClientTurn: { clearHolding() { events.push('holding'); } },
             historyClearing: phase === 'clearing', historyClearGeneration: 0,
             browserConversationGeneration: 1, historyStatus: {},
             nativeBrowserView: { close() {
@@ -933,8 +934,8 @@ async function check(label, fn) {
           vm.runInNewContext(`${source}\nthis.open = openConversation;`, context);
           context.open(phase === 'missing-id' ? '' : 'thread-2');
           assert.strictEqual(reads.length, phase === 'switch' ? 1 : 0);
-          assert.deepStrictEqual(events, phase === 'switch' ? ['speech', 'close', 'fetch'] : [],
-            'Guarded switches cancel speech and close browsing before reading history');
+          assert.deepStrictEqual(events, phase === 'switch' ? ['holding', 'speech', 'close', 'fetch'] : [],
+            'Guarded switches clear holding, cancel speech and close browsing before reading history');
           assert.strictEqual(context.browserConversationGeneration, phase === 'switch' ? 2 : 1,
             'Switching invalidates older browser writes before starting the history read');
           if (reads.length) assert.deepStrictEqual(reads[0],
@@ -946,6 +947,7 @@ async function check(label, fn) {
     for (const protection of [
       'if (!id) return Promise.resolve();',
       'if (historyClearing) return Promise.resolve();',
+      'if (activeClientTurn && activeClientTurn.clearHolding) activeClientTurn.clearHolding();',
       'window.Frost?.voiceController?.stopNativeSpeech?.();',
       'if (nativeConversationMode) nativeConversationReadOnly = true;',
       'if (nativeBrowserView) nativeBrowserView.close();',

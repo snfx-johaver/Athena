@@ -142,7 +142,7 @@ async function main() {
 
   const restoredModels = [];
   const resumeContext = {
-    visionPreviousModel: null,
+    visionPreviousModel: null, activeClientTurn: null,
     experience: 'chat', rememberExperienceSession() {},
     nativeConversationMode: false, conversationApi: () => '/api/frost/conversations',
     nativeBrowserView: null,
