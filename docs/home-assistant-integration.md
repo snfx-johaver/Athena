@@ -147,6 +147,25 @@ Home Assistant link likewise falls back to the shared URL. These Athena-owned
 connections do not reuse or change Companion pairing or native OpenClaw
 authorization.
 
+For the deterministic household temperature path, private instance settings
+may map a normalized HA area name to one exact `sensor` or `climate` entity in
+`householdTemperatureEntities`. For example, with a matching area alias:
+
+```json
+{
+  "householdAreaAliases": { "study": "Room A" },
+  "householdTemperatureEntities": { "Room A": "sensor.room_a_temperature" }
+}
+```
+
+The configured entity is read directly, never selected by a broad area search;
+invalid or ambiguous matching mappings and unavailable values fail closed.
+Unmapped areas retain the existing search behavior. Temperature sensors must
+report a temperature device class and a valid unit. Keep actual entity IDs in
+private instance settings, not repository defaults.
+The separate HEARTH exact-read route also requires its private
+`hearthOfficeReadEntityIds` opt-in to include the selected entity.
+
 Companion pairing uses a short-lived single-use code issued through HA's
 administrator UI. Athena exchanges it server-side for a Companion token.
 HA stores a token hash; Athena stores its connection/provider/token encrypted

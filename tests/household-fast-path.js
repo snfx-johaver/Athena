@@ -55,6 +55,41 @@ function fake(entities, states = {}) {
     assert.strictEqual(hit.entityId, 'climate.office_joris');
   });
 
+  await check('configured temperature sensor reads only its exact entity for a Dutch area alias', async () => {
+    const id = process.env.HOUSEHOLD_TEST_TEMPERATURE_ENTITY || 'sensor.office_fixture_temperature';
+    const f = fake([{ entity_id: 'sensor.other_temperature' }],
+      { [id]: { entity_id: id, state: '19.1', attributes: {
+        device_class: 'temperature', unit_of_measurement: '°C', friendly_name: 'Office Fixture Temperature',
+      } } });
+    const run = createHouseholdFastPath({ ...f.options, areaAliases: () => ({ kantoor: 'Office Fixture' }),
+      temperatureEntities: () => ({ 'Office Fixture': id }) });
+    const hit = await run('wat is de temperatuur in het kantoor');
+    assert.equal(hit.entityId, id);
+    assert.equal(hit.text, 'De temperatuur bij Office Fixture Temperature is 19.1 °C.');
+    assert.deepEqual(f.calls, [['ha_get_state', { entity_id: id }]]);
+  });
+
+  await check('configured temperature reads fail closed for absent, invalid or ambiguous data', async () => {
+    const id = process.env.HOUSEHOLD_TEST_TEMPERATURE_ENTITY || 'sensor.office_fixture_temperature';
+    const valid = { entity_id: id, state: '19.1', attributes: { device_class: 'temperature', unit_of_measurement: '°C' } };
+    for (const [mapping, state] of [
+      [{ 'Office Fixture': id }, undefined],
+      [{ 'Office Fixture': id }, { ...valid, state: 'unavailable' }],
+      [{ 'Office Fixture': id }, { ...valid, entity_id: 'sensor.other_temperature' }],
+      [{ 'Office Fixture': id }, { ...valid, attributes: { device_class: 'temperature' } }],
+      [{ 'Office Fixture': id }, { ...valid, attributes: { device_class: 'humidity', unit_of_measurement: '°C' } }],
+      [{ 'Office Fixture': id, 'office fixture': id }, valid],
+      [{ 'Office Fixture': 'light.office_fixture' }, valid],
+      [null, valid],
+    ]) {
+      const f = fake([{ entity_id: 'climate.office_fixture', friendly_name: 'Office Fixture' }], { [id]: state });
+      const run = createHouseholdFastPath({ ...f.options, areaAliases: () => ({ kantoor: 'Office Fixture' }),
+        temperatureEntities: () => mapping });
+      assert.equal(await run('wat is de temperatuur in het kantoor'), null);
+      assert.ok(!f.calls.some(([name]) => name === 'ha_call_service' || name === 'ha_search'));
+    }
+  });
+
   await check('the logged office question reads the actual keyed state and unit without actions', async () => {
     const f = fake([{ entity_id: 'climate.kantoor', friendly_name: 'Kantoor' }]);
     const call = f.options.callTool;
