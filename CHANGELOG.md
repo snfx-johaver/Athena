@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.7](https://github.com/snfx-johaver/Athena/compare/v5.128.6...v5.128.7) (2026-12-19)
+
+
+### Fixed
+
+* prevent stale voice acceptance evidence attribution ([#856](https://github.com/snfx-johaver/Athena/issues/856)) ([a41ae43](https://github.com/snfx-johaver/Athena/commit/a41ae436fc7c2e945cd690591f2bcbce513ac0b6))
+
 ## [5.128.6](https://github.com/snfx-johaver/Athena/compare/v5.128.5...v5.128.6) (2026-12-19)
 
 
