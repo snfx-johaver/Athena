@@ -48,6 +48,7 @@ COPY apps/ ./apps/
 COPY config/ ./config/
 COPY docs/ ./docs/
 COPY integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json ./integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json
+COPY integrations/openclaw/snfx-board-publisher/transcript-normalization.cjs ./integrations/openclaw/snfx-board-publisher/transcript-normalization.cjs
 COPY integrations/openclaw/publish-runtime-boards.js ./integrations/openclaw/publish-runtime-boards.js
 COPY integrations/openclaw/frost-core/ ./integrations/openclaw/frost-core/
 COPY integrations/openclaw/native-guidance/ ./integrations/openclaw/native-guidance/

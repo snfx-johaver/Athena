@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createConfig } = require('../scripts/repro/greeting-hook/config.cjs');
-const { registerVoiceProfile } = require('../integrations/openclaw/snfx-board-publisher/voice-profile.cjs');
+const { registerVoiceProfile, greetingPhrase } = require('../integrations/openclaw/snfx-board-publisher/voice-profile.cjs');
+const { greetingTemplate } = require('../lib/frostGreetingTemplate');
 const { configureV4 } = require('../integrations/openclaw/frost-core/v4.cjs');
 
 const config = { plugins: { entries: { 'snfx-board-publisher': { config: { greetingModelRouting: true } } } } };
@@ -13,6 +14,17 @@ registerVoiceProfile({ runtime: { config: { current: () => config } },
   on(name, fn) { hooks[name] = fn; }, logger: { info() {}, error() {} } });
 const ctx = { agentId: 'frost-mind', trigger: 'user', runId: 'run', sessionId: 'session', sessionKey: 'key' };
 const override = { providerOverride: 'llama-voice', modelOverride: 'qwen3-4b-instruct-2507', fallbacksOverride: [] };
+for (const text of ['Hey, Frost, um, HELLO!', 'Frost, please hi?', 'Hello, Frost!']) {
+  assert.ok(greetingPhrase(text), text);
+  assert.equal(greetingTemplate(text), 'Hello!', text);
+}
+for (const text of ['Hey Frost, hello and turn on the lights', 'Hello? What time is it?',
+  'Frost, please do not say hello']) {
+  assert.equal(greetingPhrase(text), undefined, text);
+  assert.equal(greetingTemplate(text), null, text);
+}
+assert.equal(greetingPhrase('Hallo?'), undefined);
+assert.equal(greetingTemplate('Hoi Frost!'), 'Hallo!');
 assert.deepEqual(hooks.before_model_resolve({ prompt: ' Hallo! ' }, ctx), override);
 for (const [event, context] of [
   [{ prompt: 'Hallo?' }, ctx], [{ prompt: 'Hallo', attachments: [{}] }, ctx],
