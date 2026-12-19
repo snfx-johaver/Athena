@@ -14,7 +14,8 @@ const {
 } = require('../lib/keeperChatContext');
 
 async function main() {
-  assert.equal(DEFAULT_DEADLINE_MS, 180);
+  assert(DEFAULT_DEADLINE_MS < KEEPER_RECALL_TURN_TIMEOUT_MS,
+    'retrieval must leave part of the total recall deadline for the native answer');
   assert.equal(KEEPER_RECALL_TURN_TIMEOUT_MS, 20_000);
   assert.equal(shouldRecall('What did we agree last time about the setup?'), true);
   assert.equal(shouldRecall('What is the weather tomorrow?'), false);
@@ -55,6 +56,18 @@ async function main() {
   const row = value => ({ predicate: 'preference', value, source_system: 'notes', observed_at: 'today' });
   const recallWith = rows => createKeeperChatContext({ search: async () => result(rows) });
   const planted = { ...row('The office is painted blue.'), similarity: 0.93 };
+  const delayedRecall = createKeeperChatContext({
+    search: async (_query, options) => {
+      assert.equal(options.timeoutMs, DEFAULT_DEADLINE_MS);
+      await new Promise(resolve => setTimeout(resolve, 220));
+      assert.equal(options.signal.aborted, false, 'a completed visibility read is not a timeout');
+      return result([planted]);
+    },
+  });
+  assert.equal((await delayedRecall('What do you remember about the office?')).answer,
+    'Volgens Keeper: "The office is painted blue."',
+    'explicit recall must not discard relevant facts at the former 180ms opportunistic deadline');
+  assert.throws(() => createKeeperChatContext({ timeoutMs: 5001 }), /between 1 and 5000/);
   assert.equal((await recallWith([planted])('tell me something keeper knows')).answer,
     'Volgens Keeper: "The office is painted blue."');
   assert.equal((await recallWith([planted])('What do you remember about the office?')).answer,

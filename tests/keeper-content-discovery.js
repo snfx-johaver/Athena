@@ -332,6 +332,16 @@ async function main() {
     assert(stored.every(row => row.candidate.evidence.every(ref => ref.authority_scope === 'private')));
     const liveBefore = await contentVisibility(await pool.connect(), owner);
     assert(liveBefore.length > 0);
+    const contentScope = { entityIds: [entities[0].id], observationIds: [relationship.id] };
+    const scopedBefore = await contentVisibility(await pool.connect(), owner, corpusOwner, contentScope);
+    const targetIds = [entities[0].id, relationship.id];
+    assert.deepEqual(scopedBefore.filter(id => targetIds.includes(id)).sort(),
+      liveBefore.filter(id => targetIds.includes(id)).sort(), 'scoped content preserves live entity and observation visibility');
+    assert(scopedBefore.includes(relationship.id));
+    await query('UPDATE communication_sources SET connected=false WHERE id=$1', [sources.contacts]);
+    assert(!((await contentVisibility(await pool.connect(), owner, corpusOwner, contentScope)).includes(relationship.id)),
+      'scoped content immediately withdraws revoked contact provenance');
+    await query('UPDATE communication_sources SET connected=true WHERE id=$1', [sources.contacts]);
     const userEvidence = (await liveContent(await pool.connect(), owner, corpusOwner, "record_id=$3", [ids.user]))[0];
     const explicit = candidate({ record_id: ids.user });
     const derived = candidateInput(explicit, [{ ...userEvidence, content: sentence }], []);

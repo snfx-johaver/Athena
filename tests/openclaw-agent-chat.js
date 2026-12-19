@@ -400,7 +400,9 @@ async function httpTurnFixture(options = {}) {
     shouldRecall: require('../lib/keeperChatContext').shouldRecall,
     buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
     keeperChatContext: options.keeperSearch
-      ? require('../lib/keeperChatContext').createKeeperChatContext({ search: options.keeperSearch })
+      ? require('../lib/keeperChatContext').createKeeperChatContext({
+        search: options.keeperSearch, timeoutMs: options.keeperRetrievalTimeoutMs,
+      })
       : options.keeperRecall
       ? async () => {
         if (options.keeperRecallDelayMs) {
@@ -4457,7 +4459,7 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(appLocals.serverChatMeasurementTurn, 4);
   });
 
-  for (const status of ['empty', 'timeout', 'unavailable']) {
+  for (const status of ['empty', 'timeout', 'unavailable', 'busy']) {
     await check(`Keeper ${status} recall returns deterministic I don't know without a model turn`, async () => {
       const outcome = await httpTurnFixture({
         prompt: 'What did we decide earlier?',
@@ -4472,10 +4474,33 @@ async function httpTurnFixture(options = {}) {
       assert.strictEqual(outcome.timingLogs.length, 1);
       assert.strictEqual(outcome.timingLogs[0].outcome, status === 'empty' ? 'ok' : 'failed');
       assert.strictEqual(outcome.timingLogs[0].earlySse, 'recall_unknown');
-      assert.strictEqual(outcome.timingLogs[0].recall.status, 'unknown');
+      assert.strictEqual(outcome.timingLogs[0].recall.status, status);
       assert.strictEqual(outcome.timingLogs[0].routePreDispatchMs, null);
     });
   }
+
+  await check('Keeper retrieval timeout is reported by the real context deadline', async () => {
+    const outcome = await httpTurnFixture({
+      prompt: 'What did we decide earlier?',
+      keeperRetrievalTimeoutMs: 25,
+      keeperSearch: (_query, { signal }) => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      }),
+    });
+    assert.strictEqual(outcome.calls.length, 0);
+    assert.match(outcome.output, /I don't know/);
+    assert.match(outcome.output, /"terminalOutcome":"failed"/);
+    assert.strictEqual(outcome.timingLogs[0].recall.status, 'timeout');
+  });
+
+  await check('unknown Keeper statuses are not copied into timing logs', async () => {
+    const outcome = await httpTurnFixture({
+      prompt: 'What did we decide earlier?',
+      keeperRecall: { status: 'private untrusted text', context: '' },
+    });
+    assert.strictEqual(outcome.timingLogs[0].recall.status, 'unknown');
+    assert.doesNotMatch(JSON.stringify(outcome.timingLogs), /private untrusted text/);
+  });
 
   await check('Keeper generic recall quotes a planted high-confidence fact without a model', async () => {
     const outcome = await httpTurnFixture({

@@ -190,9 +190,17 @@ async function discoveryControls(pool) {
   assert.equal(receipt.discovery.unresolved_candidates, 1);
   assert.equal((await reconcileSource(pool, eventOwner, 'events', graph)).changed_observations, 0);
   assert.equal((await graphVisibility(await pool.connect(), eventOwner)).length, 13);
+  const processId = (await pool.query(`SELECT o.entity_id FROM keeper.observations o JOIN keeper.revisions r
+    ON r.owner=o.owner AND r.observation_id=o.id AND r.revision=o.revision
+    WHERE o.owner=$1 AND o.predicate='source_metadata' AND r.value->>'category'='process'`, [eventOwner])).rows[0].entity_id;
+  const processScope = { entityIds: [processId], observationIds: [] };
+  assert.deepEqual(await graphVisibility(await pool.connect(), eventOwner, processScope), [processId],
+    'scoped process visibility retains support from episodes outside the candidate set');
   await pool.query(`UPDATE frost_agent_events SET sensitivity='work' WHERE task_id=$1 AND event_type='task.completed'`, [tasks[0]]);
   assert.equal((await graphVisibility(await pool.connect(), eventOwner)).length, 10,
     'a missing admitted stage immediately hides its episode and under-supported process, before refresh');
+  assert.deepEqual(await graphVisibility(await pool.connect(), eventOwner, processScope), [],
+    'scoped process support is withdrawn immediately');
   const partial = await eventGraph(await pool.connect(), eventOwner, { batchSize: 1 });
   const retired = await reconcileSource(pool, eventOwner, 'events', partial);
   assert.equal(retired.discovery.counts.episodes, 2, 'partial replacement preserves unrelated accepted episodes');

@@ -8839,7 +8839,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     let keeperContext;
     if (recallTurn) {
       if (recall.status !== 'injected') {
-        recallStatus = 'unknown';
+        recallStatus = ['empty', 'timeout', 'unavailable', 'busy'].includes(recall.status)
+          ? recall.status : 'unknown';
         logServerChatTiming({ outcome: recall.status === 'empty' ? 'ok' : 'failed', earlySse: 'recall_unknown',
           failurePhase: recall.status === 'empty' ? null : 'keeper_recall' });
         res.write(mcpContentChunk("I don't know"));

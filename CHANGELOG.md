@@ -3,6 +3,27 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.126.3](https://github.com/snfx-johaver/Athena/compare/v5.126.2...v5.126.3) (2026-12-19)
+
+
+### Fixed
+
+* **keeper:** allow bounded explicit recall retrieval ([#830](https://github.com/snfx-johaver/Athena/issues/830)) ([7c382fc](https://github.com/snfx-johaver/Athena/commit/7c382fcfad4409ddd1a47557c5babb734c1e34f1))
+
+## [5.126.2](https://github.com/snfx-johaver/Athena/compare/v5.126.1...v5.126.2) (2026-12-19)
+
+
+### Fixed
+
+* preserve Keeper recall diagnostic status ([#829](https://github.com/snfx-johaver/Athena/issues/829)) ([617eae7](https://github.com/snfx-johaver/Athena/commit/617eae782ab4f17906283d6edd6fc5889ee92b64))
+
+## [5.126.1](https://github.com/snfx-johaver/Athena/compare/v5.126.0...v5.126.1) (2026-12-19)
+
+
+### Fixed
+
+* **frost:** retire legacy plugin authorities ([#828](https://github.com/snfx-johaver/Athena/issues/828)) ([b6e2952](https://github.com/snfx-johaver/Athena/commit/b6e295208f2e3850e1bb36f3805f37868cb1ca61))
+
 ## [5.126.0](https://github.com/snfx-johaver/Athena/compare/v5.125.1...v5.126.0) (2026-12-19)
 
 

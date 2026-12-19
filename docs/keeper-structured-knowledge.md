@@ -885,6 +885,14 @@ indexed revisions cannot reappear after a correction or retraction. A corrected
 revision remains absent until explicitly reindexed. State snapshots are never
 automatically indexed as remembered facts.
 
+Explicit chat recall gives semantic retrieval up to five seconds, including
+current source-visibility checks. This is part of the existing twenty-second
+total recall deadline, not an additional timeout: native synthesis receives only
+the remaining time. High-confidence single facts still use the deterministic
+answer template; expired or unavailable retrieval explicitly answers "I don't
+know" without inventing evidence. This does not claim sub-two-second retrieval
+when source-visibility queries themselves are slower.
+
 `GET /observations?query=...` remains explicitly keyword retrieval. Missing AGE,
 pgvector, migrations or provider configuration produce explicit capability
 unavailability/503; failed generation/querying is an error, never a successful
