@@ -22,6 +22,9 @@ Use `--all` for the whole set, or `--case=N` to select a case. Variants are
 `clean`, `wake`, `polite`, `filler`, `quiet`, and `silence`. Without
 `--variant`, all six are run. `--all` can query real services, including
 household and calendar data; run it only against an approved test environment.
+For a bounded post-deploy run use `--all --budget-minutes=120`. This is a soft
+budget checked between operations, not a hard wall-clock timeout: the current
+operation and logout must finish. A budget-expired report is incomplete.
 
 Audio and the JSON report contain private conversation data. They are saved
 under a newly created `.tmp/voice-acceptance-*` directory; restrict access using

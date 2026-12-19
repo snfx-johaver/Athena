@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { cases, variants, adjustWav } = require('../scripts/voice-acceptance/corpus.cjs');
 const { summarize, matchingPaths } = require('../scripts/voice-acceptance/evidence.cjs');
-const { options, login, logout, synthesize } = require('../scripts/voice-acceptance/run.cjs');
+const { createBudget, options, login, logout, synthesize } = require('../scripts/voice-acceptance/run.cjs');
 const { extractPcm16Wav } = require('../lib/openclawRealtime');
 
 function wav(samples, rate = 16000) {
@@ -82,11 +82,24 @@ test('only explicit selections and secure origins are accepted', () => {
     ATHENA_VOICE_TEST_PASSWORD: 'private',
   };
   assert.equal(options(['--case=1', '--variant=clean'], env).chosen[0].phrase, 'Hello');
+  assert.equal(options(['--case=1', '--budget-minutes=120'], env).budgetMinutes, 120);
   assert.throws(() => options([], env), /Specify/);
   assert.throws(() => options(['--all'], env), /Keeper/);
   assert.throws(() => options(['--case=13'], env), /Keeper/);
   assert.throws(() => options(['--case=1'], { ...env, ATHENA_VOICE_TEST_ORIGIN: 'http://test.invalid' }), /HTTPS/);
   assert.throws(() => options(['--case=1'], { ...env, ATHENA_VOICE_TEST_ORIGIN: 'https://user:pass@test.invalid' }), /HTTPS/);
+  assert.throws(() => options(['--case=1', '--budget-minutes=0'], env), /budget/);
+  assert.throws(() => options(['--case=1', '--budget-minutes=241'], env), /budget/);
+});
+
+test('soft budget stops new operations at its exact deadline', () => {
+  let time = 1000;
+  const check = createBudget(1, () => time);
+  time = 60999;
+  assert.doesNotThrow(check);
+  time = 61000;
+  assert.throws(check, /Run budget reached/);
+  assert.doesNotThrow(createBudget(null, () => Number.MAX_SAFE_INTEGER));
 });
 
 test('session login is verified, logout is confirmed and XTTS must be pinned', async () => {

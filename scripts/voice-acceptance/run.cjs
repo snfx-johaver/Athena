@@ -6,6 +6,13 @@ const { chromium, request } = require('playwright-core');
 const { cases, variants, adjustWav } = require('./corpus.cjs');
 const { summarize, matchingPaths } = require('./evidence.cjs');
 
+function createBudget(minutes, now = Date.now) {
+  const deadline = minutes === null ? Infinity : now() + minutes * 60000;
+  return () => {
+    if (now() >= deadline) throw new Error('Run budget reached');
+  };
+}
+
 function options(args, env) {
   const origin = new URL(env.ATHENA_VOICE_TEST_ORIGIN || '');
   if (origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash
@@ -16,8 +23,15 @@ function options(args, env) {
   const all = args.includes('--all');
   const selected = args.find(arg => /^--case=\d+$/.test(arg));
   if (all === Boolean(selected)) throw new Error('Specify exactly one of --all or --case=N');
-  if (args.some(arg => arg !== '--all' && !/^--case=\d+$/.test(arg) && !/^--variant=[a-z]+$/.test(arg))) {
+  if (args.some(arg => arg !== '--all' && !/^--case=\d+$/.test(arg) && !/^--variant=[a-z]+$/.test(arg)
+    && !/^--budget-minutes=\d+$/.test(arg))) {
     throw new Error('Unrecognized argument');
+  }
+  const budgets = args.filter(arg => arg.startsWith('--budget-minutes='));
+  if (budgets.length > 1) throw new Error('Specify at most one run budget');
+  const budgetMinutes = budgets.length ? Number(budgets[0].slice(17)) : null;
+  if (budgetMinutes !== null && (!Number.isInteger(budgetMinutes) || budgetMinutes < 1 || budgetMinutes > 240)) {
+    throw new Error('Run budget must be between 1 and 240 minutes');
   }
   const variant = args.find(arg => arg.startsWith('--variant='))?.slice(10);
   if (variant && !variants('test').some(item => item.name === variant)) throw new Error('Unknown variant');
@@ -27,7 +41,7 @@ function options(args, env) {
   const list = cases(env.ATHENA_VOICE_KEEPER_PHRASE || 'Keeper case not selected');
   const chosen = all ? list : list.filter(item => item.id === Number(selected.slice(7)));
   if (!chosen.length) throw new Error('Unknown case');
-  return { origin: origin.origin, chosen, variant };
+  return { origin: origin.origin, chosen, variant, budgetMinutes };
 }
 
 async function login(api, env) {
@@ -159,6 +173,16 @@ async function main(args = process.argv.slice(2), env = process.env) {
   const rows = [];
   let loginAttempted = false;
   let stage = 'login';
+  let outcome = 'failed';
+  const ensureBudget = createBudget(config.budgetMinutes);
+  function checkBudget() {
+    try {
+      ensureBudget();
+    } catch (error) {
+      outcome = 'budget_exceeded';
+      throw error;
+    }
+  }
   try {
     loginAttempted = true;
     await login(api, env);
@@ -167,6 +191,7 @@ async function main(args = process.argv.slice(2), env = process.env) {
       const selectedVariants = variants(item.phrase).filter(v => !config.variant || v.name === config.variant);
       let clean;
       for (const variant of selectedVariants) {
+        checkBudget();
         stage = `case ${item.id} ${variant.name} synthesis`;
         if (!clean || !['quiet', 'silence'].includes(variant.name)) {
           const bytes = await synthesize(api, variant.text);
@@ -176,6 +201,7 @@ async function main(args = process.argv.slice(2), env = process.env) {
         const bytes = variant.bytes || adjustWav(clean, variant);
         const clip = path.join(directory, `${item.id}-${variant.name}.wav`);
         await fs.writeFile(clip, bytes, { mode: 0o600, flag: 'wx' });
+        checkBudget();
         stage = `case ${item.id} ${variant.name} browser`;
         const browser = await chromium.launch({
           channel: 'msedge', headless: false,
@@ -184,6 +210,7 @@ async function main(args = process.argv.slice(2), env = process.env) {
         });
         try {
           for (const mode of ['voice', 'typed']) {
+            checkBudget();
             stage = `case ${item.id} ${variant.name} ${mode}`;
             rows.push({ caseId: item.id, variant: variant.name, phrase: variant.text, mode,
               ...(await observe(browser, config.origin, storageState, mode, variant.text)) });
@@ -195,12 +222,16 @@ async function main(args = process.argv.slice(2), env = process.env) {
     }
     if (args.includes('--all')) rows.push({ caseId: 17, mode: 'forced-voice-failure', terminal: null, pass: null,
       reason: 'No non-invasive forced-failure control is available in this harness' });
+    outcome = 'completed_unverified';
   } finally {
     try {
       if (loginAttempted) await logout(api);
+    } catch (error) {
+      outcome = 'logout_unconfirmed';
+      throw error;
     } finally {
       await api.dispose();
-      await fs.writeFile(path.join(directory, 'report.json'), JSON.stringify({ stage, rows }, null, 2), { mode: 0o600 });
+      await fs.writeFile(path.join(directory, 'report.json'), JSON.stringify({ stage, outcome, rows }, null, 2), { mode: 0o600 });
     }
   }
   return { directory, rows };
@@ -216,4 +247,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { options, login, logout, synthesize, observe, main };
+module.exports = { createBudget, options, login, logout, synthesize, observe, main };
