@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.126.3](https://github.com/snfx-johaver/Athena/compare/v5.126.2...v5.126.3) (2026-12-19)
+
+
+### Fixed
+
+* **keeper:** allow bounded explicit recall retrieval ([#830](https://github.com/snfx-johaver/Athena/issues/830)) ([7c382fc](https://github.com/snfx-johaver/Athena/commit/7c382fcfad4409ddd1a47557c5babb734c1e34f1))
+
 ## [5.126.2](https://github.com/snfx-johaver/Athena/compare/v5.126.1...v5.126.2) (2026-12-19)
 
 
