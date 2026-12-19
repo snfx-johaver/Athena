@@ -25,6 +25,8 @@ async function main() {
   assert.equal(shouldRecall('Hey Frost, please don’t remember my preference.'), false);
   assert.equal(shouldRecall('Frost, do not ever remember my preference.'), false);
   assert.equal(shouldRecall('tell me something keeper knows'), true);
+  assert.equal(shouldRecall('What, uh, do you remember about Maple Office?'), true);
+  assert.equal(shouldRecall("Don't, uh, remember my preference."), false);
 
   const originalMessages = [
     { role: 'assistant', content: 'Earlier answer' },
@@ -119,6 +121,14 @@ async function main() {
   });
   assert.ok((await punctuationRecall("Hey, Frost, um, what do you remember about O'Brien, Inc, please?")).answer);
   assert.equal(observedEntity, "o'brien, inc");
+  const entityWithFiller = createKeeperChatContext({
+    exactEntityFact: async name => {
+      assert.equal(name, 'uh systems');
+      return [{ ...exactRow, entity_name: 'Uh Systems' }];
+    },
+    search: async () => { throw new Error('unexpected semantic fallback'); },
+  });
+  assert.ok((await entityWithFiller('OK Frost, what, uh, do you remember about Uh Systems?')).answer);
   const combined = 'Frost, what do you remember about the office? Turn off the light.';
   assert.equal((await punctuationRecall(combined)).answer, undefined);
   assert.equal(observedQuery, combined, 'semantic retrieval receives the unmodified query');

@@ -33,6 +33,30 @@ function fake(entities, states = {}) {
     assert.strictEqual(parseIntent('pause the music').action, 'pause');
   });
 
+  await check('filler variants keep the original intent and entity identity', () => {
+    for (const [clean, spoken] of [
+      ['turn the light on', 'OK Frost, turn, uh, the light on'],
+      ['what is the temperature in the office', 'What, uh, is the temperature in the office?'],
+    ]) assert.deepStrictEqual(parseIntent(spoken), parseIntent(clean), spoken);
+    assert.equal(parseIntent('turn the light on in uh office'), null);
+    assert.equal(parseIntent('turn the uh light on', {}, { 'uh light': 'Desk Alpha' }), null);
+    for (const text of ['turn, uh, the light on, tell me the time',
+      "do not, uh, turn the light on", 'turn, uh, the light on and turn off the music']) {
+      assert.equal(parseIntent(text), null, text);
+    }
+  });
+
+  await check('ambiguous filler and combined actions never reach the connector', async () => {
+    let calls = 0;
+    const run = createHouseholdFastPath({ resolveMcp: () => { calls++; return null; },
+      deviceAliases: () => ({ 'uh light': 'Desk Alpha' }) });
+    for (const text of ['turn the uh light on', 'turn the light on in uh office',
+      'turn, uh, the light on, tell me the time', "do not, uh, turn the light on"]) {
+      assert.equal(await run(text), null, text);
+    }
+    assert.equal(calls, 0);
+  });
+
   await check('conversational English does not turn negated or combined requests into actions', async () => {
     const f = fake([{ entity_id: 'light.desk', friendly_name: 'Desk' }]);
     const run = createHouseholdFastPath(f.options);

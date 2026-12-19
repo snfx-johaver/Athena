@@ -88,14 +88,15 @@ check('exact time answers ignore stale assistant history', () => {
 });
 check('English conversational framing leaves only exact clock requests', () => {
   for (const text of ['Hey, Frost, um, WHAT TIME IS IT, please?', 'Frost, could you please tell me the time!',
-    'Uh, Frost, what is the date today, please?']) {
+    'Uh, Frost, what is the date today, please?', 'What, uh, time is it?', 'OK FROST, what, erm, time is it?']) {
     assert.match(currentTimeAnswer([{ role: 'user', content: text }], amsterdam), /^It is /, text);
   }
   for (const text of ['OK Frost, what time is it?', 'Okay Frost, what is the date today?']) {
     assert.match(currentTimeAnswer([{ role: 'user', content: text }], amsterdam), /^It is /, text);
   }
   for (const text of ['Hey Frost, what time is it and turn off the lights?',
-    'Frost, what time is it? Also check the weather.', 'Frost, do not tell me the time']) {
+    'Frost, what time is it? Also check the weather.', 'Frost, do not tell me the time',
+    'What, uh, time is it and turn off the light?']) {
     assert.equal(currentTimeAnswer([{ role: 'user', content: text }], amsterdam), null, text);
   }
 });
