@@ -104,6 +104,7 @@ async function main() {
     DIRECT_CHAT_TIMEOUT_MS: 1000, console, setInterval, clearInterval,
     KEEPER_RECALL_TURN_TIMEOUT_MS: require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS,
     shouldRecall: require('../lib/keeperChatContext').shouldRecall,
+    safeRecallDiagnostic: require('../lib/keeperChatContext').safeRecallDiagnostic,
     buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
     keeperChatContext: null,
     getGatewayEnv: () => ({}), pkg: { version: 'test' },

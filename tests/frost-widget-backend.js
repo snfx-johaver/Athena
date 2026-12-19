@@ -613,6 +613,7 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     DIRECT_CHAT_TIMEOUT_MS: 60000,
     KEEPER_RECALL_TURN_TIMEOUT_MS: keeper.KEEPER_RECALL_TURN_TIMEOUT_MS,
     shouldRecall: keeper.shouldRecall,
+    safeRecallDiagnostic: keeper.safeRecallDiagnostic,
     buildKeeperRecallWorkContext: keeper.buildKeeperRecallWorkContext,
     keeperChatContext: async () => recall,
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
