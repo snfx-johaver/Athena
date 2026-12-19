@@ -400,7 +400,9 @@ async function httpTurnFixture(options = {}) {
     shouldRecall: require('../lib/keeperChatContext').shouldRecall,
     buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
     keeperChatContext: options.keeperSearch
-      ? require('../lib/keeperChatContext').createKeeperChatContext({ search: options.keeperSearch })
+      ? require('../lib/keeperChatContext').createKeeperChatContext({
+        search: options.keeperSearch, timeoutMs: options.keeperRetrievalTimeoutMs,
+      })
       : options.keeperRecall
       ? async () => {
         if (options.keeperRecallDelayMs) {
@@ -4480,6 +4482,7 @@ async function httpTurnFixture(options = {}) {
   await check('Keeper retrieval timeout is reported by the real context deadline', async () => {
     const outcome = await httpTurnFixture({
       prompt: 'What did we decide earlier?',
+      keeperRetrievalTimeoutMs: 25,
       keeperSearch: (_query, { signal }) => new Promise((resolve, reject) => {
         signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
       }),
