@@ -17,6 +17,7 @@ const { createKeeperGraphSyncService } = require('../lib/keeperGraphSyncService'
 const { createKeeperAthenaEnrichment } = require('../lib/keeperAthenaEnrichment');
 const { createKeeperContentDiscovery } = require('../lib/keeperContentDiscovery');
 const { createKeeperMemoryReview } = require('../lib/keeperMemoryReview');
+const { createKeeperTurnProposals } = require('../lib/keeperTurnProposals');
 const { knowledgeDiscoverySettings } = require('../lib/architecture/config');
 const { PRIVATE_KEEPER_OWNER } = require('../lib/keeperScope');
 const { TARGETS, MARKER, boardContentHash, createEchoReceiptService } = require('../lib/echoReceipt');
@@ -618,6 +619,7 @@ async function main() {
   'The 16KB parser must precede the general parser, not silently accept its already-parsed body');
   vm.runInNewContext(nativeParser, { app, express });
   app.use(express.json({ limit: '5mb' }));
+  const reviewCleanupOwners = [];
   vm.runInNewContext(mounts, {
     process: fixtureProcess, app, createFrostPresentationRouter, createKeeperRouter,
     createEchoReceiptService,
@@ -626,7 +628,13 @@ async function main() {
     productModules: { widgetEnabled: () => true },
     createKeeperNativeRouter, createKeeperRepository, createKeeperExtensions,
     createKeeperChatContext, createKeeperGraphSyncService, createKeeperAthenaEnrichment, PRIVATE_KEEPER_OWNER,
-    createKeeperContentDiscovery, createKeeperMemoryReview, knowledgeDiscoverySettings, activeFrostRequests: 0,
+    createKeeperContentDiscovery, createKeeperMemoryReview,
+    createKeeperTurnProposals: options => ({
+      ...createKeeperTurnProposals(options),
+      purgeRejected: async owner => { reviewCleanupOwners.push(owner); return 0; },
+    }),
+    setInterval,
+    knowledgeDiscoverySettings, activeFrostRequests: 0,
     architectureConfig: { read: async () => ({ knowledgeDiscovery: { backgroundAI: 'off' } }) },
     requireFrostKnowledgeAccess: readAuth,
     requireFrostToken: requireToken, frostIngestLimiter: (_req, _res, next) => next(),
@@ -656,6 +664,7 @@ async function main() {
     requireAuth: (_req, res) => res.status(401).json({ error: 'Session required' }),
     verifyCsrfUnsafe: () => { throw new Error('Unauthenticated Keeper request reached CSRF middleware'); },
   });
+  assert.deepEqual(reviewCleanupOwners, [PRIVATE_KEEPER_OWNER]);
   app.use('/api/frost', (_req, res) => res.status(418).json({ error: 'Interactive authentication control' }));
   app.use((error, _req, res, _next) => res.status(error.status || 500).json({ error: error.type || error.message }));
   const server = app.listen(0, '127.0.0.1');
