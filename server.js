@@ -1789,6 +1789,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     embeddingConfig: getKeeperEmbeddingConfig, onDiagnostic: keeperDiagnostic,
   });
   keeperChatContext = createKeeperChatContext({
+    exactEntityFact: (name, options) => keeperExtensions.exactEntityFact(PRIVATE_KEEPER_OWNER, name, options),
     search: (query, options) => keeperExtensions.search(
       PRIVATE_KEEPER_OWNER,
       { query, limit: options.limit },

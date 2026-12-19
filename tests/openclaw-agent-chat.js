@@ -402,7 +402,7 @@ async function httpTurnFixture(options = {}) {
     buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
     keeperChatContext: options.keeperSearch
       ? require('../lib/keeperChatContext').createKeeperChatContext({
-        search: options.keeperSearch, timeoutMs: options.keeperRetrievalTimeoutMs,
+        search: options.keeperSearch, exactEntityFact: options.keeperExactEntityFact, timeoutMs: options.keeperRetrievalTimeoutMs,
       })
       : options.keeperRecall
       ? async () => {
@@ -4648,6 +4648,46 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(searchCalls, priorSearch);
     assert.strictEqual(weatherCalls, priorWeather);
     assert.strictEqual(calls, 6);
+  });
+
+  await check('exact Keeper fact answers legacy and bound native Chat without model calls', async () => {
+    const row = { predicate: 'office_colour', entity_name: 'Maple Office', value: 'Blue office.', kind: 'fact', status: 'asserted',
+      validity: 'within_validity', source_system: 'fixture' };
+    let exactCalls = 0, searchCalls = 0, modelCalls = 0;
+    const exactEntityFact = async name => {
+      exactCalls++;
+      assert.strictEqual(name, 'maple office');
+      await new Promise(resolve => setTimeout(resolve, 10));
+      return [row];
+    };
+    const search = async () => { searchCalls++; return { engine: 'pgvector', retrieval: 'semantic', results: [] }; };
+    const start = Date.now();
+    const legacy = await httpTurnFixture({
+      prompt: 'What do you remember about Maple Office?', keeperExactEntityFact: exactEntityFact, keeperSearch: search,
+    });
+    assert.match(legacy.output, /Blue office/);
+    assert.strictEqual(legacy.headers['x-snfx-ai-label'], 'Athena / Keeper recall template');
+    assert.strictEqual(legacy.calls.length, 0);
+    const adapter = createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      keeperChatContext: require('../lib/keeperChatContext').createKeeperChatContext({ exactEntityFact, search }),
+      runConversation: async () => { modelCalls++; return { ok: true, text: 'fake model' }; },
+    });
+    const answer = await adapter.startNativeTurn({
+      objective: 'Wat weet je nog over Maple Office?',
+      repository_context: { nativeAgent: {
+        origin: 'openclaw-native-v1', binding: 'native-session-v1', agentId: 'frost-mind',
+        sessionSeed: 'fixture', sessionKey: 'agent:frost-mind:fixture', sessionId: 'session',
+        runId: 'run', envelope: { experience: 'chat' },
+      } },
+    });
+    assert.strictEqual(answer.text, 'Volgens Keeper: "Blue office."');
+    assert.strictEqual(answer.answerSource, 'keeper-recall-template');
+    assert.strictEqual(answer.nativeSubmission.state, 'not_submitted');
+    assert.strictEqual(modelCalls, 0);
+    assert.strictEqual(searchCalls, 0);
+    assert.strictEqual(exactCalls, 2);
+    assert(Date.now() - start < 2000, 'bounded fake reads answer within the acceptance target');
   });
 
   await check('native weather and clock use real deterministic routes before model dispatch', async () => {

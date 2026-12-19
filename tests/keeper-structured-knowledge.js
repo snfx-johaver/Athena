@@ -8,6 +8,7 @@ const express = require('express');
 const { PGlite } = require('@electric-sql/pglite');
 const { requireAuth } = require('../lib/sessionGuard');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
+const { createKeeperExtensions } = require('../lib/keeperExtensions');
 const { applyKeeperMigration } = require('../migrate/keeperMigration');
 const { createKeeperRouter } = require('../lib/keeperRouter');
 const { observationProjection, stateProjection } = require('../lib/keeperKnowledge');
@@ -114,6 +115,50 @@ async function main() {
       idempotency_key: operation(), expected_revision: 0, entity_id: entity.id,
       predicate: 'configured_region', kind: 'fact', value: { region: 'north' },
       source, observed_at: iso(-10000), valid_from: iso(-10000), ...overrides,
+    });
+    await check('exact entity fact read enforces identity, uniqueness, validity and visibility', async () => {
+      const owner = 'keeper-exact-owner';
+      const entity = await repository.resolveEntity(owner, entityInput('Maple Office', 'exact-service'));
+      const exact = createKeeperExtensions(pool);
+      const input = observation({ entity_id: entity.id, predicate: 'exact_office_colour', value: 'blue' });
+      const first = await repository.writeObservation(owner, input);
+      assert.equal((await exact.exactEntityFact(owner, 'maple office'))[0].value, 'blue');
+      assert.deepEqual(await exact.exactEntityFact(other, 'maple office'), []);
+      assert.deepEqual(await exact.exactEntityFact(owner, 'exact_office_colour'), [], 'a predicate is not an entity name');
+      assert.deepEqual(await exact.exactEntityFact(owner, 'other office'), []);
+      const duplicateEntity = await repository.resolveEntity(owner, entityInput('Maple Office', 'second-office'));
+      assert.deepEqual(await exact.exactEntityFact(owner, 'maple office'), [], 'ambiguous entity names cannot be selected');
+      await db.query('DELETE FROM keeper.identities WHERE owner=$1 AND entity_id=$2', [owner, duplicateEntity.id]);
+      await db.query('DELETE FROM keeper.entities WHERE owner=$1 AND id=$2', [owner, duplicateEntity.id]);
+      const duplicate = await repository.writeObservation(owner, { ...input, predicate: 'another_fact', idempotency_key: operation() });
+      assert.deepEqual(await exact.exactEntityFact(owner, 'maple office'), [], 'multiple facts cannot be selected');
+      await repository.writeObservation(owner, { ...input, id: duplicate.id, expected_revision: 1,
+        predicate: 'another_fact', idempotency_key: operation(), status: 'retracted', reason: 'Withdrawn' });
+      assert.equal((await exact.exactEntityFact(owner, 'maple office')).length, 1);
+      await repository.writeObservation(owner, { ...input, id: first.id, expected_revision: 1,
+        idempotency_key: operation(), status: 'retracted', reason: 'Withdrawn' });
+      assert.deepEqual(await exact.exactEntityFact(owner, 'maple office'), []);
+      await repository.writeObservation(owner, observation({ entity_id: entity.id, predicate: 'expired_exact', value: 'old', valid_until: iso(-1000) }));
+      assert.deepEqual(await exact.exactEntityFact(owner, 'maple office'), []);
+      const hidden = await repository.resolveEntity(owner, { ...entityInput('Hidden', 'hidden'),
+        identities: [{ namespace: 'athena:communications', key: 'unavailable-source' }] });
+      await repository.writeObservation(owner, observation({ entity_id: hidden.id, predicate: 'hidden_exact', value: 'secret' }))
+        .then(() => assert.fail('hidden entity should not accept a new observation'), error => assert.match(error.message, /Entity not found/));
+      const guarded = await repository.writeObservation(owner, observation({ entity_id: entity.id, predicate: 'guarded_exact', value: 'secret' }));
+      const content = await repository.resolveEntity(owner, entityInput('Content item', 'content-item'));
+      await repository.writeObservation(owner, observation({ entity_id: content.id, predicate: 'content_exact',
+        value: 'secret', source: { system: 'athena:content', key: 'unavailable-content' } }));
+      assert.deepEqual(await exact.exactEntityFact(owner, 'content item'), []);
+      await db.query(`INSERT INTO keeper.identities(owner,namespace,source_key,entity_id,observed_at)
+        VALUES($1,'athena:communications','revoked-test',$2,now())`, [owner, entity.id]);
+      assert.deepEqual(await exact.exactEntityFact(owner, 'maple office'), []);
+      await db.query(`DELETE FROM keeper.identities WHERE owner=$1 AND namespace='athena:communications' AND source_key='revoked-test'`, [owner]);
+      assert.equal((await exact.exactEntityFact(owner, 'maple office'))[0].id, guarded.id);
+      const bob = await repository.resolveEntity(owner, entityInput('Bob', 'exact-bob'));
+      await repository.writeObservation(owner, observation({ entity_id: bob.id,
+        predicate: 'alice_office_colour', value: 'Bob-only fact' }));
+      assert.deepEqual(await exact.exactEntityFact(owner, 'alice'), []);
+      assert.deepEqual(await exact.exactEntityFact(owner, 'alice_office_colour'), []);
     });
     await check('missing provenance and malformed dates never create facts or receipts', async () => {
       for (const overrides of [
