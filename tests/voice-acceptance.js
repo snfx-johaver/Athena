@@ -419,6 +419,45 @@ test('final voice attribution includes late transcripts and task responses befor
   }
 });
 
+test('typed native clock fast path requires a uniquely observed task and run', async () => {
+  const { EventEmitter } = require('node:events');
+  const taskId = 'c0b13130-1f91-4b89-a51a-11e23a2abcde';
+  const runId = 'b0b13130-1f91-4b89-a51a-11e23a2abcde';
+  for (const scenario of ['native', 'missing-native', 'direct-chat']) {
+    const page = new EventEmitter();
+    const state = { timings: [], audio: [], paths: [{ route: scenario === 'direct-chat' ? 'direct-chat' : 'agent-task',
+      surface: 'text', request: 'What time is it?', status: 'completed' }] };
+    page.addInitScript = async () => {};
+    page.goto = async () => {};
+    page.waitForFunction = async () => {};
+    page.evaluate = async () => state;
+    page.locator = () => ({
+      count: async () => 0, fill: async () => {}, allTextContents: async () => ['It is noon.'],
+      click: async () => {
+        if (scenario === 'direct-chat') return;
+        const request = { method: () => 'POST', url: () => 'https://test.invalid/api/frost/tasks',
+          postDataJSON: () => ({ mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
+            surface: 'text', objective: 'What time is it?', turnId: 'a0b13130-1f91-4b89-a51a-11e23a2abcde' }) };
+        page.emit('request', request);
+        page.emit('response', { url: request.url, request: () => request, ok: () => true,
+          json: async () => ({ task: { id: taskId, repository_context: scenario === 'native'
+            ? { nativeAgent: { runId } } : {} } }) });
+      },
+    });
+    const context = { newPage: async () => page, close: async () => {},
+      request: { get: async () => ({ ok: () => true, json: async () => ({ events: [{
+        task_id: taskId, event_type: 'task.template_answer',
+        metadata: { reservedRunId: runId, answerSource: 'clock-fast-path' },
+      }] }) }) } };
+    const result = await observe({ newContext: async () => context }, 'https://test.invalid', {}, 'typed', 'What time is it?');
+    assert.equal(result.route, scenario === 'native' ? 'clock' : null, scenario);
+    assert.equal(result.terminal, scenario === 'native' ? 'completed' : null, scenario);
+    assert.equal(result.finalText, scenario === 'native' ? 'It is noon.' : null, scenario);
+    assert.equal(result.observedPath, scenario === 'native' ? 'agent-task' : null, scenario);
+    assert.equal(result.pass, null, scenario);
+  }
+});
+
 test('response-body rejection is handled immediately even before a browser timeout', () => {
   const source = `
     const { EventEmitter } = require('node:events');
