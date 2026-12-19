@@ -22,20 +22,45 @@ const {
   stopContainerGracefully, cidrContainsAddress, buildDatabaseEnvironmentFile,
   databaseNamespaceRunArguments, runDatabaseNamespace,
   startDeployWriters,
-  boardPublisherInstallArguments, verifyBoardPublisherReloadReceipt,
+  boardPublisherInstallArguments, verifyBoardPublisherReloadReceipt, boardPublisherFullManifest,
+  boardPublisherInspectPath, verifyBoardPublisherInstalledFiles,
 } = require('../scripts/full-checkpoint-deploy.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-checkpoint-test-'));
 
 assert.deepEqual(boardPublisherInstallArguments('/tmp/snfx-board-publisher'),
   ['plugins', 'install', '--force', '--no-enable', '/tmp/snfx-board-publisher']);
+const boardPublisherFixtureDigest = 'a'.repeat(64);
 assert.deepEqual(verifyBoardPublisherReloadReceipt(
-  '{"restartRequired":false,"sourceDigest":"sha256:fixture"}'),
-  { restartRequired: false, sourceDigest: 'sha256:fixture' });
+  `{"restartRequired":false,"sourceDigest":"${boardPublisherFixtureDigest}"}`, boardPublisherFixtureDigest),
+  { restartRequired: false, sourceDigest: boardPublisherFixtureDigest });
 assert.throws(() => verifyBoardPublisherReloadReceipt(
-  '{"restartRequired":true,"sourceDigest":"sha256:fixture"}'), /coordinated Gateway restart/);
-assert.throws(() => verifyBoardPublisherReloadReceipt('{"restartRequired":false}'),
-  /source-digest receipt/);
+  `{"restartRequired":true,"sourceDigest":"${boardPublisherFixtureDigest}"}`, boardPublisherFixtureDigest), /coordinated Gateway restart/);
+assert.throws(() => verifyBoardPublisherReloadReceipt(`{"restartRequired":false,"sourceDigest":"${'b'.repeat(64)}"}`, boardPublisherFixtureDigest),
+  /signed app release manifest/);
+
+const boardPublisherManifestStage = fs.mkdtempSync(path.join(temp, 'board-publisher-stage-'));
+fs.writeFileSync(path.join(boardPublisherManifestStage, 'index.mjs'), 'source');
+const boardPublisherManifest = boardPublisherFullManifest(
+  boardPublisherManifestStage, `sha256:${'a'.repeat(64)}`, '5.128.11');
+assert.match(boardPublisherManifest.digest, /^[a-f0-9]{64}$/);
+const staleManifest = boardPublisherManifest.files.map(file => ({ ...file }));
+staleManifest[0].sha256 = 'b'.repeat(64);
+assert.throws(() => verifyBoardPublisherInstalledFiles(boardPublisherManifest.files, staleManifest),
+  /differ from the signed app release/);
+const extraManifest = [...boardPublisherManifest.files,
+  { path: 'unexpected.mjs', kind: 'file', bytes: 1, sha256: 'c'.repeat(64) }];
+assert.throws(() => verifyBoardPublisherInstalledFiles(boardPublisherManifest.files, extraManifest),
+  /differ from the signed app release/);
+const missingManifest = boardPublisherManifest.files.slice(1);
+assert.throws(() => verifyBoardPublisherInstalledFiles(boardPublisherManifest.files, missingManifest),
+  /differ from the signed app release/);
+assert.throws(() => boardPublisherInspectPath(
+  '{"plugin":{"source":"/home/node/.openclaw/extensions/snfx-board-publisher/index.mjs"},"extra":{"root":"/tmp/snfx-board-publisher-extra"}}'),
+  /exactly one installed plugin directory/);
+assert.equal(boardPublisherInspectPath(
+  '{"plugin":{"source":"/home/node/.openclaw/extensions/snfx-board-publisher/index.mjs"}}'),
+  '/home/node/.openclaw/extensions/snfx-board-publisher');
 
 function tar(args) {
   execFileSync('tar', args, { stdio: 'pipe', timeout: 30000 });

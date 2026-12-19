@@ -47,6 +47,8 @@ COPY package.json package-lock.json server.js config.js THIRD_PARTY_NOTICES.md C
 COPY apps/ ./apps/
 COPY config/ ./config/
 COPY docs/ ./docs/
+COPY integrations/openclaw/package-board-publisher.js ./integrations/openclaw/package-board-publisher.js
+COPY integrations/openclaw/snfx-board-publisher/ ./integrations/openclaw/snfx-board-publisher/
 COPY integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json ./integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json
 COPY integrations/openclaw/snfx-board-publisher/transcript-normalization.cjs ./integrations/openclaw/snfx-board-publisher/transcript-normalization.cjs
 COPY integrations/openclaw/publish-runtime-boards.js ./integrations/openclaw/publish-runtime-boards.js

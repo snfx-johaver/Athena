@@ -95,25 +95,74 @@ function sha256File(file) {
   return hash.digest('hex');
 }
 
-function prepareBoardPublisherStage(parent) {
+function boardPublisherFullManifest(stage, appImageId, releaseVersion) {
+  if (!/^sha256:[a-f0-9]{64}$/.test(appImageId) || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(releaseVersion)) {
+    die('Board Publisher release identity is incomplete');
+  }
+  const files = [];
+  function walk(directory, relative = '') {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const nextRelative = relative ? `${relative}/${entry.name}` : entry.name;
+      const target = path.join(directory, entry.name);
+      const stat = fs.lstatSync(target);
+      if (stat.isSymbolicLink()) {
+        files.push({ path: nextRelative, kind: 'symlink', target: fs.readlinkSync(target) });
+      } else if (stat.isDirectory()) {
+        walk(target, nextRelative);
+      } else if (stat.isFile()) {
+        const content = fs.readFileSync(target);
+        files.push({ path: nextRelative, kind: 'file', bytes: content.length,
+          sha256: crypto.createHash('sha256').update(content).digest('hex') });
+      } else {
+        die(`Board Publisher stage contains unsupported entry: ${nextRelative}`);
+      }
+    }
+  }
+  walk(stage);
+  if (!files.length) die('Board Publisher release stage is empty');
+  files.sort((a, b) => a.path.localeCompare(b.path));
+  const canonical = { appImageId, releaseVersion, files };
+  return { ...canonical, digest: crypto.createHash('sha256')
+    .update(JSON.stringify(canonical)).digest('hex') };
+}
+
+function prepareBoardPublisherStage(parent, cfg, appImageId, releaseVersion) {
   if (typeof parent !== 'string' || !path.isAbsolute(parent) || !fs.existsSync(parent)) {
     die('Board Publisher staging parent must be an existing absolute directory');
   }
-  const stage = fs.mkdtempSync(path.join(parent, 'snfx-board-publisher-'));
-  fs.rmSync(stage, { recursive: true, force: true });
-  const packaged = packageBoardPublisher(stage);
-  const npm = spawnSync('npm', [
-    'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund',
-  ], {
-    cwd: stage,
-    encoding: 'utf8',
-    timeout: 120000,
-  });
-  if (npm.error || npm.status !== 0) {
-    die(`Board Publisher dependency lock install failed: ${npm.error?.message || npm.status}`);
+  const hostStage = path.join(parent, 'stage');
+  const containerStage = `/tmp/snfx-board-publisher-release-${crypto.randomUUID()}`;
+  try {
+    docker(['exec', cfg.containers.app, 'rm', '-rf', containerStage], 30000);
+    const packageOutput = docker([
+      'exec', cfg.containers.app, 'node', '-e',
+      `const {packageBoardPublisher}=require('/app/integrations/openclaw/package-board-publisher');process.stdout.write(JSON.stringify(packageBoardPublisher(process.argv[1])))`,
+      containerStage,
+    ], 120000);
+    let packaged;
+    try { packaged = JSON.parse(packageOutput); }
+    catch { die('Signed app image did not return a Board Publisher package manifest'); }
+    if (!packaged || !Array.isArray(packaged.files)) {
+      die('Signed app image returned an invalid Board Publisher package manifest');
+    }
+    run('docker', ['cp', `${cfg.containers.app}:${containerStage}`, hostStage], { timeout: 120000 });
+    const npm = spawnSync('npm', [
+      'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund',
+    ], {
+      cwd: hostStage,
+      encoding: 'utf8',
+      timeout: 120000,
+    });
+    if (npm.error || npm.status !== 0) {
+      die(`Board Publisher dependency lock install failed: ${npm.error?.message || npm.status}`);
+    }
+    verifyBoardPublisherStage(hostStage, packaged.files);
+    return { stage: hostStage, sourceManifest: packaged.files,
+      releaseManifest: boardPublisherFullManifest(hostStage, appImageId, releaseVersion) };
+  } finally {
+    try { docker(['exec', cfg.containers.app, 'rm', '-rf', containerStage], 30000); }
+    catch (error) { console.error(`Unable to remove signed app image staging directory: ${error.message}`); }
   }
-  verifyBoardPublisherStage(stage, packaged.files);
-  return { stage, manifest: packaged.files };
 }
 
 function boardPublisherInstallArguments(stage) {
@@ -123,21 +172,35 @@ function boardPublisherInstallArguments(stage) {
   return ['plugins', 'install', '--force', '--no-enable', stage];
 }
 
-function verifyBoardPublisherReloadReceipt(text) {
+function verifyBoardPublisherReloadReceipt(text, expectedDigest) {
   let receipt;
   try {
     receipt = JSON.parse(text);
   } catch {
     die('Board Publisher reload did not return a JSON receipt');
   }
+  if (!/^[a-f0-9]{64}$/.test(expectedDigest || '')) {
+    die('Board Publisher expected release digest is invalid');
+  }
   const serialized = JSON.stringify(receipt);
-  if (/"restartRequired"\s*:\s*true/i.test(serialized)
+  if (/\"restartRequired\"\s*:\s*true/i.test(serialized)
       || /"partial"\s*:\s*true/i.test(serialized)
       || /"status"\s*:\s*"partial"/i.test(serialized)) {
     die('Board Publisher reload requires a coordinated Gateway restart or returned partial state');
   }
-  if (!/"(?:sourceDigest|source_digest|sourceDigestSha256|digest)"/i.test(serialized)) {
-    die('Board Publisher reload receipt did not include a source-digest receipt');
+  const digestKeys = new Set(['digest', 'sourcedigest', 'sourcedigestsha256', 'plugindigest', 'releasedigest']);
+  const values = [];
+  function walk(value) {
+    if (!value || typeof value !== 'object') return;
+    for (const [key, child] of Object.entries(value)) {
+      const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (digestKeys.has(normalized) && typeof child === 'string') values.push(child);
+      walk(child);
+    }
+  }
+  walk(receipt);
+  if (!values.length || values.some(value => value !== expectedDigest)) {
+    die('Board Publisher reload receipt digest does not match the signed app release manifest');
   }
   return receipt;
 }
@@ -151,6 +214,63 @@ function boardPublisherNativeJson(text) {
   }
   if (value && typeof value === 'object' && Object.hasOwn(value, 'result')) value = value.result;
   return value;
+}
+
+function boardPublisherInspectPath(receiptText) {
+  let receipt;
+  try { receipt = JSON.parse(receiptText); }
+  catch { die('Board Publisher runtime inspection did not return JSON'); }
+  const candidates = new Set();
+  function walk(value) {
+    if (!value || typeof value !== 'object') return;
+    for (const [key, child] of Object.entries(value)) {
+      const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (['source', 'sourcepath', 'installpath', 'entry', 'entrypoint', 'root', 'directory', 'path']
+          .includes(normalized) && typeof child === 'string'
+          && path.posix.isAbsolute(child) && child.includes('/snfx-board-publisher')) {
+        const normalizedChild = path.posix.normalize(child);
+        candidates.add(normalizedChild.endsWith('/snfx-board-publisher')
+          ? normalizedChild : normalizedChild.replace(/\/[^/]+$/, ''));
+      }
+      walk(child);
+    }
+  }
+  walk(receipt);
+  if (candidates.size !== 1) {
+    die('Board Publisher runtime inspection did not identify exactly one installed plugin directory');
+  }
+  return candidates.values().next().value;
+}
+
+function boardPublisherInstalledManifest(cfg, installedPath) {
+  if (!/^\/[a-zA-Z0-9._/-]+$/.test(installedPath)
+      || installedPath.includes('/../') || installedPath.endsWith('/..')
+      || !installedPath.endsWith('/snfx-board-publisher')) {
+    die('Board Publisher installed plugin path is unsafe');
+  }
+  const source = `
+const fs=require('fs'),crypto=require('crypto'),path=require('path');
+const root=process.argv[1],files=[];
+function walk(directory,relative=''){for(const name of fs.readdirSync(directory).sort()){const next=relative?relative+'/'+name:name,target=path.join(directory,name),stat=fs.lstatSync(target);if(stat.isSymbolicLink())files.push({path:next,kind:'symlink',target:fs.readlinkSync(target)});else if(stat.isDirectory())walk(target,next);else if(stat.isFile()){const content=fs.readFileSync(target);files.push({path:next,kind:'file',bytes:content.length,sha256:crypto.createHash('sha256').update(content).digest('hex')});}else throw new Error('unsupported installed entry '+next);}}
+walk(root);files.sort((a,b)=>a.path.localeCompare(b.path));process.stdout.write(JSON.stringify({files}));
+`;
+  const text = docker([
+    'exec', cfg.containers.gateway, 'node', '-e', source, installedPath,
+  ], 120000);
+  let receipt;
+  try { receipt = JSON.parse(text); }
+  catch { die('Board Publisher installed-file inventory did not return JSON'); }
+  if (!receipt || !Array.isArray(receipt.files) || !receipt.files.length) {
+    die('Board Publisher installed-file inventory is incomplete');
+  }
+  return receipt.files;
+}
+
+function verifyBoardPublisherInstalledFiles(expectedFiles, actualFiles) {
+  const canonical = value => JSON.stringify(value);
+  if (canonical(expectedFiles) !== canonical(actualFiles)) {
+    die('Board Publisher installed file set, byte counts or SHA-256 hashes differ from the signed app release');
+  }
 }
 
 function assertBoardPublisherOwnerIdle(cfg) {
@@ -191,10 +311,10 @@ function assertBoardPublisherOwnerIdle(cfg) {
   }
 }
 
-function alignBoardPublisherRelease(cfg) {
+function alignBoardPublisherRelease(cfg, appImageId, releaseVersion) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-board-publisher-deploy-'));
   try {
-    const prepared = prepareBoardPublisherStage(scratch);
+    const prepared = prepareBoardPublisherStage(scratch, cfg, appImageId, releaseVersion);
     const containerStage = `/tmp/snfx-board-publisher-${crypto.randomUUID()}`;
     assertBoardPublisherOwnerIdle(cfg);
     run('docker', ['cp', prepared.stage, `${cfg.containers.gateway}:${containerStage}`],
@@ -213,13 +333,16 @@ function alignBoardPublisherRelease(cfg) {
         'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'reload',
         'snfx-board-publisher', '--json',
       ], 120000);
-      verifyBoardPublisherReloadReceipt(reload);
+      verifyBoardPublisherReloadReceipt(reload, prepared.releaseManifest.digest);
       const after = docker([
         'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
         'snfx-board-publisher', '--runtime', '--json',
       ]);
       if (!after) die('Board Publisher runtime inspection returned no receipt');
-      console.log(`Board Publisher release aligned: ${prepared.manifest.length} source files`);
+      const installedPath = boardPublisherInspectPath(after);
+      const actualFiles = boardPublisherInstalledManifest(cfg, installedPath);
+      verifyBoardPublisherInstalledFiles(prepared.releaseManifest.files, actualFiles);
+      console.log(`Board Publisher release aligned: ${prepared.releaseManifest.files.length} installed files, digest ${prepared.releaseManifest.digest}`);
     } finally {
       try { docker(['exec', cfg.containers.gateway, 'rm', '-rf', containerStage], 30000); }
       catch (error) { console.error(`Unable to remove staged Board Publisher directory: ${error.message}`); }
@@ -2003,7 +2126,7 @@ function deploy(values, lockHeld = false) {
         die(`${key} container did not start after deployment`);
       }
     }
-    alignBoardPublisherRelease(cfg);
+    alignBoardPublisherRelease(cfg, signed.app.imageId, release.version);
     restoreAuxiliaryWriterStates(
       cfg, checkpointState.writerStates, checkpointState.auxiliaryWriterImages);
     verified = true;
@@ -2237,5 +2360,6 @@ module.exports = {
   resourceKey, mountsConflict, archiveMount, archiveOpenclawConfig, assertGatewayConfigMount,
   lsofArguments, verifyNamedVolumeArchive,
   prepareBoardPublisherStage, boardPublisherInstallArguments, verifyBoardPublisherReloadReceipt,
-  alignBoardPublisherRelease, assertBoardPublisherOwnerIdle,
+  alignBoardPublisherRelease, assertBoardPublisherOwnerIdle, boardPublisherFullManifest,
+  boardPublisherInspectPath, boardPublisherInstalledManifest, verifyBoardPublisherInstalledFiles,
 };
