@@ -4779,9 +4779,14 @@ async function httpTurnFixture(options = {}) {
     const { createClockFastPath } = require('../lib/frostClock');
     let models = 0;
     let household = false;
+    const householdCalls = [];
     const adapter = createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
-      householdFastPath: async () => household ? { text: 'Household', kind: 'test', action: 'read', ms: 0 } : null,
+      householdFastPath: async text => {
+        householdCalls.push(text);
+        return household && text === 'Gaat het morgen regenen?'
+          ? { text: 'Household', kind: 'test', action: 'read', ms: 0 } : null;
+      },
       weatherFastPath: createWeatherFastPath({
         loadForecast: async () => ({ enabled: true, location: 'Home', timezone: 'Europe/Amsterdam',
           days: [{ date: '2026-10-01', precipitationPercent: 70 }] }),
@@ -4816,6 +4821,17 @@ async function httpTurnFixture(options = {}) {
     household = true;
     assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: 'Gaat het morgen regenen?' })).text, 'Household');
     assert.strictEqual(models, 1);
+    const householdCallsBeforeCalendar = householdCalls.length;
+    for (const objective of ["What's on my calendar tomorrow?", 'Wat staat er morgen in mijn agenda?']) {
+      assert.strictEqual((await adapter.startNativeTurn({ ...task, objective })).text, 'Native');
+    }
+    assert.strictEqual(householdCalls.length, householdCallsBeforeCalendar,
+      'calendar reads bypass the household integration and enter Frost Mind');
+    assert.strictEqual(models, 3);
+    const write = 'Add a meeting to my calendar tomorrow';
+    assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: write })).text, 'Native');
+    assert.strictEqual(householdCalls.at(-1), write, 'calendar writes retain the existing fast-path check');
+    assert.strictEqual(models, 4);
   });
 
   await check('Keeper retrieval exceeding the overall deadline answers I don\'t know without a model turn', async () => {
