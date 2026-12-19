@@ -28,6 +28,7 @@ async function main(args = process.argv.slice(2)) {
   if (!sample && !inNightWindow(new Date(), adapter.timeZone)) {
     throw new Error('Night build cannot start outside 01:00-06:00 in the configured local timezone');
   }
+  const streamingMessages = !sample && adapter.sourceScope === 'messages_only';
   const store = createGraphRebuildStore(adapter);
   const worker = createGraphRebuildWorker({ store, activity,
     extract: createExtractor({ baseUrl: adapter.modelBaseUrl, runModelCall: adapter.runModelCall }),
@@ -48,23 +49,7 @@ async function main(args = process.argv.slice(2)) {
       }
     }
   }
-  try {
-    await admitted(() => store.initialize());
-    if (typeof adapter.prepareLegacyManifest === 'function') {
-      await admitted(signal => adapter.prepareLegacyManifest(store, signal));
-    }
-    const sources = adapter.listSources()[Symbol.asyncIterator]();
-    for (;;) {
-      const page = await admitted(() => sources.next());
-      if (page.done) break;
-      if (Array.isArray(page.value) && !page.value.length) continue;
-      await admitted(() => store.enqueue(page.value));
-    }
-    if (typeof adapter.auditSources === 'function') await admitted(signal => adapter.auditSources(signal));
-    if (!sample) {
-      const scope = await admitted(() => store.selectNightScope());
-      console.log(JSON.stringify({ status: 'staging_scope', ...scope }));
-    }
+  async function stagePending() {
     for (;;) {
       try {
         const result = await worker.batch({ daytimeSample: sample });
@@ -77,6 +62,31 @@ async function main(args = process.argv.slice(2)) {
         await delay(1000);
       }
     }
+  }
+  async function selectScope() {
+    const scope = await admitted(() => store.selectNightScope());
+    if (streamingMessages && scope.scope !== 'messages_only') {
+      throw new Error('OPEN: streaming messages require messages_only staging scope');
+    }
+    console.log(JSON.stringify({ status: 'staging_scope', ...scope }));
+  }
+  try {
+    await admitted(() => store.initialize());
+    if (typeof adapter.prepareLegacyManifest === 'function') {
+      await admitted(signal => adapter.prepareLegacyManifest(store, signal));
+    }
+    if (streamingMessages) await selectScope();
+    const sources = adapter.listSources()[Symbol.asyncIterator]();
+    for (;;) {
+      const page = await admitted(() => sources.next());
+      if (page.done) break;
+      if (Array.isArray(page.value) && !page.value.length) continue;
+      await admitted(() => store.enqueue(page.value));
+      if (streamingMessages) await stagePending();
+    }
+    if (typeof adapter.auditSources === 'function') await admitted(signal => adapter.auditSources(signal));
+    if (!sample && !streamingMessages) await selectScope();
+    await stagePending();
     if (typeof adapter.auditSources === 'function') await admitted(signal => adapter.auditSources(signal));
     console.log(JSON.stringify({ status: 'staging_report', ...await admitted(() => store.report()),
       staging_parity: await admitted(() => store.verifyStagingParity()) }));

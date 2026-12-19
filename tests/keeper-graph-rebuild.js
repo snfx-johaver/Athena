@@ -15,6 +15,80 @@ const { createGraphModelAdmission } = require('../lib/keeperGraphModelAdmission'
 const { applyKeeperMigration } = require('../migrate/keeperMigration');
 const { createCommunicationCorpusRepository } = require('../lib/communicationCorpusRepository');
 
+async function streamingEnumerationTests() {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  async function run({ streaming = true, incomplete = false, auditFails = false, scope = 'messages_only' } = {}) {
+    const events = [], logs = [], pending = [];
+    let enumerated = 0, staged = 0, closed = false;
+    const adapterPath = path.resolve('.tmp', 'graph-stream-fixture.cjs');
+    const adapter = { mode: 'night', timeZone: 'Europe/Amsterdam',
+      ...(streaming ? { sourceScope: 'messages_only' } : {}),
+      pool: { async end() { closed = true; } },
+      activity: { snapshot() {}, subscribe() {} }, readSources() {}, sourceCurrent() {}, runModelCall() {},
+      async *listSources() {
+        for (let page = 0; page < 3; page++) {
+          if (streaming && page) assert.equal(staged, page * 20, 'drain admitted page before enumerating another');
+          if (incomplete && page === 1) throw new Error('incomplete manifest coverage');
+          enumerated += 20;
+          events.push('enumerate');
+          yield Array.from({ length: 20 }, (_, item) => ({ source_id: `fixture:${page}:${item}` }));
+        }
+        events.push('enumeration_complete');
+      },
+      async auditSources() {
+        assert.equal(enumerated, 60);
+        events.push('audit');
+        if (auditFails) throw new Error('revoked completed source');
+      } };
+    const store = { async initialize() {}, async selectNightScope() { return { scope }; },
+      async enqueue(refs) { pending.push(...refs); },
+      async report() { events.push('report'); return {}; }, async verifyStagingParity() { return { exact: true }; } };
+    const worker = { async batch() {
+      if (!pending.length) return { status: 'idle' };
+      if (!streaming) assert.equal(enumerated, 60, 'generic adapters retain complete enumeration before inference');
+      events.push('stage');
+      staged += pending.splice(0, 20).length;
+      return { status: 'staged' };
+    } };
+    const dependencies = {
+      'node:path': path, 'node:timers/promises': require('node:timers/promises'),
+      '../lib/keeperGraphRebuild': { createExtractor() {}, createEmbedder() {},
+        createGraphRebuildWorker: () => worker, inNightWindow: () => true,
+        whileIdle: async (_activity, action) => action(new AbortController().signal) },
+      '../lib/keeperGraphRebuildStore': { createGraphRebuildStore: () => store },
+      '../lib/keeperGraphActivity': {}, '../lib/keeperGraphRuntime': {}, [adapterPath]: adapter,
+    };
+    const context = { module: { exports: {} }, require(name) {
+      assert.ok(Object.hasOwn(dependencies, name), `unexpected streaming fixture dependency ${name}`);
+      return dependencies[name];
+    }, console: { log: line => logs.push(JSON.parse(line)), error: assert.fail } };
+    vm.runInNewContext(fs.readFileSync(path.resolve('scripts', 'keeper-graph-rebuild.js'), 'utf8'),
+      context, { timeout: 1000 });
+    const action = context.module.exports.main(['--adapter', adapterPath]);
+    if (incomplete || auditFails || scope !== 'messages_only') {
+      await assert.rejects(action, /incomplete manifest coverage|revoked completed source|messages_only staging scope/);
+      assert.ok(!logs.some(row => row.status === 'staging_report'), 'partial staging is never a successful final report');
+      assert.ok(!events.includes('report'));
+      assert.equal(staged, scope !== 'messages_only' ? 0 : incomplete ? 20 : 60);
+    } else {
+      await action;
+      assert.equal(staged, 60);
+      assert.equal(logs.at(-1).status, 'staging_report');
+      assert.ok(events.lastIndexOf('audit') < events.indexOf('report'));
+      if (streaming) assert.ok(events.indexOf('stage') < events.indexOf('enumeration_complete'));
+    }
+    assert.equal(closed, true);
+  }
+  await run();
+  await run({ streaming: false });
+  await run({ incomplete: true });
+  await run({ auditFails: true });
+  await run({ scope: 'full' });
+  console.log('PASS: messages-only CLI stages after 20 of 60 references, preserves generic enumeration, rejects incomplete/revoked enumeration without final success or scope widening (offline orchestration fixture)');
+}
+
 async function localAdmissionTests() {
   const at = '2026-12-14T10:00:00.000Z';
   const sources = prepareSources([{ source_id: 'isolated-local-fixture', timestamp: at,
@@ -274,12 +348,15 @@ async function nightScopeTests() {
 
 async function retainedSourceTests() {
   const db = new PGlite();
-  const query = (sql, params) => params === undefined
-    ? db.exec(sql).then(results => results.at(-1)) : db.query(sql, params);
+  const queries = [];
+  const query = (sql, params) => {
+    queries.push(sql);
+    return params === undefined ? db.exec(sql).then(results => results.at(-1)) : db.query(sql, params);
+  };
   const pool = { query, connect: async () => ({ query, release() {} }) };
   const owner = 'private', communicationOwner = 'communication:fixture', runId = randomUUID();
   const liveGraph = 'k_' + 'a'.repeat(60), sourceId = randomUUID(), address = 'alex@example.test';
-  const body = '🙂'.repeat(4001) + 'Retained project delivery detail. '.repeat(280) + '\nFinal retained evidence.';
+  const body = '🙂'.repeat(4001) + 'Retained project delivery detail. '.repeat(2200) + '\nFinal retained evidence.';
   try {
     await applyKeeperMigration(pool);
     const corpus = createCommunicationCorpusRepository(pool);
@@ -336,7 +413,7 @@ async function retainedSourceTests() {
     await adapter.prepareLegacyManifest(store);
     const refs = [];
     for await (const page of adapter.listSources()) refs.push(...page);
-    assert.ok(refs.length > 1, 'long messages must be split, never silently truncated');
+    assert.equal(refs.length, 20, 'full bounded admission batch must preserve every long-message fragment');
     assert.ok(refs.every(ref => !Object.hasOwn(ref, 'content')), 'staging queue must not copy message bodies');
     const records = await adapter.readSources(refs);
     assert.equal(records.map(record => record.content.split(/\nBody segment \d+\/\d+:\n/)[1]).join(''), body);
@@ -344,7 +421,37 @@ async function retainedSourceTests() {
     assert.ok(records.every(record => record.content.length <= 12000));
     assert.deepEqual(new Set(records.flatMap(record => record.old_node_ids)), new Set(nodes.map(node => node.id)));
     assert.ok(records[0].identifiers.some(id => id.namespace === 'email' && id.key === address));
+    queries.length = 0;
+    const individualStart = performance.now();
+    for (const ref of refs) assert.equal(await adapter.sourceCurrent(ref), true);
+    const individual = { queries: queries.length, milliseconds: performance.now() - individualStart };
+    queries.length = 0;
+    const batchStart = performance.now();
+    assert.equal(await adapter.sourcesCurrent(refs), true);
+    const batched = { queries: queries.length, milliseconds: performance.now() - batchStart };
+    assert.equal(individual.queries, batched.queries * 20, 'batch must perform fresh shared authority reads once, not once per fragment');
+    for (const replacement of [
+      { source_version: 'changed' }, { timestamp: new Date().toISOString() }, { old_node_ids: [] },
+    ]) {
+      const stale = [...refs.slice(0, -1), { ...refs.at(-1), ...replacement }];
+      assert.equal(await adapter.sourcesCurrent(stale), false);
+      await assert.rejects(store.enqueue(stale), /authority or version changed/);
+      assert.equal((await query('SELECT count(*)::int AS count FROM keeper_rebuild.sources')).rows[0].count, 0,
+        'one stale reference must reject the entire page without a queued prefix');
+    }
+    await assert.rejects(adapter.sourcesCurrent([]), /1-20 references/);
+    await assert.rejects(adapter.sourcesCurrent([...refs, refs[0]]), /1-20 references/);
+    queries.length = 0;
     await store.enqueue(refs);
+    assert.equal(queries.filter(sql => sql.startsWith('SELECT owner,legacy_manifest')).length, 1,
+      'enqueue must actually use one batched revalidation, not per-reference sourceCurrent');
+    let fallbackChecks = 0;
+    await createGraphRebuildStore({ pool, owner, runId, mode: 'night', ...adapter, sourcesCurrent: undefined,
+      sourceCurrent: async ref => { fallbackChecks++; return adapter.sourceCurrent(ref); } }).enqueue(refs.slice(0, 2));
+    assert.equal(fallbackChecks, 2, 'existing private adapters retain per-reference checks');
+    console.log('PASS: bounded 20-fragment current-source check performance (offline PGlite): ' + JSON.stringify({
+      individual, batched, queryReductionFactor: individual.queries / batched.queries,
+    }));
     const resumed = createGraphMessageSources({ ...options,
       readLegacyNodes: async () => assert.fail('resume must use the sealed manifest, not recapture live nodes') });
     await resumed.prepareLegacyManifest(store);
@@ -383,6 +490,7 @@ async function retainedSourceTests() {
     assert.equal(proposal.evidence[0].snippet_hash.length, 64);
     await query('UPDATE communication_messages SET body=$2 WHERE id=$1', [message.id, 'Changed retained body.']);
     assert.equal(await resumed.sourceCurrent(refs[0]), false);
+    assert.equal(await resumed.sourcesCurrent(refs), false);
     await assert.rejects(resumed.readSources(refs), /changed, expired/);
     const changed = [];
     for await (const page of resumed.listSources()) changed.push(...page);
@@ -396,6 +504,8 @@ async function retainedSourceTests() {
     ]) {
       await db.exec(apply);
       assert.equal(await resumed.sourceCurrent(refs[0]), false);
+      assert.equal(await resumed.sourcesCurrent(refs), false);
+      await assert.rejects(store.enqueue(refs), /authority or version changed/);
       await assert.rejects(resumed.readSources(refs), /no longer authorized/);
       await assert.rejects(resumed.auditSources(), /no longer authorized/);
       const drain = async () => { for await (const page of resumed.listSources()) assert.equal(page.length, 0); };
@@ -422,6 +532,7 @@ async function retainedSourceTests() {
 }
 
 async function main() {
+  await streamingEnumerationTests();
   await localAdmissionTests();
   await stagingParityTests();
   const at = '2026-12-14T10:00:00.000Z';
