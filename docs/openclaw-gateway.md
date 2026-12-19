@@ -733,6 +733,33 @@ with server timing records, preserve their clock origins and retain unavailable
 provider timings as null. Do not claim post-deploy metrics until the sample
 has actually run.
 
+For native interactive Chat submitted through `/api/frost/tasks`, the server
+logs `[Frost] native chat timing` once for each of the first three newly
+admitted turns per process. Positions follow confirmed dispatcher admission,
+not request arrival; rejected, replayed, recovered and background tasks do
+not consume positions. Task ID and reserved native run ID correlate this record
+with native run logs. It contains no message, session, host or authentication
+content. All `*AtMs` values are monotonic milliseconds since entry to task
+creation: `queuedAtMs` is task persistence, `admittedAtMs` is dispatcher
+admission, `executionStartedAtMs` is dispatch execution, `adapterStartedAtMs`
+is the adapter call, `nativeRequestAtMs` is immediately before `chat.send`,
+`returnedAtMs` is adapter return or exception, and `firstAnswerAtMs` is the
+first owned answer delta or, if none, a nonempty owned adapter result.
+`firstAnswerSource` distinguishes those observations; neither proves browser
+delivery. Dispatch may start or finish before admission confirmation. Missing
+events remain null, including when a queued turn is cancelled or cancellation
+is unconfirmed. `finishedAtMs` records summary settlement, not necessarily
+native completion.
+
+Owned native results include the existing bounded `nativeTimings` snapshot when
+available. `modelMetrics` is `not_applicable` for a verified local template,
+`partial` when the runtime reports combined provider processing, and otherwise
+`unavailable`. The combined value is the latest qualifying final generation's
+prompt evaluation plus evaluation; the stock native contract does not expose
+separate prompt/evaluation or load/prefill/first-token durations. No cache miss
+or multi-generation total is inferred. These observations are not evidence of
+a before/after cache-optimization result.
+
 Agent Fabric runs persist completed OpenClaw text as result artifacts. When
 `OPENCLAW_AGENT_APPROVAL_EVENTS=true`, the task connection also requests
 `operator.approvals`, accepts only documented approval events tied to its
