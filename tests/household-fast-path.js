@@ -284,6 +284,38 @@ function fake(entities, states = {}) {
     assert.deepStrictEqual(calls.at(-1)[1], { entity_id: 'calendar.main', start: '2026-12-14', end: '2026-12-21', max_results: 20 });
   });
 
+  await check('calendar reasoning and specific-date this-week questions fall through to chat', () => {
+    for (const text of [
+      'Do I have calendar conflicts tomorrow?',
+      'Plan my calendar this week',
+      'Are there overlaps in my agenda tomorrow?',
+      "What's on my calendar this week on Monday?",
+      "What's on my calendar this week 15 December?",
+    ]) assert.strictEqual(parseIntent(text), null, text);
+  });
+
+  await check('this-week answers include a date for every event', async () => {
+    const { options } = fake([{ entity_id: 'calendar.main', friendly_name: 'Calendar' }]);
+    options.listTools = async () => ({ ok: true, routes: { ha_search: 'r', ha_get_state: 'r', ha_config_get_calendar_events: 'r' } });
+    const inner = options.callTool;
+    options.callTool = async (route, name, args) => name === 'ha_config_get_calendar_events'
+      ? { ok: true, text: JSON.stringify({ success: true, events: [
+        { summary: 'Monday meeting', start: '2026-12-14T09:30:00+01:00', end: '2026-12-14T10:30:00+01:00' },
+        { summary: 'Wednesday meeting', start: '2026-12-16T14:00:00+01:00', end: '2026-12-16T15:00:00+01:00' },
+      ] }) }
+      : inner(route, name, args);
+    const hit = await createHouseholdFastPath({
+      ...options,
+      now: () => Date.parse('2026-12-16T10:00:00+01:00'),
+    })("What's on my calendar this week?");
+    assert.match(hit.text, /Mon/i);
+    assert.match(hit.text, /14/i);
+    assert.match(hit.text, /09:30 Monday meeting/);
+    assert.match(hit.text, /Wed/i);
+    assert.match(hit.text, /16/i);
+    assert.match(hit.text, /14:00 Wednesday meeting/);
+  });
+
   await check('calendar fast path projects synthetic Graph events on a non-empty day', async () => {
     const { options, calls } = fake([{ entity_id: 'calendar.main', friendly_name: 'Calendar' }]);
     options.listTools = async () => ({ ok: true, routes: { ha_search: 'r', ha_get_state: 'r', ha_config_get_calendar_events: 'r' } });

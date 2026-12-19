@@ -4784,7 +4784,8 @@ async function httpTurnFixture(options = {}) {
       nativeAgentAdmission: async () => ({ ok: true }),
       householdFastPath: async text => {
         householdCalls.push(text);
-        if (/calendar|agenda/i.test(text) && !/\b(add|create|delete|cancel|move|reschedule)\b/i.test(text)) {
+        if (/calendar|agenda/i.test(text)
+            && !/\b(add|create|delete|cancel|move|reschedule|conflict|conflicts|overlap|overlaps|plan|why|best|available|busy|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|may|june|july|august|september|october|november|december)\b|\d/i.test(text)) {
           return { text: 'Calendar', kind: 'calendar', action: 'day', ms: 1 };
         }
         return household && text === 'Gaat het morgen regenen?'
@@ -4832,10 +4833,17 @@ async function httpTurnFixture(options = {}) {
     }
     assert.strictEqual(householdCalls.length, 2, 'plain calendar reads use the existing direct calendar fast path');
     assert.strictEqual(models, 1);
+    for (const objective of [
+      'Do I have calendar conflicts tomorrow?',
+      "What's on my calendar this week on Monday?",
+    ]) {
+      assert.strictEqual((await adapter.startNativeTurn({ ...task, objective })).text, 'Native');
+    }
+    assert.strictEqual(models, 3, 'calendar reasoning and specific-date reads remain on the mind route');
     const write = 'Add a meeting to my calendar tomorrow';
     assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: write })).text, 'Native');
     assert.strictEqual(householdCalls.at(-1), write, 'calendar writes retain the existing fast-path check');
-    assert.strictEqual(models, 2);
+    assert.strictEqual(models, 4);
   });
 
   await check('Keeper retrieval exceeding the overall deadline answers I don\'t know without a model turn', async () => {
