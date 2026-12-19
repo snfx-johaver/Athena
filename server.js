@@ -1888,6 +1888,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
         location: forecast.location, timezone: forecast.timezone,
         fetchedAt: forecast.fetchedAt, stale: forecast.stale,
         current: forecast.current, days: forecast.days, hours: forecast.hours,
+        eveningHours: forecast.eveningHours,
         hourlyError: forecast.hourlyError,
         sections: [{ id: 'weather', source: 'Configured weather provider',
           state: forecast.stale ? 'stale' : 'available', observed_at: forecast.fetchedAt }],

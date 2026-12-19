@@ -215,7 +215,8 @@ so its two-tool policy does not need discovery or dispatcher authority.
 Other source-inspection tools retain their discovery behavior.
 The direct, read-only `weather_inspect({})` tool reads the same Admin-configured
 provider and cache as the Weather widget without opening it. It returns current
-conditions, five forecast days, up to five forecast hours and original freshness
+conditions, five forecast days, up to five forecast hours, validated evening
+hours for each forecast day, and original freshness
 or hourly-coverage warnings, but no exact coordinates. It rejects location
 overrides; disabled weather and failed source reads remain errors, not empty
 forecasts. Native tool policy must allow this read for ordinary weather answers

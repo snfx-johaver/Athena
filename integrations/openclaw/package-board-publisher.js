@@ -47,6 +47,18 @@ function packageBoardPublisher(destination) {
   const files = new Map(PLUGIN_FILES.map(name => [
     name, fs.readFileSync(path.join(plugin, name)),
   ]));
+  files.set('ingress-replies.mjs', Buffer.from(replaceOnce(
+    files.get('ingress-replies.mjs').toString('utf8'),
+    'require("../../../lib/weather")', 'require("./weather.cjs")',
+  )));
+  files.set('weather.cjs', Buffer.from(replaceOnce(replaceOnce(
+    fs.readFileSync(path.join(__dirname, '..', '..', 'lib', 'weather.js'), 'utf8'),
+    "require('../public/js/frost/persona')", "require('./persona.cjs')"),
+    "require('../public/utils/siteTime')", "require('./site-time.cjs')")));
+  files.set('persona.cjs', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'public', 'js', 'frost', 'persona.js')));
+  files.set('site-time.cjs', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'public', 'utils', 'siteTime.js')));
   files.set('index.mjs', Buffer.from(replaceOnce(
     files.get('index.mjs').toString('utf8'),
     'require("../safe-mcp-catalogue.js")',
