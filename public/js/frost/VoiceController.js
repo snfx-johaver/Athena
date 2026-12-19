@@ -2245,7 +2245,7 @@ export class VoiceController {
         } : null;
 
         this._followUpTranscription = followUp;
-        await this._transcribeAudio(wavBlob);
+        await this._transcribeAudio(wavBlob, timing);
       };
 
       mediaRecorder.start(bargeInMode ? 100 : undefined);
@@ -2555,6 +2555,23 @@ export class VoiceController {
       && window.SNFXFrostChatRouteSelection?.provider === 'openclaw';
     if (this.muted || (!this.conversationActive && !this._pendingModelTurn)
         || (this.config.OPENCLAW_BROWSER_TALK && !nativeAgentTurn) || this.isRecording) return;
+    if (this._acknowledgementPlaying) {
+      const playback = this._ackPlayback;
+      const turn = this._pendingModelTurn;
+      const generation = this._responseStopGeneration || 0;
+      if (this._bargeInWaitForAck?.playback === playback
+          && this._bargeInWaitForAck.turn === turn
+          && this._bargeInWaitForAck.generation === generation) return;
+      const waiting = { playback, turn, generation };
+      this._bargeInWaitForAck = waiting;
+      playback.then(() => {
+        if (this._bargeInWaitForAck !== waiting) return;
+        this._bargeInWaitForAck = null;
+        if (generation === (this._responseStopGeneration || 0)
+            && turn === this._pendingModelTurn && (turn || this.isSpeaking)) this._armHttpBargeIn();
+      });
+      return;
+    }
     this._httpBargeInDetected = false;
     const starting = this.startRecording({ bargeIn: true });
     this._httpBargeInStarting = starting;
@@ -2757,6 +2774,7 @@ export class VoiceController {
     const muteGeneration = this._outputMuteGeneration || 0;
     let ended = false;
     let started = false;
+    this._acknowledgementPlaying = true;
     this._ackPlayback = new Promise(resolve => {
       let timeout;
       const finish = ok => {
@@ -2765,6 +2783,7 @@ export class VoiceController {
         clearTimeout(timeout);
         audio.onplaying = audio.onended = audio.onerror = null;
         this._cancelAcknowledgement = null;
+        this._acknowledgementPlaying = false;
         if (!ok) {
           audio.pause();
           this._audioEvent(timing, 'ack', 'playback-error', 'ack');
@@ -2917,7 +2936,6 @@ export class VoiceController {
     }
     this._visualRecordingAnalyser = null;
     this._httpBargeInMonitor = false;
-    this._setState('isRecording', false);
     this._stopSttStream();
     if (this.silenceTimer) { clearInterval(this.silenceTimer); this.silenceTimer = null; }
     if (this.maxTimer) { clearTimeout(this.maxTimer); this.maxTimer = null; }
@@ -2932,6 +2950,7 @@ export class VoiceController {
     this.mediaStream = null;
     this.audioContext = null;
     this.mediaRecorder = null;
+    this._setState('isRecording', false);
   }
 
   setSpeechLanguage(language, timing = null) {
@@ -2939,8 +2958,7 @@ export class VoiceController {
     if (timing) timing.language = language;
   }
 
-  async _transcribeAudio(audioBlob) {
-    const timing = this._voiceTiming;
+  async _transcribeAudio(audioBlob, timing = this._voiceTiming) {
     const followUp = this._followUpTranscription === true;
     this._followUpTranscription = false;
     if (isMeasuredRoomFloor(this._turnAcoustics)) {
@@ -3001,6 +3019,7 @@ export class VoiceController {
           // `client: null`. Not derived from `model`: that is configurable, so
           // it stops discriminating the moment both callers use one model.
           source: 'frost-voice',
+          ...(timing ? { turnId: timing.id } : {}),
           // Sent so the far-field measurement survives the browser console.
           //
           // The Google Home case is an ACCEPTED turn -- it really is speech, so
@@ -3023,6 +3042,13 @@ export class VoiceController {
       }
       const data = await res.json();
       if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
+      if (data.filtered === 'duplicate-turn') {
+        recordVoiceActivity('transcribe', 'Transcribe', 'duplicate turn suppressed', null, false);
+        if (this._activeTranscription === transcription && !this._pendingModelTurn) {
+          this._setState('isProcessing', false);
+        }
+        return;
+      }
       const rawText = (data.text || '').trim();
       const text = normalizeVoiceTranscript(rawText);
       const transcribeMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - transcribeStarted;

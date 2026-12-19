@@ -958,6 +958,61 @@ try {
     assert.strictEqual(pendingArm, null, 'voice model runs must never acquire a muted microphone');
     mutedPending.finish();
 
+    const acknowledgement = new VoiceController({ VOICE_ID_VERIFIED: true, VOICE_ID: 'frost' }, { onStateChange() {} });
+    const ackAudio = { paused: false, muted: false, volume: 1, play: async () => {}, pause() {} };
+    acknowledgement._ackClips.set('en', ackAudio);
+    acknowledgement._audioEvent = () => {};
+    acknowledgement.resumeListening = async () => {};
+    acknowledgement.isListening = true;
+    let acknowledgementArms = 0;
+    acknowledgement.startRecording = async () => { acknowledgementArms++; };
+    acknowledgement._playAcknowledgement({ id: 'test', events: new Set() });
+    const ackTurn = acknowledgement.beginPendingModelTurn(() => {}, { voiceInput: true });
+    acknowledgement._armHttpBargeIn();
+    assert.strictEqual(acknowledgementArms, 0, 'acknowledgement playback must gate capture');
+    ackAudio.onplaying();
+    ackAudio.onended();
+    await acknowledgement._ackPlayback;
+    await Promise.resolve();
+    assert.strictEqual(acknowledgementArms, 1, 'capture must resume once after acknowledgement');
+    ackTurn.finish();
+
+    acknowledgement._playAcknowledgement({ id: 'test-2', events: new Set() });
+    acknowledgement.beginPendingModelTurn(() => {}, { voiceInput: true });
+    acknowledgement._pendingModelTurn = null;
+    ackAudio.onplaying();
+    ackAudio.onended();
+    await acknowledgement._ackPlayback;
+    await Promise.resolve();
+    assert.strictEqual(acknowledgementArms, 1, 'an expired turn must not rearm after acknowledgement');
+
+    acknowledgement._playAcknowledgement({ id: 'test-3', events: new Set() });
+    acknowledgement.beginPendingModelTurn(() => {}, { voiceInput: true });
+    const replacementAckTurn = acknowledgement.beginPendingModelTurn(() => {}, { voiceInput: true });
+    ackAudio.onplaying();
+    ackAudio.onended();
+    await acknowledgement._ackPlayback;
+    await Promise.resolve();
+    assert.strictEqual(acknowledgementArms, 2, 'a replacement turn must rearm once after acknowledgement');
+    replacementAckTurn.finish();
+
+    const cleanupVoice = new VoiceController({}, { onStateChange() {} });
+    cleanupVoice.isRecording = true;
+    cleanupVoice.mediaRecorder = {};
+    cleanupVoice._audioHub = { release() { cleanupVoice.released = true; } };
+    cleanupVoice._stopSttStream = () => {};
+    const newRecorder = {};
+    cleanupVoice.startRecording = () => { cleanupVoice.mediaRecorder = newRecorder; cleanupVoice.isRecording = true; };
+    cleanupVoice.onStateChange = state => {
+      if (!state.isRecording) {
+        assert.strictEqual(cleanupVoice.released, true, 'old claim must be released before notification');
+        assert.strictEqual(cleanupVoice.mediaRecorder, null, 'old recorder must be cleared before notification');
+        cleanupVoice.startRecording();
+      }
+    };
+    cleanupVoice._cleanupRecording();
+    assert.strictEqual(cleanupVoice.mediaRecorder, newRecorder, 'old cleanup must not erase a replacement recorder');
+
     let resolveModel;
     let requestSignal;
     let responses = 0;
@@ -1123,6 +1178,29 @@ try {
     finishNextTranscription({ ok: true, json: async () => ({ text: '' }) });
     await nextTranscription;
     assert.strictEqual(transcriptionVoice.isTranscribing, false);
+
+    for (const pending of [false, true]) {
+      const duplicateVoice = new VoiceController({}, {
+        onStateChange() {},
+        onTranscript() { throw new Error('duplicate transcript must not be delivered'); },
+      });
+      duplicateVoice.conversationActive = true;
+      duplicateVoice._voiceTiming = { id: 'b0b13130-1f91-4b89-a51a-11e23a2abcde', events: new Set() };
+      const captureTiming = { id: 'a0b13130-1f91-4b89-a51a-11e23a2abcde', events: new Set() };
+      duplicateVoice._pendingModelTurn = pending ? {} : null;
+      duplicateVoice._blobToBase64 = async () => '';
+      duplicateVoice._fetchWithRetry = async (_url, options) => {
+        assert.strictEqual(JSON.parse(options.body).turnId, captureTiming.id,
+          'capture must retain its own turn ID even when a later capture replaces the current timing');
+        return { ok: true, json: async () => ({ text: '', filtered: 'duplicate-turn' }) };
+      };
+      duplicateVoice._continueConversation = () => { throw new Error('duplicate must not rearm capture'); };
+      duplicateVoice._doChat = () => { throw new Error('duplicate must not start a chat'); };
+      await duplicateVoice._transcribeAudio(new Blob([new Uint8Array(6000)]), captureTiming);
+      assert.strictEqual(duplicateVoice.isTranscribing, false);
+      assert.strictEqual(duplicateVoice.isProcessing, pending,
+        'duplicate cleanup must preserve the state of another pending turn');
+    }
 
     let finishEmpty, finishReplacement;
     transcriptionRequests = 0;

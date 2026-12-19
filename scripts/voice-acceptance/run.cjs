@@ -43,6 +43,28 @@ function browserLaunchOptions(clip, browserExecutable) {
   };
 }
 
+function retainFakeCapture() {
+  const devices = navigator.mediaDevices;
+  const getUserMedia = devices.getUserMedia.bind(devices);
+  let capture = null;
+  devices.getUserMedia = async constraints => {
+    if (!constraints?.audio || constraints.video) return getUserMedia(constraints);
+    if (!capture) {
+      const opening = getUserMedia(constraints);
+      capture = opening;
+      try {
+        await opening;
+      } catch (error) {
+        if (capture === opening) capture = null;
+        throw error;
+      }
+    }
+    const stream = await capture;
+    if (!stream.active) throw new Error('Fake microphone capture ended unexpectedly');
+    return stream.clone();
+  };
+}
+
 function options(args, env) {
   const origin = new URL(env.ATHENA_VOICE_TEST_ORIGIN || '');
   if (origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash
@@ -204,6 +226,7 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
         surface: event.detail.surface, request: event.detail.request,
       }));
     }, { voice: mode === 'voice' });
+    if (mode === 'voice') await page.addInitScript(retainFakeCapture);
     page.on('websocket', socket => {
       if (new URL(socket.url()).pathname !== '/api/ai/openclaw/realtime') return;
       socket.on('framereceived', frame => {
@@ -563,4 +586,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createBudget, installInterruptHandlers, browserLaunchOptions, options, login, logout, synthesize, readTaskEvidence, drainBodies, observe, main };
+module.exports = { createBudget, installInterruptHandlers, browserLaunchOptions, retainFakeCapture, options, login, logout, synthesize, readTaskEvidence, drainBodies, observe, main };

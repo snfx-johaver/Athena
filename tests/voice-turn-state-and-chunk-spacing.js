@@ -112,7 +112,7 @@ function extractMethodBody(signature) {
 // DEFECT A -- the flag must not span the dispatch
 // ---------------------------------------------------------------------------
 
-const transcribe = extractMethodBody('async _transcribeAudio(audioBlob) {');
+const transcribe = extractMethodBody('async _transcribeAudio(audioBlob, timing = this._voiceTiming) {');
 const transcribeBody = transcribe.ok ? transcribe.body : null;
 const transcribeCode = transcribeBody === null ? null : blankComments(transcribeBody);
 

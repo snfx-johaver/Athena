@@ -28,6 +28,10 @@ Both voice and typed modes run by default; `--mode=voice` or `--mode=typed`
 selects just one for a targeted diagnostic and is not full parity coverage.
 The fake microphone plays each clip once, followed by six seconds of silence
 to allow the configured end-of-speech detector to finish without replaying it.
+The voice browser context retains its fake device stream until cleanup and
+hands the app cloned streams. Chromium otherwise restarts the WAV whenever
+the app releases and reacquires the microphone, even with `%noloop`. This
+fixture does not test physical microphone release or reacquisition.
 The isolated browser initially denies microphone access so Frost cannot consume
 the clip during load-time wake-word arming. After Frost reports that it stayed
 unarmed, the harness grants microphone permission and presses Talk. If that
