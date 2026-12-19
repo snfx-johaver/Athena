@@ -4588,6 +4588,86 @@ async function httpTurnFixture(options = {}) {
     assert.doesNotMatch(JSON.stringify(injected.timingLogs), /secret/);
   });
 
+  await check('foreground cap telemetry reports bounded route and input class with actual deadlines', async () => {
+    const records = [];
+    const originalLog = console.log;
+    const originalNow = Date.now;
+    const keepAlive = setTimeout(() => {}, 2000);
+    const runId = crypto.randomUUID();
+    const task = { objective: 'private transcript content', repository_context: { nativeAgent: {
+      origin: 'openclaw-native-v1', binding: 'native-session-v1', agentId: 'frost-mind',
+      sessionSeed: 'fixture', sessionKey: 'agent:frost-mind:fixture', sessionId: 'session',
+      runId, envelope: { experience: 'chat' },
+    } } };
+    let aborted = 0;
+    const common = {
+      nativeAgentAdmission: async () => ({ ok: true }),
+      runConversation: ({ signal }) => {
+        Date.now = originalNow;
+        signal.addEventListener('abort', () => { aborted++; }, { once: true });
+        return new Promise(() => {});
+      },
+    };
+    try {
+      console.log = (prefix, payload) => {
+        if (prefix === '[Frost] latency') records.push(JSON.parse(payload));
+      };
+      const configured = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 15 })
+        .startNativeTurn(task);
+      assert.strictEqual(configured.nativeOutcome.evidenceSource, 'foreground-cap');
+      assert.deepStrictEqual(records[0], { clock: 'server', unit: 'ms', turn: runId, model: null,
+        event: 'foreground_cap', route: 'native_chat', transcriptClass: 'short',
+        capMs: 15, capBasis: 'configured', elapsedMs: records[0].elapsedMs });
+      assert(records[0].elapsedMs >= 10);
+
+      const now = originalNow();
+      Date.now = () => now;
+      const recall = createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 100,
+        keeperChatContext: async () => {
+          Date.now = () => now + require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS - 20;
+          return { status: 'injected', context: 'private recall context' };
+        },
+      });
+      const recalled = await recall.startNativeTurn({ ...task, objective: 'remember private content' });
+      assert.strictEqual(recalled.nativeOutcome.evidenceSource, 'foreground-cap');
+      assert.strictEqual(records[1].route, 'native_chat_recall');
+      assert.strictEqual(records[1].capBasis, 'recall_deadline');
+      assert.strictEqual(records[1].capMs, 20);
+      assert(records[1].elapsedMs >= 15);
+
+      const other = { ...task, objective: 'private'.repeat(30), repository_context: {
+        nativeAgent: { ...task.repository_context.nativeAgent, runId: 'private invalid run id',
+          envelope: { experience: 'agent' } },
+      } };
+      await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 5 }).startNativeTurn(other);
+      assert.strictEqual(records[2].route, 'native_other');
+      assert.strictEqual(records[2].transcriptClass, 'long');
+      assert.strictEqual(records[2].turn, null);
+      assert.strictEqual(records[2].capMs, 5);
+      assert.strictEqual(aborted, 3);
+      assert.doesNotMatch(JSON.stringify(records), /private|remember/);
+
+      const abortWinner = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 0.5,
+        runConversation: ({ signal }) => new Promise(resolve => {
+          signal.addEventListener('abort', () => resolve({ ok: false, reason: 'aborted' }), { once: true });
+        }),
+      }).startNativeTurn({ ...task, objective: ' ' });
+      assert.strictEqual(abortWinner.reason, 'aborted');
+      assert.strictEqual(records[3].transcriptClass, 'empty');
+      assert.strictEqual(records[3].capMs, 1);
+      assert.strictEqual(records[3].capBasis, 'configured');
+
+      const completed = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 5,
+        runConversation: async () => ({ ok: true, text: 'completed' }) }).startNativeTurn(task);
+      assert.strictEqual(completed.text, 'completed');
+      assert.strictEqual(records.length, 4);
+    } finally {
+      Date.now = originalNow;
+      console.log = originalLog;
+      clearTimeout(keepAlive);
+    }
+  });
+
   await check('native Chat Keeper recall and weather templates stay on eligible roots', async () => {
     const seed = 'fast-path-fixture';
     const taskFor = (agentId, overrides = {}) => ({

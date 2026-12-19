@@ -179,6 +179,11 @@ numbers are logged, never answer content or credentials. `elapsedMs` is local
 to the labeled browser/server clock and that operation's start: compare stages
 within that clock domain, never subtract browser and server timestamps.
 Missing first-delta/playing records are not a synthetic zero-duration success.
+Each `foreground_cap` record identifies the native Chat, Chat-with-recall or
+other native route, the effective timer cap and whether recall set the deadline.
+Its elapsed time starts when that timer is armed. `transcriptClass` describes
+only input shape: unavailable, empty, short (up to 120 UTF-16 code units), or
+long; it does not identify an intent or establish whether input was spoken.
 Native records identify the app version, millisecond units and runtime-reported
 model (`null` until reported). A `native_model_selected` record marks model
 changes so different models are not silently pooled. The terminal
