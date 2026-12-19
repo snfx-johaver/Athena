@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { spawnSync } = require('node:child_process');
 const { cases, variants, adjustWav } = require('../scripts/voice-acceptance/corpus.cjs');
-const { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, ttsHttpEvidence, taskEvidence } = require('../scripts/voice-acceptance/evidence.cjs');
+const { summarize, matchingPaths, matchingTask, taskResultEvidence, requestPathTotal,
+  scopedVoiceTelemetry, ttsHttpEvidence, taskEvidence } = require('../scripts/voice-acceptance/evidence.cjs');
 const { createBudget, installInterruptHandlers, browserLaunchOptions, options, login, logout, synthesize, readTaskEvidence, drainBodies, observe, main } = require('../scripts/voice-acceptance/run.cjs');
 const { extractPcm16Wav } = require('../lib/openclawRealtime');
 
@@ -211,6 +212,24 @@ test('only one matching native task can supply evidence', () => {
   assert.equal(matchingTask([{ ...task, turnId: undefined }], 'voice', 'private phrase'), null);
 });
 
+test('terminal task snapshots and request timing remain task- and run-bound', () => {
+  const ref = { taskId: 'c0b13130-1f91-4b89-a51a-11e23a2abcde', runId: 'b0b13130-1f91-4b89-a51a-11e23a2abcde' };
+  const snapshot = { ...ref, status: 'completed', text: 'Task answer' };
+  assert.deepEqual(taskResultEvidence(ref, [snapshot]), { status: 'observed', terminal: 'completed', text: 'Task answer' });
+  assert.equal(taskResultEvidence(ref, [{ ...snapshot, taskId: 'other' }]).status, 'unavailable');
+  assert.equal(taskResultEvidence(ref, [{ ...snapshot, requestedTaskId: ref.taskId, taskId: 'other' }]).status, 'invalid_evidence');
+  assert.equal(taskResultEvidence(ref, [{ ...snapshot, runId: 'other' }]).status, 'invalid_evidence');
+  assert.equal(taskResultEvidence(ref, [snapshot, { ...snapshot, text: 'Different answer' }]).status, 'conflicting_evidence');
+  assert.equal(taskResultEvidence(ref, [{ ...snapshot, status: 'running' }]).terminal, null);
+  assert.equal(taskResultEvidence(ref, [{ ...snapshot, status: 'failed' }]).text, null);
+  const path = { taskId: ref.taskId, route: 'agent-task', status: 'completed', totalMs: 234 };
+  assert.equal(requestPathTotal([path], ref, 'completed'), 234);
+  assert.equal(requestPathTotal([path, path], ref, 'completed'), null);
+  assert.equal(requestPathTotal([{ ...path, taskId: 'other' }], ref, 'completed'), null);
+  assert.equal(requestPathTotal([path], ref, 'failed'), null);
+  assert.equal(requestPathTotal([{ ...path, totalMs: -1 }], ref, 'completed'), null);
+});
+
 test('voice timings require the task turn and a matching run for model tokens', () => {
   const turnId = 'a0b13130-1f91-4b89-a51a-11e23a2abcde';
   const runId = 'b0b13130-1f91-4b89-a51a-11e23a2abcde';
@@ -323,7 +342,7 @@ test('final voice attribution includes late transcripts and task responses befor
   const runId = 'b0b13130-1f91-4b89-a51a-11e23a2abcde';
   const taskId = 'c0b13130-1f91-4b89-a51a-11e23a2abcde';
   const taskBody = { task: { id: taskId, repository_context: { nativeAgent: { runId } } } };
-  for (const scenario of ['late-render', 'late-transcript', 'close-transcript',
+  for (const scenario of ['late-render', 'late-transcript', 'close-transcript', 'close-snapshot',
     'late-task', 'late-body-failure', 'late-request', 'failed-request', 'close-failure', 'unique']) {
     const page = new EventEmitter();
     const state = { paths: [{ surface: 'voice', request: 'Hello', route: 'direct-chat', status: 'completed' }],
@@ -345,23 +364,22 @@ test('final voice attribution includes late transcripts and task responses befor
     page.locator = selector => ({
       count: async () => 0,
       getAttribute: async () => 'true',
-      allTextContents: async () => {
-        if (scenario === 'late-render') {
-          response('/api/ai/transcribe', { source: 'frost-voice' }, Promise.resolve({ text: 'Another phrase' }));
-          await new Promise(resolve => setImmediate(resolve));
-        }
-        return ['Observed answer'];
-      },
+      allTextContents: async () => ['Unrelated progress'],
       click: async () => {
         response('/api/ai/transcribe', { source: 'frost-voice' }, Promise.resolve({ text: 'Hello' }));
         response('/api/frost/tasks', { objective: 'Hello', surface: 'voice', turnId }, Promise.resolve(taskBody));
+        const read = { method: () => 'GET', url: () => `https://test.invalid/api/frost/tasks/${taskId}?terminal=true` };
+        page.emit('request', read);
+        page.emit('response', { url: read.url, request: () => read, ok: () => true,
+          json: async () => ({ task: { id: taskId, status: 'completed', result_summary: 'Observed answer',
+            repository_context: { nativeAgent: { runId } } } }) });
         await new Promise(resolve => setImmediate(resolve));
       },
     });
     const context = {
       grantPermissions: async () => {}, newPage: async () => page,
       request: { get: async () => {
-        if (['late-transcript', 'late-task', 'late-body-failure'].includes(scenario)) {
+        if (['late-render', 'late-transcript', 'late-task', 'late-body-failure'].includes(scenario)) {
           const late = new Promise((resolve, reject) => {
             releaseLate = () => scenario === 'late-body-failure' ? reject(new Error('private'))
               : resolve(scenario === 'late-task' ? taskBody : { text: 'Another phrase' });
@@ -385,6 +403,12 @@ test('final voice attribution includes late transcripts and task responses befor
         if (scenario === 'close-transcript') {
           response('/api/ai/transcribe', { source: 'frost-voice' }, Promise.resolve({ text: 'Another phrase' }));
         }
+        if (scenario === 'close-snapshot') {
+          const read = { method: () => 'GET', url: () => `https://test.invalid/api/frost/tasks/${taskId}?terminal=true` };
+          page.emit('response', { url: read.url, request: () => read, ok: () => true,
+            json: async () => ({ task: { id: taskId, status: 'completed', result_summary: 'Different answer',
+              repository_context: { nativeAgent: { runId } } } }) });
+        }
         if (scenario === 'close-failure') throw new Error('private');
       },
     };
@@ -403,14 +427,20 @@ test('final voice attribution includes late transcripts and task responses befor
       assert.equal(result.transcript, 'Hello');
       assert.equal(result.route, 'clock');
       assert.equal(result.terminal, 'completed');
-      assert.equal(result.finalText, 'Observed answer');
+      assert.equal(result.finalText, null);
+      assert.equal(result.taskResultText, 'Observed answer');
       assert.equal(result.firstAudioMs, 10);
       assert.equal(result.correlation.taskId, taskId);
+    } else if (scenario === 'close-snapshot') {
+      assert.equal(result.taskResultStatus, 'conflicting_evidence');
+      assert.equal(result.taskResultText, null);
+      assert.equal(result.terminal, null);
+      assert.equal(result.finalText, null);
     } else {
       assert.equal(result.transcript, ['late-render', 'late-transcript', 'close-transcript', 'late-request']
         .includes(scenario) ? null : 'Hello', scenario);
       for (const key of ['route', 'terminal', 'finalText', 'firstAudioMs', 'observedPath', 'correlation',
-        'foregroundCap', 'firstTextDeltaFromDispatchMs']) assert.equal(result[key], null, `${scenario}: ${key}`);
+        'foregroundCap', 'firstTextDeltaFromDispatchMs', 'taskResultText', 'requestPathTotalMs']) assert.equal(result[key], null, `${scenario}: ${key}`);
       assert.equal(result.ttsHttp.status, 'unavailable', scenario);
       assert.equal(result.bodyReadFailures, scenario === 'late-body-failure' ? 1 : 0, scenario);
       assert.equal(result.evidenceRequestFailures, scenario === 'failed-request' ? 1 : 0, scenario);
@@ -419,20 +449,21 @@ test('final voice attribution includes late transcripts and task responses befor
   }
 });
 
-test('typed native clock fast path requires a uniquely observed task and run', async () => {
+test('typed native clock fast path reads its task result rather than unrelated rendered text', async () => {
   const { EventEmitter } = require('node:events');
   const taskId = 'c0b13130-1f91-4b89-a51a-11e23a2abcde';
   const runId = 'b0b13130-1f91-4b89-a51a-11e23a2abcde';
-  for (const scenario of ['native', 'missing-native', 'direct-chat']) {
+  for (const scenario of ['native', 'wrong-run', 'wrong-id', 'missing-snapshot',
+    'request-failed', 'missing-native', 'direct-chat']) {
     const page = new EventEmitter();
     const state = { timings: [], audio: [], paths: [{ route: scenario === 'direct-chat' ? 'direct-chat' : 'agent-task',
-      surface: 'text', request: 'What time is it?', status: 'completed' }] };
+      surface: 'text', request: 'What time is it?', status: 'completed', taskId, totalMs: 234 }] };
     page.addInitScript = async () => {};
     page.goto = async () => {};
     page.waitForFunction = async () => {};
     page.evaluate = async () => state;
     page.locator = () => ({
-      count: async () => 0, fill: async () => {}, allTextContents: async () => ['It is noon.'],
+      count: async () => 0, fill: async () => {}, allTextContents: async () => ['Unrelated progress'],
       click: async () => {
         if (scenario === 'direct-chat') return;
         const request = { method: () => 'POST', url: () => 'https://test.invalid/api/frost/tasks',
@@ -440,20 +471,31 @@ test('typed native clock fast path requires a uniquely observed task and run', a
             surface: 'text', objective: 'What time is it?', turnId: 'a0b13130-1f91-4b89-a51a-11e23a2abcde' }) };
         page.emit('request', request);
         page.emit('response', { url: request.url, request: () => request, ok: () => true,
-          json: async () => ({ task: { id: taskId, repository_context: scenario === 'native'
+          json: async () => ({ task: { id: taskId, repository_context: scenario !== 'missing-native'
             ? { nativeAgent: { runId } } : {} } }) });
+        if (scenario !== 'missing-snapshot') {
+          const read = { method: () => 'GET', url: () => `https://test.invalid/api/frost/tasks/${taskId}?terminal=true` };
+          page.emit('request', read);
+          page.emit('response', { url: read.url, request: () => read, ok: () => scenario !== 'request-failed',
+            json: async () => ({ task: { id: scenario === 'wrong-id' ? 'other' : taskId,
+              status: 'completed', result_summary: 'It is noon.',
+              repository_context: { nativeAgent: { runId: scenario === 'wrong-run' ? 'other' : runId } } } }) });
+        }
       },
     });
     const context = { newPage: async () => page, close: async () => {},
       request: { get: async () => ({ ok: () => true, json: async () => ({ events: [{
-        task_id: taskId, event_type: 'task.template_answer',
-        metadata: { reservedRunId: runId, answerSource: 'clock-fast-path' },
-      }] }) }) } };
+          task_id: taskId, event_type: 'task.template_answer',
+          metadata: { reservedRunId: runId, answerSource: 'clock-fast-path' },
+        }] }) }) } };
     const result = await observe({ newContext: async () => context }, 'https://test.invalid', {}, 'typed', 'What time is it?');
-    assert.equal(result.route, scenario === 'native' ? 'clock' : null, scenario);
+    assert.equal(result.route, ['native', 'wrong-run', 'wrong-id', 'missing-snapshot'].includes(scenario) ? 'clock' : null, scenario);
     assert.equal(result.terminal, scenario === 'native' ? 'completed' : null, scenario);
-    assert.equal(result.finalText, scenario === 'native' ? 'It is noon.' : null, scenario);
-    assert.equal(result.observedPath, scenario === 'native' ? 'agent-task' : null, scenario);
+    assert.equal(result.finalText, null, scenario);
+    assert.equal(result.taskResultText, scenario === 'native' ? 'It is noon.' : null, scenario);
+    assert.equal(result.requestPathTotalMs, scenario === 'native' ? 234 : null, scenario);
+    assert.equal(result.observedPath, ['native', 'wrong-run', 'wrong-id', 'missing-snapshot'].includes(scenario) ? 'agent-task' : null, scenario);
+    assert.doesNotMatch(JSON.stringify(result), /Unrelated progress/);
     assert.equal(result.pass, null, scenario);
   }
 });
