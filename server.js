@@ -42,6 +42,7 @@ const {
   KEEPER_RECALL_TURN_TIMEOUT_MS,
   buildKeeperRecallWorkContext,
   createKeeperChatContext,
+  safeRecallDiagnostic,
   shouldRecall,
 } = require('./lib/keeperChatContext');
 const { createKeeperGraphSyncService } = require('./lib/keeperGraphSyncService');
@@ -8800,7 +8801,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         routePreDispatchMs,
         routeMs: Math.max(0, Math.round(Date.now() - routeStartedAt)),
         recall: { turn: recallTurn, status: recallStatus,
-          elapsedMs: Number.isFinite(recallElapsedMs) ? recallElapsedMs : null },
+          elapsedMs: Number.isFinite(recallElapsedMs) ? recallElapsedMs : null,
+          decision: safeRecallDiagnostic(recall?.diagnostic) },
         promptEval: { status: 'unavailable',
           reason: 'native_gateway_contract_does_not_report_separate_prompt_eval',
           correlation: 'requires_controlled_single_inference_window_with_llama_logs' },

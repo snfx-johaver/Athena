@@ -10,6 +10,7 @@ const {
   buildKeeperRecallWorkContext,
   createKeeperChatContext,
   formatKeeperContext,
+  safeRecallDiagnostic,
   shouldRecall,
 } = require('../lib/keeperChatContext');
 
@@ -84,6 +85,36 @@ async function main() {
     'tell me something keeper knows')).answer, undefined);
   assert.equal((await recallWith([{ ...planted, value: { fact: 'office' } }])(
     'tell me something keeper knows')).answer, undefined);
+  const diagnosticCases = [
+    ['What have I told you about the office?', [planted], 'unsupported_query'],
+    ['tell me something keeper knows', [{ ...planted, similarity: null }], 'no_candidates'],
+    ['What do you remember about the office?', [planted, { ...planted, similarity: 0.6 }], 'multiple_candidates'],
+    ['tell me something keeper knows', [{ ...planted, similarity: 0.79 }], 'low_confidence'],
+    ['tell me something keeper knows', [{ ...planted, value: { private: 'office' } }], 'non_string_value'],
+    ['tell me something keeper knows', [{ ...planted, value: '  ' }], 'empty_value'],
+    ['tell me something keeper knows', [{ ...planted, predicate: '' }, planted], 'invalid_predicate'],
+    ['tell me something keeper knows', [{ ...planted, value: 'private\nvalue' }], 'unsafe_value'],
+    ['tell me something keeper knows', [{ ...planted, value: 'X'.repeat(1000) }, planted], 'selection_mismatch'],
+    ['What do you remember about the garden?', [planted], 'no_subject_overlap'],
+    ['What do you remember about the office?', [planted], 'accepted'],
+  ];
+  for (const [query, rows, reason] of diagnosticCases) {
+    const outcome = await recallWith(rows)(query);
+    assert.equal(outcome.diagnostic.reason, reason);
+    assert.equal(Boolean(outcome.answer), reason === 'accepted');
+    assert.deepEqual(safeRecallDiagnostic(outcome.diagnostic), outcome.diagnostic);
+    const serialized = JSON.stringify(outcome.diagnostic);
+    for (const secret of [query, ...rows.flatMap(item => [item.value, item.predicate]).filter(value => (
+      typeof value === 'string' && value.trim().length > 5
+    ))]) assert(!serialized.includes(secret), `diagnostic exposed evidence for ${reason}`);
+  }
+  assert.equal((await recallWith([planted, planted, planted, planted])(
+    'What do you remember about the office?')).diagnostic.candidateCountCapped, 3);
+  assert.equal(safeRecallDiagnostic({ queryShape: 'private query', reason: 'accepted' }), null);
+  assert.deepEqual(safeRecallDiagnostic({
+    queryShape: 'single', reason: 'accepted', candidateCountCapped: 999,
+    highConfidence: 'private value', extra: 'private fact',
+  }), { queryShape: 'single', reason: 'accepted' });
   const unpack = text => JSON.parse(text.slice(text.indexOf('\n') + 1));
   const two = formatKeeperContext(result([row('first'), row('second')]));
   assert.deepEqual(unpack(two).map(item => item.value), ['first', 'second']);

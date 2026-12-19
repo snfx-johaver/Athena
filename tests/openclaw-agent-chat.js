@@ -398,6 +398,7 @@ async function httpTurnFixture(options = {}) {
     KEEPER_RECALL_TURN_TIMEOUT_MS: options.keeperRecallTurnTimeoutMs
       || require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS,
     shouldRecall: require('../lib/keeperChatContext').shouldRecall,
+    safeRecallDiagnostic: require('../lib/keeperChatContext').safeRecallDiagnostic,
     buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
     keeperChatContext: options.keeperSearch
       ? require('../lib/keeperChatContext').createKeeperChatContext({
@@ -4530,6 +4531,36 @@ async function httpTurnFixture(options = {}) {
     assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
     assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'Athena / Keeper recall template');
     assert.strictEqual(outcome.timingLogs[0].earlySse, 'recall_template');
+    assert.strictEqual(outcome.timingLogs[0].recall.decision.reason, 'accepted');
+    assert.doesNotMatch(JSON.stringify(outcome.timingLogs[0].recall.decision), /office|painted|preference/);
+  });
+
+  await check('Keeper rejection diagnostic stays content-free in the correlated timing record', async () => {
+    const outcome = await httpTurnFixture({
+      prompt: 'What do you remember about the secretgarden?',
+      keeperSearch: async () => ({ engine: 'pgvector', retrieval: 'semantic', results: [
+        { predicate: 'secretpredicate', value: 'secretgarden value', similarity: 0.7 },
+      ] }),
+    });
+    assert.strictEqual(outcome.calls.length, 1);
+    assert.match(outcome.output, /measured reply/);
+    assert.strictEqual(outcome.timingLogs.length, 1);
+    assert.deepStrictEqual(outcome.timingLogs[0].recall.decision, {
+      queryShape: 'single', reason: 'low_confidence', candidateCountCapped: 1, highConfidence: false,
+    });
+    assert.doesNotMatch(JSON.stringify(outcome.timingLogs), /secretgarden|secretpredicate|0\.7/);
+
+    const injected = await httpTurnFixture({
+      prompt: 'What did we decide earlier?',
+      keeperRecall: { status: 'injected', context: 'secret context', diagnostic: {
+        queryShape: 'single', reason: 'low_confidence', candidateCountCapped: 4,
+        highConfidence: 'secret flag', extra: 'secret extra',
+      } },
+    });
+    assert.strictEqual(injected.calls.length, 1);
+    assert.deepStrictEqual(injected.timingLogs[0].recall.decision,
+      { queryShape: 'single', reason: 'low_confidence' });
+    assert.doesNotMatch(JSON.stringify(injected.timingLogs), /secret/);
   });
 
   await check('native Chat Keeper recall and weather templates stay on eligible roots', async () => {
