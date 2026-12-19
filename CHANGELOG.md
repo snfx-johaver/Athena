@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.11](https://github.com/snfx-johaver/Athena/compare/v5.128.10...v5.128.11) (2026-12-19)
+
+
+### Fixed
+
+* report transcript evidence counts ([#861](https://github.com/snfx-johaver/Athena/issues/861)) ([e6a0588](https://github.com/snfx-johaver/Athena/commit/e6a058859a1355b604cd458f937ac677e371e830))
+
 ## [5.128.10](https://github.com/snfx-johaver/Athena/compare/v5.128.9...v5.128.10) (2026-12-19)
 
 
