@@ -2,9 +2,10 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { spawnSync } = require('node:child_process');
 const { cases, variants, adjustWav } = require('../scripts/voice-acceptance/corpus.cjs');
 const { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, ttsHttpEvidence, taskEvidence } = require('../scripts/voice-acceptance/evidence.cjs');
-const { createBudget, browserLaunchOptions, options, login, logout, synthesize, readTaskEvidence } = require('../scripts/voice-acceptance/run.cjs');
+const { createBudget, installInterruptHandlers, browserLaunchOptions, options, login, logout, synthesize, readTaskEvidence, main } = require('../scripts/voice-acceptance/run.cjs');
 const { extractPcm16Wav } = require('../lib/openclawRealtime');
 
 function wav(samples, rate = 16000) {
@@ -117,6 +118,19 @@ test('soft budget stops new operations at its exact deadline', () => {
   time = 61000;
   assert.throws(check, /Run budget reached/);
   assert.doesNotThrow(createBudget(null, () => Number.MAX_SAFE_INTEGER));
+});
+
+test('SIGINT and SIGTERM request interruption until handlers are removed', () => {
+  const { EventEmitter } = require('node:events');
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    const target = new EventEmitter();
+    const interrupts = installInterruptHandlers(target);
+    assert.doesNotThrow(interrupts.check);
+    target.emit(signal);
+    assert.throws(interrupts.check, { code: 'INTERRUPTED' });
+    interrupts.dispose();
+    assert.equal(target.listenerCount(signal), 0);
+  }
 });
 
 test('fake capture plays once in a headed browser', () => {
@@ -283,4 +297,113 @@ test('anonymous timing events cannot be attributed to a turn', () => {
 test('multiple transcript completions are ambiguous, even when their text matches', () => {
   const frame = { type: 'conversation.item.input_audio_transcription.completed', transcript: 'Hello' };
   assert.equal(summarize({ frames: [frame, frame] }).transcript, null);
+});
+
+test('response-body rejection is handled immediately even before a browser timeout', () => {
+  const source = `
+    const { EventEmitter } = require('node:events');
+    const { observe } = require('./scripts/voice-acceptance/run.cjs');
+    const page = new EventEmitter();
+    page.addInitScript = async () => {};
+    page.goto = async () => {
+      page.emit('console', { text: () => '[Frost] Not arming at load permission "denied"' });
+    };
+    page.waitForFunction = async () => {};
+    page.evaluate = async () => {};
+    page.locator = selector => ({
+      count: async () => 0,
+      fill: async () => {},
+      click: async () => {
+        const request = { method: () => 'POST', postDataJSON: () => ({ objective: 'private', source: 'frost-voice' }) };
+        page.emit('response', { url: () => 'https://test.invalid' + (process.argv[1] === 'voice'
+          ? '/api/ai/transcribe' : '/api/frost/tasks'),
+          request: () => request, ok: () => true,
+          json: () => new Promise((resolve, reject) => setImmediate(() => reject(new Error('page closed')))) });
+        await new Promise(resolve => setTimeout(resolve, 30));
+        const error = new Error('private selector details');
+        error.name = 'TimeoutError';
+        throw error;
+      },
+    });
+    let closed = false;
+    const context = { grantPermissions: async () => {}, newPage: async () => page, close: async () => { closed = true; } };
+    observe({ newContext: async () => context }, 'https://test.invalid', {}, process.argv[1], 'private')
+      .then(() => { throw new Error('expected failure'); }, error => {
+        if (error.name !== 'TimeoutError' || error.observation.bodyReadFailures !== 1
+            || error.observation.pass !== null || !closed) process.exitCode = 2;
+      });
+  `;
+  for (const mode of ['voice', 'typed']) {
+    const child = spawnSync(process.execPath, ['--unhandled-rejections=strict', '-e', source, mode], { encoding: 'utf8' });
+    assert.equal(child.status, 0, child.stderr);
+  }
+});
+
+test('failed and interrupted turns persist partial evidence and verified cleanup outcomes', async () => {
+  const env = { ATHENA_VOICE_TEST_ORIGIN: 'https://test.invalid', ATHENA_VOICE_TEST_USER: 'test',
+    ATHENA_VOICE_TEST_PASSWORD: 'private' };
+  for (const scenario of ['timeout', 'interrupt', 'logout-failure', 'logout-post-failure', 'dispose-failure',
+    'browser-close-failure', 'context-close-failure', 'later-turn']) {
+    let report;
+    let logoutCalls = 0;
+    let disposed = false;
+    const response = data => ({ ok: () => true, json: async () => data, status: () => 200,
+      headers: () => ({ 'x-tts-provider': 'xtts' }), body: async () => wav([10]) });
+    const api = {
+      get: async route => response(route === '/api/csrf' ? { token: 'token' }
+        : { authenticated: logoutCalls === 0 || scenario === 'logout-failure' }),
+      post: async route => {
+        if (route === '/api/logout') {
+          logoutCalls++;
+          if (scenario === 'logout-post-failure') throw new Error('private');
+        }
+        return response({ success: true });
+      },
+      storageState: async () => ({}),
+      dispose: async () => { disposed = true; if (scenario === 'dispose-failure') throw new Error('private'); },
+    };
+    const runtime = {
+      fs: { mkdir: async () => {}, mkdtemp: async () => 'private-directory',
+        writeFile: async (name, value) => { if (name.endsWith('report.json')) report = JSON.parse(value); } },
+      request: { newContext: async () => api },
+      chromium: { launch: async () => ({ close: async () => {
+        if (scenario === 'browser-close-failure') throw new Error('private');
+      } }) },
+      observe: async (browser, origin, state, mode, phrase, progress) => {
+        progress('click-microphone');
+        if (scenario === 'dispose-failure') return { pass: null, terminal: null };
+        if (scenario === 'later-turn' && mode === 'voice') return { pass: null, terminal: 'completed' };
+        const error = new Error('secret must not appear in report');
+        if (scenario !== 'interrupt' && scenario !== 'later-turn') error.name = 'TimeoutError';
+        else error.code = 'INTERRUPTED';
+        if (scenario === 'context-close-failure') error.contextCloseFailed = true;
+        error.observation = { transcript: 'observed phrase', pass: null, terminal: null, bodyReadFailures: 1 };
+        throw error;
+      },
+    };
+    const args = ['--case=1', '--variant=clean'];
+    if (scenario !== 'later-turn') args.push('--mode=voice');
+    await assert.rejects(main(args, env, runtime));
+    assert.equal(logoutCalls, 1, scenario);
+    assert.equal(disposed, true, scenario);
+    assert.equal(report.logoutStatus, scenario.startsWith('logout-') ? 'unconfirmed' : 'confirmed', scenario);
+    assert.equal(report.outcome, { timeout: 'failed', interrupt: 'interrupted',
+      'logout-failure': 'logout_unconfirmed', 'logout-post-failure': 'logout_unconfirmed',
+      'dispose-failure': 'cleanup_failed', 'browser-close-failure': 'failed', 'context-close-failure': 'failed',
+      'later-turn': 'interrupted' }[scenario]);
+    if (scenario === 'browser-close-failure') assert.deepEqual(report.cleanupFailures, ['browser_close']);
+    if (scenario === 'context-close-failure') assert.deepEqual(report.cleanupFailures, ['context_close']);
+    if (scenario !== 'dispose-failure') {
+      const row = report.rows.at(-1);
+      assert.equal(row.browserStep, 'click-microphone');
+      assert.equal(row.transcript, 'observed phrase');
+      assert.equal(row.pass, null);
+      assert.equal(row.terminal, null);
+      if (scenario === 'later-turn') {
+        assert.equal(report.rows.length, 2);
+        assert.equal(report.rows[0].terminal, 'completed');
+      }
+    }
+    assert.doesNotMatch(JSON.stringify(report), /secret must not appear/);
+  }
 });
