@@ -715,14 +715,18 @@ async function main() {
         const ingress = ingressHooks[0];
         const tomorrow = await ingress({ cleanedBody: 'Hey Frost, what is tomorrow’s forecast please?' }, context);
         assert.match(tomorrow.reply.text, /2 to 8 °C.*75%/);
+        assert.match((await ingress({ cleanedBody: "What's the weather going to be tomorrow?" }, context)).reply.text,
+          /2 to 8 °C.*75%/);
+        assert.match((await ingress({ cleanedBody: 'forecast for tomorrow' }, context)).reply.text, /2 to 8 °C.*75%/);
         assert.match((await ingress({ cleanedBody: 'Should I bring an umbrella tomorrow?' }, context)).reply.text,
           /75%.*advisable/);
         assert.match((await ingress({ cleanedBody: 'Will it be cold tonight?' }, context)).reply.text,
           /1 to 6 °C.*50%/);
         assert.equal(await ingress({ cleanedBody: 'What is the office temperature?' }, context), undefined);
+        assert.equal(await ingress({ cleanedBody: 'Forecast for tomorrow and set a reminder' }, context), undefined);
         assert.equal(await ingress({ cleanedBody: 'Will it be cold tonight?' },
           { ...context, agentId: 'frost-voice' }), undefined);
-        assert.equal(weatherReads, 3, 'Only frost-mind weather requests access the configured source');
+        assert.equal(weatherReads, 5, 'Only frost-mind weather requests access the configured source');
         weatherUnavailable = true;
         assert.match((await ingress({ cleanedBody: 'Will it be cold tonight?' }, context)).reply.text, /cannot check/);
         global.Date = originalDate;

@@ -302,7 +302,8 @@ async function fastPathCases() {
   });
   for (const phrase of ["Hey Frost, could you please tell me what is tomorrow's forecast, please?",
     "What's the forecast for tomorrow?", 'What will the weather be like tomorrow?',
-    "What's the weather going to be like tomorrow?"]) {
+    "What's the weather going to be like tomorrow?", "What's the weather going to be tomorrow?",
+    'forecast for tomorrow', "Um, hey Frost, what's the weather going to be tomorrow please?"]) {
     assert.match((await english(phrase)).text, /9 to 15 °C.*30%/, phrase);
   }
   assert.match((await english('Should I bring an umbrella tomorrow?')).text, /30%.*may not be necessary/);
@@ -315,7 +316,9 @@ async function fastPathCases() {
   });
   assert.match((await later('How cold will it be tonight?')).text, /21:00 to midnight.*9 to 11 °C.*60%/);
   for (const phrase of ['What is the temperature in the office?', 'Is the office going to be cold tonight?',
-    'Should I bring an umbrella in London tomorrow?', 'What is the weather and time?']) {
+    'How cold is it inside tonight?', 'Should I bring an umbrella in London tomorrow?',
+    'What is the weather and time?', 'Forecast for tomorrow and set a reminder',
+    'What is the weather? Turn on the lights.', 'Tell me the weather then turn on the heating']) {
     assert.equal(await english(phrase), null, phrase);
   }
   const missingEvening = createWeatherFastPath({

@@ -73,6 +73,8 @@ const { pathToFileURL } = require('node:url');
   assert.equal(fetches, fetchesBeforeNegativeCases, 'unmatched questions do not fetch weather');
   for (const [phrase, expected] of [
     ['Hey Frost, what is tomorrow’s forecast please?', /2 to 8 °C.*75%/],
+    ["What's the weather going to be tomorrow?", /2 to 8 °C.*75%/],
+    ['forecast for tomorrow', /2 to 8 °C.*75%/],
     ['Should I bring an umbrella tomorrow?', /75%.*advisable/],
     ['Will it be cold tonight?', /1 to 6 °C.*50%/],
   ]) {
