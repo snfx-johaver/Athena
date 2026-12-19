@@ -223,6 +223,7 @@ async function runRevealSequence(chunks, { audioMs = 120, estimateMs = 120 } = {
     currentAudio: null,
     _revealedChunk: false,
     _audioEvent: () => {},
+    _gateCaptureForPlayback: () => {},
     onResponse: (piece) => revealed.push(piece),
   };
   ctx._revealSpeechChunk = new Function('text', 'onReveal', revealChunk.body);
