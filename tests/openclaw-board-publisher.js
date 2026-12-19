@@ -694,6 +694,7 @@ async function main() {
           return { ok: true, json: async () => ({ schema_version: 1,
             checkedAt: '2026-12-17T10:00:00Z', sections: [], kpis: [],
             location: 'Home', timezone: 'Europe/Amsterdam',
+            current: { temperatureC: 7, condition: 'Rain', apparentC: 5, humidityPercent: 80, windKmh: 10 },
             days: [{ date: '2026-12-18', minC: 2, maxC: 8, condition: 'Rain', precipitationPercent: 75 }],
             eveningHours: Array.from({ length: 6 }, (_, i) => ({
               time: '2026-12-17T' + (18 + i) + ':00', temperatureC: 6 - i, precipitationPercent: i * 10,
@@ -719,9 +720,10 @@ async function main() {
           /2 to 8 °C.*75%/);
         assert.match((await ingress({ cleanedBody: 'forecast for tomorrow' }, context)).reply.text, /2 to 8 °C.*75%/);
         for (const phrase of ['Erm, Frost, weather,  tomorrow?', 'Will it be sunny tomorrow?',
-          'Will it snow tomorrow?', 'Will it be hot tomorrow?']) {
+          'Will it snow tomorrow?', 'Will it be hot tomorrow?', 'weather - tomorrow']) {
           assert.match((await ingress({ cleanedBody: phrase }, context)).reply.text, /2 to 8 °C.*75%/, phrase);
         }
+        assert.match((await ingress({ cleanedBody: "Frost? What's the weather?" }, context)).reply.text, /7 °C/);
         assert.match((await ingress({ cleanedBody: 'Will it be wet tomorrow?' }, context)).reply.text, /75%/);
         assert.match((await ingress({ cleanedBody: 'Will it be hot this afternoon?' }, context)).reply.text,
           /cannot check/);
@@ -734,9 +736,10 @@ async function main() {
         assert.equal(await ingress({ cleanedBody: 'What is the office temperature?' }, context), undefined);
         assert.equal(await ingress({ cleanedBody: 'Forecast for tomorrow and set a reminder' }, context), undefined);
         assert.equal(await ingress({ cleanedBody: 'Weather, tomorrow in London?' }, context), undefined);
+        assert.equal(await ingress({ cleanedBody: 'weather? will it rain tomorrow?' }, context), undefined);
         assert.equal(await ingress({ cleanedBody: 'Will it be cold tonight?' },
           { ...context, agentId: 'frost-voice' }), undefined);
-        assert.equal(weatherReads, 12, 'Only frost-mind weather requests access the configured source');
+        assert.equal(weatherReads, 14, 'Only frost-mind weather requests access the configured source');
         weatherUnavailable = true;
         assert.match((await ingress({ cleanedBody: 'Will it be cold tonight?' }, context)).reply.text, /cannot check/);
         global.Date = originalDate;

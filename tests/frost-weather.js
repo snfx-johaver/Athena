@@ -304,12 +304,14 @@ async function fastPathCases() {
     "What's the forecast for tomorrow?", 'What will the weather be like tomorrow?',
     "What's the weather going to be like tomorrow?", "What's the weather going to be tomorrow?",
     'forecast for tomorrow', "Um, hey Frost, what's the weather going to be tomorrow please?",
+    'weather - tomorrow', 'Erm... Frost? weather — tomorrow?',
     'Erm, Frost, weather,   tomorrow?', 'Will it be sunny tomorrow?', 'Will it snow tomorrow?',
     'Will it be hot tomorrow?']) {
     assert.match((await english(phrase)).text, /9 to 15 °C.*30%/, phrase);
   }
   assert.match((await english('Should I bring an umbrella tomorrow?')).text, /30%.*may not be necessary/);
   assert.match((await english('Do I need an umbrella today?')).text, /20%/);
+  assert.match((await english("Frost? What's the weather?")).text, /14 °C/);
   assert.match((await english('Will it be wet tomorrow?')).text, /30%/);
   assert.match((await english('Will it be hot this,  afternoon?')).text, /cannot check/);
   assert.match((await english('Will it snow this evening?')).text, /cannot check/);
@@ -328,7 +330,8 @@ async function fastPathCases() {
     'How cold is it inside tonight?', 'Will the office be hot this afternoon?',
     'Weather, tomorrow in London?', 'Should I bring an umbrella in London tomorrow?',
     'What is the weather and time?', 'Forecast for tomorrow and set a reminder',
-    'What is the weather? Turn on the lights.', 'Tell me the weather then turn on the heating']) {
+    'What is the weather? Turn on the lights.', 'weather? will it rain tomorrow?',
+    'weather - tomorrow and turn on the heating', 'Tell me the weather then turn on the heating']) {
     assert.equal(await english(phrase), null, phrase);
   }
   const missingEvening = createWeatherFastPath({
