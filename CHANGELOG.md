@@ -3,6 +3,19 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.0](https://github.com/snfx-johaver/Athena/compare/v5.127.1...v5.128.0) (2026-12-19)
+
+
+### Added
+
+* **keeper:** add owner-reviewed turn proposals ([#838](https://github.com/snfx-johaver/Athena/issues/838)) ([931166d](https://github.com/snfx-johaver/Athena/commit/931166d52e6b810bbbc2dbdc91b070b8225339af))
+
+
+### Fixed
+
+* **keeper:** cover turn proposals in migration regression ([#839](https://github.com/snfx-johaver/Athena/issues/839)) ([1148254](https://github.com/snfx-johaver/Athena/commit/1148254abe17c6f4f6528a643f22d654b44a3bc1))
+* **keeper:** wire proposal service in presentation fixture ([#840](https://github.com/snfx-johaver/Athena/issues/840)) ([4ee6588](https://github.com/snfx-johaver/Athena/commit/4ee6588f8fbc520f564ff0102d4c167f6ee2cf1e))
+
 ## [5.127.1](https://github.com/snfx-johaver/Athena/compare/v5.127.0...v5.127.1) (2026-12-19)
 
 
