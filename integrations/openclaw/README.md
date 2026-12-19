@@ -2263,6 +2263,8 @@ An explicit private `hearthOfficeReadEntityIds` opt-in additionally registers
 `hearth_office_read`, a HEARTH-only exact-entity wrapper over the separate
 `homeassistant` MCP service's read-only `ha_get_state` tool. It calls only
 requested allowlisted IDs and adds no `haassist` or broad-list permission.
+For explicitly allowlisted temperature sensors, its projection includes a
+numeric temperature and unit only when both are valid; no sensor is inferred.
 MCP error responses are rejected even when their payload contains state data;
 each read in a delegated child requires its own single-use invocation.
 Without the private opt-in, ordinary HEARTH behaviour retains existing tools

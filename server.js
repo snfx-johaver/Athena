@@ -490,6 +490,7 @@ const agentFabricService = createAgentFabric({
       callTool: (...args) => callMcpTool(...args),
       areaAliases: () => readJSON('settings.json')?.householdAreaAliases,
       deviceAliases: () => readJSON('settings.json')?.householdDeviceAliases,
+      temperatureEntities: () => readJSON('settings.json')?.householdTemperatureEntities,
     }),
     weatherFastPath: createWeatherFastPath({
       loadForecast: signal => loadWeatherForecast(undefined, undefined, signal),

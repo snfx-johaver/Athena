@@ -10,6 +10,7 @@ const { pathToFileURL } = require('node:url');
     __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher',
     'hearth-office-read.mjs')).href;
   const { registerHearthOfficeRead } = await import(moduleUrl);
+  const sensorId = process.env.HOUSEHOLD_TEST_TEMPERATURE_ENTITY || 'sensor.office_fixture_temperature';
 
   const baseConfig = () => ({
     plugins: { entries: { 'snfx-board-publisher': { enabled: true,
@@ -37,6 +38,7 @@ const { pathToFileURL } = require('node:url');
     'light.office_fixture',
     'media_player.office_fixture_sonos',
     'climate.office_fixture',
+    sensorId,
   ];
   registered = undefined;
   const calls = [];
@@ -53,6 +55,10 @@ const { pathToFileURL } = require('node:url');
           battery_level: 99,
           friendly_name: 'PRIVATE_BEDROOM_NAME',
         },
+      },
+      [sensorId]: {
+        state: '19.1',
+        attributes: { device_class: 'temperature', unit_of_measurement: '°C', friendly_name: 'Office Fixture' },
       },
     } },
   };
@@ -123,6 +129,9 @@ const { pathToFileURL } = require('node:url');
     toolCallId: 'fixture-call',
     hookContext: hook,
   }), /outside configured allowlist/);
+  assert.throws(() => tool.prepareBeforeToolCallParams({ entity_id: 'sensor.other_temperature' }, {
+    toolCallId: 'other-sensor-call', hookContext: hook,
+  }), /outside configured allowlist/);
 
   const prepared = tool.prepareBeforeToolCallParams({ entity_id: [
     'light.office_fixture',
@@ -153,6 +162,29 @@ const { pathToFileURL } = require('node:url');
     temperature: { value: 21.5, unit: '°C' },
   }]);
   assert.doesNotMatch(JSON.stringify(climateProjection), /battery_level|friendly_name|PRIVATE_BEDROOM_NAME/);
+
+  const sensorPrepared = tool.prepareBeforeToolCallParams({ entity_id: sensorId }, {
+    toolCallId: 'sensor-call', hookContext: hook,
+  });
+  const sensorResult = await tool.execute('sensor-call', tool.finalizeBeforeToolCallParams(sensorPrepared, sensorPrepared));
+  assert.deepEqual(JSON.parse(sensorResult.content[0].text).states, [{
+    entity_id: sensorId, state: '19.1', temperature: { value: 19.1, unit: '°C' },
+  }]);
+  assert.equal(calls.at(-1).name, 'ha_get_state');
+
+  for (const bad of [
+    { state: 'unavailable', attributes: { device_class: 'temperature', unit_of_measurement: '°C' } },
+    { state: '19.1', attributes: { device_class: 'temperature' } },
+    { state: '19.1', attributes: { device_class: 'humidity', unit_of_measurement: '°C' } },
+  ]) {
+    mockPayload.data.states[sensorId] = bad;
+    const p = tool.prepareBeforeToolCallParams({ entity_id: sensorId }, {
+      toolCallId: 'bad-sensor-call', hookContext: hook,
+    });
+    const result = await tool.execute('bad-sensor-call', tool.finalizeBeforeToolCallParams(p, p));
+    const temperature = JSON.parse(result.content[0].text).states[0].temperature;
+    assert.ok(!temperature || (temperature.value === null && temperature.unit === null));
+  }
 
   const childContext = { ...context, sessionId: 'delegated-office-session',
     sessionKey: 'agent:hearth:subagent:office-fixture' };
