@@ -165,7 +165,7 @@ asyncTest('native speech correlates eligible chunks and TTS requests without cha
   }
   controller._synthesizeSpeech = async (text, latency) => { requests.push({ text, latency }); return { text }; };
   controller._playSynthesized = async handle => { played.push(handle.latency.chunk); };
-  const timing = { id: 'mivrmg00-abcdefgh', start: 100, events: new Set() };
+  const timing = { id: require('node:crypto').randomUUID(), start: 100, events: new Set() };
   const speech = controller.createNativeSpeech({ voiceInput: true, timing });
   speech.modelDelta('12345678-1234-1234-1234-123456789abc');
   const text = 'First private phrase. Second private phrase.';
@@ -175,6 +175,9 @@ asyncTest('native speech correlates eligible chunks and TTS requests without cha
   assert.deepStrictEqual(requests.map(row => row.text), ['First private phrase.', 'Second private phrase.']);
   assert.deepStrictEqual(played, [1, 2]);
   assert(requests.every(row => row.latency.turn === timing.id && row.latency.nativeRun === timing.nativeRun));
+  assert.deepStrictEqual(require('../lib/ttsProvider').speechLatencyMetadata({
+    ...requests[0].latency, input: 'private phrase',
+  }), { turn: timing.id, chunk: 1, nativeRun: timing.nativeRun });
   const records = logs.map(row => row[1]);
   for (const event of ['first_model_token', 'first_answer_text', 'first_speech_chunk_eligible', 'first_tts_enqueue', 'tts_requested_1', 'tts_requested_2']) {
     assert.equal(records.filter(row => row.event === event).length, 1, event);

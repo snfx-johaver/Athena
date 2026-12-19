@@ -44,8 +44,28 @@ function scopedVoiceTelemetry(state, reference) {
   return {
     ...state,
     timings: state.timings.filter(item => item.turn === reference.turnId
+      && (!item.nativeRun || item.nativeRun === reference.runId)
       && (item.event !== 'first_model_token' || item.nativeRun === reference.runId)),
     audio: state.audio.filter(item => item.turnId === reference.turnId),
+  };
+}
+
+function ttsHttpEvidence(reference, requests) {
+  const empty = { status: 'unavailable', requestToHeadersMs: null, requestToBodyEndMs: null };
+  if (!reference?.turnId || !UUID.test(reference.turnId) || !UUID.test(reference.runId || '')) return empty;
+  const matches = requests.filter(item => item.turn === reference.turnId && item.chunk === 1
+    && (!item.nativeRun || item.nativeRun === reference.runId));
+  if (matches.length > 1) return { ...empty, status: 'ambiguous' };
+  const timing = matches[0];
+  if (timing && (timing.failed || Number.isInteger(timing.httpStatus)
+    && (timing.httpStatus < 200 || timing.httpStatus >= 300))) return { ...empty, status: 'failed' };
+  if (!timing || !Number.isFinite(timing.responseStart) || !Number.isFinite(timing.responseEnd)
+    || !Number.isInteger(timing.httpStatus) || timing.responseStart < 0
+    || timing.responseEnd < timing.responseStart) return empty;
+  return {
+    status: 'observed',
+    requestToHeadersMs: Math.round(timing.responseStart),
+    requestToBodyEndMs: Math.round(timing.responseEnd),
   };
 }
 
@@ -88,6 +108,8 @@ function summarize({ timings = [], audio = [], paths = [], frames = [] }) {
   const audioStart = audio.find(item => item.item === 'ack' && item.event === 'playback-started');
   const ready = timings.find(item => item.event === 'transcript_ready' && typeof item.turn === 'string'
     && item.turn && Number.isFinite(item.elapsedMs));
+  const audioEnd = audio.find(item => item.item === 'ack' && item.event === 'playback-ended'
+    && item.turnId === ready?.turn && Number.isFinite(item.elapsedMs));
   const ackMs = audioStart && ready && audioStart.turnId === ready.turn && Number.isFinite(audioStart.elapsedMs)
     ? Math.round(audioStart.elapsedMs - ready.elapsedMs) : null;
   return {
@@ -95,6 +117,10 @@ function summarize({ timings = [], audio = [], paths = [], frames = [] }) {
     route: null,
     observedPath: path?.route || null,
     ackMs,
+    ackEndedMs: audioEnd && ready ? Math.round(audioEnd.elapsedMs - ready.elapsedMs) : null,
+    firstAnswerTextMs: elapsedAfter(timings, 'first_answer_text', 'transcript_ready'),
+    firstTtsEnqueueMs: elapsedAfter(timings, 'first_tts_enqueue', 'transcript_ready'),
+    firstTtsRequestMs: elapsedAfter(timings, 'tts_requested_1', 'transcript_ready'),
     firstTokenMs: elapsedAfter(timings, 'first_model_token', 'transcript_ready'),
     firstAudioMs: elapsedAfter(timings, 'first_audio_played', 'transcript_ready'),
     foregroundCap: null,
@@ -104,4 +130,4 @@ function summarize({ timings = [], audio = [], paths = [], frames = [] }) {
   };
 }
 
-module.exports = { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, taskEvidence };
+module.exports = { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, ttsHttpEvidence, taskEvidence };

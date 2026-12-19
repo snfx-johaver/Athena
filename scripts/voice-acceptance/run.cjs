@@ -5,7 +5,7 @@ const path = require('node:path');
 const { chromium, request } = require('playwright-core');
 const { SILENCE_AFTER_SPEECH_MAX_MS } = require('../../lib/voiceTuning');
 const { cases, variants, adjustWav } = require('./corpus.cjs');
-const { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, taskEvidence } = require('./evidence.cjs');
+const { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, ttsHttpEvidence, taskEvidence } = require('./evidence.cjs');
 
 function createBudget(minutes, now = Date.now) {
   const deadline = minutes === null ? Infinity : now() + minutes * 60000;
@@ -120,6 +120,8 @@ async function observe(browser, origin, storageState, mode, phrase) {
   const frames = [];
   const pending = [];
   const taskCandidates = [];
+  const ttsRequests = [];
+  const ttsStatuses = new WeakMap();
   try {
     if (mode === 'voice') await context.grantPermissions([], { origin });
     const page = await context.newPage();
@@ -154,10 +156,12 @@ async function observe(browser, origin, storageState, mode, phrase) {
       });
     });
     page.on('response', response => {
-      if (!active || !response.ok()) return;
+      if (!active) return;
       const url = new URL(response.url());
       if (url.origin !== origin) return;
       const pathname = url.pathname;
+      if (pathname === '/api/ai/tts') ttsStatuses.set(response.request(), response.status());
+      if (!response.ok()) return;
       if (pathname === '/api/frost/tasks' && response.request().method() === 'POST') {
         let body;
         try { body = response.request().postDataJSON(); } catch { return; }
@@ -178,6 +182,20 @@ async function observe(browser, origin, storageState, mode, phrase) {
         });
       }));
     });
+    function captureTtsRequest(request, failed) {
+      if (!active || mode !== 'voice' || request.method() !== 'POST') return;
+      const url = new URL(request.url());
+      if (url.origin !== origin || url.pathname !== '/api/ai/tts') return;
+      let latency;
+      try { latency = request.postDataJSON()?.latency; } catch { return; }
+      if (!latency || latency.chunk !== 1) return;
+      const timing = request.timing();
+      ttsRequests.push({ turn: latency.turn, nativeRun: latency.nativeRun, chunk: latency.chunk,
+        responseStart: timing.responseStart, responseEnd: timing.responseEnd,
+        httpStatus: ttsStatuses.get(request), failed });
+    }
+    page.on('requestfinished', request => captureTtsRequest(request, false));
+    page.on('requestfailed', request => captureTtsRequest(request, true));
     await page.goto(`${origin}/frost`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForFunction(() => window.Frost && document.querySelector('.frost-input'), null, { timeout: 30000 });
     if (mode === 'voice') {
@@ -249,6 +267,10 @@ async function observe(browser, origin, storageState, mode, phrase) {
         foregroundCap: null, firstTextDeltaFromDispatchMs: null };
     return { ...result, route: evidence.route, foregroundCap: evidence.foregroundCap,
       firstTextDeltaFromDispatchMs: evidence.firstTextDeltaFromDispatchMs,
+      ...(mode === 'voice' ? { ttsHttp: ttsHttpEvidence(reference, ttsRequests) } : {}),
+      ...(mode === 'voice' ? { correlation: reference?.turnId ? {
+        turnId: reference.turnId, nativeRunId: reference.runId, taskId: reference.taskId,
+      } : null } : {}),
       taskEvidenceStatus: evidence.status, ...(evidence.httpStatus ? { taskEvidenceHttpStatus: evidence.httpStatus } : {}),
       ...(mode === 'voice' ? { voiceStartObserved } : {}), finalText, terminal };
   } finally {

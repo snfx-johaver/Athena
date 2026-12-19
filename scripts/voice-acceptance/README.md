@@ -40,6 +40,8 @@ operation and logout must finish. A budget-expired report is incomplete.
 Audio and the JSON report contain private conversation data. They are saved
 under a newly created `.tmp/voice-acceptance-*` directory; restrict access using
 the host's filesystem permissions. No credential or cookie is saved there.
+The private report can include correlated opaque turn, native-run and task IDs;
+do not include them when publishing redacted results.
 The report includes only actual exposed telemetry; `null` means unverified.
 Client timing values are relative to the transcript milestone, and a negative
 acknowledgement value means playback started before it. Realtime response
@@ -54,6 +56,11 @@ run-correlated template receipts identify the local route, and a correlated
 foreground-cap receipt identifies a cap hit. A native first-text-delta
 measurement is reported separately from first-token latency because its
 baseline is native dispatch, not transcript arrival.
+When available, turn-correlated answer-text, TTS-enqueue, TTS-request and
+acknowledgement-end timestamps use the transcript baseline. The first TTS
+request also reports browser-observed request-to-headers and request-to-body-end
+durations, provided exactly one first-chunk request matches. Those durations
+include network and server work; they do not separate queueing from synthesis.
 
 **Not an acceptance gate yet:** speaker identities, native model routes, cap
 status without a matching receipt, data correctness, and forced-failure

@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { cases, variants, adjustWav } = require('../scripts/voice-acceptance/corpus.cjs');
-const { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, taskEvidence } = require('../scripts/voice-acceptance/evidence.cjs');
+const { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, ttsHttpEvidence, taskEvidence } = require('../scripts/voice-acceptance/evidence.cjs');
 const { createBudget, browserLaunchOptions, options, login, logout, synthesize, readTaskEvidence } = require('../scripts/voice-acceptance/run.cjs');
 const { extractPcm16Wav } = require('../lib/openclawRealtime');
 
@@ -64,9 +64,13 @@ test('missing evidence never becomes a passing result', () => {
 test('client milestones use the transcript as baseline and realtime final transcript is retained', () => {
   const result = summarize({
     timings: [{ turn: 't', event: 'transcript_ready', elapsedMs: 50 },
+      { turn: 't', event: 'first_answer_text', elapsedMs: 75 },
+      { turn: 't', event: 'first_tts_enqueue', elapsedMs: 85 },
+      { turn: 't', event: 'tts_requested_1', elapsedMs: 90 },
       { turn: 't', event: 'first_model_token', elapsedMs: 150 },
       { turn: 't', event: 'first_audio_played', elapsedMs: 200 }],
-    audio: [{ turnId: 't', item: 'ack', event: 'playback-started', elapsedMs: 40 }],
+    audio: [{ turnId: 't', item: 'ack', event: 'playback-started', elapsedMs: 40 },
+      { turnId: 't', item: 'ack', event: 'playback-ended', elapsedMs: 80 }],
     paths: [{ route: 'direct-chat' }],
     frames: [{ type: 'conversation.item.input_audio_transcription.completed', transcript: 'Hello' }],
   });
@@ -74,6 +78,10 @@ test('client milestones use the transcript as baseline and realtime final transc
   assert.equal(result.firstTokenMs, 100);
   assert.equal(result.firstAudioMs, 150);
   assert.equal(result.ackMs, -10);
+  assert.equal(result.ackEndedMs, 30);
+  assert.equal(result.firstAnswerTextMs, 25);
+  assert.equal(result.firstTtsEnqueueMs, 35);
+  assert.equal(result.firstTtsRequestMs, 40);
   assert.equal(result.route, null);
   assert.equal(result.observedPath, 'direct-chat');
   assert.equal(result.pass, null);
@@ -195,16 +203,33 @@ test('voice timings require the task turn and a matching run for model tokens', 
   const state = {
     timings: [{ turn: turnId, event: 'transcript_ready', elapsedMs: 20 },
       { turn: turnId, nativeRun: 'other', event: 'first_model_token', elapsedMs: 30 },
+      { turn: turnId, nativeRun: 'other', event: 'tts_requested_1', elapsedMs: 35 },
       { turn: 'other', nativeRun: runId, event: 'first_audio_played', elapsedMs: 40 }],
     audio: [{ turnId: 'other', item: 'ack', event: 'playback-started', elapsedMs: 10 }],
   };
   const ref = { turnId, runId };
   assert.equal(summarize(scopedVoiceTelemetry(state, ref)).firstTokenMs, null);
+  assert.equal(summarize(scopedVoiceTelemetry(state, ref)).firstTtsRequestMs, null);
   assert.equal(summarize(scopedVoiceTelemetry(state, ref)).firstAudioMs, null);
   assert.equal(summarize(scopedVoiceTelemetry(state, ref)).ackMs, null);
   state.timings.push({ turn: turnId, nativeRun: runId, event: 'first_model_token', elapsedMs: 50 });
   assert.equal(summarize(scopedVoiceTelemetry(state, ref)).firstTokenMs, 30);
   assert.equal(scopedVoiceTelemetry(state, null).timings.length, 0);
+});
+
+test('TTS HTTP timing is restricted to the same turn and unambiguous first chunk', () => {
+  const ref = { turnId: 'a0b13130-1f91-4b89-a51a-11e23a2abcde', runId: 'b0b13130-1f91-4b89-a51a-11e23a2abcde' };
+  const request = { turn: ref.turnId, nativeRun: ref.runId, chunk: 1, responseStart: 100.2, responseEnd: 200.6, httpStatus: 200 };
+  assert.deepEqual(ttsHttpEvidence(ref, [request]),
+    { status: 'observed', requestToHeadersMs: 100, requestToBodyEndMs: 201 });
+  assert.equal(ttsHttpEvidence(ref, [request, request]).status, 'ambiguous');
+  assert.equal(ttsHttpEvidence(ref, [{ ...request, nativeRun: 'other' }]).status, 'unavailable');
+  assert.equal(ttsHttpEvidence(ref, [{ ...request, turn: 'other' }]).status, 'unavailable');
+  assert.equal(ttsHttpEvidence(ref, [{ ...request, responseStart: -1 }]).status, 'unavailable');
+  assert.equal(ttsHttpEvidence(ref, [{ ...request, responseEnd: 50 }]).status, 'unavailable');
+  assert.equal(ttsHttpEvidence(ref, [{ ...request, failed: true }]).status, 'failed');
+  assert.equal(ttsHttpEvidence(ref, [{ ...request, httpStatus: 500 }]).status, 'failed');
+  assert.equal(ttsHttpEvidence(ref, [{ ...request, httpStatus: undefined }]).status, 'unavailable');
 });
 
 test('run-bound native receipts expose templates, caps, and distinct native delta timing', () => {
