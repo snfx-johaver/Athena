@@ -53,7 +53,10 @@ When a browser step fails, its case row retains available partial evidence,
 `pass` and `terminal` remain null, and `browserStep` identifies the operation
 without recording selector or error text. Failed response-body reads are
 counted as `bodyReadFailures`, not treated as evidence. Cleanup failures are
-listed separately so they do not erase the original failure.
+listed separately so they do not erase the original failure. Relevant failed
+requests are counted as `evidenceRequestFailures`. Request and response-body
+collection is bounded; `evidenceIncomplete` indicates it did not settle in
+time. Either failure or incomplete collection prevents attribution.
 Client timing values are relative to the transcript milestone, and a negative
 acknowledgement value means playback started before it. Realtime response
 text/audio frames are not mistaken for first model token or audio playback.
@@ -61,6 +64,9 @@ Voice timing and acknowledgement measurements require a uniquely matched
 native task and the same client turn ID; a model-token event must also match
 the native run ID. Multiple transcript completions are ambiguous. Missing
 correlation leaves these measurements unverified, including on realtime paths.
+Attribution is checked again after browser-context cleanup; an ambiguous or
+changed transcript or task leaves route, terminal, answer text and correlated
+timings unverified rather than attaching earlier evidence to a later result.
 An observed generic request path is not a verified agent route. For a uniquely
 matched native task, the harness also reads its authenticated event records:
 run-correlated template receipts identify the local route, and a correlated

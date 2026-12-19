@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const { spawnSync } = require('node:child_process');
 const { cases, variants, adjustWav } = require('../scripts/voice-acceptance/corpus.cjs');
 const { summarize, matchingPaths, matchingTask, scopedVoiceTelemetry, ttsHttpEvidence, taskEvidence } = require('../scripts/voice-acceptance/evidence.cjs');
-const { createBudget, installInterruptHandlers, browserLaunchOptions, options, login, logout, synthesize, readTaskEvidence, main } = require('../scripts/voice-acceptance/run.cjs');
+const { createBudget, installInterruptHandlers, browserLaunchOptions, options, login, logout, synthesize, readTaskEvidence, drainBodies, observe, main } = require('../scripts/voice-acceptance/run.cjs');
 const { extractPcm16Wav } = require('../lib/openclawRealtime');
 
 function wav(samples, rate = 16000) {
@@ -297,6 +297,165 @@ test('anonymous timing events cannot be attributed to a turn', () => {
 test('multiple transcript completions are ambiguous, even when their text matches', () => {
   const frame = { type: 'conversation.item.input_audio_transcription.completed', transcript: 'Hello' };
   assert.equal(summarize({ frames: [frame, frame] }).transcript, null);
+});
+
+test('body collection has a deadline and drains work added while awaiting', async () => {
+  const pending = new Set();
+  let release;
+  const first = new Promise(resolve => { release = resolve; });
+  pending.add(first);
+  first.then(() => {
+    pending.delete(first);
+    const second = new Promise(resolve => setTimeout(resolve, 5));
+    pending.add(second);
+    second.then(() => pending.delete(second));
+  });
+  setTimeout(release, 5);
+  assert.equal(await drainBodies(pending, 1000), true);
+  assert.equal(pending.size, 0);
+  pending.add(new Promise(() => {}));
+  assert.equal(await drainBodies(pending, 20), false);
+});
+
+test('final voice attribution includes late transcripts and task responses before context cleanup', async () => {
+  const { EventEmitter } = require('node:events');
+  const turnId = 'a0b13130-1f91-4b89-a51a-11e23a2abcde';
+  const runId = 'b0b13130-1f91-4b89-a51a-11e23a2abcde';
+  const taskId = 'c0b13130-1f91-4b89-a51a-11e23a2abcde';
+  const taskBody = { task: { id: taskId, repository_context: { nativeAgent: { runId } } } };
+  for (const scenario of ['late-render', 'late-transcript', 'close-transcript',
+    'late-task', 'late-body-failure', 'late-request', 'failed-request', 'close-failure', 'unique']) {
+    const page = new EventEmitter();
+    const state = { paths: [{ surface: 'voice', request: 'Hello', route: 'direct-chat', status: 'completed' }],
+      timings: [{ turn: turnId, event: 'transcript_ready', elapsedMs: 10 },
+        { turn: turnId, event: 'first_audio_played', elapsedMs: 20 }],
+      audio: [] };
+    let releaseLate;
+    let closed = false;
+    const response = (pathname, body, data, existingRequest) => {
+      const request = existingRequest || { method: () => 'POST', postDataJSON: () => body };
+      page.emit('response', { url: () => `https://test.invalid${pathname}`, request: () => request,
+        ok: () => true, json: () => data });
+    };
+    page.addInitScript = async () => {};
+    page.goto = async () => page.emit('console', { text: () => '[Frost] Not arming at load permission "denied"' });
+    page.waitForFunction = async () => {};
+    page.evaluate = async () => state;
+    page.waitForTimeout = async () => {};
+    page.locator = selector => ({
+      count: async () => 0,
+      getAttribute: async () => 'true',
+      allTextContents: async () => {
+        if (scenario === 'late-render') {
+          response('/api/ai/transcribe', { source: 'frost-voice' }, Promise.resolve({ text: 'Another phrase' }));
+          await new Promise(resolve => setImmediate(resolve));
+        }
+        return ['Observed answer'];
+      },
+      click: async () => {
+        response('/api/ai/transcribe', { source: 'frost-voice' }, Promise.resolve({ text: 'Hello' }));
+        response('/api/frost/tasks', { objective: 'Hello', surface: 'voice', turnId }, Promise.resolve(taskBody));
+        await new Promise(resolve => setImmediate(resolve));
+      },
+    });
+    const context = {
+      grantPermissions: async () => {}, newPage: async () => page,
+      request: { get: async () => {
+        if (['late-transcript', 'late-task', 'late-body-failure'].includes(scenario)) {
+          const late = new Promise((resolve, reject) => {
+            releaseLate = () => scenario === 'late-body-failure' ? reject(new Error('private'))
+              : resolve(scenario === 'late-task' ? taskBody : { text: 'Another phrase' });
+          });
+          if (scenario === 'late-task') response('/api/frost/tasks', { objective: 'Hello', surface: 'voice', turnId }, late);
+          else response('/api/ai/transcribe', { source: 'frost-voice' }, late);
+          setImmediate(releaseLate);
+        }
+        if (['late-request', 'failed-request'].includes(scenario)) {
+          const req = { method: () => 'POST', url: () => 'https://test.invalid/api/ai/transcribe',
+            postDataJSON: () => ({ source: 'frost-voice' }) };
+          page.emit('request', req);
+          setImmediate(() => scenario === 'failed-request' ? page.emit('requestfailed', req)
+            : response('/api/ai/transcribe', {}, Promise.resolve({ text: 'Another phrase' }), req));
+        }
+        return { ok: () => true, json: async () => ({ events: [{ task_id: taskId,
+          event_type: 'task.template_answer', metadata: { reservedRunId: runId, answerSource: 'clock-fast-path' } }] }) };
+      } },
+      close: async () => {
+        closed = true;
+        if (scenario === 'close-transcript') {
+          response('/api/ai/transcribe', { source: 'frost-voice' }, Promise.resolve({ text: 'Another phrase' }));
+        }
+        if (scenario === 'close-failure') throw new Error('private');
+      },
+    };
+    let result;
+    try {
+      result = await observe({ newContext: async () => context }, 'https://test.invalid', {}, 'voice', 'Hello');
+      assert.notEqual(scenario, 'close-failure');
+    } catch (error) {
+      if (scenario !== 'close-failure') throw error;
+      assert.equal(error.contextCloseFailed, true);
+      result = error.observation;
+    }
+    assert.equal(closed, true, scenario);
+    assert.equal(result.pass, null, scenario);
+    if (scenario === 'unique') {
+      assert.equal(result.transcript, 'Hello');
+      assert.equal(result.route, 'clock');
+      assert.equal(result.terminal, 'completed');
+      assert.equal(result.finalText, 'Observed answer');
+      assert.equal(result.firstAudioMs, 10);
+      assert.equal(result.correlation.taskId, taskId);
+    } else {
+      assert.equal(result.transcript, ['late-render', 'late-transcript', 'close-transcript', 'late-request']
+        .includes(scenario) ? null : 'Hello', scenario);
+      for (const key of ['route', 'terminal', 'finalText', 'firstAudioMs', 'observedPath', 'correlation',
+        'foregroundCap', 'firstTextDeltaFromDispatchMs']) assert.equal(result[key], null, `${scenario}: ${key}`);
+      assert.equal(result.ttsHttp.status, 'unavailable', scenario);
+      assert.equal(result.bodyReadFailures, scenario === 'late-body-failure' ? 1 : 0, scenario);
+      assert.equal(result.evidenceRequestFailures, scenario === 'failed-request' ? 1 : 0, scenario);
+    }
+    assert.equal(result.evidenceIncomplete, false, scenario);
+  }
+});
+
+test('typed native clock fast path requires a uniquely observed task and run', async () => {
+  const { EventEmitter } = require('node:events');
+  const taskId = 'c0b13130-1f91-4b89-a51a-11e23a2abcde';
+  const runId = 'b0b13130-1f91-4b89-a51a-11e23a2abcde';
+  for (const scenario of ['native', 'missing-native', 'direct-chat']) {
+    const page = new EventEmitter();
+    const state = { timings: [], audio: [], paths: [{ route: scenario === 'direct-chat' ? 'direct-chat' : 'agent-task',
+      surface: 'text', request: 'What time is it?', status: 'completed' }] };
+    page.addInitScript = async () => {};
+    page.goto = async () => {};
+    page.waitForFunction = async () => {};
+    page.evaluate = async () => state;
+    page.locator = () => ({
+      count: async () => 0, fill: async () => {}, allTextContents: async () => ['It is noon.'],
+      click: async () => {
+        if (scenario === 'direct-chat') return;
+        const request = { method: () => 'POST', url: () => 'https://test.invalid/api/frost/tasks',
+          postDataJSON: () => ({ mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
+            surface: 'text', objective: 'What time is it?', turnId: 'a0b13130-1f91-4b89-a51a-11e23a2abcde' }) };
+        page.emit('request', request);
+        page.emit('response', { url: request.url, request: () => request, ok: () => true,
+          json: async () => ({ task: { id: taskId, repository_context: scenario === 'native'
+            ? { nativeAgent: { runId } } : {} } }) });
+      },
+    });
+    const context = { newPage: async () => page, close: async () => {},
+      request: { get: async () => ({ ok: () => true, json: async () => ({ events: [{
+        task_id: taskId, event_type: 'task.template_answer',
+        metadata: { reservedRunId: runId, answerSource: 'clock-fast-path' },
+      }] }) }) } };
+    const result = await observe({ newContext: async () => context }, 'https://test.invalid', {}, 'typed', 'What time is it?');
+    assert.equal(result.route, scenario === 'native' ? 'clock' : null, scenario);
+    assert.equal(result.terminal, scenario === 'native' ? 'completed' : null, scenario);
+    assert.equal(result.finalText, scenario === 'native' ? 'It is noon.' : null, scenario);
+    assert.equal(result.observedPath, scenario === 'native' ? 'agent-task' : null, scenario);
+    assert.equal(result.pass, null, scenario);
+  }
 });
 
 test('response-body rejection is handled immediately even before a browser timeout', () => {
