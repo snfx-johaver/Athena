@@ -10,6 +10,7 @@ const {
   buildKeeperRecallWorkContext,
   createKeeperChatContext,
   formatKeeperContext,
+  safeRecallDiagnostic,
   shouldRecall,
 } = require('../lib/keeperChatContext');
 
@@ -73,6 +74,11 @@ async function main() {
   assert.equal((await recallWith([planted])('What do you remember about the office?')).answer,
     'Volgens Keeper: "The office is painted blue."');
   assert.equal((await recallWith([{ ...planted, similarity: 0.79 }])('tell me something keeper knows')).answer, undefined);
+  let fakeModelCalls = 0;
+  const lowConfidence = await recallWith([{ ...planted, similarity: 0.66 }])('What do you remember about the office?');
+  if (!lowConfidence.answer) fakeModelCalls++;
+  assert.equal(lowConfidence.diagnostic.reason, 'low_confidence');
+  assert.equal(fakeModelCalls, 1, 'low semantic confidence still requires the model');
   assert.deepEqual(await recallWith([{ ...planted, similarity: 0.49 }])('tell me something keeper knows'),
     { status: 'empty', context: '' });
   assert.equal((await recallWith([planted, { ...row('The office is quiet.'), similarity: 0.85 }])(
@@ -84,6 +90,96 @@ async function main() {
     'tell me something keeper knows')).answer, undefined);
   assert.equal((await recallWith([{ ...planted, value: { fact: 'office' } }])(
     'tell me something keeper knows')).answer, undefined);
+  const exactRow = { ...row('The office is painted blue.'), predicate: 'office_colour', entity_name: 'Maple Office',
+    kind: 'fact', status: 'asserted', validity: 'within_validity' };
+  let exactCalls = 0;
+  let fallbackCalls = 0;
+  const exactRecall = createKeeperChatContext({
+    exactEntityFact: async name => { exactCalls++; assert.equal(name, 'maple office'); return [exactRow]; },
+    search: async () => { fallbackCalls++; return result([{ ...planted, similarity: 0.66 }]); },
+  });
+  for (const question of ['What do you remember about Maple Office?', 'Wat weet je nog over Maple Office?']) {
+    const answer = await exactRecall(question);
+    assert.equal(answer.answer, 'Volgens Keeper: "The office is painted blue."');
+    assert.equal(answer.diagnostic.reason, 'accepted');
+    assert(!answer.context.includes('similarity'), 'exact identity is not a fabricated semantic score');
+  }
+  assert.equal(exactCalls, 2);
+  assert.equal(fallbackCalls, 0, 'a successful exact answer requires no model or embedding search');
+  for (const question of ['What do you remember about my Maple Office?', 'Wat weet je nog over mijn Maple Office?']) {
+    assert.equal((await exactRecall(question)).answer, undefined);
+  }
+  assert.equal(exactCalls, 2, 'first-person references do not use unbound entity identity');
+  assert.equal(fallbackCalls, 2);
+  const missingIdentity = createKeeperChatContext({
+    exactEntityFact: async () => [],
+    search: async () => result([{ ...planted, similarity: 0.66 }]),
+  });
+  for (const question of ['What do you remember about office_colour?', 'What do you remember about Alice?']) {
+    assert.equal((await missingIdentity(question)).answer, undefined, 'predicate or missing entity must fall back');
+  }
+  for (const rows of [
+    [], [exactRow, exactRow], [{ ...exactRow, status: 'retracted' }],
+    [{ ...exactRow, validity: 'outside_validity' }], [{ ...exactRow, entity_name: 'Other Office' }],
+    [{ ...exactRow, predicate: '' }],
+    [{ ...exactRow, value: 'unsafe\ntext' }], [{ ...exactRow, value: {} }],
+    [{ ...exactRow, value: 'X'.repeat(1000) }],
+  ]) {
+    const recall = createKeeperChatContext({ exactEntityFact: async () => rows,
+      search: async () => { fallbackCalls++; return result([{ ...planted, similarity: 0.66 }]); } });
+    const outcome = await recall('What do you remember about Maple Office?');
+    assert.equal(outcome.answer, undefined);
+    assert.equal(outcome.diagnostic.reason, 'low_confidence');
+  }
+  assert.equal(fallbackCalls, 11);
+  const exactErrors = [];
+  const exactFailure = createKeeperChatContext({
+    exactEntityFact: async () => { throw new Error('test exact read failure'); },
+    search: async () => result([{ ...planted, similarity: 0.66 }]),
+    onError: error => exactErrors.push(error.message),
+  });
+  assert.equal((await exactFailure('What do you remember about Maple Office?')).diagnostic.reason, 'low_confidence');
+  assert.deepEqual(exactErrors, ['test exact read failure']);
+  const boundedExact = createKeeperChatContext({
+    timeoutMs: 25,
+    exactEntityFact: (_name, { signal }) => new Promise(resolve => {
+      signal.addEventListener('abort', () => resolve([exactRow]), { once: true });
+    }),
+    search: async () => { throw new Error('should not search after deadline'); },
+  });
+  const exactStart = performance.now();
+  assert.deepEqual(await boundedExact('What do you remember about Maple Office?'), { status: 'timeout', context: '' });
+  assert(performance.now() - exactStart < 500);
+  const diagnosticCases = [
+    ['What have I told you about the office?', [planted], 'unsupported_query'],
+    ['tell me something keeper knows', [{ ...planted, similarity: null }], 'no_candidates'],
+    ['What do you remember about the office?', [planted, { ...planted, similarity: 0.6 }], 'multiple_candidates'],
+    ['tell me something keeper knows', [{ ...planted, similarity: 0.79 }], 'low_confidence'],
+    ['tell me something keeper knows', [{ ...planted, value: { private: 'office' } }], 'non_string_value'],
+    ['tell me something keeper knows', [{ ...planted, value: '  ' }], 'empty_value'],
+    ['tell me something keeper knows', [{ ...planted, predicate: '' }, planted], 'invalid_predicate'],
+    ['tell me something keeper knows', [{ ...planted, value: 'private\nvalue' }], 'unsafe_value'],
+    ['tell me something keeper knows', [{ ...planted, value: 'X'.repeat(1000) }, planted], 'selection_mismatch'],
+    ['What do you remember about the garden?', [planted], 'no_subject_overlap'],
+    ['What do you remember about the office?', [planted], 'accepted'],
+  ];
+  for (const [query, rows, reason] of diagnosticCases) {
+    const outcome = await recallWith(rows)(query);
+    assert.equal(outcome.diagnostic.reason, reason);
+    assert.equal(Boolean(outcome.answer), reason === 'accepted');
+    assert.deepEqual(safeRecallDiagnostic(outcome.diagnostic), outcome.diagnostic);
+    const serialized = JSON.stringify(outcome.diagnostic);
+    for (const secret of [query, ...rows.flatMap(item => [item.value, item.predicate]).filter(value => (
+      typeof value === 'string' && value.trim().length > 5
+    ))]) assert(!serialized.includes(secret), `diagnostic exposed evidence for ${reason}`);
+  }
+  assert.equal((await recallWith([planted, planted, planted, planted])(
+    'What do you remember about the office?')).diagnostic.candidateCountCapped, 3);
+  assert.equal(safeRecallDiagnostic({ queryShape: 'private query', reason: 'accepted' }), null);
+  assert.deepEqual(safeRecallDiagnostic({
+    queryShape: 'single', reason: 'accepted', candidateCountCapped: 999,
+    highConfidence: 'private value', extra: 'private fact',
+  }), { queryShape: 'single', reason: 'accepted' });
   const unpack = text => JSON.parse(text.slice(text.indexOf('\n') + 1));
   const two = formatKeeperContext(result([row('first'), row('second')]));
   assert.deepEqual(unpack(two).map(item => item.value), ['first', 'second']);

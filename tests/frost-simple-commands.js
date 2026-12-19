@@ -56,6 +56,7 @@ function chatHandler(run, id) {
     crypto: { randomUUID: () => id }, DIRECT_CHAT_TIMEOUT_MS: 1000,
     KEEPER_RECALL_TURN_TIMEOUT_MS: keeperChat.KEEPER_RECALL_TURN_TIMEOUT_MS,
     shouldRecall: keeperChat.shouldRecall,
+    safeRecallDiagnostic: keeperChat.safeRecallDiagnostic,
     buildKeeperRecallMessages: keeperChat.buildKeeperRecallMessages,
     buildKeeperRecallWorkContext: keeperChat.buildKeeperRecallWorkContext,
     keeperChatContext: null,

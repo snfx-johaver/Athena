@@ -3,6 +3,39 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.127.0](https://github.com/snfx-johaver/Athena/compare/v5.126.6...v5.127.0) (2026-12-19)
+
+
+### Added
+
+* **keeper:** quote uniquely matched entity facts ([#836](https://github.com/snfx-johaver/Athena/issues/836)) ([1c2a000](https://github.com/snfx-johaver/Athena/commit/1c2a00040dd90676769dc4deaabcf8a3093489cf))
+
+## [5.126.6](https://github.com/snfx-johaver/Athena/compare/v5.126.5...v5.126.6) (2026-12-19)
+
+
+### Fixed
+
+* **keeper:** record content-free recall decisions ([#834](https://github.com/snfx-johaver/Athena/issues/834)) ([2a4ddb9](https://github.com/snfx-johaver/Athena/commit/2a4ddb9ccbd05b8d758a38b162f89896519b0a3f))
+
+## [5.126.5](https://github.com/snfx-johaver/Athena/compare/v5.126.4...v5.126.5) (2026-12-19)
+
+
+### Fixed
+
+* **graph:** distinguish extraction output contract rejections ([#833](https://github.com/snfx-johaver/Athena/issues/833)) ([96e25a4](https://github.com/snfx-johaver/Athena/commit/96e25a4d38362954567f2682abb38632f3d6a2a2))
+
+## [5.126.4](https://github.com/snfx-johaver/Athena/compare/v5.126.3...v5.126.4) (2026-12-19)
+
+
+### Fixed
+
+* **graph:** stream message staging and batch source admission ([#831](https://github.com/snfx-johaver/Athena/issues/831)) ([f0fbcc6](https://github.com/snfx-johaver/Athena/commit/f0fbcc63328642c91a7db7d02d52c4bab659f9fa))
+
+
+### Performance
+
+* scope keeper recall visibility checks ([#832](https://github.com/snfx-johaver/Athena/issues/832)) ([349cc30](https://github.com/snfx-johaver/Athena/commit/349cc30c4caea796a61afcddf1f69d3d2c5aed31))
+
 ## [5.126.3](https://github.com/snfx-johaver/Athena/compare/v5.126.2...v5.126.3) (2026-12-19)
 
 
