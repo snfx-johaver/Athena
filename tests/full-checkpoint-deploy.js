@@ -22,9 +22,20 @@ const {
   stopContainerGracefully, cidrContainsAddress, buildDatabaseEnvironmentFile,
   databaseNamespaceRunArguments, runDatabaseNamespace,
   startDeployWriters,
+  boardPublisherInstallArguments, verifyBoardPublisherReloadReceipt,
 } = require('../scripts/full-checkpoint-deploy.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-checkpoint-test-'));
+
+assert.deepEqual(boardPublisherInstallArguments('/tmp/snfx-board-publisher'),
+  ['plugins', 'install', '--force', '--no-enable', '/tmp/snfx-board-publisher']);
+assert.deepEqual(verifyBoardPublisherReloadReceipt(
+  '{"restartRequired":false,"sourceDigest":"sha256:fixture"}'),
+  { restartRequired: false, sourceDigest: 'sha256:fixture' });
+assert.throws(() => verifyBoardPublisherReloadReceipt(
+  '{"restartRequired":true,"sourceDigest":"sha256:fixture"}'), /coordinated Gateway restart/);
+assert.throws(() => verifyBoardPublisherReloadReceipt('{"restartRequired":false}'),
+  /source-digest receipt/);
 
 function tar(args) {
   execFileSync('tar', args, { stdio: 'pipe', timeout: 30000 });

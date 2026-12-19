@@ -6,7 +6,8 @@ const path = require('path');
 const os = require('os');
 const { pathToFileURL } = require('url');
 const { spawnSync } = require('child_process');
-const { packageBoardPublisher } = require('../integrations/openclaw/package-board-publisher');
+const { packageBoardPublisher, verifyBoardPublisherStage } =
+  require('../integrations/openclaw/package-board-publisher');
 const { CATALOG } = require('../lib/widgetCatalog');
 
 async function testHearthClock() {
@@ -606,6 +607,15 @@ async function main() {
       assert.strictEqual(bytes.length, file.bytes);
       assert.strictEqual(require('crypto').createHash('sha256').update(bytes).digest('hex'), file.sha256);
     }
+    assert.deepEqual(verifyBoardPublisherStage(extension, staged.files), {
+      output: extension,
+      files: staged.files.length,
+    });
+    const firstFile = path.join(extension, staged.files[0].path);
+    const firstOriginal = fs.readFileSync(firstFile);
+    fs.writeFileSync(firstFile, 'tampered');
+    assert.throws(() => verifyBoardPublisherStage(extension, staged.files), /hash mismatch|not regular/);
+    fs.writeFileSync(firstFile, firstOriginal);
     assert.throws(() => packageBoardPublisher(extension), /refusing to overwrite/);
     const collector = require(path.join(extension, 'safe-mcp-catalogue.cjs'));
     assert.strictEqual(collector.DEFAULT_POLICY, path.join(extension, 'openclaw-mcp-catalogue.policy.json'));

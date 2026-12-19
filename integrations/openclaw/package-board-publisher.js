@@ -38,6 +38,40 @@ function replaceOnce(source, before, after) {
   return source.replace(before, after);
 }
 
+function verifyBoardPublisherStage(destination, manifest) {
+  if (typeof destination !== 'string' || !destination.trim()) {
+    throw new Error('A staged Board Publisher directory is required');
+  }
+  if (!Array.isArray(manifest) || manifest.length === 0) {
+    throw new Error('A Board Publisher file manifest is required');
+  }
+  const output = path.resolve(destination);
+  const expected = new Map();
+  for (const file of manifest) {
+    if (!file || typeof file.path !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256)
+        || !Number.isSafeInteger(file.bytes) || file.bytes < 0
+        || file.path.includes('\0') || path.isAbsolute(file.path)
+        || file.path.split(/[\\/]/).includes('..')) {
+      throw new Error('Invalid Board Publisher file manifest');
+    }
+    if (expected.has(file.path)) throw new Error(`Duplicate Board Publisher manifest path: ${file.path}`);
+    expected.set(file.path, file);
+  }
+  for (const [name, file] of expected) {
+    const target = path.join(output, ...name.split('/'));
+    const stat = fs.lstatSync(target);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error(`Board Publisher staged file is missing or is not regular: ${name}`);
+    }
+    const content = fs.readFileSync(target);
+    if (content.length !== file.bytes
+        || crypto.createHash('sha256').update(content).digest('hex') !== file.sha256) {
+      throw new Error(`Board Publisher staged file hash mismatch: ${name}`);
+    }
+  }
+  return { output, files: manifest.length };
+}
+
 function packageBoardPublisher(destination) {
   if (typeof destination !== 'string' || !destination.trim()) {
     throw new Error('A new output directory is required');
@@ -149,4 +183,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { packageBoardPublisher };
+module.exports = { packageBoardPublisher, verifyBoardPublisherStage };

@@ -7,6 +7,10 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { packageBoardPublisher, verifyBoardPublisherStage } =
+  require('../integrations/openclaw/package-board-publisher');
+const { assertOwnerIdle } =
+  require('../integrations/openclaw/guidance-sync.cjs');
 
 const REQUIRED_DESTINATIONS = [
   '/app/data',
@@ -89,6 +93,140 @@ function sha256File(file) {
     fs.closeSync(fd);
   }
   return hash.digest('hex');
+}
+
+function prepareBoardPublisherStage(parent) {
+  if (typeof parent !== 'string' || !path.isAbsolute(parent) || !fs.existsSync(parent)) {
+    die('Board Publisher staging parent must be an existing absolute directory');
+  }
+  const stage = fs.mkdtempSync(path.join(parent, 'snfx-board-publisher-'));
+  fs.rmSync(stage, { recursive: true, force: true });
+  const packaged = packageBoardPublisher(stage);
+  const npm = spawnSync('npm', [
+    'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund',
+  ], {
+    cwd: stage,
+    encoding: 'utf8',
+    timeout: 120000,
+  });
+  if (npm.error || npm.status !== 0) {
+    die(`Board Publisher dependency lock install failed: ${npm.error?.message || npm.status}`);
+  }
+  verifyBoardPublisherStage(stage, packaged.files);
+  return { stage, manifest: packaged.files };
+}
+
+function boardPublisherInstallArguments(stage) {
+  if (typeof stage !== 'string' || !path.isAbsolute(stage)) {
+    die('Board Publisher install stage must be an absolute path');
+  }
+  return ['plugins', 'install', '--force', '--no-enable', stage];
+}
+
+function verifyBoardPublisherReloadReceipt(text) {
+  let receipt;
+  try {
+    receipt = JSON.parse(text);
+  } catch {
+    die('Board Publisher reload did not return a JSON receipt');
+  }
+  const serialized = JSON.stringify(receipt);
+  if (/"restartRequired"\s*:\s*true/i.test(serialized)
+      || /"partial"\s*:\s*true/i.test(serialized)
+      || /"status"\s*:\s*"partial"/i.test(serialized)) {
+    die('Board Publisher reload requires a coordinated Gateway restart or returned partial state');
+  }
+  if (!/"(?:sourceDigest|source_digest|sourceDigestSha256|digest)"/i.test(serialized)) {
+    die('Board Publisher reload receipt did not include a source-digest receipt');
+  }
+  return receipt;
+}
+
+function boardPublisherNativeJson(text) {
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    die('Board Publisher owner-idle native RPC did not return JSON');
+  }
+  if (value && typeof value === 'object' && Object.hasOwn(value, 'result')) value = value.result;
+  return value;
+}
+
+function assertBoardPublisherOwnerIdle(cfg) {
+  const gatewayCall = params => docker([
+    'exec', cfg.containers.gateway, 'openclaw', 'gateway', 'call',
+    params.method, '--params', JSON.stringify(params.params),
+    '--timeout', '15000', '--json',
+  ], 30000);
+
+  const firstStatus = boardPublisherNativeJson(gatewayCall({ method: 'status', params: {} }));
+  if (!firstStatus || !Number.isInteger(firstStatus.pid)) {
+    die('Board Publisher owner-idle preflight lost native runtime identity');
+  }
+  const pages = [];
+  let offset = 0;
+  for (let pageNumber = 0; pageNumber < 50; pageNumber++) {
+    const page = boardPublisherNativeJson(gatewayCall({
+      method: 'sessions.list', params: { limit: 100, offset },
+    }));
+    if (!page || !Array.isArray(page.sessions)) {
+      die('Board Publisher owner-idle preflight received an incomplete session page');
+    }
+    pages.push(page);
+    if (!page.hasMore) break;
+    if (!Number.isInteger(page.nextOffset) || page.nextOffset <= offset) {
+      die('Board Publisher owner-idle preflight received invalid pagination');
+    }
+    offset = page.nextOffset;
+  }
+  if (pages.at(-1)?.hasMore) {
+    die('Board Publisher owner-idle preflight exceeded the 50-page bound');
+  }
+  const secondStatus = boardPublisherNativeJson(gatewayCall({ method: 'status', params: {} }));
+  try {
+    assertOwnerIdle(pages, secondStatus, firstStatus.pid);
+  } catch (error) {
+    die(`Board Publisher live alignment refused: ${error.message}`);
+  }
+}
+
+function alignBoardPublisherRelease(cfg) {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-board-publisher-deploy-'));
+  try {
+    const prepared = prepareBoardPublisherStage(scratch);
+    const containerStage = `/tmp/snfx-board-publisher-${crypto.randomUUID()}`;
+    assertBoardPublisherOwnerIdle(cfg);
+    run('docker', ['cp', prepared.stage, `${cfg.containers.gateway}:${containerStage}`],
+      { timeout: 120000 });
+    try {
+      const before = docker([
+        'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
+        'snfx-board-publisher', '--json',
+      ]);
+      if (!before) die('Board Publisher pre-install inspection returned no receipt');
+      docker([
+        'exec', cfg.containers.gateway, 'openclaw',
+        ...boardPublisherInstallArguments(containerStage),
+      ], 300000);
+      const reload = docker([
+        'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'reload',
+        'snfx-board-publisher', '--json',
+      ], 120000);
+      verifyBoardPublisherReloadReceipt(reload);
+      const after = docker([
+        'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
+        'snfx-board-publisher', '--runtime', '--json',
+      ]);
+      if (!after) die('Board Publisher runtime inspection returned no receipt');
+      console.log(`Board Publisher release aligned: ${prepared.manifest.length} source files`);
+    } finally {
+      try { docker(['exec', cfg.containers.gateway, 'rm', '-rf', containerStage], 30000); }
+      catch (error) { console.error(`Unable to remove staged Board Publisher directory: ${error.message}`); }
+    }
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 function atomicJson(file, value) {
@@ -1865,6 +2003,7 @@ function deploy(values, lockHeld = false) {
         die(`${key} container did not start after deployment`);
       }
     }
+    alignBoardPublisherRelease(cfg);
     restoreAuxiliaryWriterStates(
       cfg, checkpointState.writerStates, checkpointState.auxiliaryWriterImages);
     verified = true;
@@ -2097,4 +2236,6 @@ module.exports = {
   lsofPids, verifyNoHostOpenFiles,
   resourceKey, mountsConflict, archiveMount, archiveOpenclawConfig, assertGatewayConfigMount,
   lsofArguments, verifyNamedVolumeArchive,
+  prepareBoardPublisherStage, boardPublisherInstallArguments, verifyBoardPublisherReloadReceipt,
+  alignBoardPublisherRelease, assertBoardPublisherOwnerIdle,
 };
