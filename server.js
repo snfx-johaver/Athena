@@ -1890,7 +1890,8 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     },
     readRepository: () => readBoardRepositoryEvidence(),
     readWeather: async () => {
-      const forecast = await loadWeatherForecast();
+      const forecast = weatherSourceCache.read();
+      if (!forecast) throw new Error('Configured weather forecast is not cached yet');
       if (forecast.enabled !== true) throw new Error('Configured weather is disabled');
       return {
         checkedAt: new Date().toISOString(),

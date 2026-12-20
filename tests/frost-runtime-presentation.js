@@ -654,12 +654,12 @@ async function main() {
       repositoryReads++;
       return { repository: 'fixture/mounted-repository', sha: 'a'.repeat(40), sections: [], kpis: [] };
     },
-    loadWeatherForecast: async (...args) => {
+    weatherSourceCache: { read: (...args) => {
       assert.equal(args.length, 0, 'Native weather reads only the configured location');
       weatherReads++;
       if (weatherFixture instanceof Error) throw weatherFixture;
       return weatherFixture;
-    },
+    } },
     logger: { error() {} },
     requireAuth: (_req, res) => res.status(401).json({ error: 'Session required' }),
     verifyCsrfUnsafe: () => { throw new Error('Unauthenticated Keeper request reached CSRF middleware'); },
@@ -703,6 +703,8 @@ async function main() {
     assert.equal(staleWeather.sections[0].observed_at, savedWeatherFixture.fetchedAt);
     weatherFixture = { enabled: false };
     assert.equal((await mountedEvidence('weather')).status, 503);
+    weatherFixture = null;
+    assert.equal((await mountedEvidence('weather')).status, 503, 'A cold cache must not trigger a network read');
     weatherFixture = new Error('Planted upstream weather failure');
     assert.equal((await mountedEvidence('weather')).status, 503);
     weatherFixture = savedWeatherFixture;

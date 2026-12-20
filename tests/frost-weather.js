@@ -3,6 +3,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('node:vm');
 const { normalizeTranscript } = require('../integrations/openclaw/snfx-board-publisher/transcript-normalization.cjs');
 const {
   DEFAULT_WEATHER,
@@ -437,9 +438,17 @@ async function sourceCacheCases() {
     logger: { warn() {} },
     now: () => new Date('2026-09-25T20:15:00Z'),
   });
+  const callbackStart = server.indexOf('    readWeather: async () => {');
+  const callbackEnd = server.indexOf('\n    },\n    readPulse:', callbackStart);
+  assert.ok(callbackStart >= 0 && callbackEnd > callbackStart);
+  const presentationWeather = vm.runInNewContext(
+    `(${server.slice(callbackStart + '    readWeather: '.length, callbackEnd + 6)})`,
+    { weatherSourceCache: cache },
+  );
   const settle = () => new Promise(resolve => setImmediate(resolve));
   try {
     const start = performance.now();
+    await assert.rejects(presentationWeather(), /not cached yet/);
     const cold = await Promise.all(Array.from({ length: 10 }, () => run("What's the weather?")));
     assert.ok(performance.now() - start < 300, 'cold fast paths do not wait for the source');
     assert.ok(cold.every(answer => /cannot check/i.test(answer.text)));
@@ -447,6 +456,11 @@ async function sourceCacheCases() {
     assert.equal(requests.length, 1, 'cold concurrent reads share one refresh');
     requests[0].resolve(forecast);
     await settle();
+    const warmPresentation = await presentationWeather();
+    assert.equal(warmPresentation.location, forecast.location);
+    assert.equal(warmPresentation.stale, false);
+    assert.equal(warmPresentation.current, forecast.current);
+    assert.equal(warmPresentation.days, forecast.days);
     const phrases = ["What's the weather?", "What's the weather like outside?",
       'Will it rain tomorrow?', 'Is it going to rain tomorrow?',
       "What's the weather going to be tomorrow?", "What's the forecast for tomorrow?",
@@ -460,6 +474,9 @@ async function sourceCacheCases() {
 
     clock = 600000;
     const staleStart = performance.now();
+    const stalePresentation = await presentationWeather();
+    assert.equal(stalePresentation.stale, true);
+    assert.equal(stalePresentation.sections[0].state, 'stale');
     const stale = await Promise.all(Array.from({ length: 10 }, () => run('Will it rain tomorrow?')));
     assert.ok(performance.now() - staleStart < 300, 'stale fast paths do not wait for the source');
     assert.ok(stale.every(answer => /30%.*cached/i.test(answer.text)));
@@ -476,6 +493,7 @@ async function sourceCacheCases() {
     await settle();
     assert.equal(requests.length, 3);
     key = 'location-b';
+    await assert.rejects(presentationWeather(), /not cached yet/);
     assert.match((await run("What's the weather?")).text, /cannot check/i);
     assert.equal(requests[2].signal.aborted, true);
     await settle();
@@ -487,6 +505,13 @@ async function sourceCacheCases() {
     requests[3].resolve({ ...forecast, location: 'New location' });
     await settle();
     assert.match((await run("What's the weather?")).text, /New location/);
+    assert.equal((await presentationWeather()).location, 'New location');
+    key = 'disabled';
+    await assert.rejects(presentationWeather(), /not cached yet/);
+    await settle();
+    requests[4].resolve({ enabled: false });
+    await settle();
+    await assert.rejects(presentationWeather(), /disabled/);
   } finally {
     cache.close();
   }
