@@ -6,7 +6,8 @@ const path = require('path');
 const os = require('os');
 const { pathToFileURL } = require('url');
 const { spawnSync } = require('child_process');
-const { packageBoardPublisher } = require('../integrations/openclaw/package-board-publisher');
+const { packageBoardPublisher, verifyBoardPublisherStage } =
+  require('../integrations/openclaw/package-board-publisher');
 const { CATALOG } = require('../lib/widgetCatalog');
 
 async function testHearthClock() {
@@ -548,6 +549,7 @@ async function main() {
       import assert from 'node:assert/strict';
       import fs from 'node:fs';
       import path from 'node:path';
+      import { createRequire } from 'node:module';
       import { pathToFileURL } from 'node:url';
       const lock = JSON.parse(fs.readFileSync('package-lock.json'));
       const sdk = lock.packages['node_modules/@modelcontextprotocol/sdk'];
@@ -565,6 +567,19 @@ async function main() {
       const installed = JSON.parse(fs.readFileSync('node_modules/@modelcontextprotocol/sdk/package.json'));
       assert.equal(installed.version, sdk.version);
       await import('./hearth-assist.mjs');
+      const require = createRequire(path.join(process.cwd(), 'llama-connection.cjs'));
+      assert.ok(require.resolve('undici').startsWith(path.join(process.cwd(), 'node_modules') + path.sep),
+        'Undici must resolve from the staged closure, not a parent');
+      assert.equal(require('undici/package.json').version, lock.packages['node_modules/undici'].version);
+      const { fetchLocalInference } = require('./llama-connection.cjs');
+      const result = await fetchLocalInference('http://127.0.0.1:8080', '/health', {}, {
+        fetchImpl: async (url, options) => {
+          assert.equal(url, 'http://127.0.0.1:8080/health');
+          assert.ok(options.dispatcher);
+          return 'fixture';
+        },
+      });
+      assert.equal(result, 'fixture');
     `], { cwd: stage, encoding: 'utf8', timeout: 30000 });
     assert.ifError(probe.error);
     assert.equal(probe.status, 0, probe.stderr);
@@ -593,6 +608,8 @@ async function main() {
     assert.deepEqual(packagedLock.packages[''].dependencies, packagedManifest.dependencies);
     assert.equal(packagedLock.packages['node_modules/@modelcontextprotocol/sdk'].version,
       packagedManifest.dependencies['@modelcontextprotocol/sdk']);
+    assert.equal(packagedLock.packages['node_modules/undici'].version,
+      packagedManifest.dependencies.undici);
     for (const [name, dependency] of Object.entries(packagedLock.packages)) {
       if (!name) continue;
       assert.match(dependency.integrity, /^sha(?:1|256|384|512)-/, `${name} must be integrity-locked`);
@@ -606,6 +623,15 @@ async function main() {
       assert.strictEqual(bytes.length, file.bytes);
       assert.strictEqual(require('crypto').createHash('sha256').update(bytes).digest('hex'), file.sha256);
     }
+    assert.deepEqual(verifyBoardPublisherStage(extension, staged.files), {
+      output: extension,
+      files: staged.files.length,
+    });
+    const firstFile = path.join(extension, staged.files[0].path);
+    const firstOriginal = fs.readFileSync(firstFile);
+    fs.writeFileSync(firstFile, 'tampered');
+    assert.throws(() => verifyBoardPublisherStage(extension, staged.files), /hash mismatch|not regular/);
+    fs.writeFileSync(firstFile, firstOriginal);
     assert.throws(() => packageBoardPublisher(extension), /refusing to overwrite/);
     const collector = require(path.join(extension, 'safe-mcp-catalogue.cjs'));
     assert.strictEqual(collector.DEFAULT_POLICY, path.join(extension, 'openclaw-mcp-catalogue.policy.json'));
