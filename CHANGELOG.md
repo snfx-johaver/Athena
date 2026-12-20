@@ -3,6 +3,25 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.129.0](https://github.com/snfx-johaver/Athena/compare/v5.128.14...v5.129.0) (2026-12-20)
+
+
+### Added
+
+* **frost:** route voice and mind per turn ([#873](https://github.com/snfx-johaver/Athena/issues/873)) ([fddde35](https://github.com/snfx-johaver/Athena/commit/fddde3572340c8aaf02f5a14e914bcb526240a7c))
+
+
+### Fixed
+
+* **frost:** initialize routing before Keeper recall ([#880](https://github.com/snfx-johaver/Athena/issues/880)) ([286bcff](https://github.com/snfx-johaver/Athena/commit/286bcff51dc48603b7d7eefc2b1506db04692c6a))
+* guard duplicate voice capture ([#870](https://github.com/snfx-johaver/Athena/issues/870)) ([3237208](https://github.com/snfx-johaver/Athena/commit/323720822c483747f5c06ae750230927ad6e3d71))
+* **media:** preserve module selection after startup failures ([#872](https://github.com/snfx-johaver/Athena/issues/872)) ([33e611d](https://github.com/snfx-johaver/Athena/commit/33e611df210f47b4fc43aa2ca0ba2ed57fdc34cd))
+
+
+### Documentation
+
+* adopt ATHENA per-turn routing ([#866](https://github.com/snfx-johaver/Athena/issues/866)) ([8ad47a5](https://github.com/snfx-johaver/Athena/commit/8ad47a5e9079de33707af43249e44f2083467fbe))
+
 ## [5.128.14](https://github.com/snfx-johaver/Athena/compare/v5.128.13...v5.128.14) (2026-12-20)
 
 
