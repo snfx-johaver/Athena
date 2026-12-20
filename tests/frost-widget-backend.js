@@ -606,6 +606,7 @@ check('browser task creation rejects invalid initial URLs before ownership looku
   let nativeCalls;
   let nativeThrows;
   const keeper = require('../lib/keeperChatContext');
+  const { classifyTurn } = require('../lib/turnRouter');
   const environment = {
     app: { post(_path, ...handlers) { handler = handlers.at(-1); } },
     aiLimiter() {}, requireAuth() {}, AbortController, AbortSignal,
@@ -613,6 +614,7 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     DIRECT_CHAT_TIMEOUT_MS: 60000,
     KEEPER_RECALL_TURN_TIMEOUT_MS: keeper.KEEPER_RECALL_TURN_TIMEOUT_MS,
     shouldRecall: keeper.shouldRecall,
+    classifyTurn,
     safeRecallDiagnostic: keeper.safeRecallDiagnostic,
     buildKeeperRecallWorkContext: keeper.buildKeeperRecallWorkContext,
     keeperChatContext: async () => recall,
@@ -635,7 +637,7 @@ check('browser task creation rejects invalid initial URLs before ownership looku
   const scenarios = [
     { prompt: 'Hallo', expected: 'greeting', calls: 0 },
     { prompt: 'tell me something keeper knows', recall: { status: 'injected', context: 'fact', answer: 'Keeper fact' },
-      expected: 'keeper-recall', calls: 0 },
+      expected: 'keeper-recall', calls: 0, outcome: 'failed' },
     { prompt: 'tell me something keeper knows', recall: { status: 'empty', context: '' },
       expected: 'keeper-recall', calls: 0 },
     { prompt: 'tell me something keeper knows', recall: { status: 'unavailable', context: '' },
@@ -665,8 +667,8 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     };
     await handler({ sessionID: 'fixture', app: { locals: {} },
       body: { messages: [{ role: 'user', content: scenario.prompt }] } }, response);
-    const outcome = scenario.throws || scenario.result?.ok === false
-      || ['unavailable', 'timeout'].includes(scenario.recall?.status) ? 'failed' : 'success';
+    const outcome = scenario.outcome || (scenario.throws || scenario.result?.ok === false
+      || ['unavailable', 'timeout'].includes(scenario.recall?.status) ? 'failed' : 'success');
     check(`Chat attribution reflects ${scenario.expected} with ${outcome}`, () => {
       const local = scenario.expected !== 'native-binding';
       assert.strictEqual(nativeCalls, scenario.calls);
