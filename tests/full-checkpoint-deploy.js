@@ -29,7 +29,8 @@ const {
   planBoardPublisherConfig, prepareBoardPublisherStage, verifyBoardPublisherPackagingMounts,
   boardPublisherConfigLocation, assertPublisherMountPaths, assertPublisherSymlinkWithinSource,
   stageBoardPublisherSource, validatePublisherJournal,
-  boardPublisherAlignmentSummary, waitForGatewayPublisherReady,
+  boardPublisherAlignmentSummary, waitForGatewayPublisherReady, alignPublisher, publisherAlignmentTransaction,
+  publisherInspectionDetails,
 } = require('../scripts/full-checkpoint-deploy.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-checkpoint-test-'));
@@ -276,12 +277,13 @@ assert.throws(() => inspectSelection({ ...selectionReceipt,
 
 function gatewayReadinessControl({ health = ['healthy'], receipts = [selectionReceipt], timeoutMs = 3000 } = {}) {
   let time = 0, healthIndex = 0, receiptIndex = 0;
-  const calls = [];
+  const calls = [], inspections = [];
   const cfg = { containers: { gateway: 'gateway' } };
   const options = {
     timeoutMs,
     now: () => time,
     sleep: ms => { time += ms; },
+    onInspection: receipt => { if (receipt !== undefined) inspections.push(receipt); },
     dockerCommand: (args, timeout) => {
       assert(timeout > 0 && timeout <= timeoutMs - time);
       if (args[0] === 'inspect') {
@@ -298,7 +300,7 @@ function gatewayReadinessControl({ health = ['healthy'], receipts = [selectionRe
       return typeof receipt === 'string' ? receipt : JSON.stringify(receipt);
     },
   };
-  return { calls, run: () => waitForGatewayPublisherReady(cfg, selectedRoot, () => selectedConfig, options) };
+  return { calls, inspections, run: () => waitForGatewayPublisherReady(cfg, selectedRoot, () => selectedConfig, options) };
 }
 const inactiveSelection = { ...selectionReceipt, gatewayRuntime: { state: 'inactive' },
   plugin: { ...selectionReceipt.plugin, activated: false } };
@@ -323,17 +325,26 @@ assert.throws(gatewayReadinessControl({ health: ['stopped'] }).run, /Gateway sto
 assert.throws(gatewayReadinessControl({ health: ['unexpected'] }).run, /unexpected status/);
 assert.throws(gatewayReadinessControl({ receipts: ['not json'] }).run, /did not return JSON/);
 assert.throws(gatewayReadinessControl({ receipts: [new Error('CLI failure')] }).run, /CLI failure/);
+for (const gatewayRuntime of [{ state: 'unknown' }, {}, undefined]) {
+  const test = gatewayReadinessControl({ receipts: [
+    { ...inactiveSelection, gatewayRuntime }, selectionReceipt,
+  ] });
+  assert.doesNotThrow(test.run);
+  assert.deepEqual(test.calls, ['health', 'publisher', 'health', 'publisher']);
+  assert.deepEqual(test.inspections[0].gatewayRuntime, gatewayRuntime);
+  assert.equal(test.inspections[1].gatewayRuntime.state, 'active');
+}
+assert.throws(gatewayReadinessControl({ receipts: [
+  { ...inactiveSelection, gatewayRuntime: { state: 'unknown' } },
+] }).run, /readiness timed out/);
 assert.throws(gatewayReadinessControl({ receipts: [{
-  ...inactiveSelection, gatewayRuntime: { state: 'unknown' },
-}] }).run, /positively loaded and active|active Gateway runtime/);
-assert.throws(gatewayReadinessControl({ receipts: [{
-  ...inactiveSelection, diagnostics: [{ ...suppressedDiagnostic, level: 'error' }],
+  ...selectionReceipt, diagnostics: [{ ...suppressedDiagnostic, level: 'error' }],
 }] }).run, /unresolved/);
 assert.throws(gatewayReadinessControl({ receipts: [{
-  ...inactiveSelection, diagnostics: [{ ...suppressedDiagnostic, message: 'unexpected diagnostic' }],
+  ...selectionReceipt, diagnostics: [{ ...suppressedDiagnostic, message: 'unexpected diagnostic' }],
 }] }).run, /unresolved/);
 assert.throws(gatewayReadinessControl({ receipts: [{
-  ...inactiveSelection, plugin: { ...inactiveSelection.plugin,
+  ...selectionReceipt, plugin: { ...selectionReceipt.plugin,
     dependencyStatus: { requiredInstalled: false, missing: ['dependency'] } },
 }] }).run, /required dependencies/);
 assert.throws(gatewayReadinessControl({ receipts: [{
@@ -355,6 +366,61 @@ assert.throws(gatewayReadinessControl({ receipts: [{
         return JSON.stringify(selectionReceipt);
       },
     }), /readiness timed out/, 'an active receipt returned after the deadline is not accepted');
+}
+
+assert.equal(publisherInspectionDetails(selectionReceipt),
+  'gatewayRuntime={"state":"active"} plugin.status="loaded" plugin.activated=true');
+assert.equal(publisherInspectionDetails(undefined),
+  'gatewayRuntime=<unavailable> plugin.status=<unavailable> plugin.activated=<unavailable>');
+assert.match(publisherInspectionDetails({ plugin: { status: 'loaded', activated: false } }),
+  /^gatewayRuntime=<missing> plugin\.status="loaded" plugin\.activated=false$/);
+assert.match(publisherInspectionDetails({ gatewayRuntime: null }), /^gatewayRuntime=null /);
+assert.doesNotMatch(publisherInspectionDetails({ gatewayRuntime: { state: 'active', token: 'secret' } }), /secret/);
+assert.throws(() => alignPublisher({}), /gatewayRuntime=<unavailable> plugin\.status=<unavailable> plugin\.activated=<unavailable>/);
+
+function alignmentControl(...failAt) {
+  const calls = [];
+  const checkpointState = { directory: '/checkpoint', databaseFence: 'fence',
+    writerStates: { app: true }, auxiliaryWriterImages: {} };
+  const state = {};
+  const operation = name => (...args) => {
+    calls.push(name);
+    if (failAt.includes(name)) throw new Error(`${name} failed`);
+    if (name === 'checkpoint') return checkpointState;
+    if (name === 'prepare') return state;
+    return undefined;
+  };
+  const overrides = Object.fromEntries(['checkpoint', 'prepare', 'apply', 'startGateway', 'align',
+    'stopGateway', 'restorePublisher', 'restoreFence', 'restoreWriters'].map(name => [name, operation(name)]));
+  const run = () => publisherAlignmentTransaction({ containers: { gateway: 'gateway' } },
+    { app: { imageId: `sha256:${'a'.repeat(64)}` } }, 'checkpoint', {}, '/old/publisher', () => {}, overrides);
+  return { calls, run };
+}
+{
+  const test = alignmentControl();
+  assert.doesNotThrow(test.run);
+  assert.deepEqual(test.calls, ['checkpoint', 'prepare', 'apply', 'startGateway', 'align',
+    'restoreFence', 'restoreWriters']);
+}
+for (const failed of ['apply', 'startGateway', 'align']) {
+  const test = alignmentControl(failed);
+  assert.throws(test.run, new RegExp(`${failed} failed`));
+  assert.deepEqual(test.calls.slice(-4), ['stopGateway', 'restorePublisher', 'restoreFence', 'restoreWriters']);
+}
+{
+  const test = alignmentControl('prepare');
+  assert.throws(test.run, /prepare failed/);
+  assert.deepEqual(test.calls, ['checkpoint', 'prepare', 'restoreFence', 'restoreWriters']);
+}
+{
+  const test = alignmentControl('restoreFence');
+  assert.throws(test.run, /Database fence recovery failed: restoreFence failed/);
+  assert.equal(test.calls.includes('restoreWriters'), false);
+}
+{
+  const test = alignmentControl('align', 'restorePublisher');
+  assert.throws(test.run, /align failed; Publisher recovery failed: restorePublisher failed/);
+  assert.deepEqual(test.calls.slice(-2), ['restoreFence', 'restoreWriters']);
 }
 
 function tar(args) {

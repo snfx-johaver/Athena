@@ -198,35 +198,11 @@ byte counts, hashes and exported-image IDs before stopping writers. It creates
 the checkpoint while leaving writers stopped, then runs the disposable restore
 dry-run before loading signed release images. The publisher image identity and
 exported archive identity may differ; it verifies the signed `archive.image`.
-The existing active Board Publisher must be explicitly selected from the
-checkpointed OpenClaw bind mount and the native config must be JSON. The host
-requires GNU `cp` and `tar`, `getfacl`, and `getfattr`. Both the previous and
-new Publisher sources must keep symbolic-link targets inside their source roots.
-The stock Gateway reports its effective config path with `openclaw config file`;
-it must be inside the reviewed bind mount. Other Gateway mounts may coexist
-only when they do not overlap the config file, the selected Publisher source,
-or the newly staged source. A separate nested mount is not captured merely
-because its container destination lies below the config mount.
-The deploy packages the Publisher source from the verified app image without
-app mounts, installs dependencies with `npm ci` from the package lockfile on the
-host, verifies the old source against the checkpoint, and stages the result
-inside the Gateway mount.
-While writers are stopped it validates a same-directory candidate with stock
-OpenClaw, checks its content, owner, mode, ACLs and extended attributes, then
-renames it into place. Gateway startup and reload must preserve the config and
-select the staged source. Before alignment, the deploy waits up to four minutes
-for Gateway health (when a Docker healthcheck exists) and an active Publisher
-runtime; a stopped Gateway, invalid inspection or unresolved diagnostic fails
-the deployment. The complete staged file inventory is checked before and after
-reload. That inventory includes lockfile-installed dependency files;
-it is not wholly sourced from the signed app image. The stock runtime digest is
-not the staged file manifest.
-An informational stock diagnostic that an explicitly configured Publisher
-overrides a global duplicate is accepted only when the configured root and
-reported selected entry agree. Other or ambiguous diagnostics remain blocking.
-The rename is atomic, but the preceding hash and writer checks are not a
-compare-and-swap and cannot exclude an uncooperative concurrent writer.
-It writes the signed app/operator refs into the checkpointed active-image
+Deployment does not inspect or switch the Board Publisher. It leaves the
+existing Publisher selection unchanged and restores auxiliary writers after
+the new app and operator are verified.
+
+The script writes the signed app/operator refs into the checkpointed active-image
 selection and verifies that an ordinary Compose config resolves to those refs;
 the selection persists after the script exits. A required migration runs in a
 uniquely named, disposable container using the verified signed app image and
@@ -241,6 +217,59 @@ published-port app startup. No HBA authentication rule is added or weakened.
 If selection, migration, HBA verification or deployment fails, the fence
 stays closed and writers remain stopped for manual recovery; no unverified
 operator is started.
+
+### Align the Board Publisher separately
+
+After the app deployment has succeeded, use a **new** checkpoint name and the
+same signed release inputs to align the Publisher:
+
+```bash
+scripts/full-checkpoint-deploy align-publisher \
+  --config /private/athena/manual-deploy.json \
+  --manifest /private/release/athena-release.json \
+  --public-key /private/release/release-public.pem \
+  --archive /private/release/athena-app.tar.gz \
+  --operator-archive /private/release/athena-operator.tar.gz \
+  pre-publisher-v5.122.1 --yes
+```
+
+Omit `--operator-archive` only for releases without a signed operator asset.
+The running app image must match the signed release. This operation creates a
+fresh full checkpoint and briefly stops writers; it never restores the database.
+The existing active Board Publisher must be explicitly selected from the
+checkpointed OpenClaw bind mount and the native config must be JSON. The host
+requires GNU `cp` and `tar`, `getfacl`, and `getfattr`. Both the previous and
+new Publisher sources must keep symbolic-link targets inside their source roots.
+The stock Gateway reports its effective config path with `openclaw config file`;
+it must be inside the reviewed bind mount. Other Gateway mounts may coexist
+only when they do not overlap the config file, the selected Publisher source,
+or the newly staged source. A separate nested mount is not captured merely
+because its container destination lies below the config mount.
+The alignment packages the Publisher source from the verified app image without
+app mounts, installs dependencies with `npm ci` from the package lockfile on the
+host, verifies the old source against the checkpoint, and stages the result
+inside the Gateway mount.
+While writers are stopped it validates a same-directory candidate with stock
+OpenClaw, checks its content, owner, mode, ACLs and extended attributes, then
+renames it into place. Gateway startup and reload must preserve the config and
+select the staged source. Before alignment, the deploy waits up to four minutes
+for Gateway health (when a Docker healthcheck exists) and an active Publisher
+runtime; non-active or missing runtime states are retried until timeout. A
+stopped Gateway, invalid inspection or unresolved diagnostic fails alignment.
+The complete staged file inventory is checked before and after
+reload. That inventory includes lockfile-installed dependency files;
+it is not wholly sourced from the signed app image. The stock runtime digest is
+not the staged file manifest.
+An informational stock diagnostic that an explicitly configured Publisher
+overrides a global duplicate is accepted only when the configured root and
+reported selected entry agree. Other or ambiguous diagnostics remain blocking.
+The rename is atomic, but the preceding hash and writer checks are not a
+compare-and-swap and cannot exclude an uncooperative concurrent writer. On an
+alignment failure the script stops the Gateway, restores the old Publisher
+selection from the verified checkpoint, restores the database fence, and
+restarts the original writers. Recovery failures are reported explicitly; if
+Publisher recovery fails, the selected source requires manual verification.
+If the fence cannot be verified, writers remain stopped for manual recovery.
 
 On an interrupted Publisher switch, once any stale host recovery lock has been
 resolved under the operator's reviewed procedure, run:
