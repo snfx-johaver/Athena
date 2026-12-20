@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.12](https://github.com/snfx-johaver/Athena/compare/v5.128.11...v5.128.12) (2026-12-20)
+
+
+### Fixed
+
+* **openclaw:** align Board Publisher with signed releases ([#862](https://github.com/snfx-johaver/Athena/issues/862)) ([7aab192](https://github.com/snfx-johaver/Athena/commit/7aab192afa531a8d2325b19d2053a059a9840c6f))
+
 ## [5.128.11](https://github.com/snfx-johaver/Athena/compare/v5.128.10...v5.128.11) (2026-12-19)
 
 
