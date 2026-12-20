@@ -111,7 +111,7 @@ const mutants = [
   // --- the feedback loop -------------------------------------------------
   ['pause only the detector at the chunked speaking site',
     'vc',
-    "    if (voiceInput) this._pauseTriggerSources();\n    this._setState('isSpeaking', true);\n    this._activeSpeech = pipeline;",
+    "    this._pauseSpeechTrigger(speechOwner, voiceInput);\n    this._setState('isSpeaking', true);\n    this._activeSpeech = pipeline;",
     "    if (voiceInput && this.wakeWordDetector) this.wakeWordDetector.pause();\n"
     + "    this._setState('isSpeaking', true);\n    this._activeSpeech = pipeline;"],
 
