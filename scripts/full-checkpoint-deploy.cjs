@@ -2097,4 +2097,6 @@ module.exports = {
   lsofPids, verifyNoHostOpenFiles,
   resourceKey, mountsConflict, archiveMount, archiveOpenclawConfig, assertGatewayConfigMount,
   lsofArguments, verifyNamedVolumeArchive,
+  checkpoint, withHostLock, stopStack, assertContainersStopped, waitHealthy,
+  docker,
 };

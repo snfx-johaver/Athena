@@ -2006,6 +2006,7 @@ snfx-online/
   scripts/
     athena-existing-driver.js Explicit reviewed external-DB deployment driver; no automatic adoption
     athena-host.js            Host-only named checkpoints, updates and full-state recovery
+    full-checkpoint-native-slots.cjs Checkpointed native interactive-slot configuration
     athena-install.js         Generic opt-in installation artifacts and verified bootstrap
     frost-onboarding.cjs      Selected disabled board jobs and sandbox-preserving native browser checks
     audit-exceptions.js       Time-boxed npm audit exceptions for unpublished fixes
@@ -2063,6 +2064,7 @@ snfx-online/
 
   tests/
     full-checkpoint-deploy.js Signed checkpoint, archive and restore-dry-run guards
+    full-checkpoint-native-slots.js Guarded slot updates and recovery controls
     board-framework.js       Board persistence and HTTP controls
     camera-live-streams.js    Pinned camera transport, cancellation and stream cleanup
     agent-cancellation-contract.js Agent cancellation contract

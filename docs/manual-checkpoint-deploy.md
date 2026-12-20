@@ -180,6 +180,49 @@ checks, but cannot establish auxiliary-writer recovery when the reviewed config
 requires it. New schema4 checkpoints must include durable writer-state metadata.
 It does not write to live database/mount/config/SQLite state.
 
+### Checkpoint and set interactive native model slots
+
+The separate host-only slot operation changes only the `id_slot` parameter for
+the current primary model of each of `frost-mind` and `frost-voice`. Supply
+both reviewed provider/model references explicitly; the command refuses a
+different primary model or an existing conflicting slot. It does not edit cron,
+model policy, provider definitions or other agents. These are agent/model
+parameters, not session-specific reservations: any invocation using that agent
+and model can receive the slot, including background work. The config must be strict
+JSON and the Gateway image must support the stock `openclaw.mjs config validate`
+command without network access or declared image volumes.
+
+```bash
+node scripts/full-checkpoint-native-slots.cjs apply \
+  --config /private/athena/manual-deploy.json \
+  --mind-model PROVIDER/MIND_MODEL --voice-model PROVIDER/VOICE_MODEL \
+  --yes pre-interactive-slots
+```
+
+Use the normal fresh operational preflight before running this command, including
+current release identities, active tasks, other maintenance and scheduled work.
+It holds the existing host recovery lock, creates a full checkpoint, and runs its
+isolated restore check while the reviewed writers remain stopped and the database
+fence remains active. It compares the native config with the checkpoint, checks
+the stopped-writer window, validates the candidate using the captured Gateway
+image in a networkless read-only container, then publishes a same-directory
+rename. It preserves config metadata and checks the authored content and service
+health after restarting the original writer set. The rename and revision guard
+are **not** atomic compare-and-swap; the stopped-writer checks are operational
+guards, not proof of exclusive slot reservation.
+
+On failure, the command attempts to re-fence and stop writers as needed, restores
+the original bytes only if the target still matches its own candidate, checks
+against the checkpoint, and restores original writer states. If those checks or
+recovery fail, it reports an unverified outcome rather than overwriting another
+change. A host/process interruption can leave writers stopped, the database fence
+active, and private `.athena-slot-*` files in the native config directory; use
+the checkpoint and the existing manual recovery procedure, and inspect the state
+before any retry. A successful config readback does not establish model request
+routing, cache reuse, latency, or background-slot isolation; those require
+separate measured acceptance. Config validation without the Gateway's live
+plugin mounts and environment does not establish that those resources are ready.
+
 ### Verify signed assets, checkpoint, migrate and deploy
 
 ```bash
