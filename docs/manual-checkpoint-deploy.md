@@ -214,8 +214,11 @@ inside the Gateway mount.
 While writers are stopped it validates a same-directory candidate with stock
 OpenClaw, checks its content, owner, mode, ACLs and extended attributes, then
 renames it into place. Gateway startup and reload must preserve the config and
-select the staged source; the complete staged file inventory is checked before
-and after reload. That inventory includes lockfile-installed dependency files;
+select the staged source. Before alignment, the deploy waits up to four minutes
+for Gateway health (when a Docker healthcheck exists) and an active Publisher
+runtime; a stopped Gateway, invalid inspection or unresolved diagnostic fails
+the deployment. The complete staged file inventory is checked before and after
+reload. That inventory includes lockfile-installed dependency files;
 it is not wholly sourced from the signed app image. The stock runtime digest is
 not the staged file manifest.
 An informational stock diagnostic that an explicitly configured Publisher
