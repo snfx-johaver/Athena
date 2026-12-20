@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.129.1](https://github.com/snfx-johaver/Athena/compare/v5.129.0...v5.129.1) (2026-12-20)
+
+
+### Fixed
+
+* separate Publisher alignment from deployment ([#882](https://github.com/snfx-johaver/Athena/issues/882)) ([e6428de](https://github.com/snfx-johaver/Athena/commit/e6428ded347e596a038ecc895b056c3a9d74edc4))
+
 ## [5.129.0](https://github.com/snfx-johaver/Athena/compare/v5.128.14...v5.129.0) (2026-12-20)
 
 
