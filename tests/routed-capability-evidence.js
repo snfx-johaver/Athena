@@ -105,6 +105,7 @@ async function main() {
       assert.ok(!chat.includes(forbidden), 'native route must not consume ' + forbidden);
     }
     assert.match(chat, /req\.body\?\.messages/);
+    assert.match(chat, /env: getGatewayEnv\(\), agentId: routedAgentId, reservedRunId: runId,/);
     assert.match(chat, /agentId: 'frost-mind'/);
     assert.ok(!/requireCapabilityEvidence/.test(app), 'the client no longer marks routed private MCP turns');
   });
