@@ -8,6 +8,7 @@ const { spawnSync } = require('node:child_process');
 const { generateInstall } = require('../scripts/athena-install');
 const { generateModuleCompose, selection, iconBytes, ICON_SHA256 } = require('../scripts/athena-compose.cjs');
 const { request, candidateSelection, reconcile, tick, dispatch } = require('../scripts/athena-module-deployment.cjs');
+const { normalizeSelection } = require('../lib/productModules');
 
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-module-deployment-'));
 const image = `sha256:${'a'.repeat(64)}`;
@@ -130,7 +131,14 @@ try {
   fs.writeFileSync(path.join(root, 'host.json'), JSON.stringify({
     ...host, composeSha256: digest('compose.yaml'), moduleBaseSha256: digest('compose-base.json'),
   }));
-  let current = { version: 1, modules: { media: { installed: true, enabled: false } } };
+  let current = normalizeSelection({ version: 1, modules: {
+    media: { installed: true, enabled: false }, communication: { installed: true, enabled: true },
+  } });
+  const enabledSelection = candidateSelection(current, { moduleId: 'media', action: 'enable' });
+  assert.equal(enabledSelection.modules.media.enabled, true);
+  assert.deepEqual(enabledSelection.modules.communication, current.modules.communication,
+    'Media activation accepts the complete saved selection without changing Communication');
+  assert.deepEqual(enabledSelection.modules['home-automation'], current.modules['home-automation']);
   const run = args => {
     calls.push(args);
     if (args.includes('psql')) return JSON.stringify(current);

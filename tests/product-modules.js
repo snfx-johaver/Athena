@@ -130,6 +130,7 @@ async function lifecycleCases() {
   await startup.initialize({ fresh: true });
   await assert.rejects(startup.startEnabled(), /tools unavailable/);
   assert.equal(startup.isEnabled('tubeqr'), false);
+  assert.equal(startup.snapshot().modules.tubeqr.enabled, true, 'startup failure preserves selected intent while denying activity');
   assert.ok(calls.includes('social-after-failed-tubeqr'), 'one startup failure must not skip other selected modules');
   return lifecycle;
 }
@@ -179,9 +180,11 @@ async function reconciliationCases() {
     hooks: { social: { start() { throw new Error('Activation failed'); }, stop() { stopped = true; } } },
   });
   await failing.initialize();
-  await assert.rejects(failing.startEnabled(), /disabling persistence failed/);
-  assert.equal(stopped, true, 'cleanup still runs when persisting disabled state fails');
-  assert.equal(failing.isEnabled('social'), false, 'failed persistence cannot admit a partly-started module');
+  await assert.rejects(failing.startEnabled(), error =>
+    error.message === 'social: Activation failed', 'startup health never attempts to persist a disable');
+  assert.equal(stopped, true, 'startup failure still cleans up partly-started work');
+  assert.equal(failing.isEnabled('social'), false, 'startup failure cannot admit a partly-started module');
+  assert.equal(failing.snapshot().modules.social.enabled, true);
 
   let withdrawalStopped = false, rearmed = false;
   const withdrawal = createProductModuleLifecycle({
@@ -196,6 +199,37 @@ async function reconciliationCases() {
   assert.equal(withdrawal.snapshot().modules.media.enabled, true, 'failed persistence cannot fabricate a DB selection change');
   await assert.rejects(withdrawal.reconcile('media'), /Retry the failed/);
   assert.equal(rearmed, false, 'status refresh cannot re-arm a failed explicit withdrawal');
+
+  const selected = repository(normalizeSelection({ version: 1, modules: {
+    media: { installed: true, enabled: true },
+  } }));
+  let unavailable = true, starts = 0, stops = 0;
+  const hooks = { media: {
+    start() { starts++; if (unavailable) throw new Error('Worker unavailable at startup'); },
+    stop() { stops++; },
+    reconcile() { throw new Error('Reconciliation must not bypass failed startup'); },
+  } };
+  const recovering = createProductModuleLifecycle({ repository: selected, hooks });
+  await recovering.initialize();
+  await assert.rejects(recovering.startEnabled(), /Worker unavailable at startup/);
+  assert.equal(stops, 1);
+  assert.equal(selected.read().modules.media.enabled, true);
+  assert.equal(recovering.isEnabled('media'), false);
+  await assert.rejects(recovering.reconcile('media'), /Retry the failed/);
+  unavailable = false;
+  const restarted = createProductModuleLifecycle({ repository: selected, hooks });
+  await restarted.initialize();
+  await restarted.startEnabled();
+  assert.equal(restarted.isEnabled('media'), true, 'a healthy restart recovers the saved enabled selection');
+  await recovering.transition('media', 'enable');
+  assert.equal(recovering.isEnabled('media'), true, 'explicit activation retry also recovers degraded startup');
+  await recovering.transition('media', 'disable');
+  const disabledRestart = createProductModuleLifecycle({ repository: selected, hooks });
+  await disabledRestart.initialize();
+  const before = starts;
+  await disabledRestart.startEnabled();
+  assert.equal(starts, before, 'a later restart never re-enables an explicit disable');
+  assert.equal(disabledRestart.isEnabled('media'), false);
 }
 
 function collectorSettingsCases() {
@@ -435,7 +469,12 @@ async function mediaStartupCases() {
   const started = Date.now();
   await assert.rejects(deadline.lifecycle.startEnabled(), /startup readiness deadline exceeded/);
   assert.ok(Date.now() - started < 1000, 'a hung read must be aborted within the finite startup budget');
-  assert.equal(deadline.saved.read().modules.media.enabled, false);
+  assert.equal(deadline.saved.read().modules.media.enabled, true, 'worker timeout must not rewrite operator intent');
+  assert.equal(deadline.lifecycle.isEnabled('media'), false, 'failed startup still blocks all Media admission');
+  const degraded = (await deadline.lifecycle.list()).find(item => item.id === 'media');
+  assert.equal(degraded.state, 'enabled');
+  assert.equal(degraded.health.status, 'degraded');
+  assert.match(degraded.health.error, /startup readiness deadline exceeded/);
   assert.equal(deadline.saved.read().modules.social.enabled, true);
   assert.equal(deadline.events.includes('post:true'), false, 'no enable write before readiness');
   assert.equal(deadline.events.filter(event => event === 'post:false').length, 1, 'existing failure cleanup remains intact');
@@ -449,7 +488,8 @@ async function mediaStartupCases() {
     await assert.rejects(invalid.lifecycle.startEnabled(), /denied|invalid evidence|Invalid media job inventory/);
     assert.equal(invalid.events.filter(event => event === 'read').length, 1, 'auth/schema failures are not readiness retries');
     assert.equal(invalid.events.includes('post:true'), false);
-    assert.equal(invalid.saved.read().modules.media.enabled, false);
+    assert.equal(invalid.saved.read().modules.media.enabled, true);
+    assert.equal(invalid.lifecycle.isEnabled('media'), false);
   }
   for (const write of [
     async enabled => { if (enabled) throw connectionError(); return { enabled }; },
@@ -461,7 +501,8 @@ async function mediaStartupCases() {
     assert.equal(uncertain.events.filter(event => event === 'post:true').length, 1,
       'uncertain or mismatched lifecycle writes must never be replayed');
     assert.equal(uncertain.events.includes('marker:true'), false);
-    assert.equal(uncertain.saved.read().modules.media.enabled, false);
+    assert.equal(uncertain.saved.read().modules.media.enabled, true);
+    assert.equal(uncertain.lifecycle.isEnabled('media'), false);
   }
   let canceled = 0;
   const interrupted = await scenario(attempt => attempt === 1 ? {
@@ -487,7 +528,8 @@ async function mediaStartupCases() {
       `HTTP ${status} must not become retryable when its body is interrupted`);
     assert.equal(deniedCleanup, 1, 'rejected HTTP evidence still settles body cleanup');
     assert.equal(denied.events.includes('post:true'), false);
-    assert.equal(denied.saved.read().modules.media.enabled, false);
+    assert.equal(denied.saved.read().modules.media.enabled, true);
+    assert.equal(denied.lifecycle.isEnabled('media'), false);
     const hung = await scenario((_attempt, signal) => ({
       ok: false, status, body: { getReader: () => ({
         read: () => new Promise((_resolve, reject) => {
