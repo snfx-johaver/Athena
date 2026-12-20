@@ -216,6 +216,10 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
     'THIRD_PARTY_NOTICES.md survives the *.md exclusion');
   eq(isExcluded('CHANGELOG.md', rules), false,
     'CHANGELOG.md survives for the site knowledge index');
+  for (const file of ['integrations/openclaw/snfx-board-publisher/BOARD-CONTRACT.md',
+    'integrations/openclaw/skills/envoy-linkedin/SKILL.md']) {
+    eq(isExcluded(file, rules), false, `Board Publisher packaging input survives: ${file}`);
+  }
   eq(isExcluded('docs/site-rag.md', rules), false,
     'approved docs survive for the site knowledge index');
 
