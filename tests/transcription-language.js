@@ -45,6 +45,7 @@ const vm = require('node:vm');
 const { assessTranscription } = require('../lib/speechEvidence');
 const { sanitiseAcoustics, sanitiseTurnSource } = require('../lib/turnAcoustics');
 const { bindClientAbandonment } = require('../lib/clientAbandonment');
+const { createVoiceTurnDedup, validVoiceTurnId } = require('../lib/voiceTurnDedup');
 const { EventEmitter } = require('node:events');
 const sttTimeout = Number(server.match(/^const STT_TIMEOUT_MS = (\d+);/m)?.[1]);
 assert.ok(sttTimeout > 0 && sttTimeout <= 30000, 'STT upstream has a finite request/body budget');
@@ -54,7 +55,7 @@ assert.ok(routeStart >= 0 && routeEnd > routeStart, 'actual batch handler must b
 const handlerSource = server.slice(routeStart, routeEnd);
 
 async function requestBatch(source, route, language, filtered = false, failure = null,
-  detectedLanguage = undefined, allowedLanguages = []) {
+  detectedLanguage = undefined, allowedLanguages = [], options = {}) {
   let handler;
   let upstream;
   let response;
@@ -66,8 +67,10 @@ async function requestBatch(source, route, language, filtered = false, failure =
   const deadline = new AbortController();
   const req = Object.assign(new EventEmitter(), {
     id: requestId,
+    sessionID: options.sessionId || 'test-session',
     headers: { 'x-snfx-stt-request-id': 'INVALID\r\nINJECTED' },
-    body: { audio: audio.toString('base64'), language, source: 'frost-voice' },
+    body: { audio: audio.toString('base64'), language, source: 'frost-voice',
+      ...(Object.hasOwn(options, 'turnId') ? { turnId: options.turnId } : {}) },
   });
   const res = Object.assign(new EventEmitter(), {
     setHeader(name, value) { headers[name] = value; },
@@ -79,6 +82,8 @@ async function requestBatch(source, route, language, filtered = false, failure =
     transcribeLimiter: null, requireAuth: null,
     transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage, detectedSpeechLanguage,
     assessTranscription, sanitiseAcoustics, sanitiseTurnSource,
+    voiceTurnDedup: options.guard || createVoiceTurnDedup(), validVoiceTurnId,
+    Date: { now: () => options.startedAt ?? Date.now() },
     elevenlabsSpeech: require('../lib/elevenlabsSpeech'),
     azureSpeech: require('../lib/azureSpeech'),
     readJSON: () => ({ integrations: { sttAllowedLanguages: allowedLanguages } }),
@@ -96,28 +101,36 @@ async function requestBatch(source, route, language, filtered = false, failure =
     logger: {
       withoutVoiceText: require('../lib/logger').withoutVoiceText,
       info(category, event, row) { rows.push({ category, event, row }); },
+      error(category, event, row) { rows.push({ category, event, row }); },
     },
-    fetch: async (_url, options) => {
-      upstream = options;
+    fetch: async (_url, fetchOptions) => {
+      upstream = fetchOptions;
       if (failure === 'network') throw new Error('offline connection failure');
       if (failure === 'request-timeout') {
         deadline.abort(new DOMException('Deadline expired', 'TimeoutError'));
-        options.signal.throwIfAborted();
+        fetchOptions.signal.throwIfAborted();
       }
       return { ok: failure !== 'upstream', status: 500, json: async () => {
+        if (options.wait) await options.wait;
         if (failure === 'body-timeout') deadline.abort(new DOMException('Deadline expired', 'TimeoutError'));
         if (failure === 'abandoned') res.emit('close');
-        options.signal.throwIfAborted();
+        fetchOptions.signal.throwIfAborted();
         if (failure === 'malformed') throw new SyntaxError('not JSON');
         if (failure === 'invalid') return {};
         return filtered ? { text: '', segments: [] }
-          : { text: 'Quiet multilingual speech.', language: detectedLanguage, segments: [
+          : { text: options.text || 'Quiet multilingual speech.', language: detectedLanguage, segments: [
           { no_speech_prob: 0.01, avg_logprob: -0.2 },
         ] };
       } };
     },
   });
   await handler(req, res);
+  if (options.invalidTurn) {
+    assert.equal(status, 400);
+    assert.equal(response.error, 'Invalid voice turn ID');
+    assert.equal(upstream, undefined, 'invalid turn IDs must not reach STT');
+    return { response };
+  }
   assert.equal(req.listenerCount('aborted'), 0, 'request-abandonment listener must be released');
   assert.equal(res.listenerCount('close'), 0, 'response-abandonment listener must be released');
   assert.ok(upstream, 'actual handler must reach mock upstream');
@@ -126,6 +139,13 @@ async function requestBatch(source, route, language, filtered = false, failure =
   assert.doesNotMatch(upstream.body.toString(), /name="(?:prompt|prefix|hotwords|task)"/);
   assert.equal(upstream.headers['X-SNFX-STT-Request-ID'], requestId, 'forward only middleware-owned ID');
   assert.equal(headers['X-SNFX-STT-Request-ID'], requestId);
+  if (options.guardFailure) {
+    assert.equal(status, 503);
+    assert.equal(response.error, 'Voice duplicate guard unavailable');
+    assert.equal(response.text, undefined);
+    assert.equal(rows[0].event, 'transcription-duplicate-guard');
+    return { response };
+  }
   if (failure === 'abandoned') {
     assert.equal(response, undefined, 'never write to a departed caller');
     assert.equal(upstream.signal.aborted, true, 'abandonment must cancel upstream body processing');
@@ -174,6 +194,41 @@ async function checkBatchVad(source) {
 
 (async () => {
   await checkBatchVad(handlerSource);
+  const turnId = 'a0b13130-1f91-4b89-a51a-11e23a2abcde';
+  const otherTurnId = 'b0b13130-1f91-4b89-a51a-11e23a2abcde';
+  let now = 10000;
+  const guard = createVoiceTurnDedup({ now: () => now });
+  await requestBatch(handlerSource, 'local', 'en', false, null, 'en', [],
+    { turnId: 'not-a-uuid', invalidTurn: true });
+  await requestBatch(handlerSource, 'local', 'en', false, null, 'en', [], {
+    turnId, guard: { check() { throw new Error('test guard failure'); } }, guardFailure: true,
+  });
+  const batch = options => requestBatch(handlerSource, 'local', 'en', false, null, 'en', [],
+    { guard, turnId, startedAt: now, ...options });
+  const first = await batch({ text: 'one two three four five' });
+  assert.equal(first.response.filtered, null);
+  now += 4000;
+  const duplicate = await batch({ text: 'one two three four six' });
+  assert.equal(duplicate.response.filtered, 'duplicate-turn', '80% overlap at 4 seconds is dropped');
+  assert.equal(duplicate.response.text, '');
+  assert.equal((await batch({ turnId: otherTurnId, text: 'one two three four five' })).response.filtered, null,
+    'a deliberate repeated turn with a fresh ID remains accepted');
+  assert.equal((await batch({ sessionId: 'other-session', text: 'one two three four five' })).response.filtered, null,
+    'another session must not share the duplicate guard');
+  assert.equal((await batch({ text: 'one two three six seven' })).response.filtered, null,
+    'less than 80% overlap must remain accepted');
+  now++;
+  assert.equal((await batch({ text: 'one two three four five' })).response.filtered, null,
+    'a matching transcript after four seconds is accepted');
+  let releaseFirst;
+  const wait = new Promise(resolve => { releaseFirst = resolve; });
+  const concurrentId = 'c0b13130-1f91-4b89-a51a-11e23a2abcde';
+  const slow = batch({ turnId: concurrentId, wait, text: 'concurrent first phrase' });
+  const fast = await batch({ turnId: concurrentId, text: 'concurrent first phrase' });
+  releaseFirst();
+  assert.equal(fast.response.filtered, null);
+  assert.equal((await slow).response.filtered, 'duplicate-turn',
+    'out-of-order upstream completions still deliver only one transcript');
   for (const failure of ['request-timeout', 'body-timeout', 'abandoned', 'malformed', 'invalid']) {
     await requestBatch(handlerSource, 'local', 'auto', false, failure);
   }

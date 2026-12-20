@@ -350,8 +350,12 @@ check('no speaking site pauses the detector directly',
   !/wakeWordDetector\.pause\(\);\s*\n\s*this\._setState\('isSpeaking', true\)/.test(VC));
 
 check('the TTS speaking sites pause BOTH trigger sources',
-  (VC.match(/this\._pauseTriggerSources\(\);\s*\n\s*this\._setState\('isSpeaking', true\)/g) || []).length === 2,
-  'matched ' + ((VC.match(/this\._pauseTriggerSources\(\);\s*\n\s*this\._setState\('isSpeaking', true\)/g) || []).length));
+  (VC.match(/this\._pauseSpeechTrigger\(speechOwner, voiceInput\);\s*\n\s*this\._setState\('isSpeaking', true\)/g) || []).length === 2,
+  'both speech owners must gate triggers before speaking');
+const speechPauseAt = VC.indexOf('_pauseSpeechTrigger(owner, voiceInput) {');
+const speechPause = speechPauseAt === -1 ? '' : VC.slice(speechPauseAt, speechPauseAt + 400);
+check('CONTROL: speech trigger helper gates voice and active typed triggers',
+  /if \(voiceInput \|\| restore\) this\._pauseTriggerSources\(\)/.test(speechPause));
 
 // The helper itself. Indirection is only safe if the thing it points at does
 // the whole job -- otherwise it is a way to LOSE the property, not keep it.
