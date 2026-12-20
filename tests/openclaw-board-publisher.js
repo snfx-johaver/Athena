@@ -6,7 +6,8 @@ const path = require('path');
 const os = require('os');
 const { pathToFileURL } = require('url');
 const { spawnSync } = require('child_process');
-const { packageBoardPublisher } = require('../integrations/openclaw/package-board-publisher');
+const { packageBoardPublisher, verifyBoardPublisherStage } =
+  require('../integrations/openclaw/package-board-publisher');
 const { CATALOG } = require('../lib/widgetCatalog');
 
 async function testHearthClock() {
@@ -548,6 +549,7 @@ async function main() {
       import assert from 'node:assert/strict';
       import fs from 'node:fs';
       import path from 'node:path';
+      import { createRequire } from 'node:module';
       import { pathToFileURL } from 'node:url';
       const lock = JSON.parse(fs.readFileSync('package-lock.json'));
       const sdk = lock.packages['node_modules/@modelcontextprotocol/sdk'];
@@ -565,6 +567,19 @@ async function main() {
       const installed = JSON.parse(fs.readFileSync('node_modules/@modelcontextprotocol/sdk/package.json'));
       assert.equal(installed.version, sdk.version);
       await import('./hearth-assist.mjs');
+      const require = createRequire(path.join(process.cwd(), 'llama-connection.cjs'));
+      assert.ok(require.resolve('undici').startsWith(path.join(process.cwd(), 'node_modules') + path.sep),
+        'Undici must resolve from the staged closure, not a parent');
+      assert.equal(require('undici/package.json').version, lock.packages['node_modules/undici'].version);
+      const { fetchLocalInference } = require('./llama-connection.cjs');
+      const result = await fetchLocalInference('http://127.0.0.1:8080', '/health', {}, {
+        fetchImpl: async (url, options) => {
+          assert.equal(url, 'http://127.0.0.1:8080/health');
+          assert.ok(options.dispatcher);
+          return 'fixture';
+        },
+      });
+      assert.equal(result, 'fixture');
     `], { cwd: stage, encoding: 'utf8', timeout: 30000 });
     assert.ifError(probe.error);
     assert.equal(probe.status, 0, probe.stderr);
@@ -574,6 +589,10 @@ async function main() {
   try {
     const extension = path.join(packageRoot, 'snfx-board-publisher');
     const staged = packageBoardPublisher(extension);
+    assert(staged.files.some(file => file.path === 'transcript-normalization.cjs'));
+    assert.equal(require(path.join(extension, 'voice-profile.cjs')).greetingPhrase('Hey Frost, um, hello!'), 'hello');
+    assert.equal(require(path.join(extension, 'weather.cjs')).weatherLanguage('What is the weather, uh, tomorrow?'), 'en');
+    assert.equal(require(path.join(extension, 'weather.cjs')).weatherLanguage('What is the weather, uh... tomorrow?'), 'en');
     assert(staged.files.some(file => file.path === 'pulse-refresh.mjs'),
       'The standalone publisher must include its source-backed PULSE dependency');
     assert(staged.files.some(file => file.path === 'hearth-assist.mjs'));
@@ -589,6 +608,8 @@ async function main() {
     assert.deepEqual(packagedLock.packages[''].dependencies, packagedManifest.dependencies);
     assert.equal(packagedLock.packages['node_modules/@modelcontextprotocol/sdk'].version,
       packagedManifest.dependencies['@modelcontextprotocol/sdk']);
+    assert.equal(packagedLock.packages['node_modules/undici'].version,
+      packagedManifest.dependencies.undici);
     for (const [name, dependency] of Object.entries(packagedLock.packages)) {
       if (!name) continue;
       assert.match(dependency.integrity, /^sha(?:1|256|384|512)-/, `${name} must be integrity-locked`);
@@ -602,6 +623,15 @@ async function main() {
       assert.strictEqual(bytes.length, file.bytes);
       assert.strictEqual(require('crypto').createHash('sha256').update(bytes).digest('hex'), file.sha256);
     }
+    assert.deepEqual(verifyBoardPublisherStage(extension, staged.files), {
+      output: extension,
+      files: staged.files.length,
+    });
+    const firstFile = path.join(extension, staged.files[0].path);
+    const firstOriginal = fs.readFileSync(firstFile);
+    fs.writeFileSync(firstFile, 'tampered');
+    assert.throws(() => verifyBoardPublisherStage(extension, staged.files), /hash mismatch|not regular/);
+    fs.writeFileSync(firstFile, firstOriginal);
     assert.throws(() => packageBoardPublisher(extension), /refusing to overwrite/);
     const collector = require(path.join(extension, 'safe-mcp-catalogue.cjs'));
     assert.strictEqual(collector.DEFAULT_POLICY, path.join(extension, 'openclaw-mcp-catalogue.policy.json'));
@@ -679,6 +709,70 @@ async function main() {
         assert.ok(clockHooks.some(hook => hook({}, { agentId: 'frost-voice',
           sessionKey: 'agent:frost-voice:main' })?.appendContext?.includes('[UTC]')),
         'The packaged entry must register the enabled frost-voice clock hook');
+        const ingressConfig = { plugins: { entries: { 'snfx-board-publisher': {
+          enabled: true, hooks: { allowConversationAccess: true }, config: { ingressReplies: true },
+        } } } };
+        const ingressHooks = [];
+        let weatherReads = 0, weatherUnavailable = false;
+        process.env.SNFX_FROST_INGEST_TOKEN = 'x'.repeat(32);
+        global.fetch = async (url, options) => {
+          weatherReads++;
+          assert.equal(String(url), 'https://snfx.invalid/api/frost/presentation/weather');
+          assert.equal(options.headers.authorization, 'Bearer ' + 'x'.repeat(32));
+          assert.ok(options.signal instanceof AbortSignal);
+          if (weatherUnavailable) return { ok: false, status: 503 };
+          return { ok: true, json: async () => ({ schema_version: 1,
+            checkedAt: '2026-12-17T10:00:00Z', sections: [], kpis: [],
+            location: 'Home', timezone: 'Europe/Amsterdam',
+            current: { temperatureC: 7, condition: 'Rain', apparentC: 5, humidityPercent: 80, windKmh: 10 },
+            days: [{ date: '2026-12-18', minC: 2, maxC: 8, condition: 'Rain', precipitationPercent: 75 }],
+            eveningHours: Array.from({ length: 6 }, (_, i) => ({
+              time: '2026-12-17T' + (18 + i) + ':00', temperatureC: 6 - i, precipitationPercent: i * 10,
+            })) }) };
+        };
+        entry.default.register({
+          pluginConfig: { endpoint: 'https://snfx.invalid/api/frost/boards', ingressReplies: true },
+          config: ingressConfig, runtime: { config: { current: () => ingressConfig } },
+          logger: { error() {}, info() {} },
+          registerTool() {}, registerService() {}, registerGatewayMethod() {},
+          on(name, handler) { if (name === 'before_agent_reply') ingressHooks.push(handler); },
+        });
+        assert.equal(ingressHooks.length, 1, 'Packaged ingress must register on the native entry');
+        const originalDate = Date;
+        global.Date = class extends originalDate {
+          constructor(...args) { super(...(args.length ? args : ['2026-12-17T10:00:00Z'])); }
+        };
+        const context = { agentId: 'frost-mind', trigger: 'user', runId: 'r', sessionId: 's', sessionKey: 'k' };
+        const ingress = ingressHooks[0];
+        const tomorrow = await ingress({ cleanedBody: 'Hey Frost, what is tomorrow’s forecast please?' }, context);
+        assert.match(tomorrow.reply.text, /2 to 8 °C.*75%/);
+        assert.match((await ingress({ cleanedBody: "What's the weather going to be tomorrow?" }, context)).reply.text,
+          /2 to 8 °C.*75%/);
+        assert.match((await ingress({ cleanedBody: 'forecast for tomorrow' }, context)).reply.text, /2 to 8 °C.*75%/);
+        for (const phrase of ['Erm, Frost, weather,  tomorrow?', 'Will it be sunny tomorrow?',
+          'Will it snow tomorrow?', 'Will it be hot tomorrow?', 'weather - tomorrow']) {
+          assert.match((await ingress({ cleanedBody: phrase }, context)).reply.text, /2 to 8 °C.*75%/, phrase);
+        }
+        assert.match((await ingress({ cleanedBody: "Frost? What's the weather?" }, context)).reply.text, /7 °C/);
+        assert.match((await ingress({ cleanedBody: 'Will it be wet tomorrow?' }, context)).reply.text, /75%/);
+        assert.match((await ingress({ cleanedBody: 'Will it be hot this afternoon?' }, context)).reply.text,
+          /cannot check/);
+        assert.match((await ingress({ cleanedBody: 'Will it be cold this evening?' }, context)).reply.text,
+          /1 to 6 °C.*50%/);
+        assert.match((await ingress({ cleanedBody: 'Should I bring an umbrella tomorrow?' }, context)).reply.text,
+          /75%.*advisable/);
+        assert.match((await ingress({ cleanedBody: 'Will it be cold tonight?' }, context)).reply.text,
+          /1 to 6 °C.*50%/);
+        assert.equal(await ingress({ cleanedBody: 'What is the office temperature?' }, context), undefined);
+        assert.equal(await ingress({ cleanedBody: 'Forecast for tomorrow and set a reminder' }, context), undefined);
+        assert.equal(await ingress({ cleanedBody: 'Weather, tomorrow in London?' }, context), undefined);
+        assert.equal(await ingress({ cleanedBody: 'weather? will it rain tomorrow?' }, context), undefined);
+        assert.equal(await ingress({ cleanedBody: 'Will it be cold tonight?' },
+          { ...context, agentId: 'frost-voice' }), undefined);
+        assert.equal(weatherReads, 14, 'Only frost-mind weather requests access the configured source');
+        weatherUnavailable = true;
+        assert.match((await ingress({ cleanedBody: 'Will it be cold tonight?' }, context)).reply.text, /cannot check/);
+        global.Date = originalDate;
         const expected = ${JSON.stringify(CATALOG.map(({ id, title }) => ({ id, title })))};
         const catalog = {
           version: 1, catalog: expected.map(widget => ({ ...widget, enabled: true })),
@@ -741,6 +835,9 @@ async function main() {
       'widget-coordinator.cjs',
       'widget-catalog.cjs',
       'frost-executive-metadata.cjs',
+      'weather.cjs',
+      'persona.cjs',
+      'site-time.cjs',
     ]) {
       const missing = path.join(extension, dependency);
       const saved = fs.readFileSync(missing);

@@ -22,6 +22,7 @@ const PLUGIN_FILES = [
   'hearth-clock.mjs',
   'v4-policy.mjs',
   'voice-profile.cjs',
+  'transcript-normalization.cjs',
   'ingress-replies.mjs',
   'hearth-energy.mjs',
   'knowledge-sync.mjs',
@@ -37,6 +38,40 @@ function replaceOnce(source, before, after) {
   return source.replace(before, after);
 }
 
+function verifyBoardPublisherStage(destination, manifest) {
+  if (typeof destination !== 'string' || !destination.trim()) {
+    throw new Error('A staged Board Publisher directory is required');
+  }
+  if (!Array.isArray(manifest) || manifest.length === 0) {
+    throw new Error('A Board Publisher file manifest is required');
+  }
+  const output = path.resolve(destination);
+  const expected = new Map();
+  for (const file of manifest) {
+    if (!file || typeof file.path !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256)
+        || !Number.isSafeInteger(file.bytes) || file.bytes < 0
+        || file.path.includes('\0') || path.isAbsolute(file.path)
+        || file.path.split(/[\\/]/).includes('..')) {
+      throw new Error('Invalid Board Publisher file manifest');
+    }
+    if (expected.has(file.path)) throw new Error(`Duplicate Board Publisher manifest path: ${file.path}`);
+    expected.set(file.path, file);
+  }
+  for (const [name, file] of expected) {
+    const target = path.join(output, ...name.split('/'));
+    const stat = fs.lstatSync(target);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error(`Board Publisher staged file is missing or is not regular: ${name}`);
+    }
+    const content = fs.readFileSync(target);
+    if (content.length !== file.bytes
+        || crypto.createHash('sha256').update(content).digest('hex') !== file.sha256) {
+      throw new Error(`Board Publisher staged file hash mismatch: ${name}`);
+    }
+  }
+  return { output, files: manifest.length };
+}
+
 function packageBoardPublisher(destination) {
   if (typeof destination !== 'string' || !destination.trim()) {
     throw new Error('A new output directory is required');
@@ -47,6 +82,20 @@ function packageBoardPublisher(destination) {
   const files = new Map(PLUGIN_FILES.map(name => [
     name, fs.readFileSync(path.join(plugin, name)),
   ]));
+  files.set('ingress-replies.mjs', Buffer.from(replaceOnce(
+    files.get('ingress-replies.mjs').toString('utf8'),
+    'require("../../../lib/weather")', 'require("./weather.cjs")',
+  )));
+  files.set('weather.cjs', Buffer.from(replaceOnce(replaceOnce(replaceOnce(
+    fs.readFileSync(path.join(__dirname, '..', '..', 'lib', 'weather.js'), 'utf8'),
+    "require('../public/js/frost/persona')", "require('./persona.cjs')"),
+    "require('../public/utils/siteTime')", "require('./site-time.cjs')"),
+    "require('../integrations/openclaw/snfx-board-publisher/transcript-normalization.cjs')",
+    "require('./transcript-normalization.cjs')")));
+  files.set('persona.cjs', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'public', 'js', 'frost', 'persona.js')));
+  files.set('site-time.cjs', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'public', 'utils', 'siteTime.js')));
   files.set('index.mjs', Buffer.from(replaceOnce(
     files.get('index.mjs').toString('utf8'),
     'require("../safe-mcp-catalogue.js")',
@@ -134,4 +183,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { packageBoardPublisher };
+module.exports = { packageBoardPublisher, verifyBoardPublisherStage };

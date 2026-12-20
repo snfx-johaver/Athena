@@ -33,6 +33,51 @@ function fake(entities, states = {}) {
     assert.strictEqual(parseIntent('pause the music').action, 'pause');
   });
 
+  await check('filler variants keep the original intent and entity identity', () => {
+    for (const [clean, spoken] of [
+      ['turn the light on', 'OK Frost, turn, uh, the light on'],
+      ['what is the temperature in the office', 'What, uh, is the temperature in the office?'],
+    ]) assert.deepStrictEqual(parseIntent(spoken), parseIntent(clean), spoken);
+    assert.equal(parseIntent('turn the light on in uh office'), null);
+    assert.equal(parseIntent("What's the temperature in, uh, the office?"), null);
+    assert.equal(parseIntent('turn the light on in, uh, office'), null);
+    assert.equal(parseIntent('turn the uh light on', {}, { 'uh light': 'Desk Alpha' }), null);
+    for (const text of ['turn, uh, the light on, tell me the time',
+      "do not, uh, turn the light on", 'turn, uh, the light on and turn off the music']) {
+      assert.equal(parseIntent(text), null, text);
+    }
+  });
+
+  await check('ambiguous filler and combined actions never reach the connector', async () => {
+    let calls = 0;
+    const run = createHouseholdFastPath({ resolveMcp: () => { calls++; return null; },
+      deviceAliases: () => ({ 'uh light': 'Desk Alpha' }) });
+    for (const text of ['turn the uh light on', 'turn the light on in uh office',
+      "What's the temperature in, uh, the office?", 'turn the light on in, uh, office',
+      'turn, uh, the light on, tell me the time', "do not, uh, turn the light on"]) {
+      assert.equal(await run(text), null, text);
+    }
+    assert.equal(calls, 0);
+  });
+
+  await check('conversational English does not turn negated or combined requests into actions', async () => {
+    const f = fake([{ entity_id: 'light.desk', friendly_name: 'Desk' }]);
+    const run = createHouseholdFastPath(f.options);
+    for (const text of ['Hey, Frost, um, could you please TURN THE LIGHT ON, please?',
+      'Frost, can you turn the light on?']) {
+      assert.equal((await run(text)).action, 'on', text);
+    }
+    const before = f.calls.length;
+    for (const text of ["Frost, don't turn the light on", 'Frost, do not turn the light off',
+      'Hey Frost, turn the light on and tell me the time', 'Turn the light on, tell me the weather',
+      'Turn the light on. What time is it?', 'Turn the light on tell me the time',
+      'Turn the light on if the office is empty', 'Turn the light on but leave the music alone',
+      'Zet het licht niet aan']) {
+      assert.equal(await run(text), null, text);
+    }
+    assert.equal(f.calls.length, before, 'rejected requests do not reach Home Assistant');
+  });
+
   await check('unmatched, weather and set-point turns fall back to chat', () => {
     for (const text of ['wat voor weer is het', 'what is on my calendar on friday', 'add a meeting to my calendar tomorrow',
       'set the heating to 21 degrees',
@@ -53,6 +98,41 @@ function fake(entities, states = {}) {
       { 'climate.office_joris': { entity_id: 'climate.office_joris', state: 'auto', attributes: { current_temperature: 19, temperature_unit: '°C' } } });
     const hit = await createHouseholdFastPath({ ...options, areaAliases: () => ({ kantoor: 'Office Joris' }) })('wat is de temperatuur in het kantoor');
     assert.strictEqual(hit.entityId, 'climate.office_joris');
+  });
+
+  await check('configured temperature sensor reads only its exact entity for a Dutch area alias', async () => {
+    const id = process.env.HOUSEHOLD_TEST_TEMPERATURE_ENTITY || 'sensor.office_fixture_temperature';
+    const f = fake([{ entity_id: 'sensor.other_temperature' }],
+      { [id]: { entity_id: id, state: '19.1', attributes: {
+        device_class: 'temperature', unit_of_measurement: '°C', friendly_name: 'Office Fixture Temperature',
+      } } });
+    const run = createHouseholdFastPath({ ...f.options, areaAliases: () => ({ kantoor: 'Office Fixture' }),
+      temperatureEntities: () => ({ 'Office Fixture': id }) });
+    const hit = await run('wat is de temperatuur in het kantoor');
+    assert.equal(hit.entityId, id);
+    assert.equal(hit.text, 'De temperatuur bij Office Fixture Temperature is 19.1 °C.');
+    assert.deepEqual(f.calls, [['ha_get_state', { entity_id: id }]]);
+  });
+
+  await check('configured temperature reads fail closed for absent, invalid or ambiguous data', async () => {
+    const id = process.env.HOUSEHOLD_TEST_TEMPERATURE_ENTITY || 'sensor.office_fixture_temperature';
+    const valid = { entity_id: id, state: '19.1', attributes: { device_class: 'temperature', unit_of_measurement: '°C' } };
+    for (const [mapping, state] of [
+      [{ 'Office Fixture': id }, undefined],
+      [{ 'Office Fixture': id }, { ...valid, state: 'unavailable' }],
+      [{ 'Office Fixture': id }, { ...valid, entity_id: 'sensor.other_temperature' }],
+      [{ 'Office Fixture': id }, { ...valid, attributes: { device_class: 'temperature' } }],
+      [{ 'Office Fixture': id }, { ...valid, attributes: { device_class: 'humidity', unit_of_measurement: '°C' } }],
+      [{ 'Office Fixture': id, 'office fixture': id }, valid],
+      [{ 'Office Fixture': 'light.office_fixture' }, valid],
+      [null, valid],
+    ]) {
+      const f = fake([{ entity_id: 'climate.office_fixture', friendly_name: 'Office Fixture' }], { [id]: state });
+      const run = createHouseholdFastPath({ ...f.options, areaAliases: () => ({ kantoor: 'Office Fixture' }),
+        temperatureEntities: () => mapping });
+      assert.equal(await run('wat is de temperatuur in het kantoor'), null);
+      assert.ok(!f.calls.some(([name]) => name === 'ha_call_service' || name === 'ha_search'));
+    }
   });
 
   await check('the logged office question reads the actual keyed state and unit without actions', async () => {

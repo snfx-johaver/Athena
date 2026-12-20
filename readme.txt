@@ -2437,6 +2437,7 @@ snfx-online/
     frost-command-center-modes-wiring.js  The 5.0 surface stays wired and stays off
     release-as-hook.js        Release-As footers reach the version bump, not just the changelog
     voice-endpointing.js      End-of-utterance windows and a poller that survives a hidden tab
+    voice-acceptance.js       Acceptance corpus, private session and evidence controls
     deploy-rollback-scripts.js  Deploy and rollback guards, and the LF line-ending policy
     frost-visual-states.js    Every state is producible, styled and scoped
     frost-classic-script-scope.js  Classic scripts share one scope and must not collide

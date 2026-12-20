@@ -3,6 +3,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { normalizeTranscript } = require('../integrations/openclaw/snfx-board-publisher/transcript-normalization.cjs');
 const {
   DEFAULT_WEATHER,
   applyWeatherUpdate,
@@ -12,6 +13,7 @@ const {
   normalizeForecastPayload,
   resolveWeatherConfig,
   weatherCodeInfo,
+  weatherLanguage,
 } = require('../lib/weather');
 
 const ROOT = path.join(__dirname, '..');
@@ -29,6 +31,14 @@ function ok(condition, name) {
 }
 
 console.log('\nFrost weather\n');
+
+assert.equal(normalizeTranscript('What do you remember about Um Studio?'), 'What do you remember about Um Studio?');
+for (const prefix of ['Frost', 'Hey Frost', 'OK Frost', 'Okay Frost']) {
+  assert.equal(normalizeTranscript(`${prefix}, what time is it?`), 'what time is it?');
+}
+assert.equal(normalizeTranscript('Frost'), 'Frost');
+assert.equal(normalizeTranscript('Okay frosted glass'), 'Okay frosted glass');
+assert.equal(normalizeTranscript('Is Frost okay?'), 'Is Frost okay?');
 
 const defaults = resolveWeatherConfig({});
 ok(defaults.enabled === false, 'weather stays off until the instance configures it');
@@ -287,6 +297,81 @@ async function fastPathCases() {
     assert.equal(await run(phrase), null, phrase);
   }
   assert.equal(calls, 20);
+  const eveningPayload = structuredClone(forecastPayload);
+  eveningPayload.hourly = {
+    time: Array.from({ length: 6 }, (_, index) => `2026-09-25T${18 + index}:00`),
+    temperature_2m: [15, 14, 12, 11, 10, 9],
+    precipitation_probability: [10, 20, 40, 60, 30, 0],
+    weather_code: [2, 2, 3, 61, 3, 0],
+    is_day: [1, 1, 0, 0, 0, 0],
+  };
+  const evening = normalizeForecastPayload(eveningPayload, configured);
+  const english = createWeatherFastPath({
+    loadForecast: async () => evening, logger: { warn() {} },
+    now: () => new Date('2026-09-25T15:00:00Z'),
+  });
+  for (const phrase of ["Hey Frost, could you please tell me what is tomorrow's forecast, please?",
+    "What's the forecast for tomorrow?", 'What will the weather be like tomorrow?',
+    "What's the weather going to be like tomorrow?", "What's the weather going to be tomorrow?",
+    'forecast for tomorrow', "Um, hey Frost, what's the weather going to be tomorrow please?",
+    'weather - tomorrow', 'Erm... Frost? weather — tomorrow?',
+    'Erm, Frost, weather,   tomorrow?', 'Will it be sunny tomorrow?', 'Will it snow tomorrow?',
+    'Will it be hot tomorrow?']) {
+    assert.match((await english(phrase)).text, /9 to 15 °C.*30%/, phrase);
+  }
+  for (const phrase of ['What is the weather, uh, tomorrow?', 'What is the weather, uh... tomorrow?',
+    'What is the weather, um... tomorrow?', 'OK Frost, what is the weather um tomorrow?',
+    'Hey Frost, erm, what is the weather tomorrow?', 'What is the weather, erm, tomorrow please?']) {
+    assert.equal(weatherLanguage(phrase), 'en', phrase);
+    assert.match((await english(phrase)).text, /9 to 15 °C.*30%/, phrase);
+  }
+  assert.equal(weatherLanguage('Wat wordt het weer, uh, morgen?'), 'nl');
+  assert.equal(weatherLanguage('What is the weather?!'), 'en');
+  assert.match((await english('Wat wordt het weer, uh, morgen?')).text, /9 tot 15 °C.*30%/);
+  assert.match((await english('Will it be cold this, uh, evening?')).text, /18:00 to midnight/);
+  assert.match((await english('Should I bring an umbrella tomorrow?')).text, /30%.*may not be necessary/);
+  assert.match((await english('Do I need an umbrella today?')).text, /20%/);
+  assert.match((await english("Frost? What's the weather?")).text, /14 °C/);
+  assert.match((await english('Will it be wet tomorrow?')).text, /30%/);
+  assert.match((await english('Will it be hot this,  afternoon?')).text, /cannot check/);
+  assert.match((await english('Will it snow this evening?')).text, /cannot check/);
+  assert.match((await english('Weather tomorrow this evening?')).text, /cannot check/);
+  assert.match((await english('Is it sunny now?')).text, /14 °C/);
+  assert.match((await english('Hey Frost, is it going to be cold tonight please?')).text,
+    /18:00 to midnight.*9 to 15 °C.*60%/);
+  assert.match((await english('Erm, Frost, will it be hot this evening?')).text,
+    /18:00 to midnight.*9 to 15 °C.*60%/);
+  const later = createWeatherFastPath({
+    loadForecast: async () => evening, logger: { warn() {} },
+    now: () => new Date('2026-09-25T19:15:00Z'),
+  });
+  assert.match((await later('How cold will it be tonight?')).text, /21:00 to midnight.*9 to 11 °C.*60%/);
+  for (const phrase of ['What is the temperature in the office?', 'Is the office going to be cold tonight?',
+    'How cold is it inside tonight?', 'Will the office be hot this afternoon?',
+    'Weather, tomorrow in London?', 'Should I bring an umbrella in London tomorrow?',
+    'What is the weather and time?', 'Forecast for tomorrow and set a reminder',
+    'What is the weather? Turn on the lights.', 'weather? will it rain tomorrow?',
+    'weather - tomorrow and turn on the heating', 'Tell me the weather then turn on the heating']) {
+    assert.equal(await english(phrase), null, phrase);
+  }
+  for (const phrase of ['What is the temperature, uh, inside?', 'What is the weather, um, in the office?',
+    'What is the weather, uh, and the time?', 'Weather? Uh, will it rain tomorrow?',
+    'Weather, uh, then turn on the lights', 'What is the weather, uh, in London?',
+    'Weather? Uh, tomorrow?', 'Weather? Uh... tomorrow?']) {
+    assert.equal(weatherLanguage(phrase), null, phrase);
+    assert.equal(await english(phrase), null, phrase);
+  }
+  const missingEvening = createWeatherFastPath({
+    loadForecast: async () => ({ ...evening, eveningHours: evening.eveningHours.slice(1) }),
+    now: () => new Date('2026-09-25T15:00:00Z'), logger: { warn() {} },
+  });
+  assert.match((await missingEvening('Will it be cold tonight?')).text, /cannot check/);
+  const rainy = createWeatherFastPath({
+    loadForecast: async () => ({ ...evening, days: evening.days.map((day, i) =>
+      i === 1 ? { ...day, precipitationPercent: 80 } : day) }),
+    now: () => new Date('2026-09-25T15:00:00Z'), logger: { warn() {} },
+  });
+  assert.match((await rainy('Do I need an umbrella tomorrow?')).text, /80%.*advisable/);
   const missingTomorrow = createWeatherFastPath({
     loadForecast: async () => ({ ...forecast, days: [] }), logger: { warn() {} },
     now: () => new Date('2026-09-25T20:15:00Z'),

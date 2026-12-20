@@ -84,13 +84,19 @@ function projection(text, requested) {
       continue;
     }
     const projected = { entity_id: entityId, state: recordValue.state };
-    if (entityId.startsWith("climate.")) {
-      const attributes = record(recordValue.attributes) ? recordValue.attributes : {};
-      const rawValue = attributes.current_temperature;
-      const value = typeof rawValue === "number" && Number.isFinite(rawValue) ? rawValue : null;
-      const rawUnit = attributes.unit_of_measurement;
+    const attributes = record(recordValue.attributes) ? recordValue.attributes : {};
+    if (entityId.startsWith("climate.") || (entityId.startsWith("sensor.") && attributes.device_class === "temperature")) {
+      const rawValue = entityId.startsWith("sensor.") && attributes.device_class === "temperature"
+        ? recordValue.state : entityId.startsWith("climate.") ? attributes.current_temperature : null;
+      const parsedValue = typeof rawValue === "number" ? rawValue
+        : entityId.startsWith("sensor.") && typeof rawValue === "string"
+          && /^-?\d+(?:\.\d+)?$/.test(rawValue.trim()) ? Number(rawValue) : NaN;
+      let value = Number.isFinite(parsedValue) ? parsedValue : null;
+      const rawUnit = attributes.temperature_unit || attributes.unit_of_measurement;
       const allowedUnits = new Set(["C", "F", "°C", "°F", "celsius", "fahrenheit"]);
-      const unit = typeof rawUnit === "string" && allowedUnits.has(rawUnit) ? rawUnit : null;
+      const unit = (entityId.startsWith("climate.") || value !== null)
+        && typeof rawUnit === "string" && allowedUnits.has(rawUnit) ? rawUnit : null;
+      if (entityId.startsWith("sensor.") && unit === null) value = null;
       projected.temperature = { value, unit };
     }
     states.push(projected);

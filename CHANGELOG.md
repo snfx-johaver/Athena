@@ -3,6 +3,113 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.13](https://github.com/snfx-johaver/Athena/compare/v5.128.12...v5.128.13) (2026-12-20)
+
+
+### Fixed
+
+* validate Publisher checkpoint paths and selection ([#868](https://github.com/snfx-johaver/Athena/issues/868)) ([47aaa3e](https://github.com/snfx-johaver/Athena/commit/47aaa3e6bdec165a2611ecb974afd198a657e40e))
+
+## [5.128.12](https://github.com/snfx-johaver/Athena/compare/v5.128.11...v5.128.12) (2026-12-20)
+
+
+### Fixed
+
+* **openclaw:** align Board Publisher with signed releases ([#862](https://github.com/snfx-johaver/Athena/issues/862)) ([7aab192](https://github.com/snfx-johaver/Athena/commit/7aab192afa531a8d2325b19d2053a059a9840c6f))
+
+## [5.128.11](https://github.com/snfx-johaver/Athena/compare/v5.128.10...v5.128.11) (2026-12-19)
+
+
+### Fixed
+
+* report transcript evidence counts ([#861](https://github.com/snfx-johaver/Athena/issues/861)) ([e6a0588](https://github.com/snfx-johaver/Athena/commit/e6a058859a1355b604cd458f937ac677e371e830))
+
+## [5.128.10](https://github.com/snfx-johaver/Athena/compare/v5.128.9...v5.128.10) (2026-12-19)
+
+
+### Fixed
+
+* bind acceptance results to task snapshots ([#860](https://github.com/snfx-johaver/Athena/issues/860)) ([f8888f9](https://github.com/snfx-johaver/Athena/commit/f8888f963e27f4cc10ae7df9d9599a8bc83b40d2))
+
+## [5.128.9](https://github.com/snfx-johaver/Athena/compare/v5.128.8...v5.128.9) (2026-12-19)
+
+
+### Fixed
+
+* route calendar reads through Frost Mind ([#859](https://github.com/snfx-johaver/Athena/issues/859)) ([4b9d878](https://github.com/snfx-johaver/Athena/commit/4b9d8780f92e2ec1c8fef33a1edc7df1d411c27a))
+
+## [5.128.8](https://github.com/snfx-johaver/Athena/compare/v5.128.7...v5.128.8) (2026-12-19)
+
+
+### Fixed
+
+* normalize filler in voice fast paths ([#858](https://github.com/snfx-johaver/Athena/issues/858)) ([055268c](https://github.com/snfx-johaver/Athena/commit/055268c98d4379a0dfa1e2e05a055329ec930e59))
+
+## [5.128.7](https://github.com/snfx-johaver/Athena/compare/v5.128.6...v5.128.7) (2026-12-19)
+
+
+### Fixed
+
+* prevent stale voice acceptance evidence attribution ([#856](https://github.com/snfx-johaver/Athena/issues/856)) ([a41ae43](https://github.com/snfx-johaver/Athena/commit/a41ae436fc7c2e945cd690591f2bcbce513ac0b6))
+
+## [5.128.6](https://github.com/snfx-johaver/Athena/compare/v5.128.5...v5.128.6) (2026-12-19)
+
+
+### Fixed
+
+* route weather requests with filler words ([#853](https://github.com/snfx-johaver/Athena/issues/853)) ([f63e579](https://github.com/snfx-johaver/Athena/commit/f63e57987b3017bc4a68a94079bd54e7e2c97a75))
+
+## [5.128.5](https://github.com/snfx-johaver/Athena/compare/v5.128.4...v5.128.5) (2026-12-19)
+
+
+### Fixed
+
+* preserve voice acceptance evidence on browser failures ([#852](https://github.com/snfx-johaver/Athena/issues/852)) ([23d6ec2](https://github.com/snfx-johaver/Athena/commit/23d6ec22513640f38b79fc7eb61d98d757a0df0f))
+
+## [5.128.4](https://github.com/snfx-johaver/Athena/compare/v5.128.3...v5.128.4) (2026-12-19)
+
+
+### Fixed
+
+* show holding status for slow typed chat ([f67b42a](https://github.com/snfx-johaver/Athena/commit/f67b42a55d820b80835550d21ef41bb5b4acce48))
+
+## [5.128.3](https://github.com/snfx-johaver/Athena/compare/v5.128.2...v5.128.3) (2026-12-19)
+
+
+### Fixed
+
+* answer English weather forecasts after voice handoff ([#844](https://github.com/snfx-johaver/Athena/issues/844)) ([0d4a702](https://github.com/snfx-johaver/Athena/commit/0d4a702b04ea697407fcd5555d4aecebf0972c24))
+* **frost:** record foreground cap telemetry ([#845](https://github.com/snfx-johaver/Athena/issues/845)) ([1a82706](https://github.com/snfx-johaver/Athena/commit/1a8270691d05ce5716e960d715b0ff965a1e6249))
+* normalize conversational fast-path requests ([930b83c](https://github.com/snfx-johaver/Athena/commit/930b83c5f80ddf8c82ac80751a9c2f27f4946c5b))
+* provide a holding line for slow voice turns ([#843](https://github.com/snfx-johaver/Athena/issues/843)) ([c03523d](https://github.com/snfx-johaver/Athena/commit/c03523ddc184e86a267d70939e352c2a7c3d69c6))
+
+## [5.128.2](https://github.com/snfx-johaver/Athena/compare/v5.128.1...v5.128.2) (2026-12-19)
+
+
+### Fixed
+
+* allow household temperature settings in admin ([#842](https://github.com/snfx-johaver/Athena/issues/842)) ([16b8e47](https://github.com/snfx-johaver/Athena/commit/16b8e47176e8535ddd0d87dbfc1f3f6c1eff54e5))
+
+## [5.128.1](https://github.com/snfx-johaver/Athena/compare/v5.128.0...v5.128.1) (2026-12-19)
+
+
+### Fixed
+
+* support exact household temperature sensors ([#841](https://github.com/snfx-johaver/Athena/issues/841)) ([bd01704](https://github.com/snfx-johaver/Athena/commit/bd017042b8b3c5915dd1a83cf2af2b80763669e8))
+
+## [5.128.0](https://github.com/snfx-johaver/Athena/compare/v5.127.1...v5.128.0) (2026-12-19)
+
+
+### Added
+
+* **keeper:** add owner-reviewed turn proposals ([#838](https://github.com/snfx-johaver/Athena/issues/838)) ([931166d](https://github.com/snfx-johaver/Athena/commit/931166d52e6b810bbbc2dbdc91b070b8225339af))
+
+
+### Fixed
+
+* **keeper:** cover turn proposals in migration regression ([#839](https://github.com/snfx-johaver/Athena/issues/839)) ([1148254](https://github.com/snfx-johaver/Athena/commit/1148254abe17c6f4f6528a643f22d654b44a3bc1))
+* **keeper:** wire proposal service in presentation fixture ([#840](https://github.com/snfx-johaver/Athena/issues/840)) ([4ee6588](https://github.com/snfx-johaver/Athena/commit/4ee6588f8fbc520f564ff0102d4c167f6ee2cf1e))
+
 ## [5.127.1](https://github.com/snfx-johaver/Athena/compare/v5.127.0...v5.127.1) (2026-12-19)
 
 

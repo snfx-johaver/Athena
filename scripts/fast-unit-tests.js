@@ -22,6 +22,8 @@ const suites = [
   'home-automation-ui.js',
   'frost-simple-commands.js',
   'frost-native-entry.js',
+  'chat-history-intent.js',
+  'agent-fabric-wiring.js',
   'media-model-policy.js',
   'media-capture.js',
   'openclaw-conversation.js',

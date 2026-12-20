@@ -129,6 +129,7 @@ check('native approval snapshots preserve disabled in-flight controls and dedupl
   const start = app.indexOf('          var visibleNativeApproval = null;');
   let renders = 0;
   let requests = 0;
+  let holdingCleared = 0;
   let complete;
   function element() {
     return { children: [], append(...items) { this.children.push(...items); },
@@ -140,6 +141,7 @@ check('native approval snapshots preserve disabled in-flight controls and dedupl
   const context = { document: { createElement: element, createTextNode: text => ({ text }) },
     assistantText: require('../public/js/frost/persona').displayText,
     window: { SNFXTime: { dateTime: value => String(value) } },
+    turn: { clearHolding() { holdingCleared++; } },
     taskMessage: message, taskExecution: {}, cancelControl: {}, nativeActivity: null, appendExecutionVisibility() {},
     decideVisibleApproval() { requests++; return { then() { return this; }, catch() { return this; },
       finally(callback) { complete = callback; return this; } }; } };
@@ -148,6 +150,7 @@ check('native approval snapshots preserve disabled in-flight controls and dedupl
   vm.runInContext(app.slice(start, functionEnd), context);
   const envelope = { nativeOwner: true, approvalId: 'native-one', actions: ['approve', 'deny'] };
   context.renderVisibleApproval(envelope);
+  assert.equal(holdingCleared, 1, 'approval replaces the holding status immediately');
   const button = message.children[2].children[0];
   button.click();
   assert.equal(button.disabled, true);
@@ -186,6 +189,7 @@ check('native failed decisions require an explicit authoritative same-pending ch
     const context = { document: { createElement: element, createTextNode: text => ({ text }) },
       assistantText: require('../public/js/frost/persona').displayText,
       window: { SNFXTime: { dateTime: value => String(value) } },
+      turn: {},
       taskMessage: message, task: { id: 'task-one' }, taskExecution: {}, cancelControl: {}, nativeActivity: null,
       appendExecutionVisibility() {},
       decideVisibleApproval() {

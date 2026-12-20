@@ -464,6 +464,7 @@ async function main() {
       assert(start >= 0 && end > start, 'execute the real context invalidation before the conversation read');
       const chat = vm.createContext({
         historyClearing: false, visionPreviousModel: null, experience: 'chat',
+        activeClientTurn: { clearHolding() { chat.holdingCleared = true; } },
         nativeConversationMode: true, nativeConversationReadOnly: false,
         historyClearGeneration: 1, nativeBrowserView: null, browserConversationGeneration: 1,
         historyStatus: {}, window: { Frost: { voiceController: target } },
@@ -477,6 +478,7 @@ async function main() {
       });
       const requestCount = requests;
       chat.openConversation('another-chat');
+      assert.equal(chat.holdingCleared, true, 'switching Chat immediately removes the old holding status');
       current = false;
       assert.equal(chat.browserConversationGeneration, 2);
       if (oldAudio) assert.equal(oldAudio.paused, true, 'switching Chat immediately pauses a playing report');

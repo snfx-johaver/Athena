@@ -134,6 +134,9 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
     eq(runtimeCopies.some(copy => copy.sources.includes(source) && copy.dest === `./${source}`), true,
       `Keeper maintenance entrypoint is copied to its runtime import path: ${source}`);
   }
+  const normalizer = 'integrations/openclaw/snfx-board-publisher/transcript-normalization.cjs';
+  eq(runtimeCopies.some(copy => copy.sources.includes(normalizer) && copy.dest === `./${normalizer}`), true,
+    'shared transcript normalizer is present at the application runtime import path');
 
   // -------------------------------------------------------------------------
   // Control assertions on the two parsers. Without these, the real checks
@@ -144,7 +147,9 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   for (const source of ['integrations/openclaw/frost-core/', 'integrations/openclaw/native-guidance/', 'integrations/openclaw/build-native-candidate.cjs',
     'integrations/openclaw/guidance-sync.cjs', 'integrations/openclaw/local-endpoint.cjs',
     'integrations/openclaw/README.md', 'integrations/openclaw/snfx-todo/', 'integrations/openclaw/snfx-unifi/',
-    'integrations/openclaw/contracts/FORGE.md', 'integrations/openclaw/contracts/GRID.md']) {
+    'integrations/openclaw/contracts/FORGE.md', 'integrations/openclaw/contracts/GRID.md',
+    'integrations/openclaw/package-board-publisher.js', 'integrations/openclaw/snfx-board-publisher/',
+    'integrations/openclaw/skills/', 'integrations/openclaw/safe-mcp-catalogue.js']) {
     eq(contextCopies.some(copy => copy.sources.includes(source)), true,
       `reusable OpenClaw deployment source is shipped: ${source}`);
   }
@@ -211,6 +216,10 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
     'THIRD_PARTY_NOTICES.md survives the *.md exclusion');
   eq(isExcluded('CHANGELOG.md', rules), false,
     'CHANGELOG.md survives for the site knowledge index');
+  for (const file of ['integrations/openclaw/snfx-board-publisher/BOARD-CONTRACT.md',
+    'integrations/openclaw/skills/envoy-linkedin/SKILL.md']) {
+    eq(isExcluded(file, rules), false, `Board Publisher packaging input survives: ${file}`);
+  }
   eq(isExcluded('docs/site-rag.md', rules), false,
     'approved docs survive for the site knowledge index');
 

@@ -358,7 +358,7 @@ const { createAgentFabricRepository } = require('./migrate/agentFabricRepository
 const { createFrostTurnLedger } = require('./lib/frostTurnLedger');
 const { createRuntimeAdapters, createNativeAgentAdmission } = require('./lib/agentRuntimeAdapters');
 const { greetingTemplate } = require('./lib/frostGreetingTemplate');
-const { createHouseholdFastPath } = require('./lib/householdFastPath');
+const { createHouseholdFastPath, validateHouseholdSetting } = require('./lib/householdFastPath');
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter, createNativeTaskRouter } = require('./lib/agentRouter');
@@ -490,6 +490,7 @@ const agentFabricService = createAgentFabric({
       callTool: (...args) => callMcpTool(...args),
       areaAliases: () => readJSON('settings.json')?.householdAreaAliases,
       deviceAliases: () => readJSON('settings.json')?.householdDeviceAliases,
+      temperatureEntities: () => readJSON('settings.json')?.householdTemperatureEntities,
     }),
     weatherFastPath: createWeatherFastPath({
       loadForecast: signal => loadWeatherForecast(undefined, undefined, signal),
@@ -1887,6 +1888,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
         location: forecast.location, timezone: forecast.timezone,
         fetchedAt: forecast.fetchedAt, stale: forecast.stale,
         current: forecast.current, days: forecast.days, hours: forecast.hours,
+        eveningHours: forecast.eveningHours,
         hourlyError: forecast.hourlyError,
         sections: [{ id: 'weather', source: 'Configured weather provider',
           state: forecast.stale ? 'stale' : 'available', observed_at: forecast.fetchedAt }],
@@ -6558,7 +6560,13 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, async (req, res) => {
   // --- SECURITY: Whitelist allowed settings fields (prevent mass assignment) ---
   const ALLOWED_SETTINGS_KEYS = ['siteName', 'siteTagline', 'siteTimeZone', 'siteTimeFormat', 'accentColor', 'theme', 'infraLinks',
     'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'modelTexture', 'frost', FROST_CC_SETTING,
-    'voiceTextRetentionDays'];
+    'voiceTextRetentionDays', 'householdAreaAliases', 'householdTemperatureEntities'];
+  for (const key of ['householdAreaAliases', 'householdTemperatureEntities']) {
+    if (Object.hasOwn(req.body, key)) {
+      const error = validateHouseholdSetting(key, req.body[key]);
+      if (error) return res.status(400).json({ error });
+    }
+  }
   if (Object.hasOwn(req.body, 'frost')
       && (!req.body.frost || typeof req.body.frost !== 'object' || Array.isArray(req.body.frost)
         || Object.keys(req.body.frost).some(key => key !== 'backgroundTasks')

@@ -21,7 +21,23 @@ const { pathToFileURL } = require('node:url');
   const fetchImpl = async () => { fetches += 1; return { ok: true, json: async () => ({
     entity_id: 'weather.home', state: 'rainy', last_updated: '2026-12-17T09:55:00Z',
     attributes: { temperature: 7.5, temperature_unit: '\u00b0C' } }) }; };
-  registerIngressReplies(api, { now: () => now, fetchImpl });
+  let forecastReads = 0;
+  const forecast = { location: 'Home', timezone: 'Europe/Amsterdam',
+    days: [{ date: '2026-12-18', minC: 2, maxC: 8, condition: 'Rain', precipitationPercent: 75 }],
+    eveningHours: Array.from({ length: 6 }, (_, i) => ({
+      time: `2026-12-17T${18 + i}:00`, temperatureC: 6 - i, precipitationPercent: i * 10,
+    })) };
+  let failForecast = false;
+  let stallForecast = false;
+  let forecastAborted = false;
+  registerIngressReplies(api, { now: () => now, fetchImpl, loadForecast: async signal => {
+    forecastReads++;
+    if (failForecast) throw new Error('offline');
+    if (stallForecast) return new Promise(() => {
+      signal.addEventListener('abort', () => { forecastAborted = true; });
+    });
+    return forecast;
+  } });
   const ctx = { agentId: 'frost-mind', trigger: 'user', runId: 'r', sessionId: 's', sessionKey: 'k' };
 
   const started = Date.now();
@@ -46,7 +62,6 @@ const { pathToFileURL } = require('node:url');
   }
   const fetchesBeforeNegativeCases = fetches;
   for (const text of [
-    'what is the weather tomorrow qa-5122?',
     'what is the weather qa-5122 in London?',
     'what is the weather qa-5122extra?',
     'what is the weather forecasting-5122?',
@@ -56,6 +71,37 @@ const { pathToFileURL } = require('node:url');
       `non-tag or substantive trailing text goes to the model: ${text}`);
   }
   assert.equal(fetches, fetchesBeforeNegativeCases, 'unmatched questions do not fetch weather');
+  for (const [phrase, expected] of [
+    ['Hey Frost, what is tomorrow’s forecast please?', /2 to 8 °C.*75%/],
+    ["What's the weather going to be tomorrow?", /2 to 8 °C.*75%/],
+    ['forecast for tomorrow', /2 to 8 °C.*75%/],
+    ['What is the weather, uh, tomorrow?', /2 to 8 °C.*75%/],
+    ['What is the weather, uh... tomorrow?', /2 to 8 °C.*75%/],
+    ['OK Frost, what is the weather um tomorrow?', /2 to 8 °C.*75%/],
+    ['Should I bring an umbrella tomorrow?', /75%.*advisable/],
+    ['Will it be cold tonight?', /1 to 6 °C.*50%/],
+  ]) {
+    const result = await handler({ cleanedBody: phrase }, ctx);
+    assert.equal(result?.handled, true, phrase);
+    assert.match(result.reply.text, expected, phrase);
+  }
+  assert.equal(await handler({ cleanedBody: 'What is the office temperature?' }, ctx), undefined);
+  for (const text of ['What is the temperature, uh, inside?', 'What is the weather, um, and the time?',
+    'Weather? Uh, will it rain tomorrow?', 'Weather? Uh, tomorrow?', 'Weather? Uh... tomorrow?']) {
+    assert.equal(await handler({ cleanedBody: text }, ctx), undefined, text);
+  }
+  const beforeVoice = forecastReads;
+  assert.equal(await handler({ cleanedBody: 'Will it be cold tonight?' }, { ...ctx, agentId: 'frost-voice' }), undefined);
+  assert.equal(forecastReads, beforeVoice, 'voice does not invoke forecast before its native handoff');
+  failForecast = true;
+  assert.match((await handler({ cleanedBody: 'Should I bring an umbrella tomorrow?' }, ctx)).reply.text, /cannot check/i);
+  failForecast = false;
+  stallForecast = true;
+  const startedFailure = Date.now();
+  const failed = await handler({ cleanedBody: 'Will it be cold tonight?' }, ctx);
+  assert.match(failed.reply.text, /cannot check/i);
+  assert.ok(Date.now() - startedFailure < 3000, 'unresponsive forecast does not fall back to the model');
+  assert.equal(forecastAborted, true);
 
   assert.equal(await handler({ cleanedBody: "what's on my calendar tomorrow" }, ctx), undefined,
     'calendar questions go to the model, which reads outlook_calendar_read');

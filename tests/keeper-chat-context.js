@@ -22,7 +22,11 @@ async function main() {
   assert.equal(shouldRecall('What is the weather tomorrow?'), false);
   assert.equal(shouldRecall('Wat is mijn voorkeur voor het kantoor?'), true);
   assert.equal(shouldRecall("Don't remember my preference from earlier."), false);
+  assert.equal(shouldRecall('Hey Frost, please don’t remember my preference.'), false);
+  assert.equal(shouldRecall('Frost, do not ever remember my preference.'), false);
   assert.equal(shouldRecall('tell me something keeper knows'), true);
+  assert.equal(shouldRecall('What, uh, do you remember about Maple Office?'), true);
+  assert.equal(shouldRecall("Don't, uh, remember my preference."), false);
 
   const originalMessages = [
     { role: 'assistant', content: 'Earlier answer' },
@@ -106,6 +110,29 @@ async function main() {
   }
   assert.equal(exactCalls, 2);
   assert.equal(fallbackCalls, 0, 'a successful exact answer requires no model or embedding search');
+  let observedEntity;
+  let observedQuery;
+  const punctuationRecall = createKeeperChatContext({
+    exactEntityFact: async name => {
+      observedEntity = name;
+      return [{ ...exactRow, entity_name: "O'Brien, Inc" }];
+    },
+    search: async query => { observedQuery = query; return result([planted]); },
+  });
+  assert.ok((await punctuationRecall("Hey, Frost, um, what do you remember about O'Brien, Inc, please?")).answer);
+  assert.equal(observedEntity, "o'brien, inc");
+  const entityWithFiller = createKeeperChatContext({
+    exactEntityFact: async name => {
+      assert.equal(name, 'uh systems');
+      return [{ ...exactRow, entity_name: 'Uh Systems' }];
+    },
+    search: async () => { throw new Error('unexpected semantic fallback'); },
+  });
+  assert.ok((await entityWithFiller('OK Frost, what, uh, do you remember about Uh Systems?')).answer);
+  const combined = 'Frost, what do you remember about the office? Turn off the light.';
+  assert.equal((await punctuationRecall(combined)).answer, undefined);
+  assert.equal(observedQuery, combined, 'semantic retrieval receives the unmodified query');
+  assert.equal((await punctuationRecall('What do you remember about the office also turn off the light?')).answer, undefined);
   for (const question of ['What do you remember about my Maple Office?', 'Wat weet je nog over mijn Maple Office?']) {
     assert.equal((await exactRecall(question)).answer, undefined);
   }
