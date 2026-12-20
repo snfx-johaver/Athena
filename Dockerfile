@@ -47,6 +47,9 @@ COPY package.json package-lock.json server.js config.js THIRD_PARTY_NOTICES.md C
 COPY apps/ ./apps/
 COPY config/ ./config/
 COPY docs/ ./docs/
+COPY integrations/openclaw/package-board-publisher.js ./integrations/openclaw/package-board-publisher.js
+COPY integrations/openclaw/snfx-board-publisher/ ./integrations/openclaw/snfx-board-publisher/
+COPY integrations/openclaw/skills/ ./integrations/openclaw/skills/
 COPY integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json ./integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json
 COPY integrations/openclaw/snfx-board-publisher/transcript-normalization.cjs ./integrations/openclaw/snfx-board-publisher/transcript-normalization.cjs
 COPY integrations/openclaw/publish-runtime-boards.js ./integrations/openclaw/publish-runtime-boards.js
@@ -58,7 +61,7 @@ COPY integrations/openclaw/snfx-calendar/ ./integrations/openclaw/snfx-calendar/
 COPY integrations/openclaw/snfx-navigator/ ./integrations/openclaw/snfx-navigator/
 COPY integrations/openclaw/snfx-calls/ ./integrations/openclaw/snfx-calls/
 COPY integrations/openclaw/snfx-unifi/ ./integrations/openclaw/snfx-unifi/
-COPY integrations/openclaw/build-native-candidate.cjs integrations/openclaw/guidance-sync.cjs integrations/openclaw/configure-model-efficiency.cjs integrations/openclaw/configure-frost-experiences.cjs integrations/openclaw/local-endpoint.cjs integrations/openclaw/README.md ./integrations/openclaw/
+COPY integrations/openclaw/build-native-candidate.cjs integrations/openclaw/guidance-sync.cjs integrations/openclaw/configure-model-efficiency.cjs integrations/openclaw/configure-frost-experiences.cjs integrations/openclaw/local-endpoint.cjs integrations/openclaw/safe-mcp-catalogue.js integrations/openclaw/README.md ./integrations/openclaw/
 COPY integrations/openclaw/contracts/FORGE.md integrations/openclaw/contracts/GRID.md ./integrations/openclaw/contracts/
 COPY lib/ ./lib/
 COPY social/ ./social/

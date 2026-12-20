@@ -7,6 +7,12 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { performance } = require('node:perf_hooks');
+const { verifyBoardPublisherStage } =
+  require('../integrations/openclaw/package-board-publisher');
+const {
+  metadata: publisherConfigMetadata, replacePublisherConfig, restorePublisherConfigFromVerifiedFile,
+} = require('./full-checkpoint-publisher-config.cjs');
 
 const REQUIRED_DESTINATIONS = [
   '/app/data',
@@ -89,6 +95,637 @@ function sha256File(file) {
     fs.closeSync(fd);
   }
   return hash.digest('hex');
+}
+
+function boardPublisherFullManifest(stage) {
+  const files = [];
+  function walk(directory, relative = '') {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+      const nextRelative = relative ? `${relative}/${entry.name}` : entry.name;
+      const target = path.join(directory, entry.name);
+      const stat = fs.lstatSync(target);
+      if (stat.isSymbolicLink()) {
+        files.push({ path: nextRelative, kind: 'symlink', target: fs.readlinkSync(target) });
+      } else if (stat.isDirectory()) {
+        walk(target, nextRelative);
+      } else if (stat.isFile()) {
+        const content = fs.readFileSync(target);
+        files.push({ path: nextRelative, kind: 'file', bytes: content.length,
+          sha256: crypto.createHash('sha256').update(content).digest('hex') });
+      } else {
+        die(`Board Publisher stage contains unsupported entry: ${nextRelative}`);
+      }
+    }
+  }
+  walk(stage);
+  if (!files.length) die('Board Publisher release stage is empty');
+  files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  return { files };
+}
+
+function verifyBoardPublisherPackagingMounts(mounts) {
+  if (!Array.isArray(mounts) || mounts.some(mount =>
+    !mount || typeof mount.Destination !== 'string'
+      || !path.posix.isAbsolute(mount.Destination)
+      || pathsOverlap(mount.Destination, '/app'))) {
+    die('Signed-image packaging container has an invalid or app-shadowing mount');
+  }
+}
+
+function prepareBoardPublisherStage(parent, imageId) {
+  if (typeof parent !== 'string' || !path.isAbsolute(parent) || !fs.existsSync(parent)) {
+    die('Board Publisher staging parent must be an existing absolute directory');
+  }
+  if (!IMAGE_ID.test(imageId)) die('Board Publisher staging requires the signed app image identity');
+  const hostStage = path.join(parent, 'stage');
+  const containerStage = `/tmp/snfx-board-publisher-release-${crypto.randomUUID()}`;
+  let container;
+  try {
+    container = docker([
+      'create', '--network', 'none', '--entrypoint', 'node', imageId, '-e',
+      `const {packageBoardPublisher}=require('/app/integrations/openclaw/package-board-publisher');process.stdout.write(JSON.stringify(packageBoardPublisher(process.argv[1])))`,
+      containerStage,
+    ], 120000);
+    if (!/^[a-f0-9]{12,64}$/.test(container)) die('Unable to identify signed-image packaging container');
+    if (docker(['inspect', '--format', '{{.Image}}', container]) !== imageId) {
+      die('Board Publisher packaging container does not use the signed app image');
+    }
+    let mounts;
+    try { mounts = JSON.parse(docker(['inspect', '--format', '{{json .Mounts}}', container])); }
+    catch { die('Unable to inspect signed-image packaging mounts'); }
+    verifyBoardPublisherPackagingMounts(mounts);
+    const packageOutput = docker(['start', '--attach', container], 120000);
+    if (docker(['inspect', '--format', '{{.State.ExitCode}}', container]) !== '0') {
+      die('Signed-image Board Publisher packaging process failed');
+    }
+    let packaged;
+    try { packaged = JSON.parse(packageOutput); }
+    catch { die('Signed app image did not return a Board Publisher package manifest'); }
+    if (!packaged || !Array.isArray(packaged.files)) {
+      die('Signed app image returned an invalid Board Publisher package manifest');
+    }
+    run('docker', ['cp', `${container}:${containerStage}`, hostStage], { timeout: 120000 });
+    const npm = spawnSync('npm', [
+      'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund',
+    ], {
+      cwd: hostStage,
+      encoding: 'utf8',
+      timeout: 120000,
+    });
+    if (npm.error || npm.status !== 0) {
+      die(`Board Publisher dependency lock install failed: ${npm.error?.message || npm.status}`);
+    }
+    verifyBoardPublisherStage(hostStage, packaged.files);
+    return { stage: hostStage, sourceManifest: packaged.files,
+      releaseManifest: boardPublisherFullManifest(hostStage) };
+  } finally {
+    if (container && /^[a-f0-9]{12,64}$/.test(container)) {
+      try { docker(['rm', '-f', container], 30000); }
+      catch (error) { console.error(`Unable to remove signed-image packaging container: ${error.message}`); }
+    }
+  }
+}
+
+function planBoardPublisherConfig(config, previousPath, nextPath) {
+  if (!isRecord(config) || !Array.isArray(config.plugins?.load?.paths)
+      || typeof previousPath !== 'string' || typeof nextPath !== 'string'
+      || !path.posix.isAbsolute(previousPath) || !path.posix.isAbsolute(nextPath)
+      || path.posix.normalize(previousPath) !== previousPath
+      || path.posix.normalize(nextPath) !== nextPath
+      || previousPath === nextPath) {
+    die('Board Publisher config switch requires distinct absolute paths and an explicit load path array');
+  }
+  const paths = config.plugins.load.paths;
+  if (paths.some(item => typeof item !== 'string')
+      || paths.filter(item => item === previousPath).length !== 1
+      || paths.some(item => item !== previousPath
+        && path.posix.isAbsolute(item)
+        && [previousPath, nextPath].includes(path.posix.normalize(item)))) {
+    die('Board Publisher config switch has an ambiguous or unexpected source selection');
+  }
+  const next = structuredClone(config);
+  next.plugins.load.paths[paths.indexOf(previousPath)] = nextPath;
+  return next;
+}
+
+function verifyBoardPublisherReloadReceipt(text, expectedEntry) {
+  let receipt;
+  try {
+    receipt = JSON.parse(text);
+  } catch {
+    die('Board Publisher reload did not return a JSON receipt');
+  }
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
+    die('Board Publisher reload receipt is not a stock runtime object');
+  }
+  if (Object.hasOwn(receipt, 'error') || receipt.ok !== true
+      || /^(?:error|failed|partial)$/i.test(receipt.status || '')) {
+    die('Board Publisher reload returned an error or partial receipt');
+  }
+  if (receipt.restartRequired !== false) {
+    die('Board Publisher reload requires a coordinated Gateway restart or returned partial state');
+  }
+  if (!receipt.runtime || typeof receipt.runtime !== 'object' || Array.isArray(receipt.runtime)) {
+    die('Board Publisher reload receipt did not confirm a runtime generation');
+  }
+  const generation = receipt.runtime.generation;
+  if (!((typeof generation === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/.test(generation))
+      || (Number.isSafeInteger(generation) && generation >= 0))) {
+    die('Board Publisher reload receipt has no valid runtime generation');
+  }
+  const id = 'snfx-board-publisher';
+  if (typeof expectedEntry !== 'string' || !path.posix.isAbsolute(expectedEntry)
+      || !Array.isArray(receipt.runtime.pluginIds) || !receipt.runtime.pluginIds.includes(id)
+      || receipt.runtime.selectedEntries?.[id] !== expectedEntry) {
+    die('Board Publisher reload did not select the expected source in the runtime generation');
+  }
+  if (receipt.warnings !== undefined && (!Array.isArray(receipt.warnings)
+      || receipt.warnings.some(warning => typeof warning !== 'string'))) {
+    die('Board Publisher reload receipt has invalid warnings');
+  }
+  return receipt;
+}
+
+function boardPublisherInspectResult(receiptText, config, allowInactive = false) {
+  let receipt;
+  try { receipt = JSON.parse(receiptText); }
+  catch { die('Board Publisher runtime inspection did not return JSON'); }
+  const plugin = receipt?.plugin;
+  const active = receipt?.gatewayRuntime?.state === 'active';
+  const inactive = allowInactive && receipt?.gatewayRuntime?.state === 'inactive';
+  if (!plugin || typeof plugin !== 'object'
+      || plugin.id !== 'snfx-board-publisher'
+      || plugin.status !== 'loaded'
+      || plugin.enabled !== true
+      || (plugin.activated !== true && !(inactive && plugin.activated === false))
+      || plugin.imported !== true) {
+    die('Board Publisher runtime inspection is not positively loaded and active');
+  }
+  if (!active && !inactive) {
+    die('Board Publisher runtime inspection does not report an active Gateway runtime');
+  }
+  if (plugin.dependencyStatus?.requiredInstalled !== true
+      || !Array.isArray(plugin.dependencyStatus?.missing)
+      || plugin.dependencyStatus.missing.length !== 0) {
+    die('Board Publisher runtime inspection does not confirm required dependencies');
+  }
+  if (typeof plugin.source !== 'string' || typeof plugin.rootDir !== 'string'
+      || !path.posix.isAbsolute(plugin.source) || !path.posix.isAbsolute(plugin.rootDir)
+      || !plugin.source.startsWith(`${path.posix.normalize(plugin.rootDir).replace(/\/+$/, '')}/`)
+      || !/(?:^|\/)(?:publisher|snfx-board-publisher)$/.test(path.posix.normalize(plugin.rootDir))) {
+    die('Board Publisher runtime inspection did not identify a safe installed plugin root');
+  }
+  const root = path.posix.normalize(plugin.rootDir);
+  const entry = `${root}/index.mjs`;
+  const paths = config?.plugins?.load?.paths;
+  const explicitlySelected = Array.isArray(paths)
+    && paths.every(item => typeof item === 'string' && path.posix.isAbsolute(item)
+      && path.posix.normalize(item) === item
+      && (item === root || (item !== '/' && !root.startsWith(`${item}/`) && !item.startsWith(`${root}/`))))
+    && paths.filter(item => item === root).length === 1;
+  if ((receipt.diagnostics !== undefined && !Array.isArray(receipt.diagnostics))
+      || (Array.isArray(receipt.diagnostics) && receipt.diagnostics.length > 1)
+      || (receipt.diagnostics || []).some(diagnostic =>
+        !isRecord(diagnostic)
+        || diagnostic.level !== 'info'
+        || diagnostic.code !== 'explicit-config-plugin-selection'
+        || diagnostic.pluginId !== 'snfx-board-publisher'
+        || !explicitlySelected
+        || plugin.source !== entry
+        || typeof diagnostic.source !== 'string'
+        || !path.posix.isAbsolute(diagnostic.source)
+        || path.posix.normalize(diagnostic.source) !== diagnostic.source
+        || diagnostic.source === entry
+        || diagnostic.source === root
+        || diagnostic.source.startsWith(`${root}/`)
+        || root.startsWith(`${diagnostic.source}/`)
+        || paths.some(item => item !== root && path.posix.isAbsolute(item)
+          && (diagnostic.source === path.posix.normalize(item)
+            || diagnostic.source.startsWith(`${path.posix.normalize(item)}/`)))
+        || diagnostic.message !== 'duplicate plugin id resolved by explicit config-selected plugin; '
+          + `global plugin will be overridden by config plugin (${entry})`)) {
+    die('Board Publisher runtime inspection reports an unresolved plugin selection or load error');
+  }
+  return { root, active };
+}
+
+function boardPublisherInspectPath(receiptText, config) {
+  return boardPublisherInspectResult(receiptText, config).root;
+}
+
+function boardPublisherInstalledManifest(cfg, installedPath) {
+  if (!/^\/[a-zA-Z0-9._/-]+$/.test(installedPath)
+      || installedPath.includes('/../') || installedPath.endsWith('/..')
+      || !installedPath.includes('/snfx-board-publisher/')
+      && !installedPath.endsWith('/snfx-board-publisher')
+      && !installedPath.endsWith('/publisher')) {
+    die('Board Publisher installed plugin path is unsafe');
+  }
+  const source = `
+const fs=require('fs'),crypto=require('crypto'),path=require('path');
+const root=process.argv[1],files=[];
+function walk(directory,relative=''){for(const name of fs.readdirSync(directory).sort()){const next=relative?relative+'/'+name:name,target=path.join(directory,name),stat=fs.lstatSync(target);if(stat.isSymbolicLink())files.push({path:next,kind:'symlink',target:fs.readlinkSync(target)});else if(stat.isDirectory())walk(target,next);else if(stat.isFile()){const content=fs.readFileSync(target);files.push({path:next,kind:'file',bytes:content.length,sha256:crypto.createHash('sha256').update(content).digest('hex')});}else throw new Error('unsupported installed entry '+next);}}
+walk(root);files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);process.stdout.write(JSON.stringify({files}));
+`;
+  const text = docker([
+    'exec', cfg.containers.gateway, 'node', '-e', source, installedPath,
+  ], 120000);
+  let receipt;
+  try { receipt = JSON.parse(text); }
+  catch { die('Board Publisher installed-file inventory did not return JSON'); }
+  if (!receipt || !Array.isArray(receipt.files) || !receipt.files.length) {
+    die('Board Publisher installed-file inventory is incomplete');
+  }
+  return receipt.files;
+}
+
+function verifyBoardPublisherInstalledFiles(expectedFiles, actualFiles, expectedLabel = 'prepared Publisher stage') {
+  const canonical = value => JSON.stringify(value);
+  if (canonical(expectedFiles) !== canonical(actualFiles)) {
+    die(`Board Publisher installed file set, byte counts or SHA-256 hashes differ from the ${expectedLabel}`);
+  }
+}
+
+function verifyBoardPublisherCliHelp(command, help) {
+  const required = {
+    reload: ['--json'],
+    inspect: ['--runtime', '--json'],
+  }[command];
+  if (!required || typeof help !== 'string'
+      || !new RegExp(`^Usage: openclaw plugins ${command}(?:\\b|\\|)`, 'm').test(help)
+      || required.some(option => !new RegExp(`^\\s+${option}(?:\\s|,|$)`, 'm').test(help))) {
+    die(`Board Publisher stock CLI is missing required ${command} capabilities`);
+  }
+}
+
+function verifyBoardPublisherStockCli(cfg) {
+  for (const command of ['reload', 'inspect']) {
+    const help = docker([
+      'exec', cfg.containers.gateway, 'openclaw', 'plugins', command, '--help',
+    ], 30000);
+    verifyBoardPublisherCliHelp(command, help);
+  }
+}
+
+function assertPublisherMountPaths(location, paths) {
+  if (!Array.isArray(location.otherMounts) || !Array.isArray(paths)
+      || paths.some(item => typeof item !== 'string' || !path.posix.isAbsolute(item)
+        || path.posix.normalize(item) !== item || !item.startsWith(`${location.mountPath}/`))) {
+    die('Publisher Gateway paths or mount inventory are invalid');
+  }
+  for (const mount of location.otherMounts) {
+    if (paths.some(item => item === mount || item.startsWith(`${mount}/`)
+        || mount.startsWith(`${item}/`) || mount === '/')) {
+      die('Publisher Gateway path is shadowed by another mount');
+    }
+  }
+}
+
+function boardPublisherConfigLocation(configDir, mounts, configPath) {
+  if (!Array.isArray(mounts) || mounts.some(mount =>
+    !mount || typeof mount.Destination !== 'string'
+      || !path.posix.isAbsolute(mount.Destination)
+      || path.posix.normalize(mount.Destination) !== mount.Destination)) {
+    die('Publisher Gateway mount inventory is invalid');
+  }
+  const matching = mounts.filter(mount => mount.Type === 'bind' && mount.RW
+    && mount.Source === configDir);
+  if (matching.length !== 1 || typeof matching[0].Destination !== 'string'
+      || !path.posix.isAbsolute(matching[0].Destination)) {
+    die('Publisher requires one exact writable Gateway config bind mount');
+  }
+  const mountPath = path.posix.normalize(matching[0].Destination);
+  if (mountPath === '/') {
+    die('Publisher Gateway config mount is shadowed or unsafe');
+  }
+  if (typeof configPath !== 'string' || path.posix.normalize(configPath) !== configPath
+      || !configPath.startsWith(`${mountPath}/`)) {
+    die('Publisher Gateway config path is not inside the reviewed config mount');
+  }
+  const relative = path.posix.relative(mountPath, configPath);
+  if (!relative || relative.startsWith('../') || path.posix.isAbsolute(relative)) {
+    die('Publisher Gateway config path is unsafe');
+  }
+  const location = {
+    mountPath, relative,
+    otherMounts: mounts.filter(mount => mount !== matching[0]).map(mount => mount.Destination),
+  };
+  assertPublisherMountPaths(location, [configPath]);
+  return location;
+}
+
+function inspectBoardPublisherMounts(cfg) {
+  const mounts = inspectMounts(cfg.containers.gateway);
+  return mounts.map(mount => ({
+    ...mount,
+    Source: mount.Type === 'bind' ? fs.realpathSync(mount.Source) : mount.Source,
+  }));
+}
+
+function inspectBoardPublisherConfig(cfg, checkpointRelative) {
+  const mounts = inspectBoardPublisherMounts(cfg);
+  const rawEnv = JSON.parse(docker(['inspect', '--format', '{{json .Config.Env}}', cfg.containers.gateway]));
+  if (!Array.isArray(rawEnv)) die('Cannot inspect Gateway configuration environment');
+  const env = {};
+  for (const entry of rawEnv) {
+    if (typeof entry !== 'string') die('Gateway configuration environment is invalid');
+    const split = entry.indexOf('=');
+    if (split < 1) continue;
+    const key = entry.slice(0, split);
+    if (!['HOME', 'OPENCLAW_STATE_DIR', 'OPENCLAW_CONFIG_PATH'].includes(key)) continue;
+    if (Object.hasOwn(env, key)) die('Gateway configuration environment contains duplicate path keys');
+    env[key] = entry.slice(split + 1);
+  }
+  const configDir = fs.realpathSync(cfg.openclawConfigDir);
+  let configPath;
+  if (checkpointRelative !== undefined) {
+    if (typeof checkpointRelative !== 'string' || !checkpointRelative
+        || path.posix.isAbsolute(checkpointRelative)
+        || checkpointRelative.split('/').some(part => !part || part === '.' || part === '..')) {
+      die('Publisher checkpoint config path is unsafe');
+    }
+    const matches = mounts.filter(mount => mount.Type === 'bind' && mount.RW && mount.Source === configDir);
+    if (matches.length !== 1) die('Publisher requires one exact writable Gateway config bind mount');
+    configPath = path.posix.join(matches[0].Destination, checkpointRelative);
+    const stateDir = env.OPENCLAW_STATE_DIR
+      || (env.HOME && path.posix.join(env.HOME, '.openclaw'));
+    const configuredPath = env.OPENCLAW_CONFIG_PATH
+      || (stateDir && path.posix.join(stateDir, 'openclaw.json'));
+    if (configuredPath && configuredPath !== configPath) die('Publisher Gateway config path changed');
+    const running = docker(['inspect', '--format', '{{.State.Running}}', cfg.containers.gateway]);
+    if (running !== 'true' && running !== 'false') die('Cannot inspect Gateway running state');
+    if (running === 'true'
+        && docker(['exec', cfg.containers.gateway, 'openclaw', 'config', 'file'], 30000) !== configPath) {
+      die('Publisher Gateway config path changed');
+    }
+  } else {
+    configPath = docker(['exec', cfg.containers.gateway, 'openclaw', 'config', 'file'], 30000);
+  }
+  const location = boardPublisherConfigLocation(configDir, mounts, configPath);
+  const file = path.join(configDir, ...location.relative.split('/'));
+  if (fs.realpathSync(file) !== file) die('Publisher config path must not use symbolic links');
+  publisherConfigMetadata(file);
+  return { ...location, configDir, file };
+}
+
+function assertPublisherSymlinkWithinSource(target, root) {
+  const resolved = fs.realpathSync(target);
+  const relative = path.relative(root, resolved);
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    die('Publisher source contains a symbolic link outside the release source');
+  }
+}
+
+function stageBoardPublisherSource(prepared, location) {
+  const owner = fs.statSync(location.file);
+  const name = `.athena-publisher-${crypto.randomUUID()}`;
+  const parent = path.join(location.configDir, name);
+  const stage = path.join(parent, 'publisher');
+  const containerPath = path.posix.join(location.mountPath, name, 'publisher');
+  assertPublisherMountPaths(location, [containerPath]);
+  fs.mkdirSync(parent, { mode: 0o755 });
+  let complete = false;
+  try {
+    fs.chownSync(parent, owner.uid, owner.gid);
+    fs.chmodSync(parent, 0o755);
+    fs.cpSync(prepared.stage, stage, {
+      recursive: true, dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false,
+    });
+    const stagedManifest = boardPublisherFullManifest(stage);
+    verifyBoardPublisherInstalledFiles(prepared.releaseManifest.files, stagedManifest.files);
+    const root = fs.realpathSync(stage);
+    function secureAndSync(target) {
+      const stat = fs.lstatSync(target);
+      if (stat.isSymbolicLink()) {
+        assertPublisherSymlinkWithinSource(target, root);
+        fs.lchownSync(target, owner.uid, owner.gid);
+      } else if (stat.isDirectory()) {
+        fs.chownSync(target, owner.uid, owner.gid);
+        for (const entry of fs.readdirSync(target)) secureAndSync(path.join(target, entry));
+        fsyncDirectory(target);
+      } else if (stat.isFile()) {
+        fs.chownSync(target, owner.uid, owner.gid);
+        const fd = fs.openSync(target, 'r');
+        try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      } else {
+        die('Publisher stage contains an unsupported file type');
+      }
+    }
+    secureAndSync(stage);
+    fsyncDirectory(parent);
+    fsyncDirectory(location.configDir);
+    verifyBoardPublisherInstalledFiles(prepared.releaseManifest.files, boardPublisherFullManifest(stage).files);
+    complete = true;
+    return { parent, stage, containerPath };
+  } finally {
+    if (!complete) fs.rmSync(parent, { recursive: true, force: true });
+  }
+}
+
+function checkPublisherWritersStopped(cfg) {
+  assertContainersStopped(cfg);
+  verifyNoOtherWriters(cfg, [{ Type: 'bind', Source: fs.realpathSync(cfg.openclawConfigDir) }]);
+  verifyNoHostOpenFiles([cfg.openclawConfigDir]);
+}
+
+function validatePublisherCandidate(candidate, gatewayImage) {
+  if (!IMAGE_ID.test(gatewayImage) || !path.isAbsolute(candidate) || /[,\r\n]/.test(candidate)) {
+    die('Publisher candidate or Gateway image cannot be validated safely');
+  }
+  docker(['run', '--rm', '--network', 'none', '--read-only', '--user', '0:0',
+    '--tmpfs', '/tmp:rw,nosuid,size=64m',
+    '--mount', `type=bind,source=${candidate},target=/candidate.json,readonly`,
+    '--env', 'HOME=/tmp', '--env', 'OPENCLAW_CONFIG_PATH=/candidate.json',
+    '--entrypoint', 'openclaw', gatewayImage, 'config', 'validate'], 120000);
+}
+
+function withPublisherCheckpointFile(checkpointDir, relative, action) {
+  if (typeof relative !== 'string' || path.posix.isAbsolute(relative)
+      || relative.split('/').some(part => !part || part === '.' || part === '..')) {
+    die('Publisher checkpoint config path is unsafe');
+  }
+  const manifest = loadManifest(checkpointDir);
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-publisher-restore-'));
+  try {
+    extractTarSafely(path.join(checkpointDir, manifest.openclawConfig), scratch, { preserveMetadata: true });
+    const file = path.join(scratch, ...relative.split('/'));
+    if (fs.realpathSync(file) !== file) die('Publisher checkpoint config must not use symbolic links');
+    publisherConfigMetadata(file);
+    return action(file, scratch);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+function prepareBoardPublisherSwitch(cfg, imageId, checkpoint, location, previousPath) {
+  checkPublisherWritersStopped(cfg);
+  const freshLocation = boardPublisherConfigLocation(location.configDir, inspectBoardPublisherMounts(cfg),
+    path.posix.join(location.mountPath, location.relative));
+  if (freshLocation.mountPath !== location.mountPath) die('Publisher Gateway config mount changed');
+  location = { ...location, ...freshLocation };
+  assertPublisherMountPaths(location, [previousPath]);
+  const original = fs.readFileSync(location.file);
+  const originalHash = crypto.createHash('sha256').update(original).digest('hex');
+  let config;
+  try { config = JSON.parse(original.toString('utf8')); }
+  catch { die('Publisher Gateway config is not supported JSON'); }
+  if (!previousPath.startsWith(`${location.mountPath}/`)) {
+    die('Current Publisher source is outside the checkpointed Gateway config mount');
+  }
+  const previousRelative = path.posix.relative(location.mountPath, previousPath);
+  const previousHostPath = path.join(location.configDir, ...previousRelative.split('/'));
+  if (fs.realpathSync(previousHostPath) !== previousHostPath) {
+    die('Current Publisher source must not use symbolic-link directories');
+  }
+  const previousManifest = boardPublisherFullManifest(previousHostPath);
+  for (const entry of previousManifest.files.filter(item => item.kind === 'symlink')) {
+    assertPublisherSymlinkWithinSource(path.join(previousHostPath, ...entry.path.split('/')), previousHostPath);
+  }
+  withPublisherCheckpointFile(checkpoint.directory, location.relative, (file, root) => {
+    if (sha256File(file) !== originalHash
+        || JSON.stringify(publisherConfigMetadata(file)) !== JSON.stringify(publisherConfigMetadata(location.file))) {
+      die('Publisher checkpoint does not match the stopped Gateway config');
+    }
+    verifyBoardPublisherInstalledFiles(previousManifest.files,
+      boardPublisherFullManifest(path.join(root, ...previousRelative.split('/'))).files, 'checkpoint');
+  });
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-publisher-package-'));
+  let staged;
+  try {
+    const prepared = prepareBoardPublisherStage(scratch, imageId);
+    checkPublisherWritersStopped(cfg);
+    staged = stageBoardPublisherSource(prepared, location);
+    const nextConfig = planBoardPublisherConfig(config, previousPath, staged.containerPath);
+    const candidate = Buffer.from(`${JSON.stringify(nextConfig, null, 2)}\n`);
+    const candidateHash = crypto.createHash('sha256').update(candidate).digest('hex');
+    const gatewayImage = docker(['inspect', '--format', '{{.Image}}', cfg.containers.gateway]);
+    if (!IMAGE_ID.test(gatewayImage)) die('Cannot identify the Gateway image for Publisher validation');
+    const journalFile = path.join(checkpoint.directory, 'publisher-transaction.json');
+    if (fs.existsSync(journalFile)) die('Publisher transaction journal already exists');
+    const journal = {
+      schemaVersion: 1, relative: location.relative, previousPath, nextPath: staged.containerPath,
+      originalHash, candidateHash, gatewayImage, appImage: imageId, status: 'prepared',
+    };
+    atomicJson(journalFile, journal);
+    fsyncFile(journalFile);
+    fsyncDirectory(checkpoint.directory);
+    return { journalFile, journal, location, candidate, staged, files: prepared.releaseManifest.files,
+      sourceFileCount: prepared.sourceManifest.length,
+      originalMetadata: publisherConfigMetadata(location.file) };
+  } catch (error) {
+    if (staged) fs.rmSync(staged.parent, { recursive: true, force: true });
+    throw error;
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+function applyBoardPublisherSwitch(cfg, state) {
+  replacePublisherConfig(state.location.file, state.journal.originalHash, state.candidate,
+    file => validatePublisherCandidate(file, state.journal.gatewayImage),
+    () => checkPublisherWritersStopped(cfg));
+}
+
+function restoreBoardPublisherSwitch(cfg, checkpointDir, state) {
+  checkPublisherWritersStopped(cfg);
+  const current = sha256File(state.location.file);
+  if (current !== state.journal.originalHash && current !== state.journal.candidateHash) {
+    die('Publisher config changed after the checkpoint; refusing automatic recovery');
+  }
+  withPublisherCheckpointFile(checkpointDir, state.location.relative, file => {
+    if (sha256File(file) !== state.journal.originalHash
+        || JSON.stringify(publisherConfigMetadata(file)) !== JSON.stringify(publisherConfigMetadata(state.location.file))) {
+      die('Publisher checkpoint config or metadata differs from the original');
+    }
+    if (current !== state.journal.originalHash) {
+      restorePublisherConfigFromVerifiedFile(state.location.file, current, file, state.journal.originalHash,
+        candidate => validatePublisherCandidate(candidate, state.journal.gatewayImage),
+        () => checkPublisherWritersStopped(cfg));
+    }
+  });
+  atomicJson(state.journalFile, { ...state.journal, status: 'restored' });
+  fsyncFile(state.journalFile);
+  fsyncDirectory(checkpointDir);
+}
+
+function boardPublisherAlignmentSummary(sourceFileCount, totalEntryCount) {
+  return `Board Publisher release aligned: ${sourceFileCount} signed-image-derived source files and `
+    + `${totalEntryCount} total staged entries (including lockfile-installed dependencies) match`;
+}
+
+function waitForGatewayPublisherReady(cfg, expectedPath, readConfig, {
+  timeoutMs = 240000, dockerCommand = docker, now = () => performance.now(),
+  sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+} = {}) {
+  const deadline = now() + timeoutMs;
+  const remaining = () => {
+    const time = Math.floor(deadline - now());
+    if (time <= 0) die('Gateway Publisher readiness timed out');
+    return time;
+  };
+  while (true) {
+    let gateway;
+    try {
+      gateway = JSON.parse(dockerCommand(
+        ['inspect', '--format', '{{json .State}}', cfg.containers.gateway], remaining()));
+    } catch (error) {
+      if (error instanceof SyntaxError) die('Gateway state inspection did not return JSON');
+      throw error;
+    }
+    if (gateway?.Running !== true) die('Gateway stopped before Publisher readiness');
+    if (gateway.Health && !['starting', 'healthy', 'unhealthy'].includes(gateway.Health.Status)) {
+      die('Gateway healthcheck returned an unexpected status');
+    }
+    if (!gateway.Health || gateway.Health.Status === 'healthy') {
+      const config = readConfig();
+      const result = boardPublisherInspectResult(dockerCommand([
+        'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
+        'snfx-board-publisher', '--runtime', '--json',
+      ], remaining()), config, true);
+      if (result.root !== expectedPath) die('Gateway did not select the staged Publisher source');
+      remaining();
+      if (result.active) return;
+    }
+    sleep(Math.min(1000, remaining()));
+  }
+}
+
+function alignBoardPublisherRelease(cfg, state) {
+  const expectedPath = state.staged.containerPath;
+  const verifyConfig = () => {
+    if (sha256File(state.location.file) !== state.journal.candidateHash
+        || JSON.stringify(publisherConfigMetadata(state.location.file)) !== JSON.stringify(state.originalMetadata)) {
+      die('Gateway startup or reload changed the Publisher config or its metadata');
+    }
+  };
+  verifyConfig();
+  waitForGatewayPublisherReady(cfg, expectedPath, () => {
+    verifyConfig();
+    return JSON.parse(fs.readFileSync(state.location.file, 'utf8'));
+  });
+  verifyConfig();
+  const before = boardPublisherInspectPath(docker([
+    'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
+    'snfx-board-publisher', '--runtime', '--json',
+  ]), JSON.parse(fs.readFileSync(state.location.file, 'utf8')));
+  if (before !== expectedPath) die('Gateway did not select the staged Publisher source');
+  verifyBoardPublisherInstalledFiles(state.files, boardPublisherInstalledManifest(cfg, expectedPath));
+  const receipt = docker([
+    'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'reload', 'snfx-board-publisher', '--json',
+  ], 120000);
+  verifyBoardPublisherReloadReceipt(receipt, `${expectedPath}/index.mjs`);
+  const after = boardPublisherInspectPath(docker([
+    'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
+    'snfx-board-publisher', '--runtime', '--json',
+  ]), JSON.parse(fs.readFileSync(state.location.file, 'utf8')));
+  if (after !== expectedPath) die('Gateway changed the Publisher source after reload');
+  verifyBoardPublisherInstalledFiles(state.files, boardPublisherInstalledManifest(cfg, expectedPath));
+  verifyConfig();
+  atomicJson(state.journalFile, { ...state.journal, status: 'verified' });
+  fsyncFile(state.journalFile);
+  fsyncDirectory(path.dirname(state.journalFile));
+  console.log(boardPublisherAlignmentSummary(state.sourceFileCount, state.files.length));
 }
 
 function atomicJson(file, value) {
@@ -1723,7 +2360,8 @@ function checkTarEntries(file, gzip = true) {
 function extractTarSafely(file, target, { gzip = true, preserveMetadata = false } = {}) {
   const { symlinks } = inspectTarEntries(file, gzip);
   run('tar', [gzip ? '-xzf' : '-xf', file,
-    ...(preserveMetadata ? ['--same-owner', '--same-permissions'] : ['--no-same-owner', '--no-same-permissions']),
+    ...(preserveMetadata ? ['--same-owner', '--same-permissions', '--acls', '--xattrs']
+      : ['--no-same-owner', '--no-same-permissions']),
     '-C', target], { timeout: 900000 });
   for (const member of symlinks) {
     const linkPath = path.join(target, ...member.split('/'));
@@ -1811,6 +2449,13 @@ function deploy(values, lockHeld = false) {
   const checkpointName = values.positional;
   if (!checkpointName) die('Deploy requires an explicit checkpoint name');
 
+  verifyBoardPublisherStockCli(cfg);
+  const publisherLocation = inspectBoardPublisherConfig(cfg);
+  const previousPublisherPath = boardPublisherInspectPath(docker([
+    'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
+    'snfx-board-publisher', '--runtime', '--json',
+  ]), JSON.parse(fs.readFileSync(publisherLocation.file, 'utf8')));
+  assertPublisherMountPaths(publisherLocation, [previousPublisherPath]);
   const appRef = `${cfg.images.appRepository}:v${release.version}`;
   const operatorRef = signed.operator ? `${cfg.images.operatorRepository}:v${release.version}` : null;
   const imageRefs = { app: appRef };
@@ -1819,6 +2464,7 @@ function deploy(values, lockHeld = false) {
   }
 
   let checkpointCompleted = false, checkpointState = null;
+  let publisherState = null;
   let imageSelectionChangeAttempted = false, migrationStarted = false;
   let composeDeploymentStarted = false, verified = false;
   const databaseEnvironmentFile = reviewedDatabaseEnvironment(cfg);
@@ -1838,6 +2484,9 @@ function deploy(values, lockHeld = false) {
       }
       docker(['tag', signed.operator.imageId, operatorRef]);
     }
+    publisherState = prepareBoardPublisherSwitch(cfg, signed.app.imageId, checkpointState,
+      publisherLocation, previousPublisherPath);
+    applyBoardPublisherSwitch(cfg, publisherState);
     imageSelectionChangeAttempted = true;
     persistActiveImageSelection(cfg, imageRefs);
     if (release.migrationRequired) {
@@ -1865,6 +2514,7 @@ function deploy(values, lockHeld = false) {
         die(`${key} container did not start after deployment`);
       }
     }
+    alignBoardPublisherRelease(cfg, publisherState);
     restoreAuxiliaryWriterStates(
       cfg, checkpointState.writerStates, checkpointState.auxiliaryWriterImages);
     verified = true;
@@ -1876,7 +2526,16 @@ function deploy(values, lockHeld = false) {
         catch (error) { console.error(`Unable to stop writers after unverified deployment: ${error.message}`); }
       }
       if (checkpointCompleted) {
-        if (!imageSelectionChangeAttempted && !migrationStarted && !composeDeploymentStarted) {
+        let publisherRecovered = true;
+        if (publisherState) {
+          try { restoreBoardPublisherSwitch(cfg, checkpointState.directory, publisherState); }
+          catch (error) {
+            publisherRecovered = false;
+            console.error(`Publisher checkpoint recovery was not completed: ${error.message}`);
+          }
+        }
+        if (!imageSelectionChangeAttempted && !migrationStarted && !composeDeploymentStarted
+            && publisherRecovered) {
           restoreDatabaseWriterFence(cfg, checkpointState.databaseFence);
           restoreWriterStates(cfg, checkpointState.writerStates,
             docker, checkpointState.auxiliaryWriterImages);
@@ -2048,11 +2707,58 @@ function restoreDryRun(values, lockHeld = false) {
   }
 }
 
+function validatePublisherJournal(journal, location, gatewayImage) {
+  if (!isRecord(journal) || journal.schemaVersion !== 1 || journal.relative !== location.relative
+      || journal.gatewayImage !== gatewayImage || !IMAGE_ID.test(journal.appImage)
+      || !/^[a-f0-9]{64}$/.test(journal.originalHash || '')
+      || !/^[a-f0-9]{64}$/.test(journal.candidateHash || '')
+      || !['prepared', 'verified', 'restored'].includes(journal.status)
+      || typeof journal.previousPath !== 'string' || typeof journal.nextPath !== 'string'
+      || journal.previousPath === journal.nextPath
+      || !journal.previousPath.startsWith(`${location.mountPath}/`)
+      || !journal.nextPath.startsWith(`${location.mountPath}/`)
+      || path.posix.normalize(journal.previousPath) !== journal.previousPath
+      || path.posix.normalize(journal.nextPath) !== journal.nextPath
+      || !journal.nextPath.endsWith('/publisher')) {
+    die('Publisher transaction journal does not match the reviewed checkpoint and Gateway');
+  }
+  assertPublisherMountPaths(location, [journal.previousPath, journal.nextPath]);
+}
+
+function recoverBoardPublisher(values, lockHeld = false) {
+  if (values.yes !== true) die('Publisher recovery requires --yes because it stops writers');
+  const cfg = readConfig(values.config);
+  if (!lockHeld) return withHostLock(cfg, () => recoverBoardPublisher(values, true));
+  const name = values.positional;
+  if (!name || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(name)) {
+    die('Publisher recovery requires an explicit checkpoint name');
+  }
+  const checkpointDir = path.join(cfg.checkpointDir, name);
+  const manifest = loadManifest(checkpointDir);
+  if (manifest.name !== name) die('Publisher recovery checkpoint identity differs');
+  assertCheckpointWriterInventory(manifest, cfg);
+  const journalFile = path.join(checkpointDir, 'publisher-transaction.json');
+  const stat = fs.lstatSync(journalFile);
+  if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0) {
+    die('Publisher recovery journal must be a private regular file');
+  }
+  const journal = JSON.parse(fs.readFileSync(journalFile, 'utf8'));
+  if (typeof journal?.relative !== 'string') die('Publisher checkpoint config path is unsafe');
+  const location = inspectBoardPublisherConfig(cfg, journal.relative);
+  const currentImage = docker(['inspect', '--format', '{{.Image}}', cfg.containers.gateway]);
+  if (currentImage !== manifest.images.gateway) die('Publisher recovery Gateway image differs from the checkpoint');
+  validatePublisherJournal(journal, location, currentImage);
+  stopStack(cfg);
+  restoreBoardPublisherSwitch(cfg, checkpointDir, { journalFile, journal, location });
+  console.log(`Publisher config restored from checkpoint ${name}; writers remain stopped and full deployment recovery may still be required`);
+}
+
 function usage() {
   console.log(`Usage:
   full-checkpoint-deploy checkpoint --config REVIEWED.json --yes NAME
   full-checkpoint-deploy deploy --config REVIEWED.json --manifest FILE --public-key FILE --archive FILE [--operator-archive FILE] --yes NAME
-  full-checkpoint-deploy restore-dry-run --config REVIEWED.json NAME`);
+  full-checkpoint-deploy restore-dry-run --config REVIEWED.json NAME
+  full-checkpoint-deploy recover-publisher --config REVIEWED.json --yes NAME`);
 }
 
 function main() {
@@ -2067,6 +2773,7 @@ function main() {
   }
   if (command === 'deploy') return deploy(values);
   if (command === 'restore-dry-run') return restoreDryRun(values);
+  if (command === 'recover-publisher') return recoverBoardPublisher(values);
   die(`Unknown command: ${command}`);
 }
 
@@ -2099,4 +2806,16 @@ module.exports = {
   lsofArguments, verifyNamedVolumeArchive,
   checkpoint, withHostLock, stopStack, assertContainersStopped, waitHealthy,
   docker,
+  prepareBoardPublisherStage, verifyBoardPublisherPackagingMounts,
+  verifyBoardPublisherReloadReceipt,
+  planBoardPublisherConfig,
+  boardPublisherConfigLocation, inspectBoardPublisherConfig, assertPublisherMountPaths,
+  assertPublisherSymlinkWithinSource, stageBoardPublisherSource, prepareBoardPublisherSwitch, applyBoardPublisherSwitch,
+  restoreBoardPublisherSwitch,
+  validatePublisherJournal, recoverBoardPublisher,
+  alignBoardPublisherRelease, boardPublisherAlignmentSummary, boardPublisherFullManifest,
+  waitForGatewayPublisherReady,
+  boardPublisherInspectPath, boardPublisherInstalledManifest, verifyBoardPublisherInstalledFiles,
+  verifyBoardPublisherCliHelp,
+  verifyBoardPublisherStockCli,
 };

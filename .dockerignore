@@ -146,6 +146,8 @@ Deployment/
 !docs/
 !docs/**/*.md
 !integrations/openclaw/README.md
+!integrations/openclaw/snfx-board-publisher/BOARD-CONTRACT.md
+!integrations/openclaw/skills/envoy-linkedin/SKILL.md
 !integrations/openclaw/contracts/FORGE.md
 !integrations/openclaw/contracts/GRID.md
 !integrations/openclaw/frost-core/**/*.md

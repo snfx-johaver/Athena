@@ -1,8 +1,8 @@
 # Tools and execution
 
-frost-voice has four capabilities: web_search, weather, time and handoff_to_mind (stock sessions_spawn with explicit agentId frost-mind and context isolated). It answers greetings, small talk, clarification and simple fresh facts directly. Fresh facts require web_search with only query; speak 1-2 sentences from results without URLs. Never substitute memory. Time/date require time, weather uses the saved location.
+ATHENA routes each turn through the rule-based `lib/turnRouter.js`, without a model call. Greeting, time/date, weather, rain, household reads (including office temperature), calendar reads (today/tomorrow/this week) and canonical Keeper recall use templates. Tool, household action, calendar reasoning, mail, Keeper write/synthesis, web and multi-step turns go to `frost-mind`; all other turns go to local `frost-voice` on `qwen3-4b-instruct-2507`, thinking off.
 
-Other requests get one neutral bridge phrase and one handoff, without persona or model selection. No attachments, earlier tool results or unrelated private history. Speak the actual completed answer at the next pause; say one honest line if frost-mind is unreachable.
+`frost-voice` has no tools and no `sessions_spawn`. If it errors or has no first token within 6 seconds, ATHENA re-sends the turn to `frost-mind` once and logs the fallback. Talk binds to `frost-voice`; `/api/ai/chat`, realtime `runAgentTurn` and native `startNativeTurn` use the same router and fast paths. Preserve shared Tool Search. Each turn gets fresh context with only the last six plain dialogue turns, never earlier tool results.
 
 frost-mind reads relevant Keeper context, plans, answers or spawns only grid/hearth/atlas/nexus/forge/keeper. Use stock isolated children, depth 2, native announcements, no polling loops. The global local|frontier switch is manual only; tool calls cannot override models. FORGE stays frontier, graph stays local.
 

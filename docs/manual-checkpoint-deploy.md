@@ -241,6 +241,34 @@ byte counts, hashes and exported-image IDs before stopping writers. It creates
 the checkpoint while leaving writers stopped, then runs the disposable restore
 dry-run before loading signed release images. The publisher image identity and
 exported archive identity may differ; it verifies the signed `archive.image`.
+The existing active Board Publisher must be explicitly selected from the
+checkpointed OpenClaw bind mount and the native config must be JSON. The host
+requires GNU `cp` and `tar`, `getfacl`, and `getfattr`. Both the previous and
+new Publisher sources must keep symbolic-link targets inside their source roots.
+The stock Gateway reports its effective config path with `openclaw config file`;
+it must be inside the reviewed bind mount. Other Gateway mounts may coexist
+only when they do not overlap the config file, the selected Publisher source,
+or the newly staged source. A separate nested mount is not captured merely
+because its container destination lies below the config mount.
+The deploy packages the Publisher source from the verified app image without
+app mounts, installs dependencies with `npm ci` from the package lockfile on the
+host, verifies the old source against the checkpoint, and stages the result
+inside the Gateway mount.
+While writers are stopped it validates a same-directory candidate with stock
+OpenClaw, checks its content, owner, mode, ACLs and extended attributes, then
+renames it into place. Gateway startup and reload must preserve the config and
+select the staged source. Before alignment, the deploy waits up to four minutes
+for Gateway health (when a Docker healthcheck exists) and an active Publisher
+runtime; a stopped Gateway, invalid inspection or unresolved diagnostic fails
+the deployment. The complete staged file inventory is checked before and after
+reload. That inventory includes lockfile-installed dependency files;
+it is not wholly sourced from the signed app image. The stock runtime digest is
+not the staged file manifest.
+An informational stock diagnostic that an explicitly configured Publisher
+overrides a global duplicate is accepted only when the configured root and
+reported selected entry agree. Other or ambiguous diagnostics remain blocking.
+The rename is atomic, but the preceding hash and writer checks are not a
+compare-and-swap and cannot exclude an uncooperative concurrent writer.
 It writes the signed app/operator refs into the checkpointed active-image
 selection and verifies that an ordinary Compose config resolves to those refs;
 the selection persists after the script exits. A required migration runs in a
@@ -257,7 +285,18 @@ If selection, migration, HBA verification or deployment fails, the fence
 stays closed and writers remain stopped for manual recovery; no unverified
 operator is started.
 
-There is intentionally no rollback command. The restore dry-run establishes
-that a human has a validated checkpoint available; it never replaces
-production state. Production acceptance and any manual restore remain separate
-operator actions.
+On an interrupted Publisher switch, once any stale host recovery lock has been
+resolved under the operator's reviewed procedure, run:
+
+```bash
+scripts/full-checkpoint-deploy recover-publisher \
+  --config /private/athena/manual-deploy.json --yes NAME
+```
+
+This stops writers and restores only the Publisher config from the named verified
+checkpoint, if its current hash and metadata match the transaction. It refuses to overwrite an unexpected change.
+Recovery identifies the config from the checkpoint journal, so the Gateway may
+already be stopped; the current mount layout must still pass the same path checks.
+Writers remain stopped: this is not a full app, database, or deployment rollback.
+The restore dry-run never replaces production state; full checkpoint recovery
+and production acceptance remain separate operator actions.

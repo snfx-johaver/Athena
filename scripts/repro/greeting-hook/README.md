@@ -82,7 +82,9 @@ retains Tool Search. The probe instruments a temporary plugin copy, not the
 installed runtime.
 
 This is not a production configuration recommendation or a real inference,
-slot-ownership, voice-delegation, ATHENA route, or latency test. The shared
-4B model is also used by `frost-voice`; disabling its tool capability globally
-would threaten its required delegation. No exclusive slot is established by
-the mock's `id_slot` value.
+slot-ownership, voice-delegation, ATHENA route, or latency test.
+> Superseded 20 Dec 2026 by ATHENA per-turn routing (see [AGENTS.md](../../../AGENTS.md)). The statement below records the former voice-delegation assumption.
+
+The shared 4B model is also used by `frost-voice`; disabling its tool capability
+globally would threaten its required delegation. No exclusive slot is
+established by the mock's `id_slot` value.

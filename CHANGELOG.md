@@ -3,6 +3,27 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.14](https://github.com/snfx-johaver/Athena/compare/v5.128.13...v5.128.14) (2026-12-20)
+
+
+### Fixed
+
+* **deploy:** wait for Gateway Publisher readiness ([#869](https://github.com/snfx-johaver/Athena/issues/869)) ([3560923](https://github.com/snfx-johaver/Athena/commit/3560923f135ad2ab9269fd342d0a677c6a9e70a6))
+
+## [5.128.13](https://github.com/snfx-johaver/Athena/compare/v5.128.12...v5.128.13) (2026-12-20)
+
+
+### Fixed
+
+* validate Publisher checkpoint paths and selection ([#868](https://github.com/snfx-johaver/Athena/issues/868)) ([47aaa3e](https://github.com/snfx-johaver/Athena/commit/47aaa3e6bdec165a2611ecb974afd198a657e40e))
+
+## [5.128.12](https://github.com/snfx-johaver/Athena/compare/v5.128.11...v5.128.12) (2026-12-20)
+
+
+### Fixed
+
+* **openclaw:** align Board Publisher with signed releases ([#862](https://github.com/snfx-johaver/Athena/issues/862)) ([7aab192](https://github.com/snfx-johaver/Athena/commit/7aab192afa531a8d2325b19d2053a059a9840c6f))
+
 ## [5.128.11](https://github.com/snfx-johaver/Athena/compare/v5.128.10...v5.128.11) (2026-12-19)
 
 

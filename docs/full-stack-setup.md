@@ -143,10 +143,10 @@ or automatic model eviction/fallback. Its API is
 The roster owner must configure the separate `llama-voice` OpenAI-compatible
 provider at that endpoint and bind `frost-voice` to
 `llama-voice/qwen3-4b-instruct-2507`, thinking off. Keep `frost-mind` on the
-explicit existing local 27B provider/model. Set `talk.agentId` to `frost-voice`,
-grant its stock `sessions_spawn` and `subagents.allowAgents: ["frost-mind"]`,
-and preserve the existing mind-to-six-specialists grants. These native config
-deltas are not applied by this overlay.
+explicit existing local 27B provider/model. Set `talk.agentId` to `frost-voice`;
+do not grant `frost-voice` tools or `sessions_spawn`. Preserve the existing
+mind-to-six-specialists grants. These native config deltas are not applied by
+this overlay.
 
 **Integration gate:** stock subagents inherit the requester's effective tool
 ceiling. A successful spawn-policy hook or `allowAgents` check does not prove
@@ -156,25 +156,34 @@ the installed-stock qualification described under
 observe both child inventories. Do not widen voice/mind tools, add an Athena
 executor, or patch core to work around an inherited-ceiling denial.
 
-Greeting, household and other deterministic fast paths run before model
-dispatch. An unresolved turn enters `runOpenclawConversation` as `frost-voice`
-with a new requester-owned `sessionId` seed for each `reservedRunId`, never a
-borrowed `nativeSession`. Only the last six plain `{role, content}` dialogue
-messages are carried; tool/system/structured or tool-bearing messages are
-excluded. Keeper and work context stay with mind, not voice. Native policy
-permits only an isolated voice-to-mind spawn from the current native voice
-invocation, without model, requester or tool overrides. The native voice
-instructions own the single neutral bridge/handoff; Athena does not dispatch
-a second task or treat acceptance as a completed result.
+ATHENA routes every turn per-turn through `lib/turnRouter.js` using rules and
+no model call. Greeting, time/date, weather, rain, household reads (including
+office temperature), calendar reads (today/tomorrow/this week) and canonical
+Keeper recall are answered by templates without a model. Tool, household
+action, calendar reasoning, mail, Keeper write/synthesis, web and multi-step
+turns go to `frost-mind`; other turns go to `frost-voice`. Every ingress path
+(`/api/ai/chat`, realtime `runAgentTurn`, and native `startNativeTurn`) uses
+the same router and fast paths.
 
-Run `npm run test:voice-split` and `node tests/openclaw-conversation.js` for the
-offline G1 contracts. They do **not** measure GPU residency, cache hits, latency
-or available VRAM. Before deployment, use the existing read-only GPU telemetry
-in an approved non-production environment with both selected models loaded
-and a representative bounded turn. Record used/total memory and headroom on
-the selected GPU, including the 27B context and other resident consumers.
-An offline fixture or model file size is not a capacity measurement; absent
-such evidence, headroom remains unmeasured rather than zero or passed.
+`frost-voice` uses local `qwen3-4b-instruct-2507`, thinking off, with no tools
+and no `sessions_spawn`. If it errors or has no first token within six seconds,
+ATHENA re-sends that turn to `frost-mind` once and logs the fallback. Each turn
+gets a fresh context containing only the last six plain dialogue turns, never
+earlier tool results; preserve shared Tool Search. `frost-mind` uses Keeper
+context, plans and delegates only to GRID, HEARTH, ATLAS, NEXUS, FORGE and
+KEEPER, then combines structured results. Keeper turn proposals are reviewed
+only by Joris, bound to his owner account; frost-mind and dreaming may propose,
+but agents never approve for him. Lasting/security actions still require
+`ask_user` approval.
+
+The former `test:voice-split` and `openclaw-conversation` checks describe the
+superseded voice-delegation contract; they do not validate ATHENA routing.
+Before deployment, use the existing read-only GPU telemetry in an approved
+non-production environment with both selected models loaded and a
+representative bounded turn. Record used/total memory and headroom on the
+selected GPU, including the 27B context and other resident consumers. An
+offline fixture or model file size is not a capacity measurement; absent such
+evidence, headroom remains unmeasured rather than zero or passed.
 
 ### Existing private settings migration
 
