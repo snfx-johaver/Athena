@@ -53,7 +53,7 @@ async function main() {
     assert.match(retired, /Retired: AGENTS\.md is hand-maintained/);
     assert.doesNotMatch(retired, /write_text|write_bytes|os\.replace|\.open\(/);
     assert.match(nativeFiles['FROST.md'], /^# Frost v4$/m);
-    assert.match(nativeFiles['FROST.md'], /Bind Chat and voice to frost-voice only; frost-mind owns delegation/);
+    assert.match(nativeFiles['FROST.md'], /Talk binds to `frost-voice`;/);
     assert(Buffer.byteLength(nativeFiles['AGENTS.md']) < 2200);
     assert.match(nativeFiles['AGENTS.md'], /frost-voice: qwen3-4b-instruct-2507, thinking off/);
     assert.match(nativeFiles['AGENTS.md'], /frost-voice is tool-free/);
