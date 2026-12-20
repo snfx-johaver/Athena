@@ -202,14 +202,17 @@ The existing active Board Publisher must be explicitly selected from the
 checkpointed OpenClaw bind mount and the native config must be JSON. The host
 requires GNU `cp` and `tar`, `getfacl`, and `getfattr`. Both the previous and
 new Publisher sources must keep symbolic-link targets inside their source roots.
-The deploy packages the
-Publisher from the verified app image without app mounts, verifies the old source
-against the checkpoint, and stages the new source inside the Gateway mount.
+The deploy packages the Publisher source from the verified app image without
+app mounts, installs dependencies with `npm ci` from the package lockfile on the
+host, verifies the old source against the checkpoint, and stages the result
+inside the Gateway mount.
 While writers are stopped it validates a same-directory candidate with stock
 OpenClaw, checks its content, owner, mode, ACLs and extended attributes, then
 renames it into place. Gateway startup and reload must preserve the config and
 select the staged source; the complete staged file inventory is checked before
-and after reload. The stock runtime digest is not the app file manifest.
+and after reload. That inventory includes lockfile-installed dependency files;
+it is not wholly sourced from the signed app image. The stock runtime digest is
+not the staged file manifest.
 The rename is atomic, but the preceding hash and writer checks are not a
 compare-and-swap and cannot exclude an uncooperative concurrent writer.
 It writes the signed app/operator refs into the checkpointed active-image

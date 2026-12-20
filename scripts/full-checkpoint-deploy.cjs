@@ -310,7 +310,7 @@ walk(root);files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);process.stdout.
   return receipt.files;
 }
 
-function verifyBoardPublisherInstalledFiles(expectedFiles, actualFiles, expectedLabel = 'signed app release') {
+function verifyBoardPublisherInstalledFiles(expectedFiles, actualFiles, expectedLabel = 'prepared Publisher stage') {
   const canonical = value => JSON.stringify(value);
   if (canonical(expectedFiles) !== canonical(actualFiles)) {
     die(`Board Publisher installed file set, byte counts or SHA-256 hashes differ from the ${expectedLabel}`);
@@ -532,6 +532,7 @@ function prepareBoardPublisherSwitch(cfg, imageId, checkpoint, location, previou
     fsyncFile(journalFile);
     fsyncDirectory(checkpoint.directory);
     return { journalFile, journal, location, candidate, staged, files: prepared.releaseManifest.files,
+      sourceFileCount: prepared.sourceManifest.length,
       originalMetadata: publisherConfigMetadata(location.file) };
   } catch (error) {
     if (staged) fs.rmSync(staged.parent, { recursive: true, force: true });
@@ -569,6 +570,11 @@ function restoreBoardPublisherSwitch(cfg, checkpointDir, state) {
   fsyncDirectory(checkpointDir);
 }
 
+function boardPublisherAlignmentSummary(sourceFileCount, totalEntryCount) {
+  return `Board Publisher release aligned: ${sourceFileCount} signed-image-derived source files and `
+    + `${totalEntryCount} total staged entries (including lockfile-installed dependencies) match`;
+}
+
 function alignBoardPublisherRelease(cfg, state) {
   const expectedPath = state.staged.containerPath;
   const verifyConfig = () => {
@@ -598,7 +604,7 @@ function alignBoardPublisherRelease(cfg, state) {
   atomicJson(state.journalFile, { ...state.journal, status: 'verified' });
   fsyncFile(state.journalFile);
   fsyncDirectory(path.dirname(state.journalFile));
-  console.log(`Board Publisher release aligned: ${state.files.length} files match the signed app image`);
+  console.log(boardPublisherAlignmentSummary(state.sourceFileCount, state.files.length));
 }
 
 function atomicJson(file, value) {
@@ -2681,7 +2687,7 @@ module.exports = {
   assertPublisherSymlinkWithinSource, stageBoardPublisherSource, prepareBoardPublisherSwitch, applyBoardPublisherSwitch,
   restoreBoardPublisherSwitch,
   validatePublisherJournal, recoverBoardPublisher,
-  alignBoardPublisherRelease, boardPublisherFullManifest,
+  alignBoardPublisherRelease, boardPublisherAlignmentSummary, boardPublisherFullManifest,
   boardPublisherInspectPath, boardPublisherInstalledManifest, verifyBoardPublisherInstalledFiles,
   verifyBoardPublisherCliHelp,
   verifyBoardPublisherStockCli,

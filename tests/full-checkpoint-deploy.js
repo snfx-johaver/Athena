@@ -28,11 +28,15 @@ const {
   boardPublisherInspectPath, verifyBoardPublisherInstalledFiles, verifyBoardPublisherCliHelp,
   planBoardPublisherConfig, prepareBoardPublisherStage, verifyBoardPublisherPackagingMounts,
   boardPublisherConfigLocation, assertPublisherSymlinkWithinSource, stageBoardPublisherSource, validatePublisherJournal,
+  boardPublisherAlignmentSummary,
 } = require('../scripts/full-checkpoint-deploy.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-checkpoint-test-'));
 
 assert.throws(() => prepareBoardPublisherStage(temp, 'unsigned-image'), /signed app image identity/);
+assert.equal(boardPublisherAlignmentSummary(4, 7),
+  'Board Publisher release aligned: 4 signed-image-derived source files and 7 total staged entries '
+  + '(including lockfile-installed dependencies) match');
 verifyBoardPublisherPackagingMounts([{ Destination: '/tmp' }]);
 assert.throws(() => verifyBoardPublisherPackagingMounts([{ Destination: '/app/integrations' }]), /shadowing/);
 assert.throws(() => verifyBoardPublisherPackagingMounts([{ Destination: '/' }]), /shadowing/);
@@ -190,14 +194,14 @@ const boardPublisherManifest = boardPublisherFullManifest(boardPublisherManifest
 const staleManifest = boardPublisherManifest.files.map(file => ({ ...file }));
 staleManifest[0].sha256 = 'b'.repeat(64);
 assert.throws(() => verifyBoardPublisherInstalledFiles(boardPublisherManifest.files, staleManifest),
-  /differ from the signed app release/);
+  /differ from the prepared Publisher stage/);
 const extraManifest = [...boardPublisherManifest.files,
   { path: 'unexpected.mjs', kind: 'file', bytes: 1, sha256: 'c'.repeat(64) }];
 assert.throws(() => verifyBoardPublisherInstalledFiles(boardPublisherManifest.files, extraManifest),
-  /differ from the signed app release/);
+  /differ from the prepared Publisher stage/);
 const missingManifest = boardPublisherManifest.files.slice(1);
 assert.throws(() => verifyBoardPublisherInstalledFiles(boardPublisherManifest.files, missingManifest),
-  /differ from the signed app release/);
+  /differ from the prepared Publisher stage/);
 assert.equal(boardPublisherInspectPath(
   '{"plugin":{"id":"snfx-board-publisher","status":"loaded","enabled":true,"activated":true,"imported":true,"source":"/home/node/.openclaw/athena-release/publisher/index.mjs","rootDir":"/home/node/.openclaw/athena-release/publisher","dependencyStatus":{"requiredInstalled":true,"missing":[]}},"gatewayRuntime":{"state":"active"}}'),
   '/home/node/.openclaw/athena-release/publisher');
