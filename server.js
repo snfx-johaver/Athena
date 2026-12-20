@@ -8774,6 +8774,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const greeting = greetingTemplate(messages.at(-1).content);
   const turnRoute = greeting ? { agentId: 'fast-path', route: 'fast-path', reason: 'greeting' }
     : classifyTurn(messages.at(-1).content);
+  const routedAgentId = turnRoute.agentId === 'frost-voice' ? 'frost-voice'
+    : turnRoute.agentId === 'fast-path' ? 'frost-mind' : 'frost-mind';
   const recallTurn = !greeting && shouldRecall(messages.at(-1).content);
   const recallStartedAt = Date.now();
   let recall;
@@ -8906,8 +8908,6 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       keeperContext = buildKeeperRecallWorkContext(recall);
     }
     routePreDispatchMs = Math.max(0, Math.round(Date.now() - preRequestStartedAt));
-    const routedAgentId = turnRoute.agentId === 'frost-voice' ? 'frost-voice'
-      : turnRoute.agentId === 'fast-path' ? 'frost-mind' : 'frost-mind';
     let result = greeting ? { ok: true, text: greeting } : await runOpenclawConversation({
       env: getGatewayEnv(), agentId: routedAgentId, reservedRunId: runId,
       sessionId: `${req.sessionID}:voice:${runId}`, liveRequestKey: req.sessionID,
