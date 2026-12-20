@@ -67,6 +67,8 @@ function chatHandler(run, id) {
     mcpContentChunk: text => `data: ${JSON.stringify({ text })}\n\n`,
     runOpenclawConversation: run,
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
+    classifyTurn: require('../lib/turnRouter').classifyTurn,
+    process: { env: {} },
   });
   assert.equal(typeof handler, 'function');
   return handler;
