@@ -218,6 +218,9 @@ select the staged source; the complete staged file inventory is checked before
 and after reload. That inventory includes lockfile-installed dependency files;
 it is not wholly sourced from the signed app image. The stock runtime digest is
 not the staged file manifest.
+An informational stock diagnostic that an explicitly configured Publisher
+overrides a global duplicate is accepted only when the configured root and
+reported selected entry agree. Other or ambiguous diagnostics remain blocking.
 The rename is atomic, but the preceding hash and writer checks are not a
 compare-and-swap and cannot exclude an uncooperative concurrent writer.
 It writes the signed app/operator refs into the checkpointed active-image

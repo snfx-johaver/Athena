@@ -246,7 +246,7 @@ function verifyBoardPublisherReloadReceipt(text, expectedEntry) {
   return receipt;
 }
 
-function boardPublisherInspectPath(receiptText) {
+function boardPublisherInspectPath(receiptText, config) {
   let receipt;
   try { receipt = JSON.parse(receiptText); }
   catch { die('Board Publisher runtime inspection did not return JSON'); }
@@ -273,15 +273,38 @@ function boardPublisherInspectPath(receiptText) {
       || !/(?:^|\/)(?:publisher|snfx-board-publisher)$/.test(path.posix.normalize(plugin.rootDir))) {
     die('Board Publisher runtime inspection did not identify a safe installed plugin root');
   }
-  if (Array.isArray(receipt.diagnostics)
-      && receipt.diagnostics.some(diagnostic =>
-        diagnostic?.level === 'error'
-        || (diagnostic?.code === 'explicit-config-plugin-selection'
-          && typeof diagnostic.source === 'string'
-          && path.posix.normalize(diagnostic.source) !== path.posix.normalize(plugin.source)))) {
+  const root = path.posix.normalize(plugin.rootDir);
+  const entry = `${root}/index.mjs`;
+  const paths = config?.plugins?.load?.paths;
+  const explicitlySelected = Array.isArray(paths)
+    && paths.every(item => typeof item === 'string' && path.posix.isAbsolute(item)
+      && path.posix.normalize(item) === item
+      && (item === root || (item !== '/' && !root.startsWith(`${item}/`) && !item.startsWith(`${root}/`))))
+    && paths.filter(item => item === root).length === 1;
+  if ((receipt.diagnostics !== undefined && !Array.isArray(receipt.diagnostics))
+      || (Array.isArray(receipt.diagnostics) && receipt.diagnostics.length > 1)
+      || (receipt.diagnostics || []).some(diagnostic =>
+        !isRecord(diagnostic)
+        || diagnostic.level !== 'info'
+        || diagnostic.code !== 'explicit-config-plugin-selection'
+        || diagnostic.pluginId !== 'snfx-board-publisher'
+        || !explicitlySelected
+        || plugin.source !== entry
+        || typeof diagnostic.source !== 'string'
+        || !path.posix.isAbsolute(diagnostic.source)
+        || path.posix.normalize(diagnostic.source) !== diagnostic.source
+        || diagnostic.source === entry
+        || diagnostic.source === root
+        || diagnostic.source.startsWith(`${root}/`)
+        || root.startsWith(`${diagnostic.source}/`)
+        || paths.some(item => item !== root && path.posix.isAbsolute(item)
+          && (diagnostic.source === path.posix.normalize(item)
+            || diagnostic.source.startsWith(`${path.posix.normalize(item)}/`)))
+        || diagnostic.message !== 'duplicate plugin id resolved by explicit config-selected plugin; '
+          + `global plugin will be overridden by config plugin (${entry})`)) {
     die('Board Publisher runtime inspection reports an unresolved plugin selection or load error');
   }
-  return path.posix.normalize(plugin.rootDir);
+  return root;
 }
 
 function boardPublisherInstalledManifest(cfg, installedPath) {
@@ -636,7 +659,7 @@ function alignBoardPublisherRelease(cfg, state) {
   const before = boardPublisherInspectPath(docker([
     'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
     'snfx-board-publisher', '--runtime', '--json',
-  ]));
+  ]), JSON.parse(fs.readFileSync(state.location.file, 'utf8')));
   if (before !== expectedPath) die('Gateway did not select the staged Publisher source');
   verifyBoardPublisherInstalledFiles(state.files, boardPublisherInstalledManifest(cfg, expectedPath));
   const receipt = docker([
@@ -646,7 +669,7 @@ function alignBoardPublisherRelease(cfg, state) {
   const after = boardPublisherInspectPath(docker([
     'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
     'snfx-board-publisher', '--runtime', '--json',
-  ]));
+  ]), JSON.parse(fs.readFileSync(state.location.file, 'utf8')));
   if (after !== expectedPath) die('Gateway changed the Publisher source after reload');
   verifyBoardPublisherInstalledFiles(state.files, boardPublisherInstalledManifest(cfg, expectedPath));
   verifyConfig();
@@ -2382,7 +2405,7 @@ function deploy(values, lockHeld = false) {
   const previousPublisherPath = boardPublisherInspectPath(docker([
     'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
     'snfx-board-publisher', '--runtime', '--json',
-  ]));
+  ]), JSON.parse(fs.readFileSync(publisherLocation.file, 'utf8')));
   assertPublisherMountPaths(publisherLocation, [previousPublisherPath]);
   const appRef = `${cfg.images.appRepository}:v${release.version}`;
   const operatorRef = signed.operator ? `${cfg.images.operatorRepository}:v${release.version}` : null;

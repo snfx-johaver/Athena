@@ -233,6 +233,46 @@ assert.throws(() => boardPublisherInspectPath(
 assert.throws(() => boardPublisherInspectPath(
   '{"plugin":{"id":"snfx-board-publisher","status":"loaded","enabled":true,"activated":true,"imported":true,"source":"/home/node/.openclaw/athena-release/publisher/index.mjs","rootDir":"/home/node/.openclaw/athena-release/publisher","dependencyStatus":{"requiredInstalled":true,"missing":[]}},"gatewayRuntime":{"state":"inactive"}}'),
   /active Gateway runtime/);
+const selectedRoot = '/home/node/.openclaw/athena-release/publisher';
+const selectedEntry = `${selectedRoot}/index.mjs`;
+const selectedConfig = { plugins: { load: { paths: [selectedRoot] } } };
+const suppressedDiagnostic = {
+  level: 'info', code: 'explicit-config-plugin-selection', pluginId: 'snfx-board-publisher',
+  source: '/home/node/.openclaw/extensions/snfx-board-publisher/index.mjs',
+  message: 'duplicate plugin id resolved by explicit config-selected plugin; '
+    + `global plugin will be overridden by config plugin (${selectedEntry})`,
+};
+const selectionReceipt = {
+  plugin: { id: 'snfx-board-publisher', status: 'loaded', enabled: true, activated: true,
+    imported: true, source: selectedEntry, rootDir: selectedRoot,
+    dependencyStatus: { requiredInstalled: true, missing: [] } },
+  gatewayRuntime: { state: 'active' }, diagnostics: [suppressedDiagnostic],
+};
+const inspectSelection = (receipt, config = selectedConfig) => boardPublisherInspectPath(JSON.stringify(receipt), config);
+assert.equal(inspectSelection(selectionReceipt), selectedRoot);
+for (const diagnostic of [
+  { ...suppressedDiagnostic, level: 'error' },
+  { ...suppressedDiagnostic, level: 'warn' },
+  { ...suppressedDiagnostic, code: 'unexpected' },
+  { ...suppressedDiagnostic, pluginId: 'other' },
+  { ...suppressedDiagnostic, source: selectedEntry },
+  { ...suppressedDiagnostic, source: 'relative/index.mjs' },
+  { ...suppressedDiagnostic, message: 'unexpected diagnostic' },
+  { ...suppressedDiagnostic, message: suppressedDiagnostic.message.replace(selectedEntry, '/other/index.mjs') },
+]) {
+  assert.throws(() => inspectSelection({ ...selectionReceipt, diagnostics: [diagnostic] }), /unresolved/);
+}
+assert.throws(() => inspectSelection({ ...selectionReceipt, diagnostics: [suppressedDiagnostic, suppressedDiagnostic] }),
+  /unresolved/);
+assert.throws(() => inspectSelection({ ...selectionReceipt, diagnostics: {} }), /unresolved/);
+for (const paths of [[], [selectedRoot, selectedRoot], [`${selectedRoot}/..`, selectedRoot],
+  [selectedRoot, '/home/node/.openclaw/extensions'], [selectedRoot, '/'],
+  [selectedRoot, '/home/node/.openclaw'], [selectedRoot, `${selectedRoot}/child`],
+  [selectedRoot, 'relative']]) {
+  assert.throws(() => inspectSelection(selectionReceipt, { plugins: { load: { paths } } }), /unresolved/);
+}
+assert.throws(() => inspectSelection({ ...selectionReceipt,
+  plugin: { ...selectionReceipt.plugin, source: `${selectedRoot}/other.mjs` } }), /unresolved/);
 
 function tar(args) {
   execFileSync('tar', args, { stdio: 'pipe', timeout: 30000 });
