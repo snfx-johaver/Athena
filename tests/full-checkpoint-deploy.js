@@ -27,7 +27,8 @@ const {
   verifyBoardPublisherReloadReceipt, boardPublisherFullManifest,
   boardPublisherInspectPath, verifyBoardPublisherInstalledFiles, verifyBoardPublisherCliHelp,
   planBoardPublisherConfig, prepareBoardPublisherStage, verifyBoardPublisherPackagingMounts,
-  boardPublisherConfigLocation, assertPublisherSymlinkWithinSource, stageBoardPublisherSource, validatePublisherJournal,
+  boardPublisherConfigLocation, assertPublisherMountPaths, assertPublisherSymlinkWithinSource,
+  stageBoardPublisherSource, validatePublisherJournal,
   boardPublisherAlignmentSummary,
 } = require('../scripts/full-checkpoint-deploy.cjs');
 
@@ -90,25 +91,44 @@ assert.throws(() => planBoardPublisherConfig({
 assert.throws(() => planBoardPublisherConfig(originalPublisherConfig, '/old/publisher', '/new/../new/publisher'),
   /distinct absolute paths/);
 const gatewayConfigMount = { Type: 'bind', RW: true, Source: 'config-root', Destination: '/home/node/.openclaw' };
-assert.deepEqual(boardPublisherConfigLocation('config-root', [gatewayConfigMount], { HOME: '/home/node' }),
-  { mountPath: '/home/node/.openclaw', relative: 'openclaw.json' });
-assert.throws(() => boardPublisherConfigLocation('config-root', [
-  gatewayConfigMount, { Type: 'bind', RW: true, Source: 'other', Destination: '/home/node/.openclaw/plugins' },
-], { HOME: '/home/node' }), /shadowed/);
+const configPath = '/home/node/.openclaw/openclaw.json';
+const nestedWorkspace = { Type: 'bind', RW: true, Source: 'other', Destination: '/home/node/.openclaw/workspace' };
+const safeLocation = boardPublisherConfigLocation('config-root', [gatewayConfigMount, nestedWorkspace], configPath);
+assert.deepEqual(safeLocation, { mountPath: '/home/node/.openclaw', relative: 'openclaw.json',
+  otherMounts: ['/home/node/.openclaw/workspace'] });
+const oldSource = '/home/node/.openclaw/plugins/publisher';
+const newSource = '/home/node/.openclaw/.athena-publisher-test/publisher';
+assert.doesNotThrow(() => assertPublisherMountPaths(safeLocation, [oldSource, newSource]));
+for (const target of [configPath, oldSource, newSource]) {
+  for (const destination of [target, path.posix.dirname(target), `${target}/child`]) {
+    const mount = { Type: 'bind', RW: true, Source: 'other', Destination: destination };
+    if (target === configPath) {
+      assert.throws(() => boardPublisherConfigLocation('config-root', [gatewayConfigMount, mount], configPath),
+        /shadowed/);
+    } else {
+      const location = boardPublisherConfigLocation('config-root', [gatewayConfigMount, mount], configPath);
+      assert.throws(() => assertPublisherMountPaths(location, [target]), /shadowed/);
+    }
+  }
+}
 assert.throws(() => boardPublisherConfigLocation('config-root', [gatewayConfigMount],
-  { OPENCLAW_CONFIG_PATH: '/other/openclaw.json' }), /not inside/);
+  '/other/openclaw.json'), /not inside/);
 const gatewayImage = `sha256:${'a'.repeat(64)}`;
 const publisherJournal = {
   schemaVersion: 1, relative: 'openclaw.json', previousPath: '/home/node/.openclaw/old/publisher',
   nextPath: '/home/node/.openclaw/new/publisher', originalHash: 'b'.repeat(64),
   candidateHash: 'c'.repeat(64), gatewayImage, appImage: `sha256:${'d'.repeat(64)}`, status: 'prepared',
 };
-const publisherLocation = { relative: 'openclaw.json', mountPath: '/home/node/.openclaw' };
+const publisherLocation = safeLocation;
 validatePublisherJournal(publisherJournal, publisherLocation, gatewayImage);
 assert.throws(() => validatePublisherJournal({ ...publisherJournal, relative: '../outside' },
   publisherLocation, gatewayImage), /does not match/);
 assert.throws(() => validatePublisherJournal({ ...publisherJournal, gatewayImage: `sha256:${'e'.repeat(64)}` },
   publisherLocation, gatewayImage), /does not match/);
+for (const shadowed of [publisherJournal.previousPath, publisherJournal.nextPath]) {
+  assert.throws(() => validatePublisherJournal(publisherJournal,
+    { ...publisherLocation, otherMounts: [`${shadowed}/nested`] }, gatewayImage), /shadowed/);
+}
 
 if (process.platform === 'linux'
     && ['cp', 'getfacl', 'setfacl', 'getfattr', 'setfattr'].every(command =>
@@ -172,7 +192,9 @@ if (process.platform === 'linux'
   fs.symlinkSync('index.mjs', path.join(packageDir, 'entry.mjs'));
   assertPublisherSymlinkWithinSource(path.join(packageDir, 'entry.mjs'), fs.realpathSync(packageDir));
   const prepared = { stage: packageDir, releaseManifest: boardPublisherFullManifest(packageDir) };
-  const location = { file: config, configDir: root, mountPath: '/fixture/.openclaw' };
+  const location = { file: config, configDir: root, mountPath: '/fixture/.openclaw', otherMounts: [] };
+  assert.throws(() => stageBoardPublisherSource(prepared,
+    { ...location, otherMounts: ['/fixture/.openclaw'] }), /shadowed/);
   const staged = stageBoardPublisherSource(prepared, location);
   verifyBoardPublisherInstalledFiles(prepared.releaseManifest.files, boardPublisherFullManifest(staged.stage).files);
   assert.ok(staged.containerPath.endsWith('/publisher'));
@@ -211,6 +233,46 @@ assert.throws(() => boardPublisherInspectPath(
 assert.throws(() => boardPublisherInspectPath(
   '{"plugin":{"id":"snfx-board-publisher","status":"loaded","enabled":true,"activated":true,"imported":true,"source":"/home/node/.openclaw/athena-release/publisher/index.mjs","rootDir":"/home/node/.openclaw/athena-release/publisher","dependencyStatus":{"requiredInstalled":true,"missing":[]}},"gatewayRuntime":{"state":"inactive"}}'),
   /active Gateway runtime/);
+const selectedRoot = '/home/node/.openclaw/athena-release/publisher';
+const selectedEntry = `${selectedRoot}/index.mjs`;
+const selectedConfig = { plugins: { load: { paths: [selectedRoot] } } };
+const suppressedDiagnostic = {
+  level: 'info', code: 'explicit-config-plugin-selection', pluginId: 'snfx-board-publisher',
+  source: '/home/node/.openclaw/extensions/snfx-board-publisher/index.mjs',
+  message: 'duplicate plugin id resolved by explicit config-selected plugin; '
+    + `global plugin will be overridden by config plugin (${selectedEntry})`,
+};
+const selectionReceipt = {
+  plugin: { id: 'snfx-board-publisher', status: 'loaded', enabled: true, activated: true,
+    imported: true, source: selectedEntry, rootDir: selectedRoot,
+    dependencyStatus: { requiredInstalled: true, missing: [] } },
+  gatewayRuntime: { state: 'active' }, diagnostics: [suppressedDiagnostic],
+};
+const inspectSelection = (receipt, config = selectedConfig) => boardPublisherInspectPath(JSON.stringify(receipt), config);
+assert.equal(inspectSelection(selectionReceipt), selectedRoot);
+for (const diagnostic of [
+  { ...suppressedDiagnostic, level: 'error' },
+  { ...suppressedDiagnostic, level: 'warn' },
+  { ...suppressedDiagnostic, code: 'unexpected' },
+  { ...suppressedDiagnostic, pluginId: 'other' },
+  { ...suppressedDiagnostic, source: selectedEntry },
+  { ...suppressedDiagnostic, source: 'relative/index.mjs' },
+  { ...suppressedDiagnostic, message: 'unexpected diagnostic' },
+  { ...suppressedDiagnostic, message: suppressedDiagnostic.message.replace(selectedEntry, '/other/index.mjs') },
+]) {
+  assert.throws(() => inspectSelection({ ...selectionReceipt, diagnostics: [diagnostic] }), /unresolved/);
+}
+assert.throws(() => inspectSelection({ ...selectionReceipt, diagnostics: [suppressedDiagnostic, suppressedDiagnostic] }),
+  /unresolved/);
+assert.throws(() => inspectSelection({ ...selectionReceipt, diagnostics: {} }), /unresolved/);
+for (const paths of [[], [selectedRoot, selectedRoot], [`${selectedRoot}/..`, selectedRoot],
+  [selectedRoot, '/home/node/.openclaw/extensions'], [selectedRoot, '/'],
+  [selectedRoot, '/home/node/.openclaw'], [selectedRoot, `${selectedRoot}/child`],
+  [selectedRoot, 'relative']]) {
+  assert.throws(() => inspectSelection(selectionReceipt, { plugins: { load: { paths } } }), /unresolved/);
+}
+assert.throws(() => inspectSelection({ ...selectionReceipt,
+  plugin: { ...selectionReceipt.plugin, source: `${selectedRoot}/other.mjs` } }), /unresolved/);
 
 function tar(args) {
   execFileSync('tar', args, { stdio: 'pipe', timeout: 30000 });

@@ -246,7 +246,7 @@ function verifyBoardPublisherReloadReceipt(text, expectedEntry) {
   return receipt;
 }
 
-function boardPublisherInspectPath(receiptText) {
+function boardPublisherInspectPath(receiptText, config) {
   let receipt;
   try { receipt = JSON.parse(receiptText); }
   catch { die('Board Publisher runtime inspection did not return JSON'); }
@@ -273,15 +273,38 @@ function boardPublisherInspectPath(receiptText) {
       || !/(?:^|\/)(?:publisher|snfx-board-publisher)$/.test(path.posix.normalize(plugin.rootDir))) {
     die('Board Publisher runtime inspection did not identify a safe installed plugin root');
   }
-  if (Array.isArray(receipt.diagnostics)
-      && receipt.diagnostics.some(diagnostic =>
-        diagnostic?.level === 'error'
-        || (diagnostic?.code === 'explicit-config-plugin-selection'
-          && typeof diagnostic.source === 'string'
-          && path.posix.normalize(diagnostic.source) !== path.posix.normalize(plugin.source)))) {
+  const root = path.posix.normalize(plugin.rootDir);
+  const entry = `${root}/index.mjs`;
+  const paths = config?.plugins?.load?.paths;
+  const explicitlySelected = Array.isArray(paths)
+    && paths.every(item => typeof item === 'string' && path.posix.isAbsolute(item)
+      && path.posix.normalize(item) === item
+      && (item === root || (item !== '/' && !root.startsWith(`${item}/`) && !item.startsWith(`${root}/`))))
+    && paths.filter(item => item === root).length === 1;
+  if ((receipt.diagnostics !== undefined && !Array.isArray(receipt.diagnostics))
+      || (Array.isArray(receipt.diagnostics) && receipt.diagnostics.length > 1)
+      || (receipt.diagnostics || []).some(diagnostic =>
+        !isRecord(diagnostic)
+        || diagnostic.level !== 'info'
+        || diagnostic.code !== 'explicit-config-plugin-selection'
+        || diagnostic.pluginId !== 'snfx-board-publisher'
+        || !explicitlySelected
+        || plugin.source !== entry
+        || typeof diagnostic.source !== 'string'
+        || !path.posix.isAbsolute(diagnostic.source)
+        || path.posix.normalize(diagnostic.source) !== diagnostic.source
+        || diagnostic.source === entry
+        || diagnostic.source === root
+        || diagnostic.source.startsWith(`${root}/`)
+        || root.startsWith(`${diagnostic.source}/`)
+        || paths.some(item => item !== root && path.posix.isAbsolute(item)
+          && (diagnostic.source === path.posix.normalize(item)
+            || diagnostic.source.startsWith(`${path.posix.normalize(item)}/`)))
+        || diagnostic.message !== 'duplicate plugin id resolved by explicit config-selected plugin; '
+          + `global plugin will be overridden by config plugin (${entry})`)) {
     die('Board Publisher runtime inspection reports an unresolved plugin selection or load error');
   }
-  return path.posix.normalize(plugin.rootDir);
+  return root;
 }
 
 function boardPublisherInstalledManifest(cfg, installedPath) {
@@ -338,7 +361,21 @@ function verifyBoardPublisherStockCli(cfg) {
   }
 }
 
-function boardPublisherConfigLocation(configDir, mounts, env) {
+function assertPublisherMountPaths(location, paths) {
+  if (!Array.isArray(location.otherMounts) || !Array.isArray(paths)
+      || paths.some(item => typeof item !== 'string' || !path.posix.isAbsolute(item)
+        || path.posix.normalize(item) !== item || !item.startsWith(`${location.mountPath}/`))) {
+    die('Publisher Gateway paths or mount inventory are invalid');
+  }
+  for (const mount of location.otherMounts) {
+    if (paths.some(item => item === mount || item.startsWith(`${mount}/`)
+        || mount.startsWith(`${item}/`) || mount === '/')) {
+      die('Publisher Gateway path is shadowed by another mount');
+    }
+  }
+}
+
+function boardPublisherConfigLocation(configDir, mounts, configPath) {
   if (!Array.isArray(mounts) || mounts.some(mount =>
     !mount || typeof mount.Destination !== 'string'
       || !path.posix.isAbsolute(mount.Destination)
@@ -352,15 +389,9 @@ function boardPublisherConfigLocation(configDir, mounts, env) {
     die('Publisher requires one exact writable Gateway config bind mount');
   }
   const mountPath = path.posix.normalize(matching[0].Destination);
-  if (mountPath === '/' || mounts.some(mount => mount !== matching[0]
-      && typeof mount.Destination === 'string'
-      && (mount.Destination === mountPath || mount.Destination.startsWith(`${mountPath}/`)))) {
+  if (mountPath === '/') {
     die('Publisher Gateway config mount is shadowed or unsafe');
   }
-  const stateDir = env.OPENCLAW_STATE_DIR
-    || (typeof env.HOME === 'string' && path.posix.join(env.HOME, '.openclaw'));
-  const configPath = env.OPENCLAW_CONFIG_PATH
-    || (typeof stateDir === 'string' && path.posix.join(stateDir, 'openclaw.json'));
   if (typeof configPath !== 'string' || path.posix.normalize(configPath) !== configPath
       || !configPath.startsWith(`${mountPath}/`)) {
     die('Publisher Gateway config path is not inside the reviewed config mount');
@@ -369,11 +400,24 @@ function boardPublisherConfigLocation(configDir, mounts, env) {
   if (!relative || relative.startsWith('../') || path.posix.isAbsolute(relative)) {
     die('Publisher Gateway config path is unsafe');
   }
-  return { mountPath, relative };
+  const location = {
+    mountPath, relative,
+    otherMounts: mounts.filter(mount => mount !== matching[0]).map(mount => mount.Destination),
+  };
+  assertPublisherMountPaths(location, [configPath]);
+  return location;
 }
 
-function inspectBoardPublisherConfig(cfg) {
+function inspectBoardPublisherMounts(cfg) {
   const mounts = inspectMounts(cfg.containers.gateway);
+  return mounts.map(mount => ({
+    ...mount,
+    Source: mount.Type === 'bind' ? fs.realpathSync(mount.Source) : mount.Source,
+  }));
+}
+
+function inspectBoardPublisherConfig(cfg, checkpointRelative) {
+  const mounts = inspectBoardPublisherMounts(cfg);
   const rawEnv = JSON.parse(docker(['inspect', '--format', '{{json .Config.Env}}', cfg.containers.gateway]));
   if (!Array.isArray(rawEnv)) die('Cannot inspect Gateway configuration environment');
   const env = {};
@@ -387,10 +431,31 @@ function inspectBoardPublisherConfig(cfg) {
     env[key] = entry.slice(split + 1);
   }
   const configDir = fs.realpathSync(cfg.openclawConfigDir);
-  const location = boardPublisherConfigLocation(configDir, mounts.map(mount => ({
-    ...mount,
-    Source: mount.Type === 'bind' ? fs.realpathSync(mount.Source) : mount.Source,
-  })), env);
+  let configPath;
+  if (checkpointRelative !== undefined) {
+    if (typeof checkpointRelative !== 'string' || !checkpointRelative
+        || path.posix.isAbsolute(checkpointRelative)
+        || checkpointRelative.split('/').some(part => !part || part === '.' || part === '..')) {
+      die('Publisher checkpoint config path is unsafe');
+    }
+    const matches = mounts.filter(mount => mount.Type === 'bind' && mount.RW && mount.Source === configDir);
+    if (matches.length !== 1) die('Publisher requires one exact writable Gateway config bind mount');
+    configPath = path.posix.join(matches[0].Destination, checkpointRelative);
+    const stateDir = env.OPENCLAW_STATE_DIR
+      || (env.HOME && path.posix.join(env.HOME, '.openclaw'));
+    const configuredPath = env.OPENCLAW_CONFIG_PATH
+      || (stateDir && path.posix.join(stateDir, 'openclaw.json'));
+    if (configuredPath && configuredPath !== configPath) die('Publisher Gateway config path changed');
+    const running = docker(['inspect', '--format', '{{.State.Running}}', cfg.containers.gateway]);
+    if (running !== 'true' && running !== 'false') die('Cannot inspect Gateway running state');
+    if (running === 'true'
+        && docker(['exec', cfg.containers.gateway, 'openclaw', 'config', 'file'], 30000) !== configPath) {
+      die('Publisher Gateway config path changed');
+    }
+  } else {
+    configPath = docker(['exec', cfg.containers.gateway, 'openclaw', 'config', 'file'], 30000);
+  }
+  const location = boardPublisherConfigLocation(configDir, mounts, configPath);
   const file = path.join(configDir, ...location.relative.split('/'));
   if (fs.realpathSync(file) !== file) die('Publisher config path must not use symbolic links');
   publisherConfigMetadata(file);
@@ -410,6 +475,8 @@ function stageBoardPublisherSource(prepared, location) {
   const name = `.athena-publisher-${crypto.randomUUID()}`;
   const parent = path.join(location.configDir, name);
   const stage = path.join(parent, 'publisher');
+  const containerPath = path.posix.join(location.mountPath, name, 'publisher');
+  assertPublisherMountPaths(location, [containerPath]);
   fs.mkdirSync(parent, { mode: 0o755 });
   let complete = false;
   try {
@@ -443,7 +510,7 @@ function stageBoardPublisherSource(prepared, location) {
     fsyncDirectory(location.configDir);
     verifyBoardPublisherInstalledFiles(prepared.releaseManifest.files, boardPublisherFullManifest(stage).files);
     complete = true;
-    return { parent, stage, containerPath: path.posix.join(location.mountPath, name, 'publisher') };
+    return { parent, stage, containerPath };
   } finally {
     if (!complete) fs.rmSync(parent, { recursive: true, force: true });
   }
@@ -486,6 +553,11 @@ function withPublisherCheckpointFile(checkpointDir, relative, action) {
 
 function prepareBoardPublisherSwitch(cfg, imageId, checkpoint, location, previousPath) {
   checkPublisherWritersStopped(cfg);
+  const freshLocation = boardPublisherConfigLocation(location.configDir, inspectBoardPublisherMounts(cfg),
+    path.posix.join(location.mountPath, location.relative));
+  if (freshLocation.mountPath !== location.mountPath) die('Publisher Gateway config mount changed');
+  location = { ...location, ...freshLocation };
+  assertPublisherMountPaths(location, [previousPath]);
   const original = fs.readFileSync(location.file);
   const originalHash = crypto.createHash('sha256').update(original).digest('hex');
   let config;
@@ -587,7 +659,7 @@ function alignBoardPublisherRelease(cfg, state) {
   const before = boardPublisherInspectPath(docker([
     'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
     'snfx-board-publisher', '--runtime', '--json',
-  ]));
+  ]), JSON.parse(fs.readFileSync(state.location.file, 'utf8')));
   if (before !== expectedPath) die('Gateway did not select the staged Publisher source');
   verifyBoardPublisherInstalledFiles(state.files, boardPublisherInstalledManifest(cfg, expectedPath));
   const receipt = docker([
@@ -597,7 +669,7 @@ function alignBoardPublisherRelease(cfg, state) {
   const after = boardPublisherInspectPath(docker([
     'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
     'snfx-board-publisher', '--runtime', '--json',
-  ]));
+  ]), JSON.parse(fs.readFileSync(state.location.file, 'utf8')));
   if (after !== expectedPath) die('Gateway changed the Publisher source after reload');
   verifyBoardPublisherInstalledFiles(state.files, boardPublisherInstalledManifest(cfg, expectedPath));
   verifyConfig();
@@ -2333,7 +2405,8 @@ function deploy(values, lockHeld = false) {
   const previousPublisherPath = boardPublisherInspectPath(docker([
     'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
     'snfx-board-publisher', '--runtime', '--json',
-  ]));
+  ]), JSON.parse(fs.readFileSync(publisherLocation.file, 'utf8')));
+  assertPublisherMountPaths(publisherLocation, [previousPublisherPath]);
   const appRef = `${cfg.images.appRepository}:v${release.version}`;
   const operatorRef = signed.operator ? `${cfg.images.operatorRepository}:v${release.version}` : null;
   const imageRefs = { app: appRef };
@@ -2600,6 +2673,7 @@ function validatePublisherJournal(journal, location, gatewayImage) {
       || !journal.nextPath.endsWith('/publisher')) {
     die('Publisher transaction journal does not match the reviewed checkpoint and Gateway');
   }
+  assertPublisherMountPaths(location, [journal.previousPath, journal.nextPath]);
 }
 
 function recoverBoardPublisher(values, lockHeld = false) {
@@ -2620,7 +2694,8 @@ function recoverBoardPublisher(values, lockHeld = false) {
     die('Publisher recovery journal must be a private regular file');
   }
   const journal = JSON.parse(fs.readFileSync(journalFile, 'utf8'));
-  const location = inspectBoardPublisherConfig(cfg);
+  if (typeof journal?.relative !== 'string') die('Publisher checkpoint config path is unsafe');
+  const location = inspectBoardPublisherConfig(cfg, journal.relative);
   const currentImage = docker(['inspect', '--format', '{{.Image}}', cfg.containers.gateway]);
   if (currentImage !== manifest.images.gateway) die('Publisher recovery Gateway image differs from the checkpoint');
   validatePublisherJournal(journal, location, currentImage);
@@ -2683,7 +2758,7 @@ module.exports = {
   prepareBoardPublisherStage, verifyBoardPublisherPackagingMounts,
   verifyBoardPublisherReloadReceipt,
   planBoardPublisherConfig,
-  boardPublisherConfigLocation, inspectBoardPublisherConfig,
+  boardPublisherConfigLocation, inspectBoardPublisherConfig, assertPublisherMountPaths,
   assertPublisherSymlinkWithinSource, stageBoardPublisherSource, prepareBoardPublisherSwitch, applyBoardPublisherSwitch,
   restoreBoardPublisherSwitch,
   validatePublisherJournal, recoverBoardPublisher,
