@@ -247,22 +247,21 @@ function verifyBoardPublisherReloadReceipt(text, expectedEntry) {
   return receipt;
 }
 
-function boardPublisherInspectResult(receiptText, config, allowInactive = false) {
+function boardPublisherInspectResult(receiptText, config) {
   let receipt;
   try { receipt = JSON.parse(receiptText); }
   catch { die('Board Publisher runtime inspection did not return JSON'); }
   const plugin = receipt?.plugin;
   const active = receipt?.gatewayRuntime?.state === 'active';
-  const inactive = allowInactive && receipt?.gatewayRuntime?.state === 'inactive';
   if (!plugin || typeof plugin !== 'object'
       || plugin.id !== 'snfx-board-publisher'
       || plugin.status !== 'loaded'
       || plugin.enabled !== true
-      || (plugin.activated !== true && !(inactive && plugin.activated === false))
+      || plugin.activated !== true
       || plugin.imported !== true) {
     die('Board Publisher runtime inspection is not positively loaded and active');
   }
-  if (!active && !inactive) {
+  if (!active) {
     die('Board Publisher runtime inspection does not report an active Gateway runtime');
   }
   if (plugin.dependencyStatus?.requiredInstalled !== true
@@ -657,6 +656,7 @@ function boardPublisherAlignmentSummary(sourceFileCount, totalEntryCount) {
 function waitForGatewayPublisherReady(cfg, expectedPath, readConfig, {
   timeoutMs = 240000, dockerCommand = docker, now = () => performance.now(),
   sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+  onInspection = () => {},
 } = {}) {
   const deadline = now() + timeoutMs;
   const remaining = () => {
@@ -679,19 +679,27 @@ function waitForGatewayPublisherReady(cfg, expectedPath, readConfig, {
     }
     if (!gateway.Health || gateway.Health.Status === 'healthy') {
       const config = readConfig();
-      const result = boardPublisherInspectResult(dockerCommand([
+      onInspection(undefined);
+      const receiptText = dockerCommand([
         'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
         'snfx-board-publisher', '--runtime', '--json',
-      ], remaining()), config, true);
-      if (result.root !== expectedPath) die('Gateway did not select the staged Publisher source');
-      remaining();
-      if (result.active) return;
+      ], remaining());
+      let receipt;
+      try { receipt = JSON.parse(receiptText); }
+      catch { die('Board Publisher runtime inspection did not return JSON'); }
+      onInspection(receipt);
+      if (receipt?.gatewayRuntime?.state === 'active') {
+        const result = boardPublisherInspectResult(receiptText, config);
+        if (result.root !== expectedPath) die('Gateway did not select the staged Publisher source');
+        remaining();
+        return;
+      }
     }
     sleep(Math.min(1000, remaining()));
   }
 }
 
-function alignBoardPublisherRelease(cfg, state) {
+function alignBoardPublisherRelease(cfg, state, onInspection = () => {}) {
   const expectedPath = state.staged.containerPath;
   const verifyConfig = () => {
     if (sha256File(state.location.file) !== state.journal.candidateHash
@@ -703,22 +711,34 @@ function alignBoardPublisherRelease(cfg, state) {
   waitForGatewayPublisherReady(cfg, expectedPath, () => {
     verifyConfig();
     return JSON.parse(fs.readFileSync(state.location.file, 'utf8'));
-  });
+  }, { onInspection });
   verifyConfig();
-  const before = boardPublisherInspectPath(docker([
+  onInspection(undefined);
+  const beforeText = docker([
     'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
     'snfx-board-publisher', '--runtime', '--json',
-  ]), JSON.parse(fs.readFileSync(state.location.file, 'utf8')));
+  ]);
+  let beforeReceipt;
+  try { beforeReceipt = JSON.parse(beforeText); }
+  catch { die('Board Publisher runtime inspection did not return JSON'); }
+  onInspection(beforeReceipt);
+  const before = boardPublisherInspectPath(beforeText, JSON.parse(fs.readFileSync(state.location.file, 'utf8')));
   if (before !== expectedPath) die('Gateway did not select the staged Publisher source');
   verifyBoardPublisherInstalledFiles(state.files, boardPublisherInstalledManifest(cfg, expectedPath));
   const receipt = docker([
     'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'reload', 'snfx-board-publisher', '--json',
   ], 120000);
   verifyBoardPublisherReloadReceipt(receipt, `${expectedPath}/index.mjs`);
-  const after = boardPublisherInspectPath(docker([
+  onInspection(undefined);
+  const afterText = docker([
     'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
     'snfx-board-publisher', '--runtime', '--json',
-  ]), JSON.parse(fs.readFileSync(state.location.file, 'utf8')));
+  ]);
+  let afterReceipt;
+  try { afterReceipt = JSON.parse(afterText); }
+  catch { die('Board Publisher runtime inspection did not return JSON'); }
+  onInspection(afterReceipt);
+  const after = boardPublisherInspectPath(afterText, JSON.parse(fs.readFileSync(state.location.file, 'utf8')));
   if (after !== expectedPath) die('Gateway changed the Publisher source after reload');
   verifyBoardPublisherInstalledFiles(state.files, boardPublisherInstalledManifest(cfg, expectedPath));
   verifyConfig();
@@ -726,6 +746,107 @@ function alignBoardPublisherRelease(cfg, state) {
   fsyncFile(state.journalFile);
   fsyncDirectory(path.dirname(state.journalFile));
   console.log(boardPublisherAlignmentSummary(state.sourceFileCount, state.files.length));
+}
+
+function publisherInspectionDetails(receipt) {
+  const runtime = receipt?.gatewayRuntime;
+  const runtimeText = runtime === null ? 'null'
+    : isRecord(runtime) && Object.keys(runtime).every(key => key === 'state')
+      && (runtime.state === undefined || (typeof runtime.state === 'string'
+        && /^[a-zA-Z0-9_-]{1,64}$/.test(runtime.state)))
+      ? JSON.stringify(runtime) : runtime === undefined
+        ? (receipt === undefined ? '<unavailable>' : '<missing>') : '<withheld: unrecognized runtime fields>';
+  const status = receipt?.plugin?.status;
+  const activated = receipt?.plugin?.activated;
+  return `gatewayRuntime=${runtimeText} plugin.status=${typeof status === 'string'
+    && /^[a-zA-Z0-9_-]{1,64}$/.test(status) ? JSON.stringify(status) : '<unavailable>'}`
+    + ` plugin.activated=${typeof activated === 'boolean' ? activated : '<unavailable>'}`;
+}
+
+function publisherAlignmentTransaction(cfg, signed, name, location, previousPath, onInspection, overrides = {}) {
+  const ops = {
+    checkpoint,
+    prepare: prepareBoardPublisherSwitch,
+    apply: applyBoardPublisherSwitch,
+    startGateway: () => startContainers([cfg.containers.gateway]),
+    align: alignBoardPublisherRelease,
+    stopGateway: () => stopContainerGracefully(cfg.containers.gateway),
+    restorePublisher: restoreBoardPublisherSwitch,
+    restoreFence: restoreDatabaseWriterFence,
+    restoreWriters: (config, state) => {
+      restoreWriterStates(config, state.writerStates, docker, state.auxiliaryWriterImages);
+      if (state.writerStates[config.containers.app]) waitHealthy(config.containers.app);
+    },
+    ...overrides,
+  };
+  let saved, state, failure;
+  const cleanupFailures = [];
+  try {
+    saved = ops.checkpoint(name, cfg, { leaveStopped: true, lockHeld: true });
+    state = ops.prepare(cfg, signed.app.imageId, saved, location, previousPath);
+    ops.apply(cfg, state);
+    ops.startGateway();
+    ops.align(cfg, state, onInspection);
+  } catch (error) {
+    failure = error;
+    if (state) {
+      try {
+        ops.stopGateway();
+        ops.restorePublisher(cfg, saved.directory, state);
+      } catch (recoveryError) {
+        cleanupFailures.push(`Publisher recovery failed: ${recoveryError.message}`);
+      }
+    }
+  } finally {
+    if (saved) {
+      let fenceRestored = false;
+      try {
+        ops.restoreFence(cfg, saved.databaseFence);
+        fenceRestored = true;
+      } catch (error) {
+        cleanupFailures.push(`Database fence recovery failed: ${error.message}`);
+      }
+      if (fenceRestored) {
+        try { ops.restoreWriters(cfg, saved); }
+        catch (error) { cleanupFailures.push(`Writer recovery failed: ${error.message}`); }
+      }
+    }
+  }
+  if (failure || cleanupFailures.length) {
+    die([failure?.message, ...cleanupFailures].filter(Boolean).join('; '));
+  }
+}
+
+function alignPublisher(values, lockHeld = false) {
+  let receipt;
+  const noteInspection = value => { receipt = value; };
+  try {
+    if (values.yes !== true) die('Publisher alignment requires --yes because it stops writers');
+    const cfg = readConfig(values.config);
+    const execute = () => {
+      const signed = verifySignedRelease(values, cfg);
+      const name = values.positional;
+      if (!name || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(name)) {
+        die('Publisher alignment requires a new checkpoint name');
+      }
+      if (docker(['inspect', '--format', '{{.Image}}', cfg.containers.app]) !== signed.app.imageId) {
+        die('Running app image differs from the signed Publisher release');
+      }
+      verifyBoardPublisherStockCli(cfg);
+      const location = inspectBoardPublisherConfig(cfg);
+      const text = docker(['exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
+        'snfx-board-publisher', '--runtime', '--json']);
+      try { receipt = JSON.parse(text); }
+      catch { die('Board Publisher runtime inspection did not return JSON'); }
+      const previousPath = boardPublisherInspectPath(text, JSON.parse(fs.readFileSync(location.file, 'utf8')));
+      assertPublisherMountPaths(location, [previousPath]);
+      publisherAlignmentTransaction(cfg, signed, name, location, previousPath, noteInspection);
+      console.log(`Publisher alignment complete; checkpoint ${name}`);
+    };
+    return lockHeld ? execute() : withHostLock(cfg, execute);
+  } catch (error) {
+    die(`Publisher alignment failed: ${error.message}; ${publisherInspectionDetails(receipt)}`);
+  }
 }
 
 function atomicJson(file, value) {
@@ -2449,13 +2570,6 @@ function deploy(values, lockHeld = false) {
   const checkpointName = values.positional;
   if (!checkpointName) die('Deploy requires an explicit checkpoint name');
 
-  verifyBoardPublisherStockCli(cfg);
-  const publisherLocation = inspectBoardPublisherConfig(cfg);
-  const previousPublisherPath = boardPublisherInspectPath(docker([
-    'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
-    'snfx-board-publisher', '--runtime', '--json',
-  ]), JSON.parse(fs.readFileSync(publisherLocation.file, 'utf8')));
-  assertPublisherMountPaths(publisherLocation, [previousPublisherPath]);
   const appRef = `${cfg.images.appRepository}:v${release.version}`;
   const operatorRef = signed.operator ? `${cfg.images.operatorRepository}:v${release.version}` : null;
   const imageRefs = { app: appRef };
@@ -2464,7 +2578,6 @@ function deploy(values, lockHeld = false) {
   }
 
   let checkpointCompleted = false, checkpointState = null;
-  let publisherState = null;
   let imageSelectionChangeAttempted = false, migrationStarted = false;
   let composeDeploymentStarted = false, verified = false;
   const databaseEnvironmentFile = reviewedDatabaseEnvironment(cfg);
@@ -2484,9 +2597,6 @@ function deploy(values, lockHeld = false) {
       }
       docker(['tag', signed.operator.imageId, operatorRef]);
     }
-    publisherState = prepareBoardPublisherSwitch(cfg, signed.app.imageId, checkpointState,
-      publisherLocation, previousPublisherPath);
-    applyBoardPublisherSwitch(cfg, publisherState);
     imageSelectionChangeAttempted = true;
     persistActiveImageSelection(cfg, imageRefs);
     if (release.migrationRequired) {
@@ -2514,7 +2624,6 @@ function deploy(values, lockHeld = false) {
         die(`${key} container did not start after deployment`);
       }
     }
-    alignBoardPublisherRelease(cfg, publisherState);
     restoreAuxiliaryWriterStates(
       cfg, checkpointState.writerStates, checkpointState.auxiliaryWriterImages);
     verified = true;
@@ -2526,16 +2635,7 @@ function deploy(values, lockHeld = false) {
         catch (error) { console.error(`Unable to stop writers after unverified deployment: ${error.message}`); }
       }
       if (checkpointCompleted) {
-        let publisherRecovered = true;
-        if (publisherState) {
-          try { restoreBoardPublisherSwitch(cfg, checkpointState.directory, publisherState); }
-          catch (error) {
-            publisherRecovered = false;
-            console.error(`Publisher checkpoint recovery was not completed: ${error.message}`);
-          }
-        }
-        if (!imageSelectionChangeAttempted && !migrationStarted && !composeDeploymentStarted
-            && publisherRecovered) {
+        if (!imageSelectionChangeAttempted && !migrationStarted && !composeDeploymentStarted) {
           restoreDatabaseWriterFence(cfg, checkpointState.databaseFence);
           restoreWriterStates(cfg, checkpointState.writerStates,
             docker, checkpointState.auxiliaryWriterImages);
@@ -2757,6 +2857,7 @@ function usage() {
   console.log(`Usage:
   full-checkpoint-deploy checkpoint --config REVIEWED.json --yes NAME
   full-checkpoint-deploy deploy --config REVIEWED.json --manifest FILE --public-key FILE --archive FILE [--operator-archive FILE] --yes NAME
+  full-checkpoint-deploy align-publisher --config REVIEWED.json --manifest FILE --public-key FILE --archive FILE [--operator-archive FILE] --yes NAME
   full-checkpoint-deploy restore-dry-run --config REVIEWED.json NAME
   full-checkpoint-deploy recover-publisher --config REVIEWED.json --yes NAME`);
 }
@@ -2772,6 +2873,7 @@ function main() {
     return checkpoint(values.positional, readConfig(values.config));
   }
   if (command === 'deploy') return deploy(values);
+  if (command === 'align-publisher') return alignPublisher(values);
   if (command === 'restore-dry-run') return restoreDryRun(values);
   if (command === 'recover-publisher') return recoverBoardPublisher(values);
   die(`Unknown command: ${command}`);
@@ -2811,7 +2913,8 @@ module.exports = {
   assertPublisherSymlinkWithinSource, stageBoardPublisherSource, prepareBoardPublisherSwitch, applyBoardPublisherSwitch,
   restoreBoardPublisherSwitch,
   validatePublisherJournal, recoverBoardPublisher,
-  alignBoardPublisherRelease, boardPublisherAlignmentSummary, boardPublisherFullManifest,
+  alignBoardPublisherRelease, alignPublisher, publisherAlignmentTransaction,
+  publisherInspectionDetails, boardPublisherAlignmentSummary, boardPublisherFullManifest,
   waitForGatewayPublisherReady,
   boardPublisherInspectPath, boardPublisherInstalledManifest, verifyBoardPublisherInstalledFiles,
   verifyBoardPublisherCliHelp,
