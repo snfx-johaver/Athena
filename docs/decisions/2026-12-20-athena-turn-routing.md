@@ -1,7 +1,7 @@
 # Decision: ATHENA per-turn routing
 
-**Date:** 20 December 2026  
-**Status:** Owner-approved and binding  
+**Date:** 20 December 2026
+**Status:** Owner-approved and binding
 **Owner:** Joris
 
 ## Decision

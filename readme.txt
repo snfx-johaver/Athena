@@ -1870,6 +1870,7 @@ snfx-online/
     contentSections.js        Content sanitisers shared by the whole-doc & per-section PUTs
     speechEvidence.js         Acoustic verdict on a transcript: was there speech behind it?
     turnAcoustics.js          Sanitises per-turn level/tilt for the log; never a gate
+    turnRouter.js             Rule-based ATHENA ingress routing and normalized intent
     voiceTurnDedup.js         Bounded same-session, same-turn transcript duplicate detection
     logPreview.js             Bounded single-line log previews that keep BOTH ends of the text
     wakeCommunicationBrief.js Live mail, calendar and complete task-count wake summaries
@@ -2099,6 +2100,7 @@ snfx-online/
      household-fast-path.js  Household fast path template and receipt controls
      frost-ingress-weather.js Native weather ingress admission
      frost-v4-parity.js      Native v4 route and fast-path parity controls
+     turn-router.js         Rule-based ATHENA ingress routing and normalized intent
     frost-visual-audio.js   Visual audio projection
     graph-explorer-ui.js    Stable six-perspective geometry and bounded visual evidence
     installation-defaults.js Generic installation defaults and missing configuration

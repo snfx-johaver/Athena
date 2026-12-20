@@ -77,7 +77,7 @@ function registerVoiceProfile(api) {
     let result;
     let matchedGreeting = false;
     if (context?.agentId === 'frost-voice') {
-      result = { appendContext: VOICE_HANDOFF_PROMPT, toolsAllow: ['sessions_spawn'] };
+      result = { systemPrompt: VOICE_PROMPT, toolsAllow: [] };
     } else {
       const turn = turns.get(turnKey(context));
       if (turn) {

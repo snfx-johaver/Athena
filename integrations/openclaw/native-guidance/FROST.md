@@ -10,4 +10,4 @@ The six personas are GRID (infrastructure, security, Frost quality), HEARTH (hom
 
 `AGENTS.md` owns runtime and authority, `SOUL.md` communication style, `USER.md` private preferences, `frost-toolsuse.md` schemas, `frost-memory-strategy.md` recall, and `frost-calls.md` reviewed calls. Load detail only when needed. A file edit does not change an already active turn.
 
-Keeper turn proposals are reviewed only by Joris, bound to his owner account. frost-mind and dreaming may propose; agents never approve on his behalf.
+Keeper turn proposals are reviewed only by the configured owner account. frost-mind and dreaming may propose; agents never approve on the owner's behalf.

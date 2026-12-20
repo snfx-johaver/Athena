@@ -359,6 +359,7 @@ const { createAgentFabricRepository } = require('./migrate/agentFabricRepository
 const { createFrostTurnLedger } = require('./lib/frostTurnLedger');
 const { createRuntimeAdapters, createNativeAgentAdmission } = require('./lib/agentRuntimeAdapters');
 const { greetingTemplate } = require('./lib/frostGreetingTemplate');
+const { classifyTurn } = require('./lib/turnRouter');
 const { createHouseholdFastPath, validateHouseholdSetting } = require('./lib/householdFastPath');
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
@@ -8771,6 +8772,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const measurementPosition = locals.serverChatMeasurementTurn
     = Math.min((Number.isSafeInteger(locals.serverChatMeasurementTurn) ? locals.serverChatMeasurementTurn : 0) + 1, 4);
   const greeting = greetingTemplate(messages.at(-1).content);
+  const turnRoute = greeting ? { agentId: 'fast-path', route: 'fast-path', reason: 'greeting' }
+    : classifyTurn(messages.at(-1).content);
   const recallTurn = !greeting && shouldRecall(messages.at(-1).content);
   const recallStartedAt = Date.now();
   let recall;
@@ -8885,6 +8888,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       if (recall.answer) {
         recallStatus = 'template';
         routePreDispatchMs = Math.max(0, Math.round(Date.now() - preRequestStartedAt));
+        console.log('[Frost] turn route', JSON.stringify({
+          route: turnRoute.route, reason: turnRoute.reason, agentId: routedAgentId,
+        }));
         logServerChatTiming({ outcome: 'ok', earlySse: 'recall_template' });
         res.write(mcpContentChunk(recall.answer));
         endChatStream('success');
@@ -8900,12 +8906,27 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       keeperContext = buildKeeperRecallWorkContext(recall);
     }
     routePreDispatchMs = Math.max(0, Math.round(Date.now() - preRequestStartedAt));
-    const result = greeting ? { ok: true, text: greeting } : await runOpenclawConversation({
-      env: getGatewayEnv(), agentId: 'frost-mind', reservedRunId: runId,
+    const routedAgentId = turnRoute.agentId === 'frost-voice' ? 'frost-voice'
+      : turnRoute.agentId === 'fast-path' ? 'frost-mind' : 'frost-mind';
+    let result = greeting ? { ok: true, text: greeting } : await runOpenclawConversation({
+      env: getGatewayEnv(), agentId: routedAgentId, reservedRunId: runId,
       sessionId: `${req.sessionID}:voice:${runId}`, liveRequestKey: req.sessionID,
-      messages: turnMessages, timeoutMs: turnTimeoutMs,
+      messages: turnMessages, timeoutMs: routedAgentId === 'frost-voice' ? 6000 : turnTimeoutMs,
       keeperContext, clientVersion: pkg.version, signal: turnSignal,
     });
+    if (!greeting && routedAgentId === 'frost-voice'
+        && (process.env.FROST_VOICE_FORCE_FALLBACK === 'true'
+          || result?.ok !== true || !result.text?.trim())) {
+      console.log('[Frost] route fallback', JSON.stringify({
+        route: turnRoute.route, reason: turnRoute.reason, from: 'frost-voice', to: 'frost-mind',
+      }));
+      result = await runOpenclawConversation({
+        env: getGatewayEnv(), agentId: 'frost-mind', reservedRunId: crypto.randomUUID(),
+        sessionId: `${req.sessionID}:mind:${runId}`, liveRequestKey: req.sessionID,
+        messages: turnMessages, timeoutMs: turnTimeoutMs,
+        keeperContext, clientVersion: pkg.version, signal: turnSignal,
+      });
+    }
     const hasAnswer = result?.ok === true && typeof result.text === 'string' && Boolean(result.text.trim());
     logServerChatTiming({
       nativeTimings: result?.nativeTimings || null,
@@ -10527,7 +10548,10 @@ initData().then(async () => {
       }));
       let talkAgentId;
       try {
-        talkAgentId = await readTalkAgent();
+        talkAgentId = 'frost-voice';
+        if (await readTalkAgent() !== talkAgentId) {
+          throw new Error('Native Talk agent is not frost-voice');
+        }
       } catch {
         logger.warn('voice', 'Native Talk agent configuration unavailable', {}, clientIp);
         if (!released) clientWs.close(1013, 'Native Talk agent configuration unavailable');
@@ -10557,13 +10581,35 @@ initData().then(async () => {
             throw new Error('Native Talk agent changed; reconnect to continue');
           }
           const runId = crypto.randomUUID();
+          const text = turn.messages?.at(-1)?.content;
+          const turnRoute = classifyTurn(text);
           const greeting = turn.messages?.length === 1 && turn.messages[0]?.role === 'user'
             ? greetingTemplate(turn.messages[0].content) : null;
-          const result = greeting ? { ok: true, text: greeting } : await runOpenclawConversation({
-            ...turn, agentId: talkAgentId, env: getGatewayEnv(), reservedRunId: runId,
+          const routedAgentId = greeting ? 'fast-path'
+            : turnRoute.agentId === 'frost-voice' ? 'frost-voice' : 'frost-mind';
+          console.log('[Frost] realtime turn route', JSON.stringify({
+            route: greeting ? 'fast-path' : turnRoute.route,
+            reason: greeting ? 'greeting' : turnRoute.reason,
+            agentId: routedAgentId,
+          }));
+          let result = greeting ? { ok: true, text: greeting } : await runOpenclawConversation({
+            ...turn, agentId: routedAgentId, env: getGatewayEnv(), reservedRunId: runId,
             sessionId: `${sessionId}:voice:${runId}`, liveRequestKey: sessionId,
             messages: [...dialogue.slice(-12), ...turn.messages], clientVersion: pkg.version,
           });
+          if (!greeting && routedAgentId === 'frost-voice'
+              && (process.env.FROST_VOICE_FORCE_FALLBACK === 'true'
+                || result?.ok !== true || !result.text?.trim())) {
+            console.log('[Frost] realtime route fallback', JSON.stringify({
+              route: turnRoute.route, reason: turnRoute.reason, from: 'frost-voice', to: 'frost-mind',
+            }));
+            result = await runOpenclawConversation({
+              ...turn, agentId: 'frost-mind', env: getGatewayEnv(),
+              reservedRunId: crypto.randomUUID(), sessionId: `${sessionId}:mind:${runId}`,
+              liveRequestKey: sessionId, messages: [...dialogue.slice(-12), ...turn.messages],
+              clientVersion: pkg.version,
+            });
+          }
           if (result.ok && !turn.signal?.aborted) {
             dialogue.push(...turn.messages, { role: 'assistant', content: result.text });
             dialogue.splice(0, Math.max(0, dialogue.length - 12));

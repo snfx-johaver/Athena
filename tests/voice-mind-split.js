@@ -12,11 +12,8 @@ async function main() {
   registerVoiceProfile({ on(name, handler) { hooks[name] = handler; }, logger: { info() {} },
     runtime: { config: { current: () => ({}) } } });
   const voicePrompt = hooks.before_prompt_build({}, { agentId: 'frost-voice' });
-  assert.deepEqual(voicePrompt.toolsAllow, ['sessions_spawn']);
-  assert.equal(voicePrompt.systemPrompt, undefined, 'preserve stock native context including the clock');
-  assert.match(voicePrompt.appendContext, /exactly once/);
-  assert.match(voicePrompt.appendContext, /agentId "frost-mind" and context "isolated"/);
-  assert.match(voicePrompt.appendContext, /do not spawn again for that completion/);
+  assert.deepEqual(voicePrompt.toolsAllow, []);
+  assert.match(voicePrompt.systemPrompt, /no tools, delegation or factual-answer authority/);
   assert.equal(hooks.before_prompt_build({}, { agentId: 'hearth' }), undefined);
   const { registerIngressReplies } = await import(pathToFileURL(path.join(__dirname, '..', 'integrations',
     'openclaw', 'snfx-board-publisher', 'ingress-replies.mjs')));
@@ -49,41 +46,7 @@ async function main() {
   assert.equal(forecastReads, 1);
   assert.equal(await ingress({ cleanedBody: 'Frost, what time is it?' },
     { ...ingressContext, agentId: 'frost-voice' }), undefined);
-  console.log('G1: voice prompt permits one native handoff and preserves native context');
-
-  const { frostSpawnPolicy, frostEffectPolicy } = await import(pathToFileURL(path.join(__dirname,
-    '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'v4-policy.mjs')));
-  const context = { agentId: 'frost-voice', sessionKey: 'agent:frost-voice:fixture',
-    sessionId: 'fixture-session', runId: 'fixture-run', toolCallId: 'fixture-call',
-    abortSignal: new AbortController().signal };
-  const event = { toolName: 'sessions_spawn', params: { agentId: 'frost-mind', context: 'isolated',
-    task: 'Check the calendar and household state, then combine the results.' } };
-  assert.equal(frostSpawnPolicy(event, context), undefined);
-  for (const agentId of ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper', 'main', 'frost-voice', '*']) {
-    assert.equal(frostSpawnPolicy({ ...event, params: { ...event.params, agentId } }, context).block, true, agentId);
-  }
-  for (const key of ['sessionKey', 'sessionId', 'runId', 'toolCallId']) {
-    assert.equal(frostSpawnPolicy(event, { ...context, [key]: '' }).block, true, key);
-  }
-  assert.equal(frostSpawnPolicy(event, { ...context, sessionKey: 'agent:hearth:foreign' }).block, true);
-  assert.equal(frostSpawnPolicy(event, { ...context, abortSignal: AbortSignal.abort() }).block, true);
-  for (const key of ['model', 'provider', 'thinking', 'fastMode', 'runtime', 'agentDir', 'workspace',
-    'sessionKey', 'sessionId', 'requesterSessionKey', 'requesterSessionId', 'tools', 'allowAgents']) {
-    assert.equal(frostSpawnPolicy({ ...event, params: { ...event.params, [key]: null } }, context).block, true, key);
-  }
-  for (const value of ['inherit', 'shared', undefined]) {
-    assert.equal(frostSpawnPolicy({ ...event, params: { ...event.params, context: value } }, context).block, true);
-  }
-  for (const agentId of ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']) {
-    assert.equal(frostSpawnPolicy({ ...event, params: { ...event.params, agentId } },
-      { ...context, agentId: 'frost-mind' }), undefined, agentId);
-  }
-  assert.equal(frostSpawnPolicy(event, { ...context, agentId: 'frost-mind' }).block, true);
-  assert.equal(frostSpawnPolicy(event, { ...context, agentId: 'hearth' }).block, true);
-  assert.equal(frostEffectPolicy({ toolName: 'outlook_calendar_write', params: {} }, context).block, true);
-  assert.deepEqual(frostEffectPolicy({ toolName: 'outlook_calendar_write', params: {} },
-    { ...context, agentId: 'hearth' }).requireApproval.allowedDecisions, ['allow-once', 'deny']);
-  console.log('G1: requester-bound isolated voice -> mind; six specialists; override/effect denials');
+  console.log('G1: frost-voice is tool-free and routes no tool requests');
 
   const dialogue = Array.from({ length: 10 }, (_, index) =>
     ({ role: index % 2 ? 'assistant' : 'user', content: `dialogue-${index}` }));
