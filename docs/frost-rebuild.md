@@ -26,6 +26,8 @@ treated as idle. No worker or router is installed by this signal.
 
 ## Voice turns
 
+> Superseded 20 Dec 2026 by ATHENA per-turn routing (see [AGENTS.md](../AGENTS.md)). The following describes the prior native voice-turn dispatch path.
+
 HTTP voice replies and native Agent voice replies queue complete sentences for
 the existing single-flight TTS provider. Each sentence appears when its audio
 starts; text-only replies retain their streaming presentation. Unusually long
@@ -1954,6 +1956,8 @@ The retained managed dreaming definition is not an active schedule while
 global cron is disabled. No replacement cadence has been invented.
 
 ### v4.1 roster migration plan
+
+> Superseded 20 Dec 2026 by ATHENA per-turn routing (see [AGENTS.md](../AGENTS.md)). This passage records the historical voice-to-mind delegation design.
 
 The generated eight-agent candidate is not a production migration. Before
 applying it, inventory all native cron jobs read-only through the installed
