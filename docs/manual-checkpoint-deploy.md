@@ -202,6 +202,11 @@ The existing active Board Publisher must be explicitly selected from the
 checkpointed OpenClaw bind mount and the native config must be JSON. The host
 requires GNU `cp` and `tar`, `getfacl`, and `getfattr`. Both the previous and
 new Publisher sources must keep symbolic-link targets inside their source roots.
+The stock Gateway reports its effective config path with `openclaw config file`;
+it must be inside the reviewed bind mount. Other Gateway mounts may coexist
+only when they do not overlap the config file, the selected Publisher source,
+or the newly staged source. A separate nested mount is not captured merely
+because its container destination lies below the config mount.
 The deploy packages the Publisher source from the verified app image without
 app mounts, installs dependencies with `npm ci` from the package lockfile on the
 host, verifies the old source against the checkpoint, and stages the result
@@ -241,6 +246,8 @@ scripts/full-checkpoint-deploy recover-publisher \
 
 This stops writers and restores only the Publisher config from the named verified
 checkpoint, if its current hash and metadata match the transaction. It refuses to overwrite an unexpected change.
+Recovery identifies the config from the checkpoint journal, so the Gateway may
+already be stopped; the current mount layout must still pass the same path checks.
 Writers remain stopped: this is not a full app, database, or deployment rollback.
 The restore dry-run never replaces production state; full checkpoint recovery
 and production acceptance remain separate operator actions.
