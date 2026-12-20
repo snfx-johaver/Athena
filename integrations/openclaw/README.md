@@ -1,13 +1,14 @@
 # OpenClaw deployment integration
 
-Frost v4 uses the eight-agent stock native candidate in
-[`frost-core/target.cjs`](frost-core/target.cjs), not the older main/HEARTH
-experience builders below. Start with the
-[v4 configuration and qualification contract](../../docs/openclaw-gateway.md#frost-v4-native-contract).
-Chat/voice bind only to `frost-voice`; `frost-mind` owns delegation to the six
-merged personas. Generation stages private config/skill assets but never
-activates a runtime or recreates jobs. Preserve private identity/voice guidance,
-existing native auth directories, board IDs and revisioned schedules.
+ATHENA routes Chat and voice turns per-turn using the owner-approved
+[routing decision](../../docs/decisions/2026-12-20-athena-turn-routing.md).
+Talk binds to tool-free `frost-voice` on local
+`qwen3-4b-instruct-2507`; `frost-mind` handles tool and multi-step work and
+delegates to the six personas. The older `frost-core/` staged-rebuild candidate
+and its v4 guidance are historical, not current routing authority. Generation
+stages private config/skill assets but never activates a runtime or recreates
+jobs. Preserve private identity/voice guidance, existing native auth
+directories, board IDs and revisioned schedules.
 
 New deployers and AI setup assistants should start with the
 [full-stack setup guide](../../docs/full-stack-setup.md) for service selection,
