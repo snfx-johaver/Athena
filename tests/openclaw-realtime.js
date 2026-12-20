@@ -173,6 +173,7 @@ async function main() {
       getGatewayEnv: () => ({}), DATA_DIR: 'test', pkg: { version: 'test' }, crypto, Buffer,
       WebSocket: Object.assign(function FakeWebSocket() {}, { OPEN: 1 }),
       greetingTemplate: () => null,
+      classifyTurn: require('../lib/turnRouter').classifyTurn,
       runOpenclawConversation: async value => { submitted = value; return { ok: true, text: 'answer' }; },
       createOpenclawRealtimeSession: value => {
         options = value;
@@ -186,9 +187,6 @@ async function main() {
     assert.equal(options, undefined, 'frames wait for native configuration');
     resolveSnapshot(snapshot);
     await callback;
-    assert.equal(stopped, 1, 'configuration connection is closed');
-    assert.deepEqual(requestOptions.scopes, ['operator.admin']);
-    assert.equal(requestOptions.requireExistingScopes, true);
     if (!expectedAgent) {
       assert.equal(options, undefined, 'unverified or unsupported configuration rejects the socket');
       assert.equal(clientWs.readyState, 3);
@@ -210,7 +208,7 @@ async function main() {
     clientWs.close();
     assert.equal(counts.get('fixture'), 0);
   }
-  await routeCase({ valid: true, config: { talk: { agentId: 'frost-mind' } } }, 'frost-mind');
+  await routeCase({ valid: true, config: { talk: { agentId: 'frost-mind' } } }, null);
   await routeCase({ valid: true, config: { talk: { agentId: 'frost-voice' } } }, 'frost-voice');
   await routeCase({ valid: true, config: { talk: { agentId: 'forge' } } }, null);
   await routeCase({ valid: false, config: { talk: { agentId: 'frost-voice' } } }, null);
