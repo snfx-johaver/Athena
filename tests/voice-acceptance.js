@@ -6,7 +6,7 @@ const { spawnSync } = require('node:child_process');
 const { cases, variants, adjustWav } = require('../scripts/voice-acceptance/corpus.cjs');
 const { summarize, matchingPaths, matchingTask, taskResultEvidence, requestPathTotal,
   scopedVoiceTelemetry, ttsHttpEvidence, taskEvidence } = require('../scripts/voice-acceptance/evidence.cjs');
-const { createBudget, installInterruptHandlers, browserLaunchOptions, options, login, logout, synthesize, readTaskEvidence, drainBodies, observe, main } = require('../scripts/voice-acceptance/run.cjs');
+const { createBudget, installInterruptHandlers, browserLaunchOptions, retainFakeCapture, options, login, logout, synthesize, readTaskEvidence, drainBodies, observe, main } = require('../scripts/voice-acceptance/run.cjs');
 const { extractPcm16Wav } = require('../lib/openclawRealtime');
 
 function wav(samples, rate = 16000) {
@@ -142,6 +142,33 @@ test('fake capture plays once in a headed browser', () => {
   const custom = browserLaunchOptions('clip.wav', 'browser');
   assert.equal(custom.executablePath, 'browser');
   assert.equal(custom.channel, undefined);
+});
+
+test('fake capture survives microphone release without replay and preserves denied permission', async () => {
+  const vm = require('node:vm');
+  let calls = 0;
+  let denied = true;
+  let clones = 0;
+  const source = { active: true, clone: () => ({ clone: ++clones }) };
+  const video = {};
+  const devices = { getUserMedia: async constraints => {
+    calls++;
+    if (constraints.video) return video;
+    if (denied) throw new Error('denied');
+    return source;
+  } };
+  vm.runInNewContext(`(${retainFakeCapture.toString()})()`, { navigator: { mediaDevices: devices } });
+  await assert.rejects(devices.getUserMedia({ audio: true }), /denied/);
+  denied = false;
+  const [first, second] = await Promise.all([
+    devices.getUserMedia({ audio: true }), devices.getUserMedia({ audio: true }),
+  ]);
+  assert.notEqual(first.clone, second.clone);
+  assert.equal(calls, 2, 'successful acquisitions share the one fake device stream');
+  assert.equal(await devices.getUserMedia({ video: true }), video);
+  source.active = false;
+  await assert.rejects(devices.getUserMedia({ audio: true }), /ended unexpectedly/);
+  assert.equal(calls, 3, 'an ended fake stream must not silently restart');
 });
 
 test('session login is verified, logout is confirmed and XTTS must be pinned', async () => {

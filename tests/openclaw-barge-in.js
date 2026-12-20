@@ -82,26 +82,22 @@ try {
 
     frame(0.2);
     frame(0.2);
-    assert.strictEqual(sent.length, 0, 'two loud frames are below the bounded onset');
     frame(0.2);
-    assert.strictEqual(sent[0].type, 'response.cancel');
-    assert.strictEqual(sent.filter((event) => event.type === 'input_audio_buffer.append').length, 3,
-      'real playback teardown must preserve all interruption onset frames');
-    assert.strictEqual(stopped, 1);
-    assert.deepStrictEqual(interruptions, [{ transport: 'realtime' }]);
-    assert.strictEqual(voice.isSpeaking, false);
+    assert.strictEqual(sent.length, 0, 'realtime playback must gate microphone frames');
+    voice._handleRealtimeEvent(JSON.stringify({ type: 'input_audio_buffer.speech_started' }));
+    assert.strictEqual(stopped, 0, 'delayed speech-start must not interrupt playback');
+    assert.deepStrictEqual(interruptions, []);
+    assert.strictEqual(voice.isSpeaking, true);
     assert.strictEqual(voice.isRecording, true);
 
-    voice.isSpeaking = true;
-    sent.length = 0;
+    voice.isSpeaking = false;
+    voice._acknowledgementPlaying = true;
     frame(0.2);
-    frame(0);
+    assert.strictEqual(sent.length, 0, 'acknowledgement must gate realtime microphone frames');
+    voice._acknowledgementPlaying = false;
     frame(0.2);
-    frame(0.2);
-    assert.strictEqual(sent.length, 0, 'a quiet frame resets the onset evidence');
-    frame(0.2);
-    assert.strictEqual(sent[0].type, 'response.cancel');
-    assert(states.some((state) => state.isRecording && !state.isSpeaking));
+    assert.strictEqual(sent[0].type, 'input_audio_buffer.append',
+      'realtime microphone frames resume after playback');
 
     const httpVoice = new VoiceController({}, {
       onStateChange() {},
@@ -694,6 +690,101 @@ try {
         'monitor audio must be trimmed with a bounded speech onset pre-roll');
       assert.strictEqual(converted.bytes, 30, 'no encoded container fragments may be dropped');
       assert.strictEqual(transcribed.type, 'audio/wav');
+
+      let output;
+      globalThis.Audio = class {
+        constructor() { output = this; }
+        addEventListener() {}
+        play() { return Promise.resolve(); }
+        pause() {}
+      };
+      for (const mode of ['streamed', 'buffered']) {
+        const gated = new VoiceController({}, { onStateChange() {} });
+        gated.conversationActive = true;
+        gated.isSpeaking = true;
+        gated._startSttStream = () => {};
+        gated.resumeListening = () => {};
+        gated._afterSpeaking = () => {};
+        let submissions = 0;
+        gated._transcribeAudio = async () => { submissions++; };
+        gated._playAcknowledgement = () => {};
+        gated._convertToWav = async blob => blob;
+        gated._speechText = () => ({ sanitizeForSpeech: text => text, hasSpeakableText: () => true });
+        gated._fetchWithRetry = async () => ({
+          ok: true, headers: new Headers({ 'Content-Type': 'audio/wav' }),
+          blob: async () => new Blob(['audio']),
+        });
+        gated._noteTtsEngine = () => {};
+        await gated.startRecording();
+        gated.mediaRecorder.ondataavailable({ data: new Blob(['recorded audio']) });
+        now += 1000;
+        const playing = mode === 'streamed'
+          ? gated._playSynthesized({ url: URL.createObjectURL(new Blob(['audio'])) }, null)
+          : gated.speak('A test answer.');
+        for (let index = 0; index < 15; index++) await Promise.resolve();
+        assert(output && gated._answerPlaybackOwner, mode + ' answer must reach playback');
+        await stoppedRecording;
+        assert.equal(submissions, 0, mode + ' playback must discard the active recorder');
+        assert.equal(gated.isRecording, false, mode + ' playback must discard the active recorder');
+        await gated.startRecording();
+        assert.equal(gated.isRecording, false, mode + ' playback must block a new recorder');
+        output.onended();
+        await playing;
+        assert.equal(gated._answerPlaybackOwner, null);
+        await gated.startRecording();
+        assert.equal(gated.isRecording, true, mode + ' capture must resume after playback');
+        gated._stopRecorder('testComplete');
+        await stoppedRecording;
+        output = null;
+      }
+
+      const ackGate = new VoiceController({ VOICE_ID_VERIFIED: true, VOICE_ID: 'frost' }, { onStateChange() {} });
+      ackGate.conversationActive = true;
+      ackGate._startSttStream = () => {};
+      ackGate._audioEvent = () => {};
+      ackGate.resumeListening = () => {};
+      let ackSubmissions = 0;
+      ackGate._transcribeAudio = async () => { ackSubmissions++; };
+      const ackClip = { paused: false, muted: false, volume: 1, play: async () => {}, pause() {} };
+      ackGate._ackClips.set('en', ackClip);
+      await ackGate.startRecording();
+      ackGate.mediaRecorder.ondataavailable({ data: new Blob(['recorded audio']) });
+      ackGate._playAcknowledgement({ id: 'ack-gate', events: new Set() });
+      await stoppedRecording;
+      assert.equal(ackSubmissions, 0, 'acknowledgement must discard an active recorder');
+      await ackGate.startRecording();
+      assert.equal(ackGate.isRecording, false, 'acknowledgement must block a new recorder');
+      ackClip.onplaying();
+      ackClip.onended();
+      await ackGate._ackPlayback;
+      await ackGate.startRecording();
+      assert.equal(ackGate.isRecording, true, 'capture must resume after acknowledgement');
+      ackGate._stopRecorder('testComplete');
+      await stoppedRecording;
+
+      const releaseBeforeRace = hub.release;
+      for (const resolveAfterPlayback of [false, true]) {
+        const acquiring = new VoiceController({}, { onStateChange() {} });
+        acquiring.conversationActive = true;
+        let completeAcquire;
+        let releases = 0;
+        hub.acquire = () => new Promise(resolve => { completeAcquire = resolve; });
+        hub.release = () => { releases++; };
+        const starting = acquiring.startRecording();
+        const playing = acquiring._playSynthesized({ url: URL.createObjectURL(new Blob(['audio'])) }, null);
+        for (let index = 0; index < 5; index++) await Promise.resolve();
+        assert(output && acquiring._answerPlaybackOwner, 'acquisition race must reach playback');
+        if (resolveAfterPlayback) { output.onended(); await playing; }
+        completeAcquire({ context: { createAnalyser() { throw new Error('stale microphone claim used'); } } });
+        await starting;
+        assert.equal(releases, 1, 'playback must release an in-flight microphone claim');
+        assert.equal(acquiring.isRecording, false);
+        assert.equal(acquiring.mediaRecorder, null);
+        if (!resolveAfterPlayback) { output.onended(); await playing; }
+        output = null;
+      }
+      hub.acquire = async () => timerClaim;
+      hub.release = releaseBeforeRace;
     } finally {
       Date.now = realNow;
       globalThis.setInterval = realInterval;
@@ -733,14 +824,14 @@ try {
         textVoice.muted = muted;
         textVoice.isListening = true;
         textVoice.conversationActive = active;
-        textVoice.preListener = { running: true, pause() { throw new Error('typed speech paused the trigger'); } };
+        textVoice.preListener = { running: true, pause() { this.running = false; } };
         let acquisitions = 0;
         let resumed = 0;
         const previousHub = window.FrostAudioHub.sharedAudioHub;
         window.FrostAudioHub.sharedAudioHub = {
           async acquire() { acquisitions += 1; throw new Error('typed microphone acquisition'); },
         };
-        textVoice.resumeListening = () => { resumed += 1; };
+        textVoice.resumeListening = () => { resumed += 1; textVoice.preListener.running = true; };
         textVoice._continueConversation = () => {
           throw new Error('typed speech continued the voice conversation');
         };
@@ -761,6 +852,7 @@ try {
         const textSpeech = textVoice.speak('A typed answer.', { voiceInput: false });
         for (let index = 0; index < 10; index += 1) await Promise.resolve();
         assert(textVoice.currentAudio, 'typed answer playback remains available without microphone');
+        assert.strictEqual(textVoice.preListener.running, false, 'typed playback must gate the active trigger');
         textVoice.currentAudio.onended();
         await textSpeech;
         await textVoice.speak('emoji-only', { voiceInput: false });
@@ -768,10 +860,12 @@ try {
         await textVoice.speak('Failed typed playback.', { voiceInput: false });
         assert.strictEqual(textErrors.length, 1, 'typed TTS failure remains visible');
         assert.strictEqual(acquisitions, 0, 'typed lifecycle must never acquire the microphone');
-        assert.strictEqual(resumed, 0, 'typed terminal paths must never resume microphone listening');
+        assert.strictEqual(resumed, muted || active ? 0 : 2,
+          'typed playback restores only a previously active, unmuted trigger outside a conversation');
         assert.strictEqual(textVoice.isRecording, false);
         assert.strictEqual(textVoice.muted, muted, 'typed use must preserve microphone preference');
-        assert.strictEqual(textVoice.preListener.running, true, 'typed use must not alter an existing trigger');
+        assert.strictEqual(textVoice.preListener.running, !(muted || active),
+          'typed playback must not restart a muted or conversation-owned trigger');
         window.FrostAudioHub.sharedAudioHub = previousHub;
       }
     }
@@ -795,7 +889,7 @@ try {
     const speaking = standalone.speak('A standalone greeting.');
     for (let index = 0; index < 10; index += 1) await Promise.resolve();
     assert(standalone.currentAudio, 'standalone speech must reach playback');
-    assert.strictEqual(standaloneArmed, 1, 'standalone speech must also support HTTP barge-in');
+    assert.strictEqual(standaloneArmed, 1, 'standalone speech may arm monitoring before playback');
     standalone._httpBargeInDetected = true;
     standalone._interruptHttpSpeech();
     await Promise.race([
@@ -878,6 +972,23 @@ try {
 
     await import('./speechChunker.js');
     await import('./speechPipeline.js');
+    const typedTrigger = new VoiceController({}, { onStateChange() {} });
+    let typedResumes = 0;
+    typedTrigger.preListener = {
+      running: true,
+      pause() { this.running = false; },
+      resume() { typedResumes++; this.running = true; return true; },
+    };
+    const oldTyped = typedTrigger._createStreamingSpeech({ voiceInput: false });
+    assert.equal(typedTrigger.preListener.running, false, 'streamed typed speech gates the trigger');
+    await typedTrigger.resumeListening();
+    assert.equal(typedResumes, 0, 'external rearm cannot open the trigger during speech');
+    const newTyped = typedTrigger._createStreamingSpeech({ voiceInput: false });
+    oldTyped.stop();
+    assert.equal(typedResumes, 0, 'an old speech owner cannot restore a replacement trigger');
+    newTyped.stop();
+    assert.equal(typedResumes, 1, 'the replacement owner restores the previously active trigger');
+
     const streamingErrors = [];
     const streaming = new VoiceController({}, {
       onStateChange() {},
@@ -957,6 +1068,61 @@ try {
     const mutedPending = pendingVoice.beginPendingModelTurn(() => {}, { voiceInput: true });
     assert.strictEqual(pendingArm, null, 'voice model runs must never acquire a muted microphone');
     mutedPending.finish();
+
+    const acknowledgement = new VoiceController({ VOICE_ID_VERIFIED: true, VOICE_ID: 'frost' }, { onStateChange() {} });
+    const ackAudio = { paused: false, muted: false, volume: 1, play: async () => {}, pause() {} };
+    acknowledgement._ackClips.set('en', ackAudio);
+    acknowledgement._audioEvent = () => {};
+    acknowledgement.resumeListening = async () => {};
+    acknowledgement.isListening = true;
+    let acknowledgementArms = 0;
+    acknowledgement.startRecording = async () => { acknowledgementArms++; };
+    acknowledgement._playAcknowledgement({ id: 'test', events: new Set() });
+    const ackTurn = acknowledgement.beginPendingModelTurn(() => {}, { voiceInput: true });
+    acknowledgement._armHttpBargeIn();
+    assert.strictEqual(acknowledgementArms, 0, 'acknowledgement playback must gate capture');
+    ackAudio.onplaying();
+    ackAudio.onended();
+    await acknowledgement._ackPlayback;
+    await Promise.resolve();
+    assert.strictEqual(acknowledgementArms, 1, 'capture must resume once after acknowledgement');
+    ackTurn.finish();
+
+    acknowledgement._playAcknowledgement({ id: 'test-2', events: new Set() });
+    acknowledgement.beginPendingModelTurn(() => {}, { voiceInput: true });
+    acknowledgement._pendingModelTurn = null;
+    ackAudio.onplaying();
+    ackAudio.onended();
+    await acknowledgement._ackPlayback;
+    await Promise.resolve();
+    assert.strictEqual(acknowledgementArms, 1, 'an expired turn must not rearm after acknowledgement');
+
+    acknowledgement._playAcknowledgement({ id: 'test-3', events: new Set() });
+    acknowledgement.beginPendingModelTurn(() => {}, { voiceInput: true });
+    const replacementAckTurn = acknowledgement.beginPendingModelTurn(() => {}, { voiceInput: true });
+    ackAudio.onplaying();
+    ackAudio.onended();
+    await acknowledgement._ackPlayback;
+    await Promise.resolve();
+    assert.strictEqual(acknowledgementArms, 2, 'a replacement turn must rearm once after acknowledgement');
+    replacementAckTurn.finish();
+
+    const cleanupVoice = new VoiceController({}, { onStateChange() {} });
+    cleanupVoice.isRecording = true;
+    cleanupVoice.mediaRecorder = {};
+    cleanupVoice._audioHub = { release() { cleanupVoice.released = true; } };
+    cleanupVoice._stopSttStream = () => {};
+    const newRecorder = {};
+    cleanupVoice.startRecording = () => { cleanupVoice.mediaRecorder = newRecorder; cleanupVoice.isRecording = true; };
+    cleanupVoice.onStateChange = state => {
+      if (!state.isRecording) {
+        assert.strictEqual(cleanupVoice.released, true, 'old claim must be released before notification');
+        assert.strictEqual(cleanupVoice.mediaRecorder, null, 'old recorder must be cleared before notification');
+        cleanupVoice.startRecording();
+      }
+    };
+    cleanupVoice._cleanupRecording();
+    assert.strictEqual(cleanupVoice.mediaRecorder, newRecorder, 'old cleanup must not erase a replacement recorder');
 
     let resolveModel;
     let requestSignal;
@@ -1123,6 +1289,29 @@ try {
     finishNextTranscription({ ok: true, json: async () => ({ text: '' }) });
     await nextTranscription;
     assert.strictEqual(transcriptionVoice.isTranscribing, false);
+
+    for (const pending of [false, true]) {
+      const duplicateVoice = new VoiceController({}, {
+        onStateChange() {},
+        onTranscript() { throw new Error('duplicate transcript must not be delivered'); },
+      });
+      duplicateVoice.conversationActive = true;
+      duplicateVoice._voiceTiming = { id: 'b0b13130-1f91-4b89-a51a-11e23a2abcde', events: new Set() };
+      const captureTiming = { id: 'a0b13130-1f91-4b89-a51a-11e23a2abcde', events: new Set() };
+      duplicateVoice._pendingModelTurn = pending ? {} : null;
+      duplicateVoice._blobToBase64 = async () => '';
+      duplicateVoice._fetchWithRetry = async (_url, options) => {
+        assert.strictEqual(JSON.parse(options.body).turnId, captureTiming.id,
+          'capture must retain its own turn ID even when a later capture replaces the current timing');
+        return { ok: true, json: async () => ({ text: '', filtered: 'duplicate-turn' }) };
+      };
+      duplicateVoice._continueConversation = () => { throw new Error('duplicate must not rearm capture'); };
+      duplicateVoice._doChat = () => { throw new Error('duplicate must not start a chat'); };
+      await duplicateVoice._transcribeAudio(new Blob([new Uint8Array(6000)]), captureTiming);
+      assert.strictEqual(duplicateVoice.isTranscribing, false);
+      assert.strictEqual(duplicateVoice.isProcessing, pending,
+        'duplicate cleanup must preserve the state of another pending turn');
+    }
 
     let finishEmpty, finishReplacement;
     transcriptionRequests = 0;
@@ -1298,8 +1487,12 @@ try {
   const controllerPath = path.join(tempDir, 'VoiceController.js');
   const source = fs.readFileSync(controllerPath, 'utf8');
   const mutations = [
-    ['realtime onset preservation', 'for (const audio of onsetFrames)',
-      'for (const audio of this._bargeInCandidateFrames)', 'real playback teardown must preserve all interruption onset frames'],
+    ['realtime playback gate', 'if (this.isSpeaking || this._acknowledgementPlaying) return;',
+      'if (false) return;', 'realtime playback must gate microphone frames'],
+    ['answer playback recorder gate', 'this._gateCaptureForPlayback();\n      await new Promise((resolve, reject) => {',
+      'await new Promise((resolve, reject) => {', 'streamed playback must discard the active recorder'],
+    ['capture generation', 'if (captureGeneration !== (this._playbackCaptureGeneration || 0)) {',
+      'if (false) {', 'streamed playback must discard the active recorder'],
     ['HTTP onset duration', 'const HTTP_BARGE_IN_ONSET_MS = 500;',
       'const HTTP_BARGE_IN_ONSET_MS = 100;', '240 ms of sound must not interrupt despite delayed delivery'],
     ['HTTP elapsed time', '&& Date.now() - bargeInOnsetAt >= HTTP_BARGE_IN_ONSET_MS',
@@ -1328,9 +1521,9 @@ try {
     ['typed speech rearm', 'if (voiceInput) this._afterSpeaking(followUpSeconds);',
       'this._afterSpeaking(followUpSeconds);', 'typed speech continued the voice conversation'],
     ['typed speech failure rearm', 'if (voiceInput) this._endConversation();\n    }\n  }\n\n  getVisualAudioSources',
-      'this._endConversation();\n    }\n  }\n\n  getVisualAudioSources', 'typed terminal paths must never resume microphone listening'],
+      'this._endConversation();\n    }\n  }\n\n  getVisualAudioSources', 'typed playback restores only a previously active'],
     ['typed emoji rearm', 'if (syncText) (onReveal || this.onResponse)(syncText);\n      if (voiceInput) this._endConversation();',
-      'if (syncText) (onReveal || this.onResponse)(syncText);\n      this._endConversation();', 'typed terminal paths must never resume microphone listening'],
+      'if (syncText) (onReveal || this.onResponse)(syncText);\n      this._endConversation();', 'typed playback restores only a previously active'],
     ['container header', 'preRoll.push(e.data);',
       'preRoll.push(e.data); if (preRoll.length > 4) preRoll.shift();',
       'barge-in must retain the original WebM container header'],
@@ -1341,7 +1534,7 @@ try {
     ['wake greeting echo', 'if (voiceInput && allowBargeIn) this._armHttpBargeIn();',
       'if (voiceInput) this._armHttpBargeIn();', 'wake greeting must not record its own speaker output'],
     ['standalone monitor', 'this._httpBargeInDetected = false;\n      if (voiceInput && allowBargeIn) this._armHttpBargeIn();',
-      'this._httpBargeInDetected = false;', 'standalone speech must also support HTTP barge-in'],
+      'this._httpBargeInDetected = false;', 'standalone speech may arm monitoring before playback'],
     ['turn ownership', 'if (this._activeSpeech !== pipeline || this._speechOwner !== speechOwner) return;',
       '/* ownership guard removed */', 'a cancelled old response must not clear'],
     ['visible speech failure',
@@ -1357,7 +1550,7 @@ try {
     ['armed voice monitor', 'this.conversationActive || this.isListening || this.isRecording',
       'this.conversationActive || this.isRecording', 'an explicit voice model run must listen'],
     ['pending model ownership', 'if (this._pendingModelTurn !== turn) return;',
-      '/* pending ownership removed */', 'typed terminal paths must never resume microphone listening'],
+      '/* pending ownership removed */', 'typed playback restores only a previously active'],
     ['transcription ownership', 'if (this._activeTranscription === transcription)',
       'if (true)', 'an older empty transcript must not clear'],
     ['pending acquisition race', 'bargeInMode && (this.muted || (!this.isSpeaking && !this._pendingModelTurn))',
