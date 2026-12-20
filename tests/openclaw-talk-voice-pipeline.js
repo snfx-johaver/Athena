@@ -84,6 +84,8 @@ async function main() {
       config: { VOICE_ID: 'frost' },
       _setState() {}, _cleanForSpeech: text => text,
       _pauseTriggerSources() { armed++; }, _armHttpBargeIn() {},
+      _pauseSpeechTrigger(_owner, voiceInput) { if (voiceInput) this._pauseTriggerSources(); },
+      _restoreSpeechTrigger() {},
       _cancelHttpBargeInMonitor() {}, _stopAudioPlayback() {},
       _afterSpeaking() { resumed++; }, _endConversation() { ended++; }, onError: error => errors.push(error),
       _synthesizeSpeech: async text => { synthesized.push(text); return { text }; },
