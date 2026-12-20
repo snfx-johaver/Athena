@@ -28,6 +28,8 @@ the original yielded run's volatile wait entry has expired.
 
 ## Frost v4 native contract
 
+> Superseded 20 Dec 2026 by ATHENA per-turn routing (see [AGENTS.md](../AGENTS.md)). This section records historical routing experiments only; it is not current operational guidance.
+
 ### Pure-greeting fallback
 
 Exact standalone greetings use an ATHENA local template on foreground Frost

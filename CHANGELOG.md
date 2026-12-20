@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.14](https://github.com/snfx-johaver/Athena/compare/v5.128.13...v5.128.14) (2026-12-20)
+
+
+### Fixed
+
+* **deploy:** wait for Gateway Publisher readiness ([#869](https://github.com/snfx-johaver/Athena/issues/869)) ([3560923](https://github.com/snfx-johaver/Athena/commit/3560923f135ad2ab9269fd342d0a677c6a9e70a6))
+
 ## [5.128.13](https://github.com/snfx-johaver/Athena/compare/v5.128.12...v5.128.13) (2026-12-20)
 
 

@@ -116,6 +116,7 @@ const {
   createWritingTransformer,
 } = require('./lib/writingAssistant');
 const { assessTranscription } = require('./lib/speechEvidence');
+const { createVoiceTurnDedup, validVoiceTurnId } = require('./lib/voiceTurnDedup');
 const elevenlabsSpeech = require('./lib/elevenlabsSpeech');
 const azureSpeech = require('./lib/azureSpeech');
 const {
@@ -9034,11 +9035,17 @@ app.post('/api/frost/tasks/:taskId/voice-response', aiLimiter, requireAuth, veri
 // Audio transcription — proxy to STT service (Faster-Whisper local or OpenAI)
 
 const STT_TIMEOUT_MS = 30000;
+const voiceTurnDedup = createVoiceTurnDedup();
 app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) => {
   const requestId = req.id;
   res.setHeader('X-SNFX-STT-Request-ID', requestId);
   const { audio, model, language } = req.body;
   if (!audio) return res.status(400).json({ error: 'Missing audio data', requestId });
+  const turnId = req.body.source === 'frost-voice' ? req.body.turnId : undefined;
+  if (turnId !== undefined && !validVoiceTurnId(turnId)) {
+    return res.status(400).json({ error: 'Invalid voice turn ID', requestId });
+  }
+  const transcriptionStartedAt = Date.now();
   let lang;
   try {
     lang = transcriptionLanguage(language);
@@ -9199,6 +9206,19 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
       verdict.keep = false;
       verdict.reason = data.language ? 'unsupported-language' : 'unverified-language';
     }
+    if (verdict.keep && turnId) {
+      try {
+        if (voiceTurnDedup.check({ sessionId: req.sessionID, turnId,
+          text: verdict.text, startedAt: transcriptionStartedAt })) {
+          verdict.keep = false;
+          verdict.text = '';
+          verdict.reason = 'duplicate-turn';
+        }
+      } catch (error) {
+        logger.error('voice', 'transcription-duplicate-guard', { requestId, error: error.message });
+        return res.status(503).json({ error: 'Voice duplicate guard unavailable', requestId });
+      }
+    }
 
     // Client-side acoustics, sanitised and logged -- never used as a gate.
     //
@@ -9289,7 +9309,7 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     // a database that is down delays the corpus and never the response.
     logger.info('voice', 'whisper-turn', turnRow);
 
-    if (!verdict.keep && verdict.reason !== 'empty') {
+    if (!verdict.keep && verdict.reason !== 'empty' && verdict.reason !== 'duplicate-turn') {
       // Logged with the numbers that produced the decision. "Filtered" on its
       // own is an error branch that erases what happened.
       console.log(

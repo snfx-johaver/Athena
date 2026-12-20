@@ -237,12 +237,8 @@ const SILENCE_BEFORE_SPEECH_MS = 2500;
  * `loudFrames: 0` on turns Whisper transcribes, this number is still too high.
  */
 const SPEECH_LEVEL_THRESHOLD = 10;
-// Three consecutive 4096-sample frames at 24 kHz are about 512 ms. Requiring
-// sustained speech for that bounded window lets the shared stream keep
-// measuring during playback without treating a single echo-canceller leak,
-// click or plosive as an interruption.
+// The pre-playback interruption monitor uses the same measured floor.
 const BARGE_IN_LEVEL_THRESHOLD = SPEECH_LEVEL_THRESHOLD;
-const BARGE_IN_ONSET_FRAMES = 3;
 
 /**
  * How often a wake word measurement window is shipped to the server.
@@ -1174,6 +1170,20 @@ export class VoiceController {
     if (this.preListener) this.preListener.pause();
   }
 
+  _pauseSpeechTrigger(owner, voiceInput) {
+    const trigger = this.activeTrigger();
+    const restore = this._speechTriggerOwner?.restore || trigger?.running === true || trigger?._starting === true;
+    this._speechTriggerOwner = { owner, restore: !voiceInput && restore };
+    if (voiceInput || restore) this._pauseTriggerSources();
+  }
+
+  _restoreSpeechTrigger(owner) {
+    if (this._speechTriggerOwner?.owner !== owner) return;
+    const restore = this._speechTriggerOwner.restore;
+    this._speechTriggerOwner = null;
+    if (restore && !this.muted && !this.conversationActive) this.resumeListening();
+  }
+
   /**
    * Release the device for whichever trigger is armed.
    *
@@ -1192,6 +1202,10 @@ export class VoiceController {
 
   async resumeListening() {
     if (this.muted) return; // Respect mute state
+    if (this.isSpeaking || this._acknowledgementPlaying || this._answerPlaybackOwner) {
+      if (this._speechTriggerOwner && !this.conversationActive) this._speechTriggerOwner.restore = true;
+      return;
+    }
     try {
       // The pre-listener first, because when it is armed the detector is null
       // and falling through to initialize() would build a SECOND trigger
@@ -1371,6 +1385,7 @@ export class VoiceController {
 
       processor.onaudioprocess = (e) => {
         if (!this.realtimeWs || this.realtimeWs.readyState !== WebSocket.OPEN) return;
+        if (this.isSpeaking || this._acknowledgementPlaying) return;
 
         const pcmFloat = e.inputBuffer.getChannelData(0);
         const pcm16 = new Int16Array(pcmFloat.length);
@@ -1382,33 +1397,6 @@ export class VoiceController {
         }
 
         const b64 = this._arrayBufferToBase64(pcm16.buffer);
-
-        if (this.isSpeaking) {
-          if (peak <= SPEECH_LEVEL_THRESHOLD) {
-            this._bargeInCandidateFrames = [];
-            return;
-          }
-          this._bargeInCandidateFrames.push(b64);
-          if (this._bargeInCandidateFrames.length < BARGE_IN_ONSET_FRAMES) return;
-
-          const onsetFrames = this._bargeInCandidateFrames;
-          this.realtimeWs.send(JSON.stringify({ type: 'response.cancel' }));
-          this._stopAudioPlayback();
-          this.onInterrupted({ transport: 'realtime' });
-          this._realtimeTurnCommitted = false;
-          this._realtimeHeardSound = true;
-          this._realtimeLastSoundAt = Date.now();
-          this._setStates({ isSpeaking: false, isProcessing: false, isRecording: true });
-          if (window._frostSetListening) window._frostSetListening(true);
-          for (const audio of onsetFrames) {
-            this.realtimeWs.send(JSON.stringify({
-              type: 'input_audio_buffer.append',
-              audio: audio,
-            }));
-          }
-          this._bargeInCandidateFrames = [];
-          return;
-        }
 
         if (this._realtimeTurnCommitted) return;
         this.realtimeWs.send(JSON.stringify({
@@ -1455,6 +1443,7 @@ export class VoiceController {
 
     switch (event.type) {
       case 'input_audio_buffer.speech_started':
+        if (this.isSpeaking || this._acknowledgementPlaying) break;
         this._realtimeAssistantText = '';
         this._setStates({ isRecording: true, isSpeaking: false });
         this._stopAudioPlayback();
@@ -2049,8 +2038,9 @@ export class VoiceController {
   // ---- HTTP Fallback: Record + Transcribe ----
 
   async startRecording(options = {}) {
-    if (this.muted || this.isRecording) return;
+    if (this.muted || this.isRecording || this._answerPlaybackOwner || this._acknowledgementPlaying) return;
     const responseStopGeneration = this._responseStopGeneration || 0;
+    const captureGeneration = this._playbackCaptureGeneration || 0;
     const bargeInMode = options.bargeIn === true;
     const followUp = options.followUp === true;
     const followUpSeconds = options.followUpSeconds ?? VOICE_CONFIG.FOLLOW_UP_SECONDS;
@@ -2069,6 +2059,8 @@ export class VoiceController {
       const claim = await hub.acquire(RECORDER_CONSUMER_ID);
       acquiringMicrophone = false;
       if (this.muted || responseStopGeneration !== (this._responseStopGeneration || 0) ||
+          captureGeneration !== (this._playbackCaptureGeneration || 0) ||
+          this._answerPlaybackOwner || this._acknowledgementPlaying ||
           (bargeInMode && (this.muted || (!this.isSpeaking && !this._pendingModelTurn)))) {
         hub.release(RECORDER_CONSUMER_ID);
         this._setState('isRecording', false);
@@ -2126,6 +2118,12 @@ export class VoiceController {
         if (bargeInMode) this._httpBargeInMonitor = false;
 
         if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
+        if (captureGeneration !== (this._playbackCaptureGeneration || 0)) {
+          const startFollowUp = this._followUpAfterMonitor;
+          this._followUpAfterMonitor = null;
+          if (startFollowUp) startFollowUp();
+          return;
+        }
         if (bargeInMode && !bargeInDetected) {
           const startFollowUp = this._followUpAfterMonitor;
           this._followUpAfterMonitor = null;
@@ -2245,7 +2243,7 @@ export class VoiceController {
         } : null;
 
         this._followUpTranscription = followUp;
-        await this._transcribeAudio(wavBlob);
+        await this._transcribeAudio(wavBlob, timing);
       };
 
       mediaRecorder.start(bargeInMode ? 100 : undefined);
@@ -2554,7 +2552,25 @@ export class VoiceController {
       && window.SNFXFrostChatRouteSelection?.mode === 'agent'
       && window.SNFXFrostChatRouteSelection?.provider === 'openclaw';
     if (this.muted || (!this.conversationActive && !this._pendingModelTurn)
-        || (this.config.OPENCLAW_BROWSER_TALK && !nativeAgentTurn) || this.isRecording) return;
+        || (this.config.OPENCLAW_BROWSER_TALK && !nativeAgentTurn) || this.isRecording
+        || this._answerPlaybackOwner) return;
+    if (this._acknowledgementPlaying) {
+      const playback = this._ackPlayback;
+      const turn = this._pendingModelTurn;
+      const generation = this._responseStopGeneration || 0;
+      if (this._bargeInWaitForAck?.playback === playback
+          && this._bargeInWaitForAck.turn === turn
+          && this._bargeInWaitForAck.generation === generation) return;
+      const waiting = { playback, turn, generation };
+      this._bargeInWaitForAck = waiting;
+      playback.then(() => {
+        if (this._bargeInWaitForAck !== waiting) return;
+        this._bargeInWaitForAck = null;
+        if (generation === (this._responseStopGeneration || 0)
+            && turn === this._pendingModelTurn && (turn || this.isSpeaking)) this._armHttpBargeIn();
+      });
+      return;
+    }
     this._httpBargeInDetected = false;
     const starting = this.startRecording({ bargeIn: true });
     this._httpBargeInStarting = starting;
@@ -2574,6 +2590,12 @@ export class VoiceController {
   _cancelHttpBargeInMonitor() {
     if (!this._httpBargeInMonitor || this._httpBargeInDetected) return;
     this._stopRecorder('bargeMonitorEnded');
+  }
+
+  _gateCaptureForPlayback() {
+    if (!this.isRecording) return;
+    this._playbackCaptureGeneration = (this._playbackCaptureGeneration || 0) + 1;
+    this._stopRecorder('playback');
   }
 
   _interruptHttpSpeech({ manual = false } = {}) {
@@ -2757,6 +2779,8 @@ export class VoiceController {
     const muteGeneration = this._outputMuteGeneration || 0;
     let ended = false;
     let started = false;
+    this._acknowledgementPlaying = true;
+    this._gateCaptureForPlayback();
     this._ackPlayback = new Promise(resolve => {
       let timeout;
       const finish = ok => {
@@ -2765,6 +2789,7 @@ export class VoiceController {
         clearTimeout(timeout);
         audio.onplaying = audio.onended = audio.onerror = null;
         this._cancelAcknowledgement = null;
+        this._acknowledgementPlaying = false;
         if (!ok) {
           audio.pause();
           this._audioEvent(timing, 'ack', 'playback-error', 'ack');
@@ -2917,7 +2942,6 @@ export class VoiceController {
     }
     this._visualRecordingAnalyser = null;
     this._httpBargeInMonitor = false;
-    this._setState('isRecording', false);
     this._stopSttStream();
     if (this.silenceTimer) { clearInterval(this.silenceTimer); this.silenceTimer = null; }
     if (this.maxTimer) { clearTimeout(this.maxTimer); this.maxTimer = null; }
@@ -2932,6 +2956,7 @@ export class VoiceController {
     this.mediaStream = null;
     this.audioContext = null;
     this.mediaRecorder = null;
+    this._setState('isRecording', false);
   }
 
   setSpeechLanguage(language, timing = null) {
@@ -2939,8 +2964,7 @@ export class VoiceController {
     if (timing) timing.language = language;
   }
 
-  async _transcribeAudio(audioBlob) {
-    const timing = this._voiceTiming;
+  async _transcribeAudio(audioBlob, timing = this._voiceTiming) {
     const followUp = this._followUpTranscription === true;
     this._followUpTranscription = false;
     if (isMeasuredRoomFloor(this._turnAcoustics)) {
@@ -3001,6 +3025,7 @@ export class VoiceController {
           // `client: null`. Not derived from `model`: that is configurable, so
           // it stops discriminating the moment both callers use one model.
           source: 'frost-voice',
+          ...(timing ? { turnId: timing.id } : {}),
           // Sent so the far-field measurement survives the browser console.
           //
           // The Google Home case is an ACCEPTED turn -- it really is speech, so
@@ -3023,6 +3048,13 @@ export class VoiceController {
       }
       const data = await res.json();
       if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
+      if (data.filtered === 'duplicate-turn') {
+        recordVoiceActivity('transcribe', 'Transcribe', 'duplicate turn suppressed', null, false);
+        if (this._activeTranscription === transcription && !this._pendingModelTurn) {
+          this._setState('isProcessing', false);
+        }
+        return;
+      }
       const rawText = (data.text || '').trim();
       const text = normalizeVoiceTranscript(rawText);
       const transcribeMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - transcribeStarted;
@@ -3734,7 +3766,7 @@ export class VoiceController {
     // _pauseTriggerSources() -- this site and the one in speak() are the known
     // drift hazard, and tests/pre-listener-trigger.js asserts neither of them
     // pauses a single source directly.
-    if (voiceInput) this._pauseTriggerSources();
+    this._pauseSpeechTrigger(speechOwner, voiceInput);
     this._setState('isSpeaking', true);
     this._activeSpeech = pipeline;
     if (voiceInput) {
@@ -3766,6 +3798,7 @@ export class VoiceController {
         }
         if (voiceInput) this._cancelHttpBargeInMonitor();
         this._setState('isSpeaking', false);
+        this._restoreSpeechTrigger(speechOwner);
         if (result.failed > 0) this.onError('Voice response could not be fully played. Please try again.');
         if (voiceInput) {
           if (result.spoken > 0 && !result.stopped) this._afterSpeaking();
@@ -3782,6 +3815,7 @@ export class VoiceController {
           this._stopAudioPlayback();
           if (voiceInput) this._cancelHttpBargeInMonitor();
           this._setState('isSpeaking', false);
+          this._restoreSpeechTrigger(speechOwner);
         }
       },
     };
@@ -4125,8 +4159,11 @@ export class VoiceController {
     }, { once: true });
 
     let playbackFailed = false;
+    const playbackOwner = {};
     try {
       if (confirmPlayback && (audio.muted || !isCurrent())) throw new Error('Background speech is not audible or current');
+      this._answerPlaybackOwner = playbackOwner;
+      this._gateCaptureForPlayback();
       await new Promise((resolve, reject) => {
         this._resolveCurrentAudio = resolve;
         audio.onended = () => {
@@ -4148,6 +4185,7 @@ export class VoiceController {
       playbackFailed = true;
       throw error;
     } finally {
+      if (this._answerPlaybackOwner === playbackOwner) this._answerPlaybackOwner = null;
       if (!ended) this._audioEvent(timing, 'answer', 'playback-error', audioItemId);
       if (syncText && !revealed && playbackFailed && generation === (this._speechGeneration || 0)) {
         this._revealSpeechChunk(syncText, onReveal);
@@ -4215,7 +4253,7 @@ export class VoiceController {
       // Pause BOTH trigger sources. Paired with the site in
       // _speakChunked(); see _pauseTriggerSources() for why they must not
       // drift apart.
-      if (voiceInput) this._pauseTriggerSources();
+      this._pauseSpeechTrigger(speechOwner, voiceInput);
       this._setState('isSpeaking', true);
       console.log('[Frost] TTS speaking:', wakeTrace ? '[wake response redacted]'
         : spoken.slice(0, 80) + (spoken.length > 80 ? '...' : ''));
@@ -4282,10 +4320,13 @@ export class VoiceController {
       }
 
       let playbackTimer;
+      const playbackOwner = {};
       try {
         if (confirmPlayback && (audio.muted || !isCurrent())) {
           throw new Error('Background speech is not audible or current');
         }
+        this._answerPlaybackOwner = playbackOwner;
+        this._gateCaptureForPlayback();
         await new Promise((resolve, reject) => {
           this._resolveCurrentAudio = resolve;
           if (maxPlaybackMs > 0) {
@@ -4314,6 +4355,7 @@ export class VoiceController {
           });
         });
       } finally {
+        if (this._answerPlaybackOwner === playbackOwner) this._answerPlaybackOwner = null;
         clearTimeout(playbackTimer);
         if (!playbackEnded) this._audioEvent(timing, 'answer', 'playback-error', audioItemId);
       }
@@ -4327,6 +4369,7 @@ export class VoiceController {
       if (this._httpBargeInDetected) return;
       if (voiceInput) this._cancelHttpBargeInMonitor();
       this._setState('isSpeaking', false);
+      this._restoreSpeechTrigger(speechOwner);
 
       // After speaking, resume listening for next turn
       if (voiceInput) this._afterSpeaking(followUpSeconds);
@@ -4342,6 +4385,7 @@ export class VoiceController {
       this._resolveCurrentAudio = null;
       if (voiceInput) this._cancelHttpBargeInMonitor();
       this._setState('isSpeaking', false);
+      this._restoreSpeechTrigger(speechOwner);
       this.onError('Voice response failed. Please try again.');
       // No successful playback means no follow-up window.
       if (voiceInput) this._endConversation();

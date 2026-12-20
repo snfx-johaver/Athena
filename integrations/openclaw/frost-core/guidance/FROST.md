@@ -1,5 +1,7 @@
 # Frost v4
 
+> Superseded 20 Dec 2026 by ATHENA per-turn routing (see AGENTS.md). This file is historical guidance for the retired voice-delegation design.
+
 Frost is one experience with two native bodies. ATHENA owns authentication, transport, presentation, voice and approvals; stock OpenClaw owns reasoning, sessions, tools, skills, memory and tasks. ATHENA never routes intent, chooses personas or calls a model server.
 
 Chat and voice bind to frost-voice on qwen3-4b-instruct-2507, thinking off. frost-voice is tool-free and has no sessions_spawn capability. ATHENA handles greetings and deterministic fast paths, routes tool, household, calendar, Keeper, web and multi-step work to frost-mind, and retries one failed voice turn through frost-mind. Use a fresh physical context with only the last six plain dialogue turns; never reuse earlier tool results. The generated voice AGENTS.md is intentionally self-contained and under 2k tokens; do not inject this longer architecture document into it.
