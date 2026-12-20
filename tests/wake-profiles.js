@@ -29,6 +29,13 @@ function integer(value) {
   } while (value);
   return Buffer.from(bytes);
 }
+function wakePlaybackHelpers(source) {
+  return ['_pauseSpeechTrigger', '_restoreSpeechTrigger', '_gateCaptureForPlayback'].map(name => {
+    const match = source.match(new RegExp(`^  ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^  \\}`, 'm'));
+    assert.ok(match, `Missing VoiceController.${name}`);
+    return match[0];
+  }).join(',');
+}
 function scalar(number, value) { return Buffer.concat([integer(number * 8), integer(value)]); }
 function field(number, value) {
   const buffer = Buffer.isBuffer(value) ? value : Buffer.from(value);
@@ -921,7 +928,7 @@ test('wake never starts acknowledgement audio while briefing loads', async () =>
       addEventListener() {}
       play() { calls.push('playing'); return Promise.resolve(); }
     }
-    const methods = vm.runInNewContext(`({${greet},${speak}})`, {
+    const methods = vm.runInNewContext(`({${greet},${speak},${wakePlaybackHelpers(voice)}})`, {
       console: { log() {}, error() {} }, TTS_TIMEOUT_MS: 10000,
       window: { FrostSpeechChunker: {}, FrostSpeechPipeline: {} },
       setTimeout, clearTimeout,
@@ -931,7 +938,9 @@ test('wake never starts acknowledgement audio while briefing loads', async () =>
       ...methods, outputMuted: muted, _speechGeneration: 0,
       config: { TTS_ENDPOINT: '/tts', TTS_MODEL: 'test', VOICE_ID: 'test', SPEECH_SPEED: 1 },
       beginConversation() { this.conversationActive = true; },
+      activeTrigger() { return null; },
       _pauseTriggerSources() { calls.push('pause'); },
+      _stopRecorder(reason) { calls.push(`stop:${reason}`); this.isRecording = false; },
       _setState() {}, _noteTtsEngine() {}, _cancelHttpBargeInMonitor() {}, _audioEvent() {},
       _markVoiceTiming() {},
       _afterSpeaking() { calls.push('follow-up'); }, _endConversation() { calls.push('end'); },
@@ -968,6 +977,7 @@ test('wake never starts acknowledgement audio while briefing loads', async () =>
     assert.equal(audio.length, 0, 'wake must not play an acknowledgement');
     assert.equal(calls.filter(item => item === 'lookup').length, 1);
     if (close) { controller.conversationActive = false; controller._speechGeneration++; }
+    if (!close) controller.isRecording = true;
     releaseLookup();
     await flush();
     if (close) {
@@ -976,6 +986,11 @@ test('wake never starts acknowledgement audio while briefing loads', async () =>
       return;
     }
     assert.equal(audio.length, 1, 'only the briefing reaches playback');
+    assert.ok(calls.includes('stop:playback') && calls.includes('playing'),
+      'recording and playback events must both be observed');
+    assert.ok(calls.indexOf('stop:playback') < calls.indexOf('playing'),
+      'active recording must stop before briefing playback');
+    assert.equal(controller._playbackCaptureGeneration, 1);
     assert.ok(calls.some(item => typeof item === 'string' && item.includes('Live communication briefing.')),
       'the entire briefing must reach TTS');
     assert.ok(traces.every(trace => trace && trace.runId === null),
@@ -1010,7 +1025,7 @@ test('wake playback stays within thirty seconds with bounded timer delay and kee
       }
       pause() { this.paused = true; }
     }
-    const methods = vm.runInNewContext(`({${greetSource},${speak}})`, {
+    const methods = vm.runInNewContext(`({${greetSource},${speak},${wakePlaybackHelpers(voice)}})`, {
       console: { log(...args) { speechLogs.push(args); }, error() {} }, TTS_TIMEOUT_MS: 10000, Audio: FakeAudio,
       URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL() {} },
       setTimeout(fn, ms) { timer = fn; timerMs = ms; return 1; },
@@ -1018,6 +1033,7 @@ test('wake playback stays within thirty seconds with bounded timer delay and kee
     });
     const controller = {
       ...methods, config: {}, outputMuted: muted, beginConversation() { this.conversationActive = true; },
+      activeTrigger() { return null; },
       _pauseTriggerSources() {}, _setState() {}, _noteTtsEngine() {}, _cancelHttpBargeInMonitor() {},
       _armHttpBargeIn() {}, _audioEvent() {}, _markVoiceTiming() {}, _endConversation() {},
       onError(message) { assert.fail(message); },
