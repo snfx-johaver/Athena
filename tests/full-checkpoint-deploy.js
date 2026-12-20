@@ -29,7 +29,7 @@ const {
   planBoardPublisherConfig, prepareBoardPublisherStage, verifyBoardPublisherPackagingMounts,
   boardPublisherConfigLocation, assertPublisherMountPaths, assertPublisherSymlinkWithinSource,
   stageBoardPublisherSource, validatePublisherJournal,
-  boardPublisherAlignmentSummary,
+  boardPublisherAlignmentSummary, waitForGatewayPublisherReady,
 } = require('../scripts/full-checkpoint-deploy.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-checkpoint-test-'));
@@ -273,6 +273,89 @@ for (const paths of [[], [selectedRoot, selectedRoot], [`${selectedRoot}/..`, se
 }
 assert.throws(() => inspectSelection({ ...selectionReceipt,
   plugin: { ...selectionReceipt.plugin, source: `${selectedRoot}/other.mjs` } }), /unresolved/);
+
+function gatewayReadinessControl({ health = ['healthy'], receipts = [selectionReceipt], timeoutMs = 3000 } = {}) {
+  let time = 0, healthIndex = 0, receiptIndex = 0;
+  const calls = [];
+  const cfg = { containers: { gateway: 'gateway' } };
+  const options = {
+    timeoutMs,
+    now: () => time,
+    sleep: ms => { time += ms; },
+    dockerCommand: (args, timeout) => {
+      assert(timeout > 0 && timeout <= timeoutMs - time);
+      if (args[0] === 'inspect') {
+        calls.push('health');
+        const status = health[Math.min(healthIndex++, health.length - 1)];
+        return JSON.stringify(status === null ? { Running: true } :
+          { Running: status !== 'stopped', Health: { Status: status } });
+      }
+      assert.deepEqual(args, ['exec', 'gateway', 'openclaw', 'plugins', 'inspect',
+        'snfx-board-publisher', '--runtime', '--json']);
+      calls.push('publisher');
+      const receipt = receipts[Math.min(receiptIndex++, receipts.length - 1)];
+      if (receipt instanceof Error) throw receipt;
+      return typeof receipt === 'string' ? receipt : JSON.stringify(receipt);
+    },
+  };
+  return { calls, run: () => waitForGatewayPublisherReady(cfg, selectedRoot, () => selectedConfig, options) };
+}
+const inactiveSelection = { ...selectionReceipt, gatewayRuntime: { state: 'inactive' },
+  plugin: { ...selectionReceipt.plugin, activated: false } };
+{
+  const test = gatewayReadinessControl({ health: ['unhealthy', 'starting', 'healthy'],
+    receipts: [inactiveSelection, selectionReceipt], timeoutMs: 5000 });
+  assert.doesNotThrow(test.run);
+  assert.deepEqual(test.calls, ['health', 'health', 'health', 'publisher', 'health', 'publisher']);
+}
+{
+  const test = gatewayReadinessControl({ health: ['unhealthy'] });
+  assert.throws(test.run, /readiness timed out/);
+  assert.deepEqual(test.calls, ['health', 'health', 'health']);
+}
+{
+  const test = gatewayReadinessControl({ receipts: [inactiveSelection] });
+  assert.throws(test.run, /readiness timed out/);
+  assert.deepEqual(test.calls, ['health', 'publisher', 'health', 'publisher', 'health', 'publisher']);
+}
+assert.doesNotThrow(gatewayReadinessControl({ health: [null] }).run);
+assert.throws(gatewayReadinessControl({ health: ['stopped'] }).run, /Gateway stopped/);
+assert.throws(gatewayReadinessControl({ health: ['unexpected'] }).run, /unexpected status/);
+assert.throws(gatewayReadinessControl({ receipts: ['not json'] }).run, /did not return JSON/);
+assert.throws(gatewayReadinessControl({ receipts: [new Error('CLI failure')] }).run, /CLI failure/);
+assert.throws(gatewayReadinessControl({ receipts: [{
+  ...inactiveSelection, gatewayRuntime: { state: 'unknown' },
+}] }).run, /positively loaded and active|active Gateway runtime/);
+assert.throws(gatewayReadinessControl({ receipts: [{
+  ...inactiveSelection, diagnostics: [{ ...suppressedDiagnostic, level: 'error' }],
+}] }).run, /unresolved/);
+assert.throws(gatewayReadinessControl({ receipts: [{
+  ...inactiveSelection, diagnostics: [{ ...suppressedDiagnostic, message: 'unexpected diagnostic' }],
+}] }).run, /unresolved/);
+assert.throws(gatewayReadinessControl({ receipts: [{
+  ...inactiveSelection, plugin: { ...inactiveSelection.plugin,
+    dependencyStatus: { requiredInstalled: false, missing: ['dependency'] } },
+}] }).run, /required dependencies/);
+assert.throws(gatewayReadinessControl({ receipts: [{
+  ...selectionReceipt, plugin: { ...selectionReceipt.plugin, activated: false },
+}] }).run, /positively loaded and active/);
+assert.throws(gatewayReadinessControl({ receipts: [{
+  ...selectionReceipt, plugin: { ...selectionReceipt.plugin,
+    rootDir: '/different/publisher', source: '/different/publisher/index.mjs' },
+  diagnostics: [],
+}] }).run, /did not select the staged Publisher source/);
+{
+  let time = 0;
+  assert.throws(() => waitForGatewayPublisherReady({ containers: { gateway: 'gateway' } },
+    selectedRoot, () => selectedConfig, {
+      timeoutMs: 1000, now: () => time, sleep: ms => { time += ms; },
+      dockerCommand: args => {
+        if (args[0] === 'inspect') return '{"Running":true,"Health":{"Status":"healthy"}}';
+        time = 1001;
+        return JSON.stringify(selectionReceipt);
+      },
+    }), /readiness timed out/, 'an active receipt returned after the deadline is not accepted');
+}
 
 function tar(args) {
   execFileSync('tar', args, { stdio: 'pipe', timeout: 30000 });

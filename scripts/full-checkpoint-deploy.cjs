@@ -7,6 +7,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { performance } = require('node:perf_hooks');
 const { verifyBoardPublisherStage } =
   require('../integrations/openclaw/package-board-publisher');
 const {
@@ -246,20 +247,22 @@ function verifyBoardPublisherReloadReceipt(text, expectedEntry) {
   return receipt;
 }
 
-function boardPublisherInspectPath(receiptText, config) {
+function boardPublisherInspectResult(receiptText, config, allowInactive = false) {
   let receipt;
   try { receipt = JSON.parse(receiptText); }
   catch { die('Board Publisher runtime inspection did not return JSON'); }
   const plugin = receipt?.plugin;
+  const active = receipt?.gatewayRuntime?.state === 'active';
+  const inactive = allowInactive && receipt?.gatewayRuntime?.state === 'inactive';
   if (!plugin || typeof plugin !== 'object'
       || plugin.id !== 'snfx-board-publisher'
       || plugin.status !== 'loaded'
       || plugin.enabled !== true
-      || plugin.activated !== true
+      || (plugin.activated !== true && !(inactive && plugin.activated === false))
       || plugin.imported !== true) {
     die('Board Publisher runtime inspection is not positively loaded and active');
   }
-  if (receipt.gatewayRuntime?.state !== 'active') {
+  if (!active && !inactive) {
     die('Board Publisher runtime inspection does not report an active Gateway runtime');
   }
   if (plugin.dependencyStatus?.requiredInstalled !== true
@@ -304,7 +307,11 @@ function boardPublisherInspectPath(receiptText, config) {
           + `global plugin will be overridden by config plugin (${entry})`)) {
     die('Board Publisher runtime inspection reports an unresolved plugin selection or load error');
   }
-  return root;
+  return { root, active };
+}
+
+function boardPublisherInspectPath(receiptText, config) {
+  return boardPublisherInspectResult(receiptText, config).root;
 }
 
 function boardPublisherInstalledManifest(cfg, installedPath) {
@@ -647,6 +654,43 @@ function boardPublisherAlignmentSummary(sourceFileCount, totalEntryCount) {
     + `${totalEntryCount} total staged entries (including lockfile-installed dependencies) match`;
 }
 
+function waitForGatewayPublisherReady(cfg, expectedPath, readConfig, {
+  timeoutMs = 240000, dockerCommand = docker, now = () => performance.now(),
+  sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+} = {}) {
+  const deadline = now() + timeoutMs;
+  const remaining = () => {
+    const time = Math.floor(deadline - now());
+    if (time <= 0) die('Gateway Publisher readiness timed out');
+    return time;
+  };
+  while (true) {
+    let gateway;
+    try {
+      gateway = JSON.parse(dockerCommand(
+        ['inspect', '--format', '{{json .State}}', cfg.containers.gateway], remaining()));
+    } catch (error) {
+      if (error instanceof SyntaxError) die('Gateway state inspection did not return JSON');
+      throw error;
+    }
+    if (gateway?.Running !== true) die('Gateway stopped before Publisher readiness');
+    if (gateway.Health && !['starting', 'healthy', 'unhealthy'].includes(gateway.Health.Status)) {
+      die('Gateway healthcheck returned an unexpected status');
+    }
+    if (!gateway.Health || gateway.Health.Status === 'healthy') {
+      const config = readConfig();
+      const result = boardPublisherInspectResult(dockerCommand([
+        'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
+        'snfx-board-publisher', '--runtime', '--json',
+      ], remaining()), config, true);
+      if (result.root !== expectedPath) die('Gateway did not select the staged Publisher source');
+      remaining();
+      if (result.active) return;
+    }
+    sleep(Math.min(1000, remaining()));
+  }
+}
+
 function alignBoardPublisherRelease(cfg, state) {
   const expectedPath = state.staged.containerPath;
   const verifyConfig = () => {
@@ -655,6 +699,11 @@ function alignBoardPublisherRelease(cfg, state) {
       die('Gateway startup or reload changed the Publisher config or its metadata');
     }
   };
+  verifyConfig();
+  waitForGatewayPublisherReady(cfg, expectedPath, () => {
+    verifyConfig();
+    return JSON.parse(fs.readFileSync(state.location.file, 'utf8'));
+  });
   verifyConfig();
   const before = boardPublisherInspectPath(docker([
     'exec', cfg.containers.gateway, 'openclaw', 'plugins', 'inspect',
@@ -2763,6 +2812,7 @@ module.exports = {
   restoreBoardPublisherSwitch,
   validatePublisherJournal, recoverBoardPublisher,
   alignBoardPublisherRelease, boardPublisherAlignmentSummary, boardPublisherFullManifest,
+  waitForGatewayPublisherReady,
   boardPublisherInspectPath, boardPublisherInstalledManifest, verifyBoardPublisherInstalledFiles,
   verifyBoardPublisherCliHelp,
   verifyBoardPublisherStockCli,
