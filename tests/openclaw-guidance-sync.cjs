@@ -56,9 +56,9 @@ async function main() {
     assert.match(nativeFiles['FROST.md'], /Bind Chat and voice to frost-voice only; frost-mind owns delegation/);
     assert(Buffer.byteLength(nativeFiles['AGENTS.md']) < 2200);
     assert.match(nativeFiles['AGENTS.md'], /frost-voice: qwen3-4b-instruct-2507, thinking off/);
-    assert.match(nativeFiles['AGENTS.md'], /Direct capabilities: web_search, weather, time, handoff_to_mind \(stock sessions_spawn with agentId frost-mind\)/);
-    assert.match(nativeFiles['AGENTS.md'], /Fresh facts require one web_search\(query\), 1-2 spoken sentences from results, no URLs, never memory/);
-    assert.match(nativeFiles['AGENTS.md'], /Time uses time/);
+    assert.match(nativeFiles['AGENTS.md'], /frost-voice is tool-free/);
+    assert.match(nativeFiles['AGENTS.md'], /Fast paths are handled by ATHENA templates/);
+    assert.match(nativeFiles['AGENTS.md'], /ATHENA may retry one failed frost-voice turn once through frost-mind/);
     assert.match(nativeFiles['AGENTS.md'], /spawn only grid, hearth, atlas, nexus, forge, keeper/);
     assert.match(nativeFiles['AGENTS.md'], /Only HEARTH talks to Home Assistant/);
     assert.match(nativeFiles['AGENTS.md'], /Manual global local\|frontier only; FORGE always frontier, graph always local\. No automatic fallback or per-task model-choice question/);
@@ -73,11 +73,9 @@ async function main() {
     assert.doesNotMatch(nativeFiles['AGENTS.md'], /Deferred tools: `tool_search`|`(?:tool_call|dispatch_action)\(|\bHUB\b|\bScout\b|work\/private/);
     assert.match(nativeFiles['FROST.md'], /GRID \(infrastructure, security, Frost quality\), HEARTH \(home, media, finance, wellbeing\), ATLAS \(research, communication, social\), NEXUS \(executive tasks\), FORGE \(engineering, always frontier\), and KEEPER/);
     assert.match(nativeFiles['FROST.md'], /SENTINEL\/ECHO are merged into GRID, CURATOR\/AUREUS\/PULSE into HEARTH, ENVOY into ATLAS; retained board IDs and section routes do not change/);
-    assert.match(nativeFiles['frost-toolsuse.md'], /frost-voice has four capabilities: web_search, weather, time and handoff_to_mind/);
-    assert.match(nativeFiles['frost-toolsuse.md'], /Fresh facts require web_search with only query; speak 1-2 sentences from results without URLs\. Never substitute memory/);
-    assert.match(nativeFiles['frost-toolsuse.md'], /Time\/date require time/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /frost-voice has no tools/);
     assert.match(nativeFiles['frost-toolsuse.md'], /No attachments, earlier tool results or unrelated private history/);
-    assert.match(nativeFiles['frost-toolsuse.md'], /Speak the actual completed answer at the next pause; say one honest line if frost-mind is unreachable/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /Speak actual completed answers only after verified routing and delivery/);
     assert.match(nativeFiles['frost-toolsuse.md'], /tool calls cannot override models/);
     assert.match(nativeFiles['frost-toolsuse.md'], /Only HEARTH talks to Home Assistant/);
     assert.match(nativeFiles['frost-toolsuse.md'], /Never unlock doors or enable the updater/);

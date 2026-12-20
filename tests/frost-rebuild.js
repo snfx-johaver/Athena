@@ -792,7 +792,7 @@ check('complete native target preserves connections but replaces active guidance
     ...V4_OPTIONS, voiceEnabled: false,
     runtimeRoot: '/home/node/.openclaw/frost-native-fallback', useGenericGuidance: true,
   });
-  assert.equal(fallbackTarget.config.talk.agentId, 'frost-mind');
+  assert.equal(fallbackTarget.config.talk.agentId, 'frost-voice');
   assert.match(fallbackTarget.manifest.voiceProfile, /dedicated frost-voice routing disabled/);
   assert.match(fallbackTarget.manifest.voiceQualification, /dedicated voice service remains stopped/);
   assert.deepEqual(target.config.bindings.map(binding => binding.match), source.bindings.map(binding => binding.match));

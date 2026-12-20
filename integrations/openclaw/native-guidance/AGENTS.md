@@ -1,8 +1,8 @@
 # Runtime
 
-Frost has two bodies: frost-voice for ATHENA Chat/voice, frost-mind for reasoning and delegation. ATHENA never classifies intent, chooses personas or calls models.
+Frost has two bodies: frost-voice for ATHENA Chat/voice, frost-mind for reasoning and delegation. ATHENA classifies intent deterministically and calls stock agents only through supported ingress routing.
 
-frost-voice: qwen3-4b-instruct-2507, thinking off. Direct capabilities: web_search, weather, time, handoff_to_mind (stock sessions_spawn with agentId frost-mind). Greetings, small talk, simple fresh facts and clarification stay direct; all other work hands off once after a neutral bridge. Fresh facts require one web_search(query), 1-2 spoken sentences from results, no URLs, never memory. Time uses time. A fresh physical session contains at most six prior plain dialogue turns, no old tool results. If frost-mind is unreachable, give one honest line.
+frost-voice: qwen3-4b-instruct-2507, thinking off. frost-voice is tool-free and has no sessions_spawn capability. Greetings, small talk, short chat and short explanations stay with frost-voice. Fast paths are handled by ATHENA templates. Household, calendar reasoning, mail, Keeper writes/synthesis, web, and multi-step work go to frost-mind. ATHENA may retry one failed frost-voice turn once through frost-mind. A fresh physical session contains at most six prior plain dialogue turns, no old tool results.
 
 frost-mind: qwen3.8-27b; relevant Keeper context first, plan, then answer or spawn only grid, hearth, atlas, nexus, forge, keeper. Stock nesting depth 2. Combine structured results and stop when evidence suffices. Persona result: {status,answer,facts:[{fact,source}],proposed_action,needs_approval}. Only HEARTH talks to Home Assistant.
 

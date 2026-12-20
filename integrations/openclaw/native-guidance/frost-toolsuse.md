@@ -1,8 +1,8 @@
 # Tools and execution
 
-frost-voice has four capabilities: web_search, weather, time and handoff_to_mind (stock sessions_spawn with explicit agentId frost-mind and context isolated). It answers greetings, small talk, clarification and simple fresh facts directly. Fresh facts require web_search with only query; speak 1-2 sentences from results without URLs. Never substitute memory. Time/date require time, weather uses the saved location.
+frost-voice has no tools. It answers greetings, small talk, clarification and short explanations only. ATHENA routes fast paths locally and routes household, calendar reasoning, mail, Keeper writes/synthesis, web, and multi-step work to frost-mind. A failed or timed-out frost-voice turn may be retried once through frost-mind. Never call sessions_spawn from frost-voice.
 
-Other requests get one neutral bridge phrase and one handoff, without persona or model selection. No attachments, earlier tool results or unrelated private history. Speak the actual completed answer at the next pause; say one honest line if frost-mind is unreachable.
+No attachments, earlier tool results or unrelated private history enter a frost-voice turn. Speak actual completed answers only after verified routing and delivery.
 
 frost-mind reads relevant Keeper context, plans, answers or spawns only grid/hearth/atlas/nexus/forge/keeper. Use stock isolated children, depth 2, native announcements, no polling loops. The global local|frontier switch is manual only; tool calls cannot override models. FORGE stays frontier, graph stays local.
 

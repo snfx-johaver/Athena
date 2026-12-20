@@ -70,11 +70,6 @@ const tool = (name, description, properties, required = []) => ({ type: 'functio
   name, description, parameters: { type: 'object', additionalProperties: false, properties, required },
 } });
 const TOOLS = [
-  tool('web_search', 'Search current public facts. Query only.', { query: { type: 'string' } }, ['query']),
-  tool('weather', 'Current weather and forecast for the saved location.', {}),
-  tool('time', 'Read current time and date.', {}),
-  tool('handoff_to_mind', 'Hand work to frost-mind once after a neutral bridge.',
-    { task: { type: 'string' } }, ['task']),
 ];
 
 async function offlineControls() {
@@ -93,7 +88,7 @@ async function offlineControls() {
   assert.equal(Object.keys(local.agents.entries).length, 8);
   assert.equal(Object.keys(source.agents.entries).length, 7, 'source must not be mutated');
   assert.deepEqual(local.agents.entries['frost-voice'].tools, {
-    allow: ['sessions_spawn'], codeMode: { enabled: false },
+    allow: [], deny: ['*'], codeMode: { enabled: false },
   });
   assert.deepEqual(local.agents.entries['frost-mind'].subagents.allowAgents,
     ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
@@ -269,10 +264,8 @@ async function routeSmoke({ url, model, output, nativeRequestFile }) {
   const marker = 'FROST_S2_FROZEN40_PLACEHOLDER';
   if (template.split(marker).length !== 2) throw new Error('Native request must contain exactly one frozen-phrase placeholder');
   const tools = capture.payload.tools;
-  if (!Array.isArray(tools) || tools.length !== 4
-      || JSON.stringify(tools.map(tool => tool.function?.name).sort())
-        !== JSON.stringify(['handoff_to_mind', 'time', 'weather', 'web_search'])) {
-    throw new Error('Require exactly the four actual native frost-voice tool schemas');
+  if (!Array.isArray(tools) || tools.length !== 0) {
+    throw new Error('Require a tool-free frost-voice provider payload');
   }
   const request = async (suffix, body) => {
     const response = await fetch(`${base.href.replace(/\/$/, '')}/${suffix}`, {

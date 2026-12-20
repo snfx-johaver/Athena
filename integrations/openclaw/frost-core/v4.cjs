@@ -186,7 +186,7 @@ function configureV4(source, { mode, frontierModel, modelCatalogs, modelSources 
     // Local 27B with a 1024-token cap: thinking consumes the budget and stalls delegated tool loops.
     entry.thinkingDefault = id === 'forge' ? 'high' : 'off';
     entry.subagents = { ...entry.subagents, requireAgentId: true,
-      allowAgents: id === 'frost-voice' ? (voiceEnabled ? ['frost-mind'] : [])
+      allowAgents: id === 'frost-voice' ? []
         : id === 'frost-mind' ? PERSONAS.map(persona => persona.id) : [] };
     const tools = {
       allow: union([COMMON_TOOLS, DOMAIN_TOOLS[id]]),
@@ -206,7 +206,7 @@ function configureV4(source, { mode, frontierModel, modelCatalogs, modelSources 
       entry.contextInjection = 'never';
       entry.memory = { search: { enabled: false } };
       entry.tools = voiceEnabled
-        ? { allow: ['sessions_spawn'], codeMode: { enabled: false } }
+        ? { allow: [], deny: ['*'], codeMode: { enabled: false } }
         : { allow: [], deny: ['*'], codeMode: { enabled: false } };
     } else {
       if (id === 'frost-mind') {
@@ -240,7 +240,7 @@ function configureV4(source, { mode, frontierModel, modelCatalogs, modelSources 
       || (binding.agentId === 'frost-voice' && !voiceEnabled))
       ? 'frost-mind' : MERGED_OWNERS[binding.agentId] || binding.agentId,
   }));
-  config.talk = { ...config.talk, agentId: voiceEnabled ? 'frost-voice' : 'frost-mind' };
+  config.talk = { ...config.talk, agentId: 'frost-voice' };
   const publisher = config.plugins?.entries?.['snfx-board-publisher'];
   if (publisher) {
     publisher.config = { ...publisher.config, greetingModelRouting: false,
@@ -257,7 +257,7 @@ function configureV4(source, { mode, frontierModel, modelCatalogs, modelSources 
   retireGraphGrants(graph);
   const voiceCall = config.plugins?.entries?.['voice-call'];
   if (voiceCall?.enabled === true && voiceCall.config?.agentId === 'main') {
-    voiceCall.config.agentId = 'frost-mind';
+    voiceCall.config.agentId = 'frost-voice';
   }
   config.plugins ||= {};
   config.plugins.entries ||= {};
