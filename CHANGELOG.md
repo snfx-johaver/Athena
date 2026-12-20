@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.128.13](https://github.com/snfx-johaver/Athena/compare/v5.128.12...v5.128.13) (2026-12-20)
+
+
+### Fixed
+
+* validate Publisher checkpoint paths and selection ([#868](https://github.com/snfx-johaver/Athena/issues/868)) ([47aaa3e](https://github.com/snfx-johaver/Athena/commit/47aaa3e6bdec165a2611ecb974afd198a657e40e))
+
 ## [5.128.12](https://github.com/snfx-johaver/Athena/compare/v5.128.11...v5.128.12) (2026-12-20)
 
 
