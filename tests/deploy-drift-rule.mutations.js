@@ -331,7 +331,7 @@ const MUTATIONS = [
   // path that really does execute during the image build invisible to the rule,
   // which is the same shape as the package-lock exclusion this file exists for.
   ['M9 all of scripts/ is treated as executable',
-    "if (p.startsWith(BUILD_ONLY_PREFIX)) {",
+    "if (p.startsWith(BUILD_ONLY_PREFIX) && (p === prepareEntry || !isInRuntimeImage(p, runtime))) {",
     "if (p.startsWith(BUILD_ONLY_PREFIX)) { executable.push({ path: p, reason: 'm9' }); continue; }\n    if (false) {"],
 
   ['M10 the prepare entry exception is dropped',

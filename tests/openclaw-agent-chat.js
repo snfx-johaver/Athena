@@ -4530,7 +4530,7 @@ async function httpTurnFixture(options = {}) {
     assert.doesNotMatch(JSON.stringify(outcome.timingLogs), /private untrusted text/);
   });
 
-  await check('Keeper generic recall failure returns I don\'t know without a model', async () => {
+  await check('Keeper generic recall returns the accepted fact without a model', async () => {
     const outcome = await httpTurnFixture({
       prompt: 'tell me something keeper knows',
       keeperSearch: async (query, options) => {
@@ -4542,8 +4542,8 @@ async function httpTurnFixture(options = {}) {
       },
     });
     assert.strictEqual(outcome.calls.length, 0);
-    assert.match(outcome.output, /I don't know/);
-    assert.match(outcome.output, /"terminalOutcome":"failed"/);
+    assert.match(outcome.output, /The office is painted blue/);
+    assert.match(outcome.output, /"terminalOutcome":"success"/);
     assert.match(outcome.output, /\[DONE\]/);
     const metadata = [];
     let text = '';
@@ -4553,12 +4553,11 @@ async function httpTurnFixture(options = {}) {
     });
     parser.push(outcome.output);
     parser.finish();
-    assert.deepStrictEqual(metadata, [{ terminalOutcome: 'failed' }]);
-    assert.match(text, /I don't know/);
-    assert.doesNotMatch(text, /The office is painted blue/);
+    assert.deepStrictEqual(metadata, [{ terminalOutcome: 'success' }]);
+    assert.match(text, /The office is painted blue/);
     assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
     assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'Athena / Keeper recall template');
-    assert.strictEqual(outcome.timingLogs[0].earlySse, 'native_recall_thrown');
+    assert.strictEqual(outcome.timingLogs[0].earlySse, 'recall_template');
     assert.strictEqual(outcome.timingLogs[0].recall.decision.reason, 'accepted');
     assert.doesNotMatch(JSON.stringify(outcome.timingLogs[0].recall.decision), /office|painted|preference/);
   });
@@ -4737,7 +4736,7 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(calls, 9);
   });
 
-  await check('exact Keeper fact remains available to the native adapter when chat recall fails', async () => {
+  await check('exact Keeper fact is available to chat and the native adapter', async () => {
     const row = { predicate: 'office_colour', entity_name: 'Maple Office', value: 'Blue office.', kind: 'fact', status: 'asserted',
       validity: 'within_validity', source_system: 'fixture' };
     let exactCalls = 0, searchCalls = 0, modelCalls = 0;
@@ -4752,8 +4751,8 @@ async function httpTurnFixture(options = {}) {
     const legacy = await httpTurnFixture({
       prompt: 'What do you remember about Maple Office?', keeperExactEntityFact: exactEntityFact, keeperSearch: search,
     });
-    assert.match(legacy.output, /I don't know/);
-    assert.match(legacy.output, /"terminalOutcome":"failed"/);
+    assert.match(legacy.output, /Blue office/);
+    assert.match(legacy.output, /"terminalOutcome":"success"/);
     assert.strictEqual(legacy.headers['x-snfx-ai-label'], 'Athena / Keeper recall template');
     assert.strictEqual(legacy.calls.length, 0);
     const adapter = createOpenClawRuntimeAdapter({

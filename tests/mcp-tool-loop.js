@@ -878,6 +878,7 @@ function harness(responses, options = {}) {
         aiLimiter: null, requireAuth: null, crypto: require('crypto'), DIRECT_CHAT_TIMEOUT_MS: 1000,
         KEEPER_RECALL_TURN_TIMEOUT_MS: require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS,
         shouldRecall: require('../lib/keeperChatContext').shouldRecall,
+        classifyTurn: require('../lib/turnRouter').classifyTurn,
         safeRecallDiagnostic: require('../lib/keeperChatContext').safeRecallDiagnostic,
         buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
         keeperChatContext: null,
@@ -888,7 +889,7 @@ function harness(responses, options = {}) {
         greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
         runOpenclawConversation: async () => { turns++; return { ok: false, summary: name, reason }; },
       });
-      await handler({ body: { messages: [{ role: 'user', content: 'check the hub' }] }, sessionID: 's' }, res);
+      await handler({ body: { messages: [{ role: 'user', content: 'search the hub' }] }, sessionID: 's' }, res);
       const projected = frames.join('');
       ok(turns === 1 && res.writableEnded && projected.includes('"status":424')
         && projected.includes('"reason":"' + reason + '"') && projected.endsWith('data: [DONE]\n\n'),

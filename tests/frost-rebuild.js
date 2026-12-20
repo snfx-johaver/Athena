@@ -17,6 +17,7 @@ const { main } = require('../scripts/stage-frost-rebuild');
 const { configurePrivateMemory } = require('../integrations/openclaw/frost-core/memory.cjs');
 const FROST_GUIDANCE = fs.readFileSync(
   path.join(__dirname, '../integrations/openclaw/frost-core/guidance/FROST.md'), 'utf8');
+const ROUTING_CONTRACT = fs.readFileSync(path.join(__dirname, '../AGENTS.md'), 'utf8');
 const FROST_CONTEXT_SKILL = fs.readFileSync(
   path.join(__dirname, '../integrations/openclaw/frost-core/skills/frost-context/SKILL.md'), 'utf8');
 const CAPABILITY_COMPOSITION_SKILL = fs.readFileSync(
@@ -75,7 +76,8 @@ check('direct-first guidance keeps autonomy and methods optional without hiding 
   assert.match(FROST_GUIDANCE, /answer directly when possible/);
   assert.match(FROST_GUIDANCE, /Workers receive only needed context/);
   assert.match(FROST_GUIDANCE, /No automatic fallback or per-task model-choice gate/);
-  assert.match(FROST_GUIDANCE, /direct allowlist is greetings, small talk, clarification, time, weather and simple current-fact search/);
+  assert.match(FROST_GUIDANCE, /> Superseded .* by ATHENA per-turn routing/);
+  assert.match(ROUTING_CONTRACT, /Chat and voice turns are routed per turn by ATHENA/);
   assert.match(FROST_GUIDANCE, /Reuse existing tool-boundary credentials; never copy them between agents/);
   assert.match(FROST_GUIDANCE, /Native sessions, the PostgreSQL task ledger, approvals, cancellation and source identity remain authoritative/);
   assert.match(FROST_GUIDANCE, /speaks the actual completed-task answer at the next same-Chat pause/);
@@ -164,9 +166,9 @@ check('personas compose context without tool authority or worker claims', () => 
   assert.throws(() => personaContext([]), /distinct/);
 });
 check('Frost policy is goal-led and preserves the native authority boundary', () => {
-  assert.match(FROST_GUIDANCE, /Chat and voice bind to frost-voice/);
+  assert.match(ROUTING_CONTRACT, /all other turns go to `frost-voice`/);
   assert.match(FROST_GUIDANCE, /ATHENA owns authentication, transport, presentation, voice and approvals/);
-  assert.match(FROST_GUIDANCE, /ATHENA never routes intent, chooses personas or calls a model server/);
+  assert.match(ROUTING_CONTRACT, /tool, household action, calendar reasoning, mail, Keeper write\/synthesis, web and multi-step turns go to `frost-mind`/);
   assert.match(FROST_GUIDANCE, /Reuse existing tool-boundary credentials/);
   assert.match(FROST_GUIDANCE, /relevant Keeper context first, plan, answer directly when possible or spawn only GRID, HEARTH, ATLAS, NEXUS, FORGE and KEEPER/);
   assert.match(FROST_GUIDANCE, /Lasting or security actions require ask_user approval in the ATHENA app through native controls before dispatch/);
