@@ -27,7 +27,7 @@ function ordered(value) {
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
 }
-function reconcileBeforePreflight(run, root, appId, version) {
+function reconcileBeforePreflight(run, root, appId, version, { allowIdleCandidates = false } = {}) {
   requireValue(SEMVER.test(version), 'Invalid installed existing app version');
   let result;
   try {
@@ -53,7 +53,7 @@ function reconcileBeforePreflight(run, root, appId, version) {
     'native_linkage_unknown', 'native_linkage_unknown_or_active',
     'native_observation_unavailable', 'native_evidence_invalid', 'task_changed_or_linkage_unknown',
   ]);
-  const blocked = result.unresolved.filter(item => !idleCandidates.has(item.reason));
+  const blocked = result.unresolved.filter(item => !allowIdleCandidates || !idleCandidates.has(item.reason));
   if (blocked.length) {
     const snapshot = { ...unavailableDecision('NATIVE_TASK_UNCORRELATED'), unresolvedTasks: blocked };
     atomicJson(path.join(root, 'status', 'deployment-readiness.json'), snapshot, 0o644);
@@ -500,7 +500,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       requireValue(typeof app.State?.Running === 'boolean', 'Reviewed app running state is unavailable');
       if (app.State.Running) {
         const version = run('docker', ['exec', app.Id, 'node', '-p', "require('/app/package.json').version"]);
-        unresolvedTasks = reconcileBeforePreflight(run, root, app.Id, version);
+        unresolvedTasks = reconcileBeforePreflight(run, root, app.Id, version, { allowIdleCandidates: true });
       }
       const { pages, status, expectedPid, process } = nativeInventory();
       const native = inspectNativeInventory(pages, status, expectedPid);

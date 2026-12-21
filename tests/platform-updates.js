@@ -999,6 +999,13 @@ async function main() {
     assert.equal(called, true);
     assert.throws(() => reconcileBeforePreflight(() => undefined, temp, 'app', '5.129.2',
       { reviewedBootstrap: true }), /Restart reconciliation could not be verified/);
+    const unresolved = [{ id: '00000000-0000-4000-8000-000000000001', reason: 'native_linkage_unknown' }];
+    const unknown = () => JSON.stringify({ closed: 0, unresolved });
+    const managedRoot = existingFixture('managed-reconciliation-strict').root;
+    assert.throws(() => reconcileBeforePreflight(unknown, managedRoot, 'app', '5.129.2'),
+      /NATIVE_TASK_UNCORRELATED/);
+    assert.deepEqual(reconcileBeforePreflight(unknown, managedRoot, 'app', '5.129.2',
+      { allowIdleCandidates: true }), unresolved);
 
     const f = existingFixture('existing-bootstrap-reconciles', { appVersion: '5.129.2' });
     assert.equal(f.driver().preflight().version, '5.129.2');
