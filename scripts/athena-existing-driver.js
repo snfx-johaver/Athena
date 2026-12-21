@@ -27,10 +27,8 @@ function ordered(value) {
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
 }
-function reconcileBeforePreflight(run, root, appId, version, { reviewedBootstrap = false } = {}) {
+function reconcileBeforePreflight(run, root, appId, version) {
   requireValue(SEMVER.test(version), 'Invalid installed existing app version');
-  // The reviewed 5.129.2 bootstrap retains the native inventory and SQL checks.
-  if (reviewedBootstrap && version === '5.129.2') return;
   let result;
   try {
     result = JSON.parse(run('docker', ['exec', appId, 'node', '-e', `
@@ -599,7 +597,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       validateConfig();
       const info = validateApp();
       const version = run('docker', ['exec', info.Id, 'node', '-p', "require('/app/package.json').version"]);
-      reconcileBeforePreflight(run, root, info.Id, version, { reviewedBootstrap: true });
+      reconcileBeforePreflight(run, root, info.Id, version);
       appDeploymentReadiness();
       const installed = this.observeInstalled(info);
       const connected = JSON.parse(run('docker', ['exec', info.Id, 'node', '-e', `
