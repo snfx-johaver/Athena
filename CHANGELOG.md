@@ -3,6 +3,67 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.131.1](https://github.com/snfx-johaver/Athena/compare/v5.131.0...v5.131.1) (2026-12-21)
+
+
+### Fixed
+
+* **updater:** report unknown native run linkage explicitly ([#888](https://github.com/snfx-johaver/Athena/issues/888)) ([6d01ad3](https://github.com/snfx-johaver/Athena/commit/6d01ad30e6e79305579eba23e6b756396c1407c8))
+
+## [5.131.0](https://github.com/snfx-johaver/Athena/compare/v5.130.1...v5.131.0) (2026-12-21)
+
+
+### Added
+
+* **frost:** share cached calendar and weather fast paths ([#887](https://github.com/snfx-johaver/Athena/issues/887)) ([eee2f6d](https://github.com/snfx-johaver/Athena/commit/eee2f6d76b85a42ec62f17b433b2b4a7be5a471d))
+
+## [5.130.1](https://github.com/snfx-johaver/Athena/compare/v5.130.0...v5.130.1) (2026-12-21)
+
+
+### Fixed
+
+* reconcile stale tasks during bootstrap preflight ([#885](https://github.com/snfx-johaver/Athena/issues/885)) ([38623e0](https://github.com/snfx-johaver/Athena/commit/38623e0d8abdcefd2952687cd3ac51ee78e153a4))
+
+## [5.130.0](https://github.com/snfx-johaver/Athena/compare/v5.129.2...v5.130.0) (2026-12-21)
+
+
+### Added
+
+* **updater:** auto-apply signed releases and reconcile stale tasks ([#884](https://github.com/snfx-johaver/Athena/issues/884)) ([4d2aca6](https://github.com/snfx-johaver/Athena/commit/4d2aca672bbbcbfe2e1179f31d1335bc67f64dbe))
+
+## [5.129.2](https://github.com/snfx-johaver/Athena/compare/v5.129.1...v5.129.2) (2026-12-21)
+
+
+### Fixed
+
+* **updater:** preserve database on update failure ([#883](https://github.com/snfx-johaver/Athena/issues/883)) ([d22a4be](https://github.com/snfx-johaver/Athena/commit/d22a4bea5cb8fed8537da86735352455e292a559))
+
+## [5.129.1](https://github.com/snfx-johaver/Athena/compare/v5.129.0...v5.129.1) (2026-12-20)
+
+
+### Fixed
+
+* separate Publisher alignment from deployment ([#882](https://github.com/snfx-johaver/Athena/issues/882)) ([e6428de](https://github.com/snfx-johaver/Athena/commit/e6428ded347e596a038ecc895b056c3a9d74edc4))
+
+## [5.129.0](https://github.com/snfx-johaver/Athena/compare/v5.128.14...v5.129.0) (2026-12-20)
+
+
+### Added
+
+* **frost:** route voice and mind per turn ([#873](https://github.com/snfx-johaver/Athena/issues/873)) ([fddde35](https://github.com/snfx-johaver/Athena/commit/fddde3572340c8aaf02f5a14e914bcb526240a7c))
+
+
+### Fixed
+
+* **frost:** initialize routing before Keeper recall ([#880](https://github.com/snfx-johaver/Athena/issues/880)) ([286bcff](https://github.com/snfx-johaver/Athena/commit/286bcff51dc48603b7d7eefc2b1506db04692c6a))
+* guard duplicate voice capture ([#870](https://github.com/snfx-johaver/Athena/issues/870)) ([3237208](https://github.com/snfx-johaver/Athena/commit/323720822c483747f5c06ae750230927ad6e3d71))
+* **media:** preserve module selection after startup failures ([#872](https://github.com/snfx-johaver/Athena/issues/872)) ([33e611d](https://github.com/snfx-johaver/Athena/commit/33e611df210f47b4fc43aa2ca0ba2ed57fdc34cd))
+
+
+### Documentation
+
+* adopt ATHENA per-turn routing ([#866](https://github.com/snfx-johaver/Athena/issues/866)) ([8ad47a5](https://github.com/snfx-johaver/Athena/commit/8ad47a5e9079de33707af43249e44f2083467fbe))
+
 ## [5.128.14](https://github.com/snfx-johaver/Athena/compare/v5.128.13...v5.128.14) (2026-12-20)
 
 

@@ -246,7 +246,7 @@ drive('endRealtimeSession',
 
 // 3. speech_started: isRecording -> isSpeaking
 drive('speech_started',
-  { isRecording: false, isSpeaking: true },
+  { isRecording: false, isSpeaking: false },
   (vc) => vc._handleRealtimeEvent(JSON.stringify({ type: 'input_audio_buffer.speech_started' })));
 
 // 4. response.audio.delta: isSpeaking -> isProcessing

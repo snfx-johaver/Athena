@@ -168,6 +168,7 @@ const {
   buildForecastUrl,
   currentWeatherAnswer,
   createWeatherFastPath,
+  createWeatherSourceCache,
   normalizeForecastPayload,
   resolveWeatherConfig,
   weatherCacheKey,
@@ -359,7 +360,8 @@ const { createAgentFabricRepository } = require('./migrate/agentFabricRepository
 const { createFrostTurnLedger } = require('./lib/frostTurnLedger');
 const { createRuntimeAdapters, createNativeAgentAdmission } = require('./lib/agentRuntimeAdapters');
 const { greetingTemplate } = require('./lib/frostGreetingTemplate');
-const { createHouseholdFastPath, validateHouseholdSetting } = require('./lib/householdFastPath');
+const { classifyTurn, createFastPathHandler } = require('./lib/turnRouter');
+const { createCalendarFastPath, createHouseholdFastPath, validateHouseholdSetting } = require('./lib/householdFastPath');
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter, createNativeTaskRouter } = require('./lib/agentRouter');
@@ -456,6 +458,32 @@ const nativeConversations = createNativeConversations({
     scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native conversations',
   }),
 });
+const resolveHouseholdMcp = () => resolveHomeAssistantTelemetryConfig({
+  settings: normalizeSettingsStore(readJSON('settings.json')).settings,
+  env: process.env, decrypt, resolveMcpServers,
+});
+const householdFastPath = createHouseholdFastPath({
+  resolveMcp: resolveHouseholdMcp,
+  listTools: (...args) => listMcpToolsCached(...args),
+  callTool: (...args) => callMcpTool(...args),
+  areaAliases: () => readJSON('settings.json')?.householdAreaAliases,
+  deviceAliases: () => readJSON('settings.json')?.householdDeviceAliases,
+  temperatureEntities: () => readJSON('settings.json')?.householdTemperatureEntities,
+});
+const calendarFastPath = createCalendarFastPath({
+  lookup: householdFastPath, sourceKey: () => JSON.stringify(resolveHouseholdMcp()), logger,
+});
+const weatherSourceCache = createWeatherSourceCache({
+  sourceKey: () => {
+    const normalized = normalizeSettingsStore(readJSON('settings.json')).settings;
+    const config = resolveWeatherConfig({ ...defaultIntegrations(normalized), ...(normalized.integrations || {}) });
+    return `${config.enabled}|${weatherCacheKey(config)}`;
+  },
+  load: (signal, expectedKey) => loadWeatherForecast(undefined, undefined, signal, { forceRefresh: true, expectedKey }),
+  logger,
+});
+const weatherFastPath = createWeatherFastPath({ loadForecast: () => weatherSourceCache.read(), logger });
+const handleFastPath = createFastPathHandler({ calendarFastPath, weatherFastPath });
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
   backgroundTasksEnabled: () => isBackgroundTasksEnabled(readJSON('settings.json'), process.env),
@@ -482,21 +510,9 @@ const agentFabricService = createAgentFabric({
     nativeAgentAdmission: createNativeAgentAdmission({
       dataDir: DATA_DIR, clientVersion: pkg.version, env: process.env,
     }),
-    householdFastPath: createHouseholdFastPath({
-      resolveMcp: () => resolveHomeAssistantTelemetryConfig({
-        settings: normalizeSettingsStore(readJSON('settings.json')).settings,
-        env: process.env, decrypt, resolveMcpServers,
-      }),
-      listTools: (...args) => listMcpToolsCached(...args),
-      callTool: (...args) => callMcpTool(...args),
-      areaAliases: () => readJSON('settings.json')?.householdAreaAliases,
-      deviceAliases: () => readJSON('settings.json')?.householdDeviceAliases,
-      temperatureEntities: () => readJSON('settings.json')?.householdTemperatureEntities,
-    }),
-    weatherFastPath: createWeatherFastPath({
-      loadForecast: signal => loadWeatherForecast(undefined, undefined, signal),
-      logger,
-    }),
+    householdFastPath,
+    calendarFastPath,
+    weatherFastPath,
     clockFastPath: createClockFastPath({ settings: () => readJSON('settings.json') }),
     keeperChatContext: query => keeperChatContext
       ? keeperChatContext(query) : Promise.resolve({ status: 'unavailable', context: '' }),
@@ -6103,10 +6119,13 @@ app.get('/api/settings/public', (req, res) => {
 
 const weatherForecastCache = new Map();
 
-async function loadWeatherForecast(ip, destination, signal) {
+async function loadWeatherForecast(ip, destination, signal, { forceRefresh = false, expectedKey } = {}) {
   const normalized = normalizeSettingsStore(readJSON('settings.json')).settings;
   const integrations = { ...defaultIntegrations(normalized), ...(normalized.integrations || {}) };
   let config = resolveWeatherConfig(integrations);
+  if (expectedKey !== undefined && expectedKey !== `${config.enabled}|${weatherCacheKey(config)}`) {
+    throw new Error('Weather source configuration changed during refresh');
+  }
   if (!config.enabled) return { enabled: false };
   if (destination) {
     if (!Number.isFinite(destination.latitude) || Math.abs(destination.latitude) > 90
@@ -6121,7 +6140,7 @@ async function loadWeatherForecast(ip, destination, signal) {
   const key = weatherCacheKey(config);
   const now = Date.now();
   const cached = weatherForecastCache.get(key);
-  if (cached && cached.expiresAt > now) {
+  if (!forceRefresh && cached && cached.expiresAt > now) {
     return { ...cached.data, stale: false };
   }
 
@@ -6146,7 +6165,7 @@ async function loadWeatherForecast(ip, destination, signal) {
   } catch (err) {
     signal?.throwIfAborted();
     logger.warn('weather', 'Forecast refresh failed', { message: err.message }, ip);
-    if (cached && cached.data) {
+    if (!forceRefresh && cached && cached.data) {
       return { ...cached.data, stale: true };
     }
     throw err;
@@ -8750,7 +8769,6 @@ app.post('/api/ai/search', aiLimiter, requireAuth, async (req, res) => {
   return res.status(502).json({ error: 'Cannot reach SearXNG' });
 });
 
-// Pure greetings have a local template; all other turns remain OpenClaw conversations.
 app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const messages = req.body?.messages;
   if (!Array.isArray(messages) || !messages.length
@@ -8771,7 +8789,21 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const measurementPosition = locals.serverChatMeasurementTurn
     = Math.min((Number.isSafeInteger(locals.serverChatMeasurementTurn) ? locals.serverChatMeasurementTurn : 0) + 1, 4);
   const greeting = greetingTemplate(messages.at(-1).content);
-  const recallTurn = !greeting && shouldRecall(messages.at(-1).content);
+  const turnRoute = greeting ? { agentId: 'fast-path', route: 'fast-path', reason: 'greeting' }
+    : classifyTurn(messages.at(-1).content);
+  let fastReply;
+  try {
+    fastReply = greeting ? { text: greeting }
+      : await handleFastPath(turnRoute, messages.at(-1).content, { signal });
+  } catch (error) {
+    unbind();
+    if (signal.aborted || res.destroyed) return;
+    logger.warn('chat', 'Fast-path response unavailable', { code: error.code || 'fast_path_unavailable' });
+    return res.status(503).json({ error: 'Fast-path response unavailable' });
+  }
+  const routedAgentId = fastReply?.text ? 'fast-path'
+    : turnRoute.agentId === 'frost-voice' ? 'frost-voice' : 'frost-mind';
+  const recallTurn = !fastReply?.text && shouldRecall(messages.at(-1).content);
   const recallStartedAt = Date.now();
   let recall;
   if (recallTurn) {
@@ -8791,14 +8823,15 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   }
   const recallTemplate = recallTurn && (recall.status !== 'injected'
     || recallElapsedMs >= KEEPER_RECALL_TURN_TIMEOUT_MS || recall.answer);
-  setExecutionVisibilityHeaders(res, greeting || recallTemplate ? {
+  setExecutionVisibilityHeaders(res, fastReply?.text || recallTemplate ? {
     runtimeId: 'athena-template', executionClass: 'template', dataBoundary: 'local',
-    privacyLabel: 'Local template', routingReason: greeting ? 'greeting' : 'keeper-recall',
+    privacyLabel: 'Local template', routingReason: fastReply?.text ? turnRoute.reason : 'keeper-recall',
   } : executionVisibility('openclaw', 'native-binding'));
   res.setHeader('X-SNFX-AI-Label', greeting ? 'Athena / greeting template'
+    : fastReply?.text ? 'Athena / template'
     : recallTemplate ? 'Athena / Keeper recall template' : 'OpenClaw / frost-mind');
   startStreamingAiResponse(res);
-  res.write(greeting || recallTemplate ? ': template pending\n\n' : ': openclaw pending\n\n');
+  res.write(fastReply?.text || recallTemplate ? ': template pending\n\n' : ': openclaw pending\n\n');
   const keepalive = setInterval(() => {
     if (!res.writableEnded && !res.destroyed) res.write(': keepalive\n\n');
   }, 4000);
@@ -8885,6 +8918,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       if (recall.answer) {
         recallStatus = 'template';
         routePreDispatchMs = Math.max(0, Math.round(Date.now() - preRequestStartedAt));
+        console.log('[Frost] turn route', JSON.stringify({
+          route: turnRoute.route, reason: turnRoute.reason, agentId: routedAgentId,
+        }));
         logServerChatTiming({ outcome: 'ok', earlySse: 'recall_template' });
         res.write(mcpContentChunk(recall.answer));
         endChatStream('success');
@@ -8900,17 +8936,30 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       keeperContext = buildKeeperRecallWorkContext(recall);
     }
     routePreDispatchMs = Math.max(0, Math.round(Date.now() - preRequestStartedAt));
-    const result = greeting ? { ok: true, text: greeting } : await runOpenclawConversation({
-      env: getGatewayEnv(), agentId: 'frost-mind', reservedRunId: runId,
+    let result = fastReply?.text ? { ok: true, text: fastReply.text } : await runOpenclawConversation({
+      env: getGatewayEnv(), agentId: routedAgentId, reservedRunId: runId,
       sessionId: `${req.sessionID}:voice:${runId}`, liveRequestKey: req.sessionID,
-      messages: turnMessages, timeoutMs: turnTimeoutMs,
+      messages: turnMessages, timeoutMs: routedAgentId === 'frost-voice' ? 6000 : turnTimeoutMs,
       keeperContext, clientVersion: pkg.version, signal: turnSignal,
     });
+    if (!fastReply?.text && routedAgentId === 'frost-voice'
+        && (process.env.FROST_VOICE_FORCE_FALLBACK === 'true'
+          || result?.ok !== true || !result.text?.trim())) {
+      console.log('[Frost] route fallback', JSON.stringify({
+        route: turnRoute.route, reason: turnRoute.reason, from: 'frost-voice', to: 'frost-mind',
+      }));
+      result = await runOpenclawConversation({
+        env: getGatewayEnv(), agentId: 'frost-mind', reservedRunId: crypto.randomUUID(),
+        sessionId: `${req.sessionID}:mind:${runId}`, liveRequestKey: req.sessionID,
+        messages: turnMessages, timeoutMs: turnTimeoutMs,
+        keeperContext, clientVersion: pkg.version, signal: turnSignal,
+      });
+    }
     const hasAnswer = result?.ok === true && typeof result.text === 'string' && Boolean(result.text.trim());
     logServerChatTiming({
       nativeTimings: result?.nativeTimings || null,
       outcome: hasAnswer ? 'ok' : 'failed',
-      earlySse: greeting ? 'greeting_template' : recallTurn ? 'native_recall' : null,
+      earlySse: fastReply?.text ? `${turnRoute.reason}_template` : recallTurn ? 'native_recall' : null,
       failurePhase: hasAnswer ? null : (result?.reason || result?.code || (result?.ok ? 'empty_response' : 'upstream_error')),
     });
     if (res.destroyed || res.writableEnded || abort.signal.aborted) return;
@@ -10527,7 +10576,10 @@ initData().then(async () => {
       }));
       let talkAgentId;
       try {
-        talkAgentId = await readTalkAgent();
+        talkAgentId = 'frost-voice';
+        if (await readTalkAgent() !== talkAgentId) {
+          throw new Error('Native Talk agent is not frost-voice');
+        }
       } catch {
         logger.warn('voice', 'Native Talk agent configuration unavailable', {}, clientIp);
         if (!released) clientWs.close(1013, 'Native Talk agent configuration unavailable');
@@ -10557,13 +10609,36 @@ initData().then(async () => {
             throw new Error('Native Talk agent changed; reconnect to continue');
           }
           const runId = crypto.randomUUID();
+          const text = turn.messages?.at(-1)?.content;
+          const turnRoute = classifyTurn(text);
           const greeting = turn.messages?.length === 1 && turn.messages[0]?.role === 'user'
             ? greetingTemplate(turn.messages[0].content) : null;
-          const result = greeting ? { ok: true, text: greeting } : await runOpenclawConversation({
-            ...turn, agentId: talkAgentId, env: getGatewayEnv(), reservedRunId: runId,
+          const fastReply = greeting ? { text: greeting } : await handleFastPath(turnRoute, text, { signal: turn.signal });
+          const routedAgentId = fastReply?.text ? 'fast-path'
+            : turnRoute.agentId === 'frost-voice' ? 'frost-voice' : 'frost-mind';
+          console.log('[Frost] realtime turn route', JSON.stringify({
+            route: fastReply?.text ? 'fast-path' : turnRoute.route,
+            reason: greeting ? 'greeting' : turnRoute.reason,
+            agentId: routedAgentId,
+          }));
+          let result = fastReply?.text ? { ok: true, text: fastReply.text } : await runOpenclawConversation({
+            ...turn, agentId: routedAgentId, env: getGatewayEnv(), reservedRunId: runId,
             sessionId: `${sessionId}:voice:${runId}`, liveRequestKey: sessionId,
             messages: [...dialogue.slice(-12), ...turn.messages], clientVersion: pkg.version,
           });
+          if (!fastReply?.text && routedAgentId === 'frost-voice'
+              && (process.env.FROST_VOICE_FORCE_FALLBACK === 'true'
+                || result?.ok !== true || !result.text?.trim())) {
+            console.log('[Frost] realtime route fallback', JSON.stringify({
+              route: turnRoute.route, reason: turnRoute.reason, from: 'frost-voice', to: 'frost-mind',
+            }));
+            result = await runOpenclawConversation({
+              ...turn, agentId: 'frost-mind', env: getGatewayEnv(),
+              reservedRunId: crypto.randomUUID(), sessionId: `${sessionId}:mind:${runId}`,
+              liveRequestKey: sessionId, messages: [...dialogue.slice(-12), ...turn.messages],
+              clientVersion: pkg.version,
+            });
+          }
           if (result.ok && !turn.signal?.aborted) {
             dialogue.push(...turn.messages, { role: 'assistant', content: result.text });
             dialogue.splice(0, Math.max(0, dialogue.length - 12));
@@ -10595,10 +10670,12 @@ initData().then(async () => {
 
   server.listen(PORT, () => {
     console.log(`Athena server running at http://localhost:${PORT}`);
+    server.once('close', () => weatherSourceCache.close());
     try {
       const activityServer = require('./lib/frost/graphActivity').startActivitySocket({
         chatState: () => ({ active: activeFrostRequests > 0, revision: frostChatActivityRevision }),
         pool: dal.getPool(),
+        reconcileNativeTasks: () => agentFabricService.reconcileRestartedNativeTasks(),
         onError: error => logger.error('keeper', 'Graph activity unavailable', { code: error.code || 'activity_unavailable' }),
       });
       server.once('close', () => activityServer.close());

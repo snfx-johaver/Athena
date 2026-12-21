@@ -113,14 +113,14 @@ const mutations = [
     name: 'native chat route consumes client capability grants like the retired routed preflight',
     target: 'server',
     routed: true,
-    anchor: "env: getGatewayEnv(), agentId: 'frost-mind', reservedRunId: runId,",
-    replacement: "env: getGatewayEnv(), agentId: 'frost-mind', capabilityProfiles: req.body.capabilityProfiles, reservedRunId: runId,",
+    anchor: 'env: getGatewayEnv(), agentId: routedAgentId, reservedRunId: runId,',
+    replacement: 'env: getGatewayEnv(), agentId: routedAgentId, capabilityProfiles: req.body.capabilityProfiles, reservedRunId: runId,',
   },
   {
     name: 'native chat route leaves frost-mind and runs an unrestricted agent',
     target: 'server',
     routed: true,
-    anchor: "env: getGatewayEnv(), agentId: 'frost-mind', reservedRunId: runId,",
+    anchor: 'env: getGatewayEnv(), agentId: routedAgentId, reservedRunId: runId,',
     replacement: "env: getGatewayEnv(), agentId: 'main', reservedRunId: runId,",
   },  {
     name: 'routed round diagnostics omit stopped native calls',

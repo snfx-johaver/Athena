@@ -22,7 +22,7 @@ const { platformSchema } = require('../lib/platformSchema');
 const sessionGuard = require('../lib/sessionGuard');
 const { migrate } = require('../migrate/platform');
 const { settingsProbe, failingMigration, waitRegistry, instrumentDriver } = require('../scripts/validate-athena-lifecycle');
-const { applicationInvariant, applicationReviewMatches, independentInvariant, composeInvariant, validateReview, createExistingDriver } = require('../scripts/athena-existing-driver');
+const { applicationInvariant, applicationReviewMatches, independentInvariant, composeInvariant, validateReview, createExistingDriver, reconcileBeforePreflight } = require('../scripts/athena-existing-driver');
 const { applicationStateQuery } = require('../scripts/app-deployment-readiness.cjs');
 const { mainCached, refreshCachedConnection } = require('../scripts/openclaw-native-cli.cjs');
 
@@ -82,6 +82,7 @@ function instance(name, failure, options = {}) {
 }
 
 function existingFixture(name, options = {}) {
+  options = { ...options, stable: true };
   const simulateRestoreOid = options.simulateRestoreOid;
   const root = path.join(temp, name);
   fs.mkdirSync(root);
@@ -108,7 +109,7 @@ function existingFixture(name, options = {}) {
     const full = path.join(root, file); fs.writeFileSync(full, 'reviewed ' + file);
     return { path: full, sha256: crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex') };
   });
-  const config = { driver: 'existing-compose', root, project: 'reviewed-project', port: 19999, existing: {
+  const config = { root, project: 'reviewed-project', port: 19999, existing: {
     service: 'web', appContainerId: appId,
     applicationSha256: crypto.createHash('sha256').update(JSON.stringify(applicationInvariant(app))).digest('hex'),
     projectDirectory: root, composeFiles: [files[0].path], files,
@@ -191,6 +192,7 @@ function existingFixture(name, options = {}) {
   const page = { sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null };
   atomicJson(path.join(root, 'active-image.json'), { services: { web: { image: app.Image } } });
   const faults = { before: null };
+  const fixtureOptions = options;
   let changedOid = identity.oid, currentAppId = appId;
   const run = (program, args, options = {}) => {
     calls.push({ program, args, options });
@@ -228,7 +230,13 @@ function existingFixture(name, options = {}) {
       assert(!options.input.includes('private-test-credential'));
       return JSON.stringify({ cached: true });
     }
-    if (program === 'docker' && args.includes('-p')) return product.version;
+    if (program === 'docker' && args.includes('-p')) return fixtureOptions.appVersion || product.version;
+    if (program === 'docker' && args.includes('-e')
+        && args.some(arg => arg.includes('/api/updates/reconcile-native'))) {
+      if (fixtureOptions.reconciliationFails) throw new Error('Private reconciliation unavailable');
+      Object.assign(applicationState, fixtureOptions.reconciledState || {});
+      return JSON.stringify(fixtureOptions.reconciliationResult || { closed: 0, unresolved: [] });
+    }
     if (program === 'docker' && args.includes('-e')) return JSON.stringify({ ...identity, oid: changedOid });
     if (program === 'docker' && args.includes('psql') && options.input?.startsWith('WITH active_native_runs')) {
       return JSON.stringify(applicationState);
@@ -240,6 +248,12 @@ function existingFixture(name, options = {}) {
     if (simulateRestoreOid && program === 'docker' && args.includes('pg_restore')
         && args.includes('--create')) changedOid = '16385';
     if (program === 'docker' && args[0] === 'compose') {
+      if (args.includes('config') && args.includes('--format')) {
+        return JSON.stringify({ services: Object.fromEntries([
+          ['web', { container_name: app.Name.slice(1) }],
+          ...Object.entries(services).map(([name, info]) => [name, { container_name: info.Name.slice(1) }]),
+        ]) });
+      }
       if (args.includes('up')) {
         currentAppId = '6'.repeat(64); app.State.Running = true;
         if (config.existing.environmentTransition) {
@@ -371,7 +385,6 @@ async function main() {
       r => { r.mounts[2].reason = ''; },
       r => { r.composeFiles.push(path.join(f.root, 'unreviewed.yml')); },
       r => { delete r.nativeGate; },
-      r => { delete r.preservedStartedAt; },
       r => { r.mounts[2].source = r.mounts[0].source; },
       r => { r.mounts[2].source = f.root; },
       r => { r.mounts[2].target = '/run/docker.sock'; },
@@ -437,6 +450,23 @@ async function main() {
       const copy = structuredClone(f.config); mutate(copy.existing);
       assert.throws(() => validateReview(copy), undefined, mutate.toString());
     }
+  });
+  check('canonical Compose supplies service inventory and skips missing reviewed names', () => {
+    const f = existingFixture('compose-inventory', { stable: true });
+    f.config.existing.independentServices.push({ key: 'retired', selector: { name: 'retired-container' } });
+    f.services.newservice = structuredClone(f.services.worker);
+    f.services.newservice.Id = 'c'.repeat(64);
+    f.services.newservice.Name = '/new-container';
+    f.services.newservice.Config.Labels['com.docker.compose.service'] = 'newservice';
+    const warnings = [], warn = console.warn;
+    console.warn = message => warnings.push(message);
+    try {
+      const observed = f.driver().reviewedServices();
+      assert(observed.some(service => service.key === 'newservice'));
+      assert(!observed.some(service => service.key === 'retired'));
+      assert(warnings.some(message => message.includes('retired') && message.includes('skipping')));
+      assert(f.calls.every(call => !call.args.includes('retired-container')));
+    } finally { console.warn = warn; }
   });
   check('independent service changes before a transaction do not require configuration approval', () => {
     const f = existingFixture('stable-replacement', { stable: true }), driver = f.driver();
@@ -684,6 +714,30 @@ async function main() {
     atomicJson(file, { ...saved, services: [] });
     assert.throws(() => createDockerDriver(config, run).validateConfig(), /baseline/);
   });
+  check('managed inventory permits canonical Compose without a cache service', () => {
+    const f = existingFixture('managed-without-cache', { stable: true });
+    fs.mkdirSync(path.join(f.root, 'state'));
+    const topology = { services: { app: {}, db: {} } };
+    const text = JSON.stringify(topology);
+    fs.writeFileSync(path.join(f.root, 'compose.yaml'), text);
+    const config = { root: f.root, project: 'athena',
+      composeSha256: crypto.createHash('sha256').update(text).digest('hex') };
+    const db = f.services.database;
+    db.Config.Labels['com.docker.compose.project'] = config.project;
+    db.Config.Labels['com.docker.compose.service'] = 'db';
+    const run = (_program, args) => {
+      if (args[0] === 'compose' && args.includes('--format')) return text;
+      if (args[0] === 'ps') return db.Id;
+      if (args[0] === 'inspect') return JSON.stringify([db]);
+      if (args.includes('psql')) return JSON.stringify({ systemIdentifier: '12345678', oid: '16384',
+        name: 'athena', owner: 'athena' });
+      return '';
+    };
+    const driver = createDockerDriver(config, run), id = crypto.randomUUID();
+    driver.beginOperation(id);
+    assert.deepEqual(readJson(path.join(f.root, 'recovery', 'managed-operation.json')).services.map(s => s.name), ['db']);
+    driver.endOperation(id);
+  });
   check('containerized existing updates require exact reviewed parent mounts and a pinned operator', () => {
     const { updateJob } = require('../apps/operator/updates');
     const f = existingFixture('existing-operator-context');
@@ -721,8 +775,6 @@ async function main() {
       [() => { f.identity.systemIdentifier = '999'; }, () => { f.identity.systemIdentifier = '12345678'; }],
       [() => { f.page.totalCount = 1; }, () => { f.page.totalCount = 0; }],
       [() => { f.status.pid = 78; }, () => { f.status.pid = 77; }],
-      [() => { f.observedStartedAt[f.config.existing.nativeGate.containerId] = '2026-10-24T11:00:00Z'; },
-        () => { f.observedStartedAt[f.config.existing.nativeGate.containerId] = '2026-10-24T10:00:00.000Z'; }],
     ]) {
       apply(); assert.throws(() => driver.preflight()); revert();
     }
@@ -734,10 +786,6 @@ async function main() {
     const f = existingFixture('existing-retained-native', { retained: true }), driver = f.driver();
     assert.equal(driver.preflight().version, product.version);
     for (const [apply, revert] of [
-      [() => { f.native.Image = `sha256:${'a'.repeat(64)}`; },
-        () => { f.native.Image = f.config.existing.nativeGate.imageId; }],
-      [() => { f.native.State.Health.Status = 'unhealthy'; },
-        () => { f.native.State.Health.Status = 'healthy'; }],
       [() => { f.retained.State.Running = true; }, () => { f.retained.State.Running = false; }],
       [() => { f.retained.Image = `sha256:${'b'.repeat(64)}`; },
         () => { f.retained.Image = f.config.existing.retainedContainers[0].imageId; }],
@@ -753,7 +801,6 @@ async function main() {
     assert(f.calls.filter(call => call.args.includes(f.retained.Id)).every(call => call.args[0] === 'inspect'),
       'Rollback material may only be inspected, never activated or removed');
     for (const mutate of [
-      r => { r.retainedContainers[0].containerId = r.nativeGate.containerId; },
       r => { r.retainedContainers[0].cleanupProtected = false; },
       r => { r.retainedContainers[0].imageId = 'unverified'; },
       r => { r.retainedContainers.push({ ...r.retainedContainers[0] }); },
@@ -766,8 +813,11 @@ async function main() {
     const f = existingFixture('existing-retained-transition', { retained: true, environmentTransition: true });
     const driver = f.driver();
     assert.equal(driver.preflight().version, product.version);
+    const operationId = crypto.randomUUID();
+    driver.beginOperation(operationId);
     driver.select(release.image);
     driver.start();
+    driver.endOperation(operationId);
     assert.equal(readJson(path.join(f.root, 'existing-runtime.json')).environmentTransitionApplied, true);
     assert.equal(driver.preflight().version, product.version);
     f.app.Config.Env.push('UNREVIEWED=changed');
@@ -857,10 +907,50 @@ async function main() {
     assert.deepEqual(readiness.reasonCodes, []);
     assert.equal(readiness.application.inconsistentRunningRuns, 1);
     assert.equal(readiness.application.activeRunsWithInactiveTasks, 0);
+    driver.beginOperation(crypto.randomUUID());
     driver.stop(true);
     driver.select(`sha256:${'b'.repeat(64)}`);
     driver.start();
     assert.equal(f.app.State.Running, true, 'A diagnostic historical run row must not block recovery restart');
+  });
+  check('preflight reconciles stale native tasks before counting and refuses unknown links', () => {
+    const f = existingFixture('existing-preflight-reconciles', {
+      appVersion: '5.129.3', reconciledState: { activeNativeTasks: 0, uncorrelatedNativeTasks: 0 },
+      reconciliationResult: { closed: 1, unresolved: [] },
+    });
+    f.applicationState.activeNativeTasks = 1;
+    f.applicationState.uncorrelatedNativeTasks = 1;
+    assert.equal(f.driver().preflight().version, '5.129.3');
+    const reconcile = f.calls.findIndex(call => call.args.some(arg => arg.includes('/api/updates/reconcile-native')));
+    const count = f.calls.findIndex(call => call.options.input?.startsWith('WITH active_native_runs'));
+    assert(reconcile >= 0 && count > reconcile);
+
+    const id = '00000000-0000-4000-8000-000000000001';
+    const unknown = existingFixture('existing-preflight-unknown', {
+      appVersion: '5.129.3', reconciliationResult: { closed: 0,
+        unresolved: [{ id, reason: 'native_linkage_unknown' }] },
+    });
+    assert.throws(() => unknown.driver().preflight(), /NATIVE_TASK_UNCORRELATED/);
+    assert.deepEqual(readJson(path.join(unknown.root, 'status', 'deployment-readiness.json')).unresolvedTasks,
+      [{ id, reason: 'native_linkage_unknown' }]);
+    const failed = existingFixture('existing-preflight-no-socket', { appVersion: '5.129.3', reconciliationFails: true });
+    assert.throws(() => failed.driver().preflight(), /Restart reconciliation could not be verified/);
+  });
+  check('reviewed bootstrap reconciles before preflight and fails closed without a response', () => {
+    let called = false;
+    reconcileBeforePreflight(() => {
+      called = true;
+      return JSON.stringify({ closed: 0, unresolved: [] });
+    }, temp, 'app', '5.129.2', { reviewedBootstrap: true });
+    assert.equal(called, true);
+    assert.throws(() => reconcileBeforePreflight(() => undefined, temp, 'app', '5.129.2',
+      { reviewedBootstrap: true }), /Restart reconciliation could not be verified/);
+
+    const f = existingFixture('existing-bootstrap-reconciles', { appVersion: '5.129.2' });
+    assert.equal(f.driver().preflight().version, '5.129.2');
+    const reconcile = f.calls.findIndex(call => call.args.some(arg => arg.includes('/api/updates/reconcile-native')));
+    const count = f.calls.findIndex(call => call.options.input?.startsWith('WITH active_native_runs'));
+    assert(reconcile >= 0 && count > reconcile);
   });
   check('native inventory uses the review-bound private cache for running and stopped-app read-only calls', () => {
     const f = existingFixture('existing-cached-native', { cache: 'absent' }), driver = f.driver();
@@ -890,13 +980,15 @@ async function main() {
     assert(runnerCopyCalls.every(call => call.options.env.OPENCLAW_GATEWAY_URL === ''
       && call.options.env.OPENCLAW_GATEWAY_PASSWORD === ''
       && !JSON.stringify(call.options.env).includes('private-test-credential')));
+    driver.beginOperation(crypto.randomUUID());
     driver.stop();
+    const refreshesAtStop = f.nativeCacheRefreshes.length;
     const file = path.join(f.root, 'native-gate-secret.json'), good = readJson(file);
     atomicJson(file, { ...good, reviewHash: 'wrong' });
     assert.throws(() => driver.stop(true), error => error.code === 'NATIVE_INVENTORY_UNVERIFIABLE'
       && /recovery credential/.test(error.cause.message));
     assert(f.nativeInventoryAppRunning.includes(false), 'Recovery readiness must use cached credentials after app stop');
-    assert.equal(f.nativeCacheRefreshes.length, 3, 'Stopped-app recovery must not query app settings');
+    assert.equal(f.nativeCacheRefreshes.length, refreshesAtStop, 'Stopped-app recovery must not query app settings');
     atomicJson(file, { ...good, connection: {} });
     assert.throws(() => driver.stop(true), error => error.code === 'NATIVE_INVENTORY_UNVERIFIABLE'
       && /recovery connection/.test(error.cause.message));
@@ -910,6 +1002,7 @@ async function main() {
     const f = existingFixture('existing-restore', { retained: true, environmentTransition: true }), driver = f.driver();
     const installed = driver.preflight(), checkpoint = path.join(f.root, 'recovery/checkpoint');
     fs.mkdirSync(checkpoint);
+    driver.beginOperation(crypto.randomUUID());
     driver.stop(); driver.backup(checkpoint, installed); driver.snapshot(checkpoint);
     driver.select(release.image); driver.migrate(); driver.start(); await driver.health(release.version);
     driver.stop(true);
@@ -1172,6 +1265,48 @@ async function main() {
     const unconfigured = createUpdateService({ env: {}, schedule: () => assert.fail('Unconfigured sources must not poll') });
     unconfigured.start();
   });
+  await test('host scheduled check queues and deploys a verified newer release once', async () => {
+    const i = instance('scheduled-auto-apply');
+    let checks = 0;
+    const updater = createHostUpdater({ root: i.root }, i.driver, async () => { checks++; return release; });
+    await updater.tick({ scheduled: true });
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'succeeded');
+    assert.equal(i.selected(), release.image);
+    assert.equal(checks, 2);
+    await updater.tick({ scheduled: true });
+    assert.equal(checks, 2);
+    assert(!i.events.includes('restore'));
+  });
+  await test('scheduled check respects disabled auto-apply and ignores equal or older releases', async () => {
+    const disabled = instance('scheduled-auto-disabled');
+    let checks = 0;
+    await createHostUpdater({ root: disabled.root, autoApply: false }, disabled.driver,
+      async () => { checks++; return release; }).tick({ scheduled: true });
+    assert.equal(checks, 1);
+    assert.deepEqual(readJson(path.join(disabled.root, 'status', 'automatic-check.json')).available, true);
+    assert(!disabled.events.includes('stop'));
+    for (const [name, version] of [['equal', product.version], ['older', '0.0.1']]) {
+      const i = instance(`scheduled-auto-${name}`);
+      await createHostUpdater({ root: i.root }, i.driver, async () => ({ ...release, version }))
+        .tick({ scheduled: true });
+      assert(!i.events.includes('stop'));
+      assert.equal(readJson(path.join(i.root, 'requests', 'pending.json')), null);
+    }
+  });
+  await test('scheduled check refuses a failed signature or image verification before queueing', async () => {
+    for (const failure of ['signature', 'digest']) {
+      const i = instance(`scheduled-auto-invalid-${failure}`);
+      if (failure === 'digest') i.driver.prepareRelease = async () => { throw new Error('digest mismatch'); };
+      const updater = createHostUpdater({ root: i.root }, i.driver, async () => {
+        if (failure === 'signature') throw new Error('signature invalid');
+        return release;
+      });
+      await assert.rejects(updater.tick({ scheduled: true }), failure === 'signature' ? /signature/ : /digest/);
+      assert.equal(readJson(path.join(i.root, 'requests', 'pending.json')), null);
+      assert(!i.events.includes('stop'));
+      assert(!i.events.includes('restore'));
+    }
+  });
   check('unconfigured and insecure release sources fail closed', () => {
     assert.throws(() => trustFromEnv({}));
     assert.throws(() => trustFromEnv({ ...env, ATHENA_RELEASE_URL: 'http://localhost/manifest' }));
@@ -1358,16 +1493,19 @@ async function main() {
       assert.equal(rejected[key], undefined, `Rejected request inherited ${key}`);
     }
   });
-  await test('same-request rollback retains the attempted target but records the verified restored image', async () => {
-    const i = instance('rollback-provenance', 'health');
+  await test('failure retains the attempted target without claiming a verified running image', async () => {
+    const i = instance('forward-recovery-provenance', 'health');
     const request = enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
     await assert.rejects(i.updater.tick(), /health failed/);
     const journal = readJson(path.join(i.root, 'status', 'operation.json'));
     assert.equal(journal.id, request.id);
     assert.equal(journal.targetImage, `sha256:${'c'.repeat(64)}`);
-    assert.equal(journal.installedImage, `sha256:${'b'.repeat(64)}`);
-    assert.equal(journal.sourceRevision, 'e'.repeat(40));
-    assert.equal(journal.state, 'rolled_back');
+    assert.equal(journal.installedImage, undefined);
+    assert.equal(journal.sourceRevision, undefined);
+    assert.equal(journal.state, 'recovery_required');
+    assert.equal(journal.phase, 'manual_forward_recovery_required');
+    assert.deepEqual(journal.failure, { step: 'health', command: null, exitCode: null });
+    assert.equal(i.events.includes('restore'), false);
   });
   check('installed identity requires a fresh ready observation and never falls back to historical source fields', () => {
     const i = instance('identity-observation'), status = path.join(i.root, 'status');
@@ -1393,7 +1531,8 @@ async function main() {
     const i = instance('newer-image-mismatch', null, { runningImage: `sha256:${'f'.repeat(64)}` });
     enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
     await assert.rejects(i.updater.tick(), /image verification failed/);
-    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'rolled_back');
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'recovery_required');
+    assert.equal(i.events.includes('restore'), false);
   });
   await test('admission refusal without a baseline preserves its real error instead of inventing recovery', async () => {
     const f = existingFixture('operation-admission-refusal', { stable: true });
@@ -1404,8 +1543,8 @@ async function main() {
     await assert.rejects(createHostUpdater(f.config, driver, async () => release).tick(), error => error === refusal);
     const journal = readJson(path.join(f.root, 'status', 'operation.json'));
     assert.equal(journal.state, 'failed');
-    assert.equal(journal.error, refusal.message);
-    assert.equal(journal.reasonCode, refusal.code);
+    assert.deepEqual(journal.failure, { step: 'begin-operation', command: null, exitCode: null });
+    assert.equal(journal.reasonCode, undefined);
     assert.equal(fs.existsSync(path.join(f.root, 'recovery', 'existing-operation.json')), false);
     assert.equal(f.calls.some(call => call.args[0] === 'stop'), false);
   });
@@ -1418,8 +1557,8 @@ async function main() {
     const journal = readJson(path.join(f.root, 'status', 'operation.json'));
     assert.equal(journal.state, 'failed');
     assert.equal(journal.phase, 'prevalidation');
-    assert.equal(journal.error, refusal.message);
-    assert.equal(journal.reasonCode, refusal.code);
+    assert.deepEqual(journal.failure, { step: 'begin-operation', command: null, exitCode: null });
+    assert.equal(journal.reasonCode, undefined);
     assert.equal(fs.existsSync(path.join(f.root, 'recovery', 'existing-operation.json')), false);
     assert.equal(f.calls.some(call => call.args[0] === 'stop'), false);
     await createHostUpdater(f.config, f.driver()).backup('verified-checkpoint');
@@ -1451,14 +1590,14 @@ async function main() {
     assert.equal(i.events.includes('backup'), false);
     assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'failed');
   });
-  await test('host rolls back when the same-version image identity is not active after restart', async () => {
+  await test('host never restores when the same-version image identity is not active after restart', async () => {
     const i = instance('same-version-image-mismatch', null, {
       release: sameVersionRelease, runningImage: `sha256:${'e'.repeat(64)}`,
     });
     enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, sameVersionRelease);
     await assert.rejects(i.updater.tick(), /image verification failed/);
-    assert.equal(i.events.includes('restore'), true);
-    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'rolled_back');
+    assert.equal(i.events.includes('restore'), false);
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'recovery_required');
   });
   for (const failure of ['migration', 'health', 'rollback', 'backup', 'wrong-version']) {
     await test(`host negative control: ${failure}`, async () => {
@@ -1466,13 +1605,75 @@ async function main() {
       enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
       await assert.rejects(i.updater.tick());
       const op = readJson(path.join(i.root, 'status', 'operation.json'));
-      assert.equal(op.state, ['migration', 'health'].includes(failure) ? 'rolled_back' : failure === 'rollback' ? 'rollback_failed' : 'failed');
-      assert.equal(i.events.includes('restore'), ['migration', 'health', 'rollback'].includes(failure));
+      assert.equal(op.state, failure === 'wrong-version' ? 'failed' : 'recovery_required');
+      assert.equal(i.events.includes('restore'), false);
       if (failure === 'wrong-version') assert.equal(i.events.includes('stop'), false);
       if (failure === 'backup') assert.equal(i.events.includes('migrate'), false);
       if (failure === 'rollback') assert.equal(fs.existsSync(path.join(i.root, 'requests', 'pending.lock')), true);
     });
   }
+  await test('failures at each update stage never drop, restore or reinitialize the database', async () => {
+    for (const stage of ['preflight', 'pull', 'imageId', 'beginOperation', 'stop', 'backup',
+      'snapshot', 'select', 'migrate', 'start', 'health', 'endOperation']) {
+      const i = instance(`no-database-replacement-${stage}`);
+      const forbidden = [];
+      for (const action of ['drop', 'restore', 'reinitialize']) {
+        i.driver[action] = () => { forbidden.push(action); throw new Error(`unexpected ${action}`); };
+      }
+      const original = i.driver[stage] || (() => {});
+      let failed = false;
+      i.driver[stage] = function (...args) {
+        if (!failed) { failed = true; throw new Error(`injected ${stage} failure`); }
+        return original.apply(this, args);
+      };
+      enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
+      await assert.rejects(i.updater.tick(), new RegExp(`injected ${stage} failure`));
+      assert.deepEqual(forbidden, [], stage);
+    }
+  });
+  await test('existing driver migration failure issues no destructive database commands', async () => {
+    const f = existingFixture('existing-migration-no-database-replacement', { stable: true });
+    const driver = f.driver();
+    driver.releaseImageId = () => release.image;
+    f.onCommand((program, args) => {
+      if (program === 'docker' && args.includes('migrate/platform.js')) throw new Error('injected migration failure');
+    });
+    await test('failed command receipt contains only step, command name and exit code', async () => {
+      const i = instance('private-command-failure');
+      const secret = 'fixture-command-private-output';
+      i.driver.migrate = () => command(process.execPath, ['-e',
+        `process.stdout.write('${secret}');process.stderr.write('${secret}');process.exit(41)`]);
+      enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
+      await assert.rejects(i.updater.tick(), /failed \(41\)/);
+      const bytes = fs.readFileSync(path.join(i.root, 'status', 'operation.json'), 'utf8');
+      assert(!bytes.includes(secret));
+      const journal = JSON.parse(bytes);
+      assert.deepEqual(journal.failure, { step: 'migration', command: path.basename(process.execPath), exitCode: 41 });
+      assert.equal(journal.error, undefined);
+      assert.equal(journal.stdout, undefined);
+      assert.equal(journal.stderr, undefined);
+    });
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(f.root, 'requests') }, release);
+    await assert.rejects(createHostUpdater(f.config, driver, async () => release).tick(), /injected migration failure/);
+    const unsafe = f.calls.filter(({ args }) => args.some(arg =>
+      typeof arg === 'string' && (/\b(?:DROP|CREATE)\s+DATABASE\b/i.test(arg) || /\binitdb\b/i.test(arg)))
+      || (args.includes('pg_restore') && !args.includes('--list')));
+    assert.deepEqual(unsafe, []);
+    assert.equal(readJson(path.join(f.root, 'status', 'operation.json')).state, 'recovery_required');
+  });
+  await test('failed migration keeps the selected release and its checkpoint for manual recovery', async () => {
+    const i = instance('migration-forward-recovery', 'migration');
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
+    await assert.rejects(i.updater.tick(), /migration failed/);
+    const journal = readJson(path.join(i.root, 'status', 'operation.json'));
+    assert.equal(journal.state, 'recovery_required');
+    assert.equal(journal.interruptedPhase, 'migration');
+    assert.equal(journal.phase, 'manual_forward_recovery_required');
+    assert.equal(i.selected(), release.image);
+    assert.equal(i.updater.validateCheckpoint(journal.checkpoint).manifest.version, product.version);
+    assert.equal(i.events.includes('restore'), false);
+    assert.equal(fs.existsSync(path.join(i.root, 'requests', 'pending.lock')), true);
+  });
   await test('migration readiness refusal is persisted before candidate pull or app stop', async () => {
     const i = instance('migration-readiness-refusal');
     let receivedRelease = null;
@@ -1485,7 +1686,8 @@ async function main() {
     assert.equal(receivedRelease, release);
     assert.equal(i.events.includes('pull'), false);
     assert.equal(i.events.includes('stop'), false);
-    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).reasonCode, 'NATIVE_MAINTENANCE_BUSY');
+    assert.deepEqual(readJson(path.join(i.root, 'status', 'operation.json')).failure,
+      { step: 'validate-release', command: null, exitCode: null });
   });
   await test('interrupted operation and exclusive host lock require explicit recovery', async () => {
     const i = instance('interrupted');
@@ -1502,14 +1704,22 @@ async function main() {
     await assert.rejects(i.updater.tick(), /no longer valid/);
     assert.equal(i.events.includes('stop'), false);
   });
-  await test('rollback prevalidation failure keeps maintenance active instead of a success-shaped failed journal', async () => {
-    const i = instance('rollback-prevalidation', 'migration');
-    i.driver.validateConfig = () => { throw new Error('reviewed topology drift'); };
+  await test('failed stop preserves the migration error and keeps maintenance active', async () => {
+    const i = instance('forward-recovery-failure', 'migration');
+    const stop = i.driver.stop;
+    i.driver.stop = recovering => {
+      if (recovering) throw new Error('stop failed');
+      return stop();
+    };
     atomicJson(path.join(i.root, 'requests', 'pending.json'),
       { id: crypto.randomUUID(), version: release.version, image: release.image });
-    await assert.rejects(i.updater.tick(), /reviewed topology drift/);
+    await assert.rejects(i.updater.tick(), /migration failed/);
     const journal = readJson(path.join(i.root, 'status/operation.json'));
-    assert.equal(journal.state, 'rollback_failed');
+    assert.equal(journal.state, 'recovery_required');
+    assert.equal(journal.phase, 'stop_failed');
+    assert.deepEqual(journal.failure, { step: 'migration', command: null, exitCode: null });
+    assert.deepEqual(journal.stopFailure, { step: 'stop', command: null, exitCode: null });
+    assert.equal(i.events.includes('restore'), false);
     let status;
     updateMaintenance({ ATHENA_UPDATE_STATUS_DIR: path.join(i.root, 'status') })({ method: 'POST' }, {
       status(code) { status = code; return this; }, json() {},
@@ -1852,6 +2062,10 @@ async function main() {
   check('host command observes nonzero exit and does not echo sensitive subprocess output', () => {
     assert.equal(command(process.execPath, ['-e', 'process.stdout.write("ok")']), 'ok');
     assert.throws(() => command(process.execPath, ['-e', 'process.stderr.write("PRIVATE");process.exit(7)']), e => !e.message.includes('PRIVATE') && e.message.includes('7'));
+    const partial = path.join(temp, 'partial-command-output');
+    assert.throws(() => command(process.execPath, ['-e',
+      'process.stdout.write("PRIVATE");process.stderr.write("PRIVATE");process.exit(7)'], { outputFile: partial }));
+    assert.equal(fs.existsSync(partial), false);
   });
   check('real driver uses fixed commands and local health source, no shell from request', () => {
     const root = path.join(temp, 'driver'); fs.mkdirSync(root);
@@ -1861,6 +2075,9 @@ async function main() {
     const calls = [];
     const run = (bin, args) => {
       calls.push([bin, args]);
+      if (args.some(arg => arg.includes('/api/updates/reconcile-native'))) {
+        return JSON.stringify({ closed: 0, unresolved: [] });
+      }
       if (args.includes('ps')) return 'a'.repeat(64);
       if (args.includes('{{json .Config.Labels}}')) return JSON.stringify({ 'org.opencontainers.image.revision': 'a'.repeat(40) });
       if (args.includes('inspect')) return `sha256:${'b'.repeat(64)}`;

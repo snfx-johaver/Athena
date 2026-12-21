@@ -43,7 +43,7 @@ function updateJob(config, file, parent) {
 
 async function run(file, { intervalMs = 30000 } = {}) {
   const config = loadConfig(file);
-  const updater = config.driver === 'existing-compose' ? null : createHostUpdater(config);
+  const updater = config.existing ? null : createHostUpdater(config);
   let stopping = false, timer, wake, active, cancellation;
   const stop = () => {
     if (stopping) return;
@@ -53,21 +53,21 @@ async function run(file, { intervalMs = 30000 } = {}) {
         if (error) reject(error); else resolve();
       });
     });
-    cancellation?.catch(error => { console.error('Operator update cancellation failed:', error.message); process.exitCode = 1; });
+    cancellation?.catch(() => { console.error('Operator update cancellation failed'); process.exitCode = 1; });
   };
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stop);
   try {
     while (!stopping) {
       let nextDelayMs = intervalMs;
       try {
-        if (updater) await updater.tick();
+        if (updater) await updater.tick({ scheduled: true });
         else {
           const parent = JSON.parse(execFileSync('docker', ['inspect', fs.readFileSync('/etc/hostname', 'utf8').trim()],
-            { encoding: 'utf8', timeout: 30000 }))[0];
+            { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] }))[0];
           const job = updateJob(config, file, parent);
           active = job.name;
           await new Promise((resolve, reject) => {
-            const child = spawn('docker', job.args, { shell: false, stdio: ['ignore', 'inherit', 'inherit'] });
+            const child = spawn('docker', job.args, { shell: false, stdio: 'ignore' });
             child.once('error', reject);
             child.once('close', (code, signal) => {
               nextDelayMs = Math.max(0, intervalMs - DRAIN_MS);
@@ -77,7 +77,7 @@ async function run(file, { intervalMs = 30000 } = {}) {
           });
         }
       }
-      catch (error) { console.error('Operator update tick failed:', error.message); }
+      catch { console.error('Operator update tick failed'); }
       finally { active = null; }
       if (!stopping) await new Promise(resolve => { wake = resolve; timer = setTimeout(resolve, nextDelayMs); });
     }
@@ -86,5 +86,5 @@ async function run(file, { intervalMs = 30000 } = {}) {
     for (const signal of ['SIGINT', 'SIGTERM']) process.removeListener(signal, stop);
   }
 }
-if (require.main === module) run(process.argv[2]).catch(error => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) run(process.argv[2]).catch(() => { console.error('Operator updates failed'); process.exitCode = 1; });
 module.exports = { run, updateJob };

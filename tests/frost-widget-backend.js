@@ -605,7 +605,9 @@ check('browser task creation rejects invalid initial URLs before ownership looku
   let nativeResult;
   let nativeCalls;
   let nativeThrows;
+  const errors = [];
   const keeper = require('../lib/keeperChatContext');
+  const { classifyTurn } = require('../lib/turnRouter');
   const environment = {
     app: { post(_path, ...handlers) { handler = handlers.at(-1); } },
     aiLimiter() {}, requireAuth() {}, AbortController, AbortSignal,
@@ -613,6 +615,9 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     DIRECT_CHAT_TIMEOUT_MS: 60000,
     KEEPER_RECALL_TURN_TIMEOUT_MS: keeper.KEEPER_RECALL_TURN_TIMEOUT_MS,
     shouldRecall: keeper.shouldRecall,
+    classifyTurn,
+    handleFastPath: async () => null,
+    logger: { warn() {}, info() {} },
     safeRecallDiagnostic: keeper.safeRecallDiagnostic,
     buildKeeperRecallWorkContext: keeper.buildKeeperRecallWorkContext,
     keeperChatContext: async () => recall,
@@ -628,13 +633,14 @@ check('browser task creation rejects invalid initial URLs before ownership looku
       return nativeResult;
     },
     getGatewayEnv: () => ({}), pkg: { version: 'fixture' },
-    console: { log() {}, error() {} }, setInterval, clearInterval,
+    console: { log() {}, error(...args) { errors.push(args); } }, setInterval, clearInterval,
   };
   vm.runInNewContext(route, environment);
   assert.strictEqual(typeof handler, 'function');
   const scenarios = [
     { prompt: 'Hallo', expected: 'greeting', calls: 0 },
-    { prompt: 'tell me something keeper knows', recall: { status: 'injected', context: 'fact', answer: 'Keeper fact' },
+    { prompt: 'What do you remember about the boiler',
+      recall: { status: 'injected', context: 'fact', answer: 'The boiler is serviced annually.' },
       expected: 'keeper-recall', calls: 0 },
     { prompt: 'tell me something keeper knows', recall: { status: 'empty', context: '' },
       expected: 'keeper-recall', calls: 0 },
@@ -656,6 +662,7 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     nativeResult = scenario.result;
     nativeCalls = 0;
     nativeThrows = scenario.throws;
+    errors.length = 0;
     const headers = {};
     const frames = [];
     const response = {
@@ -665,8 +672,14 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     };
     await handler({ sessionID: 'fixture', app: { locals: {} },
       body: { messages: [{ role: 'user', content: scenario.prompt }] } }, response);
-    const outcome = scenario.throws || scenario.result?.ok === false
-      || ['unavailable', 'timeout'].includes(scenario.recall?.status) ? 'failed' : 'success';
+    const outcome = scenario.outcome || (scenario.throws || scenario.result?.ok === false
+      || ['unavailable', 'timeout'].includes(scenario.recall?.status) ? 'failed' : 'success');
+    if (scenario.recall?.answer) {
+      check('What do you remember about the boiler returns a Keeper answer without throwing', () => {
+        assert.match(frames.join(''), /The boiler is serviced annually\./);
+        assert.deepStrictEqual(errors, []);
+      });
+    }
     check(`Chat attribution reflects ${scenario.expected} with ${outcome}`, () => {
       const local = scenario.expected !== 'native-binding';
       assert.strictEqual(nativeCalls, scenario.calls);
@@ -681,8 +694,8 @@ check('browser task creation rejects invalid initial URLs before ownership looku
         ? 'Athena / greeting template' : local ? 'Athena / Keeper recall template' : 'OpenClaw / frost-mind');
     });
   }
-  const mutated = route.replace('setExecutionVisibilityHeaders(res, greeting || recallTemplate ?',
-    'setExecutionVisibilityHeaders(res, greeting ?');
+  const mutated = route.replace('setExecutionVisibilityHeaders(res, fastReply?.text || recallTemplate ?',
+    'setExecutionVisibilityHeaders(res, fastReply?.text ?');
   assert.notStrictEqual(mutated, route, 'the negative control must change the route');
   vm.runInNewContext(mutated, environment);
   recall = { status: 'injected', context: 'fact', answer: 'Keeper fact' };

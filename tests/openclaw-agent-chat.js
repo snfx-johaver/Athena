@@ -16,6 +16,7 @@ const { responsePolicyDetailsMessage, withResponsePolicyDetails } = require('../
 const { executionPrompt, normaliseExecutionRequest, parseExecutionResult } =
   require('../lib/agentExecutionContracts');
 const { nativeContinuation } = require('../lib/nativeAgentProjection');
+const { classifyTurn } = require('../lib/turnRouter');
 
 const {
   createDeviceStore,
@@ -398,6 +399,9 @@ async function httpTurnFixture(options = {}) {
     KEEPER_RECALL_TURN_TIMEOUT_MS: options.keeperRecallTurnTimeoutMs
       || require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS,
     shouldRecall: require('../lib/keeperChatContext').shouldRecall,
+    classifyTurn,
+    handleFastPath: options.handleFastPath || (async () => null),
+    logger: { warn() {}, info() {} },
     safeRecallDiagnostic: require('../lib/keeperChatContext').safeRecallDiagnostic,
     buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
     keeperChatContext: options.keeperSearch
@@ -4363,7 +4367,7 @@ async function httpTurnFixture(options = {}) {
     });
   });
 
-  await check('conversation dispatch is bound to the native frost-mind conversation without requiring an execution receipt', async () => {
+  await check('ordinary chat follows per-turn routing without requiring an execution receipt', async () => {
     const outcome = await httpTurnFixture({
       sessionId: 'conversation-owner',
       result: {
@@ -4382,7 +4386,7 @@ async function httpTurnFixture(options = {}) {
     });
     assert.strictEqual(outcome.transportError, undefined);
     assert.strictEqual(outcome.calls.length, 1);
-    assert.strictEqual(outcome.calls[0].agentId, 'frost-mind');
+    assert.strictEqual(outcome.calls[0].agentId, 'frost-voice');
     assert.strictEqual(outcome.calls[0].liveRequestKey, 'conversation-owner');
     assert.match(outcome.calls[0].sessionId, /^conversation-owner:voice:[0-9a-f-]{36}$/);
     assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / frost-mind');
@@ -4400,6 +4404,49 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.timingLogs[0].eval.status, 'unavailable');
     assert.match(outcome.timingLogs[0].eval.reason, /does_not_report_separate/);
     assert.strictEqual(outcome.timingLogs[0].providerProcessingMs, 456);
+  });
+
+  await check('chat uses cached calendar and weather fast paths without waiting for cold sources', async () => {
+    const { createFastPathHandler } = require('../lib/turnRouter');
+    const { createCalendarFastPath } = require('../lib/householdFastPath');
+    const { createWeatherFastPath, createWeatherSourceCache } = require('../lib/weather');
+    let calendarReady;
+    let weatherReady;
+    const calendarPending = new Promise(resolve => { calendarReady = resolve; });
+    const weatherPending = new Promise(resolve => { weatherReady = resolve; });
+    const logger = { warn() {} };
+    const calendarFastPath = createCalendarFastPath({
+      sourceKey: () => 'fixture', lookup: () => calendarPending, logger,
+    });
+    const weatherCache = createWeatherSourceCache({
+      sourceKey: () => 'fixture', load: () => weatherPending, logger,
+    });
+    const handleFastPath = createFastPathHandler({
+      calendarFastPath,
+      weatherFastPath: createWeatherFastPath({ loadForecast: () => weatherCache.read(), logger }),
+    });
+    try {
+      for (const prompt of ["What's on my calendar tomorrow?", "What's the weather?"]) {
+        const cold = await httpTurnFixture({ prompt, handleFastPath });
+        assert.equal(cold.calls.length, 0);
+        assert.match(cold.output, /cannot check/i);
+      }
+      calendarReady({ text: 'Tomorrow: 1 event.' });
+      weatherReady({ enabled: true, location: 'Fixture', current: { temperatureC: 20,
+        condition: 'Clear', apparentC: 20, humidityPercent: 50, windKmh: 5 } });
+      await new Promise(resolve => setImmediate(resolve));
+      for (const [prompt, expected] of [["What's on my calendar tomorrow?", /Tomorrow: 1 event/],
+        ["What's the weather?", /Fixture/]]) {
+        const warm = await httpTurnFixture({ prompt, handleFastPath });
+        assert.equal(warm.calls.length, 0);
+        assert.match(warm.output, expected);
+      }
+      const write = await httpTurnFixture({ prompt: 'Add an event to my calendar tomorrow', handleFastPath });
+      assert.equal(write.calls.length, 1);
+      assert.equal(write.calls[0].agentId, 'frost-mind');
+    } finally {
+      weatherCache.close();
+    }
   });
 
   for (const sessionId of ['new-conversation-cookie', 'existing-conversation-cookie']) {
@@ -4528,7 +4575,7 @@ async function httpTurnFixture(options = {}) {
     assert.doesNotMatch(JSON.stringify(outcome.timingLogs), /private untrusted text/);
   });
 
-  await check('Keeper generic recall quotes a planted high-confidence fact without a model', async () => {
+  await check('Keeper generic recall returns the accepted fact without a model', async () => {
     const outcome = await httpTurnFixture({
       prompt: 'tell me something keeper knows',
       keeperSearch: async (query, options) => {
@@ -4540,7 +4587,7 @@ async function httpTurnFixture(options = {}) {
       },
     });
     assert.strictEqual(outcome.calls.length, 0);
-    assert.match(outcome.output, /Volgens Keeper:.*The office is painted blue/);
+    assert.match(outcome.output, /The office is painted blue/);
     assert.match(outcome.output, /"terminalOutcome":"success"/);
     assert.match(outcome.output, /\[DONE\]/);
     const metadata = [];
@@ -4734,7 +4781,7 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(calls, 9);
   });
 
-  await check('exact Keeper fact answers legacy and bound native Chat without model calls', async () => {
+  await check('exact Keeper fact is available to chat and the native adapter', async () => {
     const row = { predicate: 'office_colour', entity_name: 'Maple Office', value: 'Blue office.', kind: 'fact', status: 'asserted',
       validity: 'within_validity', source_system: 'fixture' };
     let exactCalls = 0, searchCalls = 0, modelCalls = 0;
@@ -4750,6 +4797,7 @@ async function httpTurnFixture(options = {}) {
       prompt: 'What do you remember about Maple Office?', keeperExactEntityFact: exactEntityFact, keeperSearch: search,
     });
     assert.match(legacy.output, /Blue office/);
+    assert.match(legacy.output, /"terminalOutcome":"success"/);
     assert.strictEqual(legacy.headers['x-snfx-ai-label'], 'Athena / Keeper recall template');
     assert.strictEqual(legacy.calls.length, 0);
     const adapter = createOpenClawRuntimeAdapter({
@@ -4851,7 +4899,7 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.timingLogs[0].routePreDispatchMs, null);
   });
 
-  await check('Keeper model dispatch uses the remaining recall deadline', async () => {
+  await check('Keeper voice dispatch uses its fixed timeout after recall', async () => {
     const outcome = await httpTurnFixture({
       prompt: 'What did we decide earlier?',
       keeperRecallTurnTimeoutMs: 3000,
@@ -4859,19 +4907,22 @@ async function httpTurnFixture(options = {}) {
       keeperRecall: { status: 'injected', context: 'A prior decision.' },
     });
     assert.strictEqual(outcome.calls.length, 1);
+    assert.strictEqual(outcome.calls[0].agentId, 'frost-voice');
     assert(outcome.timingLogs[0].recall.elapsedMs > 0);
-    assert.strictEqual(outcome.calls[0].timeoutMs, 3000 - outcome.timingLogs[0].recall.elapsedMs);
+    assert.strictEqual(outcome.calls[0].timeoutMs, 6000);
     assert.match(outcome.output, /measured reply/);
     assert.match(outcome.output, /"terminalOutcome":"success"/);
   });
 
-  await check('Keeper model failure returns deterministic I don\'t know instead of a generic error', async () => {
+  await check('Keeper voice model failure falls back to frost-mind and returns I don\'t know', async () => {
     const outcome = await httpTurnFixture({
       prompt: 'What did we decide earlier?',
       keeperRecall: { status: 'injected', context: 'Private Keeper fact: office temperature is 21 C.' },
       result: { ok: false, reason: 'model_timeout', summary: 'Generic upstream timeout' },
     });
-    assert.strictEqual(outcome.calls.length, 1);
+    assert.strictEqual(outcome.calls.length, 2);
+    assert.strictEqual(outcome.calls[0].agentId, 'frost-voice');
+    assert.strictEqual(outcome.calls[1].agentId, 'frost-mind');
     assert.strictEqual(outcome.calls[0].keeperContext.includes('office temperature is 21 C'), true);
     assert.strictEqual(outcome.status, 200);
     assert.match(outcome.output, /I don't know/);

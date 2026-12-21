@@ -10,15 +10,16 @@ module.exports = function assertChatAttribution(route) {
   assert.notEqual(end, -1, 'chat label header statement is incomplete');
   const statement = route.slice(start, end + 1);
   function assertLabels(source) {
-    for (const [greeting, recallTemplate, expected] of [
-      [false, false, 'OpenClaw / frost-mind'],
-      [true, false, 'Athena / greeting template'],
-      [false, true, 'Athena / Keeper recall template'],
-      [true, true, 'Athena / greeting template'],
+    for (const [greeting, recallTemplate, fastReply, expected] of [
+      [false, false, null, 'OpenClaw / frost-mind'],
+      [true, false, { text: 'greeting' }, 'Athena / greeting template'],
+      [false, true, null, 'Athena / Keeper recall template'],
+      [true, true, { text: 'greeting' }, 'Athena / greeting template'],
+      [false, false, { text: 'weather' }, 'Athena / template'],
     ]) {
       const headers = {};
       vm.runInNewContext(source, {
-        greeting, recallTemplate,
+        greeting, recallTemplate, fastReply,
         res: { setHeader: (name, value) => { headers[name] = value; } },
       });
       assert.equal(headers['X-SNFX-AI-Label'], expected);
@@ -29,6 +30,7 @@ module.exports = function assertChatAttribution(route) {
     'OpenClaw / frost-mind',
     'Athena / greeting template',
     'Athena / Keeper recall template',
+    'Athena / template',
   ]) {
     const mutated = statement.replace(label, 'incorrect attribution');
     assert.notEqual(mutated, statement, `missing mutation target: ${label}`);

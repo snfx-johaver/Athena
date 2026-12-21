@@ -1,6 +1,6 @@
 'use strict';
 
-// The old classifier suite is now the one-call Chat/voice acceptance smoke.
+// Exercise per-turn Chat and voice routing through the native gateway.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -10,6 +10,7 @@ const express = require('express');
 const { METHODS, runConversation } = require('../lib/openclawConversation');
 const { nativeAgentContext, nativeSessionOptions, validNativeBinding } = require('../lib/nativeAgentMode');
 const { sessionKeyFor } = require('../lib/openclawAgent');
+const { classifyTurn } = require('../lib/turnRouter');
 
 const root = path.join(__dirname, '..');
 const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
@@ -21,6 +22,7 @@ assert.ok(routeStart > 0 && chatRouteEnd > routeStart && routeEnd > chatRouteEnd
 assert.doesNotMatch(serverSource, /NO_MCP_TOOL|classifyMcpTurn|classifyHomeAssistantTurn|\/v1\/chat\/completions/);
 assert.doesNotMatch(appSource, /doAgentTask\(|fetch\('\/api\/ai\/route'/);
 const rpc = [];
+const gatewayAgents = [];
 let modelServerCalls = 0;
 let failAcceptance = false;
 let checkProgress = false;
@@ -29,6 +31,7 @@ let lastOptions;
 
 async function openclaw(options) {
   gatewayCalls++;
+  gatewayAgents.push(options.agentId);
   lastOptions = options;
   let session = null;
   class GatewayClient {
@@ -100,10 +103,13 @@ async function main() {
   });
   const pass = (_req, _res, next) => next();
   vm.runInNewContext(serverSource.slice(routeStart, chatRouteEnd), {
-    app, aiLimiter: pass, requireAuth: pass, AbortController, AbortSignal, crypto,
+    app, aiLimiter: pass, requireAuth: pass, AbortController, AbortSignal, crypto, process: { env: {} },
     DIRECT_CHAT_TIMEOUT_MS: 1000, console, setInterval, clearInterval,
     KEEPER_RECALL_TURN_TIMEOUT_MS: require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS,
     shouldRecall: require('../lib/keeperChatContext').shouldRecall,
+    classifyTurn,
+    handleFastPath: async () => null,
+    logger: { warn() {}, info() {} },
     safeRecallDiagnostic: require('../lib/keeperChatContext').safeRecallDiagnostic,
     buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
     keeperChatContext: null,
@@ -165,8 +171,9 @@ async function main() {
     for (const surface of ['text', 'voice']) {
       const before = gatewayCalls;
       const sends = rpc.filter(call => call.method === 'chat.send').length;
+      const expectedAgent = surface === 'text' ? 'frost-voice' : 'frost-mind';
       const messages = [{ role: 'assistant', content: 'Earlier dialogue.' },
-        { role: 'user', content: surface === 'text' ? 'Hello Chat.' : 'Hello voice.' }];
+        { role: 'user', content: surface === 'text' ? 'Tell me a short story.' : 'Plan a fun evening.' }];
       const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ surface, messages, provider: 'local', model: 'must-not-select-this',
           mcp: true, webSearch: true }) });
@@ -175,19 +182,24 @@ async function main() {
       assert.match(await response.text(), /Stub Frost answer/);
       assert.equal(gatewayCalls - before, 1, `${surface}: exactly one OpenClaw call`);
       assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
-      assert.equal(lastOptions.agentId, 'frost-mind');
+      assert.equal(lastOptions.agentId, expectedAgent);
       assert.equal(lastOptions.model, undefined);
       assert.deepEqual(JSON.parse(JSON.stringify(lastOptions.messages)), messages);
       assert.equal(modelServerCalls, 0);
     }
     const physicalKeys = rpc.filter(call => call.method === 'chat.send').map(call => call.params.sessionKey);
     assert.equal(new Set(physicalKeys).size, 2, 'Chat and voice receive fresh physical contexts');
-    assert.ok(physicalKeys.every(key => key.startsWith('agent:frost-mind:')));
+    assert.ok(physicalKeys[0].startsWith('agent:frost-voice:'));
+    assert.ok(physicalKeys[1].startsWith('agent:frost-mind:'));
     assert.equal(rpc.filter(call => call.method === 'chat.history').length, 0,
       'fresh Chat turns never read prior native history');
     const modelResets = rpc.filter(call => call.method === 'sessions.patch');
-    assert.equal(modelResets.length, 2, 'each fresh frost-mind session resets its model preference');
-    assert.ok(modelResets.every(call => call.params.agentId === 'frost-mind'
+    assert.equal(modelResets.length, 2);
+    assert.ok(modelResets.some(call => call.params.agentId === 'frost-voice'
+      && call.params.key.startsWith('agent:frost-voice:')
+      && typeof call.params.expectedSessionId === 'string'
+      && call.params.thinkingLevel === 'off'));
+    assert.ok(modelResets.some(call => call.params.agentId === 'frost-mind'
       && call.params.key.startsWith('agent:frost-mind:')
       && typeof call.params.expectedSessionId === 'string'
       && call.params.model === null));
@@ -199,15 +211,22 @@ async function main() {
 
     failAcceptance = true;
     const failed = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [{ role: 'user', content: 'Failure control.' }] }) });
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Plan the failure control.' }] }) });
     assert.match(await failed.text(), /native_acceptance_unverified/);
     assert.equal(gatewayCalls, callsBeforeInvalid + 1, 'uncertain acceptance is never retried');
     assert.equal(modelServerCalls, 0);
     failAcceptance = 'lost';
     const unknown = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [{ role: 'user', content: 'Unknown outcome control.' }] }) });
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Plan the unknown outcome control.' }] }) });
     assert.match(await unknown.text(), /native_submission_unknown/);
     assert.equal(gatewayCalls, callsBeforeInvalid + 2, 'lost transport is never replayed');
+
+    const beforeFallback = gatewayAgents.length;
+    const fallback = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Tell me a short story.' }] }) });
+    assert.match(await fallback.text(), /native_submission_unknown/);
+    assert.deepEqual(gatewayAgents.slice(beforeFallback), ['frost-voice', 'frost-mind'],
+      'failed voice turn falls back to frost-mind once');
 
     failAcceptance = 'lost';
     const leaseRunId = crypto.randomUUID();
@@ -293,7 +312,9 @@ async function main() {
   assert.ok(realtimeStart > 0 && realtimeEnd > realtimeStart);
   for (const talkAgentId of ['frost-voice', 'frost-mind']) {
     const realtime = vm.runInNewContext('({' + serverSource.slice(realtimeStart, realtimeEnd) + '})', {
-      crypto, dialogue: [], sessionId: 'realtime-logical', talkAgentId,
+      crypto, dialogue: [], sessionId: 'realtime-logical', talkAgentId, process: { env: {} },
+      classifyTurn,
+      handleFastPath: async () => null,
       readTalkAgent: async () => talkAgentId, getGatewayEnv: () => ({}),
       pkg: { version: 'test' }, runOpenclawConversation: openclaw,
       greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
@@ -302,12 +323,13 @@ async function main() {
     for (let turn = 0; turn < 2; turn++) {
       const before = gatewayCalls;
       const sends = rpc.filter(call => call.method === 'chat.send').length;
+      const text = turn === 0 ? 'Tell me a short story.' : 'Plan a fun evening.';
       assert.equal((await realtime.runAgentTurn({
-        agentId: 'forge', messages: [{ role: 'user', content: `Voice ${turn}` }],
+        agentId: 'forge', messages: [{ role: 'user', content: text }],
       })).ok, true);
       assert.equal(gatewayCalls - before, 1);
       assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
-      assert.equal(lastOptions.agentId, talkAgentId);
+      assert.equal(lastOptions.agentId, turn === 0 ? 'frost-voice' : 'frost-mind');
       assert.equal(lastOptions.messages.length, 2 * turn + 1);
       assert.equal(lastOptions.liveRequestKey, 'realtime-logical');
       realtimeKeys.push(lastOptions.sessionId);
