@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.131.1](https://github.com/snfx-johaver/Athena/compare/v5.131.0...v5.131.1) (2026-12-21)
+
+
+### Fixed
+
+* **updater:** report unknown native run linkage explicitly ([#888](https://github.com/snfx-johaver/Athena/issues/888)) ([6d01ad3](https://github.com/snfx-johaver/Athena/commit/6d01ad30e6e79305579eba23e6b756396c1407c8))
+
 ## [5.131.0](https://github.com/snfx-johaver/Athena/compare/v5.130.1...v5.131.0) (2026-12-21)
 
 
