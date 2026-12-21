@@ -644,12 +644,17 @@ declaration. Replace `nativeGate` with `{serviceKey}`; do not carry forward a
 permanent container ID, PID or image pin. The native image/version remains
 operator-owned and is **not** selected, downgraded or upgraded by Athena.
 
+For version 2, the executor discovers non-app services from the canonical
+`compose.yaml`. Reviewed selectors bind database and native roles to those
+services. A reviewed name absent from Compose is skipped with a warning;
+the database and native roles must still resolve for the operation to proceed.
+
 No permanent independent-service configuration hash, Env/label policy or
 critical/external classification is added. Independently owned service changes
 before an operation do not require equivalence to a previous image or another
 approval. Their actual identity/configuration is captured immediately before
 the operation and compared afterward to verify Athena left them untouched.
-Exact names also work for services not owned by Compose. The existing app mount/
+Services outside the canonical Compose project are not included. The existing app mount/
 configuration, database identity, native readiness and signed-release safeguards
 still apply; this change does not create service-management authority.
 
@@ -689,8 +694,8 @@ No vanished container ID is treated as a way to guess a replacement.
 After full capability/data prevalidation and before the first app mutation,
 the host persists `recovery/existing-operation.json` (`0600`) with the operation
 UUID/review, exact service IDs/images/start times, configuration/network hashes,
-raw file hashes and native process PID/start identity. Update, backup, automatic
-rollback and interrupted recovery reuse this same baseline. Every service must
+raw file hashes and native process PID/start identity. Update, backup and
+interrupted recovery reuse this same baseline. Every service must
 remain unchanged **during** that operation; a process/container restart, image
 replacement, endpoint change, file edit or lost/incomplete baseline blocks
 recovery rather than accepting a new snapshot. Native observations are checked
@@ -903,7 +908,7 @@ Host operation order:
 5. Select only the validated image. Run its fixed `migrate/platform.js` entrypoint
    when the manifest requires it; no request-specified SQL/path is executed.
 6. Restart and verify exact running version, HTTP health and live database query.
-7. Persist `succeeded/verified` or failure/rollback evidence.
+7. Persist `succeeded/verified` or failure evidence.
 
 Managed images pause unsafe HTTP requests while the host journal is running or
 requires recovery. Keep external writers/workers quiesced during the maintenance
@@ -941,9 +946,12 @@ merged into its database snapshot. Retain/check external logs and failed-state
 data before a manual later restore; perform recovery during an authorized
 maintenance window. The worker does not prune checkpoints.
 
-Migration/health failures attempt this matching full restore and record
-`rolled_back`; failure of recovery is `rollback_failed` and blocks further
-updates. Power loss/interruption never auto-replays a migration. A surviving
+Update failures never automatically restore the database or persistent state.
+After a stop has been attempted, the executor attempts to keep the app stopped
+and records `recovery_required`, including any stop error. Unsafe HTTP writes
+and further updates remain blocked until an operator resolves the failure. A
+named full restore remains an explicit manual operation only. Power
+loss/interruption never auto-replays a migration. A surviving
 `running` journal becomes `recovery_required` on the next tick. Inspect the
 recorded checkpoint/phase; stop the timer before recovery. A crashed process
 may leave a host lock:

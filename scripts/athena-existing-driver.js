@@ -216,6 +216,36 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
   const compose = (...args) => run('docker', ['compose', '--project-name', config.project,
     '--project-directory', r.projectDirectory, ...r.composeFiles.flatMap(f => ['-f', f]),
     '-f', activeFile, ...args], { timeout: 1200000 });
+  const warnedMissing = new Set();
+  function managedServices() {
+    const text = run('docker', ['compose', '--project-name', config.project,
+      '--project-directory', r.projectDirectory, '-f', path.join(root, 'compose.yaml'),
+      'config', '--format', 'json'], { timeout: 1200000 });
+    const document = JSON.parse(text);
+    requireValue(document && document.services && !Array.isArray(document.services)
+      && typeof document.services === 'object', 'Canonical Compose service map required');
+    const services = Object.entries(document.services)
+      .filter(([name]) => name !== r.service).sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, value]) => {
+        requireValue(SERVICE_KEY.test(name) && value && typeof value === 'object',
+          'Invalid canonical Compose service');
+        const selected = r.independentServices.find(item =>
+          item.key === name || item.selector.name === value.container_name);
+        const key = selected?.key || name;
+        if (value.container_name !== undefined) requireValue(CONTAINER_NAME.test(value.container_name),
+          'Invalid canonical Compose container name');
+        return { name, key, containerName: value.container_name || null };
+      });
+    requireValue(services.length <= 64 && new Set(services.map(service => service.key)).size === services.length,
+      'Ambiguous canonical Compose service inventory');
+    for (const reviewed of r.independentServices) {
+      if (!services.some(service => service.key === reviewed.key) && !warnedMissing.has(reviewed.key)) {
+        console.warn(`Reviewed service ${reviewed.key} is absent from canonical Compose; skipping`);
+        warnedMissing.add(reviewed.key);
+      }
+    }
+    return services;
+  }
   function baseline() {
     if (fs.existsSync(operationFile)) {
       const stat = fs.lstatSync(operationFile);
@@ -228,7 +258,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       && typeof saved.id === 'string' && /^[a-f0-9-]{36}$/.test(saved.id)
       && Array.isArray(saved.services)
       && isDeepStrictEqual(saved.services.map(value => value?.key),
-        stable ? r.independentServices.map(value => value.key) : r.preservedContainers)
+        stable ? managedServices().map(value => value.key) : r.preservedContainers)
       && saved.services.every(value => value && ID.test(value.id)
         && Number.isFinite(Date.parse(value.startedAt)))
       && Array.isArray(saved.files) && isDeepStrictEqual(saved.files.map(value => value?.path), r.files.map(value => value.path))
@@ -274,9 +304,14 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
   function independentServices() {
     const observed = [];
     if (stable) {
-      for (const service of r.independentServices) {
-        const info = inspect(service.selector.name);
-        requireValue(info.Name === '/' + service.selector.name && info.Id !== runtime().appContainerId
+      for (const service of managedServices()) {
+        const id = service.containerName || compose('ps', '--all', '-q', service.name);
+        requireValue(CONTAINER_NAME.test(id), 'Exactly one canonical Compose container required');
+        const info = inspect(id);
+        requireValue((!service.containerName || info.Name === '/' + service.containerName)
+          && info.Config.Labels?.['com.docker.compose.project'] === config.project
+          && info.Config.Labels?.['com.docker.compose.service'] === service.name
+          && info.Id !== runtime().appContainerId
           && !(r.retainedContainers || []).some(value => value.containerId === info.Id)
           && info.State.Running === true && Number.isFinite(Date.parse(info.State.StartedAt))
           && /^sha256:[a-f0-9]{64}$/.test(info.Image),

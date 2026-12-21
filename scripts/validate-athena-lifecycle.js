@@ -244,15 +244,15 @@ async function main() {
     'A full checkpoint restore must remove tables introduced after the checkpoint');
     const broken = createHostUpdater(config, driver, async () => failed);
     enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(root, 'requests') }, failed);
-    stage('failed-migration-rollback');
+    stage('failed-migration-preservation');
     await assert.rejects(broken.tick(), /docker failed \(41\)/,
-      'Exit 41 proves the failing migration committed its PG mutation before recovery');
-    assert.equal(readJson(path.join(root, 'status', 'operation.json')).state, 'rolled_back');
-    stage('rollback-health');
-    await driver.health(product.version);
-    stage('rollback-persistence');
-    persistence();
-    console.log('Verified real Docker: clean install (no personal/council content), update, full named restore, failed migration rollback, authoritative PG settings/identity/encrypted credentials, stale JSON rejection, DB/config/asset/secret persistence.');
+      'Exit 41 proves the failing migration committed its PG mutation before stopping');
+    assert.equal(readJson(path.join(root, 'status', 'operation.json')).state, 'recovery_required');
+    assert.equal(compose('ps', '--status', 'running', '-q', 'app'), '', 'The app must remain stopped');
+    assert.ok(Number(compose('exec', '-T', 'db', 'psql', '-U', 'athena', '-d', 'athena', '-Atc',
+      "SELECT count(*) FROM instance_settings WHERE scope IN ('system','secrets') AND value='{}'::jsonb")) >= 5,
+    'Failure handling must retain the migration mutation instead of restoring the checkpoint');
+    console.log('Verified real Docker: clean install, update, manual named restore, and failed migration preserves database state with the app stopped.');
   } catch (error) {
     console.error(`Lifecycle failed stage: ${phase}`);
     throw error;

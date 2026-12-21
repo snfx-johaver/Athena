@@ -240,6 +240,12 @@ function existingFixture(name, options = {}) {
     if (simulateRestoreOid && program === 'docker' && args.includes('pg_restore')
         && args.includes('--create')) changedOid = '16385';
     if (program === 'docker' && args[0] === 'compose') {
+      if (args.includes('config') && args.includes('--format')) {
+        return JSON.stringify({ services: Object.fromEntries([
+          ['web', { container_name: app.Name.slice(1) }],
+          ...Object.entries(services).map(([name, info]) => [name, { container_name: info.Name.slice(1) }]),
+        ]) });
+      }
       if (args.includes('up')) {
         currentAppId = '6'.repeat(64); app.State.Running = true;
         if (config.existing.environmentTransition) {
@@ -437,6 +443,23 @@ async function main() {
       const copy = structuredClone(f.config); mutate(copy.existing);
       assert.throws(() => validateReview(copy), undefined, mutate.toString());
     }
+  });
+  check('canonical Compose supplies service inventory and skips missing reviewed names', () => {
+    const f = existingFixture('compose-inventory', { stable: true });
+    f.config.existing.independentServices.push({ key: 'retired', selector: { name: 'retired-container' } });
+    f.services.newservice = structuredClone(f.services.worker);
+    f.services.newservice.Id = 'c'.repeat(64);
+    f.services.newservice.Name = '/new-container';
+    f.services.newservice.Config.Labels['com.docker.compose.service'] = 'newservice';
+    const warnings = [], warn = console.warn;
+    console.warn = message => warnings.push(message);
+    try {
+      const observed = f.driver().reviewedServices();
+      assert(observed.some(service => service.key === 'newservice'));
+      assert(!observed.some(service => service.key === 'retired'));
+      assert(warnings.some(message => message.includes('retired') && message.includes('skipping')));
+      assert(f.calls.every(call => !call.args.includes('retired-container')));
+    } finally { console.warn = warn; }
   });
   check('independent service changes before a transaction do not require configuration approval', () => {
     const f = existingFixture('stable-replacement', { stable: true }), driver = f.driver();
@@ -1358,16 +1381,19 @@ async function main() {
       assert.equal(rejected[key], undefined, `Rejected request inherited ${key}`);
     }
   });
-  await test('same-request rollback retains the attempted target but records the verified restored image', async () => {
-    const i = instance('rollback-provenance', 'health');
+  await test('failure retains the attempted target without claiming a verified running image', async () => {
+    const i = instance('forward-recovery-provenance', 'health');
     const request = enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
     await assert.rejects(i.updater.tick(), /health failed/);
     const journal = readJson(path.join(i.root, 'status', 'operation.json'));
     assert.equal(journal.id, request.id);
     assert.equal(journal.targetImage, `sha256:${'c'.repeat(64)}`);
-    assert.equal(journal.installedImage, `sha256:${'b'.repeat(64)}`);
-    assert.equal(journal.sourceRevision, 'e'.repeat(40));
-    assert.equal(journal.state, 'rolled_back');
+    assert.equal(journal.installedImage, undefined);
+    assert.equal(journal.sourceRevision, undefined);
+    assert.equal(journal.state, 'recovery_required');
+    assert.equal(journal.phase, 'manual_forward_recovery_required');
+    assert.equal(journal.error, 'health failed');
+    assert.equal(i.events.includes('restore'), false);
   });
   check('installed identity requires a fresh ready observation and never falls back to historical source fields', () => {
     const i = instance('identity-observation'), status = path.join(i.root, 'status');
@@ -1393,7 +1419,8 @@ async function main() {
     const i = instance('newer-image-mismatch', null, { runningImage: `sha256:${'f'.repeat(64)}` });
     enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
     await assert.rejects(i.updater.tick(), /image verification failed/);
-    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'rolled_back');
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'recovery_required');
+    assert.equal(i.events.includes('restore'), false);
   });
   await test('admission refusal without a baseline preserves its real error instead of inventing recovery', async () => {
     const f = existingFixture('operation-admission-refusal', { stable: true });
@@ -1451,14 +1478,14 @@ async function main() {
     assert.equal(i.events.includes('backup'), false);
     assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'failed');
   });
-  await test('host rolls back when the same-version image identity is not active after restart', async () => {
+  await test('host never restores when the same-version image identity is not active after restart', async () => {
     const i = instance('same-version-image-mismatch', null, {
       release: sameVersionRelease, runningImage: `sha256:${'e'.repeat(64)}`,
     });
     enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, sameVersionRelease);
     await assert.rejects(i.updater.tick(), /image verification failed/);
-    assert.equal(i.events.includes('restore'), true);
-    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'rolled_back');
+    assert.equal(i.events.includes('restore'), false);
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'recovery_required');
   });
   for (const failure of ['migration', 'health', 'rollback', 'backup', 'wrong-version']) {
     await test(`host negative control: ${failure}`, async () => {
@@ -1466,13 +1493,60 @@ async function main() {
       enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
       await assert.rejects(i.updater.tick());
       const op = readJson(path.join(i.root, 'status', 'operation.json'));
-      assert.equal(op.state, ['migration', 'health'].includes(failure) ? 'rolled_back' : failure === 'rollback' ? 'rollback_failed' : 'failed');
-      assert.equal(i.events.includes('restore'), ['migration', 'health', 'rollback'].includes(failure));
+      assert.equal(op.state, failure === 'wrong-version' ? 'failed' : 'recovery_required');
+      assert.equal(i.events.includes('restore'), false);
       if (failure === 'wrong-version') assert.equal(i.events.includes('stop'), false);
       if (failure === 'backup') assert.equal(i.events.includes('migrate'), false);
       if (failure === 'rollback') assert.equal(fs.existsSync(path.join(i.root, 'requests', 'pending.lock')), true);
     });
   }
+  await test('failures at each update stage never drop, restore or reinitialize the database', async () => {
+    for (const stage of ['preflight', 'pull', 'imageId', 'beginOperation', 'stop', 'backup',
+      'snapshot', 'select', 'migrate', 'start', 'health', 'endOperation']) {
+      const i = instance(`no-database-replacement-${stage}`);
+      const forbidden = [];
+      for (const action of ['drop', 'restore', 'reinitialize']) {
+        i.driver[action] = () => { forbidden.push(action); throw new Error(`unexpected ${action}`); };
+      }
+      const original = i.driver[stage] || (() => {});
+      let failed = false;
+      i.driver[stage] = function (...args) {
+        if (!failed) { failed = true; throw new Error(`injected ${stage} failure`); }
+        return original.apply(this, args);
+      };
+      enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
+      await assert.rejects(i.updater.tick(), new RegExp(`injected ${stage} failure`));
+      assert.deepEqual(forbidden, [], stage);
+    }
+  });
+  await test('existing driver migration failure issues no destructive database commands', async () => {
+    const f = existingFixture('existing-migration-no-database-replacement', { stable: true });
+    const driver = f.driver();
+    driver.releaseImageId = () => release.image;
+    f.onCommand((program, args) => {
+      if (program === 'docker' && args.includes('migrate/platform.js')) throw new Error('injected migration failure');
+    });
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(f.root, 'requests') }, release);
+    await assert.rejects(createHostUpdater(f.config, driver, async () => release).tick(), /injected migration failure/);
+    const unsafe = f.calls.filter(({ args }) => args.some(arg =>
+      typeof arg === 'string' && (/\b(?:DROP|CREATE)\s+DATABASE\b/i.test(arg) || /\binitdb\b/i.test(arg)))
+      || (args.includes('pg_restore') && !args.includes('--list')));
+    assert.deepEqual(unsafe, []);
+    assert.equal(readJson(path.join(f.root, 'status', 'operation.json')).state, 'recovery_required');
+  });
+  await test('failed migration keeps the selected release and its checkpoint for manual recovery', async () => {
+    const i = instance('migration-forward-recovery', 'migration');
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
+    await assert.rejects(i.updater.tick(), /migration failed/);
+    const journal = readJson(path.join(i.root, 'status', 'operation.json'));
+    assert.equal(journal.state, 'recovery_required');
+    assert.equal(journal.interruptedPhase, 'migration');
+    assert.equal(journal.phase, 'manual_forward_recovery_required');
+    assert.equal(i.selected(), release.image);
+    assert.equal(i.updater.validateCheckpoint(journal.checkpoint).manifest.version, product.version);
+    assert.equal(i.events.includes('restore'), false);
+    assert.equal(fs.existsSync(path.join(i.root, 'requests', 'pending.lock')), true);
+  });
   await test('migration readiness refusal is persisted before candidate pull or app stop', async () => {
     const i = instance('migration-readiness-refusal');
     let receivedRelease = null;
@@ -1502,14 +1576,22 @@ async function main() {
     await assert.rejects(i.updater.tick(), /no longer valid/);
     assert.equal(i.events.includes('stop'), false);
   });
-  await test('rollback prevalidation failure keeps maintenance active instead of a success-shaped failed journal', async () => {
-    const i = instance('rollback-prevalidation', 'migration');
-    i.driver.validateConfig = () => { throw new Error('reviewed topology drift'); };
+  await test('failed stop preserves the migration error and keeps maintenance active', async () => {
+    const i = instance('forward-recovery-failure', 'migration');
+    const stop = i.driver.stop;
+    i.driver.stop = recovering => {
+      if (recovering) throw new Error('stop failed');
+      return stop();
+    };
     atomicJson(path.join(i.root, 'requests', 'pending.json'),
       { id: crypto.randomUUID(), version: release.version, image: release.image });
-    await assert.rejects(i.updater.tick(), /reviewed topology drift/);
+    await assert.rejects(i.updater.tick(), /migration failed/);
     const journal = readJson(path.join(i.root, 'status/operation.json'));
-    assert.equal(journal.state, 'rollback_failed');
+    assert.equal(journal.state, 'recovery_required');
+    assert.equal(journal.phase, 'stop_failed');
+    assert.equal(journal.error, 'migration failed');
+    assert.equal(journal.stopError, 'stop failed');
+    assert.equal(i.events.includes('restore'), false);
     let status;
     updateMaintenance({ ATHENA_UPDATE_STATUS_DIR: path.join(i.root, 'status') })({ method: 'POST' }, {
       status(code) { status = code; return this; }, json() {},

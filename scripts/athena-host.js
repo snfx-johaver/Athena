@@ -414,7 +414,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
       record({ id: request.id, state: 'running', phase: 'prevalidation', checkpoint: null, error: null,
         originalVersion: installed.version, originalImage: installed.image, interruptedPhase: null,
         operationId: crypto.randomUUID() }, true);
-      let stopped = false, completeCheckpoint = false, bound = false, bindingAttempted = false;
+      let stopped = false, bound = false, bindingAttempted = false;
       try {
         const release = await getRelease(config);
         const versionOrder = compareVersions(release.version, installed.version);
@@ -438,7 +438,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
           targetImage: candidateImageId, sourceDeployment: false });
         stopped = true;
         driver.stop();
-        checkpoint(name, installed); completeCheckpoint = true;
+        checkpoint(name, installed);
         record({ phase: 'migration' });
         driver.select(candidateImage);
         if (release.migrationRequired) driver.migrate();
@@ -452,17 +452,12 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         record({ state: 'succeeded', phase: 'verified', ...identity });
       } catch (e) {
         record({ state: 'failed', error: e.message, reasonCode: e.code });
-        if (completeCheckpoint) await restore(name);
-        else if (stopped) {
+        if (stopped) {
+          record({ state: 'recovery_required', interruptedPhase: journal.phase, phase: 'manual_forward_recovery_required' });
           try {
-            driver.start(); await driver.health(installed.version);
-            const identity = verified(installed.version, installed.image);
-            driver.endOperation?.(journal.operationId); bound = false;
-            record({ phase: 'original_verified', ...identity });
-          }
-          catch (recoveryError) {
-            record({ state: 'recovery_required', phase: 'original_restart_failed', error: recoveryError.message });
-            throw recoveryError;
+            driver.stop(true);
+          } catch (stopError) {
+            record({ phase: 'stop_failed', stopError: stopError.message });
           }
         } else if (bindingAttempted) {
           try { driver.endOperation?.(journal.operationId, { admissionFailed: !bound }); }
