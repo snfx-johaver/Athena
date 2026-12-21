@@ -7,7 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { isIP } = require('node:net');
 const { spawnSync } = require('node:child_process');
-const { atomicJson, readJson } = require('../lib/updateSpool');
+const { atomicJson, readJson, enqueue } = require('../lib/updateSpool');
 const { SEMVER, REPOSITORY, compareVersions, fetchRelease, readBoundedJson } = require('../lib/platformRelease');
 
 const CHECKPOINT = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
@@ -76,6 +76,7 @@ function loadConfig(file) {
   if (!config || !path.isAbsolute(config.root) || !REPOSITORY.test(config.repository)
       || !/^[a-z][a-z0-9_-]{0,40}$/.test(config.project)
       || !Number.isInteger(config.port) || config.port < 1024 || config.port > 65535
+      || (config.autoApply !== undefined && typeof config.autoApply !== 'boolean')
       || (config.restoreDatabaseUser !== undefined && !config.existing)
       || (!config.existing && !/^[a-f0-9]{64}$/.test(config.composeSha256))) throw new Error('Invalid host configuration');
   delete config.driver;
@@ -187,7 +188,10 @@ function createDockerDriver(config, run = command) {
   function preflight() {
     validateConfig();
     compose('exec', '-T', 'db', 'pg_isready', '-U', 'athena', '-d', 'athena');
-    return observeInstalled();
+    const installed = observeInstalled();
+    const app = compose('ps', '-q', 'app');
+    require('./athena-existing-driver').reconcileBeforePreflight(run, root, app, installed.version);
+    return installed;
   }
   function observeInstalled() {
     const cid = compose('ps', '-q', 'app');
@@ -424,7 +428,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
     fs.rmSync(path.join(requestDir, 'pending.json'), { force: true });
     if (fs.existsSync(path.join(requestDir, 'pending.lock'))) fs.rmdirSync(path.join(requestDir, 'pending.lock'));
   }
-  async function tick() {
+  async function tick({ scheduled = false } = {}) {
     return withLock(async () => {
       heartbeat(false);
       if (journal && ['running', 'recovery_required', 'rollback_failed'].includes(journal.state)) {
@@ -438,7 +442,32 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         throw e;
       }
       heartbeat(true, installed);
-      const request = readJson(path.join(requestDir, 'pending.json'));
+      let request = readJson(path.join(requestDir, 'pending.json'));
+      if (!request && scheduled) {
+        const checkFile = path.join(statusDir, 'automatic-check.json');
+        const previous = readJson(checkFile);
+        const due = previous?.nextCheckAt ? Date.parse(previous.nextCheckAt) : 0;
+        if (!Number.isFinite(due)) throw new Error('Invalid automatic update schedule');
+        if (Date.now() >= due) {
+          const checkedAt = Date.now();
+          const nextCheckAt = new Date(checkedAt + 3600000).toISOString();
+          atomicJson(checkFile, { checkedAt: new Date(checkedAt).toISOString(), nextCheckAt }, 0o644);
+          const release = await getRelease(config);
+          const available = compareVersions(release.version, installed.version) > 0;
+          atomicJson(checkFile, { checkedAt: new Date(checkedAt).toISOString(), nextCheckAt,
+            latestVersion: release.version, available, autoApply: config.autoApply !== false }, 0o644);
+          if (available && config.autoApply !== false) {
+            if (compareVersions(installed.version, release.minimumVersion) < 0) {
+              throw new Error('Installed version is below the supported upgrade floor');
+            }
+            const candidateVersion = driver.prepareRelease ? await driver.prepareRelease(release) : driver.pull(release.image);
+            if (candidateVersion !== release.version) throw new Error('Image package version does not match signed release');
+            const image = driver.releaseImageId ? driver.releaseImageId(release) : release.image;
+            if (!IMAGE_ID.test(driver.imageId(image))) throw new Error('Cannot identify candidate image');
+            request = enqueue({ ATHENA_UPDATE_REQUEST_DIR: requestDir }, release);
+          }
+        }
+      }
       if (!request) return;
       heartbeat(false);
       const name = `update-${crypto.randomUUID()}`;
@@ -602,7 +631,7 @@ async function main() {
     throw new Error('Updater PID still exists; refusing to unlock');
   }
   const updater = createHostUpdater(config);
-  await (action === 'tick' ? updater.tick() : action === 'recover-original' ? updater.recoverOriginal() : updater[action](name));
+  await (action === 'tick' ? updater.tick({ scheduled: true }) : action === 'recover-original' ? updater.recoverOriginal() : updater[action](name));
   console.log(`Host ${action} completed`);
 }
 if (require.main === module) main().catch(() => { console.error('Host updater failed'); process.exitCode = 1; });

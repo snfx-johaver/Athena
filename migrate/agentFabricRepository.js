@@ -74,7 +74,7 @@ function createAgentFabricRepository(pool) {
   }
 
   return {
-    settleNativeOrphan: (task, evidence) => settleNativeOrphan(pool, task, evidence),
+    settleNativeOrphan: (task, evidence, reason) => settleNativeOrphan(pool, task, evidence, reason),
     async listAgents() {
       const { rows } = await pool.query(
         `SELECT key AS id, name, tagline AS description,
@@ -876,6 +876,17 @@ function createAgentFabricRepository(pool) {
       return rows;
     },
 
+    async listRestartedNativeTasks(startedBefore) {
+      const { rows } = await pool.query(
+        `SELECT id FROM frost_agent_tasks
+         WHERE runtime_id = 'openclaw'
+           AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND status IN ('queued','running','delegated','waiting_for_approval','cancellation_requested')
+           AND (started_at IS NULL OR started_at < $1::timestamptz)
+         ORDER BY id`, [startedBefore]);
+      return rows;
+    },
+
     async listNativeOrphanCandidates(activeTaskIds = []) {
       const { rows } = await pool.query(
         `SELECT id FROM frost_agent_tasks
@@ -1110,7 +1121,8 @@ function createAgentFabricRepository(pool) {
       const { rows } = await pool.query(
         `UPDATE frost_agent_runs SET status = $2, result_summary = $3,
                 error_code = $4, completed_at = NOW()
-         WHERE id = $1 AND error_code IS DISTINCT FROM 'orphaned_native_execution' RETURNING *`,
+         WHERE id = $1 AND COALESCE(error_code, '') NOT IN ('orphaned_native_execution', 'orphaned-after-restart')
+         RETURNING *`,
         [runId, status, resultSummary, errorCode]
       );
       return rows[0] || null;

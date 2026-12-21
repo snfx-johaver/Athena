@@ -841,6 +841,17 @@ A separate exclusive host lock protects all operations; the app has no access
 to it. The app uses a single durable request lock plus atomic, fsynced request
 publication. Host status writes are also atomic/fsynced.
 
+The host worker checks for signed releases hourly and applies a strictly newer
+verified image automatically by default, at most once per check. Set
+`"autoApply": false` in private `host.json` to retain discovery without applying;
+restart the operator after changing its configuration. The host-owned
+`status/automatic-check.json` records the latest check and next check time.
+Before preflight, the host asks the app over its private Unix socket to
+reconcile tasks started before the app process.
+Tasks with active or uncertain native ownership remain open and uncertain
+links are reported by ID. The reviewed 5.129.2 existing-deployment bootstrap
+predates this socket and retains its native inventory and database readiness checks.
+
 The primary Admin **Administration > Updates** panel displays installed/latest,
 notes/date/migration/compatibility warnings, executor readiness and operation
 phase/checkpoint/error. Database `admin` role is checked on every API call;

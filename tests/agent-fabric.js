@@ -540,6 +540,87 @@ function memoryRepository() {
     assert.equal(repository.events.some(event => event.event_type === 'task.completed'), false);
   });
 
+  await check('restart reconciliation closes only evidenced orphans and reports unknown linkage idempotently', async () => {
+    const repository = memoryRepository();
+    const start = new Date(Date.now() - 3600000).toISOString();
+    const names = ['orphan', 'live', 'unknown', 'fresh'];
+    for (const [index, name] of names.entries()) {
+      const id = `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`;
+      repository.tasks.set(id, { id, owner: 'alice', agent_id: 'main', runtime_id: 'openclaw',
+        status: 'running', started_at: name === 'fresh' ? new Date(Date.now() + 1000).toISOString() : start,
+        lifecycle_version: new Date().toISOString(), repository_context: { nativeAgent: {
+          origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
+          runId: name, sessionKey: `agent:main:${name}`, envelope: { experience: 'chat' } } } });
+    }
+    repository.listRestartedNativeTasks = async before => [...repository.tasks.values()]
+      .filter(task => task.status === 'running' && task.started_at < before).map(({ id }) => ({ id }));
+    repository.settleNativeOrphan = async (task, _evidence, reason) => {
+      assert.equal(reason, 'orphaned-after-restart');
+      Object.assign(repository.tasks.get(task.id), { status: 'cancelled', error_code: reason });
+      return repository.tasks.get(task.id);
+    };
+    const lines = [];
+    const adapter = { async reconcileNativeTurn(task) {
+      const native = task.repository_context.nativeAgent;
+      if (native.runId !== 'orphan') return { ok: true, orphanObservation: { status: 'unavailable' } };
+      return { ok: true, orphanObservation: { schemaVersion: 1, status: 'orphaned',
+        reason: 'orphaned_native_execution', localOnly: true, nativeOutcome: 'unknown',
+        effectOutcome: 'unknown', runId: native.runId, sessionKey: native.sessionKey, agentId: 'main',
+        observedAt: new Date().toISOString(), ownership: { pid: 7, sessionId: 'physical',
+          lifecycleRevision: 'revision', sessionStatus: 'done', activeRuns: 0, writeCustodyCount: 0,
+          activeWorkerTasks: 0, pendingWorkerTasks: 0, childOwnerCount: 0,
+          activeWork: { rootRequests: 0, cronRuns: 0, sessionMutations: 0, terminalPersistence: 0, lifecycleWrites: 0 } },
+        lastNativeState: { turnStatus: 'unknown', continuationStatus: 'unavailable' } } };
+    } };
+    const service = createAgentFabric({ repository, adapters: new Map([['openclaw', adapter]]),
+      logger: { info: line => lines.push(line) } });
+    service.setDispatcher({ ownsTask: () => false });
+    const first = await service.reconcileRestartedNativeTasks();
+    assert.equal(first.closed, 1);
+    assert.equal(first.unresolved.length, 2);
+    assert.equal(repository.tasks.get('00000000-0000-4000-8000-000000000001').status, 'cancelled');
+    assert.equal(repository.tasks.get('00000000-0000-4000-8000-000000000002').status, 'running');
+    assert.equal(repository.tasks.get('00000000-0000-4000-8000-000000000003').status, 'running');
+    assert.equal(repository.tasks.get('00000000-0000-4000-8000-000000000004').status, 'running');
+    assert.deepEqual(await service.reconcileRestartedNativeTasks(), { closed: 0, unresolved: first.unresolved });
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /id=.* agent=main origin=chat age_seconds=\d+$/);
+  });
+
+  await check('restart orphan settlement persists guarded task and run states without replay', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { PGlite } = require('@electric-sql/pglite');
+    const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+    const db = new PGlite({ extensions: { uuid_ossp } });
+    try {
+      await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+      const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
+        runId: 'original', sessionKey: 'agent:main:orphan-fixture' };
+      const inserted = await db.query(`INSERT INTO frost_agent_tasks
+        (owner,title,objective,status,runtime_id,agent_id,correlation_id,repository_context,started_at)
+        VALUES ('alice','fixture','fixture','running','openclaw','main','orphan',$1::jsonb,NOW() - INTERVAL '1 hour')
+        RETURNING id`, [JSON.stringify({ nativeAgent: native })]);
+      const id = inserted.rows[0].id;
+      const run = await db.query("INSERT INTO frost_agent_runs(task_id,runtime_id) VALUES ($1,'openclaw') RETURNING id", [id]);
+      const repository = createAgentFabricRepository(db);
+      const task = await repository.getTask(id, null);
+      const evidence = { schemaVersion: 1, status: 'orphaned', reason: 'orphaned_native_execution',
+        localOnly: true, nativeOutcome: 'unknown', effectOutcome: 'unknown',
+        applicationWorkerOwnership: 'unowned', runId: native.runId, sessionKey: native.sessionKey, agentId: 'main',
+        observedAt: new Date().toISOString(), ownership: { pid: 7, sessionId: 'physical',
+          lifecycleRevision: 'revision', sessionStatus: 'done', activeRuns: 0, writeCustodyCount: 0,
+          activeWorkerTasks: 0, pendingWorkerTasks: 0, childOwnerCount: 0,
+          activeWork: { rootRequests: 0, cronRuns: 0, sessionMutations: 0, terminalPersistence: 0, lifecycleWrites: 0 } },
+        lastNativeState: { turnStatus: 'unknown', continuationStatus: 'unavailable' } };
+      assert.equal((await repository.settleNativeOrphan(task, evidence, 'orphaned-after-restart')).status, 'cancelled');
+      assert.equal(await repository.settleNativeOrphan(task, evidence, 'orphaned-after-restart'), null);
+      assert.equal(await repository.finishRun(run.rows[0].id, 'completed', 'unexpected', null), null);
+      const row = (await db.query('SELECT status, error_code FROM frost_agent_runs WHERE id = $1', [run.rows[0].id])).rows[0];
+      assert.deepEqual(row, { status: 'cancelled', error_code: 'orphaned-after-restart' });
+    } finally { await db.close(); }
+  });
+
   await check('native Agent task follows its owned lens binding and preserves owner/session/model/idempotency', async () => {
     const crypto = require('crypto');
     const repository = memoryRepository();

@@ -10645,6 +10645,7 @@ initData().then(async () => {
       const activityServer = require('./lib/frost/graphActivity').startActivitySocket({
         chatState: () => ({ active: activeFrostRequests > 0, revision: frostChatActivityRevision }),
         pool: dal.getPool(),
+        reconcileNativeTasks: () => agentFabricService.reconcileRestartedNativeTasks(),
         onError: error => logger.error('keeper', 'Graph activity unavailable', { code: error.code || 'activity_unavailable' }),
       });
       server.once('close', () => activityServer.close());
