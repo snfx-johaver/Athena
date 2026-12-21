@@ -87,7 +87,14 @@ assert.throws(() => inspectNativeInventory([page], { ...status, pid: 8 }, 7), /i
 assert.equal(inventory([session], {
   ...status, shutdownBudget: { ...status.shutdownBudget, activeWork: { ...status.shutdownBudget.activeWork, cronRuns: -1 } },
 }).maintenanceEvidenceState, 'unavailable');
-assert.throws(() => inventory([{ ...session, hasActiveRun: true }]), /session inventory is inconsistent/);
+const unknownLink = inventory([{ key: session.key, hasActiveRun: true }]);
+assert.equal(unknownLink.activeRunCount, 0);
+assert.equal(unknownLink.unknownRunCount, 1);
+assert.deepEqual(unknownLink.unknownRunSessions, [{ key: 'agent:fixture:main', agentId: null }]);
+assert.deepEqual(
+  deploymentDecision(unknownLink, emptyState).reasonCodes,
+  ['NATIVE_RUN_LINK_UNKNOWN'],
+);
 assert.throws(() => inventory([{ ...session, hasActiveRun: true, activeRunIds: ['not-a-run-id'] }]),
   /session inventory is inconsistent/);
 assert.throws(() => applicationStateQuery(["x'); DROP TABLE frost_agent_tasks; --"]), /identifiers are invalid/);
