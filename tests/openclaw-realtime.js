@@ -174,6 +174,10 @@ async function main() {
       WebSocket: Object.assign(function FakeWebSocket() {}, { OPEN: 1 }),
       greetingTemplate: () => null,
       classifyTurn: require('../lib/turnRouter').classifyTurn,
+      handleFastPath: require('../lib/turnRouter').createFastPathHandler({
+        calendarFastPath: async () => ({ text: 'Calendar fixture' }),
+        weatherFastPath: async () => ({ text: 'Weather fixture' }),
+      }),
       runOpenclawConversation: async value => { submitted = value; return { ok: true, text: 'answer' }; },
       createOpenclawRealtimeSession: value => {
         options = value;
@@ -198,6 +202,39 @@ async function main() {
     await options.runAgentTurn({ agentId: 'forge', messages: [{ role: 'user', content: 'A request' }] });
     assert.equal(submitted.agentId, expectedAgent, 'native turn uses the same server-selected agent');
     assert.equal(submitted.model, undefined);
+    let calendarReady;
+    let weatherReady;
+    const calendarPending = new Promise(resolve => { calendarReady = resolve; });
+    const weatherPending = new Promise(resolve => { weatherReady = resolve; });
+    const { createCalendarFastPath } = require('../lib/householdFastPath');
+    const { createWeatherFastPath, createWeatherSourceCache } = require('../lib/weather');
+    const logger = { warn() {} };
+    const weatherCache = createWeatherSourceCache({ sourceKey: () => 'fixture', load: () => weatherPending, logger });
+    context.handleFastPath = require('../lib/turnRouter').createFastPathHandler({
+      calendarFastPath: createCalendarFastPath({ sourceKey: () => 'fixture', lookup: () => calendarPending, logger }),
+      weatherFastPath: createWeatherFastPath({ loadForecast: () => weatherCache.read(), logger }),
+    });
+    for (const prompt of ["What's on my calendar tomorrow?", "What's the weather?"]) {
+      submitted = undefined;
+      const answer = await options.runAgentTurn({ messages: [{ role: 'user', content: prompt }] });
+      assert.match(answer.text, /cannot check/i);
+      assert.equal(submitted, undefined, 'a cold cache must not invoke a model or wait for its source');
+    }
+    calendarReady({ text: 'Calendar fixture' });
+    weatherReady({ enabled: true, location: 'Weather fixture', current: { temperatureC: 20,
+      condition: 'Clear', apparentC: 20, humidityPercent: 50, windKmh: 5 } });
+    await new Promise(resolve => setImmediate(resolve));
+    for (const [prompt, expected] of [["What's on my calendar tomorrow?", /Calendar fixture/],
+      ["What's the weather?", /Weather fixture/]]) {
+      submitted = undefined;
+      const answer = await options.runAgentTurn({ messages: [{ role: 'user', content: prompt }] });
+      assert.match(answer.text, expected);
+      assert.equal(submitted, undefined, 'a warm cache must not invoke a model');
+    }
+    weatherCache.close();
+    submitted = undefined;
+    await options.runAgentTurn({ messages: [{ role: 'user', content: 'Add an event to my calendar tomorrow' }] });
+    assert.equal(submitted.agentId, 'frost-mind', 'calendar writes remain model-routed');
     activeSnapshot = { valid: true, config: { talk: {
       agentId: expectedAgent === 'frost-mind' ? 'frost-voice' : 'frost-mind',
     } } };

@@ -832,7 +832,7 @@ check('voice search and live weather use the same server-side evidence path', ()
   assert.match(voice, /const webSearchRequested = !conversationOnly && !sourcePolicy\.researchDenied && !privateRoutedTurn && typeof window[^]*SNFXFrostSearchEnabled === true/);
   assert.match(voice, /webSearch:\s*webSearchRequested[^]*grounding:\s*webSearchRequested \? 'web-search' : undefined/);
   assert.match(server, /app\.post\('\/api\/ai\/search'[^]*searchSearxng/);
-  assert.match(server, /async function loadWeatherForecast\(ip, destination, signal\)/);
+  assert.match(server, /async function loadWeatherForecast\(ip, destination, signal, \{ forceRefresh = false, expectedKey \} = \{\}\)/);
 });
 check('explicit browser work stays out of the typed chat path and reaches the native agent', () => {
   const send = app.slice(app.indexOf('function sendMessage()'));

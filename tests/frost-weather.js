@@ -10,6 +10,7 @@ const {
   buildForecastUrl,
   currentWeatherAnswer,
   createWeatherFastPath,
+  createWeatherSourceCache,
   normalizeForecastPayload,
   resolveWeatherConfig,
   weatherCodeInfo,
@@ -384,6 +385,18 @@ async function fastPathCases() {
   assert.match((await acrossMidnight('Gaat het morgen regenen?')).text, /80%/);
   const unavailable = createWeatherFastPath({ loadForecast: async () => ({ enabled: false }), logger: { warn() {} } });
   assert.match((await unavailable("What's the weather?")).text, /cannot check/i);
+  let source = 'first';
+  let resolveSource;
+  const pendingSource = new Promise(resolve => { resolveSource = resolve; });
+  const sourceCache = createWeatherSourceCache({ sourceKey: () => source, load: () => pendingSource,
+    logger: { warn() {} } });
+  assert.equal(sourceCache.read(), null, 'a cold cache does not wait for the source');
+  resolveSource(forecast);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sourceCache.read().location, forecast.location);
+  source = 'second';
+  assert.equal(sourceCache.read(), null, 'a changed source never serves the old location');
+  sourceCache.close();
   let aborted = false;
   const slow = createWeatherFastPath({ loadForecast: signal => new Promise(() => {
     signal.addEventListener('abort', () => { aborted = true; });
