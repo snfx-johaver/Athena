@@ -707,6 +707,30 @@ async function main() {
     atomicJson(file, { ...saved, services: [] });
     assert.throws(() => createDockerDriver(config, run).validateConfig(), /baseline/);
   });
+  check('managed inventory permits canonical Compose without a cache service', () => {
+    const f = existingFixture('managed-without-cache', { stable: true });
+    fs.mkdirSync(path.join(f.root, 'state'));
+    const topology = { services: { app: {}, db: {} } };
+    const text = JSON.stringify(topology);
+    fs.writeFileSync(path.join(f.root, 'compose.yaml'), text);
+    const config = { root: f.root, project: 'athena',
+      composeSha256: crypto.createHash('sha256').update(text).digest('hex') };
+    const db = f.services.database;
+    db.Config.Labels['com.docker.compose.project'] = config.project;
+    db.Config.Labels['com.docker.compose.service'] = 'db';
+    const run = (_program, args) => {
+      if (args[0] === 'compose' && args.includes('--format')) return text;
+      if (args[0] === 'ps') return db.Id;
+      if (args[0] === 'inspect') return JSON.stringify([db]);
+      if (args.includes('psql')) return JSON.stringify({ systemIdentifier: '12345678', oid: '16384',
+        name: 'athena', owner: 'athena' });
+      return '';
+    };
+    const driver = createDockerDriver(config, run), id = crypto.randomUUID();
+    driver.beginOperation(id);
+    assert.deepEqual(readJson(path.join(f.root, 'recovery', 'managed-operation.json')).services.map(s => s.name), ['db']);
+    driver.endOperation(id);
+  });
   check('containerized existing updates require exact reviewed parent mounts and a pinned operator', () => {
     const { updateJob } = require('../apps/operator/updates');
     const f = existingFixture('existing-operator-context');

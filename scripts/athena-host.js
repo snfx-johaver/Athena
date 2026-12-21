@@ -114,7 +114,7 @@ function createDockerDriver(config, run = command) {
     const names = knownServices ? knownServices.map(value => value.name)
       : Object.keys(JSON.parse(compose('config', '--format', 'json')).services || {})
         .filter(name => name !== 'app').sort();
-    if (!names.includes('db') || !names.includes('redis') || names.length > 64) throw new Error('Invalid managed independent inventory');
+    if (!names.includes('db') || names.length > 64) throw new Error('Invalid managed independent inventory');
     const services = names.map(name => {
       const id = run('docker', ['ps', '-q', '--filter', `label=com.docker.compose.project=${config.project}`,
         '--filter', `label=com.docker.compose.service=${name}`]);
