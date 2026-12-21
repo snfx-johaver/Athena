@@ -27,7 +27,7 @@ function ordered(value) {
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
 }
-function reconcileBeforePreflight(run, root, appId, version) {
+function reconcileBeforePreflight(run, root, appId, version, { allowIdleCandidates = false } = {}) {
   requireValue(SEMVER.test(version), 'Invalid installed existing app version');
   let result;
   try {
@@ -49,13 +49,19 @@ function reconcileBeforePreflight(run, root, appId, version) {
   } catch (error) {
     throw Object.assign(refusal('APP_STATE_UNVERIFIABLE', 'Restart reconciliation could not be verified'), { cause: error });
   }
-  if (result.unresolved.length) {
-    const snapshot = { ...unavailableDecision('NATIVE_TASK_UNCORRELATED'), unresolvedTasks: result.unresolved };
+  const idleCandidates = new Set([
+    'native_linkage_unknown', 'native_linkage_unknown_or_active',
+    'native_observation_unavailable', 'native_evidence_invalid', 'task_changed_or_linkage_unknown',
+  ]);
+  const blocked = result.unresolved.filter(item => !allowIdleCandidates || !idleCandidates.has(item.reason));
+  if (blocked.length) {
+    const snapshot = { ...unavailableDecision('NATIVE_TASK_UNCORRELATED'), unresolvedTasks: blocked };
     atomicJson(path.join(root, 'status', 'deployment-readiness.json'), snapshot, 0o644);
     throw Object.assign(new Error('App deployment readiness refused: NATIVE_TASK_UNCORRELATED'), {
       code: 'NATIVE_TASK_UNCORRELATED', readiness: snapshot,
     });
   }
+  return result.unresolved;
 }
 function applicationInvariant(info) {
   const c = info.Config;
@@ -300,11 +306,11 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       && value.name === r.database.name && value.owner === r.database.owner, 'External database identity drift');
     return value;
   }
-  function applicationState(activeRunIds) {
+  function applicationState(activeRunIds, unknownTaskIds) {
     try {
       return JSON.parse(run('docker', ['exec', '-i', roleId('database'), 'psql', '-X', '-U', r.database.user,
         '-d', r.database.name, '-v', 'ON_ERROR_STOP=1', '-At', '-f', '-'],
-      { input: applicationStateQuery(activeRunIds) }));
+      { input: applicationStateQuery(activeRunIds, unknownTaskIds) }));
     } catch (error) {
       throw Object.assign(refusal('APP_STATE_UNVERIFIABLE', 'Application execution state could not be read'), { cause: error });
     }
@@ -501,15 +507,45 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       'Native process changed during observation');
     return { pages, status, expectedPid: process.pid, process };
   }
+  let unresolvedTasks = [];
   function appDeploymentReadiness({ requireNativeIdle: nativeMaintenance = false } = {}) {
     let stage = 'native';
     let snapshot;
     try {
       const before = independentServices();
+      const app = inspect(runtime().appContainerId);
+      requireValue(typeof app.State?.Running === 'boolean', 'Reviewed app running state is unavailable');
+      if (app.State.Running) {
+        const version = run('docker', ['exec', app.Id, 'node', '-p', "require('/app/package.json').version"]);
+        unresolvedTasks = reconcileBeforePreflight(run, root, app.Id, version, { allowIdleCandidates: true });
+      }
       const { pages, status, expectedPid, process } = nativeInventory();
       const native = inspectNativeInventory(pages, status, expectedPid);
+      for (const session of native.idleUnknownRunSessions) {
+        const safe = value => /^[a-z0-9:_.-]{1,256}$/i.test(value || '') ? value : 'unknown';
+        console.info(`Idle unknown native run id=${safe(session.key)} agent=${safe(session.agentId)} age_seconds=${session.ageSeconds}`);
+      }
       stage = 'application';
-      const state = applicationState(native.activeRunIds);
+      const state = applicationState(native.activeRunIds, unresolvedTasks.map(item => item.id));
+      const idleTasks = state.idleUnknownTasks;
+      requireValue(Array.isArray(idleTasks) && idleTasks.every(item =>
+        item && /^[0-9a-f-]{36}$/i.test(item.id) && Number.isSafeInteger(item.ageSeconds)
+          && item.ageSeconds >= 900 && (item.agentId === null || typeof item.agentId === 'string')
+          && unresolvedTasks.some(candidate => candidate.id === item.id))
+        && new Set(idleTasks.map(item => item.id)).size === idleTasks.length,
+      'Invalid idle native task inventory');
+      const idleIds = new Set(idleTasks.map(item => item.id));
+      const blocked = unresolvedTasks.filter(item => !idleIds.has(item.id));
+      if (blocked.length) {
+        const result = { ...unavailableDecision('NATIVE_TASK_UNCORRELATED'), unresolvedTasks: blocked };
+        throw Object.assign(new Error('Native task linkage is active or recent'), {
+          code: 'NATIVE_TASK_UNCORRELATED', readiness: result,
+        });
+      }
+      for (const task of idleTasks) {
+        const agent = /^[a-z0-9_-]{1,80}$/i.test(task.agentId || '') ? task.agentId : 'unknown';
+        console.info(`Idle unknown native run id=${task.id} agent=${agent} age_seconds=${task.ageSeconds}`);
+      }
       requireValue(isDeepStrictEqual(before, independentServices()), 'Services changed during application observation');
       requireValue(isDeepStrictEqual(process, nativeProcess(expectedPid)),
         'Native process changed during application observation');
@@ -526,6 +562,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     } catch (error) {
       const knownCodes = new Set([
         'NATIVE_INVENTORY_UNVERIFIABLE', 'APP_STATE_UNVERIFIABLE', 'PRESERVED_SERVICE_DRIFT',
+        'NATIVE_TASK_UNCORRELATED',
       ]);
       const code = knownCodes.has(error.code) ? error.code
         : stage === 'native' ? 'NATIVE_INVENTORY_UNVERIFIABLE' : 'APP_STATE_UNVERIFIABLE';
@@ -613,8 +650,6 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     preflight() {
       validateConfig();
       const info = validateApp();
-      const version = run('docker', ['exec', info.Id, 'node', '-p', "require('/app/package.json').version"]);
-      reconcileBeforePreflight(run, root, info.Id, version);
       appDeploymentReadiness();
       const installed = this.observeInstalled(info);
       const connected = JSON.parse(run('docker', ['exec', info.Id, 'node', '-e', `

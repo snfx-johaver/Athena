@@ -50,14 +50,14 @@ const correlatedNativeTask = {
   ...emptyState, activeNativeTasks: 1, correlatedNativeTasks: 1,
 };
 const nativeOnly = deploymentDecision(nativeActivity, correlatedNativeTask);
-assert.equal(nativeOnly.decision, 'ready',
-  'A correlated native turn and unrelated native health warning do not block app-only replacement');
+assert.equal(nativeOnly.decision, 'blocked');
+assert.deepEqual(nativeOnly.reasonCodes, ['NATIVE_RUN_IN_FLIGHT']);
 assert.equal(nativeOnly.native.activeRunCount, 1);
 assert.equal(nativeOnly.native.maintenanceEvidenceState, 'complete');
 assert.equal(nativeOnly.native.activeWork.rootRequests, 1);
 assert.equal(nativeOnly.native.degradedPluginsCount, 1);
-assert.equal(deploymentDecision(nativeActivity, correlatedNativeTask, { requireNativeIdle: true }).reasonCodes[0],
-  'NATIVE_MAINTENANCE_BUSY');
+assert.deepEqual(deploymentDecision(nativeActivity, correlatedNativeTask, { requireNativeIdle: true }).reasonCodes,
+  ['NATIVE_RUN_IN_FLIGHT', 'NATIVE_MAINTENANCE_BUSY']);
 
 const missingMaintenanceState = inventory([session], {
   pid: 7,
@@ -81,6 +81,8 @@ expectReason({ ...emptyState, activeRunsWithInactiveTasks: 1 }, 'TASK_RUN_STATE_
 assert.throws(() => deploymentDecision(inventory(), {
   ...emptyState, activeNativeTasks: 2, correlatedNativeTasks: 1,
 }), /correlation is inconsistent/);
+assert.throws(() => deploymentDecision({ ...inventory(), unknownRunCount: undefined }, emptyState),
+  /unavailable or malformed/);
 
 assert.throws(() => inspectNativeInventory([], status, 7), /identity or inventory/);
 assert.throws(() => inspectNativeInventory([page], { ...status, pid: 8 }, 7), /identity or inventory/);
@@ -95,6 +97,22 @@ assert.deepEqual(
   deploymentDecision(unknownLink, emptyState).reasonCodes,
   ['NATIVE_RUN_LINK_UNKNOWN'],
 );
+const now = Date.now();
+const inspectAt = value => inspectNativeInventory(
+  [{ ...page, sessions: [value] }], status, 7, now);
+const unlinked = { key: 'agent:atlas:subagent:fixture', agentId: 'atlas', hasActiveRun: true };
+const idle = inspectAt({ ...unlinked, lastActivityAt: now - 900000 });
+assert.deepEqual(idle.idleUnknownRunSessions,
+  [{ key: unlinked.key, agentId: 'atlas', ageSeconds: 900 }]);
+assert.equal(deploymentDecision(idle, emptyState).decision, 'ready');
+const recent = inspectAt({ ...unlinked, lastActivityAt: now - 900001, updatedAt: now - 899999 });
+assert.deepEqual(deploymentDecision(recent, emptyState).reasonCodes, ['NATIVE_RUN_LINK_UNKNOWN']);
+for (const timestamp of [undefined, now + 1, 'invalid']) {
+  const unavailable = inspectAt({ ...unlinked, lastActivityAt: timestamp, updatedAt: now - 1000000 });
+  assert.deepEqual(deploymentDecision(unavailable, emptyState).reasonCodes, ['NATIVE_RUN_LINK_UNKNOWN']);
+}
+const afterRestart = inspectAt({ key: session.key, hasActiveRun: false, lastActivityAt: now - 900000 });
+assert.equal(deploymentDecision(afterRestart, emptyState).decision, 'ready');
 assert.throws(() => inventory([{ ...session, hasActiveRun: true, activeRunIds: ['not-a-run-id'] }]),
   /session inventory is inconsistent/);
 assert.throws(() => applicationStateQuery(["x'); DROP TABLE frost_agent_tasks; --"]), /identifiers are invalid/);

@@ -882,7 +882,8 @@ function createAgentFabricRepository(pool) {
          WHERE runtime_id = 'openclaw'
            AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
            AND status IN ('queued','running','delegated','waiting_for_approval','cancellation_requested')
-           AND (started_at IS NULL OR started_at < $1::timestamptz)
+           AND (started_at IS NULL OR started_at < $1::timestamptz
+             OR updated_at <= NOW() - INTERVAL '15 minutes')
          ORDER BY id`, [startedBefore]);
       return rows;
     },

@@ -187,7 +187,7 @@ function existingFixture(name, options = {}) {
   const applicationState = {
     activeAppTasks: 0, activeNativeTasks: 0, correlatedNativeTasks: 0,
     uncorrelatedNativeTasks: 0, activeBoardActions: 0, resolvingApprovals: 0,
-    inconsistentRunningRuns: 0, activeRunsWithInactiveTasks: 0,
+    inconsistentRunningRuns: 0, activeRunsWithInactiveTasks: 0, idleUnknownTasks: [],
   };
   const status = { pid: 77, shutdownBudget: { activeWork: { rootRequests: 0, cronRuns: 0, sessionMutations: 0,
     terminalPersistence: 0, lifecycleWrites: 0 }, writeCustody: [] }, degradedPlugins: [] };
@@ -902,7 +902,7 @@ async function main() {
     assert.equal(f.app.State.Running, true);
     assert.equal(f.calls.some(call => call.args.some(arg => ['stop', 'up', 'run'].includes(arg))), false);
   });
-  check('app-only replacement permits correlated native work while native maintenance stays strict', () => {
+  check('confirmed native work blocks app replacement and native maintenance', () => {
     const f = existingFixture('existing-separated-readiness'), driver = f.driver();
     const runId = 'c0d95ef2-bf8f-4630-9f2d-2fb90b61bb9e';
     f.page.sessions = [{ key: 'agent:fixture:main', hasActiveRun: true, activeRunIds: [runId] }];
@@ -912,18 +912,37 @@ async function main() {
     f.status.degradedPlugins.push('native-only-degradation');
     f.applicationState.activeNativeTasks = 1;
     f.applicationState.correlatedNativeTasks = 1;
-    assert.equal(driver.preflight().version, product.version);
+    assert.throws(() => driver.preflight(), /NATIVE_RUN_IN_FLIGHT/);
     const readiness = readJson(path.join(f.root, 'status/deployment-readiness.json'));
-    assert.equal(readiness.decision, 'ready');
+    assert.equal(readiness.decision, 'blocked');
     assert.equal(readiness.native.activeRunCount, 1);
     assert.equal(readiness.native.maintenanceEvidenceState, 'complete');
     assert.equal(readiness.native.writeCustodyCount, 1);
     assert.equal(readiness.native.degradedPluginsCount, 1);
     assert.doesNotMatch(JSON.stringify(readiness), /native-owned-write|native-only-degradation|fixture/);
     assert.throws(() => driver.validateRelease({ migrationRequired: true }), /NATIVE_MAINTENANCE_BUSY/);
-    assert.equal(readJson(path.join(f.root, 'status/deployment-readiness.json')).reasonCodes[0],
-      'NATIVE_MAINTENANCE_BUSY');
+    assert.deepEqual(readJson(path.join(f.root, 'status/deployment-readiness.json')).reasonCodes,
+      ['NATIVE_RUN_IN_FLIGHT', 'NATIVE_MAINTENANCE_BUSY']);
     assert.equal(f.calls.some(c => c.args.some(arg => ['stop', 'up', 'run'].includes(arg))), false);
+  });
+  check('preflight reports only old unknown native links as idle', () => {
+    const f = existingFixture('existing-idle-unknown'), driver = f.driver();
+    const key = 'agent:atlas:subagent:fixture';
+    const session = { key, agentId: 'atlas', hasActiveRun: true, lastActivityAt: Date.now() - 901000 };
+    f.page.sessions = [session]; f.page.count = 1; f.page.totalCount = 1;
+    const lines = [];
+    const original = console.info;
+    try {
+      console.info = line => lines.push(line);
+      assert.equal(driver.preflight().version, product.version);
+      assert.equal(lines.length, 1);
+      assert.match(lines[0], /^Idle unknown native run id=agent:atlas:subagent:fixture agent=atlas age_seconds=\d+$/);
+      session.lastActivityAt = Date.now();
+      assert.throws(() => driver.preflight(), /NATIVE_RUN_LINK_UNKNOWN/);
+      assert.equal(lines.length, 1);
+    } finally {
+      console.info = original;
+    }
   });
   check('app-only readiness does not require native-maintenance counters but migration remains fail-closed', () => {
     const f = existingFixture('existing-maintenance-evidence-unavailable'), driver = f.driver();
@@ -997,7 +1016,42 @@ async function main() {
     assert.deepEqual(readJson(path.join(unknown.root, 'status', 'deployment-readiness.json')).unresolvedTasks,
       [{ id, reason: 'native_linkage_unknown' }]);
     const failed = existingFixture('existing-preflight-no-socket', { appVersion: '5.129.3', reconciliationFails: true });
-    assert.throws(() => failed.driver().preflight(), /Restart reconciliation could not be verified/);
+    assert.throws(() => failed.driver().preflight(), error => error.code === 'APP_STATE_UNVERIFIABLE'
+      && error.cause.message === 'Restart reconciliation could not be verified');
+  });
+  check('preflight admits only verified idle unknown tasks without a live worker', () => {
+    const id = '00000000-0000-4000-8000-000000000001';
+    const unresolved = [{ id, reason: 'native_linkage_unknown' }];
+    const f = existingFixture('existing-idle-unknown-task', {
+      reconciliationResult: { closed: 0, unresolved },
+    });
+    const driver = f.driver();
+    const lines = [];
+    const original = console.info;
+    try {
+      console.info = line => lines.push(line);
+      f.applicationState.idleUnknownTasks = [{ id, agentId: 'atlas', ageSeconds: 900 }];
+      assert.equal(driver.preflight().version, product.version);
+      assert.deepEqual(lines, [`Idle unknown native run id=${id} agent=atlas age_seconds=900`]);
+      f.applicationState.idleUnknownTasks = [];
+      assert.throws(() => driver.preflight(), /NATIVE_TASK_UNCORRELATED/);
+      assert.throws(() => driver.beginOperation(crypto.randomUUID()), /NATIVE_TASK_UNCORRELATED/);
+      f.applicationState.idleUnknownTasks = [{ id, agentId: 'atlas', ageSeconds: 899 }];
+      assert.throws(() => driver.preflight(), /APP_STATE_UNVERIFIABLE/);
+      f.applicationState.idleUnknownTasks = [{ id, agentId: 'atlas', ageSeconds: 900 }];
+      driver.beginOperation(crypto.randomUUID());
+      driver.stop();
+      driver.select(`sha256:${'b'.repeat(64)}`);
+      driver.start();
+      assert.equal(f.app.State.Running, true);
+    } finally {
+      console.info = original;
+    }
+    const active = existingFixture('existing-active-worker-task', {
+      reconciliationResult: { closed: 0, unresolved: [{ id, reason: 'application_worker_active' }] },
+    });
+    active.applicationState.idleUnknownTasks = [{ id, agentId: 'atlas', ageSeconds: 3600 }];
+    assert.throws(() => active.driver().preflight(), /NATIVE_TASK_UNCORRELATED/);
   });
   check('reviewed bootstrap reconciles before preflight and fails closed without a response', () => {
     let called = false;
@@ -1008,6 +1062,13 @@ async function main() {
     assert.equal(called, true);
     assert.throws(() => reconcileBeforePreflight(() => undefined, temp, 'app', '5.129.2',
       { reviewedBootstrap: true }), /Restart reconciliation could not be verified/);
+    const unresolved = [{ id: '00000000-0000-4000-8000-000000000001', reason: 'native_linkage_unknown' }];
+    const unknown = () => JSON.stringify({ closed: 0, unresolved });
+    const managedRoot = existingFixture('managed-reconciliation-strict').root;
+    assert.throws(() => reconcileBeforePreflight(unknown, managedRoot, 'app', '5.129.2'),
+      /NATIVE_TASK_UNCORRELATED/);
+    assert.deepEqual(reconcileBeforePreflight(unknown, managedRoot, 'app', '5.129.2',
+      { allowIdleCandidates: true }), unresolved);
 
     const f = existingFixture('existing-bootstrap-reconciles', { appVersion: '5.129.2' });
     assert.equal(f.driver().preflight().version, '5.129.2');
@@ -1406,6 +1467,7 @@ async function main() {
     const snapshot = executorStatus(env, time).readiness;
     assert.equal(snapshot.reasonCodes[0], 'APP_TASK_IN_FLIGHT');
     assert.equal(snapshot.native.maintenanceEvidenceState, 'complete');
+    assert.equal(snapshot.native.unknownRunCount, null);
     assert.equal(Object.hasOwn(snapshot, 'privatePrompt'), false);
     atomicJson(path.join(i.root, 'status', 'deployment-readiness.json'), { ...readiness, decision: 'ready' }, 0o644);
     assert.throws(() => executorStatus(env, time), /Inconsistent app deployment readiness snapshot/);
@@ -1413,6 +1475,7 @@ async function main() {
       ...readiness,
       decision: 'ready',
       reasonCodes: [],
+      native: { ...readiness.native, activeRunCount: 0 },
       application: { ...readiness.application, activeAppTasks: 0, inconsistentRunningRuns: 1 },
     };
     atomicJson(path.join(i.root, 'status', 'deployment-readiness.json'), historicalRun, 0o644);
@@ -1426,6 +1489,18 @@ async function main() {
     const maintenanceUnknown = executorStatus(env, time).readiness;
     assert.equal(maintenanceUnknown.native.maintenanceEvidenceState, 'unavailable');
     assert.equal(maintenanceUnknown.native.activeWork, null);
+    const unresolvedId = '00000000-0000-4000-8000-000000000001';
+    atomicJson(path.join(i.root, 'status', 'deployment-readiness.json'), {
+      schemaVersion: 1, observedAt: new Date(time).toISOString(), evidenceState: 'unavailable',
+      decision: 'blocked', reasonCodes: ['NATIVE_TASK_UNCORRELATED'],
+      unresolvedTasks: [{ id: unresolvedId, reason: 'native_linkage_unknown', content: 'must not be surfaced' }],
+    }, 0o644);
+    assert.deepEqual(executorStatus(env, time).readiness.unresolvedTasks,
+      [{ id: unresolvedId, reason: 'native_linkage_unknown' }]);
+    atomicJson(path.join(i.root, 'status', 'deployment-readiness.json'), {
+      ...readiness, native: { ...readiness.native, unknownRunCount: 1, unknownRunSessions: [] },
+    }, 0o644);
+    assert.throws(() => executorStatus(env, time), /Invalid complete app deployment readiness snapshot/);
     fs.rmSync(path.join(i.root, 'status', 'deployment-readiness.json'));
     time += 91000;
     assert.equal(executorStatus(env, time).available, false);
@@ -2241,14 +2316,14 @@ async function main() {
       assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_agents')).rows[0].n, 0);
       assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_boards')).rows[0].n, 0);
       assert.equal((await db.query('SELECT count(*)::int AS n FROM blog_posts')).rows[0].n, 0);
-      async function deploymentState(runIds) {
-        const result = await db.query(applicationStateQuery(runIds));
+      async function deploymentState(runIds, unknownTaskIds = []) {
+        const result = await db.query(applicationStateQuery(runIds, unknownTaskIds));
         return JSON.parse(Object.values(result.rows[0])[0]);
       }
       assert.deepEqual(await deploymentState([]), {
         activeAppTasks: 0, activeNativeTasks: 0, correlatedNativeTasks: 0,
         uncorrelatedNativeTasks: 0, activeBoardActions: 0, resolvingApprovals: 0,
-        inconsistentRunningRuns: 0, activeRunsWithInactiveTasks: 0,
+        inconsistentRunningRuns: 0, activeRunsWithInactiveTasks: 0, idleUnknownTasks: [],
       });
       const nativeRunId = 'c0d95ef2-bf8f-4630-9f2d-2fb90b61bb9e';
       const nativeTask = (await db.query(`INSERT INTO frost_agent_tasks
@@ -2265,6 +2340,19 @@ async function main() {
       assert.equal(correlated.activeNativeTasks, 1);
       assert.equal(correlated.correlatedNativeTasks, 1);
       assert.equal(correlated.resolvingApprovals, 1);
+      await db.query("UPDATE frost_agent_tasks SET updated_at=NOW() - INTERVAL '16 minutes' WHERE id=$1",
+        [nativeTask.id]);
+      const idleTask = await deploymentState([], [nativeTask.id]);
+      assert.equal(idleTask.activeNativeTasks, 0);
+      assert.equal(idleTask.idleUnknownTasks.length, 1);
+      assert.equal(idleTask.idleUnknownTasks[0].id, nativeTask.id);
+      assert(idleTask.idleUnknownTasks[0].ageSeconds >= 960);
+      assert.equal((await deploymentState([nativeRunId], [nativeTask.id])).idleUnknownTasks.length, 0,
+        'A linked live run cannot be treated as idle');
+      await db.query(`INSERT INTO frost_agent_events(task_id,event_type,safe_summary)
+        VALUES ($1,'task.progress','redacted')`, [nativeTask.id]);
+      assert.equal((await deploymentState([], [nativeTask.id])).idleUnknownTasks.length, 0,
+        'Recent event activity blocks an otherwise old task');
       await db.query("UPDATE frost_agent_runs SET status='completed',completed_at=NOW() WHERE task_id=$1",
         [nativeTask.id]);
       assert.equal((await deploymentState([nativeRunId])).uncorrelatedNativeTasks, 1);

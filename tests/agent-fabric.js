@@ -587,6 +587,32 @@ function memoryRepository() {
     assert.match(lines[0], /id=.* agent=main origin=chat age_seconds=\d+$/);
   });
 
+  await check('in-process idle candidates stay open and a live worker is reported', async () => {
+    const repository = memoryRepository();
+    const id = '00000000-0000-4000-8000-000000000001';
+    const service = createAgentFabric({ repository, adapters: new Map() });
+    const task = { id, owner: 'alice', agent_id: 'atlas', runtime_id: 'openclaw',
+      status: 'running', started_at: new Date(Date.now() + 1000).toISOString(),
+      repository_context: { nativeAgent: { origin: 'openclaw-native-v1' } } };
+    repository.tasks.set(id, task);
+    repository.listRestartedNativeTasks = async () => [{ id }];
+    repository.settleNativeOrphan = async () => { throw new Error('in-process task must not be closed'); };
+    let owned = true;
+    service.setDispatcher({ ownsTask: () => owned });
+    assert.deepEqual((await service.reconcileRestartedNativeTasks()).unresolved,
+      [{ id, reason: 'application_worker_active' }]);
+    owned = false;
+    assert.deepEqual((await service.reconcileRestartedNativeTasks()).unresolved,
+      [{ id, reason: 'native_linkage_unknown' }]);
+    task.started_at = null;
+    assert.deepEqual((await service.reconcileRestartedNativeTasks()).unresolved,
+      [{ id, reason: 'native_linkage_unknown' }]);
+    owned = true;
+    assert.deepEqual((await service.reconcileRestartedNativeTasks()).unresolved,
+      [{ id, reason: 'application_worker_active' }]);
+    assert.equal(task.status, 'running');
+  });
+
   await check('restart orphan settlement persists guarded task and run states without replay', async () => {
     const fs = require('node:fs');
     const path = require('node:path');
