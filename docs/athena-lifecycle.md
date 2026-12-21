@@ -736,8 +736,12 @@ PG-backed credential bridge and `assertOwnerIdle`. It only calls
 `sessions.list({limit:100,offset})` and `status({})`, with bounded RPCs and at most
 50 pages. It requires complete coherent global pagination, unique session keys,
 no active runs, all five zero active-work counters, empty write custody and no
-degraded plugins for native maintenance. App-only replacement retains its existing
-correlated-native-work readiness contract. Native Docker ID/start time are
+degraded plugins for native maintenance. App-only replacement blocks confirmed
+live native runs and unknown run links with recent or unavailable activity
+timestamps. An unknown link with verified inactivity of at least 15 minutes is
+reported in the host log with only its session or task ID, agent and age.
+Tasks are eligible only after the app reports no worker ownership and the database
+confirms neither the task nor its events have recent activity. Native Docker ID/start time are
 checked before and after each observation and throughout the transaction;
 the current authenticated process identity is also bound.
 Missing credentials, missing bridge, incomplete status or active work disables
