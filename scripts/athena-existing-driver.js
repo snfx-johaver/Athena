@@ -27,6 +27,38 @@ function ordered(value) {
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
 }
+function reconcileBeforePreflight(run, root, appId, version, { reviewedBootstrap = false } = {}) {
+  requireValue(SEMVER.test(version), 'Invalid installed existing app version');
+  // The reviewed 5.129.2 bootstrap retains the native inventory and SQL checks.
+  if (reviewedBootstrap && version === '5.129.2') return;
+  let result;
+  try {
+    result = JSON.parse(run('docker', ['exec', appId, 'node', '-e', `
+      const http = require('node:http'), path = require('node:path'), os = require('node:os');
+      const request = http.request({ socketPath: path.join(os.tmpdir(), 'athena-graph-activity', 'activity.sock'),
+        path: '/api/updates/reconcile-native', method: 'POST', timeout: 120000 }, response => {
+        let data = '';
+        response.on('data', chunk => { data += chunk; if (data.length > 262144) request.destroy(); });
+        response.on('end', () => { if (response.statusCode !== 200) process.exitCode = 1; else process.stdout.write(data); });
+      });
+      request.on('timeout', () => request.destroy());
+      request.on('error', () => { process.exitCode = 1; });
+      request.end();
+    `], { timeout: 125000 }));
+    requireValue(Number.isSafeInteger(result.closed) && result.closed >= 0 && Array.isArray(result.unresolved)
+      && result.unresolved.every(item => /^[0-9a-f-]{36}$/i.test(item.id)
+        && /^[a-z_]{1,80}$/.test(item.reason)), 'Invalid restart reconciliation result');
+  } catch (error) {
+    throw Object.assign(refusal('APP_STATE_UNVERIFIABLE', 'Restart reconciliation could not be verified'), { cause: error });
+  }
+  if (result.unresolved.length) {
+    const snapshot = { ...unavailableDecision('NATIVE_TASK_UNCORRELATED'), unresolvedTasks: result.unresolved };
+    atomicJson(path.join(root, 'status', 'deployment-readiness.json'), snapshot, 0o644);
+    throw Object.assign(new Error('App deployment readiness refused: NATIVE_TASK_UNCORRELATED'), {
+      code: 'NATIVE_TASK_UNCORRELATED', readiness: snapshot,
+    });
+  }
+}
 function applicationInvariant(info) {
   const c = info.Config;
   const environment = c.Env.map(line => {
@@ -565,8 +597,10 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     },
     preflight() {
       validateConfig();
-      appDeploymentReadiness();
       const info = validateApp();
+      const version = run('docker', ['exec', info.Id, 'node', '-p', "require('/app/package.json').version"]);
+      reconcileBeforePreflight(run, root, info.Id, version, { reviewedBootstrap: true });
+      appDeploymentReadiness();
       const installed = this.observeInstalled(info);
       const connected = JSON.parse(run('docker', ['exec', info.Id, 'node', '-e', `
         const {Pool}=require('pg'),p=new Pool({host:process.env.PG_HOST,port:Number(process.env.PG_PORT),
@@ -695,4 +729,5 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     },
   };
 }
-module.exports = { applicationInvariant, applicationReviewMatches, independentInvariant, composeInvariant, validateReview, createExistingDriver };
+module.exports = { applicationInvariant, applicationReviewMatches, independentInvariant, composeInvariant,
+  validateReview, createExistingDriver, reconcileBeforePreflight };

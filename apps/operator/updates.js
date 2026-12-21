@@ -60,7 +60,7 @@ async function run(file, { intervalMs = 30000 } = {}) {
     while (!stopping) {
       let nextDelayMs = intervalMs;
       try {
-        if (updater) await updater.tick();
+        if (updater) await updater.tick({ scheduled: true });
         else {
           const parent = JSON.parse(execFileSync('docker', ['inspect', fs.readFileSync('/etc/hostname', 'utf8').trim()],
             { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] }))[0];

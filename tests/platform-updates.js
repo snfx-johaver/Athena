@@ -192,6 +192,7 @@ function existingFixture(name, options = {}) {
   const page = { sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null };
   atomicJson(path.join(root, 'active-image.json'), { services: { web: { image: app.Image } } });
   const faults = { before: null };
+  const fixtureOptions = options;
   let changedOid = identity.oid, currentAppId = appId;
   const run = (program, args, options = {}) => {
     calls.push({ program, args, options });
@@ -229,7 +230,13 @@ function existingFixture(name, options = {}) {
       assert(!options.input.includes('private-test-credential'));
       return JSON.stringify({ cached: true });
     }
-    if (program === 'docker' && args.includes('-p')) return product.version;
+    if (program === 'docker' && args.includes('-p')) return fixtureOptions.appVersion || product.version;
+    if (program === 'docker' && args.includes('-e')
+        && args.some(arg => arg.includes('/api/updates/reconcile-native'))) {
+      if (fixtureOptions.reconciliationFails) throw new Error('Private reconciliation unavailable');
+      Object.assign(applicationState, fixtureOptions.reconciledState || {});
+      return JSON.stringify(fixtureOptions.reconciliationResult || { closed: 0, unresolved: [] });
+    }
     if (program === 'docker' && args.includes('-e')) return JSON.stringify({ ...identity, oid: changedOid });
     if (program === 'docker' && args.includes('psql') && options.input?.startsWith('WITH active_native_runs')) {
       return JSON.stringify(applicationState);
@@ -906,6 +913,29 @@ async function main() {
     driver.start();
     assert.equal(f.app.State.Running, true, 'A diagnostic historical run row must not block recovery restart');
   });
+  check('preflight reconciles stale native tasks before counting and refuses unknown links', () => {
+    const f = existingFixture('existing-preflight-reconciles', {
+      appVersion: '5.129.3', reconciledState: { activeNativeTasks: 0, uncorrelatedNativeTasks: 0 },
+      reconciliationResult: { closed: 1, unresolved: [] },
+    });
+    f.applicationState.activeNativeTasks = 1;
+    f.applicationState.uncorrelatedNativeTasks = 1;
+    assert.equal(f.driver().preflight().version, '5.129.3');
+    const reconcile = f.calls.findIndex(call => call.args.some(arg => arg.includes('/api/updates/reconcile-native')));
+    const count = f.calls.findIndex(call => call.options.input?.startsWith('WITH active_native_runs'));
+    assert(reconcile >= 0 && count > reconcile);
+
+    const id = '00000000-0000-4000-8000-000000000001';
+    const unknown = existingFixture('existing-preflight-unknown', {
+      appVersion: '5.129.3', reconciliationResult: { closed: 0,
+        unresolved: [{ id, reason: 'native_linkage_unknown' }] },
+    });
+    assert.throws(() => unknown.driver().preflight(), /NATIVE_TASK_UNCORRELATED/);
+    assert.deepEqual(readJson(path.join(unknown.root, 'status', 'deployment-readiness.json')).unresolvedTasks,
+      [{ id, reason: 'native_linkage_unknown' }]);
+    const failed = existingFixture('existing-preflight-no-socket', { appVersion: '5.129.3', reconciliationFails: true });
+    assert.throws(() => failed.driver().preflight(), /Restart reconciliation could not be verified/);
+  });
   check('native inventory uses the review-bound private cache for running and stopped-app read-only calls', () => {
     const f = existingFixture('existing-cached-native', { cache: 'absent' }), driver = f.driver();
     driver.preflight();
@@ -1218,6 +1248,48 @@ async function main() {
     assert.equal(cancellations, 1);
     const unconfigured = createUpdateService({ env: {}, schedule: () => assert.fail('Unconfigured sources must not poll') });
     unconfigured.start();
+  });
+  await test('host scheduled check queues and deploys a verified newer release once', async () => {
+    const i = instance('scheduled-auto-apply');
+    let checks = 0;
+    const updater = createHostUpdater({ root: i.root }, i.driver, async () => { checks++; return release; });
+    await updater.tick({ scheduled: true });
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'succeeded');
+    assert.equal(i.selected(), release.image);
+    assert.equal(checks, 2);
+    await updater.tick({ scheduled: true });
+    assert.equal(checks, 2);
+    assert(!i.events.includes('restore'));
+  });
+  await test('scheduled check respects disabled auto-apply and ignores equal or older releases', async () => {
+    const disabled = instance('scheduled-auto-disabled');
+    let checks = 0;
+    await createHostUpdater({ root: disabled.root, autoApply: false }, disabled.driver,
+      async () => { checks++; return release; }).tick({ scheduled: true });
+    assert.equal(checks, 1);
+    assert.deepEqual(readJson(path.join(disabled.root, 'status', 'automatic-check.json')).available, true);
+    assert(!disabled.events.includes('stop'));
+    for (const [name, version] of [['equal', product.version], ['older', '0.0.1']]) {
+      const i = instance(`scheduled-auto-${name}`);
+      await createHostUpdater({ root: i.root }, i.driver, async () => ({ ...release, version }))
+        .tick({ scheduled: true });
+      assert(!i.events.includes('stop'));
+      assert.equal(readJson(path.join(i.root, 'requests', 'pending.json')), null);
+    }
+  });
+  await test('scheduled check refuses a failed signature or image verification before queueing', async () => {
+    for (const failure of ['signature', 'digest']) {
+      const i = instance(`scheduled-auto-invalid-${failure}`);
+      if (failure === 'digest') i.driver.prepareRelease = async () => { throw new Error('digest mismatch'); };
+      const updater = createHostUpdater({ root: i.root }, i.driver, async () => {
+        if (failure === 'signature') throw new Error('signature invalid');
+        return release;
+      });
+      await assert.rejects(updater.tick({ scheduled: true }), failure === 'signature' ? /signature/ : /digest/);
+      assert.equal(readJson(path.join(i.root, 'requests', 'pending.json')), null);
+      assert(!i.events.includes('stop'));
+      assert(!i.events.includes('restore'));
+    }
   });
   check('unconfigured and insecure release sources fail closed', () => {
     assert.throws(() => trustFromEnv({}));
@@ -1987,6 +2059,9 @@ async function main() {
     const calls = [];
     const run = (bin, args) => {
       calls.push([bin, args]);
+      if (args.some(arg => arg.includes('/api/updates/reconcile-native'))) {
+        return JSON.stringify({ closed: 0, unresolved: [] });
+      }
       if (args.includes('ps')) return 'a'.repeat(64);
       if (args.includes('{{json .Config.Labels}}')) return JSON.stringify({ 'org.opencontainers.image.revision': 'a'.repeat(40) });
       if (args.includes('inspect')) return `sha256:${'b'.repeat(64)}`;

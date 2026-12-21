@@ -115,6 +115,7 @@ async function main() {
   const options = {
     chatState: () => ({ active: context.activeFrostRequests > 0, revision: context.frostChatActivityRevision }),
     now: () => time,
+    reconcileNativeTasks: async () => ({ closed: 1, unresolved: [] }),
     pool: { async query(sql) {
       assert.equal(sql, AGENT_ACTIVITY_SQL);
       readCount++;
@@ -182,6 +183,10 @@ async function main() {
     assert.equal(errorCount, 3);
     time = 1700000000100;
     assert.equal((await request({ ...endpoint, path: '/api/frost/activity?other=1' })).status, 404);
+    response = await request({ ...endpoint, method: 'POST', path: '/api/updates/reconcile-native' });
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body), { closed: 1, unresolved: [] });
+    assert.equal((await request({ ...endpoint, path: '/api/updates/reconcile-native' })).status, 404);
     assert.equal(readCount, 10);
   } finally {
     await new Promise(resolve => server.close(resolve));
