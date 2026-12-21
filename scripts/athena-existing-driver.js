@@ -365,7 +365,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     independentServices();
   }
   function validateApp(id = runtime().appContainerId, recovering = false,
-    transitionApplied = runtime().environmentTransitionApplied ?? false) {
+    transitionApplied = runtime().environmentTransitionApplied ?? false, checkMountPaths = true) {
     const info = inspect(id);
     requireValue(info.Id === id && info.Config.Labels?.['com.docker.compose.project'] === config.project
       && info.Config.Labels?.['com.docker.compose.service'] === r.service, 'Existing app identity drift');
@@ -390,7 +390,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     }));
     requireValue(env.PG_DATABASE === r.database.name && env.PG_USER === r.database.user,
       'App database configuration disagrees with reviewed dedicated database');
-    for (const m of r.mounts.filter(m => m.policy === 'checkpoint')) {
+    for (const m of r.mounts.filter(m => checkMountPaths && m.policy === 'checkpoint')) {
       const intent = readJson(path.join(root, 'existing-restore.json'));
       if (recovering && !fs.existsSync(m.source) && intent?.reviewHash === reviewHash) continue;
       requireValue(fs.realpathSync(m.source) === m.source && fs.lstatSync(m.source).isDirectory(),
@@ -419,6 +419,23 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     validateApp(runtime().appContainerId, recovering);
     compose('config', '--quiet');
     independentServices();
+  }
+  function readModuleSelection() {
+    validateFiles();
+    const before = independentServices();
+    const current = databaseIdentity();
+    requireValue(current.oid === runtime().databaseOid, 'External database OID drift');
+    // Read-only module admission checks Docker's mount inventory, not host-only checkpoint paths.
+    const app = validateApp(runtime().appContainerId, false, runtime().environmentTransitionApplied ?? false, false);
+    requireValue(app.State.Running === true, 'Existing app is not running');
+    compose('config', '--quiet');
+    const selection = JSON.parse(run('docker', ['exec', roleId('database'), 'psql', '-X', '-U', r.database.user,
+      '-d', r.database.name, '-v', 'ON_ERROR_STOP=1', '-Atc',
+      "SELECT value::text FROM instance_settings WHERE scope='modules' AND setting_key='selection'"]));
+    const after = validateApp(runtime().appContainerId, false, runtime().environmentTransitionApplied ?? false, false);
+    requireValue(app.Id === after.Id && app.State.StartedAt === after.State.StartedAt && after.State.Running === true
+      && isDeepStrictEqual(before, independentServices()), 'Services changed during module observation');
+    return { selection, services: before };
   }
   function nativeProcess(pid) {
     requireValue(Number.isSafeInteger(pid) && pid > 0, 'Invalid native process identity');
@@ -573,7 +590,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
   }
   return {
     pull: base.pull, prepareRelease: release => base.prepareRelease(release), releaseImageId: base.releaseImageId,
-    imageId: base.imageId, select, validateConfig, stop, start,
+    imageId: base.imageId, select, validateConfig, readModuleSelection, stop, start,
     validateCheckpoint(checkpoint) {
       requireValue(checkpoint.existingReviewSha256 === reviewHash, 'Checkpoint belongs to a different reviewed deployment');
     },
