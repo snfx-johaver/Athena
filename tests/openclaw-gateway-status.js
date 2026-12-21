@@ -697,15 +697,17 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     assert.notStrictEqual(labelEnd, -1, 'chat label header statement is incomplete');
     const statement = route.slice(labelStart, labelEnd + 1);
     function assertLabels(source) {
-      for (const [greeting, recallTemplate, expected] of [
-        [false, false, 'OpenClaw / frost-mind'],
-        [true, false, 'Athena / greeting template'],
-        [false, true, 'Athena / Keeper recall template'],
-        [true, true, 'Athena / greeting template'],
+      for (const [greeting, fastReply, recallTemplate, expected] of [
+        [false, null, false, 'OpenClaw / frost-mind'],
+        [true, { text: 'hello' }, false, 'Athena / greeting template'],
+        [false, null, true, 'Athena / Keeper recall template'],
+        [true, { text: 'hello' }, true, 'Athena / greeting template'],
+        [false, { text: 'forecast' }, false, 'Athena / template'],
       ]) {
         const headers = {};
         vm.runInNewContext(source, {
           greeting,
+          fastReply,
           recallTemplate,
           res: { setHeader: (name, value) => { headers[name] = value; } },
         });
@@ -717,6 +719,7 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
       'OpenClaw / frost-mind',
       'Athena / greeting template',
       'Athena / Keeper recall template',
+      'Athena / template',
     ]) {
       const mutated = statement.replace(label, 'incorrect attribution');
       assert.notStrictEqual(mutated, statement, `missing mutation target: ${label}`);
