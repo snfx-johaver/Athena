@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.131.0](https://github.com/snfx-johaver/Athena/compare/v5.130.1...v5.131.0) (2026-12-21)
+
+
+### Added
+
+* **frost:** share cached calendar and weather fast paths ([#887](https://github.com/snfx-johaver/Athena/issues/887)) ([eee2f6d](https://github.com/snfx-johaver/Athena/commit/eee2f6d76b85a42ec62f17b433b2b4a7be5a471d))
+
 ## [5.130.1](https://github.com/snfx-johaver/Athena/compare/v5.130.0...v5.130.1) (2026-12-21)
 
 
