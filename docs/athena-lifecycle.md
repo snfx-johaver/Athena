@@ -123,6 +123,17 @@ Independent services use the name inventory below; their actual identities
 are checked per operation rather than permanently pinned. The module helper
 does not change that inventory.
 
+On an `existing-compose` deployment, enabling or disabling an already-installed
+Media module validates the existing review, live app/database identities and
+operator configuration without regenerating Compose or requiring a fresh-install
+`compose-base.json`. The normal app/worker lifecycle handshake still controls
+runtime admission. Independently updated services and their resource/mount settings
+are retained. Provider provisioning, module installation/removal or changed operator
+capabilities require an explicit migration; the helper fails rather than applying
+fresh-install recipes to existing services. Read-only admission verifies the app's
+Docker mount inventory without mounting host-only checkpoint data into the
+networkless executor; deployment and recovery retain their full path checks.
+
 ATHENA OS means **AI Tool-enabled Human-centric Network Architecture OS**.
 It is the platform, not the configured instance name. `package.json.version`
 is the single authoritative semantic product version.

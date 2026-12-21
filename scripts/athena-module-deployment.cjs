@@ -6,8 +6,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { isDeepStrictEqual } = require('node:util');
 const { atomicJson, readJson } = require('../lib/updateSpool');
 const { MODULES, PROVIDERS, selection, generateModuleCompose, immutableImage, containerArgs, iconBytes } = require('./athena-compose.cjs');
+const { createExistingDriver } = require('./athena-existing-driver');
 
 const digest = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const ACTIONS = ['install', 'enable', 'disable', 'uninstall'];
@@ -48,6 +50,41 @@ function readConfig(file) {
   return config;
 }
 
+function reconcileExisting(config, host, intent, run) {
+  if (intent.moduleId !== 'media' || !['enable', 'disable'].includes(intent.action)) {
+    throw new Error('Existing deployments require an explicit migration for module installation/removal');
+  }
+  if (host.root !== config.root || host.project !== config.project
+      || (config.database && (config.database.user !== host.existing?.database?.user
+        || config.database.name !== host.existing?.database?.name))) {
+    throw new Error('Module configuration disagrees with the existing deployment review');
+  }
+  if (config.media?.provision?.length) throw new Error('Existing Media providers require an explicit provisioning migration');
+  const driver = createExistingDriver(host, (program, args) => {
+    if (program !== 'docker') throw new Error('Unexpected module inspection command');
+    return run(args);
+  }, digest, {});
+  const observed = driver.readModuleSelection();
+  const next = candidateSelection(observed.selection, intent);
+  const enabled = candidateSelection(next, { ...intent, action: 'enable' });
+  const generated = generateModuleCompose({ ...config, modules: enabled });
+  if (generated.operatorConfig) {
+    const operatorFile = path.join(config.root, 'deployment', 'operator.json');
+    if (!isDeepStrictEqual(readJson(operatorFile), generated.operatorConfig)) {
+      throw new Error('Existing operator capabilities require an explicit configuration migration');
+    }
+    const operators = observed.services.map(service => JSON.parse(run(['inspect', service.id]))[0])
+      .filter(info => info.Config?.Labels?.['com.docker.compose.project'] === config.project
+        && info.Config?.Labels?.['com.docker.compose.service'] === 'operator');
+    if (operators.length !== 1 || !operators[0].Mounts?.some(mount =>
+      mount.Type === 'bind' && mount.Source === operatorFile
+        && mount.Destination === '/config/operator.json' && mount.RW === false)) {
+      throw new Error('Existing Media operator configuration mount is not verified');
+    }
+  }
+  return { services: [], removed: [], runtimeOnly: true };
+}
+
 function reconcile(config, intent, run = docker) {
   request(intent);
   const root = config.root;
@@ -55,6 +92,7 @@ function reconcile(config, intent, run = docker) {
   const baseFile = path.join(root, 'compose-base.json');
   const hostFile = path.join(root, 'host.json');
   const host = readJson(hostFile);
+  if (host?.driver === 'existing-compose') return reconcileExisting(config, host, intent, run);
   if (host?.project !== config.project || digest(composeFile) !== host.composeSha256
       || digest(baseFile) !== host.moduleBaseSha256) throw new Error('Reviewed deployment hashes changed');
   const previous = readJson(composeFile);
