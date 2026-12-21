@@ -22,7 +22,7 @@ const { platformSchema } = require('../lib/platformSchema');
 const sessionGuard = require('../lib/sessionGuard');
 const { migrate } = require('../migrate/platform');
 const { settingsProbe, failingMigration, waitRegistry, instrumentDriver } = require('../scripts/validate-athena-lifecycle');
-const { applicationInvariant, applicationReviewMatches, independentInvariant, composeInvariant, validateReview, createExistingDriver } = require('../scripts/athena-existing-driver');
+const { applicationInvariant, applicationReviewMatches, independentInvariant, composeInvariant, validateReview, createExistingDriver, reconcileBeforePreflight } = require('../scripts/athena-existing-driver');
 const { applicationStateQuery } = require('../scripts/app-deployment-readiness.cjs');
 const { mainCached, refreshCachedConnection } = require('../scripts/openclaw-native-cli.cjs');
 
@@ -935,6 +935,22 @@ async function main() {
       [{ id, reason: 'native_linkage_unknown' }]);
     const failed = existingFixture('existing-preflight-no-socket', { appVersion: '5.129.3', reconciliationFails: true });
     assert.throws(() => failed.driver().preflight(), /Restart reconciliation could not be verified/);
+  });
+  check('reviewed bootstrap reconciles before preflight and fails closed without a response', () => {
+    let called = false;
+    reconcileBeforePreflight(() => {
+      called = true;
+      return JSON.stringify({ closed: 0, unresolved: [] });
+    }, temp, 'app', '5.129.2', { reviewedBootstrap: true });
+    assert.equal(called, true);
+    assert.throws(() => reconcileBeforePreflight(() => undefined, temp, 'app', '5.129.2',
+      { reviewedBootstrap: true }), /Restart reconciliation could not be verified/);
+
+    const f = existingFixture('existing-bootstrap-reconciles', { appVersion: '5.129.2' });
+    assert.equal(f.driver().preflight().version, '5.129.2');
+    const reconcile = f.calls.findIndex(call => call.args.some(arg => arg.includes('/api/updates/reconcile-native')));
+    const count = f.calls.findIndex(call => call.options.input?.startsWith('WITH active_native_runs'));
+    assert(reconcile >= 0 && count > reconcile);
   });
   check('native inventory uses the review-bound private cache for running and stopped-app read-only calls', () => {
     const f = existingFixture('existing-cached-native', { cache: 'absent' }), driver = f.driver();

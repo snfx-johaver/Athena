@@ -849,8 +849,8 @@ restart the operator after changing its configuration. The host-owned
 Before preflight, the host asks the app over its private Unix socket to
 reconcile tasks started before the app process.
 Tasks with active or uncertain native ownership remain open and uncertain
-links are reported by ID. The reviewed 5.129.2 existing-deployment bootstrap
-predates this socket and retains its native inventory and database readiness checks.
+links are reported by ID. Preflight fails closed when the installed app lacks
+the reconciliation socket, including during an existing-deployment bootstrap.
 
 The primary Admin **Administration > Updates** panel displays installed/latest,
 notes/date/migration/compatibility warnings, executor readiness and operation
