@@ -25,6 +25,7 @@ const { settingsProbe, failingMigration, waitRegistry, instrumentDriver } = requ
 const { applicationInvariant, applicationReviewMatches, independentInvariant, composeInvariant, validateReview, createExistingDriver, reconcileBeforePreflight } = require('../scripts/athena-existing-driver');
 const { applicationStateQuery } = require('../scripts/app-deployment-readiness.cjs');
 const { mainCached, refreshCachedConnection } = require('../scripts/openclaw-native-cli.cjs');
+const { reconcile: reconcileModule } = require('../scripts/athena-module-deployment.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-updates-'));
 const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -83,6 +84,7 @@ function instance(name, failure, options = {}) {
 
 function existingFixture(name, options = {}) {
   options = { ...options, stable: true };
+  const project = options.project || 'reviewed-project';
   const simulateRestoreOid = options.simulateRestoreOid;
   const root = path.join(temp, name);
   fs.mkdirSync(root);
@@ -98,7 +100,7 @@ function existingFixture(name, options = {}) {
   const app = { Id: appId, Name: '/reviewed-app', Image: `sha256:${'4'.repeat(64)}`,
     Config: { Env: ['PG_DATABASE=application_db', 'PG_USER=app_owner'], User: 'snfx',
       Cmd: ['node', 'server.js'], Entrypoint: ['docker-entrypoint.sh'], WorkingDir: '/app',
-      Labels: { 'com.docker.compose.project': 'reviewed-project', 'com.docker.compose.service': 'web' } },
+      Labels: { 'com.docker.compose.project': project, 'com.docker.compose.service': 'web' } },
     HostConfig: { PortBindings: { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '19999' }] } },
     Mounts: mounts, State: { Running: true, StartedAt: startedAt },
     NetworkSettings: { Networks: { external: { NetworkID: '5'.repeat(64), IPAMConfig: null } } } };
@@ -109,7 +111,7 @@ function existingFixture(name, options = {}) {
     const full = path.join(root, file); fs.writeFileSync(full, 'reviewed ' + file);
     return { path: full, sha256: crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex') };
   });
-  const config = { root, project: 'reviewed-project', port: 19999, existing: {
+  const config = { root, project, port: 19999, existing: {
     service: 'web', appContainerId: appId,
     applicationSha256: crypto.createHash('sha256').update(JSON.stringify(applicationInvariant(app))).digest('hex'),
     projectDirectory: root, composeFiles: [files[0].path], files,
@@ -137,7 +139,7 @@ function existingFixture(name, options = {}) {
   let processStart = '1000', processPid = 77;
   if (options.stable) {
     for (const [role, id] of [['database', dbId], ['native', nativeId], ['cache', 'a'.repeat(64)],
-      ['worker', 'b'.repeat(64)]]) {
+      ['worker', 'b'.repeat(64)], ...(options.mediaOperator ? [['operator', 'c'.repeat(64)]] : [])]) {
       const service = role === 'native' ? native : {};
       Object.assign(service, structuredClone(app), { Id: id, Name: '/reviewed-' + role,
         Image: `sha256:${'8'.repeat(64)}`,
@@ -244,6 +246,10 @@ function existingFixture(name, options = {}) {
     if (program === 'docker' && args.includes('psql') && args.at(-1).startsWith('SELECT json_build_object')) {
       return JSON.stringify({ ...identity, oid: changedOid });
     }
+    if (program === 'docker' && args.includes('psql') && args.at(-1).startsWith('SELECT value::text')) {
+      assert.equal(args[args.indexOf('-d') + 1], identity.name);
+      return JSON.stringify({ version: 1, modules: { media: { installed: true, enabled: false } } });
+    }
     if (program === 'docker' && args.includes('psql') && args.at(-1).startsWith('CREATE DATABASE')) changedOid = '16385';
     if (simulateRestoreOid && program === 'docker' && args.includes('pg_restore')
         && args.includes('--create')) changedOid = '16385';
@@ -304,6 +310,63 @@ function existingFixture(name, options = {}) {
 }
 
 async function main() {
+  check('existing Media activation preserves independently reviewed topology and host-only checkpoint mounts', () => {
+    const f = existingFixture('existing-media-admission', { mediaOperator: true, project: 'athena-fixture' });
+    atomicJson(path.join(f.root, 'host.json'), { ...f.config, driver: 'existing-compose' });
+    const image = `sha256:${'a'.repeat(64)}`;
+    const workerFile = path.join(f.root, 'worker.json');
+    const worker = { image, profile: 'cpu', roots: [{ host: f.root, local: '/library/movies' }],
+      state: f.root, scratch: '/scratch', hostScratch: f.root, models: '/models', hostModels: f.root };
+    atomicJson(workerFile, worker);
+    const operatorFile = path.join(f.root, 'deployment', 'operator.json');
+    fs.mkdirSync(path.dirname(operatorFile));
+    const operator = { config: { schemaVersion: 1, capabilities: { media: true, kometa: false },
+      media: { config: workerFile, token: 'd'.repeat(64) } } };
+    atomicJson(operatorFile, operator.config);
+    f.services.operator.Mounts = [{ Type: 'bind', Source: operatorFile,
+      Destination: '/config/operator.json', RW: false }];
+    const config = { root: f.root, project: f.config.project, iconPath: path.join(f.root, 'icon.png'),
+      media: { processing: true, roots: [{ host: f.root, target: '/library/movies' }] },
+      operator, images: { operator: image, 'media-processor': image } };
+    const intent = { id: 'a'.repeat(32), kind: 'module-compose', moduleId: 'media', action: 'enable' };
+    const pinned = [...f.config.existing.files.map(file => file.path), operatorFile,
+      path.join(f.root, 'host.json'), path.join(f.root, 'active-image.json')];
+    const before = pinned.map(file => fs.readFileSync(file));
+    fs.renameSync(f.app.Mounts[0].Source, f.app.Mounts[0].Source + '-host-only');
+    assert.throws(() => f.driver().validateConfig(), /ENOENT/, 'Deployment still requires canonical checkpoint paths');
+    for (const action of ['enable', 'disable']) {
+      assert.deepEqual(reconcileModule(config, { ...intent, action }, args => f.run('docker', args)),
+        { services: [], removed: [], runtimeOnly: true });
+    }
+    assert.deepEqual(pinned.map(file => fs.readFileSync(file)), before);
+    assert.equal(fs.existsSync(path.join(f.root, 'compose-base.json')), false);
+    assert(!f.calls.some(({ args }) => ['up', 'stop', 'rm', 'pull', 'run'].some(command => args.includes(command))));
+    for (const action of ['install', 'uninstall']) {
+      assert.throws(() => reconcileModule(config, { ...intent, action }, args => f.run('docker', args)), /explicit migration/);
+    }
+    assert.throws(() => reconcileModule({ ...config, media: { ...config.media, provision: ['radarr'] } },
+      intent, args => f.run('docker', args)), /provisioning migration/);
+    assert.throws(() => reconcileModule({ ...config, operator: { config: {
+      ...operator.config, capabilities: { media: true, kometa: false, events: true },
+    } } }, intent, args => f.run('docker', args)), /configuration migration/);
+    f.services.operator.Mounts[0].RW = true;
+    assert.throws(() => reconcileModule(config, intent, args => f.run('docker', args)), /mount is not verified/);
+  });
+  check('existing module admission denies reviewed file, database and app topology drift', () => {
+    for (const fault of ['file', 'database', 'app', 'restart']) {
+      const f = existingFixture('module-drift-' + fault);
+      if (fault === 'file') fs.appendFileSync(f.config.existing.files[0].path, 'unreviewed');
+      if (fault === 'database') f.identity.systemIdentifier = '99999';
+      if (fault === 'app') f.app.Config.Env.push('UNREVIEWED=1');
+      if (fault === 'restart') {
+        f.onCommand((_program, args) => {
+          if (args.includes('psql') && args.at(-1).startsWith('SELECT value::text')) f.app.State.StartedAt = '2026-12-01T00:00:00Z';
+        });
+      }
+      assert.throws(() => f.driver().readModuleSelection(), /drift|changed/i);
+      assert(!f.calls.some(({ args }) => ['up', 'stop', 'rm', 'pull', 'run'].some(command => args.includes(command))));
+    }
+  });
   check('empty Docker DNS lists and null survive app recreation without admitting configured DNS drift', () => {
     const fixture = existingFixture('empty-dns-recreation', { emptyDns: true });
     const fields = ['Dns', 'DnsOptions', 'DnsSearch'];
