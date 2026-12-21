@@ -39,7 +39,6 @@ function inspectNativeInventory(pages, status, expectedPid) {
   if (!Number.isInteger(total) || total < 0 || sessions.length !== total
       || sessions.some(session => !session || typeof session.key !== 'string' || !session.key
         || typeof session.hasActiveRun !== 'boolean'
-        || (session.hasActiveRun && (!Array.isArray(session.activeRunIds) || !session.activeRunIds.length))
         || (session.activeRunIds !== undefined
           && (!Array.isArray(session.activeRunIds) || session.activeRunIds.some(id => !UUID.test(id))
             || session.hasActiveRun !== (session.activeRunIds.length > 0))))
@@ -47,6 +46,12 @@ function inspectNativeInventory(pages, status, expectedPid) {
     throw refusal('NATIVE_INVENTORY_UNVERIFIABLE', 'Native session inventory is inconsistent');
   }
   const activeRunIds = sessions.flatMap(session => session.activeRunIds || []);
+  const unknownRunSessions = sessions.filter(session =>
+    session.hasActiveRun && session.activeRunIds === undefined)
+    .map(session => ({
+      key: session.key,
+      agentId: typeof session.agentId === 'string' && session.agentId ? session.agentId : null,
+    }));
   if (new Set(activeRunIds).size !== activeRunIds.length) {
     throw refusal('NATIVE_INVENTORY_UNVERIFIABLE', 'Native active-run inventory is ambiguous');
   }
@@ -59,6 +64,8 @@ function inspectNativeInventory(pages, status, expectedPid) {
     activeRunIds,
     sessionCount: total,
     activeRunCount: activeRunIds.length,
+    unknownRunCount: unknownRunSessions.length,
+    unknownRunSessions,
     maintenanceEvidenceState: maintenanceEvidenceComplete ? 'complete' : 'unavailable',
     activeWork: maintenanceEvidenceComplete
       ? Object.fromEntries(COUNTERS.map(key => [key, work[key]])) : null,
@@ -145,6 +152,7 @@ function deploymentDecision(native, state, { requireNativeIdle = false } = {}) {
   }
   const reasons = [];
   if (state.activeAppTasks > 0) reasons.push('APP_TASK_IN_FLIGHT');
+  if (native.unknownRunCount > 0) reasons.push('NATIVE_RUN_LINK_UNKNOWN');
   if (state.activeBoardActions > 0) reasons.push('APP_EFFECT_IN_FLIGHT');
   if (state.resolvingApprovals > 0) reasons.push('APPROVAL_TRANSITION_IN_FLIGHT');
   if (state.uncorrelatedNativeTasks > 0) reasons.push('NATIVE_TASK_UNCORRELATED');
@@ -169,6 +177,8 @@ function deploymentDecision(native, state, { requireNativeIdle = false } = {}) {
     native: {
       sessionCount: native.sessionCount,
       activeRunCount: native.activeRunCount,
+      unknownRunCount: native.unknownRunCount || 0,
+      unknownRunSessions: native.unknownRunSessions || [],
       maintenanceEvidenceState: native.maintenanceEvidenceState,
       activeWork: native.activeWork,
       writeCustodyCount: native.writeCustodyCount,
