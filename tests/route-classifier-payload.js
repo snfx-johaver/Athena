@@ -108,6 +108,8 @@ async function main() {
     KEEPER_RECALL_TURN_TIMEOUT_MS: require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS,
     shouldRecall: require('../lib/keeperChatContext').shouldRecall,
     classifyTurn,
+    handleFastPath: async () => null,
+    logger: { warn() {}, info() {} },
     safeRecallDiagnostic: require('../lib/keeperChatContext').safeRecallDiagnostic,
     buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
     keeperChatContext: null,
@@ -312,6 +314,7 @@ async function main() {
     const realtime = vm.runInNewContext('({' + serverSource.slice(realtimeStart, realtimeEnd) + '})', {
       crypto, dialogue: [], sessionId: 'realtime-logical', talkAgentId, process: { env: {} },
       classifyTurn,
+      handleFastPath: async () => null,
       readTalkAgent: async () => talkAgentId, getGatewayEnv: () => ({}),
       pkg: { version: 'test' }, runOpenclawConversation: openclaw,
       greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,

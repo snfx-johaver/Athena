@@ -10,6 +10,12 @@ assert.equal(classifyTurn('what’s the weather going to be tomorrow').route, 'f
 assert.equal(classifyTurn('Do I need an umbrella tomorrow?').route, 'fast-path');
 assert.equal(classifyTurn('What is the temperature in the office?').route, 'fast-path');
 assert.equal(classifyTurn('What’s on my calendar tomorrow?').route, 'fast-path');
+assert.equal(classifyTurn("What's my next event?").reason, 'calendar-read');
+assert.equal(classifyTurn("What's my next appointment?").reason, 'calendar-read');
+for (const text of ['Calendar tomorrow: create a meeting', 'Add an event to my calendar tomorrow',
+  'Schedule an event tomorrow', 'Cancel the next calendar event']) {
+  assert.equal(classifyTurn(text).agentId, 'frost-mind', text);
+}
 assert.equal(classifyTurn('Tell me a short joke').agentId, 'frost-voice');
 assert.equal(classifyTurn('Why is the sky blue, in two sentences?').agentId, 'frost-voice');
 assert.equal(classifyTurn('Turn off the office light').agentId, 'frost-mind');

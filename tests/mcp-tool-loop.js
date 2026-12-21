@@ -879,6 +879,8 @@ function harness(responses, options = {}) {
         KEEPER_RECALL_TURN_TIMEOUT_MS: require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS,
         shouldRecall: require('../lib/keeperChatContext').shouldRecall,
         classifyTurn: require('../lib/turnRouter').classifyTurn,
+        handleFastPath: async () => null,
+        logger: silent,
         safeRecallDiagnostic: require('../lib/keeperChatContext').safeRecallDiagnostic,
         buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
         keeperChatContext: null,

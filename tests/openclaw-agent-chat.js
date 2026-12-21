@@ -400,6 +400,8 @@ async function httpTurnFixture(options = {}) {
       || require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS,
     shouldRecall: require('../lib/keeperChatContext').shouldRecall,
     classifyTurn,
+    handleFastPath: options.handleFastPath || (async () => null),
+    logger: { warn() {}, info() {} },
     safeRecallDiagnostic: require('../lib/keeperChatContext').safeRecallDiagnostic,
     buildKeeperRecallWorkContext: require('../lib/keeperChatContext').buildKeeperRecallWorkContext,
     keeperChatContext: options.keeperSearch
@@ -4402,6 +4404,49 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.timingLogs[0].eval.status, 'unavailable');
     assert.match(outcome.timingLogs[0].eval.reason, /does_not_report_separate/);
     assert.strictEqual(outcome.timingLogs[0].providerProcessingMs, 456);
+  });
+
+  await check('chat uses cached calendar and weather fast paths without waiting for cold sources', async () => {
+    const { createFastPathHandler } = require('../lib/turnRouter');
+    const { createCalendarFastPath } = require('../lib/householdFastPath');
+    const { createWeatherFastPath, createWeatherSourceCache } = require('../lib/weather');
+    let calendarReady;
+    let weatherReady;
+    const calendarPending = new Promise(resolve => { calendarReady = resolve; });
+    const weatherPending = new Promise(resolve => { weatherReady = resolve; });
+    const logger = { warn() {} };
+    const calendarFastPath = createCalendarFastPath({
+      sourceKey: () => 'fixture', lookup: () => calendarPending, logger,
+    });
+    const weatherCache = createWeatherSourceCache({
+      sourceKey: () => 'fixture', load: () => weatherPending, logger,
+    });
+    const handleFastPath = createFastPathHandler({
+      calendarFastPath,
+      weatherFastPath: createWeatherFastPath({ loadForecast: () => weatherCache.read(), logger }),
+    });
+    try {
+      for (const prompt of ["What's on my calendar tomorrow?", "What's the weather?"]) {
+        const cold = await httpTurnFixture({ prompt, handleFastPath });
+        assert.equal(cold.calls.length, 0);
+        assert.match(cold.output, /cannot check/i);
+      }
+      calendarReady({ text: 'Tomorrow: 1 event.' });
+      weatherReady({ enabled: true, location: 'Fixture', current: { temperatureC: 20,
+        condition: 'Clear', apparentC: 20, humidityPercent: 50, windKmh: 5 } });
+      await new Promise(resolve => setImmediate(resolve));
+      for (const [prompt, expected] of [["What's on my calendar tomorrow?", /Tomorrow: 1 event/],
+        ["What's the weather?", /Fixture/]]) {
+        const warm = await httpTurnFixture({ prompt, handleFastPath });
+        assert.equal(warm.calls.length, 0);
+        assert.match(warm.output, expected);
+      }
+      const write = await httpTurnFixture({ prompt: 'Add an event to my calendar tomorrow', handleFastPath });
+      assert.equal(write.calls.length, 1);
+      assert.equal(write.calls[0].agentId, 'frost-mind');
+    } finally {
+      weatherCache.close();
+    }
   });
 
   for (const sessionId of ['new-conversation-cookie', 'existing-conversation-cookie']) {

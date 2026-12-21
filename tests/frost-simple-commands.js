@@ -68,6 +68,8 @@ function chatHandler(run, id) {
     runOpenclawConversation: run,
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
     classifyTurn: require('../lib/turnRouter').classifyTurn,
+    handleFastPath: async () => null,
+    logger: { warn() {}, info() {} },
     process: { env: {} },
   });
   assert.equal(typeof handler, 'function');

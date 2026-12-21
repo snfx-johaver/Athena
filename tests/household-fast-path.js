@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('assert');
-const { createHouseholdFastPath, parseIntent } = require('../lib/householdFastPath');
+const { createCalendarFastPath, createHouseholdFastPath, parseIntent } = require('../lib/householdFastPath');
 
 let failed = 0;
 async function check(name, fn) {
@@ -266,6 +266,18 @@ function fake(entities, states = {}) {
     assert.deepStrictEqual([queries[0][1].start, queries[0][1].end], ['2026-12-18', '2026-12-19']);
     assert.match((await run('wat staat er morgen in mijn agenda')).text, /^Morgen: 2 afspraken/);
     assert.strictEqual(parseIntent('volgende afspraak').action, 'next');
+    assert.strictEqual(parseIntent("what's my next event").action, 'next');
+    assert.strictEqual(parseIntent("what's on my calendar this week").action, 'week');
+    assert.match((await run("what's on my calendar this week")).text, /^This week: 2 events\./);
+    const weekly = calls.filter(([name]) => name === 'ha_config_get_calendar_events').at(-1)[1];
+    assert.deepStrictEqual([weekly.start, weekly.end], ['2026-12-14', '2026-12-21']);
+    const dstRun = createHouseholdFastPath({ ...options, now: () => Date.parse('2026-10-25T00:15:00+02:00') });
+    await dstRun("what's on my calendar tomorrow");
+    const dst = calls.filter(([name]) => name === 'ha_config_get_calendar_events').at(-1)[1];
+    assert.deepStrictEqual([dst.start, dst.end], ['2026-10-26', '2026-10-27']);
+    options.callTool = async (route, name, args) => name === 'ha_config_get_calendar_events'
+      ? { ok: true, text: JSON.stringify({ success: true }) } : inner(route, name, args);
+    assert.equal(await createHouseholdFastPath(options)("what's on my calendar tomorrow"), null);
   });
 
   await check('calendar fast path projects synthetic Graph events on a non-empty day', async () => {
@@ -296,6 +308,26 @@ function fake(entities, states = {}) {
     const { options } = fake([]);
     options.listTools = async () => { throw new Error('down'); };
     assert.strictEqual(await createHouseholdFastPath(options)('turn the light on'), null);
+  });
+
+  await check('calendar cache returns immediately, refreshes once and invalidates on source change', async () => {
+    let source = 'one';
+    let resolve;
+    let calls = 0;
+    const pending = new Promise(done => { resolve = done; });
+    const run = createCalendarFastPath({ sourceKey: () => source, logger: { warn() {} },
+      lookup: async () => { calls++; return pending; } });
+    const cold = await run("what's on my calendar tomorrow");
+    assert.match(cold.text, /cannot check/i);
+    assert.match((await run("what's on my calendar tomorrow")).text, /cannot check/i);
+    await new Promise(done => setImmediate(done));
+    assert.equal(calls, 1);
+    resolve({ text: 'Tomorrow: 1 event.' });
+    await new Promise(done => setImmediate(done));
+    assert.equal((await run("what's on my calendar tomorrow")).text, 'Tomorrow: 1 event.');
+    source = 'two';
+    assert.match((await run("what's on my calendar tomorrow")).text, /cannot check/i);
+    assert.equal(await run('add an event to my calendar tomorrow'), null);
   });
 
   process.exit(failed ? 1 : 0);

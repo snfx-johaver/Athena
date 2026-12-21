@@ -616,6 +616,8 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     KEEPER_RECALL_TURN_TIMEOUT_MS: keeper.KEEPER_RECALL_TURN_TIMEOUT_MS,
     shouldRecall: keeper.shouldRecall,
     classifyTurn,
+    handleFastPath: async () => null,
+    logger: { warn() {}, info() {} },
     safeRecallDiagnostic: keeper.safeRecallDiagnostic,
     buildKeeperRecallWorkContext: keeper.buildKeeperRecallWorkContext,
     keeperChatContext: async () => recall,
@@ -692,8 +694,8 @@ check('browser task creation rejects invalid initial URLs before ownership looku
         ? 'Athena / greeting template' : local ? 'Athena / Keeper recall template' : 'OpenClaw / frost-mind');
     });
   }
-  const mutated = route.replace('setExecutionVisibilityHeaders(res, greeting || recallTemplate ?',
-    'setExecutionVisibilityHeaders(res, greeting ?');
+  const mutated = route.replace('setExecutionVisibilityHeaders(res, fastReply?.text || recallTemplate ?',
+    'setExecutionVisibilityHeaders(res, fastReply?.text ?');
   assert.notStrictEqual(mutated, route, 'the negative control must change the route');
   vm.runInNewContext(mutated, environment);
   recall = { status: 'injected', context: 'fact', answer: 'Keeper fact' };
