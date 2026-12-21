@@ -30,8 +30,8 @@ function run(args, { launch = spawn, signals = process, dwellMs = DRAIN_MS } = {
     };
     signals.once('SIGINT', interrupt);
     signals.once('SIGTERM', terminate);
-    child.once('error', error => {
-      console.error('Update helper launch failed:', error.message);
+    child.once('error', () => {
+      console.error('Update helper launch failed');
       complete(1);
     });
     child.once('close', complete);
@@ -40,6 +40,6 @@ function run(args, { launch = spawn, signals = process, dwellMs = DRAIN_MS } = {
 
 if (require.main === module) {
   run(process.argv.slice(2)).then(code => { process.exitCode = code; })
-    .catch(error => { console.error(error.message); process.exitCode = 1; });
+    .catch(() => { console.error('Update helper failed'); process.exitCode = 1; });
 }
 module.exports = { run, DRAIN_MS };

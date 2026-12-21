@@ -88,8 +88,7 @@ function validateReview(config) {
     || typeof config.restoreDatabaseUser === 'string' && SQL_NAME.test(config.restoreDatabaseUser),
   'Invalid host-only restore database user');
   const r = config.existing;
-  requireValue(r && [undefined, 1, 2].includes(r.schemaVersion), 'Unsupported existing review version');
-  const stable = r.schemaVersion === 2;
+  requireValue(r && r.schemaVersion === 2, 'Unsupported existing review version');
   requireValue(r && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(r.service)
     && ID.test(r.appContainerId) && HASH.test(r.applicationSha256), 'Invalid existing app review');
   if (r.environmentTransition !== undefined) {
@@ -107,7 +106,7 @@ function validateReview(config) {
     && r.composeFiles.every(f => r.files.some(p => p.path === f))
     && path.isAbsolute(r.projectDirectory), 'Compose files must be explicitly pinned');
   for (const file of r.files) {
-    if (file.independentImages !== undefined) requireValue(stable && r.composeFiles.includes(file.path)
+    if (file.independentImages !== undefined) requireValue(r.composeFiles.includes(file.path)
       && Array.isArray(file.independentImages) && file.independentImages.length > 0
       && file.independentImages.length <= 64
       && new Set(file.independentImages).size === file.independentImages.length
@@ -116,14 +115,13 @@ function validateReview(config) {
     'Independent image exceptions require explicit version 2 Compose services');
   }
   const db = r.database;
-  requireValue(db && (stable ? typeof db.serviceKey === 'string' && SERVICE_KEY.test(db.serviceKey)
-    && db.containerId === undefined : ID.test(db.containerId))
+  requireValue(db && typeof db.serviceKey === 'string' && SERVICE_KEY.test(db.serviceKey)
+    && db.containerId === undefined
     && [db.systemIdentifier, db.oid].every(value => typeof value === 'string' && /^\d+$/.test(value))
     && [db.name, db.user, db.owner].every(n => SQL_NAME.test(n))
     && !['postgres', 'template0', 'template1'].includes(db.name)
     && db.dedicatedApplicationDatabase === true, 'Explicit dedicated application database identity required');
-  if (stable) {
-    requireValue(r.preservedContainers === undefined && r.preservedStartedAt === undefined
+  requireValue(r.preservedContainers === undefined && r.preservedStartedAt === undefined
       && Array.isArray(r.independentServices) && r.independentServices.length > 0
       && r.independentServices.length <= 64
       && new Set(r.independentServices.map(value => value?.key)).size === r.independentServices.length
@@ -134,17 +132,6 @@ function validateReview(config) {
         && typeof value.selector.name === 'string' && CONTAINER_NAME.test(value.selector.name))
       && r.independentServices.some(value => value.key === db.serviceKey),
     'Explicit independent service names required');
-  } else {
-    requireValue(r.independentServices === undefined, 'Stable service selectors require review version 2');
-    requireValue(Array.isArray(r.preservedContainers) && r.preservedContainers.length > 0
-    && r.preservedContainers.length <= 64 && r.preservedContainers.every(id => ID.test(id))
-    && new Set(r.preservedContainers).size === r.preservedContainers.length
-    && r.preservedContainers.includes(db.containerId) && !r.preservedContainers.includes(r.appContainerId),
-  'Independent service container inventory required');
-  requireValue(r.preservedStartedAt && r.preservedContainers.every(id =>
-    typeof r.preservedStartedAt[id] === 'string' && Number.isFinite(Date.parse(r.preservedStartedAt[id]))),
-  'Independent service startup identities required');
-  }
   if (r.retainedContainers !== undefined) {
     requireValue(Array.isArray(r.retainedContainers) && r.retainedContainers.length <= 16
       && new Set(r.retainedContainers.map(value => value?.containerId)).size === r.retainedContainers.length
@@ -152,7 +139,7 @@ function validateReview(config) {
         && /^sha256:[a-f0-9]{64}$/.test(value.imageId)
         && typeof value.startedAt === 'string' && Number.isFinite(Date.parse(value.startedAt))
         && value.purpose === 'rollback' && value.cleanupProtected === true
-        && !(r.preservedContainers || []).includes(value.containerId) && value.containerId !== r.appContainerId),
+        && value.containerId !== r.appContainerId),
     'Retained rollback containers must be independently pinned and cleanup-protected');
   }
   requireValue(Array.isArray(r.mounts) && r.mounts.length > 0 && r.mounts.length <= 32
@@ -183,17 +170,11 @@ function validateReview(config) {
     requireValue(!config.root.startsWith(a.source + path.sep) && config.root !== a.source,
       'Recovery root must not be inside a checkpoint mount');
   }
-  requireValue(r.nativeGate && (stable
-    ? typeof r.nativeGate.serviceKey === 'string' && SERVICE_KEY.test(r.nativeGate.serviceKey)
+  requireValue(r.nativeGate && typeof r.nativeGate.serviceKey === 'string' && SERVICE_KEY.test(r.nativeGate.serviceKey)
       && Object.keys(r.nativeGate).join(',') === 'serviceKey' && r.nativeGate.serviceKey !== db.serviceKey
       && r.independentServices.some(value => value.key === r.nativeGate.serviceKey)
-      && ['containerId', 'pid', 'imageId'].every(key => r.nativeGate[key] === undefined)
-    : ID.test(r.nativeGate.containerId) && Number.isInteger(r.nativeGate.pid) && r.nativeGate.pid > 0
-      && r.preservedContainers.includes(r.nativeGate.containerId)), 'Reviewed native idle gate required');
-  if (r.nativeGate.imageId !== undefined) {
-    requireValue(/^sha256:[a-f0-9]{64}$/.test(r.nativeGate.imageId),
-      'Invalid reviewed native image');
-  }
+      && ['containerId', 'pid', 'imageId'].every(key => r.nativeGate[key] === undefined),
+  'Reviewed native idle gate required');
   return r;
 }
 
@@ -205,7 +186,6 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
   const identityFile = path.join(root, 'existing-runtime.json');
   const migrationFile = path.join(root, 'existing-migration.json');
   const operationFile = path.join(root, 'recovery', 'existing-operation.json');
-  const stable = r.schemaVersion === 2;
   let observation;
   const runtime = () => readJson(identityFile) || { reviewHash, appContainerId: r.appContainerId, databaseOid: r.database.oid };
   const inspect = id => {
@@ -219,7 +199,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
   const warnedMissing = new Set();
   function managedServices() {
     const text = run('docker', ['compose', '--project-name', config.project,
-      '--project-directory', r.projectDirectory, '-f', path.join(root, 'compose.yaml'),
+      '--project-directory', r.projectDirectory, '-f', path.join(r.projectDirectory, 'compose.yaml'),
       'config', '--format', 'json'], { timeout: 1200000 });
     const document = JSON.parse(text);
     requireValue(document && document.services && !Array.isArray(document.services)
@@ -257,8 +237,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     if (saved) requireValue(saved.schemaVersion === 1 && saved.reviewHash === reviewHash
       && typeof saved.id === 'string' && /^[a-f0-9-]{36}$/.test(saved.id)
       && Array.isArray(saved.services)
-      && isDeepStrictEqual(saved.services.map(value => value?.key),
-        stable ? managedServices().map(value => value.key) : r.preservedContainers)
+      && isDeepStrictEqual(saved.services.map(value => value?.key), managedServices().map(value => value.key))
       && saved.services.every(value => value && ID.test(value.id)
         && Number.isFinite(Date.parse(value.startedAt)))
       && Array.isArray(saved.files) && isDeepStrictEqual(saved.files.map(value => value?.path), r.files.map(value => value.path))
@@ -266,15 +245,14 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       && saved.database && saved.database.systemIdentifier === r.database.systemIdentifier
       && saved.database.name === r.database.name && saved.database.owner === r.database.owner
       && typeof saved.database.oid === 'string' && /^\d+$/.test(saved.database.oid)
-      && (!stable || (saved.services.every(value => /^sha256:[a-f0-9]{64}$/.test(value.image)
+      && saved.services.every(value => /^sha256:[a-f0-9]{64}$/.test(value.image)
         && HASH.test(value.configurationSha256) && HASH.test(value.networksSha256))
         && Number.isSafeInteger(saved.nativeProcess?.pid) && saved.nativeProcess.pid > 0
-        && typeof saved.nativeProcess.start === 'string' && /^\d+$/.test(saved.nativeProcess.start))),
+        && typeof saved.nativeProcess.start === 'string' && /^\d+$/.test(saved.nativeProcess.start),
     'Invalid or mismatched private operation baseline');
     return saved;
   }
   function roleId(role) {
-    if (!stable) return r[role].containerId;
     const services = baseline()?.services || observation;
     const service = services?.find(value => value.key === r[role].serviceKey);
     requireValue(service && ID.test(service.id), 'No verified current service role binding');
@@ -303,8 +281,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
   }
   function independentServices() {
     const observed = [];
-    if (stable) {
-      for (const service of managedServices()) {
+    for (const service of managedServices()) {
         const id = service.containerName || compose('ps', '--all', '-q', service.name);
         requireValue(CONTAINER_NAME.test(id), 'Exactly one canonical Compose container required');
         const info = inspect(id);
@@ -318,19 +295,8 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
         'Independent service missing, stopped or unverifiable');
         observed.push({ key: service.key, id: info.Id, image: info.Image, startedAt: info.State.StartedAt,
           configurationSha256: seal(independentInvariant(info)), networksSha256: seal(info.NetworkSettings.Networks) });
-      }
-      requireValue(new Set(observed.map(value => value.id)).size === observed.length, 'Ambiguous service role inventory');
-    } else for (const id of r.preservedContainers) {
-      const info = inspect(id);
-      requireValue(info.Id === id && info.State.Running === true && info.State.StartedAt === r.preservedStartedAt[id],
-        'Independent service missing, restarted, replaced or stopped');
-      if (id === r.nativeGate.containerId && r.nativeGate.imageId !== undefined) {
-        requireValue(info.Image === r.nativeGate.imageId && info.State.Health?.Status === 'healthy',
-          'Active native image or health drift');
-      }
-      observed.push({ key: id, id, image: info.Image, startedAt: info.State.StartedAt,
-        configurationSha256: seal(independentInvariant(info)), networksSha256: seal(info.NetworkSettings.Networks) });
     }
+    requireValue(new Set(observed.map(value => value.id)).size === observed.length, 'Ambiguous service role inventory');
     for (const retained of r.retainedContainers || []) {
       const info = inspect(retained.containerId);
       requireValue(info.Id === retained.containerId && info.Image === retained.imageId
@@ -469,9 +435,9 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
         reviewHash, execute);
       requireValue(refreshed === 0, 'Native recovery credential refresh failed');
     }
-    const initialStatus = stable ? call('status', {}) : null;
-    const process = stable ? nativeProcess(initialStatus?.pid) : null;
-    if (stable && baseline()?.nativeProcess) requireValue(isDeepStrictEqual(baseline().nativeProcess, process),
+    const initialStatus = call('status', {});
+    const process = nativeProcess(initialStatus?.pid);
+    if (baseline()?.nativeProcess) requireValue(isDeepStrictEqual(baseline().nativeProcess, process),
       'Native process changed during operation');
     const pages = [];
     let offset = 0;
@@ -484,9 +450,9 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     }
     const status = call('status', {});
     requireValue(isDeepStrictEqual(before, independentServices()), 'Independent service changed during native observation');
-    if (stable) requireValue(status.pid === process.pid && isDeepStrictEqual(process, nativeProcess(status.pid)),
+    requireValue(status.pid === process.pid && isDeepStrictEqual(process, nativeProcess(status.pid)),
       'Native process changed during observation');
-    return { pages, status, expectedPid: stable ? process.pid : r.nativeGate.pid, process };
+    return { pages, status, expectedPid: process.pid, process };
   }
   function appDeploymentReadiness({ requireNativeIdle: nativeMaintenance = false } = {}) {
     let stage = 'native';
@@ -498,7 +464,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       stage = 'application';
       const state = applicationState(native.activeRunIds);
       requireValue(isDeepStrictEqual(before, independentServices()), 'Services changed during application observation');
-      if (stable) requireValue(isDeepStrictEqual(process, nativeProcess(expectedPid)),
+      requireValue(isDeepStrictEqual(process, nativeProcess(expectedPid)),
         'Native process changed during application observation');
       snapshot = deploymentDecision(native, state, { requireNativeIdle: nativeMaintenance });
       if (nativeMaintenance && !snapshot.reasonCodes.includes('NATIVE_MAINTENANCE_BUSY')
@@ -532,11 +498,11 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     return snapshot;
   }
   function select(image) {
-    if (stable) requireValue(baseline(), 'App selection requires a bound operation');
+    requireValue(baseline(), 'App selection requires a bound operation');
     atomicJson(activeFile, { services: { [r.service]: { image } } });
   }
   function stop(recovering = false) {
-    if (stable) requireValue(baseline(), 'App stop requires a bound operation');
+    requireValue(baseline(), 'App stop requires a bound operation');
     validateConfig(recovering);
     appDeploymentReadiness();
     if (recovering) {
@@ -557,7 +523,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     run('docker', ['stop', runtime().appContainerId]);
   }
   function start() {
-    if (stable) requireValue(baseline(), 'App start requires a bound operation');
+    requireValue(baseline(), 'App start requires a bound operation');
     validateFiles();
     const currentDatabase = databaseIdentity();
     requireValue(currentDatabase.oid === runtime().databaseOid, 'External database OID drift');
@@ -620,7 +586,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       });
     },
     backup(dir, installed) {
-      if (stable) requireValue(baseline(), 'Backup requires a bound operation');
+      requireValue(baseline(), 'Backup requires a bound operation');
       requireValue(installed.existingReviewSha256 === reviewHash, 'Checkpoint deployment review mismatch');
       validateConfig();
       run('docker', ['save', installed.image], { outputFile: path.join(dir, 'app-image.tar') });
@@ -631,7 +597,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       independentServices();
     },
     snapshot(dir) {
-      if (stable) requireValue(baseline(), 'Snapshot requires a bound operation');
+      requireValue(baseline(), 'Snapshot requires a bound operation');
       validateConfig();
       const staging = path.join(dir, 'mounts');
       fs.mkdirSync(staging, { mode: 0o700 });
@@ -655,7 +621,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       independentServices();
     },
     migrate() {
-      if (stable) requireValue(baseline(), 'Migration requires a bound operation');
+      requireValue(baseline(), 'Migration requires a bound operation');
       validateConfig();
       appDeploymentReadiness({ requireNativeIdle: true });
       const name = `athena-migrate-${crypto.randomUUID()}`;
@@ -665,7 +631,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       fs.unlinkSync(migrationFile);
     },
     restore(dir, checkpoint) {
-      if (stable) requireValue(baseline(), 'Restore requires a bound operation');
+      requireValue(baseline(), 'Restore requires a bound operation');
       requireValue(checkpoint.existingReviewSha256 === reviewHash, 'Checkpoint belongs to a different reviewed deployment');
       validateConfig(true);
       const staging = path.join(dir, `restore-${crypto.randomUUID()}`);
@@ -708,7 +674,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
         appDeploymentReadiness();
         return;
       }
-      requireValue(!recovering || !stable, 'Missing operation baseline; explicit operator recovery required');
+      requireValue(!recovering, 'Missing operation baseline; explicit operator recovery required');
       validateConfig();
       appDeploymentReadiness();
       const before = independentServices();
@@ -717,7 +683,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       atomicJson(operationFile, { schemaVersion: 1, id, reviewHash, services: before,
         files: r.files.map(file => ({ path: file.path, sha256: digest(file.path) })),
         database: databaseIdentity(),
-        ...(stable ? { nativeProcess: process } : {}) });
+        nativeProcess: process });
     },
     endOperation(id, { admissionFailed = false } = {}) {
       const saved = baseline();

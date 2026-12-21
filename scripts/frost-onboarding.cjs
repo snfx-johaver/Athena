@@ -31,7 +31,7 @@ function prepareBoards({ personas, cron, timeZone }) {
 function installedConfig(root) {
   if (!root || !path.isAbsolute(root)) throw new Error('An absolute fresh installation root is required');
   const config = JSON.parse(fs.readFileSync(path.join(root, 'host.json'), 'utf8'));
-  if (config.driver !== undefined || config.root !== fs.realpathSync(root)
+  if (config.existing !== undefined || config.root !== fs.realpathSync(root)
       || !/^[a-z][a-z0-9_-]{0,40}$/.test(config.project)
       || !/^[a-f0-9]{64}$/.test(config.composeSha256)) {
     throw new Error('Onboarding only supports the separate managed fresh installation');
