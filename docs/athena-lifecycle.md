@@ -348,10 +348,8 @@ request, with independent host validation, backup, health and recovery.
 Athena updates the app only: PostgreSQL, Redis and OpenClaw remain separately
 maintained Docker/Compose services. Athena does not select or install their
 upgrades. Keep PostgreSQL extension/major-version compatibility and native
-image build requirements with those service owners. An existing installation's
-version 1 ID-based safety review must be deliberately migrated or refreshed after
-an independent replacement. Version 2 resolves current service names and
-captures identities/configuration
+image build requirements with those service owners. Existing installations use
+version 2 reviews, which resolve current service names and capture identities/configuration
 for each operation, not as permanent independent-integration approval rules.
 Existing database identity, app configuration and native-readiness checks remain.
 
@@ -572,9 +570,9 @@ not upgrade PostgreSQL/Redis or run database-major upgrades.
 
 ## Explicit adoption of an existing deployment
 
-`driver: "existing-compose"` selects a **host-only driver of the same updater**,
-not another update API, installer, release mechanism, or automatic adoption.
-Do not use the managed driver with a shared/external PostgreSQL server.
+The host updater accepts an explicitly reviewed `existing` deployment,
+not an automatic adoption. Do not use the fresh-install configuration with a
+shared/external PostgreSQL server.
 Only an operator can prepare/review this configuration. The app still only
 queues a signed version; it cannot choose driver settings or commands.
 
@@ -600,18 +598,16 @@ IPv6 is bracketed when constructing the HTTP origin. The operator must select
 the actual local published bind address; a private IP is not automatic proof
 that it belongs to this host. Configuration is host-owned, never request input.
 
-The following is the supported **version 1 review** (`schemaVersion` omitted or `1`).
-It remains strict; installing new tools does not reinterpret vanished IDs.
+The supported review is `existing.schemaVersion: 2`.
 
 | `existing` field | Required private operator review |
 | --- | --- |
 | `service`, `appContainerId`, `applicationSha256` | Exact Compose service, initial full container ID, SHA-256 of `JSON.stringify(applicationInvariant(dockerInspectResult))` exported by `scripts/athena-existing-driver.js` |
 | `projectDirectory`, `composeFiles` | Absolute original project directory and ordered absolute Compose paths; all Compose files must also appear in `files` |
 | `files` | Array of `{path, sha256}` for every Compose/environment/configuration input, including transitively referenced env/config files; no automatic repinning |
-| `database` | `{containerId, systemIdentifier, oid, name, user, owner, dedicatedApplicationDatabase: true}`; full external DB container ID, server system identifier, exact dedicated application DB OID/name/owner and app database user |
-| `preservedContainers`, `preservedStartedAt` | Full IDs of all independent DB/cache/native/worker containers, and an object mapping each ID to its exact Docker `State.StartedAt`; they must remain running and unchanged |
-| `nativeGate` | `{containerId, pid}`; the existing native owner must be included in the preserved inventory. Qualify `pid` from authenticated native `status` and its gateway process inside that container, not the host-coordinate Docker `State.Pid`. |
-| `nativeGate.imageId` | Optional exact active native image ID; when pinned, its Docker health must remain `healthy` |
+| `database` | `{serviceKey, systemIdentifier, oid, name, user, owner, dedicatedApplicationDatabase: true}`; dedicated application database identity and app database user |
+| `independentServices` | Unique `{key, selector: {name}}` entries binding reviewed roles to Compose services |
+| `nativeGate` | `{serviceKey}` for the active native service; the authenticated native status PID is verified during each operation |
 | `retainedContainers` | Optional stopped rollback inventory: `{containerId, imageId, startedAt, purpose: "rollback", cleanupProtected: true}`; disjoint from the app and running preserved services |
 | `mounts` | Complete array of `{source, target, type, writable, policy, reason?}` matching actual Docker mounts; sources/targets are absolute |
 
@@ -627,29 +623,33 @@ leave recovery necessary, and must not be retried blindly.
 
 ### Stable service review and migration
 
-For ordinary independently owned service updates, explicitly migrate to
-`existing.schemaVersion: 2`. Preserve the app service/invariant, original
+For independently owned service updates, use `existing.schemaVersion: 2`.
+Preserve the app service/invariant, original
 Compose paths, mount policies, dedicated database identity and all release trust.
-Replace `preservedContainers`/`preservedStartedAt` with `independentServices`:
-an array of `{key, selector: {name}}` for the existing inventory of selected
+Use `independentServices`: an array of `{key, selector: {name}}` for the existing inventory of selected
 running independent DB/cache/native/worker/other service. Keys are unique
 lowercase role names; names are exact operator-selected Docker container names
 without `/`, not commands, regexes, discovery heuristics or request inputs.
 Both keys and names must be unique. The app and stopped rollback containers
 must not appear in this inventory.
 
-Set `database.serviceKey` to its reviewed role and remove `database.containerId`;
+Set `database.serviceKey` to its reviewed role;
 keep `systemIdentifier`, `oid`, `name`, `user`, `owner` and the dedicated-database
 declaration. Replace `nativeGate` with `{serviceKey}`; do not carry forward a
 permanent container ID, PID or image pin. The native image/version remains
 operator-owned and is **not** selected, downgraded or upgraded by Athena.
+
+For version 2, the executor discovers non-app services from the canonical
+`compose.yaml`. Reviewed selectors bind database and native roles to those
+services. A reviewed name absent from Compose is skipped with a warning;
+the database and native roles must still resolve for the operation to proceed.
 
 No permanent independent-service configuration hash, Env/label policy or
 critical/external classification is added. Independently owned service changes
 before an operation do not require equivalence to a previous image or another
 approval. Their actual identity/configuration is captured immediately before
 the operation and compared afterward to verify Athena left them untouched.
-Exact names also work for services not owned by Compose. The existing app mount/
+Services outside the canonical Compose project are not included. The existing app mount/
 configuration, database identity, native readiness and signed-release safeguards
 still apply; this change does not create service-management authority.
 
@@ -670,9 +670,7 @@ process; an app-image update or host file copy cannot change an immutable operat
 Replace the operator from outside its running supervisor PID context, then use
 the normal updater helper in the replacement operator context. Operator
 replacement is not an automatic app upgrade.
-An older immutable operator may still require version 1 container IDs even
-after its mounted review has migrated to version 2 service names. Qualify the
-matching host/driver pair against that review and a rejecting dedicated-database
+Qualify the matching host/driver pair against the version 2 review and a rejecting dedicated-database
 control before replacement; do not weaken the database identity guard.
 After replacement, require recurring successful helper ticks and advancing
 `status/executor.json` readbacks with `ready: true`, not just a running container.
@@ -689,8 +687,8 @@ No vanished container ID is treated as a way to guess a replacement.
 After full capability/data prevalidation and before the first app mutation,
 the host persists `recovery/existing-operation.json` (`0600`) with the operation
 UUID/review, exact service IDs/images/start times, configuration/network hashes,
-raw file hashes and native process PID/start identity. Update, backup, automatic
-rollback and interrupted recovery reuse this same baseline. Every service must
+raw file hashes and native process PID/start identity. Update, backup and
+interrupted recovery reuse this same baseline. Every service must
 remain unchanged **during** that operation; a process/container restart, image
 replacement, endpoint change, file edit or lost/incomplete baseline blocks
 recovery rather than accepting a new snapshot. Native observations are checked
@@ -741,7 +739,7 @@ no active runs, all five zero active-work counters, empty write custody and no
 degraded plugins for native maintenance. App-only replacement retains its existing
 correlated-native-work readiness contract. Native Docker ID/start time are
 checked before and after each observation and throughout the transaction;
-version 2 additionally binds the current authenticated process identity.
+the current authenticated process identity is also bound.
 Missing credentials, missing bridge, incomplete status or active work disables
 execution; HTTP health alone never establishes idle.
 
@@ -781,23 +779,12 @@ Before enabling updates on an existing deployment, require its actual reviewed
 inventory, native readiness, a tested compatible checkpoint and a verified signed
 release. Source tests and disposable fixtures do not qualify a production runtime.
 
-For version 1 reviews, after an independently completed native cutover, a separately authorized,
-exact identity reconciliation can replace only the old native entry in the
-running inventory and `nativeGate`. Record the original stopped container in
-`retainedContainers`; it is rollback material, not an unhealthy active service.
-Normal app validation checks that retained material still exists with the
-reviewed image/start identity and remains stopped. App update/recovery never
-starts or removes it. Cleanup tooling must honor `cleanupProtected`; no Docker
-prune or retirement is authorized by reconciliation. Preserve every unrelated
-service, file pin, mount policy, application invariant and reviewed environment
-transition. Rebind the runtime review and native credential cache under the
-exclusive host lock; do not silently repin an unrelated mismatch.
-Version 2 native cutovers retain the name inventory. Their existing maintenance plan still
+Native cutovers retain the name inventory. Their existing maintenance plan still
 pins exact original/candidate images, IDs, starts, PID and file state for that
 cutover/recovery; these transaction identities must not be removed. Changed
 native configuration cannot be automatically reconciled as an image-only change.
-Stopped rollback IDs/images remain exact, cleanup-protected material in either
-format; they are not interchangeable active-service selectors.
+Stopped rollback IDs/images remain exact, cleanup-protected material; they are
+not interchangeable active-service selectors.
 
 Application fingerprints canonicalize Docker's unordered environment, bind
 and typed-mount arrays without discarding mount options. Review matching also
@@ -903,7 +890,7 @@ Host operation order:
 5. Select only the validated image. Run its fixed `migrate/platform.js` entrypoint
    when the manifest requires it; no request-specified SQL/path is executed.
 6. Restart and verify exact running version, HTTP health and live database query.
-7. Persist `succeeded/verified` or failure/rollback evidence.
+7. Persist `succeeded/verified` or failure evidence.
 
 Managed images pause unsafe HTTP requests while the host journal is running or
 requires recovery. Keep external writers/workers quiesced during the maintenance
@@ -941,9 +928,14 @@ merged into its database snapshot. Retain/check external logs and failed-state
 data before a manual later restore; perform recovery during an authorized
 maintenance window. The worker does not prune checkpoints.
 
-Migration/health failures attempt this matching full restore and record
-`rolled_back`; failure of recovery is `rollback_failed` and blocks further
-updates. Power loss/interruption never auto-replays a migration. A surviving
+Update failures never automatically restore the database or persistent state.
+After a stop has been attempted, the executor attempts to keep the app stopped
+and records `recovery_required`, including any stop error. Failure details
+contain only the step, command name and exit code; command output and arguments
+are not recorded. Unsafe HTTP writes
+and further updates remain blocked until an operator resolves the failure. A
+named full restore remains an explicit manual operation only. Power
+loss/interruption never auto-replays a migration. A surviving
 `running` journal becomes `recovery_required` on the next tick. Inspect the
 recorded checkpoint/phase; stop the timer before recovery. A crashed process
 may leave a host lock:

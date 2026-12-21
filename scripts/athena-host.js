@@ -37,9 +37,10 @@ function digest(file) {
 }
 
 function command(program, args, { outputFile, inputFile, input, env, timeout = 300000, capture = true } = {}) {
-  const out = outputFile ? fs.openSync(outputFile, 'wx', 0o600) : null;
-  const inputFd = inputFile ? fs.openSync(inputFile, 'r') : null;
+  let out = null, inputFd = null, succeeded = false;
   try {
+    out = outputFile ? fs.openSync(outputFile, 'wx', 0o600) : null;
+    inputFd = inputFile ? fs.openSync(inputFile, 'r') : null;
     if (env !== undefined && (!env || typeof env !== 'object' || Array.isArray(env)
         || Object.keys(env).some(key => !['OPENCLAW_GATEWAY_URL', 'OPENCLAW_GATEWAY_PASSWORD'].includes(key))
         || Object.values(env).some(value => typeof value !== 'string'))) {
@@ -52,10 +53,20 @@ function command(program, args, { outputFile, inputFile, input, env, timeout = 3
       ...(env ? { env: { ...process.env, ...env } } : {}),
     });
     // Do not include stdout/stderr or args: database tools can echo credentials/content.
-    if (result.error || result.status !== 0) throw new Error(`${program} failed (${result.error?.code || result.status})`);
+    if (result.error || result.status !== 0) {
+      const name = path.basename(program);
+      const commandName = /^[a-zA-Z0-9._-]+$/.test(name) ? name : 'command';
+      throw Object.assign(new Error(`${commandName} failed (${result.error?.code || result.status})`),
+        { commandName, exitCode: Number.isInteger(result.status) ? result.status : null });
+    }
+    if (out !== null) fs.fsyncSync(out);
+    succeeded = true;
     return result.stdout?.trim() || '';
   } finally {
-    if (out !== null) { fs.fsyncSync(out); fs.closeSync(out); }
+    if (out !== null) {
+      fs.closeSync(out);
+      if (!succeeded) fs.unlinkSync(outputFile);
+    }
     if (inputFd !== null) fs.closeSync(inputFd);
   }
 }
@@ -65,9 +76,9 @@ function loadConfig(file) {
   if (!config || !path.isAbsolute(config.root) || !REPOSITORY.test(config.repository)
       || !/^[a-z][a-z0-9_-]{0,40}$/.test(config.project)
       || !Number.isInteger(config.port) || config.port < 1024 || config.port > 65535
-      || ![undefined, 'existing-compose'].includes(config.driver)
-      || (config.restoreDatabaseUser !== undefined && config.driver !== 'existing-compose')
-      || (config.driver !== 'existing-compose' && !/^[a-f0-9]{64}$/.test(config.composeSha256))) throw new Error('Invalid host configuration');
+      || (config.restoreDatabaseUser !== undefined && !config.existing)
+      || (!config.existing && !/^[a-f0-9]{64}$/.test(config.composeSha256))) throw new Error('Invalid host configuration');
+  delete config.driver;
   healthOrigin(config);
   const url = new URL(config.manifestUrl);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) throw new Error('Invalid manifest URL');
@@ -78,23 +89,25 @@ function loadConfig(file) {
       || !config.githubTokenFile.startsWith(config.root + path.sep))) {
     throw new Error('GitHub release credentials must remain inside the private lifecycle root');
   }
-  if (config.driver === 'existing-compose') require('./athena-existing-driver').validateReview(config);
+  if (config.existing) require('./athena-existing-driver').validateReview(config);
   return config;
 }
 
 async function waitForHealth(config, version, verifyDatabase, readHealthJson = readBoundedJson) {
   const base = healthOrigin(config);
+  let lastError;
   for (let i = 0; i < 30; i++) {
     try {
       const h = await readHealthJson(`${base}/api/health`, { timeoutMs: 2000 });
       const v = await readHealthJson(`${base}/api/version`, { timeoutMs: 2000 });
       if (h.status === 'ok' && v.version === version) { verifyDatabase(); return; }
-    } catch {
+    } catch (error) {
+      lastError = error;
       // Retry bounded readiness probes; final failure is surfaced to the journal.
     }
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
-  throw new Error('Health/version/database verification failed');
+  throw new Error('Health/version/database verification failed', { cause: lastError });
 }
 
 function createDockerDriver(config, run = command) {
@@ -114,7 +127,7 @@ function createDockerDriver(config, run = command) {
     const names = knownServices ? knownServices.map(value => value.name)
       : Object.keys(JSON.parse(compose('config', '--format', 'json')).services || {})
         .filter(name => name !== 'app').sort();
-    if (!names.includes('db') || !names.includes('redis') || names.length > 64) throw new Error('Invalid managed independent inventory');
+    if (!names.includes('db') || names.length > 64) throw new Error('Invalid managed independent inventory');
     const services = names.map(name => {
       const id = run('docker', ['ps', '-q', '--filter', `label=com.docker.compose.project=${config.project}`,
         '--filter', `label=com.docker.compose.service=${name}`]);
@@ -309,7 +322,7 @@ function createDockerDriver(config, run = command) {
 
 function createHostDriver(config) {
   const base = createDockerDriver(config);
-  return config.driver === 'existing-compose'
+  return config.existing
     ? require('./athena-existing-driver').createExistingDriver(config, command, digest, base, waitForHealth) : base;
 }
 
@@ -327,6 +340,19 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
   function record(patch, fresh = false) {
     journal = { ...(fresh ? {} : journal), ...patch, changedAt: new Date().toISOString() };
     atomicJson(journalFile, journal, 0o644);
+  }
+  function failureDetails(error, step) {
+    const visited = new Set();
+    let cause = error;
+    while (cause && !visited.has(cause)) {
+      visited.add(cause);
+      if (typeof cause.commandName === 'string' && /^[a-zA-Z0-9._-]+$/.test(cause.commandName)) {
+        return { step, command: cause.commandName,
+          exitCode: Number.isInteger(cause.exitCode) ? cause.exitCode : null };
+      }
+      cause = cause.cause;
+    }
+    return { step, command: null, exitCode: null };
   }
   function heartbeat(ready, installed = null) {
     atomicJson(path.join(statusDir, 'executor.json'), { ready, installed: installed && {
@@ -390,7 +416,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
       driver.endOperation?.(journal.operationId);
       record({ state: 'rolled_back', phase: 'verified', ...identity });
     } catch (e) {
-      record({ state: 'rollback_failed', phase: 'operator_recovery_required', error: e.message });
+      record({ state: 'rollback_failed', phase: 'operator_recovery_required', failure: failureDetails(e, 'restore') });
       throw e;
     }
   }
@@ -405,69 +431,83 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         record({ state: 'recovery_required', interruptedPhase: journal.interruptedPhase || journal.phase, phase: 'interrupted_operation' });
         throw new Error('Interrupted operation; explicit checkpoint recovery required');
       }
-      const installed = driver.preflight();
+      let installed;
+      try { installed = driver.preflight(); }
+      catch (e) {
+        record({ state: 'failed', phase: 'preflight', failure: failureDetails(e, 'preflight') }, true);
+        throw e;
+      }
       heartbeat(true, installed);
       const request = readJson(path.join(requestDir, 'pending.json'));
       if (!request) return;
       heartbeat(false);
       const name = `update-${crypto.randomUUID()}`;
-      record({ id: request.id, state: 'running', phase: 'prevalidation', checkpoint: null, error: null,
+      record({ id: request.id, state: 'running', phase: 'prevalidation', checkpoint: null,
         originalVersion: installed.version, originalImage: installed.image, interruptedPhase: null,
         operationId: crypto.randomUUID() }, true);
-      let stopped = false, completeCheckpoint = false, bound = false, bindingAttempted = false;
+      let stopped = false, bound = false, bindingAttempted = false;
+      let step = 'prevalidation';
       try {
         const release = await getRelease(config);
         const versionOrder = compareVersions(release.version, installed.version);
         if (!/^[a-f0-9-]{36}$/.test(request.id) || request.version !== release.version || request.image !== release.image
             || versionOrder < 0
             || compareVersions(installed.version, release.minimumVersion) < 0) throw new Error('Queued release is no longer valid or compatible');
+        step = 'validate-release';
         driver.validateRelease?.(release);
+        step = 'prepare-release';
         const candidateVersion = driver.prepareRelease ? await driver.prepareRelease(release) : driver.pull(release.image);
         if (candidateVersion !== release.version) throw new Error('Image package version does not match signed release');
         const candidateImage = driver.releaseImageId ? driver.releaseImageId(release) : release.image;
+        step = 'identify-image';
         const candidateImageId = driver.imageId(candidateImage);
         if (!IMAGE_ID.test(candidateImageId)) throw new Error('Cannot identify candidate image');
         if (versionOrder === 0) {
           if (candidateImageId === installed.image) throw new Error('Same-version release must use a different image');
         }
         bindingAttempted = true;
+        step = 'begin-operation';
         driver.beginOperation?.(journal.operationId);
         bound = true;
         record({ phase: 'backup', checkpoint: name, targetVersion: release.version,
           releaseImage: release.image, archiveImage: release.schemaVersion === 2 ? release.archive.image : null,
           targetImage: candidateImageId, sourceDeployment: false });
         stopped = true;
+        step = 'stop';
         driver.stop();
-        checkpoint(name, installed); completeCheckpoint = true;
+        step = 'checkpoint';
+        checkpoint(name, installed);
         record({ phase: 'migration' });
+        step = 'select-image';
         driver.select(candidateImage);
+        step = 'migration';
         if (release.migrationRequired) driver.migrate();
         record({ phase: 'restart' });
+        step = 'start';
         driver.start();
         record({ phase: 'health' });
+        step = 'health';
         await driver.health(release.version);
+        step = 'verify';
         const identity = verified(release.version, candidateImageId);
+        step = 'end-operation';
         driver.endOperation?.(journal.operationId);
         bound = false;
         record({ state: 'succeeded', phase: 'verified', ...identity });
       } catch (e) {
-        record({ state: 'failed', error: e.message, reasonCode: e.code });
-        if (completeCheckpoint) await restore(name);
-        else if (stopped) {
+        record({ state: 'failed', failure: failureDetails(e, step) });
+        if (stopped) {
+          record({ state: 'recovery_required', interruptedPhase: journal.phase, phase: 'manual_forward_recovery_required' });
           try {
-            driver.start(); await driver.health(installed.version);
-            const identity = verified(installed.version, installed.image);
-            driver.endOperation?.(journal.operationId); bound = false;
-            record({ phase: 'original_verified', ...identity });
-          }
-          catch (recoveryError) {
-            record({ state: 'recovery_required', phase: 'original_restart_failed', error: recoveryError.message });
-            throw recoveryError;
+            driver.stop(true);
+          } catch (stopError) {
+            record({ phase: 'stop_failed', stopFailure: failureDetails(stopError, 'stop') });
           }
         } else if (bindingAttempted) {
           try { driver.endOperation?.(journal.operationId, { admissionFailed: !bound }); }
           catch (baselineError) {
-            record({ state: 'recovery_required', phase: 'operation_baseline_drift', error: baselineError.message });
+            record({ state: 'recovery_required', phase: 'operation_baseline_drift',
+              cleanupFailure: failureDetails(baselineError, 'end-operation') });
             throw baselineError;
           }
         }
@@ -484,9 +524,14 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
       if (!CHECKPOINT.test(name) || fs.existsSync(path.join(root, 'recovery', name))) {
         throw new Error('A new explicit checkpoint name is required');
       }
-      const installed = driver.preflight();
+      let installed;
+      try { installed = driver.preflight(); }
+      catch (e) {
+        record({ state: 'failed', phase: 'preflight', failure: failureDetails(e, 'preflight') }, true);
+        throw e;
+      }
       record({ state: 'running', phase: 'backup', checkpoint: name, originalVersion: installed.version,
-        originalImage: installed.image, interruptedPhase: null, error: null, operationId: crypto.randomUUID() }, true);
+        originalImage: installed.image, interruptedPhase: null, operationId: crypto.randomUUID() }, true);
       let bound = false;
       try {
         driver.beginOperation?.(journal.operationId);
@@ -502,13 +547,14 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         if (!bound) {
           try { driver.endOperation?.(journal.operationId, { admissionFailed: true }); }
           catch (baselineError) {
-            record({ state: 'recovery_required', phase: 'operation_baseline_drift', error: baselineError.message });
+            record({ state: 'recovery_required', phase: 'operation_baseline_drift',
+              cleanupFailure: failureDetails(baselineError, 'end-operation') });
             throw baselineError;
           }
-          record({ state: 'failed', phase: 'prevalidation', error: e.message, reasonCode: e.code });
+          record({ state: 'failed', phase: 'prevalidation', failure: failureDetails(e, 'begin-operation') });
           throw e;
         }
-        record({ state: 'recovery_required', phase: 'backup', error: e.message });
+        record({ state: 'recovery_required', phase: 'backup', failure: failureDetails(e, 'backup') });
         throw e;
       }
     }),
@@ -559,5 +605,5 @@ async function main() {
   await (action === 'tick' ? updater.tick() : action === 'recover-original' ? updater.recoverOriginal() : updater[action](name));
   console.log(`Host ${action} completed`);
 }
-if (require.main === module) main().catch(e => { console.error(e.message); process.exitCode = 1; });
+if (require.main === module) main().catch(() => { console.error('Host updater failed'); process.exitCode = 1; });
 module.exports = { command, digest, loadConfig, healthOrigin, createDockerDriver, createHostDriver, createHostUpdater, withHostLock, waitForHealth, CHECKPOINT };

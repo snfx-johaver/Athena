@@ -105,7 +105,7 @@ async function main() {
     await assert.rejects(() => checkBrowser(root, browserRun), /Compose changed/);
     fs.writeFileSync(compose, composeBytes);
     const hostFile = path.join(root, 'host.json'), config = JSON.parse(fs.readFileSync(hostFile));
-    fs.writeFileSync(hostFile, JSON.stringify({ ...config, driver: 'existing-compose' }));
+    fs.writeFileSync(hostFile, JSON.stringify({ ...config, existing: {} }));
     await assert.rejects(() => checkBrowser(root, browserRun), /managed fresh installation/);
 
     const cli = spawnSync(process.execPath, [path.resolve(__dirname, '..', 'scripts', 'frost-onboarding.cjs'),
