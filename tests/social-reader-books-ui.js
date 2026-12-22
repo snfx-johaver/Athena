@@ -6,7 +6,8 @@ const { crc32 } = require('node:zlib');
 const express = require('express');
 const { PGlite } = require('@electric-sql/pglite');
 const { socialSchemaSection } = require('../migrate/socialSchema');
-const { createReaderRouter } = require('../social/reader');
+const { createReaderRouter, openPublicResource } = require('../social/reader');
+const { parseCatalog, parseDefinitions, providerUrl } = require('../social/readerBookProviders');
 
 async function keyboardMenuCase(page) {
   await page.locator('[data-edition-count]').waitFor();
@@ -86,8 +87,47 @@ const epub = zip([
 
 async function main() {
   const db = new PGlite(), user = '11111111-1111-4111-8111-111111111111';
+  const providerCalls = [];
+  const catalog = `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">
+    <title>Fixture catalog</title><link rel="next" type="application/atom+xml" href="/next"/>
+    <entry><title>Rich fixture</title><author><name>Fixture Author</name></author>
+      <link rel="http://opds-spec.org/acquisition/open-access" type="application/epub+zip" href="/book.epub"/></entry>
+    <entry><title>Paid book</title><link rel="http://opds-spec.org/acquisition/buy"
+      type="application/epub+zip" href="/paid.epub"/></entry>
+    <entry><title>Priced book</title><link rel="http://opds-spec.org/acquisition/open-access"
+      type="application/epub+zip" href="/priced.epub"><opds:price>5</opds:price></link></entry></feed>`;
+  const resourceOpener = async url => {
+    providerCalls.push(url);
+    if (url === 'https://dictionary.example/unreachable') throw new Error('test network failure');
+    const fixtures = {
+      'https://catalog.example/opds': [catalog, 'application/atom+xml'],
+      'https://catalog.example/next': [JSON.stringify({ metadata: { title: 'Page two' }, publications: [] }), 'application/opds+json'],
+      'https://catalog.example/book.epub': [epub, 'application/epub+zip'],
+      'https://dictionary.example/hello': [JSON.stringify([{ meanings: [{ partOfSpeech: 'interjection',
+        definitions: [{ definition: 'A greeting.', example: 'Hello there.' }] }] }]), 'application/json'],
+      'https://dictionary.example/Hello': [JSON.stringify([{ meanings: [{ partOfSpeech: 'interjection',
+        definitions: [{ definition: 'A greeting.', example: 'Hello there.' }] }] }]), 'application/json'],
+      'https://dictionary.example/oversize': [Buffer.alloc(256 * 1024 + 1), 'application/json'],
+    };
+    const fixture = fixtures[url];
+    return { response: fixture ? new Response(fixture[0], { headers: { 'content-type': fixture[1] } })
+      : new Response('', { status: 404 }), url, close: async () => {} };
+  };
   let server, browser;
   try {
+    assert.equal(providerUrl('https://user:pass@example.com/'), false);
+    assert.equal(providerUrl('https://dictionary.example/{word}', true), true);
+    assert.equal(providerUrl('https://dictionary.example/word', true), false);
+    assert.throws(() => parseCatalog('<!DOCTYPE feed><feed/>', 'https://catalog.example/'), /Invalid/);
+    assert.throws(() => parseDefinitions('{}'), /unsupported/);
+    await assert.rejects(() => openPublicResource('http://127.0.0.1/'), /public/);
+    let redirectFetches = 0;
+    await assert.rejects(() => openPublicResource('https://catalog.example/', {
+      resolve: async () => [{ address: '8.8.8.8', family: 4 }],
+      fetchImpl: async () => { redirectFetches++; return new Response(null, { status: 302,
+        headers: { location: 'http://127.0.0.1/' } }); },
+    }), /redirected to an invalid address/);
+    assert.equal(redirectFetches, 1);
     await db.exec(`CREATE FUNCTION uuid_generate_v4() RETURNS uuid LANGUAGE SQL AS 'SELECT gen_random_uuid()';
       CREATE TABLE social_users (id uuid PRIMARY KEY, session_username text NOT NULL);`);
     await db.exec(socialSchemaSection('READER'));
@@ -110,8 +150,7 @@ async function main() {
       req.session = { authenticated: true, username: 'fixture', createdAt: Date.now() };
       if (req.method !== 'GET' && req.get('X-CSRF-Token') !== 'fixture') return res.status(403).json({ error: 'CSRF rejected.' });
       next();
-    }, createReaderRouter({ getPool: () => pool, getUser: async () => ({ id: user }),
-      resourceOpener: async () => { throw new Error('External requests are disabled.'); } }));
+    }, createReaderRouter({ getPool: () => pool, getUser: async () => ({ id: user }), resourceOpener }));
     app.use(express.static(path.join(__dirname, '../public'), { index: false }));
     server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
     const origin = `http://127.0.0.1:${server.address().port}`;
@@ -124,6 +163,11 @@ async function main() {
     const detail = await response.json();
     assert.ok(detail.chapters[0].reading_content.paragraphs.some(item => item.text.includes('😀world')));
     assert.ok(detail.cover_url);
+    const post = (url, body) => fetch(origin + '/social/api/reader' + url, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'fixture' }, body: JSON.stringify(body) });
+    assert.equal((await post('/books/provider/catalog', {})).status, 409);
+    assert.equal((await post('/books/provider/dictionary', { word: 'hello' })).status, 409);
+    assert.deepEqual(providerCalls, []);
     if (process.argv.includes('--headed-ui')) {
       const { chromium } = require('playwright-core');
       browser = await chromium.launch({ executablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', headless: false });
@@ -194,7 +238,7 @@ async function main() {
       await page.locator('[data-delete-note]').click();
       assert.equal((await removed).status(), 200);
       assert.equal(Number((await db.query('SELECT COUNT(*) AS count FROM reader_book_notes WHERE book_id=$1', [book.id])).rows[0].count), 0);
-      assert.equal(await page.evaluate(() => CSS.highlights.get('reader-book-highlights')?.size), 0);
+      await page.waitForFunction(() => CSS.highlights.get('reader-book-highlights')?.size === 0);
       await page.evaluate(() => {
         const now = performance.now.bind(performance);
         Object.defineProperty(performance, 'now', { configurable: true, value: () => now() + 36000 });
@@ -240,13 +284,18 @@ async function main() {
       assert.equal((await next).status(), 200);
       await page.locator('[data-book-chapter] img').waitFor();
       assert.equal(await page.locator('[data-book-chapter] [data-epub-paragraph="0"]').textContent(), '');
+      await page.waitForFunction(() => document.querySelector('[data-status]').textContent !== 'Working…');
       await page.locator('summary').filter({ hasText: 'Book details' }).click();
       await page.locator('[data-book-metadata] input[name="title"]').fill('Edited fixture');
       await page.locator('[data-book-metadata] textarea[name="authors"]').fill('New Author');
       await page.locator('[data-book-metadata] input[name="series"]').fill('A series');
-      const savedMetadata = page.waitForResponse(result => result.url().endsWith(`/books/${book.id}`) && result.request().method() === 'PATCH');
+      assert.equal(await page.locator('[data-book-metadata]').evaluate(form => form.checkValidity()), true);
+      const savedMetadata = page.waitForResponse(result => result.url().endsWith(`/books/${book.id}`) && result.request().method() === 'PATCH',
+        { timeout: 8000 }).catch(() => null);
       await page.locator('[data-book-metadata] button').click();
-      assert.equal((await savedMetadata).status(), 200);
+      const metadataResult = await savedMetadata;
+      assert.ok(metadataResult, `Metadata save was not sent: ${await page.locator('[data-status]').textContent()}; page errors: ${errors.join('; ')}`);
+      assert.equal(metadataResult.status(), 200);
       assert.equal((await db.query('SELECT title FROM reader_books WHERE id=$1', [book.id])).rows[0].title, 'Edited fixture');
       await db.query('UPDATE reader_books SET revision=revision+1 WHERE id=$1', [book.id]);
       await page.locator('summary').filter({ hasText: 'Book details' }).click();
@@ -311,8 +360,85 @@ async function main() {
       await page.waitForFunction(() => document.querySelector('[data-library-open] strong')?.textContent === 'Shelf book 0');
       await page.locator('[data-library-open]').first().click();
       await page.getByText('Plain text.', { exact: true }).waitFor();
+      await page.locator('summary').filter({ hasText: 'English dictionary' }).click();
+      await page.getByText('English dictionary is not configured.', { exact: false }).waitFor();
+      await page.locator('[data-books-back]').click();
+      await page.locator('[data-provider-settings] summary').click();
+      await page.locator('[data-provider-form] [name="catalog"]').fill('https://catalog.example/opds');
+      await page.locator('[data-provider-form] [name="dictionary"]').fill('https://dictionary.example/{word}');
+      const savedProviders = page.waitForResponse(result => result.url().endsWith('/preferences') && result.request().method() === 'PATCH');
+      await page.locator('[data-provider-form] button').click();
+      assert.equal((await savedProviders).status(), 200);
+      await page.locator('[data-catalog-panel] summary').click();
+      const openedCatalog = page.waitForResponse(result => result.url().endsWith('/books/provider/catalog'));
+      await page.locator('[data-catalog-root]').click();
+      assert.equal((await openedCatalog).status(), 200);
+      await page.getByText('Fixture catalog', { exact: true }).waitFor();
+      assert.equal(await page.locator('[data-catalog-import]').count(), 1);
+      const pageTwo = page.waitForResponse(result => result.url().endsWith('/books/provider/catalog'));
+      await page.locator('[data-catalog-page="0"]').click();
+      assert.equal((await pageTwo).status(), 200);
+      await page.getByText('Page two', { exact: true }).waitFor();
+      await page.locator('[data-catalog-root]').click();
+      await page.getByText('Fixture catalog', { exact: true }).waitFor();
+      const importedCatalog = page.waitForResponse(result => result.url().endsWith('/books/provider/catalog/import'));
+      await page.locator('[data-catalog-import="0"]').click();
+      assert.equal((await importedCatalog).status(), 201);
+      await page.locator('[data-book-chapter] [data-epub-paragraph="0"]').waitFor();
+      assert.equal(await page.locator('[data-book-chapter] img').count(), 1);
+      await page.locator('summary').filter({ hasText: 'English dictionary' }).click();
+      await page.evaluate(() => {
+        const node = [...document.querySelectorAll('[data-book-chapter] p')]
+          .map(element => element.firstChild).find(child => child?.nodeValue?.startsWith('Hello'));
+        const range = document.createRange();
+        range.setStart(node, 0); range.setEnd(node, 5);
+        window.getSelection().removeAllRanges(); window.getSelection().addRange(range);
+      });
+      await page.locator('[data-book-dictionary-selection]').click();
+      assert.equal(await page.locator('[data-book-dictionary] input').inputValue(), 'Hello');
+      const lookup = page.waitForResponse(result => result.url().endsWith('/books/provider/dictionary'));
+      await page.locator('[data-book-dictionary] button[type="submit"], [data-book-dictionary] button:not([type])').click();
+      assert.equal((await lookup).status(), 200);
+      await page.getByText('A greeting.', { exact: true }).waitFor();
+      await page.locator('[data-book-dictionary] input').fill('missing');
+      const failedLookup = page.waitForResponse(result => result.url().endsWith('/books/provider/dictionary'));
+      await page.locator('[data-book-dictionary] button[type="submit"], [data-book-dictionary] button:not([type])').click();
+      assert.equal((await failedLookup).status(), 502);
+      await page.getByText('Provider returned HTTP 404.', { exact: true }).waitFor();
+      assert.equal(await page.getByText('A greeting.', { exact: true }).count(), 0);
       assert.deepEqual(external, []);
       assert.deepEqual(errors, []);
+    }
+    if (!browser) {
+      const current = await (await fetch(origin + '/social/api/reader/preferences')).json();
+      const configured = await fetch(origin + '/social/api/reader/preferences', { method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'fixture' },
+        body: JSON.stringify({ revision: current.revision, changes: { books: {
+          catalog_url: 'https://catalog.example/opds', dictionary_url: 'https://dictionary.example/{word}' } } }) });
+      assert.equal(configured.status, 200);
+    }
+    assert.equal((await post('/books/provider/catalog', { url: 'https://elsewhere.example/' })).status, 400);
+    assert.equal((await post('/books/provider/catalog/import',
+      { acquisition_url: 'https://catalog.example/paid.epub' })).status, 400);
+    assert.equal((await post('/books/provider/catalog/import',
+      { acquisition_url: 'https://catalog.example/priced.epub' })).status, 400);
+    assert.equal((await post('/books/provider/dictionary', { word: 'two words' })).status, 400);
+    assert.equal((await post('/books/provider/dictionary', { word: 'missing' })).status, 502);
+    assert.equal((await post('/books/provider/dictionary', { word: 'oversize' })).status, 413);
+    const unavailable = await post('/books/provider/dictionary', { word: 'unreachable' });
+    assert.equal(unavailable.status, 502);
+    assert.match((await unavailable.json()).error, /could not be reached/);
+    assert.ok(!providerCalls.includes('https://catalog.example/paid.epub'));
+    assert.ok(!providerCalls.includes('https://catalog.example/priced.epub'));
+    if (!browser) {
+      const acquired = await post('/books/provider/catalog/import', { acquisition_url: 'https://catalog.example/book.epub' });
+      assert.equal(acquired.status, 201);
+      const acquiredBook = await acquired.json();
+      const acquiredDetail = await (await fetch(`${origin}/social/api/reader/books/${acquiredBook.id}`)).json();
+      assert.deepEqual(acquiredDetail.chapters, detail.chapters);
+      assert.equal(acquiredDetail.assets.length, detail.assets.length);
+      assert.deepEqual((await (await post('/books/provider/dictionary', { word: 'hello' })).json()).definitions,
+        [{ part: 'interjection', definition: 'A greeting.', example: 'Hello there.' }]);
     }
     console.log('Books UI fixture passed' + (browser ? ' with mounted headed browser' : ' (API contracts)'));
   } finally {

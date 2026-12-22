@@ -23,6 +23,13 @@
 .book-collections { margin: 18px 0; color: var(--reader-muted); }
 .book-collections summary { cursor: pointer; }
 .book-collections form, .book-collections div { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.book-providers { margin: 18px 0; padding: 14px; border: 1px solid var(--reader-line); border-radius: 12px; }
+.book-providers summary { cursor: pointer; font-weight: 700; }
+.book-providers form { display: grid; gap: 10px; margin-top: 10px; }
+.book-providers label { display: grid; gap: 5px; }
+.book-catalog-nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.book-catalog-item { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--reader-line); }
+.book-catalog-item button { justify-self: start; }
 .book-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 24px; }
 .book-grid .book-card { display: grid; align-content: start; gap: 7px; padding: 0; text-align: left; border: 0; background: transparent; }
 .book-card strong { font: 700 1.15rem/1.2 var(--font); overflow-wrap: anywhere; }
@@ -42,7 +49,7 @@
 .book-reader-tools summary { cursor: pointer; padding: 10px; border: 1px solid var(--reader-line); border-radius: 8px; }
 .book-popover { position: absolute; z-index: 5; top: calc(100% + 6px); left: 0; width: min(360px, 85vw); max-height: min(60vh, 500px);
   overflow: auto; border: 1px solid var(--reader-line); border-radius: 12px; background: var(--reader-paper); box-shadow: 0 8px 24px #0003; }
-.book-reader-tools details:nth-of-type(n+3) .book-popover { right: 0; left: auto; }
+.book-reader-tools details:nth-of-type(n+3) .book-popover { position: fixed; top: 20%; left: 50%; right: auto; transform: translateX(-50%); }
 .book-reader-tools form, .book-reader-tools [data-book-panel] { display: grid; gap: 8px; padding: 12px; }
 .book-reader-tools label { display: grid; gap: 4px; }
 .book-reader-tools input, .book-reader-tools textarea, .book-reader-tools select { max-width: 100%; padding: 8px; }
@@ -62,5 +69,5 @@
   .book-featured { grid-template-columns: minmax(0, 1fr) 85px; padding: 16px; }
   .book-library-stats form { margin-left: 0; }
   .book-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-  .book-reader-tools details .book-popover { position: fixed; inset: auto 12px 70px; width: auto; max-height: 60vh; }
+  .book-reader-tools details .book-popover { position: fixed; inset: auto 12px 70px; width: auto; max-height: 60vh; transform: none; }
 }

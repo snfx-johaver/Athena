@@ -24,6 +24,17 @@ the normal revision-guarded behavior.
   archive remains limited to 3 MiB; the application-wide Express JSON parser
   is limited to 5 MiB. Oversized JSON is rejected by that parser with HTTP 413;
   no route-specific parser or larger upload limit is installed.
+- Optional `books.catalog_url` and `books.dictionary_url` Reader preferences
+  default to empty strings. `POST /books/provider/catalog` opens the configured
+  OPDS catalog, or a same-origin page supplied as `{ "url": "..." }`.
+  `POST /books/provider/catalog/import` accepts that page URL and an
+  `acquisition_url`; it refetches the page and imports only an advertised
+  open-access EPUB through the same parser and transaction as direct uploads.
+  `POST /books/provider/dictionary` accepts `{ "word": "..." }` for a single
+  English word. Its configured URL template contains `{word}` and the provider
+  must return Free Dictionary API-compatible English definitions. Provider URLs
+  cannot embed credentials. Public-network, redirect, response-size and timeout
+  controls apply; paid, authenticated and encrypted books are unsupported.
 - Import stores parser metadata and TOC in `reader_books.metadata`, chapters in
   `reader_books.chapters`, and validated raster assets in account/book-scoped
   PostgreSQL rows. The metadata JSON does not contain base64 asset data.

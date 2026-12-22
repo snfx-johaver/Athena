@@ -3,7 +3,7 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 
-  function render(book, collections, matches) {
+  function render(book, collections, matches, dictionary, providerSettings) {
     const metadata = book.metadata || {};
     const toc = book.toc?.length ? book.toc : book.chapters.map((chapter, index) =>
       ({ chapter: index, label: chapter.title, depth: 0 }));
@@ -16,6 +16,16 @@
         <input name="query" type="search" maxlength="200" required></label><button>Search</button></form>
         <div data-book-panel>${matches.map((match, index) => `<button type="button" data-book-match="${index}">
           Chapter ${match.chapter + 1} · ${escape(match.preview)}</button>`).join('')}</div></div></details>
+      <details><summary>English dictionary</summary><div class="book-popover">
+        ${providerSettings?.dictionary_url ? `<form data-book-dictionary><label>Word
+          <input name="word" maxlength="80" required value="${escape(dictionary?.word || '')}"></label>
+          <button type="button" data-book-dictionary-selection>Use selected word</button><button>Look up</button>
+          <small>The word is sent to your configured dictionary provider.</small></form>
+          <div data-book-panel>${dictionary ? dictionary.definitions.map(item =>
+    `<div><strong>${escape(item.part)}</strong><p>${escape(item.definition)}</p>
+        ${item.example ? `<p>${escape(item.example)}</p>` : ''}</div>`).join('') : ''}</div>`
+    : providerSettings ? '<p data-book-panel>English dictionary is not configured. Configure it in the Books library.</p>'
+      : '<p data-book-panel>Dictionary settings are unavailable.</p>'}</div></details>
       <details><summary>Bookmarks &amp; notes (${book.notes.length})</summary><div class="book-popover"><div data-book-panel>
         <div class="reader-actions"><button type="button" data-book-note="bookmark">Bookmark</button>
         <button type="button" data-book-note="highlight">Highlight selection</button>

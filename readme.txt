@@ -2072,6 +2072,7 @@ snfx-online/
     index.js                  Social module init
     router.js                 Social API routes (auth-gated)
     reader.js                 Feed parsing, guarded fetching and user-scoped reader routes
+    readerBookProviders.js    Opt-in OPDS and English dictionary provider routes
     readerMedia.js            Additive per-show settings and validated podcast metadata routes
     readerWatch.js            Account-scoped Watch state and bounded provider metadata
     db.js                     PostgreSQL pool & schema migrations

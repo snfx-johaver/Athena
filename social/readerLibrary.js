@@ -223,6 +223,39 @@ function safeNote(row, chapters) {
   return { ...row, anchor_stale: !!row.anchor && (!content || !validAnchor(row.anchor, content)) };
 }
 
+async function insertBook(getPool, user, bytes) {
+  const parsed = await parseEpub(bytes);
+  const metadata = {
+    title: parsed.title, creators: parsed.creators, authors: parsed.authors, language: parsed.language,
+    identifiers: parsed.identifiers, series: parsed.series, cover: parsed.cover, toc: parsed.toc,
+  };
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const inserted = await client.query(`INSERT INTO reader_books (user_id, title, chapters, metadata)
+      VALUES ($1, $2, $3::jsonb, $4::jsonb)
+      RETURNING id, user_id, title, metadata, jsonb_array_length(chapters) AS chapter_count,
+        chapter, progress, revision, completed_at, created_at, updated_at`,
+    [user.id, parsed.title, JSON.stringify(parsed.chapters), JSON.stringify(metadata)]);
+    const book = inserted.rows[0];
+    for (const asset of parsed.assets) {
+      const data = Buffer.from(asset.data, 'base64');
+      if (!assetIdPattern.test(asset.id) || !assetTypes.has(asset.type)
+          || !imageMatches(asset.type, data)
+          || createHash('sha256').update(data).digest('hex') !== asset.id) {
+        throw failure(422, 'EPUB contains an invalid image asset.');
+      }
+      await client.query(`INSERT INTO reader_book_assets (user_id, book_id, asset_id, media_type, data)
+        VALUES ($1, $2, $3, $4, $5)`, [user.id, book.id, asset.id, asset.type, data]);
+    }
+    await client.query('COMMIT');
+    return summary(book);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally { client.release(); }
+}
+
 function createReaderLibraryRouter({ getPool, getUser }) {
   const router = express.Router();
   const handle = fn => (req, res) => Promise.resolve().then(() => fn(req, res)).catch(error => {
@@ -312,42 +345,7 @@ function createReaderLibraryRouter({ getPool, getUser }) {
       throw failure(400, 'Upload a valid EPUB file under 3 MiB.');
     }
     const user = await getUser(req.session);
-    const parsed = await parseEpub(bytes);
-    const metadata = {
-      title: parsed.title,
-      creators: parsed.creators,
-      authors: parsed.authors,
-      language: parsed.language,
-      identifiers: parsed.identifiers,
-      series: parsed.series,
-      cover: parsed.cover,
-      toc: parsed.toc,
-    };
-    const client = await getPool().connect();
-    try {
-      await client.query('BEGIN');
-      const inserted = await client.query(`INSERT INTO reader_books (user_id, title, chapters, metadata)
-        VALUES ($1, $2, $3::jsonb, $4::jsonb)
-        RETURNING id, user_id, title, metadata, jsonb_array_length(chapters) AS chapter_count,
-          chapter, progress, revision, completed_at, created_at, updated_at`,
-      [user.id, parsed.title, JSON.stringify(parsed.chapters), JSON.stringify(metadata)]);
-      const book = inserted.rows[0];
-      for (const asset of parsed.assets) {
-        const data = Buffer.from(asset.data, 'base64');
-        if (!assetIdPattern.test(asset.id) || !assetTypes.has(asset.type)
-            || !imageMatches(asset.type, data)
-            || createHash('sha256').update(data).digest('hex') !== asset.id) {
-          throw failure(422, 'EPUB contains an invalid image asset.');
-        }
-        await client.query(`INSERT INTO reader_book_assets (user_id, book_id, asset_id, media_type, data)
-          VALUES ($1, $2, $3, $4, $5)`, [user.id, book.id, asset.id, asset.type, data]);
-      }
-      await client.query('COMMIT');
-      res.status(201).json(summary(book));
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally { client.release(); }
+    res.status(201).json(await insertBook(getPool, user, bytes));
   }));
 
   router.get('/books/stats', handle(async (req, res) => {
@@ -777,4 +775,4 @@ function createReaderLibraryRouter({ getPool, getUser }) {
   return router;
 }
 
-module.exports = { bookContent, createReaderLibraryRouter, validAnchor, wholeProgress };
+module.exports = { bookContent, createReaderLibraryRouter, insertBook, validAnchor, wholeProgress };

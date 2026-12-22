@@ -25,7 +25,7 @@
     let visibleEntries = [], position = { kind: 'page', index: 0, count: 0 };
     let editionLayout = root.SNFXReaderEdition.layout([], 0), editionWidth = 0, editionHeight = 0, editionMetadata = null, undoRead = null;
     let todayPreferences = null, pendingEditionAnchor = null;
-    let flow = null, flowKey = '', flowAnchor = null, bookMatches = [], bookPace = null, bookLightSettings = null;
+    let flow = null, flowKey = '', flowAnchor = null, bookMatches = [], bookDictionary = null, bookPace = null, bookLightSettings = null;
     const reading = { columns: 'auto', font: 'serif', size: 18, line: 1.7, eink: false, theme: 'site', pageColor: 'default', mode: 'pages' };
     let preferenceRevision = null, preferencesAvailable = null;
     const pendingFlowSaves = new Map();
@@ -833,7 +833,7 @@
         <button type="button" data-book-prev${book.chapter === 0 ? ' disabled' : ''}>Previous chapter</button>
         <span>${book.chapter + 1} / ${book.chapters.length}</span>
         <button type="button" data-book-next${book.chapter >= book.chapters.length - 1 ? ' disabled' : ''}>Next chapter</button></div>
-        ${root.SNFXReaderBookTools.render(book, bookLibrary.collections(), bookMatches)}
+        ${root.SNFXReaderBookTools.render(book, bookLibrary.collections(), bookMatches, bookDictionary, bookLibrary.settings())}
         <h5>${escape(book.chapters[book.chapter].title)}</h5>
         <div data-book-chapter>${book.position_stale ? '<p class="reader-muted">The saved position belongs to an older version of this text; using chapter progress.</p>' : ''}
         ${readingFlow(book.chapters[book.chapter].text, book.chapters[book.chapter].reading_content, true)}</div>
@@ -1237,6 +1237,16 @@
           render();
           el('[data-book-search]').closest('details').open = true;
           return bookMatches.length ? `${bookMatches.length} matches found.` : 'No matches found.';
+        });
+      } else if (event.target.matches('[data-book-dictionary]')) {
+        event.preventDefault();
+        const word = String(new FormData(event.target).get('word')).trim();
+        bookDictionary = null;
+        event.target.closest('.book-popover').querySelector('[data-book-panel]').replaceChildren();
+        void act(async () => {
+          bookDictionary = await request('/books/provider/dictionary', 'POST', { word });
+          render();
+          el('[data-book-dictionary]').closest('details').open = true;
         });
       } else if (event.target.matches('[data-book-metadata]')) {
         event.preventDefault();
@@ -1668,7 +1678,12 @@
         render();
       });
       if (event.target.closest('[data-books-back]')) {
-        stopSpeech(); book = null; bookMatches = []; render(); el('[data-books]').scrollTop = 0; void bookLibrary.refresh();
+        stopSpeech(); book = null; bookMatches = []; bookDictionary = null; render(); el('[data-books]').scrollTop = 0; void bookLibrary.refresh();
+      }
+      if (event.target.closest('[data-book-dictionary-selection]')) {
+        const input = el('[data-book-dictionary] input');
+        input.value = root.getSelection()?.toString().trim() || '';
+        input.focus();
       }
       if (event.target.closest('[data-book-lights]') && book) {
         if (bookLightSettings) {
