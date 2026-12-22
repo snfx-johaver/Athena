@@ -464,7 +464,8 @@ async function testReaderNavigation() {
   });
   host.querySelectorAll = query => query === '[data-position-step]' ? steps : [];
   const rows = Array.from({ length: 7 }, (_, index) => ({ id: `story-${index}`, title: `Headline ${index}`,
-    content: 'Feed text', feed_title: `Feed ${index}`, folder: index < 3 ? 'News' : 'Technology',
+    content: 'Feed text', feed_title: index < 2 ? 'Shared title' : `Feed ${index}`, feed_url: `https://feed${index}.example/rss`,
+    folder: index < 3 ? 'News' : 'Technology',
     has_image: index === 0, is_read: false, progress: 0, revision: 0 }));
   const book = { id: 'book', title: 'Book', chapter: 0, progress: 0, revision: 0, notes: [],
     chapters: [0, 1, 2].map(index => ({ title: `Chapter ${index}`, text: `Text ${index}` })) };
@@ -520,6 +521,7 @@ async function testReaderNavigation() {
   assert.equal(steps[0].disabled, true);
   swipe(-100);
   assert.equal(label(), 'News · page 2 of 5');
+  assert.match(node('[data-entries]').innerHTML, /3 sources/, 'sources with the same title remain distinct');
   assert.equal(node('[data-reading]').scrollTop, 0, 'a new page starts at its top');
   const picture = node('[data-artwork]');
   picture.dataset.artwork = 'story-0';

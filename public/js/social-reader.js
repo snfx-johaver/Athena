@@ -391,10 +391,11 @@
           </aside></div>`;
       }
       const sectionIndex = editionLayout.sections.indexOf(current.section);
-      const sources = new Set(current.section.entries.map(entry => entry.feed_title)).size;
+      const sourceKeys = current.section.entries.map(entry => entry.feed_id || entry.feed_url);
+      const sources = sourceKeys.every(Boolean) ? new Set(sourceKeys).size : null;
       const minutes = estimateMinutes(current.section.entries);
       return `<div class="reader-section"><header><span class="reader-eyebrow">Section ${sectionIndex + 1} of ${editionLayout.sections.length}</span>
-        <h2>${escape(current.section.name)}</h2><p>${current.section.entries.length} stories · ${sources} ${sources === 1 ? 'source' : 'sources'}${minutes ? ` · about ${minutes} min from available text` : ''}</p></header>
+        <h2>${escape(current.section.name)}</h2><p>${current.section.entries.length} stories${sources === null ? '' : ` · ${sources} ${sources === 1 ? 'source' : 'sources'}`}${minutes ? ` · about ${minutes} min from available text` : ''}</p></header>
         <div class="reader-section-cards">${current.entries.map((entry, index) => editionCard(entry, current.offset + index)).join('')}</div></div>`;
     }
     function render() {
