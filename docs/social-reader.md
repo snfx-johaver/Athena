@@ -71,7 +71,8 @@ Save a story URL fetches the publisher text or reports extraction failure.
 search and AI. Rich feed content and fetched article bodies are separately
 stored as sanitized markup. `reading_content.html`, when present, has only
 allowlisted formatting. Its links have inert `data-reader-href` HTTP(S) metadata
-rather than an `href`; images have same-origin owner-checked `src` paths.
+rather than an `href`; the Reader validates and enables them as ordinary
+new-tab links after rendering. Images have same-origin owner-checked `src` paths.
 Do not expose the database's `content_rich` or `full_content_rich` values:
 they include private publisher image-source mappings. Image fetches use the
 existing public-resource checks and limits, and check ownership before contact.

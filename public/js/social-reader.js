@@ -659,9 +659,9 @@
         <p>999 stories · 999 sources · about 999 min from available text</p></header></div>`;
       return probe.offsetHeight;
     }
-    function readingFlow(text, content, bookChapter = false) {
+    function readingFlow(text, content, bookChapter = false, appearanceOpen = false) {
       const paragraphs = content?.paragraphs || String(text).split(/\n{2,}/).filter(Boolean).map((value, index) => ({ id: String(index), text: value }));
-      return `${bookChapter ? '<details class="book-appearance"><summary>Reading appearance</summary>' : ''}<div class="reader-flow-settings"><label>Theme <select data-flow-theme>
+      return `<details class="${bookChapter ? 'book-appearance' : 'reader-appearance'}"${appearanceOpen ? ' open' : ''}><summary>Reading appearance</summary><div class="reader-flow-settings"><label>Theme <select data-flow-theme>
         ${['site', 'light', 'dark', 'eink'].map(value => `<option value="${value}"${reading.theme === value ? ' selected' : ''}>${value === 'site' ? 'Site' : value === 'eink' ? 'E-ink' : value[0].toUpperCase() + value.slice(1)}</option>`).join('')}</select></label>
         <label>Layout <select data-flow-mode><option value="pages"${reading.mode === 'pages' ? ' selected' : ''}>Pages</option>
         <option value="scroll"${reading.mode === 'scroll' ? ' selected' : ''}>Scroll</option></select></label>
@@ -676,7 +676,7 @@
         <label>Page <select data-flow-color>${['default', 'paper', 'sepia', 'sage', 'dusk', 'slate', 'black'].map(value =>
           `<option value="${value}"${reading.pageColor === value ? ' selected' : ''}>${value[0].toUpperCase() + value.slice(1)}</option>`).join('')}</select></label>
         <label>Size <input type="range" min="12" max="36" value="${reading.size}" data-flow-size></label>
-        <label>Line height <input type="range" min="1" max="3" step=".1" value="${reading.line}" data-flow-line></label></div>${bookChapter ? '</details>' : ''}
+        <label>Line height <input type="range" min="1" max="3" step=".1" value="${reading.line}" data-flow-line></label></div></details>
         <div class="reader-flow-viewport" data-flow-viewport tabindex="0" aria-label="Reading text" data-mode="${reading.mode}" data-columns="${reading.columns}" data-font="${reading.font}"
           data-color="${reading.pageColor}" style="--flow-size:${reading.size}px;--flow-line:${reading.line}"><div class="reader-flow-content" data-flow-content>
           ${bookChapter ? '' : content?.html && paragraphs.length === 1 && paragraphs[0].id === 'rich:0'
@@ -770,6 +770,8 @@
         <div class="reader-section-cards">${current.entries.map((entry, index) => editionCard(entry, current.offset + index)).join('')}</div></div>`;
     }
     function render() {
+      const storyAppearanceOpen = Boolean(el('[data-story] .reader-appearance')?.open);
+      const storyAnnotationsOpen = Boolean(el('[data-story] .reader-annotations')?.open);
       if (flow) { flowAnchor = flow.destroy(); flow = null; }
       el('.reader-frame').classList.toggle('reader-eink', reading.eink);
       el('.reader-frame').dataset.readingTheme = reading.theme;
@@ -918,8 +920,8 @@
           ${discussion ? ` · <a href="${escape(discussion)}" target="_blank" rel="noopener noreferrer">Discussion</a>` : ''}</p>
         ${story.position_stale ? '<p class="reader-muted">The saved position belongs to an older version of this text; using reading progress.</p>' : ''}
         ${furtherPosition ? '<p role="status">A further position is available from another session. <button type="button" data-use-further>Continue there</button></p>' : ''}
-        ${readingFlow(story.full_content || story.content || 'This feed does not include article text.', story.reading_content)}
-        <section class="reader-annotations"><h5>Highlights and notes</h5><div class="reader-actions">
+        ${readingFlow(story.full_content || story.content || 'This feed does not include article text.', story.reading_content, false, storyAppearanceOpen)}
+        <details class="reader-annotations"${storyAnnotationsOpen ? ' open' : ''}><summary>Highlights and notes</summary><div class="reader-actions">
           <button type="button" data-story-note="highlight">Highlight selection</button>
           <button type="button" data-story-note="note">Note selection</button>
           <button type="button" data-story-note="bookmark">Bookmark position</button>
@@ -929,11 +931,19 @@
             <button type="button" data-story-jump="${escape(note.id)}"${note.anchor_stale ? ' disabled' : ''}>Jump</button>
             <button type="button" data-story-edit="${escape(note.id)}">Edit</button>
             <button type="button" data-story-delete="${escape(note.id)}">Delete</button></div>`).join('') : '<p>No annotations yet.</p>'}
-          ${storyNotesNext !== null ? '<button type="button" data-story-notes-more>Load more annotations</button>' : ''}</section>
+          ${storyNotesNext !== null ? '<button type="button" data-story-notes-more>Load more annotations</button>' : ''}</details>
         <label class="reader-progress">${video ? 'Video progress (set manually)' : 'Reading progress'} <input type="range" min="0" max="100" step="1"
           value="${Math.round((story.progress || 0) * 100)}" data-progress="${escape(story.id)}"></label>
         ${original ? `<a href="${escape(original)}" target="_blank" rel="noopener noreferrer">Read the original ↗</a>` : ''}`
         : ai || '<p>Choose a story to start reading.</p>';
+      for (const link of el('[data-story]').querySelectorAll('a[data-reader-href]')) {
+        const href = publicLink(link.dataset.readerHref);
+        if (href) {
+          link.href = href;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+        }
+      }
       el('[data-story]').hidden = !story && !ai;
       el('[data-entries]').hidden = Boolean(story);
       el('[data-reading]').classList.toggle('has-story', Boolean(story));
@@ -1480,8 +1490,6 @@
     host.addEventListener('click', event => {
       const articleLink = event.target.closest('[data-reader-href]');
       if (articleLink && el('[data-story]').contains(articleLink)) {
-        const href = publicLink(articleLink.dataset.readerHref);
-        if (href) root.open(href, '_blank', 'noopener,noreferrer');
         return;
       }
       const remove = event.target.closest('[data-remove]');

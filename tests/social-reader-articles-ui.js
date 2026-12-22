@@ -18,7 +18,8 @@ async function main() {
     const pool = { query: (...args) => db.query(...args),
       connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
     const feedUrl = 'https://publisher.example/feed';
-    const markup = `<h2>Heading</h2><p>First <em>😀highlight</em><br>line</p><pre>\n\npre text</pre>
+    const markup = `<h2>Heading</h2><p>First <em>😀highlight</em><br>line
+      <a href="https://publisher.example/related">Related story</a></p><pre>\n\npre text</pre>
       ${Array.from({ length: 60 }, () => '<p>Long readable passage for measured pagination.</p>').join('')}`;
     const feed = parseFeed(JSON.stringify({ version: 'https://jsonfeed.org/version/1.1', title: 'Source',
       items: [{ id: 'one', title: 'Article fixture', url: 'https://publisher.example/article', content_html: markup,
@@ -74,6 +75,17 @@ async function main() {
       await root.waitFor();
       assert.equal(await root.textContent(), article.reading_content.paragraphs[0].text);
       assert.equal(await root.locator('em').textContent(), '😀highlight');
+      const link = root.getByRole('link', { name: 'Related story' });
+      assert.equal(await link.getAttribute('href'), 'https://publisher.example/related');
+      assert.equal(await link.getAttribute('target'), '_blank');
+      assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+      await link.evaluate(element => element.addEventListener('click', event => {
+        event.preventDefault(); element.dataset.keyboardActivation = String(event.detail === 0);
+      }));
+      await link.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await link.getAttribute('data-keyboard-activation'), 'true');
+      await page.locator('[data-story] .reader-annotations summary').click();
       await page.evaluate(() => {
         const node = document.querySelector('[data-story] em').firstChild;
         const range = document.createRange();
@@ -92,6 +104,19 @@ async function main() {
       assert.equal(note.quote, '😀highlight');
       assert.equal(article.reading_content.paragraphs[0].text.slice(note.anchor.start, note.anchor.end), note.quote);
       assert.equal(await page.evaluate(() => CSS.highlights.get('reader-story-yellow')?.size), 1);
+      await page.locator('[data-story] .reader-appearance summary').click();
+      const theme = page.waitForResponse(response => response.url().endsWith('/preferences') && response.request().method() === 'PATCH');
+      await page.locator('[data-story] [data-flow-theme]').selectOption('dark');
+      assert.equal((await theme).status(), 200);
+      assert.equal(await page.locator('[data-story] em').evaluate(element =>
+        getComputedStyle(element, '::highlight(reader-story-yellow)').color), 'rgb(20, 26, 34)');
+      if (process.argv.includes('--capture')) await page.screenshot({ path: path.join(__dirname, '../.tmp/article-dark.png') });
+      if (process.argv.includes('--capture')) {
+        await page.locator('[data-story] .reader-appearance summary').click();
+        await page.locator('[data-story] .reader-annotations summary').click();
+        await page.screenshot({ path: path.join(__dirname, '../.tmp/article-dark-reading.png') });
+        await page.locator('[data-story] .reader-annotations summary').click();
+      }
       page.once('dialog', dialog => dialog.accept('A reminder'));
       const edited = page.waitForResponse(response => response.url().includes('/annotations/') && response.request().method() === 'PATCH');
       await page.locator('[data-story-edit]').click();
@@ -101,20 +126,26 @@ async function main() {
       await page.locator('[data-commonplace-open]').waitFor();
       await page.locator('[data-commonplace-filter] select[name="source"]').selectOption('story');
       await page.locator('[data-commonplace-filter] select[name="kind"]').selectOption('highlight');
+      const filtered = page.waitForResponse(response => response.url().includes('/commonplace?') &&
+        response.url().includes('source=story') && response.url().includes('kind=highlight'));
       await page.locator('[data-commonplace-filter] button').click();
-      await page.getByText('A reminder', { exact: true }).waitFor();
+      assert.equal((await filtered).status(), 200);
+      await page.waitForFunction(() => document.querySelector('[data-commonplace] a[href*="format=json"]')
+        ?.getAttribute('href').includes('kind=highlight'));
       const exportUrl = await page.getByRole('link', { name: 'Export JSON' }).getAttribute('href');
       assert.match(exportUrl, /source=story/);
       assert.match(exportUrl, /kind=highlight/);
       const exported = await fetch(origin + exportUrl);
       assert.equal((await exported.json()).items[0].id, note.id);
       await page.locator('[data-commonplace-open]').first().click();
+      await page.locator('[data-story] .reader-annotations summary').click();
       await page.locator('[data-story-delete]').waitFor();
       await db.query(`UPDATE reader_story_annotations SET anchor = jsonb_set(anchor, '{content_revision}', '"old-revision"')
         WHERE id = $1`, [note.id]);
       await page.locator('[data-view="commonplace"]').first().click();
       await page.getByText('Original passage changed; its anchor is stale.').waitFor();
       await page.locator('[data-commonplace-open]').first().click();
+      await page.locator('[data-story] .reader-annotations summary').click();
       await page.locator('[data-story-jump]:disabled').waitFor();
       const removed = page.waitForResponse(response => response.url().includes('/annotations/') && response.request().method() === 'DELETE');
       await page.locator('[data-story-delete]').click();
@@ -159,6 +190,24 @@ async function main() {
       await page.locator('[data-save-url]').click();
       assert.equal((await (await failedSave).json()).state, 'failed');
       await page.locator('[data-status]').filter({ hasText: /article|extract/i }).waitFor();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await db.query('UPDATE reader_entries SET progress = 0, reading_position = NULL WHERE id = $1', [article.id]);
+      await page.locator('.reader-mobile-tabs [data-view="all"]').click();
+      await page.locator('#reader-search').fill('Article fixture');
+      await page.locator('[data-search] button').click();
+      await page.locator(`[data-entry="${article.id}"]`).first().click();
+      await page.locator('[data-story] [data-flow-viewport]').waitFor();
+      await page.waitForFunction(() => {
+        const match = /^Page 1 of (\d+)$/.exec(document.querySelector('[data-story] [data-flow-label]')?.textContent || '');
+        return match && Number(match[1]) > 1;
+      });
+      await page.evaluate(() => getSelection().removeAllRanges());
+      const viewport = page.locator('[data-story] [data-flow-viewport]');
+      await viewport.dispatchEvent('pointerdown', { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: 300, clientY: 400 });
+      await viewport.dispatchEvent('pointermove', { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 400 });
+      await viewport.dispatchEvent('pointerup', { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 400 });
+      await page.waitForFunction(() => /^Page 2 of /.test(document.querySelector('[data-story] [data-flow-label]')?.textContent || ''));
+      if (process.argv.includes('--capture')) await page.screenshot({ path: path.join(__dirname, '../.tmp/article-mobile.png') });
       assert.deepEqual(errors, []);
       assert.deepEqual(external, []);
       await context.close();
