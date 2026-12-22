@@ -147,7 +147,7 @@
         throw new Error('Offline reading is not available in this browser.');
       }
       if (!accountScope || accountScope !== root.SNFXAccountScope) throw new Error('The active account changed.');
-      const registration = await root.navigator.serviceWorker.register('/reader-offline/sw.js?v=4', { scope: '/reader-offline/' });
+      const registration = await root.navigator.serviceWorker.register('/reader-offline/sw.js?v=5', { scope: '/reader-offline/' });
       const worker = registration.installing || registration.waiting || registration.active;
       if (!worker) throw new Error('The offline reader could not be installed.');
       if (worker.state !== 'activated') await new Promise((resolve, reject) => {
@@ -172,12 +172,13 @@
       await requireOffline();
       if (!book) throw new Error('Choose a book first.');
       await root.SNFXReaderOffline.saveBook(accountScope, book);
-      return 'Book and owned images saved. Rich offline layout is not available yet.';
+      return 'Book and owned images saved for offline reading.';
     }
     async function syncOffline() {
       await requireOffline();
       const pending = await root.SNFXReaderOffline.list(accountScope, 'pending');
-      const priority = { note: 0, 'note-edit': 1, 'note-delete': 2 };
+      const priority = { note: 0, 'note-edit': 1, 'note-delete': 2,
+        'story-note': 0, 'story-note-edit': 1, 'story-note-delete': 2 };
       pending.sort((a, b) => (priority[a.kind] ?? 3) - (priority[b.kind] ?? 3)
         || (a.body.revision ?? 0) - (b.body.revision ?? 0));
       const failures = [], blockedNotes = new Set();
@@ -185,19 +186,23 @@
       for (let index = 0; index < pending.length; index++) {
         const change = pending[index];
         if (listeners.signal.aborted || accountScope !== root.SNFXAccountScope) throw new Error('The active account changed; sync stopped.');
-        const noteChange = ['note', 'note-edit', 'note-delete'].includes(change.kind);
+        const storyNote = ['story-note', 'story-note-edit', 'story-note-delete'].includes(change.kind);
+        const noteChange = storyNote || ['note', 'note-edit', 'note-delete'].includes(change.kind);
         const noteKey = noteChange ? `${change.id}:${change.noteId || change.body.id}` : null;
         if (noteKey && blockedNotes.has(noteKey)) { skipped++; continue; }
-        const path = change.kind === 'story' ? '/entries/' + encodeURIComponent(change.id) + '/state'
+        const path = storyNote ? '/entries/' + encodeURIComponent(change.id) + '/annotations'
+          + (change.noteId ? '/' + encodeURIComponent(change.noteId) : '')
+          : change.kind === 'story' ? '/entries/' + encodeURIComponent(change.id) + '/state'
           : '/books/' + encodeURIComponent(change.id) + (noteChange ? '/notes' : '/progress')
             + (change.noteId ? '/' + encodeURIComponent(change.noteId) : '');
-        const method = change.kind === 'note-edit' ? 'PATCH' : change.kind === 'note-delete' ? 'DELETE' : 'POST';
+        const method = noteChange && change.kind.endsWith('-edit') ? 'PATCH'
+          : noteChange && change.kind.endsWith('-delete') ? 'DELETE' : 'POST';
         try {
           const result = await request(path, method, change.body, listeners.signal, change.token);
           if (listeners.signal.aborted || accountScope !== root.SNFXAccountScope) throw new Error('The active account changed; sync stopped.');
-          if (change.kind === 'note' && result.id !== change.body.id
-              || change.kind === 'note-edit' && result.revision !== change.body.revision + 1
-              || change.kind === 'note-delete' && result.id !== change.noteId) throw new Error('Invalid offline annotation receipt.');
+          if (noteChange && method === 'POST' && result.id !== change.body.id
+              || noteChange && method === 'PATCH' && result.revision !== change.body.revision + 1
+              || noteChange && method === 'DELETE' && result.id !== change.noteId) throw new Error('Invalid offline annotation receipt.');
           await root.SNFXReaderOffline.acknowledge(accountScope, change, result.revision);
           completed++;
         } catch (error) {
@@ -1547,8 +1552,17 @@
         await requireOffline();
         const story = [...entries, ...edition].find(row => row.id === selected);
         if (!story) throw new Error('Choose a story first.');
-        await root.SNFXReaderOffline.save(accountScope, 'story', { ...story, content: story.full_content || story.content });
-        return 'Story saved for offline reading.';
+        const snapshot = await request('/entries/' + encodeURIComponent(story.id));
+        const annotations = [];
+        let offset = 0;
+        do {
+          const result = await request('/entries/' + encodeURIComponent(story.id) + '/annotations?offset=' + offset);
+          annotations.push(...result.annotations);
+          offset = result.next_offset;
+        } while (offset !== null && offset !== undefined);
+        await requireOffline();
+        await root.SNFXReaderOffline.saveStory(accountScope, { ...snapshot, annotations });
+        return 'Story and owned images saved for offline reading.';
       });
       if (event.target.closest('[data-offline-book]')) void act(saveOfflineBook);
       if (viewButton) {

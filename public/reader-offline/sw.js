@@ -1,7 +1,7 @@
 'use strict';
-const CACHE = 'athena-reader-offline-static-v7';
+const CACHE = 'athena-reader-offline-static-v8';
 const ASSETS = ['/reader-offline/index.html', '/reader-offline/offline.css?v=2',
-  '/reader-offline/offline.js?v=4', '/reader-offline/storage.js?v=4',
+  '/reader-offline/offline.js?v=5', '/reader-offline/storage.js?v=5',
   '/js/social-reader-flow.js?v=1', '/js/social-reader-book-content.js?v=2'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(url =>

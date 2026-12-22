@@ -80,11 +80,91 @@
     if (!item) { content.innerHTML = '<p>Choose an offline story or book.</p>'; return; }
     const data = item.data;
     if (item.kind === 'story') {
+      if (!data.reading_content) {
+        content.innerHTML = `<h2>${escape(data.title)}</h2><p>${escape(data.feed_title)}</p>
+          <button type="button" data-remove-copy>Remove offline copy</button>
+          <p>Legacy copy: save it again online for anchored reading.</p><div class="copy">${escape(data.content)}</div>
+          <label><input type="checkbox" data-saved${data.is_saved ? ' checked' : ''}> Save for later</label>
+          <label>Reading progress <input type="range" min="0" max="100" step="1" data-progress value="${Math.round(data.progress * 100)}"></label>`;
+        return;
+      }
       content.innerHTML = `<h2>${escape(data.title)}</h2><p>${escape(data.feed_title)}</p>
         <button type="button" data-remove-copy>Remove offline copy</button>
-        <div class="copy">${escape(data.content)}</div>
+        <div class="flow-controls"><button type="button" data-page="-1">Previous page</button>
+          <span data-flow-label></span><button type="button" data-page="1">Next page</button></div>
+        <div data-flow-remaining></div><div class="book-viewport" data-flow-viewport data-mode="pages">
+          <div class="book-content" data-flow-content></div></div><p data-asset-status role="status"></p>
         <label><input type="checkbox" data-saved${data.is_saved ? ' checked' : ''}> Save for later</label>
-        <label>Reading progress <input type="range" min="0" max="100" step="1" data-progress value="${Math.round(data.progress * 100)}"></label>`;
+        <label>Reading progress <input type="range" min="0" max="100" step="1" data-progress value="${Math.round(data.progress * 100)}"></label>
+        <div class="actions"><button type="button" data-story-note="bookmark">Bookmark</button>
+          <button type="button" data-story-note="highlight">Highlight selected text</button>
+          <button type="button" data-story-note="note">Note on selected text</button></div>
+        <h3>Story annotations</h3>${(data.annotations || []).map(note =>
+          `<div class="note"><button type="button" data-story-note-open="${escape(note.id)}"${note.anchor_stale ? ' disabled' : ''}>${escape(note.quote || 'Bookmark')}${note.anchor_stale ? ' · Location unavailable' : ''}</button>
+          ${note.body ? `<p>${escape(note.body)}</p>` : ''}
+          <button type="button" data-story-note-edit="${escape(note.id)}">Edit note</button>
+          <button type="button" data-story-note-delete="${escape(note.id)}">Delete note</button></div>`).join('')}`;
+      const generation = renderId, currentScope = scope;
+      void (async () => {
+        const allocated = [];
+        try {
+          const reading = data.reading_content;
+          if (!reading || !Array.isArray(reading.paragraphs)) throw new Error('Story content is unavailable offline.');
+          const container = content.querySelector('[data-flow-content]');
+          if (typeof reading.html === 'string') {
+            const template = document.createElement('template');
+            template.innerHTML = reading.html;
+            const tags = new Set(['DIV', 'P', 'SPAN', 'BR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL',
+              'LI', 'BLOCKQUOTE', 'PRE', 'EM', 'STRONG', 'B', 'I', 'U', 'S', 'SUP', 'SUB', 'A', 'IMG']);
+            for (const node of template.content.querySelectorAll('*')) {
+              const allowed = node.tagName === 'IMG' ? ['data-reader-asset', 'alt', 'src']
+                : node.tagName === 'A' ? ['data-reader-href'] : [];
+              if (!tags.has(node.tagName) || [...node.attributes].some(attribute => !allowed.includes(attribute.name))) {
+                throw new Error('Story content contains unsupported markup.');
+              }
+            }
+            let missing = 0;
+            for (const image of template.content.querySelectorAll('img')) {
+              const id = image.getAttribute('data-reader-asset'), src = image.getAttribute('src');
+              image.removeAttribute('src');
+              if (!/^[0-9a-f]{64}$/.test(id || '') || src !== `/social/api/reader/entries/${data.id}/assets/${id}`) {
+                missing++; continue;
+              }
+              const record = await storage.getMedia(currentScope, 'story-asset', `${data.id}:${id}`);
+              if (!record) { missing++; continue; }
+              const url = URL.createObjectURL(record.blob);
+              allocated.push(url); image.src = url;
+            }
+            const wrapper = document.createElement('div');
+            wrapper.dataset.paragraph = 'rich:0'; wrapper.append(template.content);
+            if (reading.paragraphs.length !== 1 || reading.paragraphs[0].id !== 'rich:0'
+                || wrapper.textContent !== reading.paragraphs[0].text) throw new Error('Story text does not match its saved anchors.');
+            if (generation !== renderId || scope !== currentScope) return;
+            container.replaceChildren(wrapper);
+            content.querySelector('[data-asset-status]').textContent = missing ? `${missing} story image(s) unavailable offline.` : '';
+          } else {
+            for (const paragraph of reading.paragraphs) {
+              const node = document.createElement('p');
+              node.dataset.paragraph = paragraph.id; node.textContent = paragraph.text; container.append(node);
+            }
+          }
+          if (generation !== renderId || scope !== currentScope) return;
+          bookUrls = allocated.splice(0);
+          window.SNFXReaderBookContent.showHighlights(container, { chapter: 0,
+            chapters: [{ reading_content: reading }],
+            notes: (data.annotations || []).map(note => ({ ...note, chapter: 0 })) });
+          const initial = data.position && data.position.content_revision === reading.revision
+            ? { paragraph: data.position.paragraph_id, offset: data.position.offset } : { fraction: data.progress };
+          bookFlow = window.SNFXReaderFlow.create(content.querySelector('[data-flow-viewport]'), initial, change => {
+            const position = change.anchor ? { paragraph_id: change.anchor.paragraph, offset: change.anchor.offset,
+              content_revision: reading.revision } : undefined;
+            void perform(() => storage.update(currentScope, 'story', data.id,
+              { saved: data.is_saved, progress: change.fraction, ...(position ? { position } : {}) }));
+          });
+        } catch (error) {
+          if (generation === renderId) status.textContent = error.message || 'Story content is unavailable.';
+        } finally { for (const url of allocated) URL.revokeObjectURL(url); }
+      })();
       return;
     }
     const chapter = data.chapters[data.chapter];
@@ -153,7 +233,8 @@
     if (!item || !event.target.matches('[data-progress], [data-saved]')) return;
     const progress = event.target.matches('[data-progress]') ? Number(event.target.value) / 100 : item.data.progress;
     const changes = item.kind === 'book' ? { chapter: item.data.chapter, progress }
-      : { saved: event.target.matches('[data-saved]') ? event.target.checked : item.data.is_saved, progress };
+      : { saved: event.target.matches('[data-saved]') ? event.target.checked : item.data.is_saved, progress,
+        ...(event.target.matches('[data-saved]') && item.data.position ? { position: item.data.position } : {}) };
     void perform(() => storage.update(scope, item.kind, item.id, changes));
   });
   content.addEventListener('click', event => {
@@ -164,9 +245,50 @@
       }
       return;
     }
+    const pageButton = event.target.closest('[data-page]');
+    if (item && pageButton) { bookFlow?.turn(Number(pageButton.dataset.page)); return; }
+    if (item?.kind === 'story') {
+      const create = event.target.closest('[data-story-note]');
+      const edit = event.target.closest('[data-story-note-edit]');
+      const remove = event.target.closest('[data-story-note-delete]');
+      const open = event.target.closest('[data-story-note-open]');
+      if (create) void perform(() => {
+        const kind = create.dataset.storyNote, reading = item.data.reading_content;
+        if (!reading) throw new Error('Save this story online again to add annotations.');
+        let selection;
+        if (kind === 'bookmark') {
+          const position = item.data.position?.content_revision === reading.revision ? item.data.position
+            : { paragraph_id: reading.paragraphs[0]?.id, offset: 0, content_revision: reading.revision };
+          selection = { quote: '', anchor: { paragraph_id: position.paragraph_id, start: position.offset,
+            end: position.offset, content_revision: position.content_revision } };
+        } else {
+          selection = window.SNFXReaderBookContent.selection(content.querySelector('[data-flow-content]'), reading);
+        }
+        const body = kind === 'note' ? window.prompt('Note on selected text', '') : '';
+        if (body === null) return;
+        return storage.addStoryNote(scope, item.id, { id: crypto.randomUUID(), kind, body, color: 'yellow', ...selection });
+      });
+      if (edit) {
+        const note = item.data.annotations?.find(row => row.id === edit.dataset.storyNoteEdit);
+        if (note) {
+          const body = window.prompt('Edit note', note.body || '');
+          if (body !== null) void perform(() => storage.mutateStoryNote(scope, item.id, note.id, 'edit', body));
+        }
+      }
+      if (remove && window.confirm('Delete this annotation?')) {
+        void perform(() => storage.mutateStoryNote(scope, item.id, remove.dataset.storyNoteDelete, 'delete'));
+      }
+      if (open) {
+        const note = item.data.annotations?.find(row => row.id === open.dataset.storyNoteOpen);
+        if (note && !note.anchor_stale) void perform(() => storage.update(scope, 'story', item.id,
+          { saved: item.data.is_saved, progress: item.data.progress, position: {
+            paragraph_id: note.anchor.paragraph_id, offset: note.anchor.start, content_revision: note.anchor.content_revision,
+          } }));
+      }
+      return;
+    }
     if (!item || item.kind !== 'book') return;
     const chapterButton = event.target.closest('[data-chapter]');
-    const pageButton = event.target.closest('[data-page]');
     const tocButton = event.target.closest('[data-toc]');
     const internalLink = event.target.closest('[data-epub-chapter]');
     const noteButton = event.target.closest('[data-note]');
@@ -175,7 +297,6 @@
     const deleteNote = event.target.closest('[data-note-delete]');
     if (chapterButton) void perform(() => storage.update(scope, 'book', item.id,
       { chapter: item.data.chapter + Number(chapterButton.dataset.chapter), progress: 0 }));
-    if (pageButton) bookFlow?.turn(Number(pageButton.dataset.page));
     if (tocButton || internalLink) void perform(() => {
       const toc = item.data.toc?.length ? item.data.toc : item.data.chapters.map((chapter, index) =>
         ({ chapter: index, label: chapter.title }));

@@ -50,7 +50,7 @@ and redirect checks as feeds, a 2 MiB limit, a deadline and concurrency limits.
 Only PNG, JPEG, WebP and GIF are accepted; SVG and mismatched image data are
 rejected. Missing/broken pictures leave the headline readable. No separate image
 service is installed, the current frontend does not render publisher markup,
-and image copies are not stored for offline reading.
+and explicitly saved stories can retain their account-owned image copies offline.
 
 ## Article API and renderer contract
 
@@ -370,8 +370,8 @@ status and collection filters, sorting, metadata editing, collections, and an
 annual goal. The reader provides contents, in-book search, bookmarks, notes,
 highlights, chapter and book progress, lights-out, and page or scroll layouts.
 Reading progress and edits use revision checks; stale positions are reported.
-The offline reader remains a separate text-oriented saved copy and does not
-provide rich book images or all online editing features.
+The offline reader is a separate saved copy and does not provide all online
+editing features.
 
 The EPUB parser returns `title` and spine-ordered
 `chapters` with `title` and legacy `text`. It additionally returns `creators`,
@@ -421,16 +421,15 @@ online. Copies and pending changes live in this browser profile, not an
 encrypted vault: anyone using the profile can access them. Signing out or
 switching accounts locks the offline view, but does not erase the stored data.
 Remove individual copies or all copies in the offline reader when needed.
-Story saved state and progress, book progress, and book annotations can be
-created, edited, or deleted offline. Saved books include their account-owned
-raster assets; unavailable images are identified in the offline reader.
+Story saved state and progress, book progress, and story and book annotations
+can be changed offline. Saved books and rich stories include their account-owned raster assets;
+unavailable images are identified in the offline reader.
 Downloaded audio and available narration can be played from the offline page.
 Reconnect and use **Sync offline changes** in Reader;
 conflicting edits remain on the device rather than overwriting newer server
 state. Dependent annotation changes stay queued if an earlier change conflicts.
 To discard a conflict, remove that offline copy and save the current server
-copy again. Offline story annotation changes, feed updates, AI, Spotify and
-YouTube playback are not supported.
+copy again. Offline feed updates, AI, Spotify and YouTube playback are not supported.
 
 This is the reader foundation, not full Lighthouse parity.
 
