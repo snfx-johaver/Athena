@@ -110,6 +110,7 @@ test('actual Admin writing settings validate origins and model IDs while preserv
     + 'const res={status(code){this.code=code;return this;},json(value){return {status:this.code,...value};}};'
     + route.slice(start, end) + 'return updated;})', {
     URL, elevenlabsSpeech: require('../lib/elevenlabsSpeech'), azureSpeech: require('../lib/azureSpeech'),
+    spotifyBrowserSettingsPatch: require('../lib/spotifyBrowserPlayback').spotifyBrowserSettingsPatch,
   });
   const current = { writingApiKey: 'existing-private-key', localaiUrl: 'http://speech.test' };
   const saved = update({ writingUrl: 'http://writing.test:8000/', writingModel: 'served-model', writingApiKey: '' }, current);
