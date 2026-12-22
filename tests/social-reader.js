@@ -1101,11 +1101,11 @@ async function testReaderNavigation() {
     content: 'Feed text', feed_title: index < 2 ? 'Shared title' : `Feed ${index}`, feed_url: `https://feed${index}.example/rss`,
     folder: index < 3 ? 'News' : 'Technology',
     has_image: index === 0, is_read: false, progress: 0, revision: 0 }));
-  const book = { id: 'book', title: 'Book', chapter: 0, progress: 0, revision: 0, notes: [],
+  const book = { id: 'book', title: 'Book', chapter: 0, progress: 0, revision: 0, notes: [], collections: [],
     chapters: [0, 1, 2].map(index => ({ title: `Chapter ${index}`, text: `Text ${index}` })) };
   let resize;
   const media = { matches: false, addEventListener(_type, handler) { resize = handler; } };
-  const window = { SNFXAccountScope: 'fixture', getSelection: () => ({ toString: () => selection }), matchMedia: () => media,
+  const window = { SNFXAccountScope: 'fixture', performance: { now: () => now }, getSelection: () => ({ toString: () => selection }), matchMedia: () => media,
     navigator: {}, setTimeout, clearTimeout };
   const player = node('[data-podcast-player]');
   Object.assign(player, { currentTime: 0, duration: 100, readyState: 1, paused: true, ended: false,
@@ -1123,6 +1123,9 @@ async function testReaderNavigation() {
     listen: { trim_silence: false, voice_boost: false, auto_downloads_enabled: false, auto_download_limit: 3, continue_new: false } }, revision: 1 };
     else if (resource === '/entries' || resource === '/edition' || resource === '/edition/refresh') result = { entries: rows };
     else if (resource === '/books') result = { books: [book] };
+    else if (resource.startsWith('/books?')) result = { books: [book], next_offset: null };
+    else if (resource === '/books/collections') result = { collections: [] };
+    else if (resource === '/books/stats') result = { total: 1, in_progress: 0, completed_this_year: 0, annual_goal: 0, year: 2026 };
     else if (resource === '/books/book') result = book;
     else if (resource === '/podcasts/queue') result = { episodes: podcastQueue, revision: 1 };
     else if (resource === '/podcasts/new') result = { episodes: [] };
@@ -1145,10 +1148,13 @@ async function testReaderNavigation() {
     } else throw new Error('Unexpected Reader request: ' + resource);
     return { ok: true, json: async () => structuredClone(result) };
   };
-  const context = { window, document, fetch, AbortController, URL, performance: { now: () => now } };
+  const context = { window, document, fetch, AbortController, URL, URLSearchParams, performance: { now: () => now } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-edition.js'), 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-today.js'), 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/reader-media.js'), 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-book-tools.js'), 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-library.js'), 'utf8'), context);
+  window.SNFXReaderBookContent = { render() {}, showHighlights() {}, clearHighlights() {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader.js'), 'utf8'), context);
   const settle = () => new Promise(resolve => setImmediate(resolve));
   const click = async (attribute, value) => {

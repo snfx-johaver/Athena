@@ -16,6 +16,9 @@
 .reader-today-panel fieldset { border: 1px solid var(--reader-line); }
 .reader-today-panel label { display: flex; align-items: center; gap: 6px; }
 .reader-today-panel select { min-width: 0; max-width: 100%; }
+@media (min-width: 761px) and (max-width: 1050px) {
+  .reader-today-panel { position: fixed; right: 16px; }
+}
 @media (max-width: 760px) {
   .reader-today-panel { position: fixed; inset: auto 12px 12px; width: auto; max-height: 75dvh; }
 }
