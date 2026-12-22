@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.133.0](https://github.com/snfx-johaver/Athena/compare/v5.132.1...v5.133.0) (2026-12-22)
+
+
+### Added
+
+* **social:** theme Reader and add illustrated swipe pages ([#899](https://github.com/snfx-johaver/Athena/issues/899)) ([1362b42](https://github.com/snfx-johaver/Athena/commit/1362b420e98a3d71fbac4895e369778230d27f5e))
+
 ## [5.132.1](https://github.com/snfx-johaver/Athena/compare/v5.132.0...v5.132.1) (2026-12-22)
 
 
