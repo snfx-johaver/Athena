@@ -175,7 +175,7 @@ error rather than an empty success.
 
 Source settings use an optional display-name override and color; clearing the
 name restores the latest publisher title. Up to 50 literal, case-insensitive
-rules of at most 100 characters match the first 20,000 characters of feed title
+rules of at most 100 characters match the first 20,000 characters of story title
 and content. Matching `keep` takes precedence over `block`, then `mute`.
 Rules are applied on refresh: blocked stories are hidden from ordinary lists,
 muted stories are excluded from future editions, and neither is deleted.

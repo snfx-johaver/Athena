@@ -1123,7 +1123,7 @@ function testReaderFlow() {
 
 async function testReaderNavigation() {
   const nodes = new Map(), calls = [];
-  let now = 1000, selection = '', stopped = false, preferencesAvailable = false, podcastQueue = [], playCount = 0, subscriptions = [], savedViews = [], promptValue = '';
+  let now = 1000, selection = '', stopped = false, preferencesAvailable = false, podcastQueue = [], playCount = 0, subscriptions = [], savedViews = [], promptValue = '', failSearch = false;
   let sourceSettings = { id: 'feed-1', title: 'Example <News>', title_override: null, source_color: '', source_rules: [],
     source_revision: 0, rules_blocked: 0, rules_muted: 0, last_attempt_at: null, last_error: '' };
   const node = selector => {
@@ -1236,6 +1236,7 @@ async function testReaderNavigation() {
     listen: { trim_silence: false, voice_boost: false, auto_downloads_enabled: false, auto_download_limit: 3, continue_new: false } }, revision: 1 };
     else if (resource === '/entries' || resource.startsWith('/entries?') || resource === '/edition') {
       const query = resource.includes('?') ? new URLSearchParams(resource.split('?')[1]) : null;
+      if (failSearch && query?.has('search')) return { ok: false, status: 404, json: async () => ({ error: 'Source name no longer matches.' }) };
       result = query?.get('search') === 'climate is:unread'
         ? { entries: query.get('offset') === '60' ? rows.slice(0, 1) : rows, total: 61 }
         : { entries: rows, total: rows.length };
@@ -1416,6 +1417,16 @@ async function testReaderNavigation() {
   await settle();
   assert.ok(calls.some(call => call.url.includes('search=climate+is%3Aunread') && call.url.includes('limit=60')));
   assert.equal(node('[data-result-count]').textContent, '1–7 of 61 results');
+  await click('source-details-open', 'feed-1');
+  failSearch = true;
+  host.emit('submit', { matches: query => query === '[data-source-settings]', elements: {
+    title: { value: 'Renamed' }, color: { value: '#123abc' }, rules: { value: 'block:sale' },
+  } });
+  await settle();
+  assert.equal(sourceSettings.title, 'Renamed');
+  assert.match(node('[data-status]').textContent, /Source settings were saved, but the list could not be refreshed/);
+  failSearch = false;
+  await click('source-details-close', '');
   await click('result-next', '');
   assert.ok(calls.some(call => call.url.includes('offset=60')));
   assert.equal(node('[data-result-count]').textContent, '61–61 of 61 results');
