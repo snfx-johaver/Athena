@@ -339,11 +339,15 @@ online. Copies and pending changes live in this browser profile, not an
 encrypted vault: anyone using the profile can access them. Signing out or
 switching accounts locks the offline view, but does not erase the stored data.
 Remove individual copies or all copies in the offline reader when needed.
-Story saved state and progress, book progress, and new bookmarks or highlights
-can be changed offline. Reconnect and use **Sync offline changes** in Reader;
+Story saved state and progress, book progress, and book annotations can be
+created, edited, or deleted offline. Saved books include their account-owned
+raster assets; unavailable images are identified in the offline reader.
+Downloaded audio and available narration can be played from the offline page.
+Reconnect and use **Sync offline changes** in Reader;
 conflicting edits remain on the device rather than overwriting newer server
-state. To discard a conflict, remove that offline copy and save the current
-server copy again. Offline note deletion, feed updates, AI, Spotify and
+state. Dependent annotation changes stay queued if an earlier change conflicts.
+To discard a conflict, remove that offline copy and save the current server
+copy again. Offline story annotation changes, feed updates, AI, Spotify and
 YouTube playback are not supported.
 
 This is the reader foundation, not full Lighthouse parity.

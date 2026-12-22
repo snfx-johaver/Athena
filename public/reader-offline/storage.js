@@ -110,7 +110,7 @@
       request.onsuccess = () => {
         const cursor = request.result;
         if (cursor) {
-          if (cursor.value.id === data.id && (cursor.value.kind === kind || kind === 'book' && cursor.value.kind === 'note')) {
+          if (cursor.value.id === data.id && (cursor.value.kind === kind || kind === 'book' && cursor.value.kind.startsWith('note'))) {
             conflict = true;
             return;
           }
@@ -171,7 +171,7 @@
       let changes, all, quota, count = 0;
       function finish() {
         if (++count !== 3) return;
-        if (changes.some(change => change.id === book.id && ['book', 'note'].includes(change.kind))) {
+        if (changes.some(change => change.id === book.id && (change.kind === 'book' || change.kind.startsWith('note')))) {
           conflict = true; tx.abort(); return;
         }
         const old = all.filter(record => record.kind === 'book-asset' && record.id.startsWith(`${book.id}:`));
@@ -250,8 +250,9 @@
     notify();
   }
   async function acknowledge(scope, change, revision) {
-    assertKey(scope, change.kind === 'note' ? 'book' : change.kind, change.id);
-    if (change.kind !== 'note' && (!Number.isInteger(revision) || revision < 0)) throw new Error('Invalid sync receipt.');
+    const noteChange = ['note', 'note-edit', 'note-delete'].includes(change.kind);
+    assertKey(scope, noteChange ? 'book' : change.kind, change.id);
+    if (!noteChange && (!Number.isInteger(revision) || revision < 0)) throw new Error('Invalid sync receipt.');
     await runScoped(scope, ['items', 'pending'], 'readwrite', tx => {
       const items = tx.objectStore('items'), pending = tx.objectStore('pending');
       const itemRequest = items.get(change.key), pendingRequest = pending.get(change.key);
@@ -259,9 +260,9 @@
       function finish() {
         if (++count !== 2) return;
         if (!current || current.scope !== scope) return;
-        if (change.kind !== 'note' && item) { item.data.revision = revision; items.put(item); }
+        if (!noteChange && item) { item.data.revision = revision; items.put(item); }
         if (current.token === change.token) pending.delete(change.key);
-        else if (change.kind !== 'note') { current.body.revision = revision; pending.put(current); }
+        else if (!noteChange) { current.body.revision = revision; pending.put(current); }
       }
       itemRequest.onsuccess = () => { item = itemRequest.result; finish(); };
       pendingRequest.onsuccess = () => { current = pendingRequest.result; finish(); };
@@ -281,7 +282,7 @@
         const item = request.result;
         if (!item) { missing = true; return; }
         const chapter = item.data.chapters[note.chapter];
-        if (!chapter) { invalid = true; return; }
+        if (!chapter || item.data.notes.some(existing => existing.id === note.id)) { invalid = true; return; }
         if (note.anchor !== undefined) {
           const paragraph = paragraphFor(chapter.reading_content, note.anchor);
           if (!paragraph || !validOffset(paragraph.text, note.anchor.start) || !validOffset(paragraph.text, note.anchor.end)
@@ -295,6 +296,32 @@
     });
     if (missing) throw new Error('Offline book not found.');
     if (invalid) throw new Error('The highlight is not in this chapter.');
+    notify();
+  }
+  async function mutateNote(scope, bookId, noteId, action, body) {
+    assertKey(scope, 'book', bookId);
+    if (!validId(noteId) || !['edit', 'delete'].includes(action)
+        || action === 'edit' && (typeof body !== 'string' || body.length > 5000)) {
+      throw new Error('Invalid offline annotation change.');
+    }
+    let missing = false, invalid = false;
+    await runScoped(scope, ['items', 'pending'], 'readwrite', tx => {
+      const items = tx.objectStore('items'), pending = tx.objectStore('pending');
+      const request = items.get(key(scope, 'book', bookId));
+      request.onsuccess = () => {
+        const item = request.result, note = item?.data.notes.find(entry => entry.id === noteId);
+        if (!note) { missing = true; return; }
+        if (!Number.isInteger(note.revision) || note.revision < 0) { invalid = true; return; }
+        const token = root.crypto.randomUUID(), revision = note.revision;
+        if (action === 'edit') { note.body = body; note.revision++; }
+        else item.data.notes = item.data.notes.filter(entry => entry.id !== noteId);
+        items.put(item);
+        pending.put({ key: key(scope, `note-${action}`, token), scope, kind: `note-${action}`, id: bookId, noteId,
+          body: action === 'edit' ? { revision, body } : { revision }, token });
+      };
+    });
+    if (missing) throw new Error('Offline annotation not found.');
+    if (invalid) throw new Error('Offline annotation revision is unavailable.');
     notify();
   }
   async function clear(scope) {
@@ -321,7 +348,7 @@
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) return;
-        if (cursor.value.id === id && (cursor.value.kind === kind || kind === 'book' && cursor.value.kind === 'note')) cursor.delete();
+        if (cursor.value.id === id && (cursor.value.kind === kind || kind === 'book' && cursor.value.kind.startsWith('note'))) cursor.delete();
         cursor.continue();
       };
       if (kind === 'book') {
@@ -484,7 +511,7 @@
     else root.addEventListener('storage', event => { if (event.key === 'athena-reader-account-event') callback(); });
   }
   root.SNFXReaderOffline = {
-    setActive, active, clearActiveUnless, save, saveBook, list, update, addNote, acknowledge, clear, remove, onScopeChange,
+    setActive, active, clearActiveUnless, save, saveBook, list, update, addNote, mutateNote, acknowledge, clear, remove, onScopeChange,
     saveMedia, getMedia, listMedia, mediaUsage, mediaQuota, setMediaQuota, removeMedia,
   };
   if (root.document) root.document.addEventListener('snfx-auth', event => {

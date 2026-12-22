@@ -147,7 +147,7 @@
         throw new Error('Offline reading is not available in this browser.');
       }
       if (!accountScope || accountScope !== root.SNFXAccountScope) throw new Error('The active account changed.');
-      const registration = await root.navigator.serviceWorker.register('/reader-offline/sw.js?v=3', { scope: '/reader-offline/' });
+      const registration = await root.navigator.serviceWorker.register('/reader-offline/sw.js?v=4', { scope: '/reader-offline/' });
       const worker = registration.installing || registration.waiting || registration.active;
       if (!worker) throw new Error('The offline reader could not be installed.');
       if (worker.state !== 'activated') await new Promise((resolve, reject) => {
@@ -177,23 +177,35 @@
     async function syncOffline() {
       await requireOffline();
       const pending = await root.SNFXReaderOffline.list(accountScope, 'pending');
-      const failures = [];
+      const priority = { note: 0, 'note-edit': 1, 'note-delete': 2 };
+      pending.sort((a, b) => (priority[a.kind] ?? 3) - (priority[b.kind] ?? 3)
+        || (a.body.revision ?? 0) - (b.body.revision ?? 0));
+      const failures = [], blockedNotes = new Set();
       let completed = 0, skipped = 0;
       for (let index = 0; index < pending.length; index++) {
         const change = pending[index];
         if (listeners.signal.aborted || accountScope !== root.SNFXAccountScope) throw new Error('The active account changed; sync stopped.');
+        const noteChange = ['note', 'note-edit', 'note-delete'].includes(change.kind);
+        const noteKey = noteChange ? `${change.id}:${change.noteId || change.body.id}` : null;
+        if (noteKey && blockedNotes.has(noteKey)) { skipped++; continue; }
         const path = change.kind === 'story' ? '/entries/' + encodeURIComponent(change.id) + '/state'
-          : '/books/' + encodeURIComponent(change.id) + (change.kind === 'note' ? '/notes' : '/progress');
+          : '/books/' + encodeURIComponent(change.id) + (noteChange ? '/notes' : '/progress')
+            + (change.noteId ? '/' + encodeURIComponent(change.noteId) : '');
+        const method = change.kind === 'note-edit' ? 'PATCH' : change.kind === 'note-delete' ? 'DELETE' : 'POST';
         try {
-          const result = await request(path, 'POST', change.body, listeners.signal, change.token);
+          const result = await request(path, method, change.body, listeners.signal, change.token);
           if (listeners.signal.aborted || accountScope !== root.SNFXAccountScope) throw new Error('The active account changed; sync stopped.');
+          if (change.kind === 'note' && result.id !== change.body.id
+              || change.kind === 'note-edit' && result.revision !== change.body.revision + 1
+              || change.kind === 'note-delete' && result.id !== change.noteId) throw new Error('Invalid offline annotation receipt.');
           await root.SNFXReaderOffline.acknowledge(accountScope, change, result.revision);
           completed++;
         } catch (error) {
           if (listeners.signal.aborted) throw error;
           failures.push(error.message);
+          if (noteKey) blockedNotes.add(noteKey);
           if (!error.status || [401, 403, 429].includes(error.status)) {
-            skipped = pending.length - index - 1;
+            skipped += pending.length - index - 1;
             break;
           }
         }
