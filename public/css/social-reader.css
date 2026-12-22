@@ -248,6 +248,7 @@
 .reader-flow-viewport[data-color="slate"] { background: #273139; color: #f2f5f7; }
 .reader-flow-viewport[data-color="black"] { background: #000; color: #fff; }
 .reader-flow-footer { justify-content: space-between; }
+.reader-flow-meta { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 12px; min-width: 0; text-align: center; }
 .reader-frame[data-reading-theme="light"], .reader-eink {
   --reader-ink: #000; --reader-muted: #333; --reader-paper: #fff; --reader-line: #777;
   --surface-control: #fff; --surface-inset: #fff; --surface-nav: #fff; --surface-hover: #eee; --text: #000;
@@ -309,4 +310,6 @@
   .reader-position[data-edition-active] .reader-position-line { margin: 0; height: 3px; }
   .reader-edition-bar > button { display: none; }
   .reader-flow-viewport[data-columns="auto"] .reader-flow-content { column-count: 1; }
+  .reader-flow-footer { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 6px; }
+  .reader-story .reader-flow-footer { position: sticky; bottom: 0; z-index: 1; margin: 0; padding: 8px 0; background: var(--reader-paper); }
 }

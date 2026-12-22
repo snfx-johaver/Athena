@@ -722,8 +722,9 @@
           ${bookChapter ? '' : content?.html && paragraphs.length === 1 && paragraphs[0].id === 'rich:0'
             ? `<div data-paragraph="rich:0">${content.html}</div>`
             : paragraphs.map(paragraph => `<p data-paragraph="${escape(paragraph.id)}">${escape(paragraph.text)}</p>`).join('')}</div></div>
-        <div class="reader-flow-footer"><button type="button" data-flow-turn="-1">Previous page</button>
-        <span data-flow-label aria-live="polite"></span><span data-flow-remaining></span><button type="button" data-flow-turn="1">Next page</button></div>`;
+        <div class="reader-flow-footer"><button type="button" data-flow-turn="-1" aria-label="Previous page">&lsaquo;</button>
+        <span class="reader-flow-meta"><span data-flow-label aria-live="polite"></span><span data-flow-remaining></span></span>
+        <button type="button" data-flow-turn="1" aria-label="Next page">&rsaquo;</button></div>`;
     }
     function commonplaceParams(offset = 0) {
       const params = new URLSearchParams({ limit: '50', offset: String(offset) });

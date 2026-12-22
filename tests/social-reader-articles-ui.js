@@ -221,6 +221,20 @@ async function main() {
         const match = /^Page 1 of (\d+)$/.exec(document.querySelector('[data-story] [data-flow-label]')?.textContent || '');
         return match && Number(match[1]) > 1;
       });
+      const footer = await page.evaluate(() => {
+        const story = document.querySelector('[data-story]').getBoundingClientRect();
+        const buttons = [...document.querySelectorAll('[data-story] [data-flow-turn]')].map(button => {
+          const rect = button.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+        });
+        return { story: { top: story.top, bottom: story.bottom }, buttons, width: innerWidth, height: innerHeight };
+      });
+      assert.equal(footer.buttons.length, 2);
+      for (const rect of footer.buttons) {
+        assert.ok(rect.left >= 0 && rect.right <= footer.width && rect.top >= footer.story.top
+          && rect.bottom <= footer.story.bottom && rect.bottom <= footer.height, JSON.stringify(footer));
+      }
+      assert.ok(Math.abs(footer.buttons[0].top - footer.buttons[1].top) < 1, JSON.stringify(footer));
       await page.evaluate(() => getSelection().removeAllRanges());
       const viewport = page.locator('[data-story] [data-flow-viewport]');
       await viewport.dispatchEvent('pointerdown', { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: 300, clientY: 400 });
