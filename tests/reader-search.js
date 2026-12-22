@@ -5,7 +5,7 @@ const express = require('express');
 const { PGlite } = require('@electric-sql/pglite');
 const { socialSchemaSection } = require('../migrate/socialSchema');
 const { createReaderRouter, saveFeed } = require('../social/reader');
-const { createReaderSourceRouter, evaluateRules, validRules } = require('../social/readerSources');
+const { evaluateRules, validRules } = require('../social/readerSources');
 
 async function main() {
   const rules = [{ action: 'block', term: 'sale' }, { action: 'mute', term: 'update' },
@@ -41,7 +41,6 @@ async function main() {
   let identity = alice;
   const app = express();
   app.use(express.json());
-  app.use('/reader', createReaderSourceRouter({ getPool: () => pool, getUser: async () => ({ id: identity }) }));
   app.use('/reader', createReaderRouter({ getPool: () => pool, getUser: async () => ({ id: identity }) }));
   const server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
   const request = async (path, method = 'GET', body) => {
@@ -220,6 +219,22 @@ async function main() {
     assert.deepEqual(pref.preferences.today.excluded_feed_ids, [feed]);
     assert.equal((await request('/entries?feed_id=' + feed)).body.total, 252, 'ungrouping does not remove stories');
     assert.equal((await request('/feeds?folder=')).body.feeds[0].id, feed);
+    const ruleFeed = await saveFeed(pool, alice, { url: 'https://rules.example/feed', title: 'Publisher', entries: [] });
+    const settings = await request(`/source-settings/${ruleFeed}`, 'PATCH', { revision: 0, title: 'Custom', color: '#123abc', rules });
+    assert.equal(settings.status, 200);
+    await saveFeed(pool, alice, { title: 'New publisher', entries: [
+      { key: 'a', title: 'sale', content: '', url: '', published: null },
+      { key: 'b', title: 'update', content: '', url: '', published: null },
+      { key: 'c', title: 'important sale', content: '', url: '', published: null },
+    ] }, { feedId: ruleFeed });
+    const classified = await db.query(`SELECT entry_key, source_visibility FROM reader_entries WHERE feed_id = $1 ORDER BY entry_key`, [ruleFeed]);
+    assert.deepEqual(classified.rows.map(row => row.source_visibility), ['blocked', 'muted', 'normal']);
+    const sourceInfo = (await request(`/source-settings/${ruleFeed}`)).body;
+    assert.equal(sourceInfo.title, 'Custom');
+    assert.equal(sourceInfo.publisher_title, 'New publisher');
+    assert.equal(sourceInfo.rules_blocked, 1);
+    assert.equal(sourceInfo.rules_muted, 1);
+    assert.equal((await request('/feeds')).body.feeds.find(row => row.id === ruleFeed).source_color, '#123abc');
   } finally {
     await new Promise(resolve => server.close(resolve));
     await db.close();
