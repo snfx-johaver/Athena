@@ -301,32 +301,32 @@ async function fetchArticle(raw, { resourceOpener = openPublicResource, signal }
       signal, headers: { Accept: 'text/html, application/xhtml+xml' },
     });
     try {
-    const upstream = resource.response;
-    if (!upstream.ok) {
-      await upstream.body?.cancel();
-      throw failure(502, `Publisher returned HTTP ${upstream.status}.`);
-    }
-    const type = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    if (!['text/html', 'application/xhtml+xml'].includes(type) || !upstream.body) {
-      await upstream.body?.cancel();
-      throw failure(422, 'The publisher did not return an HTML article.');
-    }
-    const chunks = [];
-    let size = 0;
-    for await (const chunk of upstream.body) {
-      size += chunk.length;
-      if (size > MAX_BYTES) throw failure(413, 'Publisher page is too large.');
-      chunks.push(chunk);
-    }
-    signal?.throwIfAborted();
-    const page = Buffer.concat(chunks).toString('utf8');
-    const content = extractArticle(page);
-    const markup = extractMarkup(page);
-    if (!markup) throw failure(422, 'The publisher page does not expose a readable article.');
-    const base = resource.url || raw;
-    const metadata = extractMetadata(page, base);
-    metadata.author_name = text(metadata.author_name, 500);
-    return { content, rich: richArticle(markup, base), title: extractTitle(markup) || extractTitle(page), metadata };
+      const upstream = resource.response;
+      if (!upstream.ok) {
+        await upstream.body?.cancel();
+        throw failure(502, `Publisher returned HTTP ${upstream.status}.`);
+      }
+      const type = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!['text/html', 'application/xhtml+xml'].includes(type) || !upstream.body) {
+        await upstream.body?.cancel();
+        throw failure(422, 'The publisher did not return an HTML article.');
+      }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of upstream.body) {
+        size += chunk.length;
+        if (size > MAX_BYTES) throw failure(413, 'Publisher page is too large.');
+        chunks.push(chunk);
+      }
+      signal?.throwIfAborted();
+      const page = Buffer.concat(chunks).toString('utf8');
+      const content = extractArticle(page);
+      const markup = extractMarkup(page);
+      if (!markup) throw failure(422, 'The publisher page does not expose a readable article.');
+      const base = resource.url || raw;
+      const metadata = extractMetadata(page, base);
+      metadata.author_name = text(metadata.author_name, 500);
+      return { content, rich: richArticle(markup, base), title: extractTitle(markup) || extractTitle(page), metadata };
     } finally { await resource.close(); }
   } finally { activePublisherRequests--; }
 }
@@ -435,6 +435,8 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', kind, active 
       if (inserted.rows.length && entry.audio && arrival === 'new' && initial) initialNew.push(inserted.rows[0]);
       if (!inserted.rows.length) await client.query(`UPDATE reader_entries SET title = $3, url = $4, content = $5,
         fulltext_source_url = CASE WHEN full_content <> '' AND fulltext_source_url = '' THEN url ELSE fulltext_source_url END,
+        fulltext_error = CASE WHEN url IS DISTINCT FROM $4 THEN '' ELSE fulltext_error END,
+        fulltext_attempt_at = CASE WHEN url IS DISTINCT FROM $4 THEN NULL ELSE fulltext_attempt_at END,
         published_at = $6, audio_url = $7, image_url = $8, media_kind = $9,
         author_name = $10, author_url = $11, discussion_url = $12, content_rich = $13::jsonb, source_visibility = $14 WHERE feed_id = $1 AND entry_key = $2`,
       [...params.slice(0, 9), ...params.slice(10)]);
