@@ -82,15 +82,19 @@ function parseCatalog(raw, base) {
   if (raw.trimStart().startsWith('{')) {
     let feed;
     try { feed = JSON.parse(raw); } catch { throw failure(422, 'Invalid OPDS catalog.'); }
-    if (!feed || typeof feed !== 'object' || (!Array.isArray(feed.publications) && !Array.isArray(feed.navigation))) {
+    if (!feed || typeof feed !== 'object' || (!Array.isArray(feed.publications) && !Array.isArray(feed.navigation)
+        && !Array.isArray(feed.groups))) {
       throw failure(422, 'Unsupported OPDS catalog.');
     }
     title = feed.metadata?.title;
-    entries = list(feed.publications).filter(entry => entry && typeof entry === 'object').map(entry => ({
+    const groups = list(feed.groups).filter(group => group && typeof group === 'object');
+    entries = [...list(feed.publications), ...groups.flatMap(group => list(group.publications))]
+      .filter(entry => entry && typeof entry === 'object').map(entry => ({
       title: entry.metadata?.title, author: list(entry.metadata?.author).map(author => author?.name || author).join(', '),
       description: entry.metadata?.description, links: list(entry.links).map(link => catalogLink(link, base)),
     }));
-    navigation = [...list(feed.navigation), ...list(feed.links)].map(link => catalogLink(link, base));
+    navigation = [...list(feed.navigation), ...list(feed.links),
+      ...groups.flatMap(group => [...list(group.navigation), ...list(group.links)])].map(link => catalogLink(link, base));
   } else {
     if (/<!DOCTYPE|<!ENTITY/i.test(raw) || XMLValidator.validate(raw) !== true) throw failure(422, 'Invalid OPDS catalog.');
     const feed = parser.parse(raw).feed;

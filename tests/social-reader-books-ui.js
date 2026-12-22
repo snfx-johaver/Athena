@@ -88,6 +88,12 @@ const epub = zip([
 async function main() {
   const db = new PGlite(), user = '11111111-1111-4111-8111-111111111111';
   const providerCalls = [];
+  const delayed = new Map(['delayed', 'delayedfailure', 'delayedview', 'delayedstop'].map(word => {
+    const gate = {};
+    gate.started = new Promise(resolve => { gate.start = resolve; });
+    gate.released = new Promise(resolve => { gate.release = resolve; });
+    return [word, gate];
+  }));
   const catalog = `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">
     <title>Fixture catalog</title><link rel="next" type="application/atom+xml" href="/next"/>
     <entry><title>Rich fixture</title><author><name>Fixture Author</name></author>
@@ -99,6 +105,8 @@ async function main() {
   const resourceOpener = async url => {
     providerCalls.push(url);
     if (url === 'https://dictionary.example/unreachable') throw new Error('test network failure');
+    const pending = delayed.get(url.split('/').pop());
+    if (pending) { pending.start(); await pending.released; }
     const fixtures = {
       'https://catalog.example/opds': [catalog, 'application/atom+xml'],
       'https://catalog.example/next': [JSON.stringify({ metadata: { title: 'Page two' }, publications: [] }), 'application/opds+json'],
@@ -107,6 +115,12 @@ async function main() {
         definitions: [{ definition: 'A greeting.', example: 'Hello there.' }] }] }]), 'application/json'],
       'https://dictionary.example/Hello': [JSON.stringify([{ meanings: [{ partOfSpeech: 'interjection',
         definitions: [{ definition: 'A greeting.', example: 'Hello there.' }] }] }]), 'application/json'],
+      'https://dictionary.example/delayed': [JSON.stringify([{ meanings: [{ partOfSpeech: 'noun',
+        definitions: [{ definition: 'Late result.' }] }] }]), 'application/json'],
+      'https://dictionary.example/delayedview': [JSON.stringify([{ meanings: [{ partOfSpeech: 'noun',
+        definitions: [{ definition: 'Late result.' }] }] }]), 'application/json'],
+      'https://dictionary.example/delayedstop': [JSON.stringify([{ meanings: [{ partOfSpeech: 'noun',
+        definitions: [{ definition: 'Late result.' }] }] }]), 'application/json'],
       'https://dictionary.example/oversize': [Buffer.alloc(256 * 1024 + 1), 'application/json'],
     };
     const fixture = fixtures[url];
@@ -120,6 +134,13 @@ async function main() {
     assert.equal(providerUrl('https://dictionary.example/word', true), false);
     assert.throws(() => parseCatalog('<!DOCTYPE feed><feed/>', 'https://catalog.example/'), /Invalid/);
     assert.throws(() => parseDefinitions('{}'), /unsupported/);
+    const grouped = parseCatalog(JSON.stringify({ metadata: { title: 'Grouped catalog' }, groups: [
+      { navigation: [{ title: 'Browse', href: '/browse', type: 'application/opds+json' }] },
+      { publications: [{ metadata: { title: 'Open book' }, links: [{ href: '/open.epub',
+        type: 'application/epub+zip', rel: 'http://opds-spec.org/acquisition/open-access' }] }] },
+    ] }), 'https://catalog.example/opds');
+    assert.equal(grouped.navigation[0].url, 'https://catalog.example/browse');
+    assert.equal(grouped.books[0].acquisition_url, 'https://catalog.example/open.epub');
     await assert.rejects(() => openPublicResource('http://127.0.0.1/'), /public/);
     let redirectFetches = 0;
     await assert.rejects(() => openPublicResource('https://catalog.example/', {
@@ -390,7 +411,9 @@ async function main() {
       await page.getByText('Fixture catalog', { exact: true }).waitFor();
       const importedCatalog = page.waitForResponse(result => result.url().endsWith('/books/provider/catalog/import'));
       await page.locator('[data-catalog-import="0"]').click();
-      assert.equal((await importedCatalog).status(), 201);
+      const importedResponse = await importedCatalog;
+      assert.equal(importedResponse.status(), 201);
+      const importedBook = await importedResponse.json();
       await page.locator('[data-book-chapter] [data-epub-paragraph="0"]').waitFor();
       assert.equal(await page.locator('[data-book-chapter] img').count(), 1);
       await page.locator('summary').filter({ hasText: 'English dictionary' }).click();
@@ -413,6 +436,39 @@ async function main() {
       assert.equal((await failedLookup).status(), 502);
       await page.getByText('Provider returned HTTP 404.', { exact: true }).waitFor();
       assert.equal(await page.getByText('A greeting.', { exact: true }).count(), 0);
+      for (const word of ['delayed', 'delayedfailure']) {
+        await page.locator('[data-book-dictionary] input').fill(word);
+        const lateResponse = page.waitForResponse(result => result.url().endsWith('/books/provider/dictionary'));
+        await page.locator('[data-book-dictionary] button[type="submit"], [data-book-dictionary] button:not([type])').click();
+        await delayed.get(word).started;
+        await page.locator('[data-books-back]').click();
+        await page.locator('[data-book-library]').waitFor({ state: 'visible' });
+        delayed.get(word).release();
+        assert.equal((await lateResponse).status(), word === 'delayed' ? 200 : 502);
+        await page.waitForTimeout(250);
+        assert.equal(await page.locator('[data-book]').isHidden(), true);
+        assert.equal(await page.getByText('Late result.', { exact: true }).count(), 0);
+        assert.doesNotMatch(await page.locator('[data-status]').textContent(), /Provider returned|Cannot read|Working/);
+        await page.locator('[data-library-filters] input[name="search"]').fill('');
+        await page.locator('[data-library-filters] button').click();
+        await page.locator(`[data-library-open="${importedBook.id}"]`).click();
+        await page.locator('summary').filter({ hasText: 'English dictionary' }).click();
+      }
+      await page.locator('[data-book-dictionary] input').fill('delayedview');
+      const switchedLookup = page.waitForResponse(result => result.url().endsWith('/books/provider/dictionary'),
+        { timeout: 10000 }).catch(() => null);
+      await page.locator('[data-book-dictionary] button[type="submit"], [data-book-dictionary] button:not([type])').click();
+      await delayed.get('delayedview').started;
+      await page.locator('[data-view="today"]').last().click({ timeout: 5000 });
+      await page.locator('[data-view="books"]').last().click({ timeout: 5000 });
+      delayed.get('delayedview').release();
+      const switchedResponse = await switchedLookup;
+      assert.ok(switchedResponse, 'View-switch lookup did not return');
+      assert.equal(switchedResponse.status(), 200);
+      await page.waitForTimeout(250);
+      assert.equal(await page.getByText('Late result.', { exact: true }).count(), 0);
+      assert.equal(await page.locator('[data-book] details').filter({ hasText: 'English dictionary' }).getAttribute('open'), null);
+      assert.doesNotMatch(await page.locator('[data-status]').textContent(), /Provider returned|Cannot read|Working/);
       await page.evaluate(async () => {
         const current = await (await fetch('/social/api/reader/preferences')).json();
         const response = await fetch('/social/api/reader/preferences', {
@@ -424,6 +480,17 @@ async function main() {
       await page.locator('[data-books-back]').click();
       await page.getByText('OPDS catalog is not configured.', { exact: true }).waitFor();
       assert.equal(await page.getByText('Fixture catalog', { exact: true }).count(), 0);
+      await page.locator(`[data-library-open="${importedBook.id}"]`).click();
+      await page.locator('summary').filter({ hasText: 'English dictionary' }).click();
+      await page.locator('[data-book-dictionary] input').fill('delayedstop');
+      const stoppedLookup = page.waitForEvent('requestfailed', request => request.url().endsWith('/books/provider/dictionary'));
+      await page.locator('[data-book-dictionary] button[type="submit"], [data-book-dictionary] button:not([type])').click();
+      await delayed.get('delayedstop').started;
+      await page.evaluate(() => SNFXSocialReader.stop());
+      delayed.get('delayedstop').release();
+      assert.ok((await stoppedLookup).failure());
+      await page.waitForTimeout(250);
+      assert.equal(await page.locator('#reader').textContent(), '');
       assert.deepEqual(external, []);
       assert.deepEqual(errors, []);
     }

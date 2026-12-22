@@ -30,6 +30,7 @@
     let editionLayout = root.SNFXReaderEdition.layout([], 0), editionWidth = 0, editionHeight = 0, editionMetadata = null, undoRead = null;
     let todayPreferences = null, pendingEditionAnchor = null;
     let flow = null, flowKey = '', flowAnchor = null, bookMatches = [], bookDictionary = null, bookPace = null, bookLightSettings = null;
+    let dictionaryGeneration = 0, activeDictionary = null;
     let storyNotes = [], storyNotesNext = null, commonplace = [], commonplaceNext = null;
     let commonplaceQuery = { search: '', source: '', kind: '' }, furtherPosition = null;
     const reading = { columns: 'auto', font: 'serif', size: 18, line: 1.7, eink: false, theme: 'site', pageColor: 'default', mode: 'pages' };
@@ -114,6 +115,14 @@
             <button type="button" data-close-edition-sheet aria-label="Close section picker">Close</button></div>
           <div data-edition-sheet-choices></div></dialog></div></div>`;
     const el = selector => host.querySelector(selector);
+    function invalidateDictionary() {
+      dictionaryGeneration++;
+      bookDictionary = null;
+      if (activeDictionary !== null) {
+        activeDictionary = null;
+        if (el('[data-status]')?.textContent === 'Working…') el('[data-status]').textContent = '';
+      }
+    }
     let placeStorage = null;
     try { placeStorage = root.localStorage; }
     catch (error) { el('[data-status]').textContent = 'Edition places cannot be saved on this device: ' + error.message; }
@@ -142,7 +151,7 @@
       setPreferences: result => { preferenceRevision = result.revision; todayPreferences = result.preferences.today; },
       apply: (result, anchor, switchView) => {
         edition = result.entries; editionMetadata = result.edition;
-        if (switchView) { view = 'today'; selected = null; undoRead = null; search = ''; el('#reader-search').value = ''; }
+        if (switchView) { invalidateDictionary(); view = 'today'; selected = null; undoRead = null; search = ''; el('#reader-search').value = ''; }
         if (anchor) pendingEditionAnchor = anchor;
         else if (switchView) page = 0;
         failedImages.clear();
@@ -153,7 +162,7 @@
     const bookLibrary = root.SNFXReaderLibrary.create(el('[data-book-library]'), {
       request,
       openBook(id) { void act(async () => {
-        stopSpeech(); bookMatches = [];
+        stopSpeech(); bookMatches = []; invalidateDictionary();
         book = await request('/books/' + encodeURIComponent(id));
         render();
       }); },
@@ -1161,12 +1170,15 @@
       pendingFlowSaves.delete(key);
       void act(work);
     }
-    async function act(work) {
+    async function act(work, isCurrent = () => true) {
       if (busy) { el('[data-status]').textContent = 'Another Reader operation is still in progress.'; return; }
       busy = true;
       el('[data-status]').textContent = 'Working…';
-      try { el('[data-status]').textContent = await work() || ''; }
-      catch (error) { if (!listeners.signal.aborted) el('[data-status]').textContent = error.message; }
+      try {
+        const message = await work();
+        if (!listeners.signal.aborted && isCurrent()) el('[data-status]').textContent = message || '';
+      }
+      catch (error) { if (!listeners.signal.aborted && isCurrent()) el('[data-status]').textContent = error.message; }
       finally { busy = false; flushFlowSaves(); }
     }
     host.addEventListener('error', event => {
@@ -1351,13 +1363,23 @@
       } else if (event.target.matches('[data-book-dictionary]')) {
         event.preventDefault();
         const word = String(new FormData(event.target).get('word')).trim();
+        const targetBook = book, generation = ++dictionaryGeneration;
+        const isCurrent = () => !listeners.signal.aborted && view === 'books'
+          && book === targetBook && dictionaryGeneration === generation;
         bookDictionary = null;
         event.target.closest('.book-popover').querySelector('[data-book-panel]').replaceChildren();
         void act(async () => {
-          bookDictionary = await request('/books/provider/dictionary', 'POST', { word });
-          render();
-          el('[data-book-dictionary]').closest('details').open = true;
-        });
+          activeDictionary = generation;
+          try {
+            const result = await request('/books/provider/dictionary', 'POST', { word });
+            if (!isCurrent()) return;
+            bookDictionary = result;
+            render();
+            el('[data-book-dictionary]').closest('details').open = true;
+          } finally {
+            if (activeDictionary === generation) activeDictionary = null;
+          }
+        }, isCurrent);
       } else if (event.target.matches('[data-book-metadata]')) {
         event.preventDefault();
         const data = new FormData(event.target);
@@ -1382,7 +1404,7 @@
           const base = '/books/collections/' + encodeURIComponent(id) + '/books';
           await request(checked ? base : base + '/' + encodeURIComponent(book.id),
             checked ? 'POST' : 'DELETE', checked ? { book_id: book.id } : undefined);
-          book = await request('/books/' + encodeURIComponent(book.id));
+          invalidateDictionary(); book = await request('/books/' + encodeURIComponent(book.id));
           await bookLibrary.refresh();
           render();
         });
@@ -1445,7 +1467,7 @@
           const added = await request('/books', 'POST', { epub: root.btoa(binary) });
           event.target.value = '';
           books = (await request('/books')).books;
-          book = await request('/books/' + encodeURIComponent(added.id));
+          invalidateDictionary(); book = await request('/books/' + encodeURIComponent(added.id));
           bookMatches = [];
           void bookLibrary.refresh();
           render();
@@ -1563,6 +1585,7 @@
       }
       if (event.target.closest('[data-close-edition-sheet]')) el('[data-edition-sheet]').close();
       if (continueBook) void act(async () => {
+        invalidateDictionary();
         book = await request('/books/' + encodeURIComponent(continueBook.dataset.continueBook));
         bookMatches = [];
         void bookLibrary.refresh();
@@ -1761,6 +1784,7 @@
       });
       if (event.target.closest('[data-offline-book]')) void act(saveOfflineBook);
       if (viewButton) {
+        if (viewButton.dataset.view !== view) invalidateDictionary();
         view = viewButton.dataset.view; page = 0; selected = null; aiResult = null; render();
         if (view === 'commonplace') void act(async () => { await loadCommonplace(); render(); });
         if (view === 'books') void bookLibrary.refresh();
@@ -1868,7 +1892,7 @@
             flowAnchor = { paragraph: note.anchor.paragraph_id, offset: note.anchor.start }; render();
           }
         } else {
-          book = await request('/books/' + encodeURIComponent(note.source_id));
+          invalidateDictionary(); book = await request('/books/' + encodeURIComponent(note.source_id));
           view = 'books'; selected = null; book.chapter = note.chapter;
           flow?.destroy(); flow = null; flowKey = `book:${book.id}:${book.chapter}`;
           flowAnchor = note.anchor && !note.anchor_stale ? { paragraph: note.anchor.paragraph_id, offset: note.anchor.start } : null;
@@ -1894,11 +1918,12 @@
         stopSpeech(); selected = null; aiResult = null; render(); el('[data-reading]').scrollTop = 0;
       }
       if (openBook) void act(async () => {
+        invalidateDictionary();
         book = await request('/books/' + encodeURIComponent(openBook.dataset.openBook));
         render();
       });
       if (event.target.closest('[data-books-back]')) {
-        stopSpeech(); book = null; bookMatches = []; bookDictionary = null; render(); el('[data-books]').scrollTop = 0; void bookLibrary.refresh();
+        stopSpeech(); invalidateDictionary(); book = null; bookMatches = []; render(); el('[data-books]').scrollTop = 0; void bookLibrary.refresh();
       }
       if (event.target.closest('[data-book-dictionary-selection]')) {
         const input = el('[data-book-dictionary] input');
@@ -1942,7 +1967,7 @@
       if (event.target.closest('[data-book-delete]') && book) void act(async () => {
         if (!root.confirm('Remove this book and its bookmarks and highlights?')) return;
         await request('/books/' + encodeURIComponent(book.id), 'DELETE');
-        book = null;
+        invalidateDictionary(); book = null;
         books = (await request('/books')).books;
         void bookLibrary.refresh();
         render();
@@ -2189,7 +2214,7 @@
     player.addEventListener('error', () => {
       if (playing && !listeners.signal.aborted) el('[data-status]').textContent = 'Podcast playback failed.';
     }, { signal: listeners.signal });
-    mounted = { host, stop() { if (view === 'today' && today.snapshot) today.remember(); today.stop(); watch?.destroy(); stopSpeech(); music?.stop(); player.pause(); releasePodcastResources(); flow?.destroy(); root.SNFXReaderStory?.clear(); root.SNFXReaderBookContent.clearHighlights(); bookLibrary.destroy(); resizeObserver?.disconnect(); clearPreview(); root.clearTimeout(wheelTimer); root.clearInterval?.(todayTimer); listeners.abort(); host.replaceChildren(); } };
+    mounted = { host, stop() { invalidateDictionary(); if (view === 'today' && today.snapshot) today.remember(); today.stop(); watch?.destroy(); stopSpeech(); music?.stop(); player.pause(); releasePodcastResources(); flow?.destroy(); root.SNFXReaderStory?.clear(); root.SNFXReaderBookContent.clearHighlights(); bookLibrary.destroy(); resizeObserver?.disconnect(); clearPreview(); root.clearTimeout(wheelTimer); root.clearInterval?.(todayTimer); listeners.abort(); host.replaceChildren(); } };
     void act(load);
   }
   root.SNFXSocialReader = { mount, stop() { mounted?.stop(); mounted = null; } };
