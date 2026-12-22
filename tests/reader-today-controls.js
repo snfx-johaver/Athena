@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 require('../public/js/social-reader-today');
 
 async function main() {
-  const calls = [], applied = [], saved = new Map(), pending = [];
+  const calls = [], applied = [], saved = new Map(), pending = [], observedAi = [];
   let live = true, connected = true, currentAnchor = { kind: 'story', id: 'one' };
   let preferences = { revision: 3, preferences: { today: {
     evening: false, weekend: false, excluded_feed_ids: [], excluded_folders: [], feed_weights: {},
@@ -16,7 +16,8 @@ async function main() {
   const controller = globalThis.SNFXReaderToday.create({
     accountScope: 'alice', active: () => live, online: () => connected,
     anchor: () => currentAnchor, apply: (result, anchor) => applied.push({ result, anchor }),
-    changed() {}, preferences: () => preferences, setPreferences: result => { preferences = result; },
+    changed() {}, aiChanged: edition => observedAi.push(edition.ai_note),
+    preferences: () => preferences, setPreferences: result => { preferences = result; },
     storage: { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) },
     storageError(error) { throw error; },
     async request(path, method, body) {
@@ -90,6 +91,13 @@ async function main() {
   pending.shift()({ ...first, edition: { id: 'first', revision: 4 }, new_count: 99 });
   await observation;
   assert.equal(controller.snapshot.new_count, 7, 'a stale observation must not overwrite an edition mutation');
+  const note = { lines: [{ text: 'Note', ids: ['one'] }] };
+  results.push({ ...first, edition: { id: 'first', revision: 5, ai_note: note } });
+  await controller.observe();
+  assert.deepEqual(observedAi, [note], 'fresh background notes reach the open edition without changing its layout');
+  results.push({ ...first, edition: { id: 'first', revision: 5 } });
+  await controller.observe();
+  assert.equal(controller.snapshot.edition.ai_note, undefined, 'a hidden or removed note is cleared');
   results.push(() => new Promise(resolve => pending.push(resolve)));
   const request = controller.reload();
   controller.stop();

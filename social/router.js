@@ -102,6 +102,13 @@ const embeddingRebuildController = createRebuildController({
 // against /social/* kept refreshing its rolling 8h idle window and never
 // expired. API requests get 401, page requests get redirected. ---
 router.use(sessionGuard.requireAuthOrRedirect);
+function readerEmbeddings() {
+  const settings = loadSocialSettings();
+  if (!settings.embeddings?.enabled) return null;
+  const config = embeddingConfig(settings);
+  return { model: config.embeddingModel || DEFAULT_EMBEDDING_MODEL,
+    embed: (text, signal) => embeddings.generateEmbedding(text, config, { signal }) };
+}
 router.use('/api/reader', require('./reader').createReaderRouter({
   getPool,
   getUser: session => getOrCreateSocialUser(session?.username),
@@ -109,13 +116,7 @@ router.use('/api/reader', require('./reader').createReaderRouter({
   getRefreshStatus: () => readerRefreshStatus(),
   getTimeZone: () => readerTimeZone(),
   getTubeQrReadiness: () => readerTubeQrReadiness(),
-  getEmbeddings: () => {
-    const settings = loadSocialSettings();
-    if (!settings.embeddings?.enabled) return null;
-    const config = embeddingConfig(settings);
-    return { model: config.embeddingModel || DEFAULT_EMBEDDING_MODEL,
-      embed: (text, signal) => embeddings.generateEmbedding(text, config, { signal }) };
-  },
+  getEmbeddings: readerEmbeddings,
 }));
 
 // ---- Helper: get or create social user from session ----
@@ -1694,6 +1695,8 @@ router.get('/api/admin/queue-stats', async (req, res) => {
 
 module.exports = {
   router,
+  getReaderAi: () => readerAi,
+  getReaderEmbeddings: readerEmbeddings,
   configureEmbeddingIntegrations,
   configureReaderAi,
   configureReaderRefreshStatus,

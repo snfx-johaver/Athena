@@ -215,6 +215,8 @@ CREATE TABLE IF NOT EXISTS reader_issues (
 );
 ALTER TABLE reader_issues ADD COLUMN IF NOT EXISTS issue_order BIGSERIAL;
 ALTER TABLE reader_issues ADD COLUMN IF NOT EXISTS cards JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE reader_issues ADD COLUMN IF NOT EXISTS ai_note JSONB;
+ALTER TABLE reader_issues ADD COLUMN IF NOT EXISTS ai_note_attempt_at TIMESTAMPTZ;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_reader_issues_order ON reader_issues (issue_order);
 CREATE TABLE IF NOT EXISTS reader_edition_periods (
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
@@ -278,6 +280,41 @@ CREATE TABLE IF NOT EXISTS reader_preferences (
   preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
   revision INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS reader_ai_clusters (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  model TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_reader_ai_clusters_owner ON reader_ai_clusters (user_id);
+CREATE TABLE IF NOT EXISTS reader_ai_cluster_members (
+  cluster_id UUID NOT NULL REFERENCES reader_ai_clusters(id) ON DELETE CASCADE,
+  entry_id UUID NOT NULL REFERENCES reader_entries(id) ON DELETE CASCADE,
+  fingerprint TEXT NOT NULL,
+  PRIMARY KEY (cluster_id, entry_id)
+);
+CREATE INDEX IF NOT EXISTS idx_reader_ai_cluster_entry ON reader_ai_cluster_members (entry_id);
+CREATE TABLE IF NOT EXISTS reader_ai_group_jobs (
+  user_id UUID PRIMARY KEY REFERENCES social_users(id) ON DELETE CASCADE,
+  last_attempt_at TIMESTAMPTZ,
+  completed_at TIMESTAMPTZ,
+  arrival_watermark BIGINT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS reader_ai_visits (
+  user_id UUID PRIMARY KEY REFERENCES social_users(id) ON DELETE CASCADE,
+  visited_at TIMESTAMPTZ NOT NULL,
+  pending_since TIMESTAMPTZ
+);
+ALTER TABLE reader_ai_visits ADD COLUMN IF NOT EXISTS pending_since TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS reader_ai_digests (
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  since_ms BIGINT NOT NULL,
+  digest JSONB NOT NULL,
+  fingerprints JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, since_ms)
+);
+ALTER TABLE reader_ai_digests ADD COLUMN IF NOT EXISTS fingerprints JSONB NOT NULL DEFAULT '{}'::jsonb;
 CREATE TABLE IF NOT EXISTS reader_saved_views (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,

@@ -159,6 +159,38 @@ New arrivals use a stored-entry sequence watermark, not publication time.
 Feed ingestion and edition binding serialize on the account's Social user row;
 any new entry-ingest path must use that same lock before inserting entries.
 
+### Optional AI
+
+Reader uses the existing writing and Social embedding services. The Reader
+worker attempts one background AI item per tick: an editor's note for a
+bound current issue, then story grouping. A note uses at most 16 stories;
+each generated line must cite valid story IDs or the result is rejected.
+Notes are stored with their issue, omitted when `preferences.ai.hidden`
+contains `today`, and invalidated by issue curation. Existing stored notes
+remain readable when the writing service is unavailable. The UI labels them
+as AI-generated and links citations to the original stories. Manual generation
+is also available through `POST /ai/edition-note` with `{issue_id}`.
+
+`POST /ai/visit` records an account-scoped Reader visit and offers an away
+window after at least three days. The offer persists until
+`POST /ai/visit/dismiss`. `POST /ai/away-digest` accepts `{since}` as epoch
+milliseconds, caps the interval at 14 days, and returns at most five cited
+lines; fewer than three distinct stories yield no lines. It considers at most
+60 recent arrivals and 16 distinct stories, selecting one report per stored
+group and prioritizing multi-feed groups. Digests are cached per account and
+window, but invalidated if their source stories change or disappear. This is
+separate from the existing current-edition `/edition/digest`.
+
+`POST /ai/clusters` refreshes persistent groups from at most 40 recent
+stories. Grouping requires different feeds, publication times within 48 hours,
+and embedding similarity above each report's nearby baseline. It does not
+replace existing groups if embeddings fail. `GET /entries/:id` exposes other
+current group members in `also`; changed source text invalidates old membership.
+The existing on-demand `/entries/:id/related` returns suggestions, not groups.
+User preferences accept `ai: {hidden: [...]}`, with the kinds `summary`,
+`today`, and `digest`, under the existing revision guard. Hiding Today prevents
+background note generation; hiding digest prevents digest requests and display.
+
 Feed `kind` is `article`, `podcast` or `youtube`, with `kind_source` of `auto`,
 `manual` or `legacy`. Feed create/update accepts an explicit manual kind that
 refresh does not overwrite. Detection uses YouTube provider URLs, structured
