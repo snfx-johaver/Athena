@@ -95,15 +95,29 @@ function renderers(state) {
     'frostBoardActionControls', 'frostHubProgressOverview', 'frostHubTeamView',
     'frostBoardViewUrl', 'frostExecutiveData', 'frostExecutiveView', 'frostIsProcessNarration', 'frostExecutiveMetrics',
   ];
-  return new Function('frostState', 'escapeHtml', 'window', 'frostStatusDot',
+  return new Function('frostState', 'escapeHtml', 'window', 'frostStatusDot', 'frostStandalonePage',
     names.map(name => extract(name)).join('\n') +
-    '\nreturn { team: frostHubTeamView, controls: frostBoardActionControls, tabs: frostBoardViewTabs, executive: frostExecutiveView };')(
+    '\nreturn { team: frostHubTeamView, controls: frostBoardActionControls, tabs: frostBoardViewTabs, executive: frostExecutiveView, boardUrl: frostBoardViewUrl };')(
     state, escapeHtml, { location: { origin: 'https://example.test', href: 'https://example.test/' },
+      SNFXBoardProducts: require('../public/js/frost/boardProducts'),
       SNFXExecutiveBoards: require('../public/js/executive-boards'),
-      SNFXTime: require('../public/utils/siteTime') }, () => '');
+      SNFXTime: require('../public/utils/siteTime') }, () => '', false);
 }
 
 async function main() {
+  check('board renderer uses canonical navigation for relocated and retained boards', () => {
+    const renderer = renderers({ activeTab: 'hub' });
+    const retained = new URL(renderer.boardUrl(boardFixture(), 'executive'));
+    assert.equal(retained.searchParams.get('frostTab'), 'hub');
+    assert.equal(retained.searchParams.get('frostBoard'), 'hub-one-on-one-prep');
+    assert.equal(retained.searchParams.get('frostView'), 'executive');
+    const relocated = new URL(renderer.boardUrl({
+      agent_key: 'grid', slug: 'openclaw-grid-presentation-boundary-watch',
+    }, 'history'));
+    assert.equal(relocated.searchParams.get('architectureTab'), 'risk-watch');
+    assert.equal(relocated.searchParams.get('architectureView'), 'history');
+    assert.equal(relocated.searchParams.has('frostBoard'), false);
+  });
   check('progress overview binds unique canonical identities and preserves evidence without invented values', () => {
     const markdown = '## SE progress overview - 2026-10-10\n\n' +
       '[Separate training source](https://example.test/training)\n\n' +

@@ -3,6 +3,19 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.132.0](https://github.com/snfx-johaver/Athena/compare/v5.131.5...v5.132.0) (2026-12-22)
+
+
+### Added
+
+* **social:** add integrated Reader and navigation ([#894](https://github.com/snfx-johaver/Athena/issues/894)) ([66a9ec7](https://github.com/snfx-johaver/Athena/commit/66a9ec7539653eb28a1b718cdf9830b0908322e4))
+
+
+### Fixed
+
+* **social:** correct reader release regressions ([#895](https://github.com/snfx-johaver/Athena/issues/895)) ([47b9c5d](https://github.com/snfx-johaver/Athena/commit/47b9c5df36e13860ba1547493d2e32143780f3f3))
+* **test:** provide board navigation globals to HUB fixture ([#896](https://github.com/snfx-johaver/Athena/issues/896)) ([4638c0d](https://github.com/snfx-johaver/Athena/commit/4638c0d7622256f261f40c7e330d2f8911f60389))
+
 ## [5.131.5](https://github.com/snfx-johaver/Athena/compare/v5.131.4...v5.131.5) (2026-12-22)
 
 
