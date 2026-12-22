@@ -83,6 +83,7 @@ ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS content_rich JSONB;
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS full_content_rich JSONB;
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS fulltext_error TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS fulltext_attempt_at TIMESTAMPTZ;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS fulltext_source_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS author_name TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS author_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS discussion_url TEXT NOT NULL DEFAULT '';

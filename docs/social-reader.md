@@ -78,7 +78,12 @@ publisher extraction without deleting previously fetched content. `on_demand`
 allows `POST /entries/:id/full-text`. `always` also uses that same guarded
 extractor during explicit feed refresh and the existing refresh worker;
 per-entry `fulltext_error` and `fulltext_attempt_at` report failures. Existing
-feed `autoRefresh` still determines whether the worker refreshes it.
+feed `autoRefresh` still determines whether the worker refreshes it. A refresh
+attempts at most four pending articles within a 20-second budget, with a
+six-second per-article deadline and at most two publisher extractions running
+per process. Completed unchanged articles are reused. Failed extractions are
+eligible for retry after one hour; unattempted entries remain pending for a
+later refresh. Changing a publisher URL makes its article eligible again.
 
 `POST /entries/save-url` accepts `{ "url": "https://..." }`. It deduplicates
 per account and returns `{ state: "extracted" | "failed", entry }`; failure
@@ -102,8 +107,17 @@ PATCH accepts a required `revision` and changed `body` and/or `color`; DELETE
 requires `revision`. Both enforce ownership and reject revision conflicts.
 `anchor_stale` reports mismatches while retaining the original anchor.
 
+For offline retries, `POST /entries/:id/read`, `POST /entries/:id/state` and
+annotation PATCH/DELETE accept an optional `X-Reader-Operation` UUID header.
+The same account, operation ID, method, route and JSON payload return the
+original committed status and body, including after a later deletion; reuse
+for a different request returns 409. Failed mutations do not leave receipts.
+Without the header, existing revision-guarded behavior is unchanged.
+
 `GET /commonplace` searches story annotations and existing book notes with
-`search`, `limit` (1-100), and `offset`; `next_offset` enables pagination.
+`search`, `source` (`story` or `book`), `kind` (`bookmark`, `highlight`, or
+`note`), `source_id` (owned story or book UUID), `limit` (1-100), and `offset`;
+`next_offset` enables pagination. Export accepts the same filters.
 Rows include source, title, source ID, chapter/title when applicable, anchor,
 kind, body, quote, revision and stale state. It reads only each referenced book
 chapter, not complete libraries. `GET /commonplace/export?format=json` or

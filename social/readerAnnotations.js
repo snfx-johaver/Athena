@@ -5,6 +5,7 @@ const { createHash } = require('node:crypto');
 const { entryContent } = require('./readerRich');
 const { bookContent, validAnchor } = require('./readerLibrary');
 const editions = require('./readerEditions');
+const { withReaderReceipt } = require('./readerReceipt');
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const colors = ['yellow', 'green', 'blue', 'pink', 'purple', 'orange'];
@@ -115,7 +116,7 @@ function createReaderAnnotationRouter({ getPool, getUser }) {
       throw failure(400, 'Invalid annotation update.');
     }
     const user = await getUser(req.session);
-    const result = await editions.transaction(getPool(), user.id, async client => {
+    const result = await withReaderReceipt({ pool: getPool(), userId: user.id, req }, async client => {
       const entry = await ownedEntry(client, req.params.id, user.id, true);
       const current = await client.query('SELECT * FROM reader_story_annotations WHERE id = $1 AND entry_id = $2 AND deleted_at IS NULL',
         [req.params.annotationId, entry.id]);
@@ -125,15 +126,15 @@ function createReaderAnnotationRouter({ getPool, getUser }) {
         WHERE id = $1 AND entry_id = $2 AND revision = $3 AND deleted_at IS NULL RETURNING *`,
       [req.params.annotationId, entry.id, revision, body ?? null, color ?? null]);
       if (!saved.rows.length) throw failure(409, 'Story annotation changed on another device.');
-      return safeAnnotation(saved.rows[0], entryContent(entry));
+      return { status: 200, body: safeAnnotation(saved.rows[0], entryContent(entry)) };
     });
-    res.json(result);
+    res.status(result.status).json(result.body);
   }));
   router.delete('/entries/:id/annotations/:annotationId', handle(async (req, res) => {
     if (!uuid.test(req.params.id) || !uuid.test(req.params.annotationId)
         || !Number.isInteger(req.body?.revision) || req.body.revision < 0) throw failure(400, 'Invalid annotation deletion.');
     const user = await getUser(req.session);
-    const result = await editions.transaction(getPool(), user.id, async client => {
+    const result = await withReaderReceipt({ pool: getPool(), userId: user.id, req }, async client => {
       const entry = await ownedEntry(client, req.params.id, user.id, true);
       const existing = await client.query('SELECT id FROM reader_story_annotations WHERE id = $1 AND entry_id = $2 AND deleted_at IS NULL',
         [req.params.annotationId, entry.id]);
@@ -142,16 +143,22 @@ function createReaderAnnotationRouter({ getPool, getUser }) {
         WHERE id = $1 AND entry_id = $2 AND revision = $3 AND deleted_at IS NULL RETURNING id`,
         [req.params.annotationId, entry.id, req.body.revision]);
       if (!deleted.rows.length) throw failure(409, 'Story annotation changed on another device.');
-      return deleted.rows[0];
+      return { status: 200, body: deleted.rows[0] };
     });
-    res.json(result);
+    res.status(result.status).json(result.body);
   }));
 
   async function commonplace(req, userId) {
     const search = req.query.search ?? '';
+    const source = req.query.source ?? '';
+    const kind = req.query.kind ?? '';
+    const sourceId = req.query.source_id ?? '';
     const limit = req.query.limit === undefined ? 50 : Number(req.query.limit);
     const offset = req.query.offset === undefined ? 0 : Number(req.query.offset);
-    if (typeof search !== 'string' || search.length > 200 || !Number.isInteger(limit) || limit < 1 || limit > 100
+    if (typeof search !== 'string' || search.length > 200 || !['', 'story', 'book'].includes(source)
+        || !['', 'bookmark', 'highlight', 'note'].includes(kind)
+        || typeof sourceId !== 'string' || sourceId !== '' && !uuid.test(sourceId)
+        || !Number.isInteger(limit) || limit < 1 || limit > 100
         || !Number.isInteger(offset) || offset < 0 || offset > 1000000) throw failure(400, 'Invalid Commonplace query.');
     const result = await getPool().query(`WITH notes AS (
       SELECT 'story'::text AS source, n.id, e.id AS source_id, e.title, f.title AS source_title, e.url,
@@ -164,8 +171,10 @@ function createReaderAnnotationRouter({ getPool, getUser }) {
         n.annotation_kind, n.body, n.quote, ''::text, n.anchor, n.revision, n.created_at,
         ''::text, ''::text, NULL::jsonb, NULL::jsonb, NULL::text, b.chapters -> n.chapter
       FROM reader_book_notes n JOIN reader_books b ON b.id = n.book_id WHERE b.user_id = $1
-    ) SELECT * FROM notes WHERE $2 = '' OR position(lower($2) in lower(title || ' ' || source_title || ' ' || body || ' ' || quote)) > 0
-      ORDER BY created_at DESC, id DESC, source LIMIT $3 OFFSET $4`, [userId, search, limit + 1, offset]);
+    ) SELECT * FROM notes WHERE ($2 = '' OR position(lower($2) in lower(title || ' ' || source_title || ' ' || body || ' ' || quote)) > 0)
+      AND ($3 = '' OR source = $3) AND ($4 = '' OR kind = $4)
+      AND ($5 = '' OR source_id::text = lower($5))
+      ORDER BY created_at DESC, id DESC, source LIMIT $6 OFFSET $7`, [userId, search, source, kind, sourceId, limit + 1, offset]);
     const hasMore = result.rows.length > limit;
     const items = result.rows.slice(0, limit).map(row => {
       const { content, full_content, content_rich, full_content_rich, fulltext_policy, chapter_data, ...safe } = row;
@@ -186,7 +195,8 @@ function createReaderAnnotationRouter({ getPool, getUser }) {
     const items = [];
     let offset = 0, bytes = 0;
     do {
-      const page = await commonplace({ query: { search: req.query.search, limit: 100, offset } }, user.id);
+      const page = await commonplace({ query: { search: req.query.search, source: req.query.source,
+        kind: req.query.kind, source_id: req.query.source_id, limit: 100, offset } }, user.id);
       for (const item of page.items) {
         items.push(item);
         bytes += Buffer.byteLength(JSON.stringify(item));

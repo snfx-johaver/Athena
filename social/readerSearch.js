@@ -2,7 +2,7 @@
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const failure = (status, message) => Object.assign(new Error(message), { status });
-const entryVector = "to_tsvector('simple'::regconfig, e.title || ' ' || e.content || ' ' || e.full_content)";
+const entryVector = "to_tsvector('simple'::regconfig, e.title || ' ' || e.content || ' ' || CASE WHEN f.fulltext_policy = 'rss_only' THEN '' ELSE e.full_content END)";
 const feedVector = "to_tsvector('simple'::regconfig, f.title)";
 
 function searchOptions(query, now = Date.now()) {
@@ -121,6 +121,7 @@ async function findEntries(pool, userId, query) {
         SELECT sourced.id FROM reader_feeds source JOIN reader_entries sourced ON sourced.feed_id = source.id
         WHERE source.user_id = $1 AND to_tsvector('simple'::regconfig, source.title) @@ ${q}
       )`);
+      conditions.push(`(${entryVector} @@ ${q} OR ${feedVector} @@ ${q})`);
       ranks.push(`ts_rank(${entryVector}, ${q}) + ts_rank(${feedVector}, ${q})`);
     }
     rank = `${ranks.join(' + ')} DESC, `;

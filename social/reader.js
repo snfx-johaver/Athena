@@ -20,12 +20,16 @@ const editions = require('./readerEditions');
 const { createReaderMediaRouter } = require('./readerMedia');
 const { discoverSource } = require('./readerDiscovery');
 const { findEntries } = require('./readerSearch');
+const { withReaderReceipt } = require('./readerReceipt');
 const podcast = require('./readerPodcast');
 const siteTime = require('../public/utils/siteTime');
 const { normalizeBrowserTaskUrl, isPrivateIp } = require('../lib/browserTaskUrl');
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_ENTRIES = 100;
+const MAX_ACTIVE_ARTICLES = 2;
+const ALWAYS_ARTICLE_LIMIT = 4;
+let activePublisherRequests = 0;
 const MAX_OPML_BYTES = 256 * 1024;
 const MAX_OPML_FEEDS = 100;
 const MAX_AUDIO_BYTES = 256 * 1024 * 1024;
@@ -288,10 +292,13 @@ async function fetchFeed(raw, options = {}) {
 }
 
 async function fetchArticle(raw, { resourceOpener = openPublicResource, signal } = {}) {
-  const resource = await resourceOpener(raw, {
-    signal, headers: { Accept: 'text/html, application/xhtml+xml' },
-  });
+  if (activePublisherRequests >= MAX_ACTIVE_ARTICLES) throw failure(429, 'Publisher text extraction is busy.');
+  activePublisherRequests++;
   try {
+    const resource = await resourceOpener(raw, {
+      signal, headers: { Accept: 'text/html, application/xhtml+xml' },
+    });
+    try {
     const upstream = resource.response;
     if (!upstream.ok) {
       await upstream.body?.cancel();
@@ -318,7 +325,8 @@ async function fetchArticle(raw, { resourceOpener = openPublicResource, signal }
     const metadata = extractMetadata(page, base);
     metadata.author_name = text(metadata.author_name, 500);
     return { content, rich: richArticle(markup, base), title: extractTitle(markup) || extractTitle(page), metadata };
-  } finally { await resource.close(); }
+    } finally { await resource.close(); }
+  } finally { activePublisherRequests--; }
 }
 
 async function storeFetchedArticle(pool, userId, entryId, url, article, { signal, always = false, active = () => true } = {}) {
@@ -326,7 +334,7 @@ async function storeFetchedArticle(pool, userId, entryId, url, article, { signal
   signal?.throwIfAborted();
   if (!active()) throw new Error('Reader refresh stopped.');
   const saved = await pool.query(`UPDATE reader_entries e
-    SET full_content = $3, full_content_rich = $4::jsonb, fulltext_error = '', fulltext_attempt_at = NOW(),
+    SET full_content = $3, full_content_rich = $4::jsonb, fulltext_error = '', fulltext_attempt_at = NOW(), fulltext_source_url = $5,
       author_name = COALESCE(NULLIF($6, ''), e.author_name),
       author_url = COALESCE(NULLIF($7, ''), e.author_url),
       discussion_url = COALESCE(NULLIF($8, ''), e.discussion_url)
@@ -343,30 +351,41 @@ async function fetchAndStoreArticle(pool, userId, entryId, url, options = {}) {
   return storeFetchedArticle(pool, userId, entryId, url, article, options);
 }
 
-async function populateAlwaysArticles(pool, userId, feedId, keys, { resourceOpener, signal, active = () => true } = {}) {
+async function populateAlwaysArticles(pool, userId, feedId, { resourceOpener, signal, active = () => true } = {}) {
   const entries = await pool.query(`SELECT e.id, e.url FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
     WHERE f.id = $1 AND f.user_id = $2 AND f.fulltext_policy = 'always' AND f.source_type = 'feed'
-      AND e.entry_key = ANY($3::text[]) AND e.url <> '' AND e.media_kind = 'article' ORDER BY e.id`,
-  [feedId, userId, keys]);
-  let failures = 0;
+      AND e.url <> '' AND e.media_kind = 'article'
+      AND (e.full_content = '' OR (e.fulltext_source_url <> '' AND e.fulltext_source_url <> e.url))
+      AND (e.fulltext_error = '' OR e.fulltext_attempt_at < NOW() - INTERVAL '1 hour')
+    ORDER BY e.fulltext_attempt_at ASC NULLS FIRST, e.created_at, e.id LIMIT $3`,
+  [feedId, userId, ALWAYS_ARTICLE_LIMIT]);
+  const budget = AbortSignal.timeout(20000);
+  let failures = 0, attempted = 0;
   for (const entry of entries.rows) {
     if (!active()) throw new Error('Reader refresh stopped.');
     signal?.throwIfAborted();
+    if (budget.aborted) break;
+    const timeout = AbortSignal.timeout(6000);
+    const requestSignal = AbortSignal.any([budget, timeout, ...(signal ? [signal] : [])]);
     let article;
-    try { article = await fetchArticle(entry.url, { resourceOpener, signal }); }
+    try {
+      attempted++;
+      article = await fetchArticle(entry.url, { resourceOpener, signal: requestSignal });
+    }
     catch (error) {
       if (!active() || signal?.aborted) throw error;
+      if (error.status === 429) { attempted--; break; }
       failures++;
       console.error('[Reader] Publisher extraction failed:', error.status ? error.message : 'internal error');
       await pool.query(`UPDATE reader_entries e SET fulltext_error = $4, fulltext_attempt_at = NOW()
         FROM reader_feeds f WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2
           AND e.url = $3 AND f.fulltext_policy = 'always'`,
-      [entry.id, userId, entry.url, error.status ? error.message : 'Publisher extraction failed.']);
+      [entry.id, userId, entry.url, requestSignal.aborted ? 'Publisher extraction timed out.' : error.status ? error.message : 'Publisher extraction failed.']);
       continue;
     }
-    await storeFetchedArticle(pool, userId, entry.id, entry.url, article, { signal, active, always: true });
+    await storeFetchedArticle(pool, userId, entry.id, entry.url, article, { signal: requestSignal, active, always: true });
   }
-  return { attempted: entries.rows.length, failures };
+  return { attempted, failures };
 }
 
 async function saveFeed(pool, userId, feed, { feedId, folder = '', kind, active = () => true } = {}) {
@@ -408,6 +427,7 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', kind, active 
       if (inserted.rows.length && entry.audio && arrival === 'up_next') insertedAudio.push(inserted.rows[0]);
       if (inserted.rows.length && entry.audio && arrival === 'new' && initial) initialNew.push(inserted.rows[0]);
       if (!inserted.rows.length) await client.query(`UPDATE reader_entries SET title = $3, url = $4, content = $5,
+        fulltext_source_url = CASE WHEN full_content <> '' AND fulltext_source_url = '' THEN url ELSE fulltext_source_url END,
         published_at = $6, audio_url = $7, image_url = $8, media_kind = $9,
         author_name = $10, author_url = $11, discussion_url = $12, content_rich = $13::jsonb WHERE feed_id = $1 AND entry_key = $2`,
       [...params.slice(0, 9), ...params.slice(10)]);
@@ -476,7 +496,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     res.set({ 'Cache-Control': 'no-store, private', Vary: 'Cookie' });
     next();
   });
-  router.use('/media', createReaderMediaRouter({ getPool, getUser, resourceOpener, getTubeQrReadiness }));
+  router.use('/media', createReaderMediaRouter({ getPool, getUser, getAi, resourceOpener, getTubeQrReadiness }));
   const handle = fn => (req, res) => Promise.resolve().then(() => fn(req, res)).catch(error => {
     console.error('[Reader] Request failed:', error.status ? error.message : 'internal error');
     res.status(error.status || 500).json({ error: error.status ? error.message : 'Reader request failed.' });
@@ -1164,7 +1184,8 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   router.get('/podcasts/queue', handle(async (req, res) => {
     const user = await getUser(req.session);
     const snapshot = await editions.transaction(getPool(), user.id, async client => {
-      const result = await client.query(`SELECT e.id, e.feed_id, e.title, e.content, e.full_content, e.published_at, e.created_at,
+      const result = await client.query(`SELECT e.id, e.feed_id, e.title, e.content,
+      CASE WHEN f.fulltext_policy = 'rss_only' THEN '' ELSE e.full_content END AS full_content, e.published_at, e.created_at,
       e.media_kind, (e.image_url <> '') AS has_image, (e.audio_url <> '') AS has_audio,
       e.audio_position, e.audio_revision, f.title AS feed_title
       FROM reader_podcast_queue q JOIN reader_entries e ON e.id = q.entry_id
@@ -1243,7 +1264,8 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   }));
   router.get('/podcasts/new', handle(async (req, res) => {
     const user = await getUser(req.session);
-    const result = await getPool().query(`SELECT e.id, e.feed_id, e.title, e.content, e.full_content, e.published_at,
+    const result = await getPool().query(`SELECT e.id, e.feed_id, e.title, e.content,
+      CASE WHEN f.fulltext_policy = 'rss_only' THEN '' ELSE e.full_content END AS full_content, e.published_at,
       e.created_at, e.media_kind, (e.image_url <> '') AS has_image, e.audio_position, e.audio_revision, f.title AS feed_title
       FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
       WHERE f.user_id = $1 AND e.audio_url <> '' AND e.podcast_state = 'new'
@@ -1413,8 +1435,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     const onClose = () => { if (!res.writableEnded) controller.abort(); };
     res.on('close', onClose);
     try {
-      const fulltext = await populateAlwaysArticles(getPool(), user.id, id, feed.entries.map(entry => entry.key),
-        { resourceOpener, signal: controller.signal });
+      const fulltext = await populateAlwaysArticles(getPool(), user.id, id, { resourceOpener, signal: controller.signal });
       const saved = await getPool().query('SELECT kind, kind_source, fulltext_policy FROM reader_feeds WHERE id = $1 AND user_id = $2', [id, user.id]);
       res.json({ id, title: feed.title, imported: feed.entries.length, fulltext, ...saved.rows[0] });
     } finally { res.off('close', onClose); }
@@ -1541,18 +1562,21 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     if (!uuid.test(req.params.id) || typeof req.body?.read !== 'boolean'
         || revision !== undefined && (!Number.isInteger(revision) || revision < 0)) throw failure(400, 'Invalid entry.');
     const user = await getUser(req.session);
-    const result = await getPool().query(`UPDATE reader_entries e SET is_read = $3,
+    const outcome = await withReaderReceipt({ pool: getPool(), userId: user.id, req }, async client => {
+      const result = await client.query(`UPDATE reader_entries e SET is_read = $3,
       read_at = CASE WHEN NOT $3 THEN NULL WHEN NOT e.is_read THEN NOW() ELSE e.read_at END,
       revision = e.revision + 1 FROM reader_feeds f
       WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2 AND ($4::integer IS NULL OR e.revision = $4)
       RETURNING e.id, e.revision`, [req.params.id, user.id, req.body.read, revision ?? null]);
-    if (!result.rows.length) {
-      const current = await getPool().query(`SELECT e.id FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
-        WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
-      if (!current.rows.length) throw failure(404, 'Entry not found.');
-      throw failure(409, 'Story state changed on another device. Reload before saving.');
-    }
-    res.json({ id: result.rows[0].id, read: req.body.read, revision: result.rows[0].revision });
+      if (!result.rows.length) {
+        const current = await client.query(`SELECT e.id FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
+          WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
+        if (!current.rows.length) throw failure(404, 'Entry not found.');
+        throw failure(409, 'Story state changed on another device. Reload before saving.');
+      }
+      return { status: 200, body: { id: result.rows[0].id, read: req.body.read, revision: result.rows[0].revision } };
+    });
+    res.status(outcome.status).json(outcome.body);
   }));
   router.post('/entries/:id/state', handle(async (req, res) => {
     const { saved, progress, revision, position, device } = req.body || {};
@@ -1565,10 +1589,8 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       throw failure(400, 'Invalid entry state.');
     }
     const user = await getUser(req.session);
-    if (position !== undefined) {
-      const client = await getPool().connect();
-      try {
-        await client.query('BEGIN');
+    const outcome = await withReaderReceipt({ pool: getPool(), userId: user.id, req }, async client => {
+      if (position !== undefined) {
         const selected = await client.query(`SELECT e.id, e.content, e.full_content, e.content_rich, e.full_content_rich, e.revision, f.fulltext_policy FROM reader_entries e
           JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2 FOR UPDATE OF e`,
         [req.params.id, user.id]);
@@ -1586,14 +1608,9 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
         [req.params.id, saved ?? null, progress ?? null, JSON.stringify({
           paragraph_id: position.paragraph_id, offset: position.offset, content_revision: position.content_revision,
         }), device || '']);
-        await client.query('COMMIT');
-        return res.json(result.rows[0]);
-      } catch (error) {
-        await client.query('ROLLBACK');
-        throw error;
-      } finally { client.release(); }
-    }
-    const result = await getPool().query(`UPDATE reader_entries e
+        return { status: 200, body: result.rows[0] };
+      }
+      const result = await client.query(`UPDATE reader_entries e
       SET is_saved = COALESCE($3, e.is_saved), progress = COALESCE($4, e.progress), revision = e.revision + 1,
         reading_position = CASE WHEN $4::real IS NULL THEN e.reading_position ELSE NULL END,
         position_updated_at = CASE WHEN $4::real IS NULL THEN e.position_updated_at ELSE NULL END,
@@ -1601,13 +1618,15 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       FROM reader_feeds f WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2
         AND ($5::integer IS NULL OR e.revision = $5)
       RETURNING e.id, e.is_saved, e.progress, e.revision`, [req.params.id, user.id, saved ?? null, progress ?? null, revision ?? null]);
-    if (!result.rows.length) {
-      const current = await getPool().query(`SELECT e.id FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
-        WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
-      if (!current.rows.length) throw failure(404, 'Entry not found.');
-      throw failure(409, 'Story state changed on another device. Reload before saving.');
-    }
-    res.json(result.rows[0]);
+      if (!result.rows.length) {
+        const current = await client.query(`SELECT e.id FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
+          WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
+        if (!current.rows.length) throw failure(404, 'Entry not found.');
+        throw failure(409, 'Story state changed on another device. Reload before saving.');
+      }
+      return { status: 200, body: result.rows[0] };
+    });
+    res.status(outcome.status).json(outcome.body);
   }));
   router.delete('/feeds/:id', handle(async (req, res) => {
     if (!uuid.test(req.params.id)) throw failure(400, 'Invalid feed.');

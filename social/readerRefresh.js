@@ -19,8 +19,7 @@ async function refreshDueFeeds({ pool, fetcher = fetchFeed, resourceOpener, acti
       const fetched = await fetcher(feed.url, { signal });
       if (!active()) throw new Error('Reader refresh stopped.');
       await saveFeed(pool, feed.user_id, fetched, { feedId: feed.id, active });
-      await populateAlwaysArticles(pool, feed.user_id, feed.id, fetched.entries.map(entry => entry.key),
-        { resourceOpener, active, signal });
+      await populateAlwaysArticles(pool, feed.user_id, feed.id, { resourceOpener, active, signal });
     } catch (error) {
       if (!active()) {
         await pool.query('UPDATE reader_feeds SET last_attempt_at = NULL WHERE id = $1 AND last_attempt_at = $2',
