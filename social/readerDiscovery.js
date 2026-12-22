@@ -24,10 +24,11 @@ async function discoverSource(raw, { opener, parseFeed }) {
   if (typeof raw !== 'string' || raw.length > 2048) throw fail(400, 'Enter a source URL.');
   const signal = AbortSignal.timeout(15000);
   async function load(url) {
-    const opened = await opener(url, { signal,
-      headers: { Accept: 'application/atom+xml, application/rss+xml, application/feed+json, application/xml, text/xml, application/json, text/html' } });
-    const { response, close } = opened;
+    let opened;
     try {
+      opened = await opener(url, { signal,
+        headers: { Accept: 'application/atom+xml, application/rss+xml, application/feed+json, application/xml, text/xml, application/json, text/html' } });
+      const { response } = opened;
       if (!response.ok) {
         await response.body?.cancel();
         throw fail(502, `Source returned HTTP ${response.status}.`);
@@ -40,7 +41,11 @@ async function discoverSource(raw, { opener, parseFeed }) {
         chunks.push(chunk);
       }
       return { raw: Buffer.concat(chunks).toString('utf8'), url: opened.url || url };
-    } finally { await close(); }
+    } catch (error) {
+      if (signal.aborted) throw fail(504, 'Source discovery timed out.');
+      if (error.status) throw error;
+      throw fail(502, 'The publisher could not be reached. Check the URL and try again.');
+    } finally { if (opened) await opened.close(); }
   }
   let first;
   try { first = await load(providerUrl(raw)); }
@@ -54,7 +59,10 @@ async function discoverSource(raw, { opener, parseFeed }) {
   } catch (error) {
     if (error.status !== 422) throw error;
   }
-  const candidates = [];
+  const candidates = new Set();
+  const addCandidate = url => {
+    if (url.length <= 2048 && candidates.size < MAX_CANDIDATES) candidates.add(url);
+  };
   sanitize(first.raw, {
     allowedTags: ['link', 'meta'],
     allowedAttributes: { link: ['rel', 'href', 'type'], meta: ['itemprop', 'content'] },
@@ -65,7 +73,7 @@ async function discoverSource(raw, { opener, parseFeed }) {
             && attrs.href) {
           try {
             const url = new URL(attrs.href, first.url);
-            if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) candidates.push(url.href);
+            if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) addCandidate(url.href);
           } catch { /* Invalid publisher link. */ }
         }
         return { tagName, attribs: attrs };
@@ -75,14 +83,14 @@ async function discoverSource(raw, { opener, parseFeed }) {
         if ((host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com')
             && /^\/(?:@[^/]+|c\/[^/]+|user\/[^/]+)\/?$/.test(new URL(first.url).pathname)
             && attrs.itemprop === 'channelId' && /^UC[A-Za-z0-9_-]{22}$/.test(attrs.content || '')) {
-          candidates.push(`https://www.youtube.com/feeds/videos.xml?channel_id=${attrs.content}`);
+          addCandidate(`https://www.youtube.com/feeds/videos.xml?channel_id=${attrs.content}`);
         }
         return { tagName, attribs: attrs };
       },
     },
   });
   const feeds = [];
-  for (const candidate of [...new Set(candidates)].slice(0, MAX_CANDIDATES)) {
+  for (const candidate of candidates) {
     try {
       const loaded = await load(candidate);
       const feed = parseFeed(loaded.raw, loaded.url);

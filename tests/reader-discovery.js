@@ -37,6 +37,9 @@ async function main() {
   assert.equal((await discoverSource('https://site.example/atom', options)).feeds[0].title, 'Atom');
   routes.set('https://site.example/empty', { body: '<html><body>No feed</body></html>' });
   await assert.rejects(discoverSource('https://site.example/empty', options), /No accessible/);
+  await assert.rejects(discoverSource('https://site.example/failure', {
+    opener: async () => { throw new Error('DNS unavailable'); }, parseFeed,
+  }), /publisher could not be reached/);
   routes.set('https://site.example/bad', { body: '<link rel="alternate" type="application/rss+xml" href="http://127.0.0.1/feed">' });
   const checked = async url => {
     if (url.startsWith('http://127.0.0.1')) throw Object.assign(new Error('private'), { status: 400 });
