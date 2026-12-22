@@ -57,6 +57,7 @@ async function heartSectionContract() {
     append(...nodes) { this.children.push(...nodes); }
     replaceChildren(...nodes) { this.children = nodes; }
     setAttribute() {}
+    addEventListener() {}
     removeAttribute() {}
     scrollIntoView() { this.scrolled = true; }
     querySelector(selector) {
@@ -98,6 +99,7 @@ async function heartSectionContract() {
   doc.querySelector = () => null;
   const win = {
     SNFXAuthenticated: true, navigator: { onLine: true },
+    mountRelocatedBoard(panel, id) { this.lastBoard = { panel, id }; },
     location: { href: 'https://athena.example.test/?frostTab=hearth&frostBoard=openclaw-hearth-presentation-household-pulse#old-boards',
       search: '?frostTab=hearth&frostBoard=openclaw-hearth-presentation-household-pulse' },
     history: { replaceState(_state, _title, url) { replaced = new URL(url); } },
@@ -127,6 +129,11 @@ async function heartSectionContract() {
   assert.match(controller.open().error, /Home Automation is disabled/);
   win.SNFXProductModules['home-automation'].enabled = true;
   assert.equal(controller.open().ok, true, 'Re-enabling Home restores the retained section');
+  assert.equal(controller.open('wellbeing', 'history').ok, true);
+  assert.equal(win.lastBoard.id, 'wellbeing');
+  assert.equal(replaced.searchParams.get('heartView'), 'wellbeing');
+  assert.equal(replaced.searchParams.get('heartBoardView'), 'history');
+  assert.equal(controller.open('unknown').ok, false);
   win.SNFXAuthenticated = false;
   controller.sync();
   assert.equal(host.children.length, 0, 'Logout removes the private household DOM');

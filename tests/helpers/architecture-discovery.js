@@ -743,7 +743,7 @@ module.exports = async function architectureDiscoveryContracts() {
   await check('browser refuses mixed revisions rather than combining unrelated snapshots', async () => {
     const file = path.join(__dirname, '..', '..', 'public', 'apps', 'architecture', 'architecture.js');
     const source = fs.readFileSync(file, 'utf8');
-    const window = {};
+    const window = { addEventListener() {} };
     vm.runInNewContext(source.replace(/\}\)\(\);\s*$/, 'window.test = { sectionSnapshot }; })();'), { window });
     const good = { revision: 'a', topology: { revision: 'a', tabs: [{ revision: 'a' }] } };
     assert.equal(window.test.sectionSnapshot(good).status, good);
