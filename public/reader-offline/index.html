@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Athena Reader offline</title>
+  <link rel="stylesheet" href="/reader-offline/offline.css">
+</head>
+<body>
+  <main>
+    <header><div><h1>Reader</h1><p>Your saved offline copies</p></div><a href="/?socialView=reader#social">Back to Athena</a></header>
+    <p>These copies are stored on this browser profile and can be read by anyone using it. Sync changes in Athena after reconnecting.</p>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div class="layout"><aside><div id="items"></div><button id="clear" type="button">Remove offline copies</button></aside>
+      <article id="content"><p>Choose an offline story or book.</p></article></div>
+  </main>
+  <script src="/reader-offline/storage.js"></script>
+  <script src="/reader-offline/offline.js"></script>
+</body>
+</html>

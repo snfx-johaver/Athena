@@ -51,6 +51,7 @@ async function migrate() {
   }
 
   await db.query(socialSchemaSection('USERS'));
+  await db.query(socialSchemaSection('READER'));
 
   await db.query(`
     CREATE TABLE IF NOT EXISTS social_accounts (

@@ -19,6 +19,70 @@ CREATE TABLE IF NOT EXISTS social_users (
 );
 -- <<< SOCIAL USERS END
 
+-- >>> SOCIAL READER BEGIN
+CREATE TABLE IF NOT EXISTS reader_feeds (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  url TEXT NOT NULL,
+  title TEXT NOT NULL,
+  folder TEXT NOT NULL DEFAULT '',
+  auto_refresh BOOLEAN NOT NULL DEFAULT false,
+  last_attempt_at TIMESTAMPTZ,
+  last_error TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, url)
+);
+CREATE TABLE IF NOT EXISTS reader_entries (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  feed_id UUID NOT NULL REFERENCES reader_feeds(id) ON DELETE CASCADE,
+  entry_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '',
+  published_at TIMESTAMPTZ,
+  is_read BOOLEAN NOT NULL DEFAULT false,
+  is_saved BOOLEAN NOT NULL DEFAULT false,
+  progress REAL NOT NULL DEFAULT 0 CHECK (progress >= 0 AND progress <= 1),
+  revision INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (feed_id, entry_key)
+);
+CREATE INDEX IF NOT EXISTS idx_reader_entries_feed ON reader_entries (feed_id, published_at DESC);
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS folder TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS auto_refresh BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ;
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS is_saved BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS progress REAL NOT NULL DEFAULT 0
+  CHECK (progress >= 0 AND progress <= 1);
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS reader_editions (
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  edition_date DATE NOT NULL,
+  entry_ids UUID[] NOT NULL,
+  PRIMARY KEY (user_id, edition_date)
+);
+CREATE TABLE IF NOT EXISTS reader_books (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  chapters JSONB NOT NULL,
+  chapter INTEGER NOT NULL DEFAULT 0,
+  progress REAL NOT NULL DEFAULT 0 CHECK (progress >= 0 AND progress <= 1),
+  revision INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS reader_book_notes (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  book_id UUID NOT NULL REFERENCES reader_books(id) ON DELETE CASCADE,
+  chapter INTEGER NOT NULL,
+  progress REAL NOT NULL CHECK (progress >= 0 AND progress <= 1),
+  quote TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+-- <<< SOCIAL READER END
+
 -- >>> SOCIAL BLOG BEGIN
 CREATE TABLE IF NOT EXISTS blog_posts (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

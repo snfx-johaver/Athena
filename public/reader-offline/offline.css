@@ -1,0 +1,15 @@
+body { margin: 0; color: #292a29; background: #faf8f3; font: 1rem/1.5 system-ui, sans-serif; }
+main { max-width: 1200px; margin: auto; padding: 28px; }
+header, .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+header h1, article h2 { font: 600 2rem Georgia, serif; margin-bottom: 0; }
+a { color: #bf5847; }
+button, input { font: inherit; }
+button { cursor: pointer; border: 1px solid #e6e1d9; border-radius: 8px; padding: 9px; color: inherit; background: white; }
+button:disabled { opacity: .5; cursor: default; }
+.layout { display: grid; grid-template-columns: minmax(180px, 26%) 1fr; gap: 28px; }
+aside, article { min-width: 0; }
+aside button { width: 100%; margin-bottom: 8px; text-align: left; }
+.copy { white-space: pre-wrap; overflow-wrap: anywhere; font: 1.05rem/1.75 Georgia, serif; }
+.note { display: block; margin: 8px 0; overflow-wrap: anywhere; }
+label { display: block; margin: 15px 0; }
+@media (max-width: 760px) { .layout { grid-template-columns: 1fr; } main { padding: 18px; } }

@@ -1,8 +1,8 @@
 # AI writing assistant
 
 SNFX exposes one authenticated writing transformation endpoint:
-`POST /api/admin/writing/transform`. It uses the explicitly configured local
-llama-server OpenAI-compatible writing endpoint and served model identifier.
+`POST /api/admin/writing/transform`. It uses the configured local
+llama-server OpenAI-compatible endpoint and explicit served model identifier.
 Every catalogue and generation request requires loopback/private addressing
 (all DNS answers must qualify), rejects redirects, and never treats an explicit
 endpoint setting as proof of locality.
@@ -19,14 +19,15 @@ agent unless a native OpenClaw no-tools boundary is implemented and qualified.
 A dedicated safe native path is required to migrate this feature without
 weakening its current isolation.
 
-Configure **Writing service URL**, **Served model identifier**, and optional
-**Writing API key** in Administration's **AI & Voice → AI writing service**
-card. Use the service origin without `/v1` and the exact identifier returned by
-`/v1/models`. These values are instance settings, not committed deployment
-defaults; the optional key is encrypted in the private settings store. Private
-deployments may instead set `WRITING_BASE_URL`, `WRITING_MODEL`, and
+Configure **Served model identifier** in Administration's **AI & Voice → AI
+writing service** card using the exact identifier returned by `/v1/models`.
+With the writing URL empty, the assistant uses Athena's configured llama
+connection and its key. A separately configured **Writing service URL** takes
+precedence and uses only its own optional **Writing API key**; an unavailable
+separate service never falls back to another one. Use the origin without `/v1`.
+Private deployments may instead set `WRITING_BASE_URL`, `WRITING_MODEL`, and
 `WRITING_API_KEY`. A missing endpoint or model returns an explicit
-not-configured error; the former shared speech connection is not a fallback.
+not-configured error; an unmarked legacy speech connection is not used.
 The separate Local services card retains independent Whisper/XTTS settings. OpenAI speech
 credentials remain separate from the native OpenClaw provider account.
 Retired Direct chat, work-agent, Hermes and duplicated tool-policy editors
@@ -38,7 +39,7 @@ and Admin fields. The browser wrapper passes its global object into the shared
 factory so selection handling and CSRF headers work on every supported editor.
 Synchronous transport errors also restore the controls and show an error rather
 than leaving Replace disabled. The connection is configured already when the
-writing service origin and model are set and its catalogue contains that model.
+effective writing service and model are set and its catalogue contains that model.
 The client cannot override the server's saved model. The returned model identifier
 is shown after an edit rather than displaying a hard-coded model name.
 

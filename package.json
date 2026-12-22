@@ -57,7 +57,7 @@
     "test:ip": "node tests/trusted-ip.js && node tests/proxy-identity-probe.js",
     "test:origin": "node tests/ws-origin.js",
     "test:social-auth": "node tests/social-auth-boundary.js",
-    "test:insights": "node tests/social-insights.js && node tests/social-insights-admin.js && node tests/social-insights-http.js",
+    "test:insights": "node tests/social-insights.js && node tests/social-insights-admin.js && node tests/social-insights-http.js && node tests/social-reader.js",
     "test:social-oauth": "node tests/social-oauth-callback.js",
     "test:reconcile": "node tests/social-reconcile.js",
     "test:msauth": "node tests/microsoft-auth.js",
@@ -202,7 +202,8 @@
     "undici": "^7.30.5",
     "uuid": "^14.0.3",
     "ws": "^8.23.0",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "yauzl": "^3.4.0"
   },
   "overrides": {
     "cross-spawn": "https://codeload.github.com/moxystudio/node-cross-spawn/tar.gz/9bfd202a902078177b7e80d5eed4514ee6efc2d0",

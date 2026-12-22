@@ -96,7 +96,7 @@ async function testCanonicalSocialSchema() {
       assert.equal(queries[2], socialSchemaSection('USERS'));
       assert(queries.indexOf(socialSchemaSection('BLOG')) > queries.findIndex(sql => sql.includes('CREATE TABLE IF NOT EXISTS publish_logs')));
       assert(queries.indexOf(socialSchemaSection('BLOG UPGRADE')) > queries.indexOf(socialSchemaSection('BLOG')));
-      for (const table of ['social_accounts', 'social_posts', 'publish_logs']) {
+      for (const table of ['reader_feeds', 'reader_entries', 'reader_editions', 'reader_books', 'reader_book_notes', 'social_accounts', 'social_posts', 'publish_logs']) {
         assert.equal((await db.query('SELECT to_regclass($1)::text AS name', [table])).rows[0].name, table);
       }
       if (scenario !== 'central-first') {

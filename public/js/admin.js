@@ -4792,9 +4792,9 @@
       // `=== true` so an absent key loads as unchecked, matching the server's
       // migration default (see sttStreaming in /api/ai/config).
       document.getElementById('int-stt-streaming').checked = data.sttStreaming === true;
-      document.getElementById('int-localai-url').value = data.localaiUrl || '';
+      document.getElementById('int-localai-url').value = data.llamaUrl || data.localaiUrl || '';
       document.getElementById('int-localai-key').value = '';
-      document.getElementById('int-localai-key').placeholder = data.localaiKey || '(not set)';
+      document.getElementById('int-localai-key').placeholder = data.llamaKey || data.localaiKey || '(not set)';
       document.getElementById('int-writing-url').value = data.writingUrl || '';
       document.getElementById('int-writing-model').value = data.writingModel || '';
       document.getElementById('int-writing-key').value = '';

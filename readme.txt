@@ -1916,6 +1916,7 @@ snfx-online/
       style.css               Main site styles
       admin.css               Admin panel styles
       social-insights.css     Responsive, theme-aware social analytics dashboard
+      social-reader.css       Responsive reading pane and feed list
       media-executive.css     Strictly scoped main Media surfaces, charts and responsive controls
       executive-boards.css    Shared Council executive cards, charts and accessible action icons
       frost-home-automation-widgets.css Native Lights, Energy and Car presentation
@@ -1939,6 +1940,7 @@ snfx-online/
       media-processing.js     Explicit starts, active-only progress, stop and reviewed output
       media-batches.js        Shared bulk selection, queue/history and saved-policy controls
       social-insights.js      Social page navigation, reporting dashboard and Admin setup links
+      social-reader.js        Authenticated feed reader and manual refresh controls
       site-analytics.js       Existing GA4 reader views and qualified engagement events
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
       chat-history-state.js   Durable conversation resume and model-history reconstruction
@@ -2051,12 +2053,14 @@ snfx-online/
     openclaw-gateway.md       Measured gateway protocol and agent integration
     openclaw-searxng-plugin.md Official plugin activation, validation and rollback
     frost-command-center.md   How the three modes work, and how "off" is enforced
+    social-reader.md          Feed reader operation and current limitations
     releases/
       snfx-5.0-rollback.md    Two rollback levels, and which one answers which fault
 
   social/
     index.js                  Social module init
     router.js                 Social API routes (auth-gated)
+    reader.js                 Feed parsing, guarded fetching and user-scoped reader routes
     db.js                     PostgreSQL pool & schema migrations
     queue.js                  BullMQ worker (concurrency: 3)
     ws.js                     WebSocket handler (rate-limited)
@@ -2236,6 +2240,7 @@ snfx-online/
     social-insights.js        Offline provider contracts, identity cache, visuals and reader events
     social-insights-admin.js  Provider-isolated Admin report settings, failure controls and field help
     social-insights-http.js   Isolated actual-router auth, credential storage and masking controls
+    social-reader.js          Feed parsing, guarded fetch and per-user persistence controls
     social-runtime-honesty.js Concurrent user creation and unavailable Social data stay explicit
     social-reconcile.js       Boot reconciler behaviour
     frost-markdown-dos.js     Markdown renderer DoS guards

@@ -45,6 +45,18 @@ const {
 const rateLimit = require('express-rate-limit');
 
 const router = express.Router();
+let readerAi = null;
+let readerRefreshStatus = () => ({ available: false, error: 'Reader automatic refresh is not running.' });
+function configureReaderAi(value) {
+  if (!value || typeof value.transform !== 'function' || typeof value.errorResponse !== 'function') {
+    throw new TypeError('Reader AI integration required');
+  }
+  readerAi = value;
+}
+function configureReaderRefreshStatus(value) {
+  if (typeof value !== 'function') throw new TypeError('Reader refresh status required');
+  readerRefreshStatus = value;
+}
 const embeddingRuntime = {
   indexing: false,
   lastError: '',
@@ -80,6 +92,12 @@ const embeddingRebuildController = createRebuildController({
 // against /social/* kept refreshing its rolling 8h idle window and never
 // expired. API requests get 401, page requests get redirected. ---
 router.use(sessionGuard.requireAuthOrRedirect);
+router.use('/api/reader', require('./reader').createReaderRouter({
+  getPool,
+  getUser: session => getOrCreateSocialUser(session?.username),
+  getAi: () => readerAi,
+  getRefreshStatus: () => readerRefreshStatus(),
+}));
 
 // ---- Helper: get or create social user from session ----
 async function getOrCreateUser(session) {
@@ -1658,6 +1676,8 @@ router.get('/api/admin/queue-stats', async (req, res) => {
 module.exports = {
   router,
   configureEmbeddingIntegrations,
+  configureReaderAi,
+  configureReaderRefreshStatus,
   getProviders,
   loadSocialSettings,
   saveSocialSettings,

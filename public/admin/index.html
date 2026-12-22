@@ -813,6 +813,19 @@
             <p id="int-llama-connection" role="status" aria-live="polite">Effective connection has not been checked.</p>
             <button type="button" class="btn" id="int-llama-read">Read effective connection</button>
             <p class="form-hint">This check reads the effective connection; it does not change models or GPU state. Edit native provider settings in OpenClaw. Credentials stay server-side; model maintenance requires separate authorization.</p>
+            <div class="form-group">
+              <label for="int-localai-url">Athena llama-server URL</label>
+              <input type="text" id="int-localai-url" class="input" placeholder="http://model-server:8000" />
+              <small class="form-hint">Application-side llama connection for the model catalogue, writing and other local AI features. The native OpenClaw provider is configured separately. Speech servers have their own URLs below.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-localai-key">Athena llama-server API key</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="int-localai-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                <button type="button" class="btn-reveal" data-target="int-localai-key" title="Show/hide">👁️</button>
+              </div>
+              <small class="form-hint">Leave blank to keep the current key. Changing the endpoint clears its previous key.</small>
+            </div>
           </div>
 
           <!-- Voice (TTS/STT) Provider — independent of the chat/LLM provider above -->
@@ -873,12 +886,12 @@
             <div class="form-group">
               <label for="int-writing-url">Writing service URL</label>
               <input type="url" id="int-writing-url" class="input" placeholder="http://model-server:8000" />
-              <small class="form-hint">Use the service origin without <code>/v1</code>. This connection is independent of speech and <span data-assistant-name>Frost</span>'s agent configuration.</small>
+              <small class="form-hint">Leave empty to use Athena's configured llama connection, or enter a separate service origin without <code>/v1</code>.</small>
             </div>
             <div class="form-group">
               <label for="int-writing-model">Served model identifier</label>
               <input type="text" id="int-writing-model" class="input" placeholder="Exact model ID from /v1/models" />
-              <small class="form-hint">Enter the exact model ID or serving alias. There is no fixed model or automatic fallback; the server checks availability before generation.</small>
+              <small class="form-hint">Enter the exact served model ID or alias, including your 27B model if that is the one you want for Reader and writing. There is no automatic model fallback; the server checks availability before generation.</small>
             </div>
             <div class="form-group">
               <label for="int-writing-key">Writing API key (optional)</label>
@@ -886,26 +899,13 @@
                 <input type="password" id="int-writing-key" class="input" placeholder="(unchanged)" autocomplete="off" />
                 <button type="button" class="btn-reveal" data-target="int-writing-key" title="Show/hide">👁️</button>
               </div>
-              <small class="form-hint">Leave blank to preserve the current encrypted key.</small>
+              <small class="form-hint">For a separate writing service only. Leave blank to preserve its encrypted key; the shared llama connection uses its own key.</small>
             </div>
           </div>
           <div class="content-block" id="int-section-local" data-integration-section="voice">
             <h3>🏠 Local services — speech</h3>
-            <p class="block-desc">STT/TTS settings remain active for native spoken turns. Native reasoning models, tools and skills are configured in OpenClaw, not here. The writing editor has its own connection above.</p>
+            <p class="block-desc">STT/TTS settings remain active for native spoken turns. Native reasoning models, tools and skills are configured in OpenClaw, not here.</p>
             <div class="integration-status" id="int-localai-status"></div>
-            <div class="form-group">
-              <label for="int-localai-url">Speech model catalogue URL</label>
-              <input type="text" id="int-localai-url" class="input" placeholder="http://server-host:10000" />
-              <small class="form-hint">Local model catalogue used by the speech model selectors. Configure the writing editor separately above.</small>
-            </div>
-            <div class="form-group">
-              <label for="int-localai-key">Local service API key</label>
-              <div class="input-secret-wrap">
-                <input type="password" id="int-localai-key" class="input" placeholder="(unchanged)" autocomplete="off" />
-                <button type="button" class="btn-reveal" data-target="int-localai-key" title="Show/hide">👁️</button>
-              </div>
-              <small class="form-hint">Leave blank to keep current key unchanged.</small>
-            </div>
             <div class="form-group">
               <label for="int-stt-url">STT Base URL (Faster-Whisper)</label>
               <input type="text" id="int-stt-url" class="input" placeholder="http://server-host:10020" />
