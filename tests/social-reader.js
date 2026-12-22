@@ -4,6 +4,9 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const { PGlite } = require('@electric-sql/pglite');
 const { crc32 } = require('node:zlib');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { socialSchemaSection } = require('../migrate/socialSchema');
 const { parseFeed, parseOpml, exportOpml, fetchFeed, createReaderRouter } = require('../social/reader');
 const { parseEpub } = require('../social/readerEpub');
@@ -48,6 +51,27 @@ async function main() {
   assert.equal(json.entries[0].audio, 'https://example.com/episode.ogg');
   const audioAtom = parseFeed('<feed><entry><id>one</id><link rel="enclosure" type="audio/mpeg" href="/episode.mp3"/></entry></feed>', 'https://example.com/feed');
   assert.equal(audioAtom.entries[0].audio, 'https://example.com/episode.mp3');
+  for (const [markup, expected] of [
+    ['<media:thumbnail url="/picture.png"/>', 'https://example.com/picture.png'],
+    ['<media:group><media:thumbnail url="https://images.example/picture.jpg"/></media:group>', 'https://images.example/picture.jpg'],
+    ['<media:content medium="image" url="/hero.webp"/>', 'https://example.com/hero.webp'],
+    ['<enclosure type="image/jpeg" url="/photo.jpg"/>', 'https://example.com/photo.jpg'],
+    ['<description><![CDATA[<img src="/story.jpg?a=1&amp;b=2">]]></description>', 'https://example.com/story.jpg?a=1&b=2'],
+    ['<media:thumbnail url="javascript:alert(1)"/>', ''],
+    ['<description><![CDATA[<img src="data:image/svg+xml,bad">]]></description>', ''],
+    ['<media:thumbnail url="https://name:password@images.example/photo.jpg"/>', ''],
+  ]) {
+    const parsed = parseFeed(`<rss xmlns:media="http://search.yahoo.com/mrss/"><channel><item><guid>image</guid>${markup}</item></channel></rss>`, 'https://example.com/feed');
+    assert.equal(parsed.entries[0].image, expected, markup);
+  }
+  assert.equal(parseFeed('<feed><entry><id>art</id><link rel="enclosure" type="image/png" href="/atom.png"/></entry></feed>',
+    'https://example.com/feed').entries[0].image, 'https://example.com/atom.png');
+  const imageJson = image => parseFeed(JSON.stringify({ version: 'https://jsonfeed.org/version/1.1',
+    items: [{ id: 'art', ...image }] }), 'https://example.com/feed').entries[0].image;
+  assert.equal(imageJson({ image: '/json.png' }), 'https://example.com/json.png');
+  assert.equal(imageJson({ image: 'javascript:bad', banner_image: '/banner.jpg' }), 'https://example.com/banner.jpg');
+  assert.equal(imageJson({ content_html: '<img src="/html.png">' }), 'https://example.com/html.png');
+  rss.entries[0].image = 'https://images.example/picture.png';
   assert.throws(() => parseFeed('<!DOCTYPE rss><rss/>', 'https://example.com/feed'), /valid feed/);
   assert.throws(() => parseFeed('{oops', 'https://example.com/feed'), /valid JSON/);
   const opml = exportOpml([{ title: 'News & more', url: 'https://example.com/feed?a=1&b=2', folder: 'Work & life' }]);
@@ -110,6 +134,9 @@ async function main() {
   let audioRequests = 0, audioType = 'audio/mpeg', audioRange, audioGate, markStarted;
   let htmlRequests = 0, htmlClosed = 0, htmlType = 'text/html';
   let htmlBody = '<html><body><nav>Navigation</nav><article><h1>Full story</h1><p>Hello from publisher.</p><script>unsafe()</script></article></body></html>';
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=', 'base64');
+  let imageBody = png, imageType = 'image/png', imageStatus = 200, imageRequests = 0, imageClosed = 0;
+  let imageGate, imageStarted;
   const ai = { async transform(input) { aiCalls.push(input); return { text: 'AI result', model: 'fixture-27b' }; },
     errorResponse: () => ({ status: 502, error: 'AI unavailable' }) };
   const app = express();
@@ -130,6 +157,13 @@ async function main() {
         return embeddingInvalid ? [0, 0] : input.startsWith('First') ? [1, 0] : [0.8, 0.6];
       } } : null,
     resourceOpener: async (url, options) => {
+      if (options.headers.Accept.includes('image/jpeg')) {
+        assert.equal(url, 'https://images.example/picture.png');
+        imageRequests++;
+        if (imageGate) { imageStarted(); await imageGate; }
+        return { response: new Response(imageBody, { status: imageStatus, headers: { 'content-type': imageType } }),
+          close: async () => { imageClosed++; } };
+      }
       if (options.headers.Accept.includes('text/html')) {
         assert.equal(url, 'https://example.com/story');
         htmlRequests++;
@@ -145,6 +179,8 @@ async function main() {
         headers: { 'content-type': audioType, ...(audioRange ? { 'content-range': 'bytes 0-4/5' } : {}) } }),
       close: async () => {} };
     } }));
+  app.use('/social/api/reader-safe', createReaderRouter({ getPool: () => pool,
+    getUser: async session => ({ id: session.username === 'alice' ? alice : bob }) }));
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}/social/api/reader`;
   const request = (path, method = 'GET', body, csrf = true) => fetch(base + path, { method,
@@ -162,6 +198,44 @@ async function main() {
     const entry = (await (await request('/entries')).json()).entries[0];
     assert.equal(entry.title, 'First');
     assert.equal(entry.folder, 'News');
+    assert.equal(entry.has_image, true);
+    assert.equal(entry.image_url, undefined, 'the browser only receives the account-scoped image route');
+    assert.equal((await (await request('/edition')).json()).entries[0].has_image, true);
+    assert.equal((await request('/entries/not-an-id/image')).status, 400);
+    const image = await request(`/entries/${entry.id}/image`);
+    assert.equal(image.status, 200);
+    assert.equal(image.headers.get('content-type'), 'image/png');
+    assert.match(image.headers.get('cache-control'), /private/);
+    assert.equal(image.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
+    imageType = 'image/svg+xml';
+    assert.equal((await request(`/entries/${entry.id}/image`)).status, 502);
+    imageType = 'image/png'; imageBody = Buffer.from('<html>not an image</html>');
+    assert.equal((await request(`/entries/${entry.id}/image`)).status, 502);
+    imageBody = Buffer.alloc(2 * 1024 * 1024 + 1);
+    assert.equal((await request(`/entries/${entry.id}/image`)).status, 413);
+    imageBody = png; imageStatus = 404;
+    assert.equal((await request(`/entries/${entry.id}/image`)).status, 502);
+    imageStatus = 200;
+    let releaseImages, markImagesStarted, startedImages = 0;
+    imageGate = new Promise(resolve => { releaseImages = resolve; });
+    const allImagesStarted = new Promise(resolve => { markImagesStarted = resolve; });
+    imageStarted = () => { if (++startedImages === 4) markImagesStarted(); };
+    const pendingImages = Array.from({ length: 4 }, () => request(`/entries/${entry.id}/image`));
+    let imageDeadline;
+    try {
+      await Promise.race([allImagesStarted, new Promise((_, reject) => {
+        imageDeadline = setTimeout(() => reject(new Error('Image fetches did not start.')), 5000);
+      })]);
+      assert.equal((await request(`/entries/${entry.id}/image`)).status, 429);
+    } finally { clearTimeout(imageDeadline); imageGate = null; releaseImages(); }
+    for (const response of await Promise.all(pendingImages)) assert.equal(response.status, 200);
+    assert.equal(imageClosed, imageRequests, 'image connections close on success and all error paths');
+    await db.query('UPDATE reader_entries SET image_url = $1 WHERE id = $2', ['http://127.0.0.1/private.png', entry.id]);
+    const privateImage = await fetch(base.replace('/reader', '/reader-safe') + `/entries/${entry.id}/image`);
+    assert.equal(privateImage.status, 400, 'the real image transport rejects a private address before connecting');
+    assert.match((await privateImage.json()).error, /public/);
+    await db.query('UPDATE reader_entries SET image_url = $1 WHERE id = $2', [rss.entries[0].image, entry.id]);
     assert.deepEqual((await (await request('/podcasts/queue')).json()).episodes, [],
       'the podcast queue is available before the first audio request');
     await db.query('UPDATE reader_entries SET url = $1 WHERE id = $2', ['https://example.com/story', entry.id]);
@@ -305,7 +379,11 @@ async function main() {
     assert.equal(restored.is_read, true, 'refresh keeps reading state');
     assert.equal(restored.is_saved, true);
     assert.equal(restored.folder, 'Reading');
+    assert.equal(restored.has_image, true, 'feed refresh retains current artwork');
     identity = 'bob';
+    const previousImageRequests = imageRequests;
+    assert.equal((await request(`/entries/${entry.id}/image`)).status, 404);
+    assert.equal(imageRequests, previousImageRequests, 'another account cannot contact the image host');
     const previousHtmlRequests = htmlRequests;
     assert.equal((await request(`/entries/${entry.id}/full-text`, 'POST')).status, 404);
     assert.equal(htmlRequests, previousHtmlRequests, 'another account cannot contact the publisher');
@@ -342,6 +420,172 @@ async function main() {
     await new Promise(resolve => server.close(resolve));
     await db.close();
   }
-  console.log('Social reader: feed parsing, network guards, persistence and user isolation passed');
+  await testReaderNavigation();
+  console.log('Social reader: parsing, artwork, network guards, persistence, navigation and user isolation passed');
+}
+
+async function testReaderNavigation() {
+  const nodes = new Map(), calls = [];
+  let now = 1000, selection = '', stopped = false;
+  const node = selector => {
+    if (nodes.has(selector)) return nodes.get(selector);
+    const handlers = new Map(), attributes = new Map();
+    const element = { innerHTML: '', textContent: '', hidden: false, children: [], dataset: {}, value: '',
+      classList: { toggle() {} }, pause() {}, contains(other) { return this === other || other.zone === this; },
+      setAttribute(key, value) { attributes.set(key, value); }, getAttribute(key) { return attributes.get(key); },
+      closest(query) {
+        return query.split(',').some(part => part.trim() === selector) ? this : this.zone?.closest(query) || null;
+      },
+      querySelector: key => node(key), querySelectorAll: () => [],
+      replaceChildren() { stopped = true; },
+      addEventListener(type, handler, options = {}) {
+        if (!handlers.has(type)) handlers.set(type, []);
+        handlers.get(type).push({ handler, options });
+      },
+      emit(type, target, detail = {}) {
+        let cancelled = false;
+        const event = { target, detail: 0, preventDefault() {}, stopImmediatePropagation() { cancelled = true; }, ...detail };
+        for (const { handler, options } of [...(handlers.get(type) || [])].sort((a, b) => Number(Boolean(b.options.capture)) - Number(Boolean(a.options.capture)))) {
+          if (!options.signal?.aborted && !cancelled) handler(event);
+        }
+      } };
+    nodes.set(selector, element);
+    return element;
+  };
+  const host = node('host'), document = node('document');
+  const steps = [-1, 1].map(step => {
+    const button = node(`step${step}`);
+    button.dataset.positionStep = String(step);
+    button.closest = query => query === '[data-position-step]' ? button : null;
+    return button;
+  });
+  host.querySelectorAll = query => query === '[data-position-step]' ? steps : [];
+  const rows = Array.from({ length: 7 }, (_, index) => ({ id: `story-${index}`, title: `Headline ${index}`,
+    content: 'Feed text', feed_title: `Feed ${index}`, folder: index < 3 ? 'News' : 'Technology',
+    has_image: index === 0, is_read: false, progress: 0, revision: 0 }));
+  const book = { id: 'book', title: 'Book', chapter: 0, progress: 0, revision: 0, notes: [],
+    chapters: [0, 1, 2].map(index => ({ title: `Chapter ${index}`, text: `Text ${index}` })) };
+  let resize;
+  const media = { matches: false, addEventListener(_type, handler) { resize = handler; } };
+  const window = { SNFXAccountScope: 'fixture', getSelection: () => ({ toString: () => selection }), matchMedia: () => media };
+  const fetch = async (url, options) => {
+    calls.push({ url, ...options });
+    const resource = url.replace('/social/api/reader', '');
+    let result;
+    if (resource === '/feeds') result = { feeds: [], refresh: { available: true } };
+    else if (resource === '/entries' || resource === '/edition') result = { entries: rows };
+    else if (resource === '/books') result = { books: [book] };
+    else if (resource === '/books/book') result = book;
+    else if (resource === '/podcasts/queue') result = { episodes: [] };
+    else if (resource.endsWith('/read')) result = { revision: 1 };
+    else if (resource === '/books/book/progress') {
+      Object.assign(book, JSON.parse(options.body), { revision: book.revision + 1 });
+      result = book;
+    } else throw new Error('Unexpected Reader request: ' + resource);
+    return { ok: true, json: async () => structuredClone(result) };
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader.js'), 'utf8'),
+    { window, document, fetch, AbortController, URL, performance: { now: () => now } });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const click = async (attribute, value) => {
+    const target = { dataset: { [attribute.replace(/-([a-z])/g, (_, char) => char.toUpperCase())]: value },
+      closest: query => query === `[data-${attribute}]` ? target : null };
+    host.emit('click', target);
+    await settle();
+  };
+  const swipe = (dx, dy = 0, options = {}) => {
+    const target = options.target || node('[data-entries]');
+    const pointer = { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 200, clientY: 200, ...options };
+    host.emit('pointerdown', target, pointer);
+    now += options.duration || 100;
+    if (options.cancel) host.emit('pointercancel', target, pointer);
+    if (options.verticalFirst) host.emit('pointermove', target, { ...pointer, clientX: 202, clientY: 240 });
+    host.emit('pointerup', target, { ...pointer, clientX: 200 + dx, clientY: 200 + dy });
+  };
+  const label = () => node('[data-position-label]').textContent;
+  window.SNFXSocialReader.mount(host);
+  await settle();
+  assert.equal(label(), 'Page 1 of 3');
+  assert.equal((node('[data-entries]').innerHTML.match(/data-entry=/g) || []).length, 3);
+  assert.match(node('[data-entries]').innerHTML, /\/entries\/story-0\/image/);
+  assert.equal((node('[data-position-track]').innerHTML.match(/aria-current="step"/g) || []).length, 1);
+  assert.equal(steps[0].disabled, true);
+  node('[data-reading]').scrollTop = 90;
+  media.matches = true; resize();
+  assert.equal(label(), 'Page 1 of 7');
+  assert.equal((node('[data-entries]').innerHTML.match(/data-entry=/g) || []).length, 1);
+  swipe(-100);
+  assert.equal(label(), 'Page 2 of 7');
+  assert.equal(node('[data-reading]').scrollTop, 0, 'a new page starts at its top');
+  media.matches = false; resize();
+  assert.equal(label(), 'Page 1 of 3', 'resizing retains the page containing the same headline');
+  const picture = node('[data-artwork]');
+  picture.dataset.artwork = 'story-0';
+  picture.matches = query => query === '[data-artwork]';
+  picture.parentElement = node('artwork-parent');
+  host.emit('error', picture);
+  assert.equal(picture.hidden, true);
+  assert.equal(node('.reader-image-error').hidden, false);
+  await click('position-step', '1');
+  await click('position-step', '1');
+  await click('position-step', '1');
+  assert.equal(label(), 'Page 3 of 3');
+  assert.equal(steps[1].disabled, true);
+  await click('position-index', '0');
+  assert.match(node('[data-entries]').innerHTML, /Image unavailable/);
+  assert.doesNotMatch(node('[data-entries]').innerHTML, /\/entries\/story-0\/image/);
+  await click('refresh', '');
+  assert.match(node('[data-entries]').innerHTML, /\/entries\/story-0\/image/, 'explicit refresh retries failed artwork');
+  for (const [dx, dy, options] of [
+    [-20, 0, {}], [-100, 100, {}], [-100, 0, { pointerType: 'mouse' }],
+    [-100, 0, { cancel: true }], [-100, 0, { verticalFirst: true }], [-100, 0, { duration: 1000 }],
+  ]) {
+    swipe(dx, dy, options);
+    assert.equal(label(), 'Page 1 of 3', JSON.stringify(options));
+  }
+  selection = 'selected text';
+  swipe(-100); selection = '';
+  assert.equal(label(), 'Page 1 of 3');
+  const input = node('input'); input.zone = node('[data-entries]');
+  swipe(-100, 0, { target: input });
+  assert.equal(label(), 'Page 1 of 3', 'controls do not start a swipe');
+  swipe(-100);
+  assert.equal(label(), 'Page 2 of 3');
+  host.emit('click', { closest() { throw new Error('Swipe must suppress the following pointer click'); } }, { detail: 1 });
+  swipe(100);
+  assert.equal(label(), 'Page 1 of 3');
+  host.emit('pointerdown', steps[1], { pointerType: 'mouse', isPrimary: true });
+  host.emit('click', steps[1], { detail: 1 });
+  assert.equal(label(), 'Page 2 of 3', 'a new input is not mistaken for the swipe compatibility click');
+  await click('position-index', '0');
+  assert.equal(calls.some(call => call.url.endsWith('/read')), false, 'paging never marks a story read');
+  await click('entry', 'story-0');
+  assert.equal(label(), 'Story 1 of 7');
+  assert.equal(node('[data-entries]').hidden, true);
+  await click('position-step', '1');
+  assert.equal(label(), 'Story 2 of 7');
+  assert.match(node('[data-story]').innerHTML, /Headline 1/);
+  await click('back-headlines', '');
+  assert.equal(label(), 'Page 1 of 3');
+  await click('position-index', '2');
+  await click('entry', 'story-6');
+  assert.equal(label(), 'Story 7 of 7');
+  await click('back-headlines', '');
+  assert.equal(label(), 'Page 3 of 3', 'returning from a story preserves its page');
+  await click('view', 'books');
+  await click('open-book', 'book');
+  assert.equal(label(), 'Chapter 1 of 3');
+  node('[data-books]').scrollTop = 100;
+  swipe(-100, 0, { target: node('[data-book-chapter]') });
+  await settle();
+  assert.equal(label(), 'Chapter 2 of 3');
+  assert.equal(node('[data-books]').scrollTop, 0);
+  const progress = calls.find(call => call.url.endsWith('/progress'));
+  assert.deepEqual(JSON.parse(progress.body), { chapter: 1, progress: 0, revision: 0 });
+  document.emit('snfx-auth', document, { detail: { authenticated: false } });
+  assert.equal(stopped, true);
+  const count = calls.length;
+  await click('position-step', '1');
+  assert.equal(calls.length, count, 'unmount removes navigation handlers');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
