@@ -4,6 +4,7 @@
   const MAX_ARTWORK_BYTES = 2 * 1024 * 1024;
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const audioGraphs = new WeakMap();
+  const audioConfigurations = new WeakMap();
   const actions = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto'];
   const offline = () => {
     if (!root.SNFXReaderOffline) throw new Error('Reader offline storage is unavailable.');
@@ -196,15 +197,13 @@
     boundedNumber(skipSeconds, 0.25, 30, 'silence skip interval');
     const needsGraph = volumeBoost !== 1 || silenceSkip;
     const AudioContextCtor = root.AudioContext || root.webkitAudioContext;
-    if (needsGraph && !AudioContextCtor) throw new Error('Web Audio effects are unavailable in this browser.');
+    const existingGraph = audioGraphs.get(audio);
+    if (needsGraph && !existingGraph && !AudioContextCtor) throw new Error('Web Audio effects are unavailable in this browser.');
     if (silenceSkip && typeof root.requestAnimationFrame !== 'function') {
       throw new Error('Silence skipping is unavailable in this browser.');
     }
-    const graph = needsGraph ? audioGraph(audio, AudioContextCtor) : null;
-    if (graph && graph.context.state === 'suspended') await graph.context.resume();
-    audio.playbackRate = playbackRate;
-    if (graph) graph.gain.gain.value = volumeBoost;
-
+    audioConfigurations.get(audio)?.destroy();
+    const graph = existingGraph || (needsGraph ? audioGraph(audio, AudioContextCtor) : null);
     let active = true, silentSince = null, frame = null, introApplied = false, outroApplied = false;
     const applyIntro = () => {
       if (introApplied || !Number.isFinite(audio.duration) || audio.currentTime > 0) return;
@@ -217,6 +216,27 @@
       outroApplied = true;
       audio.currentTime = audio.duration;
     };
+    const configuration = {
+      destroy() {
+        if (!active) return;
+        active = false;
+        if (frame !== null) root.cancelAnimationFrame?.(frame);
+        audio.removeEventListener?.('loadedmetadata', applyIntro);
+        audio.removeEventListener?.('timeupdate', applyOutro);
+        if (graph) graph.gain.gain.value = 1;
+        if (audioConfigurations.get(audio) === configuration) audioConfigurations.delete(audio);
+      },
+    };
+    audioConfigurations.set(audio, configuration);
+    try {
+      if (graph && graph.context.state === 'suspended') await graph.context.resume();
+      if (!active) throw new Error('Podcast audio configuration was superseded.');
+    } catch (error) {
+      configuration.destroy();
+      throw error;
+    }
+    audio.playbackRate = playbackRate;
+    if (graph) graph.gain.gain.value = volumeBoost;
     audio.addEventListener('loadedmetadata', applyIntro);
     audio.addEventListener('timeupdate', applyOutro);
     if (audio.readyState >= 1) applyIntro();
@@ -241,23 +261,17 @@
     };
     if (silenceSkip) frame = root.requestAnimationFrame(inspect);
     const setPlaybackRate = value => {
+      if (!active) throw new Error('Podcast audio configuration is no longer active.');
       boundedNumber(value, 0.5, 3, 'playback speed');
       audio.playbackRate = value;
     };
     const setVolumeBoost = value => {
+      if (!active) throw new Error('Podcast audio configuration is no longer active.');
       boundedNumber(value, 1, 4, 'volume boost');
       if (!graph) throw new Error('Web Audio effects were not enabled for this audio element.');
       graph.gain.gain.value = value;
     };
-    return {
-      setPlaybackRate, setVolumeBoost,
-      destroy() {
-        active = false;
-        if (frame !== null) root.cancelAnimationFrame?.(frame);
-        audio.removeEventListener?.('loadedmetadata', applyIntro);
-        audio.removeEventListener?.('timeupdate', applyOutro);
-      },
-    };
+    return { setPlaybackRate, setVolumeBoost, destroy: configuration.destroy };
   }
 
   function setMediaSession({ title, artist = '', album = '', artwork = [], handlers = {} } = {}) {
@@ -292,9 +306,15 @@
   function createSleepTimer(audio, timer) {
     if (!audio || typeof audio.pause !== 'function') throw new Error('Podcast audio element is unavailable.');
     if (timer === 'episode') {
-      const onEnd = () => audio.pause();
-      audio.addEventListener('ended', onEnd, { once: true });
-      return () => audio.removeEventListener('ended', onEnd);
+      let armed = true;
+      const cancel = () => { armed = false; };
+      cancel.consumeEpisodeEnd = () => {
+        if (!armed) return false;
+        armed = false;
+        audio.pause();
+        return true;
+      };
+      return cancel;
     }
     if (timer && typeof timer === 'object' && timer.mode === 'chapter') {
       boundedNumber(timer.nextChapterTime, 0, 604800, 'next chapter time');

@@ -191,3 +191,17 @@ The browser helper is additive, not self-loading: the UI integrator must load
 versioned asset references. Core still owns mounting the API router and adding
 the listen/watch preference namespaces; visible controls remain a UI
 integration task.
+
+`configureAudio` reuses one Web Audio source per element. Reconfiguration
+replaces its previous controls, and `destroy()` resets any gain boost while
+retaining the connected graph for later reuse.
+
+For an episode sleep timer, keep the cancellation function returned by
+`createSleepTimer(player, 'episode')` and call its `consumeEpisodeEnd()`
+synchronously inside the existing podcast `ended` handler, before any `await`.
+Store the returned boolean for that finished episode. Still save its position
+and remove it from the queue normally, but skip the final automatic
+`playPodcast(episodes[0])` when the boolean is true. The hook consumes the
+timer once; calling the cancellation function before the episode ends disarms
+it. Pausing an ended element alone does not stop the queue's separate
+auto-advance handler.

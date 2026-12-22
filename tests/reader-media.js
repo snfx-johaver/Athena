@@ -233,17 +233,21 @@ async function browserCases() {
     saveMedia: async (...args) => { saved = args; return { bytes: args[3].size }; },
     getMedia: async () => ({ blob: new Blob(['offline'], { type: 'audio/mpeg' }), bytes: 7 }),
   };
+  const audioContexts = [];
   window.AudioContext = class {
     constructor() {
       this.state = 'suspended';
       this.destination = {};
       this.gain = { value: 1 };
       this.analyser = { fftSize: 8, connect() {}, getFloatTimeDomainData(values) { values.fill(0); } };
+      this.sourceCount = 0;
+      this.resumeCount = 0;
+      audioContexts.push(this);
     }
-    createMediaElementSource() { return { connect() {} }; }
+    createMediaElementSource() { this.sourceCount++; return { connect() {} }; }
     createGain() { return { gain: this.gain, connect() {} }; }
     createAnalyser() { return this.analyser; }
-    async resume() { this.state = 'running'; }
+    async resume() { this.resumeCount++; this.state = 'running'; }
   };
   const frameQueue = [];
   window.requestAnimationFrame = callback => { frameQueue.push(callback); return frameQueue.length; };
@@ -357,15 +361,29 @@ async function browserCases() {
   let audioPaused = false;
   const cancelTimer = readerMedia.createSleepTimer({ pause() { audioPaused = true; } }, 1);
   cancelTimer();
-  let endHandler, chapterHandler;
+  let chapterHandler;
   const timerAudio = {
     currentTime: 10, pause() { audioPaused = true; },
-    addEventListener(name, handler) { if (name === 'ended') endHandler = handler; else chapterHandler = handler; },
+    addEventListener(_name, handler) { chapterHandler = handler; },
     removeEventListener() {},
   };
-  readerMedia.createSleepTimer(timerAudio, 'episode');
-  endHandler();
+  const episodeTimer = readerMedia.createSleepTimer(timerAudio, 'episode');
+  let advanced = 0, removed = 0;
+  async function onEpisodeEnded(timer) {
+    const stopAfterEpisode = timer.consumeEpisodeEnd();
+    await Promise.resolve();
+    removed++;
+    if (!stopAfterEpisode) advanced++;
+  }
+  await onEpisodeEnded(episodeTimer);
   assert.equal(audioPaused, true);
+  assert.equal(removed, 1, 'sleep timer preserves normal finished-episode queue removal');
+  assert.equal(advanced, 0, 'episode sleep timer gates the separate asynchronous auto-advance');
+  await onEpisodeEnded(episodeTimer);
+  assert.equal(advanced, 1, 'the episode gate is consumed only once');
+  const cancelledEpisodeTimer = readerMedia.createSleepTimer(timerAudio, 'episode');
+  cancelledEpisodeTimer();
+  assert.equal(cancelledEpisodeTimer.consumeEpisodeEnd(), false, 'cancelling restores auto-advance');
   audioPaused = false;
   readerMedia.createSleepTimer(timerAudio, { mode: 'chapter', nextChapterTime: 20 });
   timerAudio.currentTime = 20;
@@ -387,8 +405,36 @@ async function browserCases() {
   assert.equal(audioElement.currentTime, 100);
   assert.equal(configured.setPlaybackRate(2), undefined);
   assert.equal(configured.setVolumeBoost(3), undefined);
+  const graphContext = audioContexts[0];
+  assert.equal(graphContext.gain.value, 3);
   configured.destroy();
+  assert.equal(graphContext.gain.value, 1, 'destroy removes the previous boost');
   assert.equal(listeners.size, 0);
+  graphContext.state = 'suspended';
+  const disabled = await readerMedia.configureAudio(audioElement, { volumeBoost: 1, silenceSkip: false });
+  assert.equal(graphContext.gain.value, 1);
+  assert.equal(graphContext.resumeCount, 2, 'the existing graph resumes even when effects are disabled');
+  const reenabled = await readerMedia.configureAudio(audioElement, { volumeBoost: 2 });
+  assert.equal(graphContext.gain.value, 2);
+  assert.equal(graphContext.sourceCount, 1, 'the media element source is never created twice');
+  disabled.destroy();
+  assert.equal(graphContext.gain.value, 2, 'a stale destroy must not change the new configuration');
+  assertThrows(() => disabled.setVolumeBoost(4), /no longer active/);
+  const disabledAgain = await readerMedia.configureAudio(audioElement, { volumeBoost: 1 });
+  assert.equal(graphContext.gain.value, 1, 'reconfiguring directly also disables the previous boost');
+  reenabled.destroy();
+  assert.equal(graphContext.gain.value, 1);
+  disabledAgain.destroy();
+  graphContext.state = 'suspended';
+  let releaseResume;
+  graphContext.resume = () => new Promise(resolve => { releaseResume = resolve; });
+  const pendingConfiguration = readerMedia.configureAudio(audioElement, { volumeBoost: 4 });
+  graphContext.state = 'running';
+  const newerConfiguration = await readerMedia.configureAudio(audioElement, { volumeBoost: 2 });
+  releaseResume();
+  await assert.rejects(pendingConfiguration, /configuration was superseded/);
+  assert.equal(graphContext.gain.value, 2, 'a superseded pending resume cannot reset newer effects');
+  newerConfiguration.destroy();
   const silenceAudio = {
     currentTime: 1, duration: 100, readyState: 1, paused: false, seeking: false, ended: false,
     addEventListener() {}, removeEventListener() {},
