@@ -30,6 +30,33 @@ function createReaderSourceRouter({ getPool, getUser }) {
     console.error('[Reader] Source settings failed:', error.status ? error.message : 'internal error');
     res.status(error.status || 500).json({ error: error.status ? error.message : 'Reader source settings failed.' });
   });
+  router.patch('/view-layout', handle(async (req, res) => {
+    const { revision, key, list, reader } = req.body || {};
+    const viewId = typeof key === 'string' && key.startsWith('view:') ? key.slice(5) : '';
+    if (!Number.isInteger(revision) || revision < 0 || revision >= 2147483647
+        || !['all', 'saved'].includes(key) && !uuid.test(viewId)
+        || !['list', 'cards'].includes(list) || !['beside', 'paged', 'full'].includes(reader)) {
+      throw failure(400, 'Invalid view layout.');
+    }
+    const user = await getUser(req.session);
+    const result = await editions.transaction(getPool(), user.id, async client => {
+      const views = await client.query('SELECT id FROM reader_saved_views WHERE user_id = $1', [user.id]);
+      const ids = new Set(views.rows.map(row => row.id));
+      if (viewId && !ids.has(viewId.toLowerCase())) throw failure(404, 'Saved view not found.');
+      await client.query('INSERT INTO reader_preferences (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [user.id]);
+      const current = await client.query('SELECT preferences, revision FROM reader_preferences WHERE user_id = $1', [user.id]);
+      if (current.rows[0].revision !== revision) throw failure(409, 'Reader preferences changed on another device.');
+      const stored = current.rows[0].preferences.view_layouts;
+      const layouts = Object.fromEntries(Object.entries(stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {})
+        .filter(([name]) => name === 'all' || name === 'saved' || name.startsWith('view:') && ids.has(name.slice(5))));
+      layouts[viewId ? 'view:' + viewId.toLowerCase() : key] = { list, reader };
+      const updated = await client.query(`UPDATE reader_preferences SET preferences = jsonb_set(preferences, '{view_layouts}', $3::jsonb),
+        revision = revision + 1 WHERE user_id = $1 AND revision = $2 RETURNING revision`, [user.id, revision, JSON.stringify(layouts)]);
+      if (!updated.rows.length) throw failure(409, 'Reader preferences changed on another device.');
+      return { layouts, revision: updated.rows[0].revision };
+    });
+    res.json(result);
+  }));
   router.get('/source-settings/:id', handle(async (req, res) => {
     if (!uuid.test(req.params.id)) throw failure(400, 'Invalid source.');
     const user = await getUser(req.session);

@@ -21,7 +21,7 @@
     const accountScope = root.SNFXAccountScope;
     let feeds = [], entries = [], edition = [], books = [], episodes = [], newEpisodes = null, queueRevision = null, book = null, selected = null, busy = false;
     let view = 'today', page = 0, search = '', watchLater = false, aiResult = null, relatedResult = null, speech = null;
-    let discovery = [], savedViews = [], resultTotal = 0, resultOffset = 0, sourceDetails = null;
+    let discovery = [], savedViews = [], resultTotal = 0, resultOffset = 0, sourceDetails = null, savedViewId = null, viewLayouts = {};
     const selectedEntries = new Set();
     let filters = { feed_id: '', folder: '', kind: '', read: '', saved: '' };
     const resultLimit = 60;
@@ -75,6 +75,9 @@
           <input id="reader-search" type="search" maxlength="200" placeholder="Terms, feed:, folder:, kind:, is:, after:, before:">
           <button type="submit">Search</button><button type="button" data-save-view>Save search</button>
           <small>Terms are combined; quotes group filter values, not phrases.</small></form>
+        <div class="reader-search reader-results" data-results hidden><span data-result-count></span>
+          <button type="button" data-result-prev>Previous results</button><button type="button" data-result-next>Next results</button></div>
+        <details class="reader-list-tools" data-list-tools hidden><summary>Filters, layout and selection</summary>
         <form class="reader-search reader-filters" data-filters hidden>
           <label>Source <select name="feed_id" data-filter-feed></select></label>
           <label>Folder <select name="folder" data-filter-folder></select></label>
@@ -82,8 +85,10 @@
           <label>Reading <select name="read"><option value="">All</option><option value="false">Unread</option><option value="true">Read</option></select></label>
           <label>Saved <select name="saved"><option value="">All</option><option value="true">Saved</option><option value="false">Not saved</option></select></label>
           <button type="submit">Apply filters</button></form>
-        <div class="reader-search reader-results" data-results hidden><span data-result-count></span>
-          <button type="button" data-result-prev>Previous results</button><button type="button" data-result-next>Next results</button></div>
+        <form class="reader-search" data-display-options hidden><label>Stories <select name="list">
+          <option value="cards">Cards</option><option value="list">List</option></select></label>
+          <label>Reader <select name="reader"><option value="paged">Paged</option><option value="beside">Beside list</option>
+          <option value="full">Full scroll</option></select></label><button type="submit">Save layout</button></form>
         <div class="reader-search reader-bulk" data-bulk hidden>
           <span data-selection-count></span><button type="button" data-bulk-read="true">Mark selected read</button>
           <button type="button" data-bulk-read="false">Mark selected unread</button>
@@ -91,7 +96,7 @@
           <button type="button" data-bulk-action="listen">Add selected audio to queue</button>
           <button type="button" data-bulk-undo hidden>Undo mark read</button>
           <button type="button" data-bulk-other-undo hidden>Undo save or queue</button>
-          <small>Bulk actions require an online connection.</small></div>
+          <small>Bulk actions require an online connection.</small></div></details>
         <form class="reader-search" data-youtube hidden><label>YouTube channel ID
           <input type="text" data-channel placeholder="UC…" maxlength="24" required></label><button type="submit">Subscribe</button></form>
         <button type="button" data-watch-later hidden>Show watch later</button>
@@ -144,7 +149,7 @@
       el('[data-reader-menu]').open = !mobile?.matches;
       const size = mobile?.matches ? 1 : PAGE_SIZE;
       if (size === pageSize) return;
-      if (view !== 'today') page = Math.floor(page * pageSize / size);
+      if (!['today', 'all', 'saved'].includes(view)) page = Math.floor(page * pageSize / size);
       pageSize = size;
       render();
       el('[data-reading]').scrollTop = 0;
@@ -636,12 +641,13 @@
         <p>999 stories · 999 sources · about 999 min from available text</p></header></div>`;
       return probe.offsetHeight;
     }
-    function readingFlow(text, content, bookChapter = false) {
+    function readingFlow(text, content, bookChapter = false, modeOverride = null) {
       const paragraphs = content?.paragraphs || String(text).split(/\n{2,}/).filter(Boolean).map((value, index) => ({ id: String(index), text: value }));
+      const flowMode = modeOverride || reading.mode;
       return `${bookChapter ? '<details class="book-appearance"><summary>Reading appearance</summary>' : ''}<div class="reader-flow-settings"><label>Theme <select data-flow-theme>
         ${['site', 'light', 'dark', 'eink'].map(value => `<option value="${value}"${reading.theme === value ? ' selected' : ''}>${value === 'site' ? 'Site' : value === 'eink' ? 'E-ink' : value[0].toUpperCase() + value.slice(1)}</option>`).join('')}</select></label>
-        <label>Layout <select data-flow-mode><option value="pages"${reading.mode === 'pages' ? ' selected' : ''}>Pages</option>
-        <option value="scroll"${reading.mode === 'scroll' ? ' selected' : ''}>Scroll</option></select></label>
+        ${modeOverride ? '' : `<label>Layout <select data-flow-mode><option value="pages"${reading.mode === 'pages' ? ' selected' : ''}>Pages</option>
+        <option value="scroll"${reading.mode === 'scroll' ? ' selected' : ''}>Scroll</option></select></label>`}
         <label>Columns <select data-flow-columns>
         <option value="auto"${reading.columns === 'auto' ? ' selected' : ''}>Auto</option>
         <option value="one"${reading.columns === 'one' ? ' selected' : ''}>One</option>
@@ -654,7 +660,7 @@
           `<option value="${value}"${reading.pageColor === value ? ' selected' : ''}>${value[0].toUpperCase() + value.slice(1)}</option>`).join('')}</select></label>
         <label>Size <input type="range" min="12" max="36" value="${reading.size}" data-flow-size></label>
         <label>Line height <input type="range" min="1" max="3" step=".1" value="${reading.line}" data-flow-line></label></div>${bookChapter ? '</details>' : ''}
-        <div class="reader-flow-viewport" data-flow-viewport tabindex="0" aria-label="Reading text" data-mode="${reading.mode}" data-columns="${reading.columns}" data-font="${reading.font}"
+        <div class="reader-flow-viewport" data-flow-viewport tabindex="0" aria-label="Reading text" data-mode="${flowMode}" data-columns="${reading.columns}" data-font="${reading.font}"
           data-color="${reading.pageColor}" style="--flow-size:${reading.size}px;--flow-line:${reading.line}"><div class="reader-flow-content" data-flow-content>
           ${bookChapter ? '' : paragraphs.map(paragraph => `<p data-paragraph="${escape(paragraph.id)}">${escape(paragraph.text)}</p>`).join('')}</div></div>
         <div class="reader-flow-footer"><button type="button" data-flow-turn="-1">Previous page</button>
@@ -778,7 +784,8 @@
       });
       if (view === 'watch' && watchLater) shown = shown.filter(entry => entry.is_saved);
       visibleEntries = shown;
-      const pages = Math.max(1, Math.ceil(shown.length / pageSize));
+      const currentPageSize = view === 'all' || view === 'saved' ? 10 : pageSize;
+      const pages = Math.max(1, Math.ceil(shown.length / currentPageSize));
       if (view === 'today') {
         const oldAnchor = root.SNFXReaderEdition.anchor(editionLayout.pages[page]);
         const nextWidth = el('[data-reading]').clientWidth || editionWidth || 780;
@@ -802,7 +809,14 @@
       el('[data-edition-bar]').hidden = view !== 'today' || Boolean(selected);
       el('[data-reading]').hidden = listening || readingBooks;
       el('[data-search]').hidden = listening || readingBooks || Boolean(selected);
-      const filteredList = (view === 'all' || view === 'saved') && !selected;
+      const listView = view === 'all' || view === 'saved';
+      const layoutKey = view === 'saved' ? 'saved' : savedViewId ? 'view:' + savedViewId : 'all';
+      const display = viewLayouts[layoutKey] || { list: 'cards', reader: 'paged' };
+      const filteredList = listView && !selected;
+      el('[data-list-tools]').hidden = !listView;
+      el('[data-display-options]').hidden = !listView;
+      el('[data-display-options] [name="list"]').value = display.list;
+      el('[data-display-options] [name="reader"]').value = display.reader;
       el('[data-filters]').hidden = !filteredList;
       el('[data-results]').hidden = !filteredList;
       el('[data-bulk]').hidden = !filteredList;
@@ -870,11 +884,19 @@
         button.setAttribute('aria-current', button.dataset.view === view ? 'page' : 'false');
       }
       const story = [...entries, ...edition].find(entry => entry.id === selected);
-      el('[data-entries]').innerHTML = story ? '' : view === 'today' ? renderEdition() : shown.length ? shown.slice(page * pageSize, page * pageSize + pageSize).map((entry, index) =>
-        `${filteredList ? `<div class="reader-list-item"><label class="reader-select"><input type="checkbox" data-select-entry="${escape(entry.id)}"${selectedEntries.has(entry.id) ? ' checked' : ''}> Select ${escape(entry.title)}</label>` : ''}
-        <button type="button" class="reader-entry reader-headline${!filteredList && index === 0 && page === 0 ? ' reader-cover' : ''}${entry.id === selected ? ' is-selected' : ''}" data-entry="${escape(entry.id)}">
+      const beside = listView && story && display.reader === 'beside';
+      const pageEntries = shown.slice(page * currentPageSize, page * currentPageSize + currentPageSize);
+      const dateLabel = entry => {
+        const date = new Date(entry.published_at || entry.created_at || '');
+        return Number.isNaN(date.getTime()) ? 'Undated' : date.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+      };
+      el('[data-entries]').dataset.listLayout = listView ? display.list : '';
+      el('[data-entries]').innerHTML = story && !beside ? '' : view === 'today' ? renderEdition() : shown.length ? pageEntries.map((entry, index) =>
+        `${listView && (index === 0 || dateLabel(pageEntries[index - 1]) !== dateLabel(entry)) ? `<h4 class="reader-date-group">${escape(dateLabel(entry))}</h4>` : ''}
+        ${listView ? `<div class="reader-list-item">${filteredList ? `<label class="reader-select"><input type="checkbox" data-select-entry="${escape(entry.id)}"${selectedEntries.has(entry.id) ? ' checked' : ''}> Select ${escape(entry.title)}</label>` : ''}` : ''}
+        <button type="button" class="reader-entry reader-headline${!listView && index === 0 && page === 0 ? ' reader-cover' : ''}${entry.id === selected ? ' is-selected' : ''}" data-entry="${escape(entry.id)}">
           ${artwork(entry, index === 0)}<span class="reader-headline-copy"><span class="reader-eyebrow">${escape(entry.feed_title)}${entry.is_read ? '' : ' · New'}</span>
-          <strong>${escape(entry.title)}</strong><span class="reader-excerpt">${escape(entry.content.slice(0, 180))}${entry.content.length > 180 ? '...' : ''}</span></span></button>${filteredList ? '</div>' : ''}`).join('')
+          <strong>${escape(entry.title)}</strong><span class="reader-excerpt">${escape(entry.content.slice(0, 180))}${entry.content.length > 180 ? '...' : ''}</span></span></button>${listView ? '</div>' : ''}`).join('')
         : '<div class="reader-empty"><strong>A little room to read.</strong><p>No stories in this view. Add a feed or refresh today’s edition.</p></div>';
       const ai = aiResult && (aiResult.id === selected || aiResult.id === 'edition')
         ? `<section class="reader-ai"><strong>AI-generated ${escape(aiResult.label)}</strong>
@@ -902,14 +924,16 @@
         </div></details>${video ? `<button type="button" data-watch-play="${video}">Load YouTube player</button><div data-video></div>` : ''}
         ${ai}${related}${story.full_content ? '<p class="reader-muted">Text fetched from the publisher.</p>' : ''}
         ${story.position_stale ? '<p class="reader-muted">The saved position belongs to an older version of this text; using reading progress.</p>' : ''}
-        ${readingFlow(story.full_content || story.content || 'This feed does not include article text.', story.reading_content)}
+        ${readingFlow(story.full_content || story.content || 'This feed does not include article text.', story.reading_content, false,
+          listView ? (display.reader === 'paged' ? 'pages' : 'scroll') : null)}
         <label class="reader-progress">${video ? 'Video progress (set manually)' : 'Reading progress'} <input type="range" min="0" max="100" step="1"
           value="${Math.round((story.progress || 0) * 100)}" data-progress="${escape(story.id)}"></label>
         ${story.url ? `<a href="${escape(story.url)}" target="_blank" rel="noopener noreferrer">Read the original ↗</a>` : ''}`
         : ai || '<p>Choose a story to start reading.</p>';
       el('[data-story]').hidden = !story && !ai;
-      el('[data-entries]').hidden = Boolean(story);
+      el('[data-entries]').hidden = Boolean(story) && !beside;
       el('[data-reading]').classList.toggle('has-story', Boolean(story));
+      el('[data-reading]').classList.toggle('reader-beside', Boolean(beside));
       if (listening || (readingBooks && !book)) renderPosition([], 'page', 0);
       else if (readingBooks) renderPosition(book.chapters.map(chapter => chapter.title), 'chapter', book.chapter);
       else if (story) {
@@ -918,7 +942,7 @@
       } else if (view === 'today') renderEditionPosition();
       else {
         renderPosition(shown.length ? Array.from({ length: pages }, (_, i) =>
-          i === 0 ? 'Headlines' : [...new Set(shown.slice(i * pageSize, (i + 1) * pageSize)
+          i === 0 ? 'Headlines' : [...new Set(shown.slice(i * currentPageSize, (i + 1) * currentPageSize)
             .map(entry => entry.folder || entry.feed_title))].join(' / ')) : [], 'page', page);
       }
       const nextFlowKey = readingBooks && book ? `book:${book.id}:${book.chapter}` : story ? `story:${story.id}` : '';
@@ -983,7 +1007,7 @@
         entries = (await request('/entries')).entries;
       }
       const index = visibleEntries.findIndex(entry => entry.id === id);
-      if (index >= 0 && view !== 'today') page = Math.floor(index / pageSize);
+      if (index >= 0 && view !== 'today') page = Math.floor(index / (view === 'all' || view === 'saved' ? 10 : pageSize));
       const entry = [...edition, ...entries].find(row => row.id === id);
       if (!entry) throw new Error('The selected story is unavailable.');
       render();
@@ -1026,6 +1050,7 @@
         try {
           const result = await request('/preferences');
           const prefs = result.preferences.reading;
+          viewLayouts = result.preferences.view_layouts || {};
           Object.assign(reading, { columns: prefs.columns, font: prefs.font, size: prefs.fontSize,
             line: prefs.lineHeight, theme: prefs.theme, eink: prefs.theme === 'eink', pageColor: prefs.pageColor, mode: prefs.mode });
           preferenceRevision = result.revision;
@@ -1184,24 +1209,49 @@
       const zone = event.target.closest('[data-entries], [data-story], [data-book-chapter]');
       if (!zone || event.target.closest('a, input, select, textarea, audio, video, iframe, [contenteditable="true"], button:not([data-entry])')) return;
       if (root.getSelection()?.toString()) return;
-      gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now(), zone, axis: '' };
+      const listGesture = mobile?.matches && (view === 'all' || view === 'saved') && !selected && zone === el('[data-entries]');
+      gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now(), zone, axis: '',
+        row: listGesture ? event.target.closest('[data-entry]')?.dataset.entry : null,
+        pull: listGesture && el('[data-reading]').scrollTop <= 0 };
     }, { passive: true, signal: listeners.signal });
     host.addEventListener('pointermove', event => {
       if (!gesture || event.pointerId !== gesture.id) return;
       const dx = event.clientX - gesture.x, dy = event.clientY - gesture.y;
       if (!gesture.axis && Math.hypot(dx, dy) >= 8) gesture.axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y';
-      if (gesture.axis === 'y') { gesture = null; clearPreview(); }
-      else if (gesture.axis === 'x') dragPreview(dx);
+      if (gesture.axis === 'y' && !gesture.pull) { gesture = null; clearPreview(); }
+      else if (gesture.axis === 'x' && !gesture.row) dragPreview(dx);
     }, { passive: true, signal: listeners.signal });
     host.addEventListener('pointercancel', () => { gesture = null; clearPreview(); }, { passive: true, signal: listeners.signal });
     host.addEventListener('pointerup', event => {
       const start = gesture;
       gesture = null;
       if (!start || event.pointerId !== start.id || !start.zone.contains(event.target) || root.getSelection()?.toString()) return;
-      const dx = event.clientX - start.x, dy = Math.abs(event.clientY - start.y);
+      const dx = event.clientX - start.x, vertical = event.clientY - start.y, dy = Math.abs(vertical);
+      if (start.pull && vertical > 100 && vertical > Math.abs(dx) * 1.2) {
+        suppressClickUntil = performance.now() + 400;
+        void act(refreshFeeds);
+        return;
+      }
       if (Math.abs(dx) < 8 || Math.abs(dx) <= dy * 1.2) { clearPreview(); return; }
       suppressClickUntil = performance.now() + 400;
       const elapsed = Math.max(1, performance.now() - start.at);
+      if (start.row) {
+        if (Math.abs(dx) > 96 || (Math.abs(dx) > 60 && Math.abs(dx) / elapsed > .5)) void act(async () => {
+          if (root.navigator.onLine === false) throw new Error('Swipe actions are unavailable offline.');
+          const entry = entries.find(item => item.id === start.row);
+          if (!entry) throw new Error('Story is unavailable.');
+          if (dx > 0) {
+            if (entry.is_read) return 'Story is already read.';
+            await request('/entries/' + encodeURIComponent(entry.id) + '/read', 'POST', { read: true, revision: entry.revision });
+          } else {
+            if (entry.is_saved) return 'Story is already saved.';
+            await request('/entries/' + encodeURIComponent(entry.id) + '/state', 'POST', { saved: true, revision: entry.revision });
+          }
+          await refreshList();
+          return dx > 0 ? 'Story marked read.' : 'Story saved for later.';
+        });
+        return;
+      }
       settleDrag(dx, Math.abs(dx) > 96 || (Math.abs(dx) > 60 && Math.abs(dx) / elapsed > .5));
     }, { passive: true, signal: listeners.signal });
     host.addEventListener('wheel', event => {
@@ -1250,8 +1300,24 @@
       if (!event.target.matches('[data-search]')) return;
       event.preventDefault();
       search = el('#reader-search').value.trim();
-      view = 'all'; selected = null; resultOffset = 0; page = 0;
+      savedViewId = null; view = 'all'; selected = null; resultOffset = 0; page = 0;
       void act(refreshList);
+    }, { signal: listeners.signal });
+    host.addEventListener('submit', event => {
+      if (!event.target.matches('[data-display-options]')) return;
+      event.preventDefault();
+      const form = event.target;
+      void act(async () => {
+        if (preferenceRevision === null) throw new Error('Reader preferences are unavailable.');
+        const key = view === 'saved' ? 'saved' : savedViewId ? 'view:' + savedViewId : 'all';
+        const result = await request('/view-layout', 'PATCH', {
+          revision: preferenceRevision, key, list: form.elements.list.value, reader: form.elements.reader.value,
+        });
+        preferenceRevision = result.revision;
+        viewLayouts = result.layouts;
+        render();
+        return 'View layout saved.';
+      });
     }, { signal: listeners.signal });
     host.addEventListener('submit', event => {
       if (!event.target.matches('[data-filters]')) return;
@@ -1553,6 +1619,7 @@
       if (scopeFeed || scopeFolder) void act(async () => {
         filters = { feed_id: scopeFeed?.dataset.scopeFeed || '', folder: scopeFolder?.dataset.scopeFolder || '',
           kind: '', read: '', saved: '' };
+        savedViewId = null;
         search = ''; el('#reader-search').value = '';
         view = 'all'; selected = null; resultOffset = 0; page = 0;
         await refreshList();
@@ -1582,7 +1649,7 @@
         const item = savedViews.find(row => row.id === openView.dataset.openView);
         if (!item) throw new Error('Saved search is unavailable.');
         filters = { feed_id: '', folder: '', kind: '', read: '', saved: '' };
-        search = item.query; el('#reader-search').value = search;
+        savedViewId = item.id; search = item.query; el('#reader-search').value = search;
         view = 'all'; selected = null; resultOffset = 0; page = 0;
         await refreshList();
       });
@@ -1819,6 +1886,7 @@
       if (event.target.closest('[data-offline-book]')) void act(saveOfflineBook);
       if (viewButton) {
         view = viewButton.dataset.view; page = 0; selected = null; aiResult = null;
+        savedViewId = null;
         resultOffset = 0;
         if (view === 'saved') filters.saved = 'true';
         else if (filters.saved === 'true') filters.saved = '';
@@ -2015,16 +2083,7 @@
         view = 'today'; page = 0;
         render();
       });
-      if (event.target.closest('[data-refresh]')) void act(async () => {
-        const failures = [];
-        for (const feed of feeds) {
-          try { await request('/feeds', 'POST', { url: feed.url }); }
-          catch (error) { failures.push(`${feed.title}: ${error.message}`); }
-        }
-        failedImages.clear();
-        await load();
-        if (failures.length) throw new Error(`${failures.length} feed refreshes failed: ${failures.slice(0, 3).join('; ')}`);
-      });
+      if (event.target.closest('[data-refresh]')) void act(refreshFeeds);
       if (view === 'today' && !selected && event.detail && !root.getSelection()?.toString() &&
           (event.target === el('[data-reading]') || event.target === el('[data-entries]'))) {
         const bounds = el('[data-reading]').getBoundingClientRect();
@@ -2033,6 +2092,18 @@
         else if (ratio > .8) navigate(page + 1);
       }
     }, { signal: listeners.signal });
+    async function refreshFeeds() {
+      if (root.navigator.onLine === false) throw new Error('Feed refresh is unavailable offline.');
+      const failures = [];
+      for (const feed of feeds) {
+        try { await request('/feeds', 'POST', { url: feed.url }); }
+        catch (error) { failures.push(`${feed.title}: ${error.message}`); }
+      }
+      failedImages.clear();
+      await load();
+      if (failures.length) throw new Error(`${failures.length} feed refreshes failed: ${failures.slice(0, 3).join('; ')}`);
+      return 'Feeds refreshed.';
+    }
     el('[data-edition-sheet]').addEventListener('close', () => {
       el('[data-edition-sheet-choices]').innerHTML = '';
     }, { signal: listeners.signal });
@@ -2040,6 +2111,34 @@
       if (busy || !host.contains(event.target) || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
           event.target.closest?.('input, textarea, select, button, a, audio, video, [contenteditable], [role="dialog"]') ||
           host.querySelector('dialog[open], .reader-edition-picker[open]')) return;
+      if ((view === 'all' || view === 'saved') && !event.shiftKey) {
+        if (event.key === '/' && !selected) { event.preventDefault(); el('#reader-search').focus(); return; }
+        if (event.key === 'j' || event.key === 'k') {
+          const index = visibleEntries.findIndex(entry => entry.id === selected);
+          const next = index < 0 ? 0 : index + (event.key === 'j' ? 1 : -1);
+          if (visibleEntries[next]) { event.preventDefault(); void act(() => openEntry(visibleEntries[next].id)); }
+          return;
+        }
+        if ((event.key === 'r' || event.key === 's') && selected) {
+          event.preventDefault();
+          void act(async () => {
+            if (root.navigator.onLine === false) throw new Error('Story actions are unavailable offline.');
+            const entry = entries.find(row => row.id === selected);
+            if (!entry) throw new Error('Story is unavailable.');
+            if (event.key === 'r') {
+              const read = !entry.is_read;
+              const result = await request('/entries/' + encodeURIComponent(entry.id) + '/read', 'POST', { read, revision: entry.revision });
+              updateEntry(entry.id, { is_read: read, revision: result.revision });
+            } else {
+              const saved = !entry.is_saved;
+              const result = await request('/entries/' + encodeURIComponent(entry.id) + '/state', 'POST', { saved, revision: entry.revision });
+              updateEntry(entry.id, { is_saved: saved, revision: result.revision });
+            }
+            render();
+          });
+          return;
+        }
+      }
       if (flow && (selected || view === 'books')) {
         const direction = event.key === 'ArrowRight' || event.key === 'PageDown' || (event.key === ' ' && !event.shiftKey) ? 1
           : event.key === 'ArrowLeft' || event.key === 'PageUp' || (event.key === ' ' && event.shiftKey) ? -1 : 0;

@@ -1122,7 +1122,10 @@ async function testReaderNavigation() {
     if (resource === '/preferences' && !preferencesAvailable) return { ok: false, status: 404, json: async () => ({ error: 'Not found' }) };
     if (resource === '/discover') result = { feeds: [{ url: 'https://example.com/feed', title: 'Example <News>', kind: 'article' }] };
     else if (resource === '/feeds' && options.method === 'POST') {
-      subscriptions.push({ id: 'feed-1', title: 'Example <News>', ...JSON.parse(options.body), auto_refresh: true, fulltext_policy: 'on_demand' });
+      const feed = JSON.parse(options.body);
+      if (!subscriptions.some(item => item.url === feed.url)) {
+        subscriptions.push({ id: 'feed-1', title: 'Example <News>', ...feed, auto_refresh: true, fulltext_policy: 'on_demand' });
+      }
       result = { id: 'feed-1' };
     }
     else if (resource === '/feeds') result = { feeds: subscriptions, refresh: { available: true } };
@@ -1137,6 +1140,11 @@ async function testReaderNavigation() {
     else if (resource === '/feeds/feed-1' && options.method === 'PATCH') {
       subscriptions[0].fulltext_policy = JSON.parse(options.body).fulltextPolicy;
       result = subscriptions[0];
+    }
+    else if (resource === '/view-layout' && options.method === 'PATCH') {
+      const body = JSON.parse(options.body);
+      assert.equal(body.revision, 1);
+      result = { revision: 2, layouts: { [body.key]: { list: body.list, reader: body.reader } } };
     }
     else if (resource === '/views' && options.method === 'POST') {
       savedViews.push({ id: 'view-1', revision: 1, ...JSON.parse(options.body) });
@@ -1414,6 +1422,35 @@ async function testReaderNavigation() {
   assert.equal(podcastQueue.length, 1, 'episode sleep still removes the finished episode');
   assert.ok(calls.some(call => call.url.endsWith('/episode-1/audio-progress')), 'episode sleep still saves progress');
   assert.equal(playCount, 1, 'episode sleep suppresses automatic next playback');
+  await click('view', 'all');
+  host.emit('submit', { matches: query => query === '[data-display-options]', elements: {
+    list: { value: 'list' }, reader: { value: 'beside' },
+  } });
+  await settle();
+  assert.equal(node('[data-entries]').dataset.listLayout, 'list');
+  await click('entry', 'story-0');
+  assert.equal(node('[data-entries]').hidden, false, 'beside mode keeps the story list visible');
+  assert.match(node('[data-entries]').innerHTML, /Headline 0/);
+  document.emit('keydown', content, { key: 's' });
+  await settle();
+  assert.ok(calls.some(call => call.url.endsWith('/story-0/state') && JSON.parse(call.body).saved === true));
+  await click('back-headlines', '');
+  media.matches = true; resize();
+  const row = node('[data-entry]');
+  row.zone = node('[data-entries]');
+  row.dataset.entry = 'story-2';
+  swipe(-120, 0, { target: row });
+  await settle();
+  assert.ok(calls.some(call => call.url.endsWith('/story-2/state') && JSON.parse(call.body).saved === true));
+  row.dataset.entry = 'story-3';
+  swipe(120, 0, { target: row });
+  await settle();
+  assert.ok(calls.some(call => call.url.endsWith('/story-3/read') && JSON.parse(call.body).read === true));
+  node('[data-reading]').scrollTop = 0;
+  const refreshes = calls.filter(call => call.url.endsWith('/feeds') && call.method === 'POST').length;
+  swipe(0, 120, { target: node('[data-entries]') });
+  await settle();
+  assert.equal(calls.filter(call => call.url.endsWith('/feeds') && call.method === 'POST').length, refreshes + 1);
   document.emit('snfx-auth', document, { detail: { authenticated: false } });
   const model = window.SNFXReaderEdition;
   const wide = model.layout(rows, 780), narrow = model.layout(rows, 260);

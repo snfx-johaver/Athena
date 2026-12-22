@@ -114,6 +114,12 @@ Save-for-later and podcast-queue bulk operations also use revision-checked,
 ten-minute undo receipts. Queue operations accept audio entries only and fail
 atomically if the queue or story state changed; the Reader queue is separate
 from Spotify. Undo refuses to overwrite subsequent changes.
+List/card and beside/paged/full-reader choices are stored per built-in or saved
+view in the account's existing revisioned Reader preferences. On mobile,
+swiping a story right marks it read, swiping left saves it, and pulling down
+from the top of a list refreshes sources. These actions require a connection.
+In story lists, `/` focuses search, `j`/`k` open the next/previous story, and
+`r`/`s` toggle read/saved state.
 
 ### Search and sources API
 
