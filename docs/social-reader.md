@@ -37,8 +37,9 @@ controls, a scroll mode and reading settings. Story time estimates use available
 text, which may be only a feed excerpt; book time estimates appear only after
 enough reading activity to estimate a session pace. Preferences and
 content-revision-checked paragraph positions are account-scoped. A new reading
-position is not saved until a page is turned. Original EPUB styling is not
-retained; safe article formatting is displayed.
+position is not saved until a page is turned. Imported EPUB semantic formatting
+and owned images use Reader typography, not arbitrary publisher styles.
+Safe article formatting is displayed.
 
 Artwork is discovered from RSS/Atom media metadata or embedded feed images and
 JSON Feed image/banner fields when a feed is added or refreshed. Existing

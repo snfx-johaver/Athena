@@ -1543,7 +1543,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     try {
       await client.query('BEGIN');
       const receipt = await client.query(`SELECT changes FROM reader_read_receipts
-        WHERE id = $1 AND user_id = $2 AND consumed_at IS NULL AND expires_at > NOW() FOR UPDATE`, [token, user.id]);
+        WHERE id = $1 AND user_id = $2 AND receipt_kind = 'read' AND consumed_at IS NULL AND expires_at > NOW() FOR UPDATE`, [token, user.id]);
       if (!receipt.rows.length) {
         await client.query('ROLLBACK');
         return res.status(404).json({ error: 'Undo is unavailable or expired.' });

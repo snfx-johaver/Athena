@@ -263,6 +263,7 @@ CREATE TABLE IF NOT EXISTS reader_read_receipts (
   expires_at TIMESTAMPTZ NOT NULL,
   consumed_at TIMESTAMPTZ
 );
+ALTER TABLE reader_read_receipts ADD COLUMN IF NOT EXISTS receipt_kind TEXT NOT NULL DEFAULT 'read';
 CREATE INDEX IF NOT EXISTS idx_reader_read_receipts_expiry ON reader_read_receipts (expires_at);
 CREATE TABLE IF NOT EXISTS reader_preferences (
   user_id UUID PRIMARY KEY REFERENCES social_users(id) ON DELETE CASCADE,
