@@ -77,6 +77,8 @@ ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS position_updated_at TIMESTAM
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS position_device TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ;
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS arrival_seq BIGSERIAL;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS podcast_state TEXT NOT NULL DEFAULT 'library'
+  CHECK (podcast_state IN ('new', 'library', 'played', 'skipped'));
 CREATE UNIQUE INDEX IF NOT EXISTS idx_reader_entries_arrival_seq ON reader_entries (arrival_seq);
 UPDATE reader_entries SET media_kind = 'audio' WHERE media_kind = 'article' AND audio_url <> '';
 UPDATE reader_entries SET media_kind = 'video' WHERE media_kind = 'article'
@@ -86,6 +88,18 @@ CREATE TABLE IF NOT EXISTS reader_podcast_queue (
   entry_id UUID NOT NULL REFERENCES reader_entries(id) ON DELETE CASCADE,
   added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (user_id, entry_id)
+);
+ALTER TABLE reader_podcast_queue ADD COLUMN IF NOT EXISTS position BIGINT;
+WITH ranked AS (
+  SELECT user_id, entry_id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY added_at, entry_id) AS position
+  FROM reader_podcast_queue
+)
+UPDATE reader_podcast_queue q SET position = ranked.position FROM ranked
+  WHERE q.user_id = ranked.user_id AND q.entry_id = ranked.entry_id AND q.position IS NULL;
+ALTER TABLE reader_podcast_queue ALTER COLUMN position SET NOT NULL;
+CREATE TABLE IF NOT EXISTS reader_podcast_queue_revisions (
+  user_id UUID PRIMARY KEY REFERENCES social_users(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS reader_show_media_settings (
   feed_id UUID PRIMARY KEY REFERENCES reader_feeds(id) ON DELETE CASCADE,

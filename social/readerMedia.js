@@ -37,6 +37,12 @@ const SHOW_COLUMNS = Object.freeze({
   voice_boost: value => ['', 'on', 'off'].includes(value),
 });
 
+function tubeQrReadiness(isEnabled, getRouter) {
+  if (!isEnabled()) return { available: false, reason: 'TinyTubeQR is disabled.' };
+  const ready = getRouter().readiness();
+  return ready.status === 'ready' ? { available: true } : { available: false, reason: 'TinyTubeQR is not ready.' };
+}
+
 function normalizeShowSettings(input, { partial = false } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw failure(400, 'Provide show settings.');
   const keys = Object.keys(input);
@@ -354,5 +360,5 @@ function createReaderMediaRouter({ getPool, getUser, resourceOpener, getTubeQrRe
 
 module.exports = {
   createReaderMediaRouter, normalizeShowSettings, extractEpisodeMetadata,
-  parseChapterIndex, parseTranscript, parseTimestamp,
+  parseChapterIndex, parseTranscript, parseTimestamp, tubeQrReadiness,
 };

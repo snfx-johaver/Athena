@@ -9,8 +9,13 @@ const express = require('express');
 const { PGlite } = require('@electric-sql/pglite');
 const { socialSchemaSection } = require('../migrate/socialSchema');
 const {
-  createReaderMediaRouter, normalizeShowSettings, extractEpisodeMetadata, parseChapterIndex, parseTranscript,
+  createReaderMediaRouter, normalizeShowSettings, extractEpisodeMetadata, parseChapterIndex, parseTranscript, tubeQrReadiness,
 } = require('../social/readerMedia');
+assert.deepEqual(tubeQrReadiness(() => false, () => { throw new Error('disabled module initialized'); }),
+  { available: false, reason: 'TinyTubeQR is disabled.' });
+assert.deepEqual(tubeQrReadiness(() => true, () => ({ readiness: () => ({ status: 'degraded', missing: ['/private/path'] }) })),
+  { available: false, reason: 'TinyTubeQR is not ready.' });
+assert.deepEqual(tubeQrReadiness(() => true, () => ({ readiness: () => ({ status: 'ready' }) })), { available: true });
 
 const ALICE = '11111111-1111-4111-8111-111111111111';
 const BOB = '22222222-2222-4222-8222-222222222222';

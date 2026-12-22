@@ -282,11 +282,10 @@ The media slice adds `social/readerMedia.js`, whose
 factory is intended to mount at `/social/api/reader/media` inside Social's
 existing authenticated router. Core registration supplies the existing
 PostgreSQL pool, canonical social-user resolver and the same public-resource
-opener used by Reader feeds and audio; it must also supply TubeQR readiness
-from the module lifecycle. This module does not enable TubeQR or own global
-listen/watch preferences.
+opener used by Reader feeds and audio. TubeQR readiness is checked only after
+the module lifecycle reports it enabled; Reader does not enable TubeQR.
 
-When mounted, the router exposes per-show rule reads and partial updates at
+Mounted under `/social/api/reader/media`, the router exposes per-show rule reads and partial updates at
 `/shows/:id/settings`, episode metadata availability at
 `/episodes/:id/metadata`, checked chapter and transcript reads at
 `/episodes/:id/chapters` and `/episodes/:id/transcript`, and an explicit
@@ -297,10 +296,38 @@ unreadable responses remain errors rather than empty metadata. When TubeQR is
 enabled, its existing YouTube info response exposes the description and
 validated chapters yt-dlp actually returned. The existing oEmbed fallback
 reports description and chapters unavailable rather than inferring them.
-Show rules use the feed-keyed `reader_show_media_settings` table, not a second
-account-wide preferences store. Shared defaults belong to the revision-checked
-`GET/PATCH /social/api/reader/preferences`; its validated listen/watch
-namespaces are still a core integration dependency.
+Show rules use the feed-keyed `reader_show_media_settings` table. Empty
+`trim_silence` and `voice_boost` inherit the global listen preference; `on`
+and `off` override it. The shared revision-checked `GET/PATCH
+/social/api/reader/preferences` includes `listen` defaults `trim_silence:false`,
+`voice_boost:false`, `auto_downloads_enabled:false`, `auto_download_limit:3`
+(integer 1–3), and `continue_new:false`; `books.annual_goal` defaults to 0
+(integer 0–10000). Partial updates preserve all other namespaces and use the
+same revision as reading and Today settings. No watch preference is implied.
+
+Podcast endpoints are relative to `/social/api/reader`:
+
+- `GET /podcasts/queue` returns `{episodes, revision}` in Up next order.
+  `POST /podcasts/queue` with `{id}` appends an owned episode; `DELETE
+  /podcasts/queue/:id` removes it. `PUT /podcasts/queue` with `{revision, ids}`
+  atomically replaces the complete order; stale revisions or an incomplete,
+  foreign or duplicate order are rejected. The queue is capped at 100.
+- `GET /podcasts/new` lists New episodes at most 14 days since ingestion.
+  `PUT /podcasts/episodes/:id/state` with `{state:"library"}` dismisses one;
+  `"played"`, `"skipped"` and `"new"` are also explicit transitions. Played
+  and skipped remove the episode from Up next without deleting content.
+  `POST /podcasts/new/sweep` moves older New entries to the library and returns
+  `{swept}`; it does not delete episodes.
+- Queue and New entries carry `feed_id`, publication and ingestion dates,
+  content, artwork availability and playback progress, without publisher
+  audio or image URLs. `/entries` exposes the account-scoped audio proxy.
+
+Only newly inserted audio episodes receive their show's arrival rule. For
+`up_next`, each newly ingested batch is appended in the show's newest/oldest
+publication order (ingestion time when undated). A full queue rejects the
+feed transaction rather than silently dropping arrivals. Refresh leaves
+existing episode state, queue order and progress unchanged. Merely loading or
+refreshing never starts playback.
 
 The additive browser API is `window.SNFXReaderMedia`. It detects Wi-Fi only
 when the browser positively reports it, applies the fourteen-day New window,
@@ -318,9 +345,7 @@ or claim Watch metadata that the configured tools do not return.
 
 The browser helper is additive, not self-loading: the UI integrator must load
 `/reader-offline/storage.js` before `/js/reader-media.js` and update their
-versioned asset references. Core still owns mounting the API router and adding
-the listen/watch preference namespaces; visible controls remain a UI
-integration task.
+versioned asset references. Visible controls remain a UI integration task.
 
 `configureAudio` reuses one Web Audio source per element. Reconfiguration
 replaces its previous controls, and `destroy()` resets any gain boost while
