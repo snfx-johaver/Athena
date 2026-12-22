@@ -120,6 +120,13 @@ export function createHeartSections({ doc = document, win = window, create = cre
     const view = mounted.get(host);
     if (!view) return;
     const id = view.panels.has(requested) ? requested : 'overview';
+    if (updateUrl) {
+      const url = new URL(win.location.href);
+      for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson', 'heartBoardView']) url.searchParams.delete(key);
+      url.searchParams.set('heartView', id);
+      url.hash = host.closest('section[id]').id;
+      win.history.pushState(null, '', url.href);
+    }
     view.selected = id;
     for (const [key, panel] of view.panels) {
       const active = key === id, button = view.buttons.get(key);
@@ -133,13 +140,6 @@ export function createHeartSections({ doc = document, win = window, create = cre
     } else {
       view.stop();
       void win.mountRelocatedBoard(view.panels.get(id), id);
-    }
-    if (updateUrl) {
-      const url = new URL(win.location.href);
-      for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson', 'heartBoardView']) url.searchParams.delete(key);
-      url.searchParams.set('heartView', id);
-      url.hash = host.closest('section[id]').id;
-      win.history.pushState(null, '', url.href);
     }
     win.ScrollTrigger?.refresh();
   }
