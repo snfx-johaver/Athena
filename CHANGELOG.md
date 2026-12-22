@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.135.2](https://github.com/snfx-johaver/Athena/compare/v5.135.1...v5.135.2) (2026-12-22)
+
+
+### Fixed
+
+* **reader:** ignore offscreen keyboard blockers ([#928](https://github.com/snfx-johaver/Athena/issues/928)) ([c0887f2](https://github.com/snfx-johaver/Athena/commit/c0887f2b93393d7656dc1dee7c16a40e79d15bf7))
+
 ## [5.135.1](https://github.com/snfx-johaver/Athena/compare/v5.135.0...v5.135.1) (2026-12-22)
 
 
