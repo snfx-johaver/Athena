@@ -201,7 +201,22 @@ async function headedCases() {
     await context.route('https://www.youtube-nocookie.com/embed/**', async route => {
       embedHeaders.push(await route.request().allHeaders());
       await route.fulfill({ contentType: 'text/html',
-        body: '<!doctype html><script>window.commands=[];window.addEventListener("message",e=>{try{commands.push(JSON.parse(e.data))}catch{}});parent.postMessage(JSON.stringify({event:"onReady"}),"*")</script>' });
+        body: `<!doctype html><script>
+          window.commands=[]; window.rejected=[]; window.subscriptions=[];
+          window.addEventListener('message', e => {
+            let value; try { value=JSON.parse(e.data); } catch { return; }
+            if (value.event !== 'command') return;
+            if (value.id !== ${JSON.stringify(id)} || value.channel !== 'widget' || !Array.isArray(value.args)) {
+              rejected.push(value); return;
+            }
+            commands.push(value);
+            if (value.func === 'addEventListener') subscriptions.push(value.args[0]);
+          });
+          window.emitSubscribed = (event, info) => {
+            if (subscriptions.includes(event)) parent.postMessage(JSON.stringify({event, info}), '*');
+          };
+          parent.postMessage(JSON.stringify({event:'onReady'}),'*');
+        </script>` });
     });
     const page = await context.newPage();
     const pageErrors = [];
@@ -223,7 +238,28 @@ async function headedCases() {
     await iframe.locator('body').waitFor({ state: 'attached' });
     assert.equal(embedHeaders[1].referer, `http://127.0.0.1:${server.address().port}/`,
       'embed sends only the Athena origin as Referer');
-    await iframe.locator('body').evaluate(() => parent.postMessage(JSON.stringify({ event: 'onError', info: 153 }), '*'));
+    await page.waitForFunction(() => document.querySelector('[data-watch-player-status]').textContent === 'Player ready.');
+    await iframe.locator('body').evaluate(() => new Promise(resolve => {
+      const listener = event => {
+        if (event.data === 'invalid-control-ack') { window.removeEventListener('message', listener); resolve(); }
+      };
+      window.addEventListener('message', listener);
+      window.postMessage(JSON.stringify({ event: 'command', func: 'playVideo', args: [] }), '*');
+      window.postMessage('invalid-control-ack', '*');
+    }));
+    assert.equal(await iframe.locator('body').evaluate(() => window.rejected.length), 1, 'fixture rejects missing widget identity');
+    await iframe.locator('body').evaluate(() => new Promise(resolve => {
+      const deadline = Date.now() + 2000;
+      const check = () => window.subscriptions.length >= 2 || Date.now() >= deadline ? resolve() : setTimeout(check, 10);
+      check();
+    }));
+    assert.deepEqual((await iframe.locator('body').evaluate(() => window.subscriptions)).sort(), ['onError', 'onStateChange']);
+    await page.locator('[data-watch-play]').focus();
+    await page.locator('[data-watch-play]').press('Enter');
+    await page.waitForTimeout(100);
+    assert.ok(await iframe.locator('body').evaluate(() => window.commands.some(command => command.func === 'playVideo')),
+      'the focused Play control sends an accepted widget command');
+    await iframe.locator('body').evaluate(() => window.emitSubscribed('onError', 153));
     await page.getByText('YouTube could not identify this player. Check the embed referrer policy.').waitFor();
     await iframe.locator('body').evaluate(() => parent.postMessage(JSON.stringify({ event: 'onReady' }), '*'));
     assert.equal(await page.locator('[data-watch-player-status]').textContent(),
@@ -234,7 +270,7 @@ async function headedCases() {
     })));
     assert.equal(await page.locator('[data-watch-player-status]').textContent(),
       'YouTube could not identify this player. Check the embed referrer policy.', 'forged errors are ignored');
-    await iframe.locator('body').evaluate(() => parent.postMessage(JSON.stringify({ event: 'onError', info: 100 }), '*'));
+    await iframe.locator('body').evaluate(() => window.emitSubscribed('onError', 100));
     await page.getByText('This YouTube video is unavailable or private.').waitFor();
     assert.equal((await db.query('SELECT count(*)::int AS count FROM reader_watch_state WHERE entry_id = $1', [video])).rows[0].count, 0,
       'player errors do not mark a video watched');
