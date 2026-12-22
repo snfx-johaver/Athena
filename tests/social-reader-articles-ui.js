@@ -67,6 +67,10 @@ async function main() {
       });
       await page.goto(origin + '/fixture');
       await page.locator('[data-view="all"]').first().click();
+      await page.locator('[data-list-tools] summary').click();
+      await page.locator('[data-display-options] [name="reader"]').selectOption('beside');
+      await page.locator('[data-display-options] button').click();
+      await page.getByText('View layout saved.').waitFor();
       const read = page.waitForResponse(response => response.url().endsWith(`/entries/${article.id}/read`)
         && response.request().method() === 'POST');
       await page.locator(`[data-entry="${article.id}"]`).first().click();
@@ -85,6 +89,22 @@ async function main() {
       await link.focus();
       await page.keyboard.press('Enter');
       assert.equal(await link.getAttribute('data-keyboard-activation'), 'true');
+      assert.equal(await page.locator('[data-entries]').isVisible(), true);
+      await page.locator(`[data-entry="${listing.entries[1].id}"]`).first().click();
+      await page.locator('[data-story] h4').getByText('Next fixture').waitFor();
+      await page.locator(`[data-entry="${article.id}"]`).first().click();
+      await root.waitFor();
+      assert.equal(await root.locator('em').textContent(), '😀highlight');
+      await page.locator('[data-back-headlines]').click();
+      await db.query('UPDATE reader_entries SET is_read = false WHERE id = $1', [listing.entries[1].id]);
+      await page.locator('[data-view="all"]').first().click();
+      await page.locator(`[data-entry="${article.id}"]`).first().waitFor();
+      if (!await page.locator('[data-list-tools]').evaluate(element => element.open)) await page.locator('[data-list-tools] summary').click();
+      await page.locator('[data-display-options] [name="reader"]').selectOption('paged');
+      await page.locator('[data-display-options] button').click();
+      await page.getByText('View layout saved.').waitFor();
+      await page.locator(`[data-entry="${article.id}"]`).first().click();
+      await root.waitFor();
       await page.locator('[data-story] .reader-annotations summary').click();
       await page.evaluate(() => {
         const node = document.querySelector('[data-story] em').firstChild;
@@ -194,7 +214,7 @@ async function main() {
       await db.query('UPDATE reader_entries SET progress = 0, reading_position = NULL WHERE id = $1', [article.id]);
       await page.locator('.reader-mobile-tabs [data-view="all"]').click();
       await page.locator('#reader-search').fill('Article fixture');
-      await page.locator('[data-search] button').click();
+      await page.locator('[data-search] button[type="submit"]').click();
       await page.locator(`[data-entry="${article.id}"]`).first().click();
       await page.locator('[data-story] [data-flow-viewport]').waitFor();
       await page.waitForFunction(() => {

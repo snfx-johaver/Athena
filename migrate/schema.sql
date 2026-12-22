@@ -283,10 +283,12 @@ CREATE TABLE IF NOT EXISTS reader_saved_views (
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   query TEXT NOT NULL,
+  filters JSONB NOT NULL DEFAULT '{}'::jsonb,
   revision INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE reader_saved_views ADD COLUMN IF NOT EXISTS filters JSONB NOT NULL DEFAULT '{}'::jsonb;
 CREATE INDEX IF NOT EXISTS idx_reader_saved_views_owner ON reader_saved_views (user_id, created_at, id);
 CREATE TABLE IF NOT EXISTS reader_books (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

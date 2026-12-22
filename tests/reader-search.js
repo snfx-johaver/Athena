@@ -65,10 +65,74 @@ async function main() {
     identity = alice;
     source = await request(`/source-settings/${feed}`, 'PATCH', { revision: 1, title: null, color: '', rules: [] });
     assert.equal(source.body.title, 'The Verge');
+    let layout = await request('/view-layout', 'PATCH', { revision: 0, key: 'all', list: 'list', reader: 'beside' });
+    assert.equal(layout.status, 200);
+    assert.deepEqual(layout.body.layouts.all, { list: 'list', reader: 'beside' });
+    assert.equal((await request('/view-layout', 'PATCH', { revision: 0, key: 'all', list: 'cards', reader: 'paged' })).status, 409);
+    assert.equal((await request('/view-layout', 'PATCH', { revision: 1, key: `view:${other}`, list: 'list', reader: 'full' })).status, 404);
+    assert.deepEqual((await request('/preferences')).body.preferences.view_layouts, layout.body.layouts);
+    await db.query("INSERT INTO reader_saved_views (id,user_id,name,query) VALUES ($1,$2,'Topic','news')", [other, alice]);
+    layout = await request('/view-layout', 'PATCH', { revision: 1, key: `view:${other}`, list: 'cards', reader: 'full' });
+    assert.deepEqual(layout.body.layouts.all, { list: 'list', reader: 'beside' });
+    assert.deepEqual(layout.body.layouts[`view:${other}`], { list: 'cards', reader: 'full' });
+    await db.query('DELETE FROM reader_saved_views WHERE id = $1', [other]);
+    layout = await request('/view-layout', 'PATCH', { revision: 2, key: 'saved', list: 'cards', reader: 'paged' });
+    assert.equal(layout.body.layouts[`view:${other}`], undefined, 'deleted view layouts are pruned on the next save');
+    assert.equal((await request('/view-layout', 'PATCH', { revision: 3, key: `feed:${other}`, list: 'cards', reader: 'full' })).status, 404);
+    layout = await request('/view-layout', 'PATCH', { revision: 3, key: `feed:${feed}`, list: 'cards', reader: 'full' });
+    layout = await request('/view-layout', 'PATCH', { revision: 4, key: 'folder:News', list: 'list', reader: 'paged' });
+    assert.deepEqual(layout.body.layouts[`feed:${feed}`], { list: 'cards', reader: 'full' });
+    assert.deepEqual(layout.body.layouts['folder:News'], { list: 'list', reader: 'paged' });
+    assert.equal((await request('/view-layout', 'PATCH', { revision: 5, key: 'folder:Missing', list: 'cards', reader: 'full' })).status, 404);
+    const temporaryFeed = '77777777-7777-4777-8777-777777777777';
+    await db.query("INSERT INTO reader_feeds (id,user_id,url,title,folder) VALUES ($1,$2,'https://temporary.example/feed','Temporary','Temporary')", [temporaryFeed, alice]);
+    await request('/view-layout', 'PATCH', { revision: 5, key: `feed:${temporaryFeed}`, list: 'cards', reader: 'full' });
+    await request('/view-layout', 'PATCH', { revision: 6, key: 'folder:Temporary', list: 'cards', reader: 'full' });
+    await db.query('DELETE FROM reader_feeds WHERE id=$1', [temporaryFeed]);
+    layout = await request('/view-layout', 'PATCH', { revision: 7, key: 'all', list: 'list', reader: 'beside' });
+    assert.equal(layout.body.layouts[`feed:${temporaryFeed}`], undefined);
+    assert.equal(layout.body.layouts['folder:Temporary'], undefined);
+    await db.query('DELETE FROM reader_preferences WHERE user_id = $1', [alice]);
+    const bulkRows = (await db.query("SELECT id, revision FROM reader_entries WHERE feed_id = $1 AND entry_key IN ('1','2') ORDER BY entry_key", [feed])).rows;
+    let bulk = await request('/bulk/saved', 'POST', { entries: bulkRows });
+    assert.equal(bulk.status, 200);
+    assert.equal(bulk.body.changed, 2);
+    identity = bob;
+    assert.equal((await request('/bulk-undo', 'POST', { token: bulk.body.undo.token })).status, 404);
+    identity = alice;
+    assert.equal((await request('/bulk-undo', 'POST', { token: bulk.body.undo.token })).status, 200);
+    assert.equal((await request('/bulk-undo', 'POST', { token: bulk.body.undo.token })).status, 404);
+    assert.equal((await db.query('SELECT count(*)::int AS count FROM reader_entries WHERE id = ANY($1::uuid[]) AND is_saved', [bulkRows.map(row => row.id)])).rows[0].count, 0);
+    const refreshedRows = (await db.query('SELECT id, revision FROM reader_entries WHERE id = ANY($1::uuid[]) ORDER BY id', [bulkRows.map(row => row.id)])).rows;
+    bulk = await request('/bulk/saved', 'POST', { entries: refreshedRows });
+    await db.query('UPDATE reader_entries SET revision = revision + 1 WHERE id = $1', [refreshedRows[0].id]);
+    assert.equal((await request('/bulk-undo', 'POST', { token: bulk.body.undo.token })).status, 409);
+    assert.equal((await db.query('SELECT count(*)::int AS count FROM reader_entries WHERE id = ANY($1::uuid[]) AND is_saved', [bulkRows.map(row => row.id)])).rows[0].count, 2);
+    await db.query("UPDATE reader_entries SET is_saved = false, audio_url = 'https://audio.example/item.mp3' WHERE id = ANY($1::uuid[])", [bulkRows.map(row => row.id)]);
+    const listenRows = (await db.query('SELECT id, revision FROM reader_entries WHERE id = ANY($1::uuid[]) ORDER BY id', [bulkRows.map(row => row.id)])).rows;
+    bulk = await request('/bulk/listen', 'POST', { entries: listenRows, queueRevision: 0 });
+    assert.equal(bulk.status, 200);
+    assert.equal(bulk.body.changed, 2);
+    assert.equal((await request('/bulk/listen', 'POST', { entries: listenRows, queueRevision: 0 })).status, 409);
+    assert.equal((await request('/bulk-undo', 'POST', { token: bulk.body.undo.token })).status, 200);
+    assert.equal((await db.query('SELECT count(*)::int AS count FROM reader_podcast_queue WHERE user_id = $1', [alice])).rows[0].count, 0);
+    bulk = await request('/bulk/listen', 'POST', { entries: listenRows, queueRevision: 2 });
+    await db.query('UPDATE reader_podcast_queue_revisions SET revision = revision + 1 WHERE user_id = $1', [alice]);
+    assert.equal((await request('/bulk-undo', 'POST', { token: bulk.body.undo.token })).status, 409);
+    assert.equal((await db.query('SELECT count(*)::int AS count FROM reader_podcast_queue WHERE user_id = $1', [alice])).rows[0].count, 2);
+    await db.query('DELETE FROM reader_podcast_queue WHERE user_id = $1', [alice]);
+    await db.query("UPDATE reader_entries SET audio_url = '' WHERE id = ANY($1::uuid[])", [bulkRows.map(row => row.id)]);
     let response = await request('/entries?search=unicorn');
     assert.equal(response.body.total, 1);
     assert.equal(response.body.entries[0].title, 'Story 1', 'finds entries beyond the most recent 200');
     assert.ok(response.body.entries[0].reading_content);
+    await db.query("UPDATE reader_entries SET source_visibility = 'blocked' WHERE feed_id = $1 AND entry_key = '1'", [feed]);
+    assert.equal((await request('/entries?search=unicorn')).body.total, 0);
+    const blocked = (await db.query("SELECT id FROM reader_entries WHERE feed_id = $1 AND entry_key = '1'", [feed])).rows[0].id;
+    assert.equal((await request(`/entries?entry_ids=${blocked}`)).body.total, 1);
+    await db.query("UPDATE reader_entries SET is_saved = true WHERE id = $1", [blocked]);
+    assert.equal((await request('/entries?search=unicorn')).body.total, 1, 'saved stories remain accessible');
+    await db.query("UPDATE reader_entries SET source_visibility = 'normal', is_saved = false WHERE id = $1", [blocked]);
     await db.exec('SET enable_seqscan = off');
     const entryPlan = (await db.query(`EXPLAIN SELECT id FROM reader_entries WHERE
       to_tsvector('simple'::regconfig, title || ' ' || content || ' ' || full_content) @@ plainto_tsquery('simple'::regconfig, $1)`, ['unicorn']))
@@ -150,9 +214,22 @@ async function main() {
     assert.equal((await request(`/views/${id}`, 'PATCH', { revision: 0, name: 'Stale' })).status, 409);
     assert.equal((await request(`/views/${id}`, 'DELETE', { revision: 0 })).status, 409);
     assert.equal((await request(`/views/${id}`, 'DELETE', { revision: 1 })).status, 200);
+    const filterView = { name: 'Unread News', query: '', filters: { feed_id: feed, folder: 'g:News', kind: 'article', read: 'false', saved: 'false' } };
+    const createdFilter = await request('/views', 'POST', filterView);
+    assert.equal(createdFilter.status, 201);
+    assert.deepEqual(createdFilter.body.filters, filterView.filters);
+    assert.equal((await request('/views', 'POST', { name: 'Empty', query: '' })).status, 400);
+    assert.equal((await request('/views', 'POST', { ...filterView, filters: { folder: 'invalid' } })).status, 400);
+    const scopedView = { name: 'Rust News', query: 'rust', filters: { feed_id: feed, folder: 'g:News', kind: 'article', read: 'false' } };
+    const createdScoped = await request('/views', 'POST', scopedView);
+    assert.equal(createdScoped.status, 201);
+    assert.deepEqual((await request('/views')).body.views.find(row => row.id === createdScoped.body.id).filters, scopedView.filters);
+    assert.equal((await request(`/views/${createdScoped.body.id}`, 'PATCH', { revision: 0, name: 'Renamed' })).body.query, 'rust');
+    assert.equal((await request(`/views/${createdFilter.body.id}`, 'PATCH', { revision: 0, filters: {} })).status, 400);
 
     await db.query(`INSERT INTO reader_preferences (user_id, preferences) VALUES ($1, $2::jsonb)`,
-      [alice, JSON.stringify({ today: { excluded_folders: ['News'], excluded_feed_ids: [] } })]);
+      [alice, JSON.stringify({ today: { excluded_folders: ['News'], excluded_feed_ids: [] },
+        view_layouts: { 'folder:News': { list: 'list', reader: 'beside' } } })]);
     const issueId = '66666666-6666-4666-8666-666666666666';
     await db.query(`INSERT INTO reader_issues (id,user_id,edition_date,kind,timezone,seed,entry_ids,sections,cards)
       VALUES ($1,$2,'2026-01-01','morning','UTC',1,ARRAY[]::uuid[],'[]'::jsonb,$3::jsonb)`,
@@ -160,6 +237,9 @@ async function main() {
     assert.equal((await request('/folders', 'PATCH', { from: 'News', to: 'World' })).body.updated, 1);
     let pref = (await db.query('SELECT preferences, revision FROM reader_preferences WHERE user_id = $1', [alice])).rows[0];
     assert.deepEqual(pref.preferences.today.excluded_folders, ['World']);
+    assert.deepEqual(pref.preferences.view_layouts['folder:World'], { list: 'list', reader: 'beside' });
+    assert.equal(pref.preferences.view_layouts['folder:News'], undefined);
+    assert.equal((await request('/views')).body.views.find(row => row.id === createdFilter.body.id).filters.folder, 'g:World');
     assert.equal(pref.revision, 1);
     assert.deepEqual((await db.query('SELECT cards FROM reader_issues WHERE id = $1', [issueId])).rows[0].cards, { snapshot: { folder: 'News' } });
     assert.equal((await request('/folders', 'PATCH', { from: 'World', to: 'Elsewhere' })).status, 409);
@@ -167,6 +247,7 @@ async function main() {
     pref = (await db.query('SELECT preferences FROM reader_preferences WHERE user_id = $1', [alice])).rows[0];
     assert.deepEqual(pref.preferences.today.excluded_folders, []);
     assert.deepEqual(pref.preferences.today.excluded_feed_ids, [feed]);
+    assert.deepEqual(pref.preferences.view_layouts['folder:'], { list: 'list', reader: 'beside' });
     assert.equal((await request('/entries?feed_id=' + feed)).body.total, 252, 'ungrouping does not remove stories');
     assert.equal((await request('/feeds?folder=')).body.feeds[0].id, feed);
     const ruleFeed = await saveFeed(pool, alice, { url: 'https://rules.example/feed', title: 'Publisher', entries: [] });
@@ -185,6 +266,30 @@ async function main() {
     assert.equal(sourceInfo.rules_blocked, 1);
     assert.equal(sourceInfo.rules_muted, 1);
     assert.equal((await request('/feeds')).body.feeds.find(row => row.id === ruleFeed).source_color, '#123abc');
+    const show = await saveFeed(pool, alice, { url: 'https://show.example/feed', title: 'Show', kind: 'podcast', entries: [] });
+    assert.equal((await request(`/source-settings/${show}`, 'PATCH', { revision: 0, rules })).status, 200);
+    await db.query("INSERT INTO reader_show_media_settings (feed_id, arrival) VALUES ($1, 'up_next')", [show]);
+    const episode = (key, title, published) => ({ key, title, content: '', url: '', published, audio: `https://show.example/${key}.mp3` });
+    const episodes = [episode('blocked', 'sale', '2026-03-03'), episode('muted', 'update', '2026-03-02'),
+      episode('kept', 'important sale', '2026-03-01')];
+    await saveFeed(pool, alice, { title: 'Show', kind: 'podcast', entries: episodes }, { feedId: show });
+    let queued = (await request('/podcasts/queue')).body.episodes.filter(row => row.feed_id === show);
+    assert.deepEqual(queued.map(row => row.title), ['important sale'], 'only visible arrivals are automatically queued');
+    let downloads = (await request('/media/download-candidates')).body.episodes.filter(row => row.feed_id === show);
+    assert.deepEqual(downloads.map(row => row.id), queued.map(row => row.id), 'latest downloads exclude muted and blocked arrivals');
+    await request(`/source-settings/${show}`, 'PATCH', { revision: 1, rules: [{ action: 'mute', term: 'important' }] });
+    await saveFeed(pool, alice, { title: 'Show', kind: 'podcast', entries: episodes }, { feedId: show });
+    queued = (await request('/podcasts/queue')).body.episodes.filter(row => row.feed_id === show);
+    assert.equal(queued.length, 1, 'reclassification does not remove existing queue entries');
+    await db.query("UPDATE reader_show_media_settings SET keep_downloads = 'queue' WHERE feed_id = $1", [show]);
+    downloads = (await request('/media/download-candidates')).body.episodes.filter(row => row.feed_id === show);
+    assert.deepEqual(downloads.map(row => row.id), queued.map(row => row.id), 'queue downloads retain explicitly queued items');
+    const newShow = await saveFeed(pool, alice, { url: 'https://new-show.example/feed', title: 'New show', kind: 'podcast', entries: [] });
+    await request(`/source-settings/${newShow}`, 'PATCH', { revision: 0, rules });
+    await saveFeed(pool, alice, { title: 'New show', kind: 'podcast', entries: episodes }, { feedId: newShow });
+    await saveFeed(pool, alice, { title: 'New show', kind: 'podcast', entries: [episode('later', 'update', '2026-03-04')] }, { feedId: newShow });
+    const newItems = (await request('/podcasts/new')).body.episodes.filter(row => row.feed_id === newShow);
+    assert.deepEqual(newItems.map(row => row.title), ['important sale'], 'New excludes muted and blocked episodes');
   } finally {
     await new Promise(resolve => server.close(resolve));
     await db.close();
