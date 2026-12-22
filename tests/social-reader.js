@@ -422,6 +422,10 @@ async function main() {
       { entries: batch.entries.map(({ id, revision }) => ({ id, revision })), read: true })).json();
     assert.ok(unchangedBatch.entries.every(row => row.revision === 1), 'no-op actions do not rewrite rows');
     assert.deepEqual((await (await request('/entries/read-batch/undo', 'POST', { token: unchangedBatch.undo.token })).json()).entries, []);
+    const otherReceipt = (await db.query(`INSERT INTO reader_read_receipts (user_id, changes, expires_at, receipt_kind)
+      VALUES ($1, '[]'::jsonb, NOW() + INTERVAL '1 hour', 'saved') RETURNING id`, [alice])).rows[0].id;
+    assert.equal((await request('/entries/read-batch/undo', 'POST', { token: otherReceipt })).status, 404);
+    assert.equal((await db.query('SELECT consumed_at FROM reader_read_receipts WHERE id = $1', [otherReceipt])).rows[0].consumed_at, null);
     identity = 'bob';
     assert.equal((await request('/entries/read-batch/undo', 'POST', { token: batch.undo.token })).status, 404);
     assert.equal((await request('/entries/read-batch', 'POST', { entries: batchItems, read: true })).status, 409);
@@ -1155,7 +1159,7 @@ async function testReaderNavigation() {
     return element;
   };
   const host = node('host'), document = node('document');
-  host.querySelector = query => query === 'dialog[open], .reader-edition-picker[open]' ? null : node(query);
+  host.querySelector = query => query === 'dialog[open], [role="menu"]:not([hidden]), details[open]:not([data-reader-menu])' ? null : node(query);
   const steps = [-1, 1].map(step => {
     const button = node(`step${step}`);
     button.dataset.positionStep = String(step);
@@ -1187,7 +1191,7 @@ async function testReaderNavigation() {
     else if (resource === '/preferences') result = { preferences: { reading: { theme: 'dark', font: 'sans', fontSize: 20,
       lineHeight: 1.5, columns: 'one', pageColor: 'paper', mode: 'pages' },
     listen: { trim_silence: false, voice_boost: false, auto_downloads_enabled: false, auto_download_limit: 3, continue_new: false } }, revision: 1 };
-    else if (resource === '/entries' || resource === '/edition') result = { entries: rows };
+    else if (resource === '/entries' || resource === '/edition' || resource === '/edition/refresh') result = { entries: rows };
     else if (resource === '/books') result = { books: [book] };
     else if (resource.startsWith('/books?')) result = { books: [book], next_offset: null };
     else if (resource === '/books/collections') result = { collections: [] };
@@ -1216,6 +1220,7 @@ async function testReaderNavigation() {
   };
   const context = { window, document, fetch, AbortController, URL, URLSearchParams, performance: { now: () => now } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-edition.js'), 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-today.js'), 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/reader-media.js'), 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-book-tools.js'), 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-library.js'), 'utf8'), context);
@@ -1241,6 +1246,9 @@ async function testReaderNavigation() {
   window.SNFXSocialReader.mount(host);
   await settle();
   assert.equal(label(), 'Cover · page 1 of 5');
+  assert.equal(node('[data-legacy-edition-refresh]').hidden, false);
+  await click('legacy-edition-refresh', '');
+  assert.ok(calls.some(call => call.url.endsWith('/edition/refresh') && call.method === 'POST'));
   assert.match(node('[data-entries]').innerHTML, /\/entries\/story-0\/image/);
   assert.equal((node('[data-position-track]').innerHTML.match(/aria-current="step"/g) || []).length, 1);
   assert.equal(steps[0].disabled, true);

@@ -24,6 +24,7 @@
     let music = null, musicLoading = null;
     let visibleEntries = [], position = { kind: 'page', index: 0, count: 0 };
     let editionLayout = root.SNFXReaderEdition.layout([], 0), editionWidth = 0, editionHeight = 0, editionMetadata = null, undoRead = null;
+    let todayPreferences = null, pendingEditionAnchor = null;
     let flow = null, flowKey = '', flowAnchor = null, bookMatches = [], bookPace = null, bookLightSettings = null;
     const reading = { columns: 'auto', font: 'serif', size: 18, line: 1.7, eink: false, theme: 'site', pageColor: 'default', mode: 'pages' };
     let preferenceRevision = null, preferencesAvailable = null;
@@ -54,7 +55,8 @@
           <p>Saved copies are accessible to anyone using this browser profile.</p></div></details></aside>
       <div class="reader-stage"><header class="reader-bar"><div><span class="reader-eyebrow">YOUR READING</span>
         <h3 data-heading>Today</h3><span data-edition-meta></span></div><div class="reader-actions" data-reading-actions><button type="button" data-digest>AI digest</button>
-          <button type="button" data-edition-refresh>Refresh today</button>
+          <div data-today-controls></div>
+          <button type="button" data-legacy-edition-refresh hidden>Refresh today</button>
           <button type="button" data-refresh>Refresh feeds</button></div>
           <button type="button" data-listen-refresh hidden>Refresh listening</button>
           <button type="button" data-speech-stop hidden>Stop reading aloud</button>
@@ -87,6 +89,7 @@
           </div><h4>New episodes</h4><div data-podcast-sweep></div><div data-podcast-new></div><h4>Up next</h4><div data-podcast-queue></div>
           <p>Spotify downloads are not available here.</p></section>
         <section data-books hidden><div data-book-library></div><article data-book hidden></article></section>
+        <div data-watch-module></div>
         <nav class="reader-position" data-position hidden aria-label="Reader position">
           <button type="button" data-position-step="-1" aria-label="Previous page">&lsaquo;</button>
           <span class="reader-position-label" data-position-label aria-live="polite" aria-atomic="true"></span>
@@ -103,6 +106,42 @@
             <button type="button" data-close-edition-sheet aria-label="Close section picker">Close</button></div>
           <div data-edition-sheet-choices></div></dialog></div></div>`;
     const el = selector => host.querySelector(selector);
+    let placeStorage = null;
+    try { placeStorage = root.localStorage; }
+    catch (error) { el('[data-status]').textContent = 'Edition places cannot be saved on this device: ' + error.message; }
+    function renderTodayTools() {
+      const target = el('[data-today-controls]');
+      const open = view === 'today' && !selected && target.querySelector('[data-today-menu]')?.open;
+      const groups = new Set([...target.querySelectorAll('[data-today-group][open]')].map(group => group.dataset.todayGroup));
+      const selectedStory = target.querySelector('[data-today-story]')?.value;
+      const scroll = target.querySelector('.reader-today-panel')?.scrollTop || 0;
+      target.hidden = view !== 'today' || Boolean(selected);
+      target.innerHTML = today.markup(feeds);
+      if (open && target.querySelector('[data-today-menu]')) target.querySelector('[data-today-menu]').open = true;
+      if (open) for (const group of target.querySelectorAll('[data-today-group]')) group.open = groups.has(group.dataset.todayGroup);
+      const select = target.querySelector('[data-today-story]');
+      if (select?.options && [...select.options].some(option => option.value === selectedStory)) select.value = selectedStory;
+      if (target.querySelector('.reader-today-panel')) target.querySelector('.reader-today-panel').scrollTop = scroll;
+    }
+    const today = root.SNFXReaderToday.create({
+      accountScope, storage: placeStorage,
+      active: () => !listeners.signal.aborted && root.SNFXAccountScope === accountScope,
+      online: () => root.navigator.onLine !== false,
+      storageError: error => { el('[data-status]').textContent = 'Edition places cannot be saved on this device: ' + error.message; },
+      request,
+      anchor: () => root.SNFXReaderEdition.anchor(editionLayout.pages[page]),
+      preferences: () => ({ revision: preferenceRevision, preferences: { today: todayPreferences } }),
+      setPreferences: result => { preferenceRevision = result.revision; todayPreferences = result.preferences.today; },
+      apply: (result, anchor, switchView) => {
+        edition = result.entries; editionMetadata = result.edition;
+        if (switchView) { view = 'today'; selected = null; undoRead = null; search = ''; el('#reader-search').value = ''; }
+        if (anchor) pendingEditionAnchor = anchor;
+        else if (switchView) page = 0;
+        failedImages.clear();
+        render();
+      },
+      changed: renderTodayTools,
+    });
     const bookLibrary = root.SNFXReaderLibrary.create(el('[data-book-library]'), {
       request,
       openBook(id) { void act(async () => {
@@ -110,7 +149,10 @@
         book = await request('/books/' + encodeURIComponent(id));
         render();
       }); },
-      onPreferences(result) { preferenceRevision = result.revision; },
+      onPreferences(result) {
+        preferenceRevision = result.revision;
+        todayPreferences = result.preferences.today || todayPreferences;
+      },
     });
     const mobile = root.matchMedia?.('(max-width: 760px)');
     let pageSize = mobile?.matches ? 1 : PAGE_SIZE;
@@ -143,6 +185,7 @@
       if (!response.ok) throw Object.assign(new Error(result.error || 'Reader request failed.'), { status: response.status });
       return result;
     }
+    const watch = root.SNFXReaderWatch?.mount(el('[data-watch-module]'), { request });
     async function enableOffline() {
       if (!root.SNFXReaderOffline || !root.navigator.serviceWorker || !root.indexedDB) {
         throw new Error('Offline reading is not available in this browser.');
@@ -773,7 +816,10 @@
         const options = { height: nextHeight };
         if (document.createElement) Object.assign(options, { measureCard: measureEditionCard, measureHeader: measureEditionHeader });
         editionLayout = root.SNFXReaderEdition.layout(shown, nextWidth, search ? null : editionMetadata, options);
-        if (changed) page = root.SNFXReaderEdition.restore(editionLayout, oldAnchor);
+        if (pendingEditionAnchor) {
+          page = root.SNFXReaderEdition.restore(editionLayout, pendingEditionAnchor);
+          pendingEditionAnchor = null;
+        } else if (changed) page = root.SNFXReaderEdition.restore(editionLayout, oldAnchor);
         page = Math.max(0, Math.min(page, editionLayout.pages.length - 1));
       } else page = Math.max(0, Math.min(page, pages - 1));
       el('[data-heading]').textContent = view === 'today' ? 'Today' : view === 'saved' ? 'Read later'
@@ -782,16 +828,23 @@
       el('[data-edition-meta]').textContent = view === 'today' && editionMetadata
         ? [editionMetadata.date, bound && !Number.isNaN(bound.getTime()) ? `bound ${bound.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''].filter(Boolean).join(' · ')
         : '';
-      const listening = view === 'listen', readingBooks = view === 'books';
+      const listening = view === 'listen', readingBooks = view === 'books', watching = view === 'watch';
       el('[data-edition-bar]').hidden = view !== 'today' || Boolean(selected);
-      el('[data-reading]').hidden = listening || readingBooks;
-      el('[data-search]').hidden = listening || readingBooks || Boolean(selected);
-      el('[data-reading-actions]').hidden = listening || readingBooks || Boolean(selected);
+      el('[data-legacy-edition-refresh]').hidden = view !== 'today' || Boolean(selected) || Boolean(editionMetadata);
+      el('[data-legacy-edition-refresh]').disabled = root.navigator.onLine === false;
+      renderTodayTools();
+      el('[data-reading]').hidden = listening || readingBooks || watching;
+      el('[data-search]').hidden = listening || readingBooks || watching || Boolean(selected);
+      el('[data-reading-actions]').hidden = listening || readingBooks || watching || Boolean(selected);
       el('[data-listen]').hidden = !listening;
       el('[data-listen-refresh]').hidden = !listening;
       el('[data-books]').hidden = !readingBooks;
-      el('[data-youtube]').hidden = view !== 'watch';
-      el('[data-watch-later]').hidden = view !== 'watch';
+      el('[data-youtube]').hidden = true;
+      el('[data-watch-later]').hidden = true;
+      if (reading.eink) watch?.stopPlayer();
+      watch?.show(watching && !reading.eink);
+      if (watching && reading.eink) el('[data-status]').textContent = 'Watch is unavailable in e-ink mode.';
+      else if (watching && !watch) el('[data-status]').textContent = 'Watch is unavailable because its module did not load.';
       el('[data-watch-later]').textContent = watchLater ? 'Show all videos' : 'Show watch later';
       el('[data-watch-later]').setAttribute('aria-pressed', String(watchLater));
       el('[data-podcast-queue]').innerHTML = episodes.length ? episodes.map(item =>
@@ -880,7 +933,7 @@
       el('[data-story]').hidden = !story && !ai;
       el('[data-entries]').hidden = Boolean(story);
       el('[data-reading]').classList.toggle('has-story', Boolean(story));
-      if (listening || (readingBooks && !book)) renderPosition([], 'page', 0);
+      if (watching || listening || (readingBooks && !book)) renderPosition([], 'page', 0);
       else if (readingBooks) renderPosition(book.chapters.map(chapter => chapter.title), 'chapter', book.chapter);
       else if (story) {
         const index = shown.findIndex(entry => entry.id === selected);
@@ -969,16 +1022,15 @@
       stopSpeech();
       if (position.kind === 'chapter') void act(() => saveBookProgress(index, 0));
       else if (position.kind === 'story') void act(() => openEntry(visibleEntries[index].id));
-      else { page = index; render(); el('[data-reading]').scrollTop = 0; }
+      else { page = index; render(); if (position.kind === 'edition') today.remember(); el('[data-reading]').scrollTop = 0; }
     }
     async function load() {
       const [feedResult, entryResult, editionResult, bookResult, podcastResult, newResult, sweepResult] = await Promise.all([
         request('/feeds'), request('/entries' + (search ? '?search=' + encodeURIComponent(search) : '')),
-        request('/edition'), request('/books'), request('/podcasts/queue'),
+        request('/edition' + (editionMetadata?.id ? '?issue=' + encodeURIComponent(editionMetadata.id) : '')), request('/books'), request('/podcasts/queue'),
         request('/podcasts/new').catch(error => { if (error.status === 404) return null; throw error; }),
         request('/podcasts/new/sweep').catch(error => { if (error.status === 404) return null; throw error; })]);
-      feeds = feedResult.feeds; entries = entryResult.entries; edition = editionResult.entries; books = bookResult.books;
-      editionMetadata = editionResult.edition || null;
+      feeds = feedResult.feeds; entries = entryResult.entries; books = bookResult.books;
       if (preferencesAvailable === null) {
         try {
           const result = await request('/preferences');
@@ -986,6 +1038,7 @@
           Object.assign(reading, { columns: prefs.columns, font: prefs.font, size: prefs.fontSize,
             line: prefs.lineHeight, theme: prefs.theme, eink: prefs.theme === 'eink', pageColor: prefs.pageColor, mode: prefs.mode });
           preferenceRevision = result.revision;
+          todayPreferences = result.preferences.today || null;
           listenPreferences = result.preferences.listen || null;
           preferencesAvailable = true;
         } catch (error) {
@@ -1001,7 +1054,11 @@
       renderListenPreferences();
       el('[data-refresh-status]').textContent = feedResult.refresh?.available ? ''
         : feedResult.refresh?.error || 'Automatic refresh is unavailable.';
-      render();
+      if (!editionResult.edition) {
+        if (today.snapshot) throw new Error('The server did not return the open edition.');
+        edition = editionResult.entries; editionMetadata = null; render();
+      } else if (today.snapshot) today.receive(editionResult);
+      else today.initial(editionResult);
       if (view === 'listen') scheduleAutoDownloads();
     }
     async function saveBookProgress(chapter, progress, position) {
@@ -1088,7 +1145,7 @@
       if (!width) return;
       const adjacent = page + (dx < 0 ? 1 : -1), valid = adjacent >= 0 && adjacent < position.count;
       const scale = entriesNode.clientWidth / width;
-      const movement = (valid ? dx : dx * .2) * scale, logicalWidth = entriesNode.clientWidth;
+      const movement = (valid ? dx : dx * .2) * scale, logicalWidth = entriesNode.clientWidth + (mobile?.matches ? 12 : 20);
       if (!preview) {
         preview = document.createElement('div');
         preview.className = 'reader-drag-preview';
@@ -1114,7 +1171,7 @@
         }
         return;
       }
-      const entriesNode = el('[data-entries]'), width = entriesNode.clientWidth;
+      const entriesNode = el('[data-entries]'), width = entriesNode.clientWidth + (mobile?.matches ? 12 : 20);
       const direction = dx < 0 ? 1 : -1;
       const valid = page + direction >= 0 && page + direction < position.count;
       commit = commit && valid;
@@ -1178,6 +1235,21 @@
       event.preventDefault();
       event.stopImmediatePropagation();
     }, { capture: true, signal: listeners.signal });
+    host.addEventListener('submit', event => {
+      if (!event.target.matches('[data-today-options]')) return;
+      event.preventDefault();
+      const form = event.target;
+      const checked = name => [...form.querySelectorAll(`input[name="${name}"]:checked`)].map(input => input.value);
+      const available = name => new Set([...form.querySelectorAll(`input[name="${name}"]`)].map(input => input.value));
+      const folders = available('folder'), feedIds = available('feed');
+      const changes = {
+        evening: form.querySelector('[name="evening"]').checked,
+        weekend: form.querySelector('[name="weekend"]').checked,
+        excluded_folders: [...todayPreferences.excluded_folders.filter(folder => !folders.has(folder)), ...checked('folder')],
+        excluded_feed_ids: [...todayPreferences.excluded_feed_ids.filter(id => !feedIds.has(id)), ...checked('feed')],
+      };
+      void act(async () => { await today.savePreferences(changes); return 'Edition options saved.'; });
+    }, { signal: listeners.signal });
     host.addEventListener('submit', event => {
       if (!event.target.matches('[data-add]')) return;
       event.preventDefault();
@@ -1388,6 +1460,28 @@
       const deleteAudio = event.target.closest('[data-podcast-delete-download]');
       const deleteImage = event.target.closest('[data-artwork-delete-download]');
       const continueBook = event.target.closest('[data-continue-book]');
+      const earlier = event.target.closest('[data-today-issue]');
+      const unhold = event.target.closest('[data-today-unhold]');
+      if (event.target.closest('[data-today-history]')) void act(() => today.loadHistory());
+      if (earlier) void act(() => today.open(earlier.dataset.todayIssue));
+      if (event.target.closest('[data-today-current]')) void act(() => today.current());
+      if (event.target.closest('[data-today-refresh]')) void act(() => today.refresh());
+      if (event.target.closest('[data-today-add]')) void act(() => today.add());
+      if (unhold) void act(() => today.unhold(unhold.dataset.todayUnhold));
+      if (event.target.closest('[data-today-lead], [data-today-hold], [data-today-less]')) void act(async () => {
+        const story = edition.find(entry => entry.id === el('[data-today-story]')?.value);
+        if (!story) throw new Error('The selected edition story is unavailable.');
+        if (event.target.closest('[data-today-lead]')) await today.lead(story.id);
+        else if (event.target.closest('[data-today-hold]')) await today.hold(story.id);
+        else await today.less(story.feed_id);
+      });
+      if (event.target.closest('[data-today-undo-less]')) void act(() => today.undoLess());
+      if (event.target.closest('[data-legacy-edition-refresh]')) void act(async () => {
+        if (root.navigator.onLine === false) throw new Error('This edition action is unavailable offline.');
+        const result = await request('/edition/refresh', 'POST');
+        if (result.edition) today.initial(result);
+        else { edition = result.entries; page = 0; failedImages.clear(); render(); }
+      });
       if (mobile?.matches && event.target.closest('[data-edition-current]')) {
         event.preventDefault();
         el('[data-edition-sheet-choices]').innerHTML = el('[data-edition-choices]').innerHTML;
@@ -1404,7 +1498,8 @@
         const remaining = visibleEntries.filter(entry => !entry.is_read);
         if (!remaining.length) return 'All stories are already read.';
         const result = await request('/entries/read-batch', 'POST',
-          { entries: remaining.map(entry => ({ id: entry.id, revision: entry.revision })), read: true });
+          { entries: remaining.map(entry => ({ id: entry.id, revision: entry.revision })), read: true,
+            ...(editionMetadata?.id ? { edition_id: editionMetadata.id } : {}) });
         for (const row of result.entries) updateEntry(row.id, { is_read: row.is_read, revision: row.revision });
         undoRead = result.undo;
         render();
@@ -1777,13 +1872,6 @@
         aiResult = { ...result, id: 'edition', label: `digest of ${result.stories} stories` };
         render();
       });
-      if (event.target.closest('[data-edition-refresh]')) void act(async () => {
-        const result = await request('/edition/refresh', 'POST');
-        edition = result.entries; editionMetadata = result.edition || null; undoRead = null;
-        failedImages.clear();
-        view = 'today'; page = 0;
-        render();
-      });
       if (event.target.closest('[data-refresh]')) void act(async () => {
         const failures = [];
         for (const feed of feeds) {
@@ -1805,10 +1893,23 @@
     el('[data-edition-sheet]').addEventListener('close', () => {
       el('[data-edition-sheet-choices]').innerHTML = '';
     }, { signal: listeners.signal });
+    function visibleMenu(menu) {
+      if (!menu.getClientRects().length) return false;
+      for (let parent = menu.parentElement; parent;) {
+        const closed = parent.closest('details:not([open])');
+        if (!closed) break;
+        const summary = [...closed.children].find(child => child.localName === 'summary');
+        if (!summary?.contains(menu)) return false;
+        parent = closed.parentElement;
+      }
+      return true;
+    }
     document.addEventListener('keydown', event => {
       if (busy || !host.contains(event.target) || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
           event.target.closest?.('input, textarea, select, button, a, audio, video, [contenteditable], [role="dialog"]') ||
-          host.querySelector('dialog[open], .reader-edition-picker[open]')) return;
+          [...document.querySelectorAll('dialog[open], [role="menu"]:not([hidden]), details[open]:not([data-reader-menu])')]
+            .some(visibleMenu) ||
+          (mobile?.matches && el('[data-reader-menu]').open)) return;
       if (flow && (selected || view === 'books')) {
         const direction = event.key === 'ArrowRight' || event.key === 'PageDown' || (event.key === ' ' && !event.shiftKey) ? 1
           : event.key === 'ArrowLeft' || event.key === 'PageUp' || (event.key === ' ' && event.shiftKey) ? -1 : 0;
@@ -1839,6 +1940,20 @@
           editionHeight !== el('[data-reading]').clientHeight)) render();
     }) : null;
     resizeObserver?.observe(el('[data-reading]'));
+    const pollToday = () => {
+      if (!today.snapshot || busy || view !== 'today' || !root.navigator.onLine || el('[data-today-menu]')?.open) return;
+      void today.observe().catch(error => {
+        if (!listeners.signal.aborted) el('[data-status]').textContent = error.message;
+      });
+    };
+    const todayTimer = root.setInterval?.(pollToday, 60000);
+    root.addEventListener?.('focus', pollToday, { signal: listeners.signal });
+    const renderConnectivity = () => {
+      el('[data-legacy-edition-refresh]').disabled = root.navigator.onLine === false;
+      renderTodayTools();
+    };
+    root.addEventListener?.('online', renderConnectivity, { signal: listeners.signal });
+    root.addEventListener?.('offline', renderConnectivity, { signal: listeners.signal });
     document.addEventListener('snfx-auth', event => {
       if (!event.detail.authenticated || event.detail.accountScope !== accountScope) {
         music?.clear();
@@ -1884,7 +1999,7 @@
     player.addEventListener('error', () => {
       if (playing && !listeners.signal.aborted) el('[data-status]').textContent = 'Podcast playback failed.';
     }, { signal: listeners.signal });
-    mounted = { host, stop() { stopSpeech(); music?.stop(); player.pause(); releasePodcastResources(); flow?.destroy(); root.SNFXReaderBookContent.clearHighlights(); bookLibrary.destroy(); resizeObserver?.disconnect(); clearPreview(); root.clearTimeout(wheelTimer); listeners.abort(); host.replaceChildren(); } };
+    mounted = { host, stop() { if (view === 'today' && today.snapshot) today.remember(); today.stop(); watch?.destroy(); stopSpeech(); music?.stop(); player.pause(); releasePodcastResources(); flow?.destroy(); root.SNFXReaderBookContent.clearHighlights(); bookLibrary.destroy(); resizeObserver?.disconnect(); clearPreview(); root.clearTimeout(wheelTimer); root.clearInterval?.(todayTimer); listeners.abort(); host.replaceChildren(); } };
     void act(load);
   }
   root.SNFXSocialReader = { mount, stop() { mounted?.stop(); mounted = null; } };
