@@ -16,6 +16,43 @@ let passed = 0;
 const check = async (name, run) => { await run(); console.log('  passed: ' + name); passed++; };
 
 async function main() {
+  await check('calendar preference changes serialize and preserve the newest selection', async () => {
+    const { document, globals: { window } } = fixtureDom();
+    window.dispatchEvent = () => {};
+    window.addEventListener = () => {};
+    window.removeEventListener = () => {};
+    let layout = null, active = 0, peak = 0, onConfig;
+    const store = {
+      async load() {
+        active++; peak = Math.max(peak, active);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        active--;
+        return { layout: layout && structuredClone(layout) };
+      },
+      async save(value) {
+        active++; peak = Math.max(peak, active);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        layout = structuredClone(value); active--;
+        return true;
+      },
+      reset() {},
+    };
+    const source = fs.readFileSync(path.join(__dirname, '..', 'public/js/communication/index.js'), 'utf8')
+      .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
+    const configuredView = new Function('document', 'window', 'createWidgetLayoutStore', 'CustomEvent',
+      source + '\nreturn configuredView;')(document, window, () => store, class { constructor(type, data) { this.type = type; this.detail = data.detail; } });
+    const view = await configuredView({}, { cancelled: false }, 'calendar', 'calendar', async options => {
+      onConfig = options.onConfig;
+      return { element: document.createElement('div'), configure() {}, clear() {} };
+    });
+    const first = { accountIds: ['first'], view: 'list' };
+    const pending = onConfig(first);
+    first.accountIds[0] = 'mutated';
+    await Promise.all([pending, onConfig({ accountIds: ['second'], view: 'month' })]);
+    assert.equal(peak, 1);
+    assert.deepEqual(layout.widgets.calendar.calendar, { accountIds: ['second'], view: 'month' });
+    view.clear();
+  });
   function adminView(file, name) {
     const source = ['frost/widgetIcons.js', 'communication/adminUi.js', 'communication/' + file]
       .map(value => fs.readFileSync(path.join(__dirname, '..', 'public', 'js', value), 'utf8'))

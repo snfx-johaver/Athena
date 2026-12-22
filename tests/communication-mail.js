@@ -512,6 +512,43 @@ function mailDom() {
   return { ...dom, ...exports };
 }
 
+test('Email restores the selected account, folder and filters after reopening', async () => {
+  const dom = mailDom(), values = new Map(), calls = [];
+  const storage = { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) };
+  const request = async input => {
+    calls.push(structuredClone(input));
+    const base = { source: 'communication-mail', operation: input.operation };
+    if (input.operation === 'accounts') return { ...base, accounts: [
+      { id: 'first', provider: 'microsoft', label: 'First', capabilities: CAPABILITIES },
+      { id: 'second', provider: 'microsoft', label: 'Second', capabilities: CAPABILITIES },
+    ] };
+    if (input.operation === 'folders') return { ...base, folders: [
+      { id: 'inbox', name: 'Inbox' }, { id: 'archive', name: 'Archive' },
+    ] };
+    if (input.operation === 'list') return { ...base, messages: [], nextCursor: null };
+    throw new Error('unexpected operation');
+  };
+  const first = dom.createMailView({ document: dom.document, storage, request });
+  dom.document.body.append(first.element); first.start(); await settle();
+  const accountPicker = dom.button(first.element, 'Email account');
+  accountPicker.value = 'second'; accountPicker.fire('change'); await settle();
+  first.element.querySelector('[data-folder-id="archive"]').querySelector('button').fire('click'); await settle();
+  const unread = first.element.querySelectorAll('input').find(input => input.type === 'checkbox');
+  unread.checked = true; unread.fire('change'); await settle();
+  const sort = dom.button(first.element, 'Sort email');
+  sort.value = 'oldest'; sort.fire('change'); await settle();
+  first.stop();
+  calls.length = 0;
+  const second = dom.createMailView({ document: dom.document, storage, request });
+  dom.document.body.append(second.element); second.start(); await settle();
+  const list = calls.find(input => input.operation === 'list');
+  assert.equal(list.accountId, 'second');
+  assert.equal(list.folderId, 'archive');
+  assert.equal(list.unread, true);
+  assert.equal(list.sort, 'oldest');
+  second.stop();
+});
+
 test('shared Email UI uses injected transport, plain text, reply-all recipients and exact review before single send', async () => {
   const dom = mailDom(), calls = [];
   const message = { id: 'm1', subject: '<img src=x onerror=alert(1)>', from: [{ address: 'sender@example.test' }],
@@ -713,7 +750,7 @@ function interactiveMailFixture(overrides = {}) {
   ];
   const saved = new Map(), storage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
   const view = dom.createMailView({ document: dom.document, storage, now: () => new Date('2026-12-02T12:00:00'),
-    confirm: () => true, request: async input => {
+    confirm: Object.hasOwn(overrides, 'confirm') ? overrides.confirm : () => true, request: async input => {
       calls.push(structuredClone(input));
       const base = { source: 'communication-mail', operation: input.operation };
       if (overrides.request) {
@@ -730,6 +767,24 @@ function interactiveMailFixture(overrides = {}) {
   dom.document.body.append(view.element);
   return { ...dom, calls, view, data, saved };
 }
+
+test('mail confirmation uses a themed dialog and cancels pending actions on close or stop', async () => {
+  const dom = interactiveMailFixture({ confirm: null }); dom.view.start(); await settle();
+  const panel = dom.view.element;
+  dom.button(panel, 'Delete m1').fire('click');
+  const dialog = panel.querySelector('.communication-mail-confirm');
+  assert.equal(dialog.open, true);
+  assert.match(dialog.textContent, /Move this message to Trash/);
+  dom.button(dialog, 'Cancel').fire('click'); await settle();
+  assert.equal(dom.calls.filter(call => call.operation === 'move').length, 0);
+  dom.button(panel, 'Delete m1').fire('click');
+  dom.button(dialog, 'Confirm').fire('click'); await settle();
+  assert.deepEqual(dom.calls.filter(call => call.operation === 'move').map(call => call.messageId), ['m1']);
+  dom.button(panel, 'Delete m2').fire('click');
+  dom.view.stop(); await settle();
+  assert.equal(dialog.open, false);
+  assert.equal(dom.calls.filter(call => call.operation === 'move').length, 1);
+});
 
 test('mail list groups dates, shows truthful status icons and preserves selection across collapsing and loaded-column sorts', async () => {
   const dom = interactiveMailFixture(); dom.view.start(); await settle();

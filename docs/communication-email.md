@@ -150,8 +150,9 @@ Mail list settings control default visible columns, widths, compact density,
 date grouping and a side-by-side reading pane. The wide list is the default;
 opening a message then uses an overlay. Column dividers support dragging and
 Left/Right keys. These preferences, folder presentation and pins persist per
-account in this browser (or only for the current view if storage is unavailable);
-no message bodies are stored. Sender, subject, recipients and importance sort
+account in this browser (or only for the current view if storage is unavailable).
+The selected account and each account's last folder, unread filter and date order
+are also remembered locally. No message bodies are stored. Sender, subject, recipients and importance sort
 loaded messages, with an explicit partial-results notice. Received follows
 provider date order where supported and otherwise sorts loaded rows. Date groups
 use browser-local calendar boundaries: Today, Yesterday, This week, Last week,

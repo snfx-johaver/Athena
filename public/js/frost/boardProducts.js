@@ -49,10 +49,19 @@
     'ai-spend': Object.freeze({ surface: 'heart', role: 'aureus', slug: 'openclaw-aureus-presentation-ai-spend', label: 'AI Spend' }),
     'wealth-risk': Object.freeze({ surface: 'heart', role: 'aureus', slug: 'openclaw-aureus-presentation-wealth-risk', label: 'Wealth & Risk' }),
     wellbeing: Object.freeze({ surface: 'heart', role: 'pulse', slug: 'openclaw-pulse-presentation-wellbeing-trends', label: 'Wellbeing' }),
-    'risk-watch': Object.freeze({ surface: 'architecture', role: 'sentinel', slug: 'openclaw-sentinel-presentation-boundary-watch', label: 'Risk Watch' }),
-    'security-posture': Object.freeze({ surface: 'architecture', role: 'sentinel', slug: 'openclaw-sentinel-presentation-risk-assurance', label: 'Security Posture' }),
-    'ai-health': Object.freeze({ surface: 'architecture', role: 'echo', slug: 'openclaw-echo-presentation-frost-health', label: 'AI Health' }),
+    'risk-watch': Object.freeze({ surface: 'architecture', role: 'grid', slug: 'openclaw-grid-presentation-boundary-watch', legacySlug: 'openclaw-sentinel-presentation-boundary-watch', label: 'Risk Watch' }),
+    'security-posture': Object.freeze({ surface: 'architecture', role: 'grid', slug: 'openclaw-grid-presentation-risk-assurance', legacySlug: 'openclaw-sentinel-presentation-risk-assurance', label: 'Security Posture' }),
+    'ai-health': Object.freeze({ surface: 'architecture', role: 'grid', slug: 'openclaw-grid-presentation-frost-health', legacySlug: 'openclaw-echo-presentation-frost-health', label: 'AI Health' }),
   });
+  function destinationBoard(id, boards) {
+    const destination = destinations[id];
+    if (!destination || !Array.isArray(boards)) return null;
+    for (const candidate of [destination.slug, destination.legacySlug].filter(Boolean)) {
+      const board = boards.find(entry => entry.slug === candidate && entry.visibility === 'private' && find(entry));
+      if (board) return board;
+    }
+    return null;
+  }
   function destinationFor(role, boardSlug) {
     const key = String(role || '').replace(/-life$/, '');
     if (!boardSlug) return {
@@ -96,7 +105,7 @@
     }
     return retiredWork(board) ? 'Work boards and HUB products are retired; preserve their records without republishing them' : '';
   }
-  const api = Object.freeze({ definitions, retiredRoles, privateOnlyRoles, externalRoles, destinations, destinationFor, retiredWork, retiredEngagement, publicationError, slug, find, title, resolveLink });
+  const api = Object.freeze({ definitions, retiredRoles, privateOnlyRoles, externalRoles, destinations, destinationBoard, destinationFor, retiredWork, retiredEngagement, publicationError, slug, find, title, resolveLink });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXBoardProducts = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

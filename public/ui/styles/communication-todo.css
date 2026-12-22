@@ -35,6 +35,7 @@
 .frost-todo-widget .frost-todo-list-link { text-align: left; padding: 10px; overflow-wrap: anywhere; }
 .frost-todo-widget [aria-current="page"] { color: var(--native-accent); background: color-mix(in srgb, var(--native-accent) 16%, transparent); }
 .frost-todo-scroll { max-height: 540px; min-height: 90px; flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.frost-todo-widget[data-surface="page"] .frost-todo-scroll { max-height: none; }
 .frost-todo-row { display: flex; align-items: start; gap: 6px; padding: 3px 0; border-bottom: 1px solid var(--border); }
 .frost-todo-row-actions { display: flex; gap: 2px; flex-shrink: 0; }
 .frost-todo-row-actions button[aria-pressed="true"] svg { fill: currentColor; }
@@ -64,6 +65,9 @@
 .frost-todo-editor { padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .frost-todo-editor textarea { resize: vertical; min-height: 90px; }
 .frost-todo-editor small { font-size: max(var(--site-min-font-size), .7rem); line-height: 1.5; }
+dialog.frost-todo-confirm { width: min(28rem, calc(100vw - 2rem)); padding: 1.25rem; }
+.frost-todo-confirm p { margin: 0 0 1rem; }
+.frost-todo-confirm .frost-dialog-actions { gap: .5rem; }
 @container communication-todo (min-width: 640px) {
   .frost-todo-content { grid-template-columns: 220px minmax(0, 1fr); }
   .frost-todo-sidebar {

@@ -8,10 +8,10 @@ let generation = 0;
 const factories = {
   history: async options => (await import('./history.js?v=5')).createHistoryView(options),
   contacts: async options => (await import('./contacts.js?v=10')).createContactsView(options),
-  todo: async options => (await import('../frost/microsoftTodoWidget.js?v=10')).createMicrosoftTodoWidget(options),
+  todo: async options => (await import('../frost/microsoftTodoWidget.js?v=11')).createMicrosoftTodoWidget(options),
   calls: async options => (await import('./calls.js?v=5')).createCallsView(options),
   messaging: async options => (await import('./messaging.js?v=4')).createMessagingView(options),
-  email: async options => (await import('./mail.js?v=9')).createMailView(options),
+  email: async options => (await import('./mail.js?v=11')).createMailView(options),
 };
 
 function propose(text) {
@@ -34,27 +34,34 @@ async function configuredView(options, state, widgetId, field, create) {
       notice.textContent = ['error', 'conflict'].includes(status.state) ? status.message : '';
     },
   });
+  let saveQueue = Promise.resolve();
   const view = await create({ ...options,
-    onConfig: async config => {
-      try {
-        const current = await store.load();
-        if (state.cancelled || current.cancelled || current.signedOut) return false;
-        if (current.conflict || current.needsSave || current.unavailable || current.offline) {
-          notice.textContent = 'Settings have not been synchronized. Resolve the saved widget layout before saving these changes.';
-          return false;
+    onConfig: config => {
+      const savedConfig = JSON.parse(JSON.stringify(config));
+      const save = saveQueue.then(async () => {
+        if (state.cancelled) return false;
+        try {
+          const current = await store.load();
+          if (state.cancelled || current.cancelled || current.signedOut) return false;
+          if (current.conflict || current.needsSave || current.unavailable || current.offline) {
+            notice.textContent = 'Settings have not been synchronized. Resolve the saved widget layout before saving these changes.';
+            return false;
+          }
+          const layout = current.layout || { columns: { left: 1, right: 1 }, widgets: {} };
+          if (widgetId === 'contacts') layout.contacts = savedConfig;
+          else layout.widgets[widgetId] = { rail: 'right', column: 0, order: 0, minimized: false, removed: false,
+            ...layout.widgets[widgetId], [field]: savedConfig };
+          if (await store.save(layout) && !state.cancelled) {
+            window.dispatchEvent(new CustomEvent('snfx:communication-config', { detail: { widgetId, source: view } }));
+            return true;
+          }
+        } catch (error) {
+          if (!state.cancelled) notice.textContent = 'Settings were not synchronized: ' + error.message;
         }
-        const layout = current.layout || { columns: { left: 1, right: 1 }, widgets: {} };
-        if (widgetId === 'contacts') layout.contacts = config;
-        else layout.widgets[widgetId] = { rail: 'right', column: 0, order: 0, minimized: false, removed: false,
-          ...layout.widgets[widgetId], [field]: config };
-        if (await store.save(layout)) {
-          window.dispatchEvent(new CustomEvent('snfx:communication-config', { detail: { widgetId, source: view } }));
-          return true;
-        }
-      } catch (error) {
-        if (!state.cancelled) notice.textContent = 'Settings were not synchronized: ' + error.message;
-      }
-      return false;
+        return false;
+      });
+      saveQueue = save.catch(() => false);
+      return save;
     },
   });
   wrapper.append(notice, view.element);
