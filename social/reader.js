@@ -14,7 +14,8 @@ const rateLimit = require('express-rate-limit');
 const { MAX_SOURCE_CHARS } = require('../lib/writingAssistant');
 const { validPosition, positionState } = require('./readerContent');
 const { articleContent, entryContent, extractMarkup, extractMetadata, extractTitle, richArticle } = require('./readerRich');
-const { createReaderLibraryRouter } = require('./readerLibrary');
+const { createReaderLibraryRouter, insertBook } = require('./readerLibrary');
+const { createReaderBookProvidersRouter, providerUrl } = require('./readerBookProviders');
 const { createReaderAnnotationRouter } = require('./readerAnnotations');
 const editions = require('./readerEditions');
 const { createReaderMediaRouter } = require('./readerMedia');
@@ -45,7 +46,7 @@ const todayDefaults = Object.freeze({ evening: false, weekend: false,
   excluded_feed_ids: [], excluded_folders: [], feed_weights: {} });
 const listenDefaults = Object.freeze({ trim_silence: false, voice_boost: false,
   auto_downloads_enabled: false, auto_download_limit: 3, continue_new: false });
-const booksDefaults = Object.freeze({ annual_goal: 0 });
+const booksDefaults = Object.freeze({ annual_goal: 0, catalog_url: '', dictionary_url: '' });
 const readingOptions = {
   theme: ['site', 'light', 'dark', 'eink'],
   font: ['serif', 'classic', 'sans', 'original'],
@@ -498,6 +499,10 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     windowMs: 60 * 1000, max: 6, standardHeaders: true, legacyHeaders: false,
     message: { error: 'Too many related-story requests; try again shortly.' },
   });
+  const bookProviderLimiter = rateLimit({
+    windowMs: 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false,
+    message: { error: 'Too many book provider requests; try again shortly.' },
+  });
   const activeAudio = new Map();
   const activeImages = new Map();
   let imageRequests = 0;
@@ -548,8 +553,12 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     if (!Number.isInteger(revision) || revision < 0 || revision >= 2147483647
         || !validObject(changes) || !Object.keys(changes).length
         || Object.keys(changes).some(key => !['reading', 'today', 'listen', 'books'].includes(key))
-        || books !== undefined && (!validObject(books) || !Object.keys(books).length || Object.entries(books).some(([key, value]) =>
-          key !== 'annual_goal' || !Number.isInteger(value) || value < 0 || value > 10000))
+        || books !== undefined && (!validObject(books) || !Object.keys(books).length || Object.entries(books).some(([key, value]) => {
+          if (key === 'annual_goal') return !Number.isInteger(value) || value < 0 || value > 10000;
+          if (key === 'catalog_url') return !providerUrl(value);
+          if (key === 'dictionary_url') return !providerUrl(value, true);
+          return true;
+        }))
         || listen !== undefined && (!validObject(listen) || !Object.keys(listen).length || Object.entries(listen).some(([key, value]) => {
           if (key === 'auto_download_limit') return !Number.isInteger(value) || value < 1 || value > 3;
           return !Object.hasOwn(listenDefaults, key) || typeof value !== 'boolean';
@@ -1457,6 +1466,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   router.post('/opml/parse', handle(async (req, res) => {
     res.json({ feeds: parseOpml(req.body?.opml) });
   }));
+  router.use('/books/provider', bookProviderLimiter, createReaderBookProvidersRouter({ getPool, getUser, resourceOpener, insertBook }));
   router.use(createReaderLibraryRouter({ getPool, getUser }));
   router.use(createReaderAnnotationRouter({ getPool, getUser }));
   router.use(createReaderSourceRouter({ getPool, getUser }));

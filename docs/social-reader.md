@@ -444,6 +444,20 @@ Reading progress and edits use revision checks; stale positions are reported.
 The offline reader remains a separate text-oriented saved copy and does not
 provide rich book images or all online editing features.
 
+Optional OPDS catalogs and English dictionaries are disabled until configured
+under **Optional book providers** in Books. Configure a public, credential-free
+OPDS 1 Atom or OPDS 2 JSON catalog URL, and/or a public dictionary JSON URL
+template containing exactly one `{word}`. The dictionary must return an array
+with `meanings[].partOfSpeech` and `meanings[].definitions[].definition`
+(optionally `example`). A lookup sends the selected or entered word to that
+provider; opening a book does not. Catalog browsing contacts the catalog only
+when requested. Catalog pages must remain on the configured origin; acquisitions
+may use other public origins. Only explicitly open-access EPUB acquisitions are
+offered, and the existing 3 MiB unencrypted EPUB parser validates each import.
+Paid, DRM, authenticated, and non-EPUB acquisitions are unavailable. Network,
+provider and parsing failures are reported rather than treated as empty results.
+These operations require a connection; no provider data is saved for offline use.
+
 The EPUB parser returns `title` and spine-ordered
 `chapters` with `title` and legacy `text`. It additionally returns `creators`,
 `authors` and `identifiers` arrays, nullable `language`, nullable `series` (`name` and
@@ -530,7 +544,8 @@ and `off` override it. The shared revision-checked `GET/PATCH
 /social/api/reader/preferences` includes `listen` defaults `trim_silence:false`,
 `voice_boost:false`, `auto_downloads_enabled:false`, `auto_download_limit:3`
 (integer 1–3), and `continue_new:false`; `books.annual_goal` defaults to 0
-(integer 0–10000). Partial updates preserve all other namespaces and use the
+(integer 0–10000); `books.catalog_url` and `books.dictionary_url` default to
+empty strings. Partial updates preserve all other namespaces and use the
 same revision as reading and Today settings. No watch preference is implied.
 Watch uses each channel's existing `allow_shorts` setting rather than a second
 preference. Its `/watch/videos` lists owned video entries, `/watch/videos/:id/state`
