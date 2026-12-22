@@ -1324,24 +1324,36 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     });
     res.json(changed);
   }));
+  router.get('/entries/:id/audio-progress', handle(async (req, res) => {
+    if (!uuid.test(req.params.id)) throw failure(400, 'Invalid episode.');
+    const user = await getUser(req.session);
+    const result = await getPool().query(`SELECT LEFT(e.title, 500) AS title, e.audio_position, e.audio_revision
+      FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
+      WHERE e.id = $1 AND f.user_id = $2 AND e.audio_url <> ''`, [req.params.id, user.id]);
+    if (!result.rows.length) throw failure(404, 'Podcast episode not found.');
+    res.json(result.rows[0]);
+  }));
   router.post('/entries/:id/audio-progress', handle(async (req, res) => {
     const { position, revision } = req.body || {};
     if (!uuid.test(req.params.id) || typeof position !== 'number' || !Number.isFinite(position)
-        || position < 0 || position > 604800 || !Number.isInteger(revision) || revision < 0) {
+        || position < 0 || position > 604800 || !Number.isInteger(revision) || revision < 0 || revision >= 2147483647) {
       throw failure(400, 'Invalid podcast progress.');
     }
     const user = await getUser(req.session);
-    const result = await getPool().query(`UPDATE reader_entries e SET audio_position = $3, audio_revision = e.audio_revision + 1
+    const outcome = await withReaderReceipt({ pool: getPool(), userId: user.id, req }, async client => {
+      const result = await client.query(`UPDATE reader_entries e SET audio_position = $3, audio_revision = e.audio_revision + 1
       FROM reader_feeds f WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2
         AND e.audio_url <> '' AND e.audio_revision = $4 RETURNING e.audio_position, e.audio_revision`,
     [req.params.id, user.id, position, revision]);
-    if (!result.rows.length) {
-      const current = await getPool().query(`SELECT e.id FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
-        WHERE e.id = $1 AND f.user_id = $2 AND e.audio_url <> ''`, [req.params.id, user.id]);
-      if (!current.rows.length) throw failure(404, 'Podcast episode not found.');
-      throw failure(409, 'Podcast progress changed on another device. Reload before saving.');
-    }
-    res.json(result.rows[0]);
+      if (!result.rows.length) {
+        const current = await client.query(`SELECT e.id FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
+          WHERE e.id = $1 AND f.user_id = $2 AND e.audio_url <> ''`, [req.params.id, user.id]);
+        if (!current.rows.length) throw failure(404, 'Podcast episode not found.');
+        throw failure(409, 'Podcast progress changed on another device. Reload before saving.');
+      }
+      return { status: 200, body: result.rows[0] };
+    });
+    res.status(outcome.status).json(outcome.body);
   }));
   router.get('/entries/:id/audio', audioLimiter, async (req, res) => {
     const controller = new AbortController();

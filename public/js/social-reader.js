@@ -200,7 +200,7 @@
         throw new Error('Offline reading is not available in this browser.');
       }
       if (!accountScope || accountScope !== root.SNFXAccountScope) throw new Error('The active account changed.');
-      const registration = await root.navigator.serviceWorker.register('/reader-offline/sw.js?v=7', { scope: '/reader-offline/' });
+      const registration = await root.navigator.serviceWorker.register('/reader-offline/sw.js?v=8', { scope: '/reader-offline/' });
       const worker = registration.installing || registration.waiting || registration.active;
       if (!worker) throw new Error('The offline reader could not be installed.');
       if (worker.state !== 'activated') await new Promise((resolve, reject) => {
@@ -258,7 +258,7 @@
         'story-note': 0, 'story-note-edit': 1, 'story-note-delete': 2 };
       pending.sort((a, b) => (priority[a.kind] ?? 3) - (priority[b.kind] ?? 3)
         || (a.body.revision ?? 0) - (b.body.revision ?? 0));
-      const failures = [], blockedNotes = new Set(), blockedStories = new Set();
+      const failures = [], blockedNotes = new Set(), blockedStories = new Set(), blockedBooks = new Set(), blockedAudio = new Set();
       let completed = 0, skipped = 0;
       for (let index = 0; index < pending.length; index++) {
         const change = pending[index];
@@ -267,11 +267,14 @@
         const storyState = ['story', 'story-read'].includes(change.kind);
         const noteChange = storyNote || ['note', 'note-edit', 'note-delete'].includes(change.kind);
         const noteKey = noteChange ? `${change.id}:${change.noteId || change.body.id}` : null;
-        if (noteKey && blockedNotes.has(noteKey) || storyState && blockedStories.has(change.id)) {
+        if (noteKey && blockedNotes.has(noteKey) || storyState && blockedStories.has(change.id)
+            || change.kind === 'book' && blockedBooks.has(change.id)
+            || change.kind === 'audio-progress' && blockedAudio.has(change.id)) {
           await root.SNFXReaderOffline.recordFailure(accountScope, change, 'An earlier change must be resolved first.');
           skipped++; continue;
         }
-        const path = storyNote ? '/entries/' + encodeURIComponent(change.id) + '/annotations'
+        const path = change.kind === 'audio-progress' ? '/entries/' + encodeURIComponent(change.id) + '/audio-progress'
+          : storyNote ? '/entries/' + encodeURIComponent(change.id) + '/annotations'
           + (change.noteId ? '/' + encodeURIComponent(change.noteId) : '')
           : storyState ? '/entries/' + encodeURIComponent(change.id) + (change.kind === 'story-read' ? '/read' : '/state')
           : '/books/' + encodeURIComponent(change.id) + (noteChange ? '/notes' : '/progress')
@@ -281,11 +284,12 @@
         try {
           const result = await request(path, method, change.body, listeners.signal, change.token);
           if (listeners.signal.aborted || accountScope !== root.SNFXAccountScope) throw new Error('The active account changed; sync stopped.');
+          const revision = change.kind === 'audio-progress' ? result.audio_revision : result.revision;
           if (noteChange && method === 'POST' && result.id !== change.body.id
               || noteChange && method === 'PATCH' && result.revision !== change.body.revision + 1
               || noteChange && method === 'DELETE' && result.id !== change.noteId
-              || !noteChange && result.revision !== change.body.revision + 1) throw new Error('Invalid offline change receipt.');
-          await root.SNFXReaderOffline.acknowledge(accountScope, change, result.revision);
+              || !noteChange && revision !== change.body.revision + 1) throw new Error('Invalid offline change receipt.');
+          await root.SNFXReaderOffline.acknowledge(accountScope, change, revision);
           completed++;
         } catch (error) {
           if (listeners.signal.aborted) throw error;
@@ -293,6 +297,8 @@
           await root.SNFXReaderOffline.recordFailure(accountScope, change, error.message || 'The sync request failed.', error.status);
           if (noteKey) blockedNotes.add(noteKey);
           if (storyState) blockedStories.add(change.id);
+          if (change.kind === 'book') blockedBooks.add(change.id);
+          if (change.kind === 'audio-progress') blockedAudio.add(change.id);
           if (!error.status || [401, 403, 429].includes(error.status)) {
             skipped += pending.length - index - 1;
             break;
@@ -563,7 +569,9 @@
         if (downloadController) return;
         downloadController = controller;
         try {
-          const receipt = await media.downloadEpisode({ scope: accountScope, episodeId: item.id,
+          const metadata = await request('/entries/' + encodeURIComponent(item.id) + '/audio-progress', 'GET', undefined,
+            AbortSignal.any([listeners.signal, controller.signal]));
+          const receipt = await media.downloadEpisode({ scope: accountScope, episodeId: item.id, metadata,
             url: '/social/api/reader/entries/' + encodeURIComponent(item.id) + '/audio',
             signal: AbortSignal.any([listeners.signal, controller.signal]), automatic: true,
             settings: { ...listenPreferences, keep_downloads: item.keep_downloads, downloaded } });
@@ -734,8 +742,9 @@
           ${bookChapter ? '' : content?.html && paragraphs.length === 1 && paragraphs[0].id === 'rich:0'
             ? `<div data-paragraph="rich:0">${content.html}</div>`
             : paragraphs.map(paragraph => `<p data-paragraph="${escape(paragraph.id)}">${escape(paragraph.text)}</p>`).join('')}</div></div>
-        <div class="reader-flow-footer"><button type="button" data-flow-turn="-1">Previous page</button>
-        <span data-flow-label aria-live="polite"></span><span data-flow-remaining></span><button type="button" data-flow-turn="1">Next page</button></div>`;
+        <div class="reader-flow-footer"><button type="button" data-flow-turn="-1" aria-label="Previous page">&lsaquo;</button>
+        <span class="reader-flow-meta"><span data-flow-label aria-live="polite"></span><span data-flow-remaining></span></span>
+        <button type="button" data-flow-turn="1" aria-label="Next page">&rsaquo;</button></div>`;
     }
     function commonplaceParams(offset = 0) {
       const params = new URLSearchParams({ limit: '50', offset: String(offset) });
@@ -1736,8 +1745,9 @@
           el('[data-listen-status]').textContent = `Downloading ${kind}…`;
           const url = '/social/api/reader/entries/' + encodeURIComponent(id) + '/' + kind;
           try {
-            const download = () => kind === 'audio'
-              ? root.SNFXReaderMedia.downloadEpisode({ scope: accountScope, episodeId: id, url, signal })
+            const download = async () => kind === 'audio'
+              ? root.SNFXReaderMedia.downloadEpisode({ scope: accountScope, episodeId: id, url, signal,
+                metadata: await request('/entries/' + encodeURIComponent(id) + '/audio-progress', 'GET', undefined, signal) })
               : root.SNFXReaderMedia.downloadArtwork({ scope: accountScope, entryId: id, url, signal });
             const receipt = root.navigator.locks?.request
               ? await root.navigator.locks.request('reader-media:' + accountScope, { signal }, download) : await download();

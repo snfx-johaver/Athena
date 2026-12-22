@@ -8,6 +8,19 @@ const { PGlite } = require('@electric-sql/pglite');
 const { socialSchemaSection } = require('../migrate/socialSchema');
 const { createReaderRouter } = require('../social/reader');
 
+function anchorVisible(anchor) {
+  const viewport = document.querySelector('[data-flow-viewport]');
+  const paragraph = [...viewport.querySelectorAll('[data-paragraph]')].find(node => node.dataset.paragraph === anchor.paragraph_id);
+  if (!paragraph) return false;
+  const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+  let remaining = anchor.start, node;
+  while ((node = walker.nextNode())) { if (remaining < node.length) break; remaining -= node.length; }
+  if (!node) return false;
+  const range = document.createRange(); range.setStart(node, remaining); range.setEnd(node, Math.min(remaining + 1, node.length));
+  const rect = range.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();
+  return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 && rect.top < bounds.bottom && rect.bottom > bounds.top;
+}
+
 async function keyboardMenuCase(page) {
   await page.locator('[data-edition-count]').waitFor();
   await page.locator('[data-today-menu] > summary').click();
@@ -183,6 +196,13 @@ async function main() {
       assert.equal(offlinePending[0].body.quote, '😀world');
       assert.equal(offlineDetail.chapters[0].reading_content.paragraphs.find(row => row.id === savedAnchor.paragraph_id)
         .text.slice(savedAnchor.start, savedAnchor.end), '😀world');
+      await offlinePage.waitForFunction(() => CSS.highlights.get('reader-book-highlights')?.size === 1);
+      const highlightStyle = await offlinePage.locator('[data-chapter-text]').evaluate(node => ({
+        background: getComputedStyle(node, '::highlight(reader-book-highlights)').backgroundColor,
+        color: getComputedStyle(node, '::highlight(reader-book-highlights)').color,
+      }));
+      assert.equal(highlightStyle.background, 'rgba(231, 184, 99, 0.533)');
+      assert.equal(highlightStyle.color, 'rgb(41, 42, 41)');
       offlinePage.once('dialog', dialog => dialog.accept('Offline edit'));
       await offlinePage.getByRole('button', { name: 'Edit note' }).click();
       await offlinePage.getByText('2 changes waiting to sync.').waitFor();
@@ -195,8 +215,28 @@ async function main() {
       await offlinePage.getByRole('button', { name: 'Next page' }).click();
       await offlinePage.getByText('5 changes waiting to sync.').waitFor();
       let progressChange = (await offlinePage.evaluate(() => window.SNFXReaderOffline.list('a'.repeat(64), 'pending')))
-        .find(change => change.kind === 'book');
+        .filter(change => change.kind === 'book').sort((a, b) => b.body.revision - a.body.revision)[0];
       assert.ok(progressChange.body.position?.paragraph_id, 'page turn saves a canonical content anchor');
+      await offlinePage.getByRole('button', { name: 'Bookmark', exact: true }).click();
+      await offlinePage.getByText('6 changes waiting to sync.').waitFor();
+      const bookmark = (await offlinePage.evaluate(() => window.SNFXReaderOffline.list('a'.repeat(64), 'pending')))
+        .find(change => change.kind === 'note' && change.body.kind === 'bookmark' && change.body.anchor?.start > 0).body;
+      assert.ok(bookmark.anchor?.start > 0, 'bookmark captures the visible page anchor');
+      await offlinePage.setViewportSize({ width: 1100, height: 760 });
+      await offlinePage.addStyleTag({ content: '.book-content { font-size: 1.3rem; }' });
+      await offlinePage.locator(`[data-note-open="${bookmark.id}"]`).click();
+      await offlinePage.getByText('7 changes waiting to sync.').waitFor();
+      await offlinePage.waitForFunction(anchorVisible, bookmark.anchor);
+      const restored = (await offlinePage.evaluate(() => window.SNFXReaderOffline.list('a'.repeat(64), 'pending')))
+        .filter(change => change.kind === 'book').sort((a, b) => b.body.revision - a.body.revision)[0];
+      assert.deepEqual(restored.body.position, { paragraph_id: bookmark.anchor.paragraph_id,
+        offset: bookmark.anchor.start, content_revision: bookmark.anchor.content_revision });
+      offlinePage.once('dialog', dialog => dialog.accept());
+      await offlinePage.locator(`[data-note-open="${bookmark.id}"]`).locator('..').getByRole('button', { name: 'Delete note' }).click();
+      await offlinePage.getByText('8 changes waiting to sync.').waitFor();
+      await offlinePage.locator(`[data-note-open="${offlinePending[0].body.id}"]`).click();
+      await offlinePage.getByText('9 changes waiting to sync.').waitFor();
+      await offlinePage.waitForFunction(anchorVisible, savedAnchor);
       await offlinePage.evaluate(({ bookId, assetId }) =>
         window.SNFXReaderOffline.removeMedia('a'.repeat(64), 'book-asset', `${bookId}:${assetId}`),
       { bookId: offlineBook.id, assetId: offlineDetail.assets[0].id });
@@ -205,12 +245,12 @@ async function main() {
       await offlinePage.locator('[data-epub-chapter="1"]').evaluate(node => node.click());
       await offlinePage.getByRole('heading', { name: 'Second' }).waitFor();
       progressChange = (await offlinePage.evaluate(() => window.SNFXReaderOffline.list('a'.repeat(64), 'pending')))
-        .find(change => change.kind === 'book');
+        .filter(change => change.kind === 'book').sort((a, b) => b.body.revision - a.body.revision)[0];
       assert.equal(progressChange.body.chapter, 1);
       assert.equal(progressChange.body.position.content_revision, offlineDetail.chapters[1].reading_content.revision);
       await context.setOffline(false);
       await page.locator('[data-offline-sync]').click();
-      await page.getByText('5 offline changes synced.').waitFor();
+      await page.getByText('10 offline changes synced.').waitFor();
       await page.locator('[data-offline-sync]').click();
       await page.getByText('No offline changes to sync.').waitFor();
       const persistedRows = (await db.query('SELECT quote, anchor, body FROM reader_book_notes WHERE book_id=$1', [offlineBook.id])).rows;

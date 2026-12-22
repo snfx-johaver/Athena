@@ -7,6 +7,7 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   let scope, items = [], selected = '', audioUrl = '', playing = null, bookFlow = null, bookUrls = [], renderId = 0;
+  let audioReady = false, lastAudioPosition = null, audioWrites = Promise.resolve();
   let editionPage = 0, editionModel = null;
   function releaseBook() {
     renderId++;
@@ -22,7 +23,8 @@
     player.load();
     player.hidden = true;
     if (audioUrl) URL.revokeObjectURL(audioUrl);
-    audioUrl = ''; playing = null;
+    audioUrl = ''; playing = null; audioReady = false; lastAudioPosition = null;
+    document.getElementById('audio-status').textContent = '';
   }
   function lock() {
     releaseBook();
@@ -51,7 +53,7 @@
     status.textContent = `${pending.length} change${pending.length === 1 ? '' : 's'} waiting to sync.`;
     const problems = pending.filter(change => change.failure);
     document.getElementById('sync-problems').innerHTML = problems.length
-      ? `<p>Some changes need attention. Reconnect and sync again; for a conflict, review the server copy before removing the offline copy.</p>
+      ? `<p>Some changes need attention. Reconnect and sync again; for a conflict, review the server copy before removing the offline copy or download and its unsynced changes.</p>
         <ul>${problems.map(change => `<li>${escape(change.kind)}: ${escape(change.failure.message)}</li>`).join('')}</ul>` : '';
     list.innerHTML = items.length ? items.map(item =>
       `<button type="button" data-item="${escape(item.key)}">${item.kind === 'book' ? 'Book' : item.kind === 'edition' ? 'Edition' : 'Story'}: ${escape(item.data.title)}</button>`).join('')
@@ -59,11 +61,23 @@
     const playable = media.filter(item => item.kind === 'audio' || item.kind === 'speech');
     if (playing && !playable.some(item => item.id === playing.id && item.kind === playing.kind)) releaseAudio();
     downloads.innerHTML = playable.length ? playable.map(item =>
-      `<button type="button" data-play="${escape(item.id)}" data-kind="${escape(item.kind)}">Play ${escape(item.title || (item.kind === 'speech' ? 'narration' : 'downloaded audio'))}</button>`).join('')
+      `<div><button type="button" data-play="${escape(item.id)}" data-kind="${escape(item.kind)}">Play ${escape(item.title || (item.kind === 'speech' ? 'narration' : 'downloaded audio'))}</button>
+      <button type="button" data-remove-media="${escape(item.id)}" data-kind="${escape(item.kind)}">Remove ${item.kind === 'speech' ? 'narration' : 'download'}</button></div>`).join('')
       : '<p>No downloaded audio or narration.</p>';
     render();
   }
   downloads.addEventListener('click', event => {
+    const remove = event.target.closest('[data-remove-media]');
+    if (remove) {
+      if (window.confirm('Remove this download and discard any unsynced podcast position?')) void perform(async () => {
+        const owner = scope;
+        if (playing?.id === remove.dataset.removeMedia && playing.kind === remove.dataset.kind) releaseAudio();
+        await audioWrites;
+        if (remove.dataset.kind === 'audio') await storage.removeAudioAndChanges(owner, remove.dataset.removeMedia);
+        else await storage.removeMedia(owner, remove.dataset.kind, remove.dataset.removeMedia);
+      });
+      return;
+    }
     const button = event.target.closest('[data-play]');
     if (!button) return;
     void perform(async () => {
@@ -73,12 +87,38 @@
       if (scope !== currentScope || await storage.active() !== currentScope) throw new Error('Offline account is locked.');
       releaseAudio();
       audioUrl = URL.createObjectURL(record.blob);
-      playing = { id: record.id, kind: record.kind };
+      playing = { id: record.id, kind: record.kind, scope: currentScope, syncable: Number.isInteger(record.audio_revision) };
       player.src = audioUrl;
       player.hidden = false;
+      audioReady = false;
+      lastAudioPosition = Number.isFinite(record.audio_position) ? record.audio_position : 0;
+      document.getElementById('audio-status').textContent = record.kind === 'speech'
+        ? 'Narration position is not synced.' : playing.syncable ? 'Podcast position will sync after reconnecting.'
+          : 'Podcast position cannot sync. Download this episode again online.';
+      player.addEventListener('loadedmetadata', () => {
+        if (!playing || playing.id !== record.id) return;
+        if (lastAudioPosition > 0 && lastAudioPosition < player.duration) {
+          player.addEventListener('seeked', () => { audioReady = true; }, { once: true });
+          player.currentTime = lastAudioPosition;
+        } else audioReady = true;
+      }, { once: true });
       await player.play();
     });
   });
+  function saveAudioPosition(force) {
+    if (!playing || playing.kind !== 'audio' || !playing.syncable || !audioReady || !Number.isFinite(player.currentTime)) return;
+    const position = Math.min(604800, player.currentTime);
+    if (lastAudioPosition !== null && Math.abs(position - lastAudioPosition) < (force ? 0.1 : 10)) return;
+    lastAudioPosition = position;
+    const { scope: owner, id } = playing;
+    audioWrites = audioWrites.then(() => storage.queueAudioProgress(owner, id, position)).catch(error => {
+      if (playing?.id === id && lastAudioPosition === position) lastAudioPosition = null;
+      if (scope === owner) document.getElementById('audio-status').textContent = error.message || 'Podcast position could not be saved.';
+    });
+  }
+  player.addEventListener('timeupdate', () => saveAudioPosition(false));
+  player.addEventListener('pause', () => saveAudioPosition(true));
+  player.addEventListener('seeked', () => saveAudioPosition(true));
   window.addEventListener('pagehide', () => { releaseAudio(); releaseBook(); });
   function render() {
     releaseBook();
@@ -256,7 +296,7 @@
       <div class="actions"><button type="button" data-note="bookmark">Bookmark</button>
         <button type="button" data-note="highlight">Highlight selected text</button></div>
       <h3>Bookmarks and highlights</h3>${data.notes.map(note =>
-        `<div class="note"><button type="button" data-note-open="${escape(note.id)}">Chapter ${note.chapter + 1}${note.quote ? ': ' + escape(note.quote) : ' · Bookmark'}</button>
+        `<div class="note"><button type="button" data-note-open="${escape(note.id)}"${note.anchor_stale ? ' disabled' : ''}>Chapter ${note.chapter + 1}${note.quote ? ': ' + escape(note.quote) : ' · Bookmark'}${note.anchor_stale ? ' · Location unavailable' : ''}</button>
         ${note.body ? `<p>${escape(note.body)}</p>` : ''}
         <button type="button" data-note-edit="${escape(note.id)}">Edit note</button>
         <button type="button" data-note-delete="${escape(note.id)}">Delete note</button></div>`).join('')}`;
@@ -402,7 +442,10 @@
     });
     if (openNote) {
       const note = item.data.notes.find(row => row.id === openNote.dataset.noteOpen);
-      if (note) void perform(() => storage.update(scope, 'book', item.id, { chapter: note.chapter, progress: note.progress }));
+      if (note && !note.anchor_stale) void perform(() => storage.update(scope, 'book', item.id,
+        { chapter: note.chapter, progress: note.progress, ...(note.anchor ? { position: {
+          paragraph_id: note.anchor.paragraph_id, offset: note.anchor.start, content_revision: note.anchor.content_revision,
+        } } : {}) }));
     }
     if (editNote) {
       const note = item.data.notes.find(row => row.id === editNote.dataset.noteEdit);
@@ -416,9 +459,13 @@
     }
     if (noteButton) {
       void perform(() => {
+        const reading = item.data.chapters[item.data.chapter].reading_content;
+        const point = bookFlow?.anchor();
+        if (noteButton.dataset.note === 'bookmark' && !point) throw new Error('The current reading position is unavailable.');
         const selectedText = noteButton.dataset.note === 'highlight'
-          ? window.SNFXReaderBookContent.selection(content.querySelector('[data-chapter-text]'),
-            item.data.chapters[item.data.chapter].reading_content) : { quote: '' };
+          ? window.SNFXReaderBookContent.selection(content.querySelector('[data-chapter-text]'), reading)
+          : { quote: '', anchor: { paragraph_id: point.paragraph, start: point.offset, end: point.offset,
+            content_revision: reading.revision } };
         return storage.addNote(scope, item.id, { id: crypto.randomUUID(), chapter: item.data.chapter,
           progress: item.data.progress, kind: noteButton.dataset.note, ...selectedText });
       });

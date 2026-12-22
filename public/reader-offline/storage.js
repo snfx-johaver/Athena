@@ -316,8 +316,8 @@
     let missing = false, invalidPosition = false;
     await runScoped(scope, ['items', 'pending'], 'readwrite', tx => {
       const items = tx.objectStore('items'), pending = tx.objectStore('pending');
-      const itemRequest = items.get(itemKey), pendingRequest = pending.get(itemKey);
-      let item, previous, count = 0;
+      const itemRequest = items.get(itemKey), pendingRequest = pending.index('scope').getAll(scope);
+      let item, changesPending, count = 0;
       function finish() {
         if (++count !== 2) return;
         if (!item) { missing = true; return; }
@@ -334,14 +334,19 @@
         }
         data.chapter = changes.chapter; data.progress = changes.progress;
         data.position = changes.position ?? null;
-        const revision = previous?.body.revision ?? data.revision;
+        const revision = changesPending.reduce((latest, row) =>
+          row.kind === 'book' && row.id === id ? Math.max(latest, row.body.revision + 1) : latest, data.revision);
+        if (!Number.isInteger(revision) || revision < 0 || revision >= 2147483647) {
+          tx.abort(); return;
+        }
         const body = { chapter: data.chapter, progress: data.progress, revision,
           ...(data.position ? { position: data.position } : {}) };
+        const token = root.crypto.randomUUID();
         items.put(item);
-        pending.put({ key: itemKey, scope, kind, id, body, token: root.crypto.randomUUID() });
+        pending.put({ key: key(scope, kind, token), scope, kind, id, body, token });
       }
       itemRequest.onsuccess = () => { item = itemRequest.result; finish(); };
-      pendingRequest.onsuccess = () => { previous = pendingRequest.result; finish(); };
+      pendingRequest.onsuccess = () => { changesPending = pendingRequest.result; finish(); };
     }).catch(error => {
       if (invalidPosition) throw new Error('Reading position does not match the saved text.');
       throw error;
@@ -412,19 +417,26 @@
     const storyNote = ['story-note', 'story-note-edit', 'story-note-delete'].includes(change.kind);
     const noteChange = bookNote || storyNote;
     const storyState = ['story', 'story-read'].includes(change.kind);
-    assertKey(scope, bookNote ? 'book' : storyNote || storyState ? 'story' : change.kind, change.id);
+    const audio = change.kind === 'audio-progress';
+    if (audio) assertMediaKey(scope, 'audio', change.id);
+    else assertKey(scope, bookNote ? 'book' : storyNote || storyState ? 'story' : change.kind, change.id);
     if (!noteChange && (!Number.isInteger(revision) || revision < 0)) throw new Error('Invalid sync receipt.');
-    await runScoped(scope, ['items', 'pending'], 'readwrite', tx => {
+    await runScoped(scope, ['items', 'pending', 'media'], 'readwrite', tx => {
       const items = tx.objectStore('items'), pending = tx.objectStore('pending');
-      const itemRequest = items.get(storyState ? key(scope, 'story', change.id) : change.key);
+      const itemRequest = audio ? tx.objectStore('media').get(key(scope, 'audio', change.id))
+        : items.get(key(scope, storyState ? 'story' : bookNote ? 'book' : storyNote ? 'story' : change.kind, change.id));
       const pendingRequest = pending.get(change.key);
       let item, current, count = 0;
       function finish() {
         if (++count !== 2) return;
         if (!current || current.scope !== scope) return;
-        if (!noteChange && item) { item.data.revision = Math.max(item.data.revision, revision); items.put(item); }
+        if (!noteChange && item) {
+          if (audio) {
+            item.audio_revision = Math.max(item.audio_revision, revision);
+            tx.objectStore('media').put(item);
+          } else { item.data.revision = Math.max(item.data.revision, revision); items.put(item); }
+        }
         if (current.token === change.token) pending.delete(change.key);
-        else if (!noteChange) { current.body.revision = revision; pending.put(current); }
       }
       itemRequest.onsuccess = () => { item = itemRequest.result; finish(); };
       pendingRequest.onsuccess = () => { current = pendingRequest.result; finish(); };
@@ -600,24 +612,33 @@
       throw new Error('Offline media must be a supported, bounded media file.');
     }
     if (!details || typeof details !== 'object' || Array.isArray(details)
-        || details.title !== undefined && (typeof details.title !== 'string' || details.title.length > 500)) {
+        || details.title !== undefined && (typeof details.title !== 'string' || details.title.length > 500)
+        || (details.audio_position !== undefined || details.audio_revision !== undefined)
+          && (kind !== 'audio' || typeof details.audio_position !== 'number' || !Number.isFinite(details.audio_position)
+            || details.audio_position < 0 || details.audio_position > 604800
+            || !Number.isInteger(details.audio_revision) || details.audio_revision < 0 || details.audio_revision >= 2147483647)) {
       throw new Error('Invalid offline media details.');
     }
     const itemKey = key(scope, kind, id);
     const record = {
       key: itemKey, scope, kind, id, blob, bytes: blob.size,
       mimeType: blob.type.toLowerCase(), title: details.title || '',
+      ...(details.audio_revision !== undefined ? { audio_position: details.audio_position, audio_revision: details.audio_revision } : {}),
       savedAt: new Date().toISOString(),
     };
-    let quotaExceeded = false, accountLocked = false;
-    await run(['media', 'meta'], 'readwrite', tx => {
+    let quotaExceeded = false, accountLocked = false, pendingConflict = false;
+    await run(['media', 'meta', 'pending'], 'readwrite', tx => {
       const media = tx.objectStore('media'), meta = tx.objectStore('meta');
       const allRequest = media.index('scope').getAll(scope);
       const activeRequest = meta.get('active'), quotaRequest = meta.get(quotaKey(scope));
-      let all, activeScope, quota, count = 0;
+      const pendingRequest = tx.objectStore('pending').index('scope').getAll(scope);
+      let all, activeScope, quota, pending, count = 0;
       function finish() {
-        if (++count !== 3) return;
+        if (++count !== 4) return;
         if (activeScope !== scope) { accountLocked = true; tx.abort(); return; }
+        if (kind === 'audio' && pending.some(change => change.kind === 'audio-progress' && change.id === id)) {
+          pendingConflict = true; tx.abort(); return;
+        }
         const used = all.reduce((sum, item) => sum + item.bytes, 0)
           - (all.find(item => item.key === itemKey)?.bytes || 0);
         const limit = quota?.bytes ?? DEFAULT_MEDIA_QUOTA;
@@ -627,13 +648,60 @@
       allRequest.onsuccess = () => { all = allRequest.result; finish(); };
       activeRequest.onsuccess = () => { activeScope = activeRequest.result?.scope || null; finish(); };
       quotaRequest.onsuccess = () => { quota = quotaRequest.result; finish(); };
+      pendingRequest.onsuccess = () => { pending = pendingRequest.result; finish(); };
     }).catch(error => {
       if (accountLocked) throw new Error('Offline account is locked.');
       if (quotaExceeded) throw new Error('Offline media quota exceeded; remove downloads or increase the quota.');
+      if (pendingConflict) throw new Error('Sync or resolve podcast progress before replacing this download.');
       throw error;
     });
     notify();
     return { id, kind, bytes: record.bytes, mimeType: record.mimeType, savedAt: record.savedAt };
+  }
+  async function queueAudioProgress(scope, id, position) {
+    assertMediaKey(scope, 'audio', id);
+    if (typeof position !== 'number' || !Number.isFinite(position) || position < 0 || position > 604800) {
+      throw new Error('Invalid offline podcast position.');
+    }
+    let problem = '';
+    await runScoped(scope, ['media', 'pending'], 'readwrite', tx => {
+      const media = tx.objectStore('media'), pending = tx.objectStore('pending');
+      const mediaRequest = media.get(key(scope, 'audio', id)), pendingRequest = pending.index('scope').getAll(scope);
+      let item, changes, count = 0;
+      function finish() {
+        if (++count !== 2) return;
+        if (!item || !Number.isInteger(item.audio_revision) || item.audio_revision < 0) {
+          problem = 'This download has no syncable podcast position. Download it again online.'; tx.abort(); return;
+        }
+        const revision = changes.reduce((latest, row) => row.kind === 'audio-progress' && row.id === id
+          ? Math.max(latest, row.body.revision + 1) : latest, item.audio_revision);
+        if (!Number.isInteger(revision) || revision >= 2147483647) {
+          problem = 'Offline podcast revision is unavailable.'; tx.abort(); return;
+        }
+        const token = root.crypto.randomUUID();
+        item.audio_position = position;
+        media.put(item);
+        pending.put({ key: key(scope, 'audio-progress', token), scope, kind: 'audio-progress', id, token,
+          body: { position, revision } });
+      }
+      mediaRequest.onsuccess = () => { item = mediaRequest.result; finish(); };
+      pendingRequest.onsuccess = () => { changes = pendingRequest.result; finish(); };
+    }).catch(error => { if (problem) throw new Error(problem); throw error; });
+    notify();
+  }
+  async function removeAudioAndChanges(scope, id) {
+    assertMediaKey(scope, 'audio', id);
+    await runScoped(scope, ['media', 'pending'], 'readwrite', tx => {
+      tx.objectStore('media').delete(key(scope, 'audio', id));
+      const request = tx.objectStore('pending').index('scope').openCursor(scope);
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        if (cursor.value.kind === 'audio-progress' && cursor.value.id === id) cursor.delete();
+        cursor.continue();
+      };
+    });
+    notify();
   }
   async function listMedia(scope) {
     if (!validScope(scope)) throw new Error('Invalid offline account.');
@@ -714,22 +782,28 @@
   }
   async function removeMedia(scope, kind, id) {
     assertMediaKey(scope, kind, id);
-    let accountLocked = false, missing = false, bytes = 0;
-    await run(['media', 'meta'], 'readwrite', tx => {
+    let accountLocked = false, missing = false, pendingConflict = false, bytes = 0;
+    await run(['media', 'meta', 'pending'], 'readwrite', tx => {
       const meta = tx.objectStore('meta'), media = tx.objectStore('media');
       const activeRequest = meta.get('active'), mediaRequest = media.get(key(scope, kind, id));
-      let activeScope, record, count = 0;
+      const pendingRequest = tx.objectStore('pending').index('scope').getAll(scope);
+      let activeScope, record, changes, count = 0;
       function finish() {
-        if (++count !== 2) return;
+        if (++count !== 3) return;
         if (activeScope !== scope) { accountLocked = true; tx.abort(); return; }
+        if (kind === 'audio' && changes.some(change => change.kind === 'audio-progress' && change.id === id)) {
+          pendingConflict = true; tx.abort(); return;
+        }
         if (!record) { missing = true; return; }
         bytes = record.bytes;
         media.delete(key(scope, kind, id));
       }
       activeRequest.onsuccess = () => { activeScope = activeRequest.result?.scope || null; finish(); };
       mediaRequest.onsuccess = () => { record = mediaRequest.result; finish(); };
+      pendingRequest.onsuccess = () => { changes = pendingRequest.result; finish(); };
     }).catch(error => {
       if (accountLocked) throw new Error('Offline account is locked.');
+      if (pendingConflict) throw new Error('Sync podcast progress, or remove the download and its unsynced changes in the offline reader.');
       throw error;
     });
     if (missing) throw new Error('Offline media not found.');
@@ -743,7 +817,7 @@
   root.SNFXReaderOffline = {
     setActive, active, clearActiveUnless, save, saveBook, saveStory, saveEdition, list, update, addNote, mutateNote,
     addStoryNote, mutateStoryNote, markStoryRead, acknowledge, recordFailure, clear, remove, onScopeChange,
-    saveMedia, getMedia, listMedia, mediaUsage, mediaQuota, setMediaQuota, removeMedia,
+    saveMedia, getMedia, listMedia, mediaUsage, mediaQuota, setMediaQuota, removeMedia, queueAudioProgress, removeAudioAndChanges,
   };
   if (root.document) root.document.addEventListener('snfx-auth', event => {
     const scope = event.detail?.authenticated ? event.detail.accountScope : null;

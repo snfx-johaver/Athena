@@ -359,6 +359,10 @@ async function browserCases() {
   await assert.rejects(store.addNote(SCOPE_ALICE, bookId, { id: '99999999-9999-4999-8999-999999999999',
     chapter: 0, progress: 0.5, quote: 'redblue', anchor: { ...anchor, content_revision: 'stale' } }), /highlight/);
   await store.update(SCOPE_ALICE, 'book', bookId, { chapter: 0, progress: 0.8, position });
+  const beforeBookAck = (await store.list(SCOPE_ALICE, 'pending')).filter(row => row.kind === 'book');
+  assert.equal(beforeBookAck.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(beforeBookAck.find(row => row.token === original.token).body)),
+    JSON.parse(JSON.stringify(original.body)), 'a newer book change must not mutate an unacknowledged request');
   await store.acknowledge(SCOPE_ALICE, original, 4);
   const retained = (await store.list(SCOPE_ALICE, 'pending')).find(row => row.kind === 'book');
   assert.equal(retained.body.progress, 0.8, 'an acknowledgement must not erase a newer edit');
@@ -920,8 +924,11 @@ async function headedReaderCases() {
       const storyResponse = await fetch(`/social/api/reader/entries/${storyId}`);
       if (!storyResponse.ok) throw new Error(`Story fixture failed: ${storyResponse.status}`);
       await window.SNFXReaderOffline.saveStory(scope, { ...await storyResponse.json(), annotations: [] });
+      const metadata = await (await fetch('/social/api/reader/entries/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/audio-progress')).json();
       await window.SNFXReaderMedia.downloadEpisode({ scope, episodeId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-        url: '/social/api/reader/entries/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/audio' });
+        url: '/social/api/reader/entries/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/audio', metadata });
+      const audio = await window.SNFXReaderOffline.getMedia(scope, 'audio', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+      await window.SNFXReaderOffline.saveMedia(scope, 'speech', storyId, audio.blob);
     }, { scope: SCOPE_ALICE, bookId: offlineBookId, storyId: offlineStoryId });
     await page.locator('[data-offline-edition]').click();
     await page.getByText('Edition saved with 1 stories.', { exact: false }).waitFor();
@@ -933,8 +940,51 @@ async function headedReaderCases() {
     page.on('request', request => offlineRequests.push(request.url()));
     await page.goto(`http://127.0.0.1:${server.address().port}/reader-offline/index.html`);
     await page.reload();
-    await page.getByRole('button', { name: 'Play downloaded audio' }).click();
+    await page.getByRole('button', { name: 'Play narration' }).click();
+    await page.getByText('Narration position is not synced.').waitFor();
+    assert.equal((await page.evaluate(scope => window.SNFXReaderOffline.list(scope, 'pending'), SCOPE_ALICE)).length, 0);
+    await page.getByRole('button', { name: 'Play Fixture episode' }).click();
     await page.waitForFunction(() => document.getElementById('player').currentTime > 0.05);
+    await page.locator('#player').evaluate(audio => { audio.currentTime = 2; audio.pause(); });
+    await page.waitForFunction(async scope => (await window.SNFXReaderOffline.list(scope, 'pending'))
+      .some(change => change.kind === 'audio-progress' && change.body.position >= 1.9), SCOPE_ALICE);
+    await page.reload();
+    await page.getByRole('button', { name: 'Play Fixture episode' }).click();
+    await page.waitForFunction(() => document.getElementById('player').currentTime >= 1.9);
+    await page.locator('#player').evaluate(audio => audio.pause());
+    await context.setOffline(false);
+    const sentAudio = await page.evaluate(async ({ scope, id }) => {
+      const change = (await window.SNFXReaderOffline.list(scope, 'pending')).filter(row => row.kind === 'audio-progress')
+        .sort((a, b) => a.body.revision - b.body.revision)[0];
+      const response = await fetch(`/social/api/reader/entries/${id}/audio-progress`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Reader-Operation': change.token },
+        body: JSON.stringify(change.body),
+      });
+      if (!response.ok) throw new Error(`Lost podcast response fixture failed: ${response.status}`);
+      return change;
+    }, { scope: SCOPE_ALICE, id: ALICE_ENTRY });
+    await context.setOffline(true);
+    const audioTab = await context.newPage();
+    await audioTab.goto(`http://127.0.0.1:${server.address().port}/reader-offline/index.html`);
+    await audioTab.evaluate(({ scope, id }) => window.SNFXReaderOffline.queueAudioProgress(scope, id, 4),
+      { scope: SCOPE_ALICE, id: ALICE_ENTRY });
+    await audioTab.close();
+    const audioPending = await page.evaluate(scope => window.SNFXReaderOffline.list(scope, 'pending'), SCOPE_ALICE);
+    assert.deepEqual(audioPending.find(row => row.token === sentAudio.token).body, sentAudio.body);
+    assert.equal(audioPending.filter(row => row.kind === 'audio-progress').sort((a, b) => b.body.revision - a.body.revision)[0].body.position, 4);
+    await context.setOffline(false);
+    await page.goto(`http://127.0.0.1:${server.address().port}/fixture`);
+    await page.locator('[data-offline-sync]').click();
+    await page.getByText(`${audioPending.length} offline changes synced.`).waitFor();
+    assert.equal((await db.query('SELECT audio_position FROM reader_entries WHERE id = $1', [ALICE_ENTRY])).rows[0].audio_position, 4);
+    await page.locator('[data-offline-sync]').click();
+    await page.getByText('No offline changes to sync.').waitFor();
+    await context.setOffline(true);
+    offlineRequests.length = 0;
+    await page.goto(`http://127.0.0.1:${server.address().port}/reader-offline/index.html`);
+    await page.getByRole('button', { name: 'Play Fixture episode' }).click();
+    await page.waitForFunction(() => document.getElementById('player').currentTime >= 3.9);
+    await page.locator('#player').evaluate(audio => audio.pause());
     assert.equal(offlineRequests.some(url => url.includes('/social/api/reader/entries/') && url.endsWith('/audio')), false,
       'offline playback must not request the network audio route');
     const otherTab = await context.newPage();
@@ -946,6 +996,17 @@ async function headedReaderCases() {
       'account changes stop playback and revoke its Blob URL');
     await otherTab.evaluate(scope => window.SNFXReaderOffline.setActive(scope), SCOPE_ALICE);
     await otherTab.close();
+    const resumedAudioChanges = (await page.evaluate(scope => window.SNFXReaderOffline.list(scope, 'pending'), SCOPE_ALICE))
+      .filter(change => change.kind === 'audio-progress').length;
+    if (resumedAudioChanges) {
+      await context.setOffline(false);
+      await page.goto(`http://127.0.0.1:${server.address().port}/fixture`);
+      await page.locator('[data-offline-sync]').click();
+      await page.getByText(`${resumedAudioChanges} offline changes synced.`).waitFor();
+      await context.setOffline(true);
+      offlineRequests.length = 0;
+      await page.goto(`http://127.0.0.1:${server.address().port}/reader-offline/index.html`);
+    }
     await page.reload();
     await page.getByRole('button', { name: /Edition: Edition/ }).click();
     await page.getByText('Bound edition saved on this device.').waitFor();
@@ -963,11 +1024,14 @@ async function headedReaderCases() {
       'edition artwork never contacts the network offline');
     await page.getByRole('button', { name: 'Book: Offline image fixture' }).click();
     await page.getByText('Hello offline').waitFor();
+    assert.deepEqual(await page.evaluate(scope => window.SNFXReaderOffline.list(scope, 'pending'), SCOPE_ALICE), [],
+      'audio operations are settled before starting independent reading changes');
     assert.equal(await page.evaluate(async ({ scope, id, asset }) =>
       (await window.SNFXReaderOffline.getMedia(scope, 'book-asset', `${id}:${asset}`)).bytes,
     { scope: SCOPE_ALICE, id: offlineBookId, asset: offlineAssetId }), image.length);
-    await page.locator('[data-progress]').fill('50');
-    await page.locator('[data-progress]').dispatchEvent('change');
+    await page.locator('[data-progress]').evaluate(input => {
+      input.value = '50'; input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     await page.getByText('1 change waiting to sync.').waitFor();
     await page.getByRole('button', { name: 'Story: Offline story fixture' }).click();
     await page.getByText('Story offline 😀').waitFor();
@@ -1019,21 +1083,34 @@ async function headedReaderCases() {
       if (!response.ok) throw new Error(`Lost-response fixture failed: ${response.status}`);
       return change;
     }, { scope: SCOPE_ALICE, id: offlineStoryId });
+    const sentBook = await page.evaluate(async ({ scope, id }) => {
+      const change = (await window.SNFXReaderOffline.list(scope, 'pending')).find(row => row.kind === 'book' && row.id === id);
+      const response = await fetch(`/social/api/reader/books/${id}/progress`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Reader-Operation': change.token },
+        body: JSON.stringify(change.body),
+      });
+      if (!response.ok) throw new Error(`Lost book response fixture failed: ${response.status}`);
+      return change;
+    }, { scope: SCOPE_ALICE, id: offlineBookId });
     await context.setOffline(true);
     const editingTab = await context.newPage();
     await editingTab.goto(`http://127.0.0.1:${server.address().port}/reader-offline/index.html`);
     await editingTab.evaluate(({ scope, id, position }) => window.SNFXReaderOffline.update(scope, 'story', id,
       { saved: true, progress: 0.25, position }), { scope: SCOPE_ALICE, id: offlineStoryId, position: turnPosition });
-    await page.getByText('9 changes waiting to sync.').waitFor();
+    await editingTab.evaluate(({ scope, id }) => window.SNFXReaderOffline.update(scope, 'book', id,
+      { chapter: 0, progress: 0.75 }), { scope: SCOPE_ALICE, id: offlineBookId });
+    await page.getByText('10 changes waiting to sync.').waitFor();
     await editingTab.close();
     const queued = await page.evaluate(scope => window.SNFXReaderOffline.list(scope, 'pending'), SCOPE_ALICE);
     assert.deepEqual(queued.find(row => row.token === sentStory.token).body, sentStory.body,
       'a newer edit does not alter the unacknowledged request');
+    assert.deepEqual(queued.find(row => row.token === sentBook.token).body, sentBook.body,
+      'a newer book edit does not alter the unacknowledged request');
     await context.setOffline(false);
     await page.goto(`http://127.0.0.1:${server.address().port}/fixture`);
     await page.locator('[data-offline-sync]').click();
-    await page.getByText('9 offline changes synced.').waitFor();
-    assert.equal((await db.query('SELECT progress FROM reader_books WHERE id = $1', [offlineBookId])).rows[0].progress, 0.5);
+    await page.getByText('10 offline changes synced.').waitFor();
+    assert.equal((await db.query('SELECT progress FROM reader_books WHERE id = $1', [offlineBookId])).rows[0].progress, 0.75);
     assert.equal((await db.query('SELECT is_saved FROM reader_entries WHERE id = $1', [offlineStoryId])).rows[0].is_saved, true);
     assert.equal((await db.query('SELECT is_read FROM reader_entries WHERE id = $1', [offlineStoryId])).rows[0].is_read, true);
     assert.equal((await db.query('SELECT progress FROM reader_entries WHERE id = $1', [offlineStoryId])).rows[0].progress, 0.25);
@@ -1060,24 +1137,50 @@ async function headedReaderCases() {
     await page.getByText('2 changes waiting to sync.').waitFor();
     await page.locator('[data-saved]').uncheck();
     await page.getByText('3 changes waiting to sync.').waitFor();
+    await page.evaluate(async ({ scope, bookId, audioId }) => {
+      await window.SNFXReaderOffline.update(scope, 'book', bookId, { chapter: 0, progress: 0.1 });
+      await window.SNFXReaderOffline.update(scope, 'book', bookId, { chapter: 0, progress: 0.2 });
+      await window.SNFXReaderOffline.queueAudioProgress(scope, audioId, 5);
+      await window.SNFXReaderOffline.queueAudioProgress(scope, audioId, 6);
+    }, { scope: SCOPE_ALICE, bookId: offlineBookId, audioId: ALICE_ENTRY });
+    assert.equal((await page.evaluate(scope => window.SNFXReaderOffline.list(scope, 'pending'), SCOPE_ALICE)).length, 7);
     await db.query('UPDATE reader_entries SET revision = revision + 1 WHERE id = $1', [offlineStoryId]);
+    await db.query('UPDATE reader_entries SET audio_revision = audio_revision + 1 WHERE id = $1', [ALICE_ENTRY]);
+    await db.query('UPDATE reader_books SET revision = revision + 1 WHERE id = $1', [offlineBookId]);
     await context.setOffline(false);
     await page.goto(`http://127.0.0.1:${server.address().port}/fixture`);
     await page.locator('[data-offline-sync]').click();
-    await page.getByText('3 retained offline:', { exact: false }).waitFor();
+    await page.getByText('7 retained offline:', { exact: false }).waitFor();
     assert.equal((await db.query("SELECT body FROM reader_story_annotations WHERE entry_id = $1 AND quote = 'Story'",
       [offlineStoryId])).rows[0].body, 'Other device');
     const conflicting = await page.evaluate(scope => window.SNFXReaderOffline.list(scope, 'pending'), SCOPE_ALICE);
     assert.equal(conflicting.find(change => change.kind === 'story-note-edit').body.body, 'Conflicting offline edit');
     assert.equal(conflicting.filter(change => ['story', 'story-read'].includes(change.kind)).length, 2);
+    assert.equal(conflicting.filter(change => change.kind === 'book').length, 2);
+    assert.equal(conflicting.filter(change => change.kind === 'audio-progress').length, 2);
+    assert.equal(conflicting.filter(change => ['book', 'audio-progress'].includes(change.kind)
+      && change.failure?.message === 'An earlier change must be resolved first.').length, 2);
+    const removalError = await page.evaluate(async ({ scope, id }) => {
+      try { await window.SNFXReaderOffline.removeMedia(scope, 'audio', id); return ''; }
+      catch (error) { return error.message; }
+    }, { scope: SCOPE_ALICE, id: ALICE_ENTRY });
+    assert.match(removalError, /unsynced changes/);
+    assert.equal((await db.query('SELECT progress FROM reader_books WHERE id = $1', [offlineBookId])).rows[0].progress, 0.75);
+    assert.notEqual((await db.query('SELECT audio_position FROM reader_entries WHERE id = $1', [ALICE_ENTRY])).rows[0].audio_position, 6);
     const unchangedStory = (await db.query('SELECT is_saved, is_read FROM reader_entries WHERE id = $1', [offlineStoryId])).rows[0];
     assert.equal(unchangedStory.is_saved, true, 'a later operation must not pass a failed predecessor');
     assert.equal(unchangedStory.is_read, true);
     await context.setOffline(true);
     await page.goto(`http://127.0.0.1:${server.address().port}/reader-offline/index.html`);
     await page.reload();
-    await page.getByText('An earlier change must be resolved first.', { exact: false }).waitFor();
+    await page.getByText('An earlier change must be resolved first.', { exact: false }).first().waitFor();
+    assert.equal(await page.getByText('An earlier change must be resolved first.', { exact: false }).count(), 3);
     await page.getByText('Story annotation changed on another device.', { exact: false }).waitFor();
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: 'Remove download' }).click();
+    await page.getByText('5 changes waiting to sync.').waitFor();
+    assert.equal((await page.evaluate(scope => window.SNFXReaderOffline.list(scope, 'pending'), SCOPE_ALICE))
+      .filter(change => change.kind === 'audio-progress').length, 0);
     const conflictTab = await context.newPage();
     await conflictTab.goto(`http://127.0.0.1:${server.address().port}/reader-offline/index.html`);
     await conflictTab.evaluate(scope => window.SNFXReaderOffline.setActive(scope), SCOPE_BOB);
@@ -1095,8 +1198,10 @@ async function headedReaderCases() {
       const edition = (await window.SNFXReaderOffline.list(scope)).find(item => item.kind === 'edition');
       await window.SNFXReaderOffline.remove(scope, 'edition', edition.id);
     }, SCOPE_ALICE);
-    await page.evaluate(({ scope, id }) => window.SNFXReaderOffline.removeMedia(scope, 'audio', id),
-      { scope: SCOPE_ALICE, id: ALICE_ENTRY });
+    await page.evaluate(async scope => {
+      await window.SNFXReaderOffline.clear(scope);
+      await window.SNFXReaderOffline.setActive(scope);
+    }, SCOPE_ALICE);
     await page.evaluate(async ({ alice, bob, id }) => {
       await window.SNFXReaderOffline.setActive(bob);
       await window.SNFXReaderOffline.saveMedia(bob, 'image', id, new Blob(['other'], { type: 'image/png' }));

@@ -340,8 +340,8 @@ existing `spogo` must support `queue show`; no new credentials are required.
 Playback changes still require explicit user controls. Spotify RSS
 discovery and Spotify offline downloads are not available. RSS, Atom and JSON
 feed audio enclosures can be queued and played through Athena; audio requests
-are bounded, checked against private-network destinations, and are not stored
-for offline playback. Episode positions and queue entries are account-scoped.
+are bounded and checked against private-network destinations. Explicitly downloaded
+episodes can be played offline. Episode positions and queue entries are account-scoped.
 Requests larger than 256 MiB are rejected.
 
 **This device - Spotify browser player** plays through the current browser's
@@ -460,12 +460,14 @@ edition include their account-owned raster assets; unavailable images are
 identified in the offline reader. Edition changes, arrivals and history require
 a connection.
 Downloaded audio and available narration can be played from the offline page.
+Podcast positions are saved locally and queued for replay; older downloads without
+revision metadata must be downloaded again to sync. Narration position is not synced.
 Reconnect and use **Sync offline changes** in Reader;
 conflicting edits remain on the device rather than overwriting newer server
-state. Dependent story and annotation changes stay queued if an earlier change
+state. Dependent story, book, podcast and annotation changes stay queued if an earlier change
 conflicts, and their sync errors remain visible after reload.
-To discard a conflict, remove that offline copy and save the current server
-copy again. Offline feed updates, AI, Spotify and YouTube playback are not supported.
+To discard a conflict, remove that offline copy or download and its unsynced changes,
+then save the current server copy again. Offline feed updates, AI, Spotify and YouTube playback are not supported.
 
 This is the reader foundation, not full Lighthouse parity.
 

@@ -14,6 +14,7 @@ aside button { width: 100%; margin-bottom: 8px; text-align: left; }
 .book-viewport { height: min(60vh, 620px); min-height: 260px; overflow: hidden; }
 .book-content { height: 100%; column-count: 1; column-gap: 40px; column-fill: auto; overflow-wrap: anywhere; font: 1.05rem/1.75 Georgia, serif; }
 .book-content img { display: block; max-width: 100%; max-height: 90%; object-fit: contain; }
+::highlight(reader-book-highlights) { background: #e7b86388; color: #292a29; }
 .note { display: block; margin: 8px 0; overflow-wrap: anywhere; }
 .edition-controls { display: flex; justify-content: space-between; align-items: center; margin: 18px 0; }
 [data-edition-contents] { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
