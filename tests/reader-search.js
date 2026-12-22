@@ -5,8 +5,19 @@ const express = require('express');
 const { PGlite } = require('@electric-sql/pglite');
 const { socialSchemaSection } = require('../migrate/socialSchema');
 const { createReaderRouter, saveFeed } = require('../social/reader');
+const { createReaderSourceRouter, evaluateRules, validRules } = require('../social/readerSources');
 
 async function main() {
+  const rules = [{ action: 'block', term: 'sale' }, { action: 'mute', term: 'update' },
+    { action: 'keep', term: 'important' }];
+  assert.ok(validRules(rules));
+  assert.equal(evaluateRules(rules, { title: 'SALE update', content: '' }), 'blocked');
+  assert.equal(evaluateRules(rules, { title: 'Important sale', content: '' }), 'normal');
+  assert.equal(evaluateRules(rules, { title: 'Update', content: '' }), 'muted');
+  assert.equal(evaluateRules(rules, { content: 'x'.repeat(20000) + 'sale' }), 'normal');
+  assert.equal(validRules([{ action: 'block', term: '.*', flags: 'regex' }]), false);
+  assert.equal(validRules(Array(51).fill({ action: 'block', term: 'sale' })), false);
+  assert.throws(() => evaluateRules([{ action: 'bad', term: 'sale' }], {}), /invalid/);
   const db = new PGlite();
   await db.exec(`CREATE FUNCTION uuid_generate_v4() RETURNS uuid LANGUAGE SQL AS 'SELECT gen_random_uuid()';
     CREATE TABLE social_users (id uuid PRIMARY KEY, session_username text NOT NULL);`);
@@ -17,9 +28,9 @@ async function main() {
   const feed = '33333333-3333-4333-8333-333333333333';
   const other = '44444444-4444-4444-8444-444444444444';
   await db.query('INSERT INTO social_users VALUES ($1, $2), ($3, $4)', [alice, 'alice', bob, 'bob']);
-  await db.query(`INSERT INTO reader_feeds (id, user_id, url, title, folder, kind)
-    VALUES ($1,$3,'https://a.example/feed','The Verge','News','article'),
-           ($2,$4,'https://b.example/feed','The Verge','News','article')`, [feed, other, alice, bob]);
+  await db.query(`INSERT INTO reader_feeds (id, user_id, url, title, publisher_title, folder, kind)
+    VALUES ($1,$3,'https://a.example/feed','The Verge','The Verge','News','article'),
+           ($2,$4,'https://b.example/feed','The Verge','The Verge','News','article')`, [feed, other, alice, bob]);
   await db.query(`INSERT INTO reader_entries (feed_id, entry_key, title, content, published_at)
     SELECT $1, i::text, 'Story ' || i, CASE WHEN i = 1 THEN 'unicorn rust' ELSE 'ordinary' END,
       '2026-01-01T00:00:00Z'::timestamptz + i * interval '1 minute' FROM generate_series(1, 250) AS i`, [feed]);
@@ -30,6 +41,7 @@ async function main() {
   let identity = alice;
   const app = express();
   app.use(express.json());
+  app.use('/reader', createReaderSourceRouter({ getPool: () => pool, getUser: async () => ({ id: identity }) }));
   app.use('/reader', createReaderRouter({ getPool: () => pool, getUser: async () => ({ id: identity }) }));
   const server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
   const request = async (path, method = 'GET', body) => {
@@ -40,6 +52,20 @@ async function main() {
     return { status: response.status, body: await response.json() };
   };
   try {
+    let source = await request(`/source-settings/${feed}`);
+    assert.equal(source.body.source_revision, 0);
+    source = await request(`/source-settings/${feed}`, 'PATCH', { revision: 0, title: 'My News', color: '#123abc', rules });
+    assert.equal(source.status, 200);
+    assert.equal(source.body.title, 'My News');
+    assert.deepEqual(source.body.source_rules, rules);
+    assert.equal((await request(`/source-settings/${feed}`, 'PATCH', { revision: 0, color: '' })).status, 409);
+    assert.equal((await request(`/source-settings/${feed}`, 'PATCH', { revision: 1, rules: [{ action: 'block', term: '' }] })).status, 400);
+    identity = bob;
+    assert.equal((await request(`/source-settings/${feed}`)).status, 404);
+    assert.equal((await request(`/source-settings/${feed}`, 'PATCH', { revision: 1, color: '' })).status, 404);
+    identity = alice;
+    source = await request(`/source-settings/${feed}`, 'PATCH', { revision: 1, title: null, color: '', rules: [] });
+    assert.equal(source.body.title, 'The Verge');
     let response = await request('/entries?search=unicorn');
     assert.equal(response.body.total, 1);
     assert.equal(response.body.entries[0].title, 'Story 1', 'finds entries beyond the most recent 200');
@@ -66,6 +92,9 @@ async function main() {
     assert.equal(new Set([...pageA.body.entries, ...pageB.body.entries].map(entry => entry.id)).size, 4);
     await db.query("UPDATE reader_entries SET full_content = 'extracted quokka' WHERE feed_id = $1 AND entry_key = '1'", [feed]);
     assert.equal((await request('/entries?search=quokka')).body.total, 1);
+    await db.query("UPDATE reader_feeds SET fulltext_policy = 'rss_only' WHERE id = $1", [feed]);
+    assert.equal((await request('/entries?search=quokka')).body.total, 0, 'disabled extracted text must not produce search hits');
+    await db.query("UPDATE reader_feeds SET fulltext_policy = 'on_demand' WHERE id = $1", [feed]);
     await saveFeed(pool, alice, { title: 'The Verge', kind: 'article', entries: [
       { key: '1', title: 'Fresh hedgehog', url: '', content: 'updated badger', published: '2026-01-01' },
     ] }, { feedId: feed });

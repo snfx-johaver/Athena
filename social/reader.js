@@ -3,7 +3,7 @@
 const express = require('express');
 const { lookup } = require('node:dns/promises');
 const { isIP } = require('node:net');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { Agent } = require('undici');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
@@ -12,21 +12,29 @@ const sanitize = require('sanitize-html');
 const { convert } = require('html-to-text');
 const rateLimit = require('express-rate-limit');
 const { MAX_SOURCE_CHARS } = require('../lib/writingAssistant');
-const { readingContent, validPosition, positionState } = require('./readerContent');
+const { validPosition, positionState } = require('./readerContent');
+const { articleContent, entryContent, extractMarkup, extractMetadata, extractTitle, richArticle } = require('./readerRich');
 const { createReaderLibraryRouter } = require('./readerLibrary');
+const { createReaderAnnotationRouter } = require('./readerAnnotations');
 const editions = require('./readerEditions');
 const { createReaderMediaRouter } = require('./readerMedia');
 const { discoverSource } = require('./readerDiscovery');
 const { findEntries } = require('./readerSearch');
+const { withReaderReceipt } = require('./readerReceipt');
 const podcast = require('./readerPodcast');
 const siteTime = require('../public/utils/siteTime');
 const { normalizeBrowserTaskUrl, isPrivateIp } = require('../lib/browserTaskUrl');
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_ENTRIES = 100;
+const MAX_ACTIVE_ARTICLES = 2;
+const ALWAYS_ARTICLE_LIMIT = 4;
+let activePublisherRequests = 0;
 const MAX_OPML_BYTES = 256 * 1024;
 const MAX_OPML_FEEDS = 100;
 const MAX_AUDIO_BYTES = 256 * 1024 * 1024;
+const headingSelectors = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']
+  .map(selector => ({ selector, options: { uppercase: false } }));
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const parser = new XMLParser({ ignoreAttributes: false, removeNSPrefix: true, parseTagValue: false });
 const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
@@ -90,6 +98,8 @@ function parseFeed(raw, base) {
     items = json.items.filter(item => item && typeof item === 'object' && !Array.isArray(item)).map(item => ({
       key: item.id, title: item.title, url: item.url || item.external_url,
       content: item.content_text || item.content_html || item.summary, date: item.date_published,
+      richInput: item.content_html,
+      author: list(item.authors)[0] || item.author,
       image: publicUrl(item.image, base) || publicUrl(item.banner_image, base) || feedImage({}, item.content_html, base),
       audio: list(item.attachments).find(attachment => /^audio\//i.test(attachment?.mime_type || ''))?.url,
       video: list(item.attachments).find(attachment => /^video\//i.test(attachment?.mime_type || ''))?.url,
@@ -107,6 +117,8 @@ function parseFeed(raw, base) {
       items = list(channel.item || parsed.RDF?.item).map(item => ({
         key: item.guid?.['#text'] || item.guid || item.link, title: item.title,
         url: item.link, content: item.encoded || item.description, date: item.pubDate,
+        richInput: item.encoded || item.description,
+        authorName: item.creator || item.author, discussionUrl: item.comments,
         image: feedImage(item, item.encoded || item.description, base),
         audio: list(item.enclosure).find(enclosure => /^audio\//i.test(enclosure?.['@_type'] || ''))?.['@_url'],
         video: list(item.enclosure).concat(list(item.content), list(item.group?.content))
@@ -118,6 +130,10 @@ function parseFeed(raw, base) {
         key: item.id, title: item.title,
         url: list(item.link).find(link => !link['@_rel'] || link['@_rel'] === 'alternate')?.['@_href'],
         content: item.content || item.summary, date: item.published || item.updated,
+        richInput: item.content || item.summary,
+        authorName: list(item.author)[0]?.name, authorUrl: list(item.author)[0]?.uri,
+        discussionUrl: list(item.link).find(link => link?.['@_rel'] === 'replies'
+          && (!link['@_type'] || /^text\/html(?:;|$)/i.test(link['@_type'])))?.['@_href'],
         image: feedImage(item, item.content || item.summary, base),
         audio: list(item.link).find(link => link?.['@_rel'] === 'enclosure' && /^audio\//i.test(link['@_type'] || ''))?.['@_href'],
         video: list(item.link).find(link => link?.['@_rel'] === 'enclosure' && /^video\//i.test(link['@_type'] || ''))?.['@_href'],
@@ -127,11 +143,16 @@ function parseFeed(raw, base) {
   const entries = items.slice(0, MAX_ENTRIES).map(item => {
     const url = publicUrl(item.url, base);
     const name = text(item.title, 500) || 'Untitled';
-    const content = text(item.content, 50000);
+    const rawRich = typeof item.richInput === 'string' ? item.richInput : item.richInput?.['#text'];
+    const rich = typeof rawRich === 'string' && /<[a-z][\s\S]*?>/i.test(rawRich) ? richArticle(rawRich, url || base) : null;
+    const content = rich ? convert(rich.html, { wordwrap: false, selectors: headingSelectors }).trim() : text(item.content, 50000);
     const key = text(item.key, 2000) || url || createHash('sha256').update(name + '\n' + content).digest('hex');
     const date = Date.parse(item.date);
     const audio = publicUrl(item.audio, base);
-    return { key, title: name, url, content, image: item.image || '', audio,
+    return { key, title: name, url, content, rich, image: item.image || '', audio,
+      author_name: text(item.authorName || item.author?.name, 500),
+      author_url: publicUrl(item.authorUrl || item.author?.url, base),
+      discussion_url: publicUrl(item.discussionUrl, base),
       media_kind: item.video ? 'video' : item.audio ? 'audio' : 'article',
       published: Number.isFinite(date) ? new Date(date).toISOString() : null };
   });
@@ -145,13 +166,13 @@ function parseFeed(raw, base) {
 
 function extractArticle(raw) {
   const clean = sanitize(raw, {
-    allowedTags: ['article', 'main', 'p', 'br', 'div', 'h1', 'h2', 'h3', 'h4', 'li', 'ul', 'ol', 'blockquote'],
+    allowedTags: ['article', 'main', 'p', 'br', 'div', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ul', 'ol', 'blockquote'],
     allowedAttributes: {},
   });
   for (const selector of ['article', 'main']) {
-    const output = convert(clean, { wordwrap: false,
+    const output = convert(clean, { wordwrap: false, selectors: headingSelectors,
       baseElements: { selectors: [selector], returnDomByDefault: false },
-      limits: { maxInputLength: MAX_BYTES } }).trim().slice(0, 50000);
+      limits: { maxInputLength: MAX_BYTES } }).trim();
     if (output) return output;
   }
   throw failure(422, 'The publisher page does not expose a readable article.');
@@ -270,6 +291,103 @@ async function fetchFeed(raw, options = {}) {
   } finally { await close(); }
 }
 
+async function fetchArticle(raw, { resourceOpener = openPublicResource, signal } = {}) {
+  if (activePublisherRequests >= MAX_ACTIVE_ARTICLES) throw failure(429, 'Publisher text extraction is busy.');
+  activePublisherRequests++;
+  try {
+    const resource = await resourceOpener(raw, {
+      signal, headers: { Accept: 'text/html, application/xhtml+xml' },
+    });
+    try {
+    const upstream = resource.response;
+    if (!upstream.ok) {
+      await upstream.body?.cancel();
+      throw failure(502, `Publisher returned HTTP ${upstream.status}.`);
+    }
+    const type = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!['text/html', 'application/xhtml+xml'].includes(type) || !upstream.body) {
+      await upstream.body?.cancel();
+      throw failure(422, 'The publisher did not return an HTML article.');
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of upstream.body) {
+      size += chunk.length;
+      if (size > MAX_BYTES) throw failure(413, 'Publisher page is too large.');
+      chunks.push(chunk);
+    }
+    signal?.throwIfAborted();
+    const page = Buffer.concat(chunks).toString('utf8');
+    const content = extractArticle(page);
+    const markup = extractMarkup(page);
+    if (!markup) throw failure(422, 'The publisher page does not expose a readable article.');
+    const base = resource.url || raw;
+    const metadata = extractMetadata(page, base);
+    metadata.author_name = text(metadata.author_name, 500);
+    return { content, rich: richArticle(markup, base), title: extractTitle(markup) || extractTitle(page), metadata };
+    } finally { await resource.close(); }
+  } finally { activePublisherRequests--; }
+}
+
+async function storeFetchedArticle(pool, userId, entryId, url, article, { signal, always = false, active = () => true } = {}) {
+  const { content, rich, metadata } = article;
+  signal?.throwIfAborted();
+  if (!active()) throw new Error('Reader refresh stopped.');
+  const saved = await pool.query(`UPDATE reader_entries e
+    SET full_content = $3, full_content_rich = $4::jsonb, fulltext_error = '', fulltext_attempt_at = NOW(), fulltext_source_url = $5,
+      author_name = COALESCE(NULLIF($6, ''), e.author_name),
+      author_url = COALESCE(NULLIF($7, ''), e.author_url),
+      discussion_url = COALESCE(NULLIF($8, ''), e.discussion_url)
+    FROM reader_feeds f WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2 AND e.url = $5
+      AND f.fulltext_policy ${always ? "= 'always'" : "<> 'rss_only'"}
+    RETURNING e.full_content, e.revision, e.reading_position AS position, e.position_updated_at, e.position_device`,
+  [entryId, userId, content, JSON.stringify(rich), url, metadata.author_name, metadata.author_url, metadata.discussion_url]);
+  if (!saved.rows.length) throw failure(409, 'Story or full-text policy changed during extraction.');
+  return { row: saved.rows[0], rich };
+}
+
+async function fetchAndStoreArticle(pool, userId, entryId, url, options = {}) {
+  const article = await fetchArticle(url, options);
+  return storeFetchedArticle(pool, userId, entryId, url, article, options);
+}
+
+async function populateAlwaysArticles(pool, userId, feedId, { resourceOpener, signal, active = () => true } = {}) {
+  const entries = await pool.query(`SELECT e.id, e.url FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
+    WHERE f.id = $1 AND f.user_id = $2 AND f.fulltext_policy = 'always' AND f.source_type = 'feed'
+      AND e.url <> '' AND e.media_kind = 'article'
+      AND (e.full_content = '' OR (e.fulltext_source_url <> '' AND e.fulltext_source_url <> e.url))
+      AND (e.fulltext_error = '' OR e.fulltext_attempt_at < NOW() - INTERVAL '1 hour')
+    ORDER BY e.fulltext_attempt_at ASC NULLS FIRST, e.created_at, e.id LIMIT $3`,
+  [feedId, userId, ALWAYS_ARTICLE_LIMIT]);
+  const budget = AbortSignal.timeout(20000);
+  let failures = 0, attempted = 0;
+  for (const entry of entries.rows) {
+    if (!active()) throw new Error('Reader refresh stopped.');
+    signal?.throwIfAborted();
+    if (budget.aborted) break;
+    const timeout = AbortSignal.timeout(6000);
+    const requestSignal = AbortSignal.any([budget, timeout, ...(signal ? [signal] : [])]);
+    let article;
+    try {
+      attempted++;
+      article = await fetchArticle(entry.url, { resourceOpener, signal: requestSignal });
+    }
+    catch (error) {
+      if (!active() || signal?.aborted) throw error;
+      if (error.status === 429) { attempted--; break; }
+      failures++;
+      console.error('[Reader] Publisher extraction failed:', error.status ? error.message : 'internal error');
+      await pool.query(`UPDATE reader_entries e SET fulltext_error = $4, fulltext_attempt_at = NOW()
+        FROM reader_feeds f WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2
+          AND e.url = $3 AND f.fulltext_policy = 'always'`,
+      [entry.id, userId, entry.url, requestSignal.aborted ? 'Publisher extraction timed out.' : error.status ? error.message : 'Publisher extraction failed.']);
+      continue;
+    }
+    await storeFetchedArticle(pool, userId, entry.id, entry.url, article, { signal: requestSignal, active, always: true });
+  }
+  return { attempted, failures };
+}
+
 async function saveFeed(pool, userId, feed, { feedId, folder = '', kind, active = () => true } = {}) {
   const client = await pool.connect();
   try {
@@ -301,14 +419,18 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', kind, active 
     for (const entry of feed.entries) {
       if (!active()) throw new Error('Reader refresh stopped.');
       const params = [result.rows[0].id, entry.key, entry.title, entry.url, entry.content, entry.published, entry.audio || '', entry.image || '',
-        entry.media_kind || (entry.audio ? 'audio' : 'article'), entry.audio && arrival === 'new' && !initial ? 'new' : 'library'];
-      const inserted = await client.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url, content, published_at, audio_url, image_url, media_kind, podcast_state, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, clock_timestamp()) ON CONFLICT (feed_id, entry_key)
+        entry.media_kind || (entry.audio ? 'audio' : 'article'), entry.audio && arrival === 'new' && !initial ? 'new' : 'library',
+        entry.author_name || '', entry.author_url || '', entry.discussion_url || '', entry.rich ? JSON.stringify(entry.rich) : null];
+      const inserted = await client.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url, content, published_at, audio_url, image_url, media_kind, podcast_state, author_name, author_url, discussion_url, content_rich, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, clock_timestamp()) ON CONFLICT (feed_id, entry_key)
         DO NOTHING RETURNING id, published_at, created_at`, params);
       if (inserted.rows.length && entry.audio && arrival === 'up_next') insertedAudio.push(inserted.rows[0]);
       if (inserted.rows.length && entry.audio && arrival === 'new' && initial) initialNew.push(inserted.rows[0]);
       if (!inserted.rows.length) await client.query(`UPDATE reader_entries SET title = $3, url = $4, content = $5,
-        published_at = $6, audio_url = $7, image_url = $8, media_kind = $9 WHERE feed_id = $1 AND entry_key = $2`, params.slice(0, 9));
+        fulltext_source_url = CASE WHEN full_content <> '' AND fulltext_source_url = '' THEN url ELSE fulltext_source_url END,
+        published_at = $6, audio_url = $7, image_url = $8, media_kind = $9,
+        author_name = $10, author_url = $11, discussion_url = $12, content_rich = $13::jsonb WHERE feed_id = $1 AND entry_key = $2`,
+      [...params.slice(0, 9), ...params.slice(10)]);
     }
     if (initialNew.length) {
       initialNew.sort((a, b) => {
@@ -394,8 +516,12 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     revision: row.revision,
   });
   const readingEntry = entry => {
-    const content = readingContent(entry.full_content || entry.content);
-    return { ...entry, reading_content: content, ...positionState(entry.position, content) };
+    const safe = { ...entry };
+    delete safe.content_rich;
+    delete safe.full_content_rich;
+    const content = entryContent(entry);
+    if (entry.fulltext_policy === 'rss_only') safe.full_content = '';
+    return { ...safe, reading_content: content, ...positionState(entry.position, content) };
   };
   router.get('/preferences', handle(async (req, res) => {
     const user = await getUser(req.session);
@@ -466,7 +592,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     const { folder, kind } = req.query;
     if (folder !== undefined && (typeof folder !== 'string' || folder.length > 80)
         || kind !== undefined && !['article', 'podcast', 'youtube'].includes(kind)) throw failure(400, 'Invalid source filter.');
-    const result = await getPool().query(`SELECT id, url, title, folder, kind, kind_source, auto_refresh, last_attempt_at, last_error, updated_at
+    const result = await getPool().query(`SELECT id, url, title, folder, kind, kind_source, auto_refresh, fulltext_policy, last_attempt_at, last_error, updated_at
       FROM reader_feeds WHERE user_id = $1 AND source_type = 'feed'
       AND ($2::text IS NULL OR folder = $2) AND ($3::text IS NULL OR kind = $3)
       ORDER BY folder, title, id`, [user.id, folder ?? null, kind ?? null]);
@@ -582,6 +708,72 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     const user = await getUser(req.session);
     const result = await findEntries(getPool(), user.id, req.query);
     res.json({ ...result, entries: result.entries.map(readingEntry) });
+  }));
+  router.post('/entries/save-url', articleLimiter, handle(async (req, res) => {
+    if (typeof req.body?.url !== 'string' || req.body.url.length > 2048) throw failure(400, 'Enter a public story URL.');
+    let url;
+    try { url = normalizeBrowserTaskUrl(req.body.url); }
+    catch { throw failure(400, 'Enter a public story URL.'); }
+    if (!url) throw failure(400, 'Enter a public story URL.');
+    const user = await getUser(req.session);
+    if (activeArticles >= 2) throw failure(429, 'Publisher text extraction is busy.');
+    activeArticles++;
+    const controller = new AbortController();
+    const onClose = () => { if (!res.writableEnded) controller.abort(); };
+    res.on('close', onClose);
+    let extracted, extractionError = '';
+    try {
+      try { extracted = await fetchArticle(url, { resourceOpener, signal: controller.signal }); }
+      catch (error) {
+        if (controller.signal.aborted || error.status === 400) throw error;
+        extractionError = error.status ? error.message : 'Publisher extraction failed.';
+      }
+      controller.signal.throwIfAborted();
+      const entry = await editions.transaction(getPool(), user.id, async client => {
+        const source = await client.query(`INSERT INTO reader_feeds (user_id, url, title, source_type)
+          VALUES ($1, 'urn:athena:reader:saved', 'Read later', 'saved')
+          ON CONFLICT (user_id, url) DO NOTHING RETURNING id`, [user.id]);
+        const existingSource = source.rows[0] || (await client.query(`SELECT id FROM reader_feeds
+          WHERE user_id = $1 AND url = 'urn:athena:reader:saved' AND source_type = 'saved'`, [user.id])).rows[0];
+        if (!existingSource) throw failure(409, 'Read-later source conflicts with an existing subscription.');
+        const saved = await client.query(`INSERT INTO reader_entries
+          (feed_id, entry_key, title, url, is_saved, full_content, full_content_rich, fulltext_error, fulltext_attempt_at,
+            author_name, author_url, discussion_url)
+          VALUES ($1, $2, $3, $2, true, $4, $5::jsonb, $6, NOW(), $7, $8, $9)
+          ON CONFLICT (feed_id, entry_key) DO UPDATE SET is_saved = true,
+            revision = reader_entries.revision + CASE WHEN reader_entries.is_saved THEN 0 ELSE 1 END,
+            title = CASE WHEN $4 <> '' THEN EXCLUDED.title ELSE reader_entries.title END,
+            full_content = CASE WHEN $4 <> '' THEN EXCLUDED.full_content ELSE reader_entries.full_content END,
+            full_content_rich = CASE WHEN $4 <> '' THEN EXCLUDED.full_content_rich ELSE reader_entries.full_content_rich END,
+            fulltext_error = EXCLUDED.fulltext_error, fulltext_attempt_at = NOW(),
+            author_name = COALESCE(NULLIF(EXCLUDED.author_name, ''), reader_entries.author_name),
+            author_url = COALESCE(NULLIF(EXCLUDED.author_url, ''), reader_entries.author_url),
+            discussion_url = COALESCE(NULLIF(EXCLUDED.discussion_url, ''), reader_entries.discussion_url)
+          RETURNING id, feed_id, title, url, content, full_content, content_rich, full_content_rich,
+            author_name, author_url, discussion_url, is_saved, revision, fulltext_error, fulltext_attempt_at, reading_position AS position`,
+        [existingSource.id, url, extracted?.title || url, extracted?.content || '',
+          extracted ? JSON.stringify(extracted.rich) : null, extractionError, extracted?.metadata.author_name || '',
+          extracted?.metadata.author_url || '', extracted?.metadata.discussion_url || '']);
+        return saved.rows[0];
+      });
+      res.status(201).json({ state: extractionError ? 'failed' : 'extracted', entry: readingEntry(entry) });
+    } finally {
+      res.off('close', onClose);
+      activeArticles--;
+    }
+  }));
+  router.get('/entries/:id', handle(async (req, res) => {
+    if (!uuid.test(req.params.id)) throw failure(400, 'Invalid story.');
+    const user = await getUser(req.session);
+    const result = await getPool().query(`SELECT e.id, e.feed_id, e.title, e.url, e.content, e.full_content,
+        e.content_rich, e.full_content_rich, e.author_name, e.author_url, e.discussion_url,
+        e.fulltext_error, e.fulltext_attempt_at, e.is_read, e.is_saved, e.progress, e.revision,
+        e.reading_position AS position, e.position_updated_at, e.position_device,
+        e.published_at, e.media_kind, (e.image_url <> '') AS has_image, f.title AS feed_title, f.folder, f.fulltext_policy
+      FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2`,
+    [req.params.id, user.id]);
+    if (!result.rows.length) throw failure(404, 'Entry not found.');
+    res.json(readingEntry(result.rows[0]));
   }));
   async function snapshotEdition(userId, { issueId, replace = false } = {}) {
     return editions.transaction(getPool(), userId, async client => {
@@ -824,7 +1016,8 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       throw failure(400, 'Invalid Reader AI request.');
     }
     const user = await getUser(req.session);
-    const result = await getPool().query(`SELECT e.title, e.content, e.full_content FROM reader_entries e
+    const result = await getPool().query(`SELECT e.title, e.content,
+      CASE WHEN f.fulltext_policy = 'rss_only' THEN '' ELSE e.full_content END AS full_content FROM reader_entries e
       JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
     if (!result.rows.length) throw failure(404, 'Entry not found.');
     const entry = result.rows[0];
@@ -835,13 +1028,17 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       : `Translate this story into ${languages[req.body.language]}. Preserve its meaning.`;
     res.json(await generateReaderText(`${entry.title}\n\n${content}`, instruction));
   }));
-  router.get('/entries/:id/image', imageLimiter, handle(async (req, res) => {
+  router.get(['/entries/:id/image', '/entries/:id/assets/:assetId'], imageLimiter, handle(async (req, res) => {
     if (!uuid.test(req.params.id)) throw failure(400, 'Invalid story.');
+    if (req.params.assetId && !/^[0-9a-f]{64}$/.test(req.params.assetId)) throw failure(400, 'Invalid story image.');
     if (req.query.edition !== undefined && (typeof req.query.edition !== 'string' || !uuid.test(req.query.edition))) {
       throw failure(400, 'Invalid edition.');
     }
     const user = await getUser(req.session);
-    const result = req.query.edition
+    const result = req.params.assetId
+      ? await getPool().query(`SELECT e.content_rich, e.full_content_rich, e.full_content, f.fulltext_policy FROM reader_entries e
+        JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id])
+      : req.query.edition
       ? await getPool().query(`SELECT CASE WHEN i.cards ? e.id::text THEN i.cards -> e.id::text ->> 'image_source'
           ELSE e.image_url END AS image_url
         FROM reader_issues i JOIN reader_entries e ON e.id = $1 AND e.id = ANY(i.entry_ids)
@@ -849,7 +1046,11 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
         WHERE i.id = $3 AND i.user_id = $2 AND f.user_id = $2`, [req.params.id, user.id, req.query.edition])
       : await getPool().query(`SELECT e.image_url FROM reader_entries e
         JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
-    if (!result.rows[0]?.image_url) throw failure(404, 'Story image not found.');
+    const imageUrl = req.params.assetId
+      ? (result.rows[0]?.full_content && result.rows[0]?.fulltext_policy !== 'rss_only'
+        ? result.rows[0]?.full_content_rich : result.rows[0]?.content_rich)?.images?.[req.params.assetId]
+      : result.rows[0]?.image_url;
+    if (typeof imageUrl !== 'string' || !imageUrl) throw failure(404, 'Story image not found.');
     if (imageRequests >= 8 || (activeImages.get(user.id) || 0) >= 4) throw failure(429, 'Reader images are busy.');
     imageRequests++;
     activeImages.set(user.id, (activeImages.get(user.id) || 0) + 1);
@@ -858,7 +1059,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     res.on('close', onClose);
     let resource;
     try {
-      resource = await resourceOpener(result.rows[0].image_url, {
+      resource = await resourceOpener(imageUrl, {
         signal: controller.signal, headers: { Accept: 'image/jpeg, image/png, image/webp, image/gif' },
       });
       const upstream = resource.response;
@@ -900,53 +1101,25 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   router.post('/entries/:id/full-text', articleLimiter, handle(async (req, res) => {
     if (!uuid.test(req.params.id)) throw failure(400, 'Invalid story.');
     const user = await getUser(req.session);
-    const result = await getPool().query(`SELECT e.url FROM reader_entries e
+    const result = await getPool().query(`SELECT e.url, f.fulltext_policy FROM reader_entries e
       JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
     if (!result.rows.length) throw failure(404, 'Entry not found.');
     if (!result.rows[0].url) throw failure(422, 'This story has no publisher link.');
+    if (result.rows[0].fulltext_policy === 'rss_only') throw failure(409, 'This source is configured to use feed text only.');
     if (activeArticles >= 2) throw failure(429, 'Publisher text extraction is busy.');
     activeArticles++;
     const controller = new AbortController();
     const onClose = () => { if (!res.writableEnded) controller.abort(); };
     res.on('close', onClose);
-    let resource;
     try {
-      resource = await resourceOpener(result.rows[0].url, {
-        signal: controller.signal, headers: { Accept: 'text/html, application/xhtml+xml' },
-      });
-      const upstream = resource.response;
-      if (!upstream.ok) {
-        await upstream.body?.cancel();
-        throw failure(502, `Publisher returned HTTP ${upstream.status}.`);
-      }
-      const type = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-      if (!['text/html', 'application/xhtml+xml'].includes(type) || !upstream.body) {
-        await upstream.body?.cancel();
-        throw failure(422, 'The publisher did not return an HTML article.');
-      }
-      const chunks = [];
-      let size = 0;
-      for await (const chunk of upstream.body) {
-        size += chunk.length;
-        if (size > MAX_BYTES) throw failure(413, 'Publisher page is too large.');
-        chunks.push(chunk);
-      }
-      const content = extractArticle(Buffer.concat(chunks).toString('utf8'));
-          controller.signal.throwIfAborted();
-      const saved = await getPool().query(`UPDATE reader_entries e SET full_content = $3 FROM reader_feeds f
-        WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2
-        RETURNING e.full_content, e.revision, e.reading_position AS position, e.position_updated_at, e.position_device`,
-      [req.params.id, user.id, content]);
-      if (!saved.rows.length) throw failure(404, 'Entry not found.');
-      const row = saved.rows[0];
-      const reading = readingContent(row.full_content);
+      const { row, rich } = await fetchAndStoreArticle(getPool(), user.id, req.params.id, result.rows[0].url,
+        { resourceOpener, signal: controller.signal });
+      const reading = articleContent(row.full_content, rich, req.params.id);
       res.json({ content: row.full_content, reading_content: reading, ...positionState(row.position, reading),
         position_updated_at: row.position_updated_at, position_device: row.position_device, revision: row.revision });
     } finally {
       res.off('close', onClose);
-      try {
-        if (resource) await resource.close();
-      } finally { activeArticles--; }
+      activeArticles--;
     }
   }));
   router.post('/entries/:id/related', relatedLimiter, handle(async (req, res) => {
@@ -955,12 +1128,14 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     relatedActive = true;
     try {
       const user = await getUser(req.session);
-      const source = await getPool().query(`SELECT e.id, e.title, e.content, e.full_content FROM reader_entries e
+      const source = await getPool().query(`SELECT e.id, e.title, e.content,
+        CASE WHEN f.fulltext_policy = 'rss_only' THEN '' ELSE e.full_content END AS full_content FROM reader_entries e
         JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
       if (!source.rows.length) throw failure(404, 'Entry not found.');
       const embedding = getEmbeddings();
       if (!embedding || typeof embedding.embed !== 'function') throw failure(503, 'Social embeddings are not enabled.');
-      const candidates = await getPool().query(`SELECT e.id, e.title, e.content, e.full_content, f.title AS feed_title
+      const candidates = await getPool().query(`SELECT e.id, e.title, e.content,
+        CASE WHEN f.fulltext_policy = 'rss_only' THEN '' ELSE e.full_content END AS full_content, f.title AS feed_title
         FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
         WHERE f.user_id = $1 AND e.id <> $2
         ORDER BY e.published_at DESC NULLS LAST, e.created_at DESC, e.id LIMIT 10`, [user.id, req.params.id]);
@@ -1009,7 +1184,8 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   router.get('/podcasts/queue', handle(async (req, res) => {
     const user = await getUser(req.session);
     const snapshot = await editions.transaction(getPool(), user.id, async client => {
-      const result = await client.query(`SELECT e.id, e.feed_id, e.title, e.content, e.full_content, e.published_at, e.created_at,
+      const result = await client.query(`SELECT e.id, e.feed_id, e.title, e.content,
+      CASE WHEN f.fulltext_policy = 'rss_only' THEN '' ELSE e.full_content END AS full_content, e.published_at, e.created_at,
       e.media_kind, (e.image_url <> '') AS has_image, (e.audio_url <> '') AS has_audio,
       e.audio_position, e.audio_revision, f.title AS feed_title
       FROM reader_podcast_queue q JOIN reader_entries e ON e.id = q.entry_id
@@ -1088,7 +1264,8 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   }));
   router.get('/podcasts/new', handle(async (req, res) => {
     const user = await getUser(req.session);
-    const result = await getPool().query(`SELECT e.id, e.feed_id, e.title, e.content, e.full_content, e.published_at,
+    const result = await getPool().query(`SELECT e.id, e.feed_id, e.title, e.content,
+      CASE WHEN f.fulltext_policy = 'rss_only' THEN '' ELSE e.full_content END AS full_content, e.published_at,
       e.created_at, e.media_kind, (e.image_url <> '') AS has_image, e.audio_position, e.audio_revision, f.title AS feed_title
       FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
       WHERE f.user_id = $1 AND e.audio_url <> '' AND e.podcast_state = 'new'
@@ -1230,6 +1407,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     res.json({ feeds: parseOpml(req.body?.opml) });
   }));
   router.use(createReaderLibraryRouter({ getPool, getUser }));
+  router.use(createReaderAnnotationRouter({ getPool, getUser }));
   router.post('/feeds', handle(async (req, res) => {
     if (req.body?.source_type !== undefined || req.body?.sourceType !== undefined) throw failure(400, 'Source type is not a subscription setting.');
     const channel = req.body?.youtubeChannel;
@@ -1243,27 +1421,43 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     if (req.body.kind !== undefined && !['article', 'podcast', 'youtube'].includes(req.body.kind)) {
       throw failure(400, 'Invalid feed kind.');
     }
+    if (req.body.fulltextPolicy !== undefined && !['rss_only', 'on_demand', 'always'].includes(req.body.fulltextPolicy)) {
+      throw failure(400, 'Invalid full-text policy.');
+    }
     const user = await getUser(req.session);
     const feed = await fetcher(url);
     const id = await saveFeed(getPool(), user.id, feed, { folder: req.body.folder?.trim() || '', kind: req.body.kind });
-    const saved = await getPool().query('SELECT kind, kind_source FROM reader_feeds WHERE id = $1 AND user_id = $2', [id, user.id]);
-    res.json({ id, title: feed.title, imported: feed.entries.length, ...saved.rows[0] });
+    if (req.body.fulltextPolicy !== undefined) {
+      await getPool().query("UPDATE reader_feeds SET fulltext_policy = $3 WHERE id = $1 AND user_id = $2 AND source_type = 'feed'",
+        [id, user.id, req.body.fulltextPolicy]);
+    }
+    const controller = new AbortController();
+    const onClose = () => { if (!res.writableEnded) controller.abort(); };
+    res.on('close', onClose);
+    try {
+      const fulltext = await populateAlwaysArticles(getPool(), user.id, id, { resourceOpener, signal: controller.signal });
+      const saved = await getPool().query('SELECT kind, kind_source, fulltext_policy FROM reader_feeds WHERE id = $1 AND user_id = $2', [id, user.id]);
+      res.json({ id, title: feed.title, imported: feed.entries.length, fulltext, ...saved.rows[0] });
+    } finally { res.off('close', onClose); }
   }));
   router.patch('/feeds/:id', handle(async (req, res) => {
-    const { folder, autoRefresh, kind } = req.body || {};
-    if (!uuid.test(req.params.id) || folder === undefined && autoRefresh === undefined && kind === undefined
+    const { folder, autoRefresh, kind, fulltextPolicy } = req.body || {};
+    if (!uuid.test(req.params.id) || folder === undefined && autoRefresh === undefined && kind === undefined && fulltextPolicy === undefined
         || folder !== undefined && (typeof folder !== 'string' || folder.length > 80)
         || autoRefresh !== undefined && typeof autoRefresh !== 'boolean'
-        || kind !== undefined && !['article', 'podcast', 'youtube'].includes(kind)) {
+        || kind !== undefined && !['article', 'podcast', 'youtube'].includes(kind)
+        || fulltextPolicy !== undefined && !['rss_only', 'on_demand', 'always'].includes(fulltextPolicy)) {
       throw failure(400, 'Invalid feed settings.');
     }
     const user = await getUser(req.session);
     const updated = await editions.transaction(getPool(), user.id, async client => {
       const result = await client.query(`UPDATE reader_feeds SET folder = COALESCE($3, folder),
         auto_refresh = COALESCE($4, auto_refresh), kind = COALESCE($5, kind),
+        fulltext_policy = COALESCE($6, fulltext_policy),
         kind_source = CASE WHEN $5::text IS NULL THEN kind_source ELSE 'manual' END
-        WHERE id = $1 AND user_id = $2 AND source_type = 'feed' RETURNING id, folder, auto_refresh, kind, kind_source`,
-      [req.params.id, user.id, folder === undefined ? null : folder.trim(), autoRefresh ?? null, kind ?? null]);
+        WHERE id = $1 AND user_id = $2 AND source_type = 'feed'
+        RETURNING id, folder, auto_refresh, kind, kind_source, fulltext_policy`,
+      [req.params.id, user.id, folder === undefined ? null : folder.trim(), autoRefresh ?? null, kind ?? null, fulltextPolicy ?? null]);
       if (!result.rows.length) throw failure(404, 'Feed not found.');
       return result.rows[0];
     });
@@ -1368,18 +1562,21 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     if (!uuid.test(req.params.id) || typeof req.body?.read !== 'boolean'
         || revision !== undefined && (!Number.isInteger(revision) || revision < 0)) throw failure(400, 'Invalid entry.');
     const user = await getUser(req.session);
-    const result = await getPool().query(`UPDATE reader_entries e SET is_read = $3,
+    const outcome = await withReaderReceipt({ pool: getPool(), userId: user.id, req }, async client => {
+      const result = await client.query(`UPDATE reader_entries e SET is_read = $3,
       read_at = CASE WHEN NOT $3 THEN NULL WHEN NOT e.is_read THEN NOW() ELSE e.read_at END,
       revision = e.revision + 1 FROM reader_feeds f
       WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2 AND ($4::integer IS NULL OR e.revision = $4)
       RETURNING e.id, e.revision`, [req.params.id, user.id, req.body.read, revision ?? null]);
-    if (!result.rows.length) {
-      const current = await getPool().query(`SELECT e.id FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
-        WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
-      if (!current.rows.length) throw failure(404, 'Entry not found.');
-      throw failure(409, 'Story state changed on another device. Reload before saving.');
-    }
-    res.json({ id: result.rows[0].id, read: req.body.read, revision: result.rows[0].revision });
+      if (!result.rows.length) {
+        const current = await client.query(`SELECT e.id FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
+          WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
+        if (!current.rows.length) throw failure(404, 'Entry not found.');
+        throw failure(409, 'Story state changed on another device. Reload before saving.');
+      }
+      return { status: 200, body: { id: result.rows[0].id, read: req.body.read, revision: result.rows[0].revision } };
+    });
+    res.status(outcome.status).json(outcome.body);
   }));
   router.post('/entries/:id/state', handle(async (req, res) => {
     const { saved, progress, revision, position, device } = req.body || {};
@@ -1392,16 +1589,14 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       throw failure(400, 'Invalid entry state.');
     }
     const user = await getUser(req.session);
-    if (position !== undefined) {
-      const client = await getPool().connect();
-      try {
-        await client.query('BEGIN');
-        const selected = await client.query(`SELECT e.content, e.full_content, e.revision FROM reader_entries e
+    const outcome = await withReaderReceipt({ pool: getPool(), userId: user.id, req }, async client => {
+      if (position !== undefined) {
+        const selected = await client.query(`SELECT e.id, e.content, e.full_content, e.content_rich, e.full_content_rich, e.revision, f.fulltext_policy FROM reader_entries e
           JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2 FOR UPDATE OF e`,
         [req.params.id, user.id]);
         const entry = selected.rows[0];
         if (!entry) throw failure(404, 'Entry not found.');
-        const content = readingContent(entry.full_content || entry.content);
+        const content = entryContent(entry);
         if (revision !== entry.revision || position?.content_revision !== content.revision) {
           throw failure(409, 'Story content or progress changed on another device. Reload before saving.');
         }
@@ -1413,14 +1608,9 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
         [req.params.id, saved ?? null, progress ?? null, JSON.stringify({
           paragraph_id: position.paragraph_id, offset: position.offset, content_revision: position.content_revision,
         }), device || '']);
-        await client.query('COMMIT');
-        return res.json(result.rows[0]);
-      } catch (error) {
-        await client.query('ROLLBACK');
-        throw error;
-      } finally { client.release(); }
-    }
-    const result = await getPool().query(`UPDATE reader_entries e
+        return { status: 200, body: result.rows[0] };
+      }
+      const result = await client.query(`UPDATE reader_entries e
       SET is_saved = COALESCE($3, e.is_saved), progress = COALESCE($4, e.progress), revision = e.revision + 1,
         reading_position = CASE WHEN $4::real IS NULL THEN e.reading_position ELSE NULL END,
         position_updated_at = CASE WHEN $4::real IS NULL THEN e.position_updated_at ELSE NULL END,
@@ -1428,13 +1618,15 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       FROM reader_feeds f WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2
         AND ($5::integer IS NULL OR e.revision = $5)
       RETURNING e.id, e.is_saved, e.progress, e.revision`, [req.params.id, user.id, saved ?? null, progress ?? null, revision ?? null]);
-    if (!result.rows.length) {
-      const current = await getPool().query(`SELECT e.id FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
-        WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
-      if (!current.rows.length) throw failure(404, 'Entry not found.');
-      throw failure(409, 'Story state changed on another device. Reload before saving.');
-    }
-    res.json(result.rows[0]);
+      if (!result.rows.length) {
+        const current = await client.query(`SELECT e.id FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
+          WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
+        if (!current.rows.length) throw failure(404, 'Entry not found.');
+        throw failure(409, 'Story state changed on another device. Reload before saving.');
+      }
+      return { status: 200, body: result.rows[0] };
+    });
+    res.status(outcome.status).json(outcome.body);
   }));
   router.delete('/feeds/:id', handle(async (req, res) => {
     if (!uuid.test(req.params.id)) throw failure(400, 'Invalid feed.');
@@ -1452,4 +1644,4 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   return router;
 }
 
-module.exports = { createReaderRouter, parseFeed, parseOpml, exportOpml, fetchFeed, saveFeed, openPublicResource };
+module.exports = { createReaderRouter, parseFeed, parseOpml, exportOpml, fetchFeed, fetchArticle, saveFeed, populateAlwaysArticles, openPublicResource };

@@ -44,17 +44,28 @@ async function main() {
   assert.equal(validPosition(unicodePosition, unicodeContent), true);
   assert.equal(validPosition({ ...unicodePosition, offset: 2 }, unicodeContent), false, 'offset may not split a surrogate pair');
   assert.equal(validPosition({ ...unicodePosition, content_revision: 'stale' }, unicodeContent), false);
-  const rss = parseFeed('<rss><channel><title>News</title><item><guid>one</guid><title>First</title><description><![CDATA[<p>Hello</p><script>bad()</script>]]></description><enclosure url="https://media.example/episode.mp3" type="audio/mpeg"/></item></channel></rss>', 'https://example.com/feed');
+  const rss = parseFeed('<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>News</title><item><guid>one</guid><title>First</title><dc:creator>Ada</dc:creator><comments>/discussion</comments><description><![CDATA[<p>Hello</p><script>bad()</script>]]></description><enclosure url="https://media.example/episode.mp3" type="audio/mpeg"/></item></channel></rss>', 'https://example.com/feed');
   assert.equal(rss.title, 'News');
   assert.equal(rss.entries[0].content, 'Hello');
   assert.equal(rss.entries[0].url, '');
   assert.equal(rss.entries[0].audio, 'https://media.example/episode.mp3');
+  assert.equal(rss.entries[0].author_name, 'Ada');
+  assert.equal(rss.entries[0].discussion_url, 'https://example.com/discussion');
   const atom = parseFeed('<feed><title>Atom</title><entry><id>one</id><title>Entry</title><link href="/story"/><summary>Text</summary></entry></feed>', 'https://example.com/feed');
   assert.equal(atom.entries[0].url, 'https://example.com/story');
+  const atomAttribution = parseFeed('<feed><entry><id>one</id><author><name>Bea</name><uri>/author</uri></author><link rel="replies" type="text/html" href="/comments"/></entry></feed>', 'https://example.com/feed').entries[0];
+  assert.equal(atomAttribution.author_name, 'Bea');
+  assert.equal(atomAttribution.author_url, 'https://example.com/author');
+  assert.equal(atomAttribution.discussion_url, 'https://example.com/comments');
+  const unsafeAttribution = parseFeed('<feed><entry><id>one</id><author><name>Bea</name><uri>javascript:bad</uri></author><link rel="replies" href="https://user:pass@example.com/"/></entry></feed>', 'https://example.com/feed').entries[0];
+  assert.equal(unsafeAttribution.author_url, '');
+  assert.equal(unsafeAttribution.discussion_url, '');
   const json = parseFeed(JSON.stringify({ version: 'https://jsonfeed.org/version/1.1', title: 'JSON',
-    items: [{ id: 'one', title: 'Story', content_text: 'Body',
+    items: [{ id: 'one', title: 'Story', content_text: 'Body', authors: [{ name: 'Cee', url: '/cee' }],
       attachments: [{ url: '/episode.ogg', mime_type: 'audio/ogg' }] }] }), 'https://example.com/feed');
   assert.equal(json.entries[0].content, 'Body');
+  assert.equal(json.entries[0].author_name, 'Cee');
+  assert.equal(json.entries[0].author_url, 'https://example.com/cee');
   assert.equal(json.entries[0].audio, 'https://example.com/episode.ogg');
   const audioAtom = parseFeed('<feed><entry><id>one</id><link rel="enclosure" type="audio/mpeg" href="/episode.mp3"/></entry></feed>', 'https://example.com/feed');
   assert.equal(audioAtom.entries[0].audio, 'https://example.com/episode.mp3');
@@ -253,8 +264,9 @@ async function main() {
     getUser: async session => ({ id: session.username === 'alice' ? alice : bob }) }));
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}/social/api/reader`;
-  const request = (path, method = 'GET', body, csrf = true) => fetch(base + path, { method,
-    headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': 'test' } : {}) },
+  const request = (path, method = 'GET', body, csrf = true, operation) => fetch(base + path, { method,
+    headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': 'test' } : {}),
+      ...(operation ? { 'X-Reader-Operation': operation } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}) });
   try {
     identity = null;
@@ -293,11 +305,22 @@ async function main() {
     const entry = (await (await request('/entries')).json()).entries[0];
     assert.equal(entry.title, 'First');
     assert.equal(entry.folder, 'News');
+    assert.equal(entry.author_name, 'Ada');
+    assert.equal(entry.discussion_url, 'https://example.com/discussion');
+    await saveFeed(pool, alice, { url: 'https://example.com/feed', ...rss,
+      entries: [{ ...rss.entries[0], author_name: 'Updated author', discussion_url: '' }] }, { feedId: feed.id });
+    const refreshedEntry = (await (await request('/entries')).json()).entries.find(row => row.id === entry.id);
+    assert.equal(refreshedEntry.author_name, 'Updated author');
+    assert.equal(refreshedEntry.discussion_url, '');
+    await saveFeed(pool, alice, { url: 'https://example.com/feed', ...rss }, { feedId: feed.id });
     assert.equal(entry.has_image, true);
     assert.equal(entry.image_url, undefined, 'the browser only receives the account-scoped image route');
     assert.deepEqual((await (await request('/edition')).json()).entries, [], 'an empty issue remains frozen');
     await db.query("UPDATE reader_entries SET audio_url = '', media_kind = 'article' WHERE id = $1", [entry.id]);
-    assert.equal((await (await request('/edition/refresh', 'POST')).json()).entries[0].has_image, true);
+    const refreshedEditionEntry = (await (await request('/edition/refresh', 'POST')).json()).entries[0];
+    assert.equal(refreshedEditionEntry.has_image, true);
+    assert.equal(refreshedEditionEntry.author_name, 'Ada');
+    assert.equal(refreshedEditionEntry.discussion_url, 'https://example.com/discussion');
     await db.query("UPDATE reader_entries SET audio_url = $1, media_kind = 'audio' WHERE id = $2", [rss.entries[0].audio, entry.id]);
     assert.equal((await request('/entries/not-an-id/image')).status, 400);
     const image = await request(`/entries/${entry.id}/image`);
@@ -340,7 +363,8 @@ async function main() {
     const article = await (await request(`/entries/${entry.id}/full-text`, 'POST')).json();
     assert.match(article.content, /Hello from publisher/);
     assert.doesNotMatch(article.content, /Navigation|unsafe/);
-    assert.equal(article.reading_content.revision, readingContent(article.content).revision);
+    assert.equal(article.reading_content.paragraphs[0].id, 'rich:0');
+    assert.match(article.reading_content.html, /<h1>Full story<\/h1>/);
     assert.equal(article.position, null);
     assert.equal(article.position_stale, false);
     htmlBody = '<html><body><p>No article markup</p></body></html>';
@@ -428,10 +452,11 @@ async function main() {
       { revision: positionedStory.revision, position: { ...storyPosition, content_revision: 'stale' } })).status, 409);
     assert.equal((await request(`/entries/${entry.id}/state`, 'POST',
       { revision: positionedStory.revision, position: { ...storyPosition, offset: 99999 } })).status, 400);
+    const originalRich = (await db.query('SELECT full_content_rich FROM reader_entries WHERE id = $1', [entry.id])).rows[0].full_content_rich;
     htmlBody = '<article><p>A changed publisher article</p></article>';
     const extracted = await (await request(`/entries/${entry.id}/full-text`, 'POST')).json();
     assert.equal(extracted.content, 'A changed publisher article');
-    assert.equal(extracted.reading_content.revision, readingContent(extracted.content).revision);
+    assert.equal(extracted.reading_content.paragraphs[0].text, 'A changed publisher article');
     assert.notEqual(extracted.reading_content.revision, storyPosition.content_revision);
     assert.equal(extracted.revision, positionedStory.revision);
     assert.equal(extracted.position, null);
@@ -444,7 +469,8 @@ async function main() {
     }
     assert.equal((await request(`/entries/${entry.id}/state`, 'POST',
       { revision: positionedStory.revision, position: storyPosition })).status, 409);
-    await db.query('UPDATE reader_entries SET full_content = $1 WHERE id = $2', [storyForPosition.full_content, entry.id]);
+    await db.query('UPDATE reader_entries SET full_content = $1, full_content_rich = $3::jsonb WHERE id = $2',
+      [storyForPosition.full_content, entry.id, JSON.stringify(originalRich)]);
     const restoredAnchor = (await (await request('/entries')).json()).entries.find(row => row.id === entry.id);
     assert.deepEqual(restoredAnchor.position, storyPosition);
     assert.equal(restoredAnchor.position_stale, false);
@@ -729,6 +755,46 @@ async function main() {
       [historicalCompleteId])).rows[0].completed_at, null, 'legacy completion has no fabricated timestamp');
     assert.equal((await (await request(`/books/stats?year=${statsYear}`)).json()).completed_this_year, 1,
       'annual totals include only real completion timestamps');
+    const receiptBookId = (await db.query(`INSERT INTO reader_books (user_id, title, chapters)
+      VALUES ($1, 'Receipt test', '[{"title":"Text","text":"Hello reader"}]'::jsonb) RETURNING id`, [alice])).rows[0].id;
+    const progressOperation = '11111111-2222-4333-8444-555555555555';
+    const progressBody = { chapter: 0, progress: 0.4, revision: 0 };
+    const progressPath = `/books/${receiptBookId}/progress`;
+    const savedReceipt = await request(progressPath, 'POST', progressBody, true, progressOperation);
+    assert.equal(savedReceipt.status, 200);
+    const progressReceipt = await savedReceipt.json();
+    for (let retry = 0; retry < 2; retry++) {
+      const replay = await request(progressPath, 'POST', progressBody, true, progressOperation);
+      assert.equal(replay.status, 200);
+      assert.deepEqual(await replay.json(), progressReceipt);
+    }
+    assert.equal((await request(progressPath, 'POST', { ...progressBody, progress: 0.6 }, true, progressOperation)).status, 409);
+    assert.equal((await (await request(`/books/${receiptBookId}`)).json()).revision, 1);
+    const noteReceiptId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const createOperation = '55555555-2222-4333-8444-555555555555';
+    const createBody = { id: noteReceiptId, chapter: 0, progress: 0.4, quote: 'Hello' };
+    assert.equal((await request(`/books/${receiptBookId}/notes`, 'POST',
+      createBody, true, createOperation)).status, 201);
+    const notePath = `/books/${receiptBookId}/notes/${noteReceiptId}`;
+    const editOperation = '22222222-2222-4333-8444-555555555555';
+    const editBody = { revision: 0, body: 'Saved edit' };
+    assert.equal((await request(notePath, 'PATCH', editBody, true, editOperation)).status, 200);
+    assert.equal((await request(notePath, 'PATCH', editBody, true, editOperation)).status, 200);
+    assert.equal((await request(notePath, 'PATCH', { ...editBody, body: 'Other' }, true, editOperation)).status, 409);
+    const deleteOperation = '33333333-2222-4333-8444-555555555555';
+    assert.equal((await request(notePath, 'DELETE', { revision: 1 }, true, deleteOperation)).status, 200);
+    assert.equal((await request(notePath, 'DELETE', { revision: 1 }, true, deleteOperation)).status, 200);
+    assert.equal((await request(notePath, 'DELETE', { revision: 1 }, true, deleteOperation)).status, 200);
+    assert.equal((await request(`/books/${receiptBookId}/notes`, 'POST', createBody, true, createOperation)).status, 201);
+    assert.equal((await request(notePath)).status, 404, 'create replay does not resurrect a deleted annotation');
+    identity = 'bob';
+    assert.equal((await request(progressPath, 'POST', progressBody, true, progressOperation)).status, 404);
+    assert.equal((await request(notePath, 'DELETE', { revision: 1 }, true, deleteOperation)).status, 404);
+    identity = 'alice';
+    const failedOperation = '44444444-2222-4333-8444-555555555555';
+    assert.equal((await request(progressPath, 'POST', { ...progressBody, revision: 0 }, true, failedOperation)).status, 409);
+    assert.equal((await request(progressPath, 'POST', { ...progressBody, revision: 1 }, true, failedOperation)).status, 200,
+      'failed operations roll back their receipt');
     assert.equal((await request(`/books/${richBook.id}/assets/${richParsed.cover}`)).status, 200);
     const coverResponse = await request(`/books/${richBook.id}/assets/${richParsed.cover}`);
     assert.equal(coverResponse.headers.get('content-type'), 'image/png');
