@@ -11,7 +11,6 @@ const { XMLParser, XMLValidator } = require('fast-xml-parser');
 const sanitize = require('sanitize-html');
 const { convert } = require('html-to-text');
 const rateLimit = require('express-rate-limit');
-const { MAX_SOURCE_CHARS } = require('../lib/writingAssistant');
 const { validPosition, positionState } = require('./readerContent');
 const { articleContent, entryContent, extractMarkup, extractMetadata, extractTitle, richArticle } = require('./readerRich');
 const { createReaderLibraryRouter, insertBook } = require('./readerLibrary');
@@ -23,6 +22,8 @@ const { discoverSource } = require('./readerDiscovery');
 const { findEntries } = require('./readerSearch');
 const { evaluateRules, createReaderSourceRouter } = require('./readerSources');
 const { withReaderReceipt } = require('./readerReceipt');
+const { createReaderAiRouter, generateText } = require('./readerAi');
+const { relatedCluster } = require('./readerClusters');
 const podcast = require('./readerPodcast');
 const siteTime = require('../public/utils/siteTime');
 const { normalizeBrowserTaskUrl, isPrivateIp } = require('../lib/browserTaskUrl');
@@ -47,6 +48,7 @@ const todayDefaults = Object.freeze({ evening: false, weekend: false,
 const listenDefaults = Object.freeze({ trim_silence: false, voice_boost: false,
   auto_downloads_enabled: false, auto_download_limit: 3, continue_new: false });
 const booksDefaults = Object.freeze({ annual_goal: 0, catalog_url: '', dictionary_url: '' });
+const aiDefaults = Object.freeze({ hidden: [] });
 const readingOptions = {
   theme: ['site', 'light', 'dark', 'eink'],
   font: ['serif', 'classic', 'sans', 'original'],
@@ -527,7 +529,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   const preferenceResponse = row => ({
     preferences: { ...row.preferences, reading: { ...readingDefaults, ...row.preferences.reading },
       today: { ...todayDefaults, ...row.preferences.today }, listen: { ...listenDefaults, ...row.preferences.listen },
-      books: { ...booksDefaults, ...row.preferences.books } },
+      books: { ...booksDefaults, ...row.preferences.books }, ai: { ...aiDefaults, ...row.preferences.ai } },
     revision: row.revision,
   });
   const readingEntry = entry => {
@@ -549,10 +551,14 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     const today = changes?.today;
     const listen = changes?.listen;
     const books = changes?.books;
+    const ai = changes?.ai;
     const validObject = value => value && typeof value === 'object' && !Array.isArray(value);
     if (!Number.isInteger(revision) || revision < 0 || revision >= 2147483647
         || !validObject(changes) || !Object.keys(changes).length
-        || Object.keys(changes).some(key => !['reading', 'today', 'listen', 'books'].includes(key))
+        || Object.keys(changes).some(key => !['reading', 'today', 'listen', 'books', 'ai'].includes(key))
+        || ai !== undefined && (!validObject(ai) || Object.keys(ai).length !== 1 || !Array.isArray(ai.hidden)
+          || ai.hidden.some(kind => !['summary', 'today', 'digest'].includes(kind))
+          || new Set(ai.hidden).size !== ai.hidden.length)
         || books !== undefined && (!validObject(books) || !Object.keys(books).length || Object.entries(books).some(([key, value]) => {
           if (key === 'annual_goal') return !Number.isInteger(value) || value < 0 || value > 10000;
           if (key === 'catalog_url') return !providerUrl(value);
@@ -595,12 +601,13 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       }
       await client.query('INSERT INTO reader_preferences (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [user.id]);
       const result = await client.query(`UPDATE reader_preferences SET
-        preferences = jsonb_set(jsonb_set(jsonb_set(jsonb_set(preferences, '{reading}', COALESCE(preferences->'reading', '{}'::jsonb) || $3::jsonb),
+        preferences = jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(preferences, '{reading}', COALESCE(preferences->'reading', '{}'::jsonb) || $3::jsonb),
           '{today}', COALESCE(preferences->'today', '{}'::jsonb) || $4::jsonb),
           '{listen}', COALESCE(preferences->'listen', '{}'::jsonb) || $5::jsonb),
           '{books}', COALESCE(preferences->'books', '{}'::jsonb) || $6::jsonb),
+          '{ai}', COALESCE(preferences->'ai', '{}'::jsonb) || $7::jsonb),
         revision = revision + 1 WHERE user_id = $1 AND revision = $2 RETURNING preferences, revision`,
-      [user.id, revision, JSON.stringify(reading || {}), JSON.stringify(normalizedToday), JSON.stringify(listen || {}), JSON.stringify(books || {})]);
+      [user.id, revision, JSON.stringify(reading || {}), JSON.stringify(normalizedToday), JSON.stringify(listen || {}), JSON.stringify(books || {}), JSON.stringify(ai || {})]);
       if (!result.rows.length) throw failure(409, 'Reader preferences changed on another device. Reload before saving.');
       return result.rows[0];
     });
@@ -833,7 +840,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2`,
     [req.params.id, user.id]);
     if (!result.rows.length) throw failure(404, 'Entry not found.');
-    res.json(readingEntry(result.rows[0]));
+    res.json({ ...readingEntry(result.rows[0]), also: await relatedCluster(getPool(), user.id, req.params.id) });
   }));
   async function snapshotEdition(userId, { issueId, replace = false } = {}) {
     return editions.transaction(getPool(), userId, async client => {
@@ -877,7 +884,11 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
         const day = new Date(end.getTime() - (6 - index) * 86400000).toISOString().slice(0, 10);
         return { date: day, read: counts.get(day) || 0 };
       });
-      return { entries, edition: editions.publicIssue(issue), new_count: newCount,
+      const edition = editions.publicIssue(issue);
+      const visibleIds = new Set(entries.map(entry => entry.id));
+      if (!prefs.rows[0]?.preferences?.ai?.hidden?.includes('today')
+          && issue.ai_note?.lines?.every(line => line.ids.every(id => visibleIds.has(id)))) edition.ai_note = issue.ai_note;
+      return { entries, edition, new_count: newCount,
         new_edition: latest && latest.id !== issue.id ? editions.publicIssue(latest) : null,
         completion: { total: entries.length, read: entries.filter(entry => entry.is_read).length,
           remaining: entries.filter(entry => !entry.is_read).length }, reading_week: readingWeek,
@@ -886,18 +897,9 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     });
   }
   async function generateReaderText(source, instruction) {
-    const ai = getAi();
-    if (!ai) throw failure(503, 'Reader AI is not configured.');
-    const characters = Array.from(source);
-    if (!source.trim()) throw failure(422, 'This content has no text to process.');
-    try {
-      const result = await ai.transform({ instruction, source: characters.slice(0, MAX_SOURCE_CHARS).join(''), scope: 'whole' });
-      return { text: result.text, model: result.model, truncated: characters.length > MAX_SOURCE_CHARS };
-    } catch (error) {
-      const mapped = ai.errorResponse(error);
-      throw failure(mapped.status, mapped.error);
-    }
+    return generateText(getAi, source, instruction);
   }
+  router.use('/ai', createReaderAiRouter({ getPool, getUser, getEmbeddings, generateReaderText, snapshotEdition, aiLimiter }));
   router.get('/edition', handle(async (req, res) => {
     if (req.query.issue !== undefined && (typeof req.query.issue !== 'string' || !uuid.test(req.query.issue))) {
       throw failure(400, 'Invalid edition.');
@@ -1007,7 +1009,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
         const ids = nonempty.flatMap(section => section.entry_ids);
         if (!cover) cover = ids[0] || null;
         await client.query(`UPDATE reader_issues SET sections = $2::jsonb, entry_ids = $3::uuid[],
-          cover_entry_id = $4, cards = $5::jsonb, revision = revision + 1 WHERE id = $1`,
+          cover_entry_id = $4, cards = $5::jsonb, ai_note = NULL, revision = revision + 1 WHERE id = $1`,
         [id, JSON.stringify(nonempty), ids, cover, JSON.stringify(cards)]);
       }
     });

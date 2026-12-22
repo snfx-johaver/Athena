@@ -1242,6 +1242,7 @@ async function testReaderNavigation() {
       result = { id: 'view-1' };
     }
     else if (resource === '/views') result = { views: savedViews };
+    else if (resource === '/ai/visit') result = { since: null };
     else if (resource === '/preferences') result = { preferences: { reading: { theme: 'dark', font: 'sans', fontSize: 20,
       lineHeight: 1.5, columns: 'one', pageColor: 'paper', mode: 'pages' },
     listen: { trim_silence: false, voice_boost: false, auto_downloads_enabled: false, auto_download_limit: 3, continue_new: false } }, revision: 1 };

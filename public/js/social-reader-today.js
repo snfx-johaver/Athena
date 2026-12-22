@@ -100,6 +100,8 @@
         if (!result?.edition || result.edition.id !== id) throw new Error('The server did not return the open edition.');
         Object.assign(snapshot, { new_count: result.new_count, new_edition: result.new_edition,
           reading_week: result.reading_week, held_for_tomorrow: result.held_for_tomorrow });
+        snapshot.edition.ai_note = result.edition.ai_note;
+        options.aiChanged?.(result.edition);
         options.changed();
       },
       async reload() {

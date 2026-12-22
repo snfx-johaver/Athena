@@ -2260,6 +2260,7 @@ snfx-online/
     social-reader-articles-ui.js Article API fixture and optional headed Reader acceptance
     reader-discovery.js       Feed discovery, public-network guard and preview controls
     reader-search.js          Indexed entry search, saved views and folder transactions
+    reader-ai.js              Optional AI citations, ownership, grouping and worker controls
     reader-media.js           Feed settings, chapter/transcript validation, scoped media cache and TubeQR metadata controls
     reader-watch.js           Watch ownership, provider metadata, progress and isolated player controls
     reader-edition-schedule.js  Local-time edition schedule and timezone boundary controls

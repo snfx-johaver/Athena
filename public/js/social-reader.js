@@ -36,6 +36,7 @@
     let visibleEntries = [], position = { kind: 'page', index: 0, count: 0 };
     let editionLayout = root.SNFXReaderEdition.layout([], 0), editionWidth = 0, editionHeight = 0, editionMetadata = null, undoRead = null, undoBulk = null;
     let todayPreferences = null, pendingEditionAnchor = null;
+    let aiPreferences = null, awaySince = null, awayDigest = null, aiVisitDone = false;
     let flow = null, flowKey = '', flowAnchor = null, bookMatches = [], bookDictionary = null, bookPace = null, bookLightSettings = null;
     let dictionaryGeneration = 0, activeDictionary = null;
     let storyNotes = [], storyNotesNext = null, commonplace = [], commonplaceNext = null;
@@ -65,6 +66,7 @@
         <p class="reader-muted">RSS, Atom, JSON Feed, podcasts, subreddits and supported YouTube channels or advertised playlist feeds. Not all playlists offer feeds.</p>
         <div data-discovery aria-live="polite"></div>
         <button type="button" data-save-url>Save a story URL</button>
+        <div data-ai-preferences></div>
         <div class="reader-import"><label for="reader-opml">Import OPML</label>
           <input id="reader-opml" type="file" accept=".opml,.xml,text/xml,application/xml">
           <a href="/social/api/reader/opml">Export OPML</a></div>
@@ -86,6 +88,7 @@
             <span data-edition-count></span>
             <button type="button" data-position-step="1" aria-label="Next page">&rsaquo;</button>
           </div></header>
+        <div data-ai-panel></div>
         <form class="reader-search" data-search><label for="reader-search">Search stories</label>
           <input id="reader-search" type="search" maxlength="200" placeholder="Terms, feed:, folder:, kind:, is:, after:, before:">
           <button type="submit">Search</button><button type="button" data-save-view>Save search</button>
@@ -186,6 +189,12 @@
       anchor: () => root.SNFXReaderEdition.anchor(editionLayout.pages[page]),
       preferences: () => ({ revision: preferenceRevision, preferences: { today: todayPreferences } }),
       setPreferences: result => { preferenceRevision = result.revision; todayPreferences = result.preferences.today; },
+      aiChanged: updated => {
+        if (editionMetadata?.id === updated.id) {
+          editionMetadata.ai_note = updated.ai_note;
+          renderAiControls({ updatePreferences: false });
+        }
+      },
       apply: (result, anchor, switchView) => {
         edition = result.entries; editionMetadata = result.edition;
         if (switchView) { invalidateDictionary(); view = 'today'; selected = null; undoRead = null; search = ''; el('#reader-search').value = ''; }
@@ -884,9 +893,32 @@
     }
     root.addEventListener('online', syncBulkAvailability, { signal: listeners.signal });
     root.addEventListener('offline', syncBulkAvailability, { signal: listeners.signal });
+    function renderAiControls({ updatePreferences = true } = {}) {
+      const aiPanelOpen = Boolean(el('[data-ai-panel] details')?.open);
+      const aiPrefsOpen = Boolean(el('[data-ai-preferences] details')?.open);
+      const hiddenAi = aiPreferences?.hidden || [];
+      if (updatePreferences) el('[data-ai-preferences]').innerHTML = aiPreferences ? `<details${aiPrefsOpen ? ' open' : ''}><summary>AI text preferences</summary>
+        <form data-ai-preferences-form>${[['summary', 'Story summaries'], ['today', 'Today’s editor’s note'], ['digest', 'Away digest']]
+    .map(([kind, label]) => `<label><input type="checkbox" name="${kind}"${hiddenAi.includes(kind) ? ' checked' : ''}> Hide ${label}</label>`).join('')}
+        <button type="submit">Save AI preferences</button></form></details>` : '';
+      const note = editionMetadata?.ai_note;
+      el('[data-ai-panel]').innerHTML = view === 'today' && !selected && aiPreferences
+        ? `<details${aiPanelOpen ? ' open' : ''}><summary>AI reading insights</summary>
+          ${hiddenAi.includes('today') ? '' : note ? `<section class="reader-ai"><strong>AI-generated editor’s note</strong>
+            <p>Model: ${escape(note.model)}</p>${note.lines.map(line => `<p>${escape(line.text)} ${line.ids.map(id =>
+    `<button type="button" data-entry="${escape(id)}">Open cited story</button>`).join(' ')}</p>`).join('')}</section>`
+    : editionMetadata ? '<button type="button" data-generate-note>Write editor’s note</button>' : ''}
+          ${!hiddenAi.includes('digest') && awaySince ? '<button type="button" data-away-digest>While you were away</button> <button type="button" data-away-dismiss>Dismiss away digest</button>' : ''}
+          ${!hiddenAi.includes('digest') && awayDigest ? `<section class="reader-ai"><strong>AI-generated away digest</strong>
+            ${awayDigest.lines.length ? awayDigest.lines.map(line => `<p>${escape(line.text)} ${line.ids.map(id =>
+    `<button type="button" data-entry="${escape(id)}">Open cited story</button>`).join(' ')}</p>`).join('') : '<p>Fewer than three stories arrived while you were away.</p>'}</section>` : ''}
+          <button type="button" data-group-stories>Update related story groups</button></details>` : '';
+    }
     function render() {
       const storyAppearanceOpen = Boolean(el('[data-story] .reader-appearance')?.open);
       const storyAnnotationsOpen = Boolean(el('[data-story] .reader-annotations')?.open);
+      const hiddenAi = aiPreferences?.hidden || [];
+      renderAiControls();
       if (flow) { flowAnchor = flow.destroy(); flow = null; }
       el('.reader-frame').classList.toggle('reader-eink', reading.eink);
       el('.reader-frame').dataset.readingTheme = reading.theme;
@@ -1088,7 +1120,7 @@
           ${artwork(entry, index === 0)}<span class="reader-headline-copy"><span class="reader-eyebrow">${escape(entry.feed_title)}${entry.is_read ? '' : ' · New'}</span>
           <strong>${escape(entry.title)}</strong><span class="reader-excerpt">${escape(entry.content.slice(0, 180))}${entry.content.length > 180 ? '...' : ''}</span></span></button>${listView ? '</div>' : ''}`).join('')
         : '<div class="reader-empty"><strong>A little room to read.</strong><p>No stories in this view. Add a feed or refresh today’s edition.</p></div>';
-      const ai = aiResult && (aiResult.id === selected || aiResult.id === 'edition')
+      const ai = aiResult && !(aiResult.label === 'summary' && hiddenAi.includes('summary')) && (aiResult.id === selected || aiResult.id === 'edition')
         ? `<section class="reader-ai"><strong>AI-generated ${escape(aiResult.label)}</strong>
           <p>Model: ${escape(aiResult.model)}${aiResult.truncated ? ' · Input was shortened' : ''}</p>
           <div class="reader-copy">${escape(aiResult.text)}</div></section>` : '';
@@ -1097,6 +1129,8 @@
         ${relatedResult.stories.length ? relatedResult.stories.map(item =>
           `<button type="button" class="reader-entry" data-entry="${escape(item.id)}"><span>${escape(item.feed_title)}</span><strong>${escape(item.title)}</strong></button>`).join('')
           : '<p>No other recent stories.</p>'}</section>` : '';
+      const also = story?.also?.length ? `<section><strong>Other reports of this story</strong>
+        ${story.also.map(item => `<button type="button" class="reader-entry" data-entry="${escape(item.id)}"><span>${escape(item.feed_title)}</span><strong>${escape(item.title)}</strong></button>`).join('')}</section>` : '';
       const video = story ? youtubeId(story.url) : '';
       const author = story && publicLink(story.author_url);
       const discussion = story && publicLink(story.discussion_url);
@@ -1111,12 +1145,12 @@
           ${story.audio_url ? `<button type="button" data-podcast-enqueue="${escape(story.id)}">Add podcast to queue</button>` : ''}
           <button type="button" data-related>Find related stories</button>
           ${story.url ? '<button type="button" data-full-text>Fetch publisher text</button>' : ''}
-          <button type="button" data-ai="summarize">Summarize</button>
+          ${hiddenAi.includes('summary') ? '' : '<button type="button" data-ai="summarize">Summarize</button>'}
           <label>Translate to <select data-language><option value="en">English</option><option value="nl">Dutch</option>
             <option value="fr">French</option><option value="de">German</option><option value="es">Spanish</option></select></label>
           <button type="button" data-ai="translate">Translate</button>
         </div></details>${video ? `<button type="button" data-watch-play="${video}">Load YouTube player</button><div data-video></div>` : ''}
-        ${ai}${related}${story.full_content ? '<p class="reader-muted">Text fetched from the publisher.</p>' : ''}
+        ${ai}${also}${related}${story.full_content ? '<p class="reader-muted">Text fetched from the publisher.</p>' : ''}
         <p>${story.author_name ? `By ${author ? `<a href="${escape(author)}" target="_blank" rel="noopener noreferrer">${escape(story.author_name)}</a>` : escape(story.author_name)}` : ''}
           ${discussion ? ` · <a href="${escape(discussion)}" target="_blank" rel="noopener noreferrer">Discussion</a>` : ''}</p>
         ${story.position_stale ? '<p class="reader-muted">The saved position belongs to an older version of this text; using reading progress.</p>' : ''}
@@ -1303,11 +1337,23 @@
           preferenceRevision = result.revision;
           todayPreferences = result.preferences.today || null;
           listenPreferences = result.preferences.listen || null;
+          aiPreferences = result.preferences.ai || { hidden: [] };
           preferencesAvailable = true;
         } catch (error) {
           if (error.status !== 404) throw error;
           preferencesAvailable = false;
         }
+      }
+      if (!aiVisitDone && aiPreferences) {
+        aiVisitDone = true;
+        void request('/ai/visit', 'POST').then(visit => {
+          if (!listeners.signal.aborted) { awaySince = visit.since; renderAiControls({ updatePreferences: false }); }
+        }).catch(error => {
+          if (!listeners.signal.aborted) {
+            aiVisitDone = false;
+            el('[data-status]').textContent = 'Away digest is unavailable: ' + error.message;
+          }
+        });
       }
       episodes = podcastResult.episodes;
       queueRevision = podcastResult.revision;
@@ -1562,6 +1608,20 @@
       event.preventDefault();
       event.stopImmediatePropagation();
     }, { capture: true, signal: listeners.signal });
+    host.addEventListener('submit', event => {
+      if (!event.target.matches('[data-ai-preferences-form]')) return;
+      event.preventDefault();
+      const form = event.target;
+      void act(async () => {
+        const hidden = ['summary', 'today', 'digest'].filter(kind => form.elements[kind].checked);
+        const result = await request('/preferences', 'PATCH', { revision: preferenceRevision, changes: { ai: { hidden } } });
+        preferenceRevision = result.revision;
+        aiPreferences = result.preferences.ai;
+        if (hidden.includes('digest')) awayDigest = null;
+        await load();
+        return 'AI preferences saved.';
+      });
+    }, { signal: listeners.signal });
     host.addEventListener('submit', event => {
       if (!event.target.matches('[data-today-options]')) return;
       event.preventDefault();
@@ -2541,6 +2601,24 @@
         const result = await request('/entries/' + encodeURIComponent(id) + '/related', 'POST');
         relatedResult = { ...result, id };
         render();
+      });
+      if (event.target.closest('[data-generate-note]')) void act(async () => {
+        await request('/ai/edition-note', 'POST', { issue_id: editionMetadata.id });
+        await load();
+      });
+      if (event.target.closest('[data-away-digest]')) void act(async () => {
+        awayDigest = await request('/ai/away-digest', 'POST', { since: awaySince });
+        render();
+      });
+      if (event.target.closest('[data-away-dismiss]')) void act(async () => {
+        await request('/ai/visit/dismiss', 'POST');
+        awaySince = null;
+        awayDigest = null;
+        render();
+      });
+      if (event.target.closest('[data-group-stories]')) void act(async () => {
+        const result = await request('/ai/clusters', 'POST');
+        return `Updated ${result.groups} related story groups.`;
       });
       if (event.target.closest('[data-full-text]')) void act(async () => {
         const id = selected;
