@@ -679,12 +679,16 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     res.json({ id: result.rows[0].id });
   }));
   router.post('/feeds', handle(async (req, res) => {
-    if (typeof req.body?.url !== 'string' || req.body.url.length > 2048) throw failure(400, 'Enter a feed URL.');
+    const channel = req.body?.youtubeChannel;
+    if (channel !== undefined && (typeof channel !== 'string' || !/^UC[A-Za-z0-9_-]{22}$/.test(channel)
+        || req.body.url !== undefined)) throw failure(400, 'Enter a valid YouTube channel ID.');
+    const url = channel === undefined ? req.body?.url : `https://www.youtube.com/feeds/videos.xml?channel_id=${channel}`;
+    if (typeof url !== 'string' || url.length > 2048) throw failure(400, 'Enter a feed URL.');
     if (req.body.folder !== undefined && (typeof req.body.folder !== 'string' || req.body.folder.length > 80)) {
       throw failure(400, 'Invalid folder.');
     }
     const user = await getUser(req.session);
-    const feed = await fetcher(req.body.url);
+    const feed = await fetcher(url);
     const id = await saveFeed(getPool(), user.id, feed, { folder: req.body.folder?.trim() || '' });
     res.json({ id, title: feed.title, imported: feed.entries.length });
   }));

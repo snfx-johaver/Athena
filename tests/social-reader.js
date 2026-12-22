@@ -103,6 +103,7 @@ async function main() {
   const pool = { query: (...args) => db.query(...args),
     connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
   let identity = 'alice';
+  let lastFeedUrl;
   const aiCalls = [];
   let aiAvailable = true;
   let embeddingsAvailable = true, embeddingInvalid = false, embeddingGate, embeddingStarted;
@@ -122,7 +123,7 @@ async function main() {
     next();
   });
   app.use('/social/api/reader', createReaderRouter({ getPool: () => pool, getUser: async session => ({ id: session.username === 'alice' ? alice : bob }),
-    fetcher: async () => ({ url: 'https://example.com/feed', ...rss }), getAi: () => aiAvailable ? ai : null,
+    fetcher: async url => { lastFeedUrl = url; return { url: 'https://example.com/feed', ...rss }; }, getAi: () => aiAvailable ? ai : null,
     getEmbeddings: () => embeddingsAvailable ? { model: 'fixture-embedding',
       embed: async input => {
         if (embeddingGate) { embeddingStarted(); await embeddingGate; }
@@ -333,6 +334,10 @@ async function main() {
     assert.equal((await request(`/books/${book.id}`, 'DELETE')).status, 200);
     assert.equal((await request(`/feeds/${feed.id}`, 'DELETE')).status, 200);
     assert.deepEqual((await (await request('/entries')).json()).entries, []);
+    assert.equal((await request('/feeds', 'POST', { youtubeChannel: 'bad' })).status, 400);
+    assert.equal((await request('/feeds', 'POST', { youtubeChannel: 'UC' + 'a'.repeat(22), url: 'http://example.com' })).status, 400);
+    assert.equal((await request('/feeds', 'POST', { youtubeChannel: 'UC' + 'a'.repeat(22) })).status, 200);
+    assert.equal(lastFeedUrl, 'https://www.youtube.com/feeds/videos.xml?channel_id=UC' + 'a'.repeat(22));
   } finally {
     await new Promise(resolve => server.close(resolve));
     await db.close();
