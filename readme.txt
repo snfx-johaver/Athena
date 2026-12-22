@@ -2246,6 +2246,9 @@ snfx-online/
     social-insights-admin.js  Provider-isolated Admin report settings, failure controls and field help
     social-insights-http.js   Isolated actual-router auth, credential storage and masking controls
     social-reader.js          Feed parsing, guarded fetch and per-user persistence controls
+    social-reader-articles.js Rich article anchors, annotations, policies and saved URLs
+    reader-discovery.js       Feed discovery, public-network guard and preview controls
+    reader-search.js          Indexed entry search, saved views and folder transactions
     reader-media.js           Feed settings, chapter/transcript validation, scoped media cache and TubeQR metadata controls
     reader-edition-schedule.js  Local-time edition schedule and timezone boundary controls
     reader-editions.js        Bound issue migration, scheduling, controls and ownership

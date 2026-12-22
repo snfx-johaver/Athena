@@ -59,6 +59,9 @@ async function main() {
     assert.match(entry.content, /second/);
     assert.equal(entry.content_rich, undefined);
     assert.equal(entry.full_content_rich, undefined);
+    const searchedFeed = (await (await request('/entries?search=nested')).json()).entries[0];
+    assert.equal(searchedFeed.reading_content.revision, entry.reading_content.revision);
+    assert.doesNotMatch(JSON.stringify(searchedFeed), /publisher\.example\/photo\.png/);
     const reading = entry.reading_content;
     assert.equal(reading.paragraphs[0].text, 'A nested & 😀 endredblue\nfirst\nsecondbad linklink');
     assert.match(reading.html, /<em>nested &amp; 😀<\/em>/);
@@ -139,6 +142,10 @@ async function main() {
     const feedOnly = await (await request(`/entries/${entry.id}`)).json();
     assert.equal(feedOnly.full_content, '');
     assert.equal(feedOnly.reading_content.revision, reading.revision);
+    const listedFeedOnly = (await (await request('/entries?search=Changed')).json()).entries[0];
+    assert.equal(listedFeedOnly.full_content, '');
+    assert.equal(listedFeedOnly.reading_content.revision, reading.revision);
+    assert.doesNotMatch(JSON.stringify(listedFeedOnly), /publisher\.example\/photo\.png/);
     assert.equal((await (await request(route)).json()).annotations[0].anchor_stale, false);
     assert.equal((await request(`/feeds/${feedId}`, 'PATCH', { fulltextPolicy: 'always' })).status, 200);
     const manualBefore = pageRequests;
@@ -156,6 +163,10 @@ async function main() {
     assert.equal(failed.state, 'failed');
     assert.ok(failed.entry.fulltext_error);
     assert.equal((await (await request('/entries')).json()).entries.some(item => item.id === savedResult.entry.id), false);
+    const listedSaved = (await (await request('/entries?search=Changed')).json()).entries.find(item => item.id === savedResult.entry.id);
+    assert.ok(listedSaved);
+    assert.equal(listedSaved.reading_content.revision, savedResult.entry.reading_content.revision);
+    assert.doesNotMatch(JSON.stringify(listedSaved), /publisher\.example\/photo\.png/);
     assert.equal((await (await request('/edition')).json()).entries.some(item => item.id === savedResult.entry.id), false);
     const unsafe = await fetch(base.replace('/reader', '/reader-safe') + '/entries/save-url', {
       method: 'POST', headers: { 'content-type': 'application/json' },
