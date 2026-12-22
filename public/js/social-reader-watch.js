@@ -25,7 +25,7 @@
     const knownVideos = new Map();
     let classifyGeneration = 0, playerGeneration = 0, saveChain = Promise.resolve(), lastSave = 0;
     let currentTime = 0, duration = 0, lastSavedPosition = 0, segments = [], skipped = new Set(), undo = null, poll = null;
-    let floats = false;
+    let floats = false, playerError = false;
     host.classList.add('reader-watch');
     host.innerHTML = `<section data-watch-browser hidden>
       <header class="reader-watch-heading"><div><p class="reader-watch-kicker">YOUR CHANNELS</p><h3>Watch</h3></div>
@@ -242,6 +242,7 @@
       if (poll) root.clearTimeout(poll);
       poll = null;
       frame?.remove(); frame = null; selected = null; segments = []; undo = null;
+      playerError = false;
       el('[data-watch-player]').hidden = true;
       el('[data-watch-details]').replaceChildren();
     }
@@ -249,8 +250,12 @@
       if (row.manual && !root.confirm('YouTube did not verify this video. Open it manually?')) return;
       if (!row.manual && (row.classification?.broadcast !== 'normal'
           || row.classification?.short !== false && !(row.classification?.short === true && row.allow_shorts))) return;
-      await persist(row);
-      if (!active) return;
+      const generation = ++playerGeneration;
+      try { await persist(row); } catch (error) {
+        if (active && generation === playerGeneration) throw error;
+        return;
+      }
+      if (!active || generation !== playerGeneration) return;
       closePlayer();
       selected = row; currentTime = Number(row.position_seconds) || 0; duration = Number(row.duration_seconds) || 0;
       el('[data-watch-calm]').disabled = false;
@@ -267,7 +272,7 @@
       url.searchParams.set('playsinline', '1');
       if (currentTime > 0) url.searchParams.set('start', String(Math.floor(currentTime)));
       frame.src = url.href; frame.title = row.title;
-      frame.referrerPolicy = 'no-referrer';
+      frame.referrerPolicy = 'strict-origin-when-cross-origin';
       frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
       frame.setAttribute('allow', 'encrypted-media; picture-in-picture');
       frame.allowFullscreen = true;
@@ -286,13 +291,29 @@
       let data;
       try { data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data; } catch { return; }
       if (!data || typeof data !== 'object') return;
-      if (data.event === 'onReady') playerStatus('Player ready.');
+      if (data.event === 'onError') {
+        playerError = true;
+        const messages = {
+          2: 'YouTube rejected the video request.',
+          5: 'YouTube could not play this video in the HTML player.',
+          100: 'This YouTube video is unavailable or private.',
+          101: 'The video owner does not allow embedded playback.',
+          150: 'The video owner does not allow embedded playback.',
+          153: 'YouTube could not identify this player. Check the embed referrer policy.',
+        };
+        playerStatus(typeof data.info === 'number' && Object.hasOwn(messages, data.info)
+          ? messages[data.info] : 'YouTube could not play this video.');
+        return;
+      }
+      if (data.event === 'onReady' && !playerError) playerStatus('Player ready.');
       if ((data.event === 'onStateChange' && data.info === 1
-          || data.event === 'infoDelivery' && data.info?.playerState === 1)
-          && !selected.ephemeral && !selected.watched_at && !selected.startPending) {
-        const row = selected;
-        row.startPending = true;
-        void save(row, { started: true }).finally(() => { row.startPending = false; }).catch(() => {});
+          || data.event === 'infoDelivery' && data.info?.playerState === 1)) {
+        if (playerError) { playerError = false; playerStatus('Playing.'); }
+        if (!selected.ephemeral && !selected.watched_at && !selected.startPending) {
+          const row = selected;
+          row.startPending = true;
+          void save(row, { started: true }).finally(() => { row.startPending = false; }).catch(() => {});
+        }
       }
       if (data.event !== 'infoDelivery' || !data.info || typeof data.info !== 'object') return;
       if (typeof data.info.currentTime === 'number' && Number.isFinite(data.info.currentTime)

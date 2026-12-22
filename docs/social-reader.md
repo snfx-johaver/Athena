@@ -362,6 +362,8 @@ Source: https://developer.spotify.com/personal/documentation/web-playback-sdk/tu
 Watch follows public YouTube channel and supported playlist feeds. New, Watch
 later and History use per-account state; playback position is revision-checked.
 The embedded `youtube-nocookie.com` player is loaded only when selected.
+Its cross-origin requests identify the Athena origin without sending the page
+path; YouTube playback errors are shown in the player.
 Watch checks YouTube's public video page and Shorts redirect before enabling
 normal playback. Live and upcoming videos are held, Shorts are excluded unless
 enabled for their channel, and unverified videos require explicit manual review.

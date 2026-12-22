@@ -160,6 +160,13 @@ async function headedCases() {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => { req.session = { username: 'alice' }; next(); });
+  let holdItemId = '', itemArrived, releaseItem;
+  app.use('/social/api/reader/media/watch/items', (req, _res, next) => {
+    if (req.method !== 'POST' || req.body?.video_id !== holdItemId) return next();
+    let released = false;
+    releaseItem = () => { if (!released) { released = true; next(); } };
+    itemArrived();
+  });
   app.use('/social/api/reader', createReaderRouter({ getPool: () => pool, getUser: async () => ({ id: alice }),
     resourceOpener: opener, getTubeQrReadiness: () => ({ available: true }),
     getAi: () => ({ transform: async () => ({ text: 'Neutral fixture title' }) }) }));
@@ -188,15 +195,44 @@ async function headedCases() {
   try {
     browser = await chromium.launch({ executablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', headless: false });
     const context = await browser.newContext();
-    await context.route('https://www.youtube-nocookie.com/embed/**', route => route.fulfill({ contentType: 'text/html',
-      body: '<!doctype html><script>window.commands=[];window.addEventListener("message",e=>{try{commands.push(JSON.parse(e.data))}catch{}});parent.postMessage(JSON.stringify({event:"onReady"}),"*")</script>' }));
+    const embedHeaders = [];
+    await context.route('https://www.youtube-nocookie.com/embed/**', async route => {
+      embedHeaders.push(await route.request().allHeaders());
+      await route.fulfill({ contentType: 'text/html',
+        body: '<!doctype html><script>window.commands=[];window.addEventListener("message",e=>{try{commands.push(JSON.parse(e.data))}catch{}});parent.postMessage(JSON.stringify({event:"onReady"}),"*")</script>' });
+    });
     const page = await context.newPage();
     await page.goto(`http://127.0.0.1:${server.address().port}/fixture`);
+    await page.evaluate(async () => {
+      const frame = document.createElement('iframe');
+      frame.referrerPolicy = 'no-referrer';
+      frame.src = 'https://www.youtube-nocookie.com/embed/control';
+      await new Promise(resolve => { frame.onload = resolve; document.body.append(frame); });
+      frame.remove();
+    });
+    assert.equal(embedHeaders[0].referer, undefined, 'no-referrer control must suppress the request header');
     await page.locator('[data-view="watch"]:visible').first().click();
     await page.locator(`[data-watch-open="${video}"]:not([disabled])`).waitFor();
     await page.locator(`[data-watch-open="${video}"]`).click();
     const iframe = page.frameLocator('[data-watch-frame] iframe');
     await iframe.locator('body').waitFor({ state: 'attached' });
+    assert.equal(embedHeaders[1].referer, `http://127.0.0.1:${server.address().port}/`,
+      'embed sends only the Athena origin as Referer');
+    await iframe.locator('body').evaluate(() => parent.postMessage(JSON.stringify({ event: 'onError', info: 153 }), '*'));
+    await page.getByText('YouTube could not identify this player. Check the embed referrer policy.').waitFor();
+    await iframe.locator('body').evaluate(() => parent.postMessage(JSON.stringify({ event: 'onReady' }), '*'));
+    assert.equal(await page.locator('[data-watch-player-status]').textContent(),
+      'YouTube could not identify this player. Check the embed referrer policy.');
+    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', {
+      origin: 'https://www.youtube-nocookie.com', source: window,
+      data: JSON.stringify({ event: 'onError', info: 100 }),
+    })));
+    assert.equal(await page.locator('[data-watch-player-status]').textContent(),
+      'YouTube could not identify this player. Check the embed referrer policy.', 'forged errors are ignored');
+    await iframe.locator('body').evaluate(() => parent.postMessage(JSON.stringify({ event: 'onError', info: 100 }), '*'));
+    await page.getByText('This YouTube video is unavailable or private.').waitFor();
+    assert.equal((await db.query('SELECT count(*)::int AS count FROM reader_watch_state WHERE entry_id = $1', [video])).rows[0].count, 0,
+      'player errors do not mark a video watched');
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', {
       origin: 'https://www.youtube-nocookie.com', source: window,
       data: JSON.stringify({ event: 'infoDelivery', info: { currentTime: 29, duration: 30, playerState: 1 } }),
@@ -288,6 +324,8 @@ async function headedCases() {
     // Classification fixture returns unknown for a different ID; accept the explicit manual confirmation.
     page.once('dialog', dialog => dialog.accept());
     await page.locator(`[data-watch-open="${searchId}"]:not([disabled])`).click();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.locator('[data-watch-float]').click();
     assert.equal(await page.locator('[data-watch-calm]').isDisabled(), false);
     await page.locator('[data-watch-calm]').click();
     await page.getByText('Neutral fixture title').waitFor();
@@ -300,11 +338,54 @@ async function headedCases() {
       const data = await (await fetch('/social/api/reader/media/watch/videos?view=history')).json();
       return data.videos.some(row => row.id === videoId);
     }, savedId);
+    holdItemId = 'LMNOPQRSTUV';
+    const itemWaiting = new Promise(resolve => { itemArrived = resolve; });
+    searchResults = [{ title: 'Delayed video', url: `https://youtu.be/${holdItemId}` }];
+    await page.locator('[data-watch-search] button').click();
+    await page.getByText('Delayed video').waitFor();
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator(`[data-watch-open="${holdItemId}"]:not([disabled])`).click();
+    await itemWaiting;
     await page.locator('[data-watch-close]').click();
+    const persisted = page.waitForResponse(response => response.url().endsWith('/media/watch/items')
+      && response.request().postDataJSON().video_id === holdItemId);
+    releaseItem();
+    assert.equal((await persisted).status(), 200);
+    await page.waitForFunction(() => {
+      const card = document.querySelector('[data-watch-card]');
+      return card && card.dataset.watchCard !== 'LMNOPQRSTUV';
+    });
+    assert.equal(await page.locator('[data-watch-player]').isVisible(), false, 'closing invalidates a delayed open');
+    assert.equal(await page.locator('[data-watch-frame] iframe').count(), 0, 'delayed persistence must not reopen a player');
     await page.waitForFunction(async videoId => {
       const data = await (await fetch('/social/api/reader/media/watch/videos?view=later')).json();
       return data.videos.some(row => row.id === videoId && row.position_seconds === 7);
     }, savedId);
+    holdItemId = '123456789ab';
+    const firstWaiting = new Promise(resolve => { itemArrived = resolve; });
+    searchResults = [
+      { title: 'Earlier selection', url: `https://youtu.be/${holdItemId}` },
+      { title: 'Later selection', url: 'https://youtu.be/abcdefghijk' },
+    ];
+    await page.locator('[data-watch-search] button').click();
+    await page.getByText('Earlier selection').waitFor();
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator(`[data-watch-open="${holdItemId}"]:not([disabled])`).click();
+    await firstWaiting;
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('[data-watch-open="abcdefghijk"]:not([disabled])').click();
+    await page.waitForFunction(() => document.querySelector('[data-watch-frame] iframe')?.getAttribute('src')?.includes('/abcdefghijk'));
+    const firstResponse = page.waitForResponse(response => response.url().endsWith('/media/watch/items')
+      && response.request().postDataJSON().video_id === holdItemId);
+    releaseItem();
+    assert.equal((await firstResponse).status(), 200);
+    await page.waitForFunction(() => {
+      const card = [...document.querySelectorAll('[data-watch-card]')].find(item => item.querySelector('h4')?.textContent === 'Earlier selection');
+      return card && card.dataset.watchCard !== '123456789ab';
+    });
+    assert.ok((await page.locator('[data-watch-frame] iframe').getAttribute('src')).includes('/abcdefghijk'),
+      'an older delayed selection cannot replace a newer player');
+    await page.locator('[data-watch-close]').click();
     searchResults = [{ title: 'Save without opening', url: 'https://youtu.be/ZYXWVUTSRQP' }];
     await page.locator('[data-watch-search] button').click();
     await page.getByText('Save without opening').waitFor();
@@ -321,6 +402,7 @@ async function headedCases() {
     assert.equal(await page.locator('[data-watch-frame] iframe').count(), 0);
     await context.close();
   } finally {
+    releaseItem?.();
     await browser?.close();
     await new Promise(resolve => server.close(resolve));
     await db.close();
