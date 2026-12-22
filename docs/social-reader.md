@@ -196,6 +196,13 @@ integration task.
 replaces its previous controls, and `destroy()` resets any gain boost while
 retaining the connected graph for later reuse.
 
+Keep the handle returned by `setMediaSession(...)` for each Reader player
+claim. Call that handle's `clear()` on item replacement or teardown; it clears
+metadata and action handlers only while that same claim and metadata remain
+current. A new Reader claim explicitly clears omitted action slots. Media
+Session does not expose handler ownership, so other players must replace
+metadata when claiming the session for this check to distinguish them.
+
 For an episode sleep timer, keep the cancellation function returned by
 `createSleepTimer(player, 'episode')` and call its `consumeEpisodeEnd()`
 synchronously inside the existing podcast `ended` handler, before any `await`.

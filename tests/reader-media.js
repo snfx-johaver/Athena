@@ -358,6 +358,40 @@ async function browserCases() {
   assert.deepEqual(JSON.parse(JSON.stringify(await readerMedia.storageEstimate())), {
     available: false, reason: 'Browser storage estimates are unavailable.',
   });
+  assert.equal(readerMedia.setMediaSession({ title: 'Unsupported' }).available, false);
+  const mediaHandlers = new Map();
+  window.MediaMetadata = class { constructor(data) { Object.assign(this, data); } };
+  window.navigator.mediaSession = {
+    metadata: null,
+    setActionHandler(action, handler) {
+      if (action === 'seekto') throw new Error('Unsupported action');
+      mediaHandlers.set(action, handler);
+    },
+  };
+  const firstSession = readerMedia.setMediaSession({
+    title: 'First episode', handlers: { play() {}, nexttrack() {}, seekto() {} },
+  });
+  assert.equal(firstSession.available, true);
+  assert.deepEqual(Array.from(firstSession.unsupportedActions), ['seekto']);
+  assert.equal(typeof mediaHandlers.get('nexttrack'), 'function');
+  const secondSession = readerMedia.setMediaSession({ title: 'Second episode', handlers: { play() {} } });
+  assert.equal(mediaHandlers.get('nexttrack'), null, 'a new Reader claim removes omitted old actions');
+  assert.equal(firstSession.clear(), false, 'a stale Reader handle cannot clear a newer Reader claim');
+  assert.equal(window.navigator.mediaSession.metadata.title, 'Second episode');
+  const spotifyMetadata = new window.MediaMetadata({ title: 'Spotify' });
+  const spotifyPlay = () => {};
+  window.navigator.mediaSession.metadata = spotifyMetadata;
+  window.navigator.mediaSession.setActionHandler('play', spotifyPlay);
+  assert.equal(secondSession.clear(), false, 'Reader teardown must not clear a subsequently claimed player');
+  assert.equal(window.navigator.mediaSession.metadata, spotifyMetadata);
+  assert.equal(mediaHandlers.get('play'), spotifyPlay);
+  const finalSession = readerMedia.setMediaSession({ title: 'Third episode', handlers: { pause() {} } });
+  assert.equal(mediaHandlers.get('play'), null, 'a new explicit Reader claim clears old player action slots');
+  assert.equal(readerMedia.clearMediaSession(finalSession), true);
+  assert.equal(window.navigator.mediaSession.metadata, null);
+  assert.equal(mediaHandlers.get('pause'), null);
+  assert.equal(finalSession.clear(), false, 'cleanup is idempotent');
+  assert.equal(readerMedia.clearMediaSession(), false, 'cleanup without an ownership handle is inert');
   let audioPaused = false;
   const cancelTimer = readerMedia.createSleepTimer({ pause() { audioPaused = true; } }, 1);
   cancelTimer();

@@ -6,6 +6,7 @@
   const audioGraphs = new WeakMap();
   const audioConfigurations = new WeakMap();
   const actions = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto'];
+  let mediaSessionRegistration = null;
   const offline = () => {
     if (!root.SNFXReaderOffline) throw new Error('Reader offline storage is unavailable.');
     return root.SNFXReaderOffline;
@@ -280,27 +281,42 @@
       return { available: false, unsupportedActions: actions };
     }
     if (typeof title !== 'string' || !title.trim() || title.length > 500) throw new Error('Invalid media session title.');
-    session.metadata = new root.MediaMetadata({
+    const metadata = new root.MediaMetadata({
       title: title.slice(0, 500), artist: String(artist).slice(0, 200), album: String(album).slice(0, 200),
       artwork: Array.isArray(artwork) ? artwork.slice(0, 8) : [],
     });
+    const registration = { session, metadata };
+    session.metadata = metadata;
+    mediaSessionRegistration = registration;
     const unsupportedActions = [];
     for (const action of actions) {
-      if (typeof handlers[action] !== 'function') continue;
-      try { session.setActionHandler(action, handlers[action]); }
-      catch { unsupportedActions.push(action); }
+      const handler = typeof handlers[action] === 'function' ? handlers[action] : null;
+      try { session.setActionHandler(action, handler); }
+      catch { if (handler) unsupportedActions.push(action); }
     }
-    return { available: true, unsupportedActions };
+    return {
+      available: true,
+      unsupportedActions,
+      clear: () => releaseMediaSession(registration),
+    };
   }
 
-  function clearMediaSession() {
-    const session = root.navigator?.mediaSession;
-    if (!session) return;
+  function releaseMediaSession(registration) {
+    if (!registration || registration !== mediaSessionRegistration) return false;
+    mediaSessionRegistration = null;
+    const { session, metadata } = registration;
+    if (session !== root.navigator?.mediaSession || session.metadata !== metadata) return false;
     session.metadata = null;
     for (const action of actions) {
       try { session.setActionHandler(action, null); }
       catch {}
     }
+    return true;
+  }
+
+  function clearMediaSession(handle) {
+    if (!handle || typeof handle.clear !== 'function') return false;
+    return handle.clear();
   }
 
   function createSleepTimer(audio, timer) {
