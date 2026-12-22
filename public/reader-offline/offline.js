@@ -3,17 +3,30 @@
   const storage = window.SNFXReaderOffline;
   const status = document.getElementById('status'), list = document.getElementById('items');
   const content = document.getElementById('content');
+  const downloads = document.getElementById('downloads'), player = document.getElementById('player');
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  let scope, items = [], selected = '';
+  let scope, items = [], selected = '', audioUrl = '', playing = null;
+  function releaseAudio() {
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+    player.hidden = true;
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    audioUrl = ''; playing = null;
+  }
   function lock() {
+    releaseAudio();
     scope = null; items = []; selected = '';
-    list.replaceChildren(); content.replaceChildren();
+    list.replaceChildren(); content.replaceChildren(); downloads.replaceChildren();
     status.textContent = 'Offline access is locked. Sign in to Athena and enable it for this account.';
     document.getElementById('clear').disabled = true;
   }
   storage.onScopeChange(() => {
-    void storage.active().then(value => { if (scope && value !== scope) lock(); })
+    void storage.active().then(value => {
+      if (scope && value !== scope) lock();
+      else if (scope) return refresh();
+    })
       .catch(() => lock());
   });
   async function refresh() {
@@ -21,14 +34,37 @@
     if (!currentScope) return;
     const nextItems = await storage.list(currentScope);
     const pending = await storage.list(currentScope, 'pending');
+    const media = await storage.listMedia(currentScope);
     if (scope !== currentScope) return;
     items = nextItems;
     status.textContent = `${pending.length} change${pending.length === 1 ? '' : 's'} waiting to sync.`;
     list.innerHTML = items.length ? items.map(item =>
       `<button type="button" data-item="${escape(item.key)}">${item.kind === 'book' ? 'Book' : 'Story'}: ${escape(item.data.title)}</button>`).join('')
       : '<p>No copies saved. Save a story or book from Athena while online.</p>';
+    const playable = media.filter(item => item.kind === 'audio' || item.kind === 'speech');
+    if (playing && !playable.some(item => item.id === playing.id && item.kind === playing.kind)) releaseAudio();
+    downloads.innerHTML = playable.length ? playable.map(item =>
+      `<button type="button" data-play="${escape(item.id)}" data-kind="${escape(item.kind)}">Play ${escape(item.title || (item.kind === 'speech' ? 'narration' : 'downloaded audio'))}</button>`).join('')
+      : '<p>No downloaded audio or narration.</p>';
     render();
   }
+  downloads.addEventListener('click', event => {
+    const button = event.target.closest('[data-play]');
+    if (!button) return;
+    void perform(async () => {
+      const currentScope = scope;
+      const record = await storage.getMedia(currentScope, button.dataset.kind, button.dataset.play);
+      if (!record) throw new Error('This download is no longer available.');
+      if (scope !== currentScope || await storage.active() !== currentScope) throw new Error('Offline account is locked.');
+      releaseAudio();
+      audioUrl = URL.createObjectURL(record.blob);
+      playing = { id: record.id, kind: record.kind };
+      player.src = audioUrl;
+      player.hidden = false;
+      await player.play();
+    });
+  });
+  window.addEventListener('pagehide', releaseAudio);
   function render() {
     const item = items.find(row => row.key === selected);
     if (!item) { content.innerHTML = '<p>Choose an offline story or book.</p>'; return; }

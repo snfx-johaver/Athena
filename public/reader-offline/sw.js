@@ -1,9 +1,10 @@
 'use strict';
-const CACHE = 'athena-reader-offline-static-v3';
+const CACHE = 'athena-reader-offline-static-v4';
 const ASSETS = ['/reader-offline/index.html', '/reader-offline/offline.css?v=1',
-  '/reader-offline/offline.js?v=1', '/reader-offline/storage.js?v=2'];
+  '/reader-offline/offline.js?v=2', '/reader-offline/storage.js?v=3'];
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(url =>
+    new Request(url, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys

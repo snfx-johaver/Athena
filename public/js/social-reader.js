@@ -117,11 +117,12 @@
     };
     syncMenu();
     mobile?.addEventListener('change', syncMenu, { signal: listeners.signal });
-    async function request(path, method = 'GET', body, signal = listeners.signal) {
+    async function request(path, method = 'GET', body, signal = listeners.signal, operation) {
       const headers = {};
       if (method !== 'GET') {
         headers['Content-Type'] = 'application/json';
         headers['X-CSRF-Token'] = await root.snfxRefreshCsrfToken?.() || root.snfxCsrfToken?.() || '';
+        if (operation) headers['X-Reader-Operation'] = operation;
       }
       const response = await fetch('/social/api/reader' + path, { method, headers,
         ...(body ? { body: JSON.stringify(body) } : {}), signal, cache: 'no-store' });
@@ -139,7 +140,7 @@
         throw new Error('Offline reading is not available in this browser.');
       }
       if (!accountScope || accountScope !== root.SNFXAccountScope) throw new Error('The active account changed.');
-      const registration = await root.navigator.serviceWorker.register('/reader-offline/sw.js?v=2', { scope: '/reader-offline/' });
+      const registration = await root.navigator.serviceWorker.register('/reader-offline/sw.js?v=3', { scope: '/reader-offline/' });
       const worker = registration.installing || registration.waiting || registration.active;
       if (!worker) throw new Error('The offline reader could not be installed.');
       if (worker.state !== 'activated') await new Promise((resolve, reject) => {
@@ -171,7 +172,7 @@
         const path = change.kind === 'story' ? '/entries/' + encodeURIComponent(change.id) + '/state'
           : '/books/' + encodeURIComponent(change.id) + (change.kind === 'note' ? '/notes' : '/progress');
         try {
-          const result = await request(path, 'POST', change.body);
+          const result = await request(path, 'POST', change.body, listeners.signal, change.token);
           if (listeners.signal.aborted || accountScope !== root.SNFXAccountScope) throw new Error('The active account changed; sync stopped.');
           await root.SNFXReaderOffline.acknowledge(accountScope, change, result.revision);
           completed++;
@@ -1423,8 +1424,8 @@
       if (event.target.closest('[data-offline-book]')) void act(async () => {
         await requireOffline();
         if (!book) throw new Error('Choose a book first.');
-        await root.SNFXReaderOffline.save(accountScope, 'book', book);
-        return 'Book saved for offline reading.';
+        await root.SNFXReaderOffline.saveBook(accountScope, book);
+        return 'Book and owned images saved. Rich offline layout is not available yet.';
       });
       if (viewButton) {
         view = viewButton.dataset.view; page = 0; selected = null; aiResult = null; render();
