@@ -47,8 +47,7 @@ enough reading activity to estimate a session pace. Preferences and
 content-revision-checked paragraph positions are account-scoped. A new reading
 position is not saved until a page is turned. Imported EPUB semantic formatting
 and owned images use Reader typography, not arbitrary publisher styles.
-The backend rich-article contract below requires a compatible renderer; it does
-not yet change the article frontend.
+Safe article formatting is displayed.
 
 Artwork is discovered from RSS/Atom media metadata or embedded feed images and
 JSON Feed image/banner fields when a feed is added or refreshed. Existing
@@ -57,8 +56,13 @@ an authenticated, account-scoped Athena route with the same public-network/DNS
 and redirect checks as feeds, a 2 MiB limit, a deadline and concurrency limits.
 Only PNG, JPEG, WebP and GIF are accepted; SVG and mismatched image data are
 rejected. Missing/broken pictures leave the headline readable. No separate image
-service is installed, the current frontend does not render publisher markup,
-and image copies are not stored for offline reading.
+service is installed, and image copies are not stored for offline reading.
+
+Stories expose selection-based highlights and notes, bookmarks, editing and
+exact-position navigation. Commonplace filters and exports story annotations
+and book notes; stale anchors are identified rather than relocated. A further
+saved position from another session is offered, not applied automatically.
+Save a story URL fetches the publisher text or reports extraction failure.
 
 ## Article API and renderer contract
 
@@ -67,7 +71,8 @@ and image copies are not stored for offline reading.
 search and AI. Rich feed content and fetched article bodies are separately
 stored as sanitized markup. `reading_content.html`, when present, has only
 allowlisted formatting. Its links have inert `data-reader-href` HTTP(S) metadata
-rather than an `href`; images have same-origin owner-checked `src` paths.
+rather than an `href`; the Reader validates and enables them as ordinary
+new-tab links after rendering. Images have same-origin owner-checked `src` paths.
 Do not expose the database's `content_rich` or `full_content_rich` values:
 they include private publisher image-source mappings. Image fetches use the
 existing public-resource checks and limits, and check ownership before contact.
@@ -200,8 +205,7 @@ story list to a source or folder, and rename or ungroup folders without removing
 their stories. Search runs against the indexed entries API rather than the
 frozen Today issue. Its filters, total and next/previous result windows apply
 to the server query; results can move between windows when stories change.
-Saved searches retain the query text, not the filter controls: use query tokens
-to retain those scopes. Selected stories can be marked read or unread together
+Saved searches retain the query text and applied filter controls. Selected stories can be marked read or unread together
 and undone using the server receipt; these bulk actions require a connection.
 For unquoted searches without filter tokens, Reader also previews up to five
 matching source titles and book metadata matches. These use text matching, not
@@ -265,19 +269,25 @@ returns `{folders:[{folder, feeds, failing}]}` from the existing feed records.
 destination that already has feeds returns 409. This changes neither
 subscriptions nor stories. It updates Today exclusions under the same account
 lock as ingestion and preference updates, without changing frozen issue cards.
+Renaming a folder moves its layout and saved-view folder selectors. Ungrouping
+retains an existing ungrouped layout if present; saved selectors for the old
+folder remain unavailable rather than silently widening to all ungrouped feeds.
 Ungrouping an excluded folder retains the exclusions by feed ID; the request
 returns 409 if that would exceed the 500-ID limit or if the destination's
 existing exclusion would unexpectedly exclude previously included feeds.
 
-`GET /views` returns `{views:[{id,name,query,revision,created_at,updated_at}]}`
-in creation order. `POST /views` accepts `{name,query,id?}` and returns the
-view with 201. Supplying the same client UUID, name and raw query again returns
+`GET /views` returns `{views:[{id,name,query,filters,revision,created_at,updated_at}]}`
+in creation order. `POST /views` accepts `{name,query,filters?,id?}` and returns the
+view with 201. Filters store the applied `feed_id`, `folder` (`u:` for ungrouped
+or `g:` followed by a folder name), `kind`, `read`, and `saved` selectors.
+Supplying the same client UUID, name, raw query and filters again returns
 the existing view with 200; an ID collision returns 409. `PATCH /views/:id`
-requires `{revision,name?,query?}`, increments the revision and returns the
+requires `{revision,name?,query?,filters?}`, increments the revision and returns the
 view; `DELETE /views/:id` requires `{revision}` and returns `{id}`. Stale
 revisions return 409 and foreign or missing views 404. Names are 1–100
-characters after trimming; raw queries are 1–200 characters and are stored,
-not executed or rewritten. Each account can store at most 100 views. Replaying
+characters after trimming; raw queries are at most 200 characters and are stored,
+not executed or rewritten. A view needs a nonempty query or at least one filter.
+Existing views without filters retain their original behavior. Each account can store at most 100 views. Replaying
 a successful patch or delete is not idempotent and must be reconciled by
 reading the current list.
 

@@ -527,8 +527,15 @@ async function main() {
     assert.equal(unchanged.progress, 0.5);
     assert.equal((await request(`/feeds/${feed.id}`, 'PATCH', { folder: 'Reading' })).status, 200);
     assert.equal((await request(`/feeds/${feed.id}`, 'PATCH', { autoRefresh: true })).status, 200);
+    assert.equal((await request(`/source-settings/${feed.id}`, 'PATCH', { revision: 0, title: 'Custom source' })).status, 200);
+    assert.equal((await request('/feeds', 'POST', { url: 'https://example.com/feed' })).status, 200);
+    assert.equal((await (await request('/feeds')).json()).feeds.find(row => row.id === feed.id).title, 'Custom source',
+      'explicit refresh retains the custom title');
     assert.equal(await refreshDueFeeds({ pool, active: () => true,
       fetcher: async () => ({ url: 'https://example.com/feed', ...rss }) }), 1);
+    assert.equal((await (await request('/feeds')).json()).feeds.find(row => row.id === feed.id).title, 'Custom source',
+      'worker refresh retains the custom title');
+    assert.equal((await request(`/source-settings/${feed.id}`, 'PATCH', { revision: 1, title: null })).status, 200);
     assert.match((await (await request('/entries?search=publisher')).json()).entries[0].full_content, /Hello from publisher/,
       'feed refresh preserves previously fetched publisher text');
     assert.equal(await refreshDueFeeds({ pool, active: () => true,
@@ -1245,6 +1252,8 @@ async function testReaderNavigation() {
         ? { entries: query.get('offset') === '60' ? rows.slice(0, 1) : rows, total: 61 }
         : { entries: rows, total: rows.length };
     }
+    else if (/^\/entries\/[^/]+\/annotations$/.test(resource) && options.method === 'GET') result = { annotations: [], next_offset: null };
+    else if (/^\/entries\/[^/]+$/.test(resource) && options.method === 'GET') result = rows.find(row => row.id === resource.split('/')[2]);
     else if (resource === '/books') result = { books: [book] };
     else if (resource.startsWith('/books?')) result = { books: [book], next_offset: null };
     else if (resource === '/books/collections') result = { collections: [] };
@@ -1420,6 +1429,22 @@ async function testReaderNavigation() {
   await click('source-details-close', '');
   host.emit('input', { matches: query => query === '#reader-url' });
   assert.equal(node('[data-discovery]').innerHTML, '', 'editing the URL invalidates the preview');
+  node('[data-filters] [name="feed_id"]').value = 'feed-1';
+  node('[data-filters] [name="folder"]').value = 'g:News';
+  node('[data-filters] [name="kind"]').value = 'article';
+  node('[data-filters] [name="read"]').value = 'false';
+  node('[data-filters] [name="saved"]').value = 'false';
+  host.emit('submit', { matches: query => query === '[data-filters]' });
+  await settle();
+  promptValue = 'Filtered';
+  await click('save-view', '');
+  assert.equal(savedViews[0].query, '');
+  assert.deepEqual(savedViews[0].filters, { feed_id: 'feed-1', folder: 'g:News', kind: 'article', read: 'false', saved: 'false' });
+  await click('scope-feed', 'feed-1');
+  await click('open-view', 'view-1');
+  assert.ok(calls.some(call => call.url.includes('feed_id=feed-1') && call.url.includes('folder=News')
+    && call.url.includes('kind=article') && call.url.includes('read=false') && call.url.includes('saved=false')));
+  await click('delete-view', 'view-1');
   node('#reader-search').value = 'climate is:unread';
   host.emit('submit', { matches: query => query === '[data-search]' });
   await settle();
@@ -1443,6 +1468,8 @@ async function testReaderNavigation() {
   promptValue = 'Climate';
   await click('save-view', '');
   assert.match(node('[data-saved-views]').innerHTML, /Climate/);
+  assert.equal(savedViews[0].query, 'climate is:unread');
+  assert.deepEqual(savedViews[0].filters, { feed_id: 'feed-1', folder: 'g:News', kind: 'article', read: 'false', saved: 'false' });
   promptValue = 'Climate news';
   await click('rename-view', 'view-1');
   assert.equal(savedViews[0].revision, 2);
@@ -1548,7 +1575,9 @@ async function testReaderNavigation() {
   assert.ok(calls.some(call => call.url.endsWith('/story-3/read') && JSON.parse(call.body).read === true));
   node('[data-reading]').scrollTop = 0;
   const refreshes = calls.filter(call => call.url.endsWith('/feeds') && call.method === 'POST').length;
-  swipe(0, 120, { target: node('[data-entries]') });
+  host.emit('touchstart', node('[data-entries]'), { touches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+  host.emit('pointercancel', node('[data-entries]'));
+  host.emit('touchend', node('[data-entries]'), { touches: [], changedTouches: [{ identifier: 1, clientX: 100, clientY: 220 }] });
   await settle();
   assert.equal(calls.filter(call => call.url.endsWith('/feeds') && call.method === 'POST').length, refreshes + 1);
   document.emit('snfx-auth', document, { detail: { authenticated: false } });

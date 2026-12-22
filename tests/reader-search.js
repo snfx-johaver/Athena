@@ -78,6 +78,20 @@ async function main() {
     await db.query('DELETE FROM reader_saved_views WHERE id = $1', [other]);
     layout = await request('/view-layout', 'PATCH', { revision: 2, key: 'saved', list: 'cards', reader: 'paged' });
     assert.equal(layout.body.layouts[`view:${other}`], undefined, 'deleted view layouts are pruned on the next save');
+    assert.equal((await request('/view-layout', 'PATCH', { revision: 3, key: `feed:${other}`, list: 'cards', reader: 'full' })).status, 404);
+    layout = await request('/view-layout', 'PATCH', { revision: 3, key: `feed:${feed}`, list: 'cards', reader: 'full' });
+    layout = await request('/view-layout', 'PATCH', { revision: 4, key: 'folder:News', list: 'list', reader: 'paged' });
+    assert.deepEqual(layout.body.layouts[`feed:${feed}`], { list: 'cards', reader: 'full' });
+    assert.deepEqual(layout.body.layouts['folder:News'], { list: 'list', reader: 'paged' });
+    assert.equal((await request('/view-layout', 'PATCH', { revision: 5, key: 'folder:Missing', list: 'cards', reader: 'full' })).status, 404);
+    const temporaryFeed = '77777777-7777-4777-8777-777777777777';
+    await db.query("INSERT INTO reader_feeds (id,user_id,url,title,folder) VALUES ($1,$2,'https://temporary.example/feed','Temporary','Temporary')", [temporaryFeed, alice]);
+    await request('/view-layout', 'PATCH', { revision: 5, key: `feed:${temporaryFeed}`, list: 'cards', reader: 'full' });
+    await request('/view-layout', 'PATCH', { revision: 6, key: 'folder:Temporary', list: 'cards', reader: 'full' });
+    await db.query('DELETE FROM reader_feeds WHERE id=$1', [temporaryFeed]);
+    layout = await request('/view-layout', 'PATCH', { revision: 7, key: 'all', list: 'list', reader: 'beside' });
+    assert.equal(layout.body.layouts[`feed:${temporaryFeed}`], undefined);
+    assert.equal(layout.body.layouts['folder:Temporary'], undefined);
     await db.query('DELETE FROM reader_preferences WHERE user_id = $1', [alice]);
     const bulkRows = (await db.query("SELECT id, revision FROM reader_entries WHERE feed_id = $1 AND entry_key IN ('1','2') ORDER BY entry_key", [feed])).rows;
     let bulk = await request('/bulk/saved', 'POST', { entries: bulkRows });
@@ -200,9 +214,22 @@ async function main() {
     assert.equal((await request(`/views/${id}`, 'PATCH', { revision: 0, name: 'Stale' })).status, 409);
     assert.equal((await request(`/views/${id}`, 'DELETE', { revision: 0 })).status, 409);
     assert.equal((await request(`/views/${id}`, 'DELETE', { revision: 1 })).status, 200);
+    const filterView = { name: 'Unread News', query: '', filters: { feed_id: feed, folder: 'g:News', kind: 'article', read: 'false', saved: 'false' } };
+    const createdFilter = await request('/views', 'POST', filterView);
+    assert.equal(createdFilter.status, 201);
+    assert.deepEqual(createdFilter.body.filters, filterView.filters);
+    assert.equal((await request('/views', 'POST', { name: 'Empty', query: '' })).status, 400);
+    assert.equal((await request('/views', 'POST', { ...filterView, filters: { folder: 'invalid' } })).status, 400);
+    const scopedView = { name: 'Rust News', query: 'rust', filters: { feed_id: feed, folder: 'g:News', kind: 'article', read: 'false' } };
+    const createdScoped = await request('/views', 'POST', scopedView);
+    assert.equal(createdScoped.status, 201);
+    assert.deepEqual((await request('/views')).body.views.find(row => row.id === createdScoped.body.id).filters, scopedView.filters);
+    assert.equal((await request(`/views/${createdScoped.body.id}`, 'PATCH', { revision: 0, name: 'Renamed' })).body.query, 'rust');
+    assert.equal((await request(`/views/${createdFilter.body.id}`, 'PATCH', { revision: 0, filters: {} })).status, 400);
 
     await db.query(`INSERT INTO reader_preferences (user_id, preferences) VALUES ($1, $2::jsonb)`,
-      [alice, JSON.stringify({ today: { excluded_folders: ['News'], excluded_feed_ids: [] } })]);
+      [alice, JSON.stringify({ today: { excluded_folders: ['News'], excluded_feed_ids: [] },
+        view_layouts: { 'folder:News': { list: 'list', reader: 'beside' } } })]);
     const issueId = '66666666-6666-4666-8666-666666666666';
     await db.query(`INSERT INTO reader_issues (id,user_id,edition_date,kind,timezone,seed,entry_ids,sections,cards)
       VALUES ($1,$2,'2026-01-01','morning','UTC',1,ARRAY[]::uuid[],'[]'::jsonb,$3::jsonb)`,
@@ -210,6 +237,9 @@ async function main() {
     assert.equal((await request('/folders', 'PATCH', { from: 'News', to: 'World' })).body.updated, 1);
     let pref = (await db.query('SELECT preferences, revision FROM reader_preferences WHERE user_id = $1', [alice])).rows[0];
     assert.deepEqual(pref.preferences.today.excluded_folders, ['World']);
+    assert.deepEqual(pref.preferences.view_layouts['folder:World'], { list: 'list', reader: 'beside' });
+    assert.equal(pref.preferences.view_layouts['folder:News'], undefined);
+    assert.equal((await request('/views')).body.views.find(row => row.id === createdFilter.body.id).filters.folder, 'g:World');
     assert.equal(pref.revision, 1);
     assert.deepEqual((await db.query('SELECT cards FROM reader_issues WHERE id = $1', [issueId])).rows[0].cards, { snapshot: { folder: 'News' } });
     assert.equal((await request('/folders', 'PATCH', { from: 'World', to: 'Elsewhere' })).status, 409);
@@ -217,6 +247,7 @@ async function main() {
     pref = (await db.query('SELECT preferences FROM reader_preferences WHERE user_id = $1', [alice])).rows[0];
     assert.deepEqual(pref.preferences.today.excluded_folders, []);
     assert.deepEqual(pref.preferences.today.excluded_feed_ids, [feed]);
+    assert.deepEqual(pref.preferences.view_layouts['folder:'], { list: 'list', reader: 'beside' });
     assert.equal((await request('/entries?feed_id=' + feed)).body.total, 252, 'ungrouping does not remove stories');
     assert.equal((await request('/feeds?folder=')).body.feeds[0].id, feed);
     const ruleFeed = await saveFeed(pool, alice, { url: 'https://rules.example/feed', title: 'Publisher', entries: [] });
