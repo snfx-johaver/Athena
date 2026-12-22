@@ -222,7 +222,11 @@ CREATE TABLE IF NOT EXISTS reader_book_notes (
   revision INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-ALTER TABLE reader_book_notes ADD COLUMN IF NOT EXISTS annotation_kind TEXT NOT NULL DEFAULT 'highlight';
+ALTER TABLE reader_book_notes ADD COLUMN IF NOT EXISTS annotation_kind TEXT;
+UPDATE reader_book_notes SET annotation_kind = CASE WHEN quote = '' THEN 'bookmark' ELSE 'highlight' END
+  WHERE annotation_kind IS NULL;
+ALTER TABLE reader_book_notes ALTER COLUMN annotation_kind SET DEFAULT 'highlight';
+ALTER TABLE reader_book_notes ALTER COLUMN annotation_kind SET NOT NULL;
 ALTER TABLE reader_book_notes ADD COLUMN IF NOT EXISTS body TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_book_notes ADD COLUMN IF NOT EXISTS anchor JSONB;
 ALTER TABLE reader_book_notes ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;

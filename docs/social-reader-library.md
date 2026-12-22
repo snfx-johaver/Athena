@@ -21,6 +21,8 @@ authenticated, same-origin Reader session and CSRF policy.
   PostgreSQL rows. The metadata JSON does not contain base64 asset data.
 - `GET /books/:id` returns metadata, top-level `toc`, safe chapter records,
   position state, annotations, collection memberships, and asset descriptors.
+  Every returned asset URL is a root-relative `/social/api/reader/books/...`
+  path that can be used directly, without prefixing the Reader API base again.
   Rich chapter HTML is inert: it contains no `src` or `href`. Resolve an image
   by matching `data-epub-asset` to an entry in `assets` and using that entry's
   same-origin `url`. Internal links use `data-epub-chapter` and optional
@@ -73,7 +75,10 @@ completion dates.
   `creators`.
 - `GET /books/:id/search?q=...&limit=...` returns bounded text matches with
   chapter index, the canonical paragraph ID, exact UTF-16 start/end offsets,
-  content revision, and a text preview.
+  content revision, and a text preview. Rich EPUB search scans the canonical
+  whole-chapter `epub:0` text once, so loose and nested DOM text each retain
+  their actual DOM textContent offsets; plain books retain their existing
+  paragraph search IDs.
 - `GET|POST /books/collections`, `GET|PATCH|DELETE
   /books/collections/:collectionId`, `POST
   /books/collections/:collectionId/books` (body: `book_id`), and `DELETE
@@ -107,7 +112,9 @@ an optional rich anchor:
 The range must match the canonical rich paragraph text; its quote is checked
 against that text rather than the lossy legacy plain chapter extraction.
 Anchor-free legacy annotations retain quote-membership validation against the
-stored chapter text. Updates and deletes require the annotation's current
+stored chapter text. An omitted `kind` infers a bookmark for an empty quote,
+and a highlight when quote text or an anchor is supplied; explicit kinds remain
+unchanged. Updates and deletes require the annotation's current
 `revision` (the revision is in the JSON body for PATCH and DELETE); stale
 content or edits return conflict responses. Reads expose
 `anchor_stale` instead of silently relocating invalid anchors.

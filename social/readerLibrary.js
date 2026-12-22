@@ -2,7 +2,6 @@
 
 const express = require('express');
 const { createHash, randomUUID } = require('node:crypto');
-const { XMLParser } = require('fast-xml-parser');
 const sanitize = require('sanitize-html');
 const { convert } = require('html-to-text');
 const { MAX_ARCHIVE_BYTES, parseEpub } = require('./readerEpub');
@@ -12,6 +11,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const assetIdPattern = /^[0-9a-f]{64}$/;
 const assetTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const maxAssetBytes = 2 * 1024 * 1024;
+const readerPath = '/social/api/reader';
 const failure = (status, message) => Object.assign(new Error(message), { status });
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const noTags = value => convert(sanitize(value, { allowedTags: [], allowedAttributes: {} }), { wordwrap: false }).trim();
@@ -22,49 +22,8 @@ const htmlAttributes = {
   a: ['data-epub-chapter', 'data-epub-fragment', 'data-epub-external'],
   img: ['data-epub-asset', 'alt'],
 };
-const richMarkupParser = new XMLParser({
-  ignoreAttributes: false,
-  preserveOrder: true,
-  trimValues: false,
-  parseTagValue: false,
-});
 
-function paragraphAncestors(html) {
-  const tree = richMarkupParser.parse(`<reader-root>${html}</reader-root>`);
-  const ancestors = new Map();
-  function visit(nodes, parentIds = []) {
-    for (const node of nodes || []) {
-      if (typeof node['#text'] === 'string') continue;
-      const tag = Object.keys(node).find(key => key !== ':@');
-      if (!tag) continue;
-      const idValue = node[':@']?.['@_data-epub-paragraph'];
-      const id = idValue !== undefined && /^\d+$/.test(idValue) ? Number(idValue) : null;
-      if (id !== null) ancestors.set(id, parentIds);
-      visit(node[tag], id === null ? parentIds : [...parentIds, id]);
-    }
-  }
-  visit(tree);
-  return ancestors;
-}
-
-function nestedMatchAt(paragraph, start, match, content, hierarchy) {
-  const parentId = Number(paragraph.id.slice('epub:'.length));
-  for (const child of content.paragraphs) {
-    const childId = Number(child.id.slice('epub:'.length));
-    if (!hierarchy.get(childId)?.includes(parentId) || child.text.length > paragraph.text.length
-        || child.text.length === paragraph.text.length && childId < parentId) continue;
-    const expression = new RegExp(match.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
-    let childMatch;
-    while ((childMatch = expression.exec(child.text))) {
-      let childOffset = paragraph.text.indexOf(child.text);
-      while (childOffset >= 0) {
-        if (start === childOffset + childMatch.index) return true;
-        childOffset = paragraph.text.indexOf(child.text, childOffset + 1);
-      }
-    }
-  }
-  return false;
-}
+const bookAssetUrl = (bookId, assetId) => `${readerPath}/books/${bookId}/assets/${assetId}`;
 
 function safeRichHtml(html) {
   return sanitize(html, {
@@ -129,6 +88,10 @@ function wholeProgress(chapter, progress, count) {
   return count > 0 ? Math.max(0, Math.min(1, (chapter + progress) / count)) : 0;
 }
 
+function chapterCount(book) {
+  return Number.isInteger(book.chapter_count) ? book.chapter_count : book.chapters?.length || 0;
+}
+
 function publicMetadata(metadata) {
   const source = isObject(metadata) ? metadata : {};
   const result = {};
@@ -139,7 +102,7 @@ function publicMetadata(metadata) {
 }
 
 function bookStatus(book) {
-  const count = Array.isArray(book.chapters) ? book.chapters.length : 0;
+  const count = chapterCount(book);
   return book.completed_at || count > 0 && book.chapter === count - 1 && book.progress >= 0.995
     ? 'completed' : book.chapter > 0 || book.progress > 0 ? 'in_progress' : 'unread';
 }
@@ -147,19 +110,20 @@ function bookStatus(book) {
 function summary(book) {
   const metadata = isObject(book.metadata) ? book.metadata : {};
   const coverId = typeof metadata.cover === 'string' && assetIdPattern.test(metadata.cover) ? metadata.cover : null;
+  const count = chapterCount(book);
   return {
     id: book.id,
     title: book.title,
     metadata: publicMetadata(metadata),
     chapter: book.chapter,
     progress: book.progress,
-    whole_progress: wholeProgress(book.chapter, book.progress, book.chapters?.length || 0),
+    whole_progress: wholeProgress(book.chapter, book.progress, count),
     status: bookStatus(book),
     completed_at: book.completed_at,
     revision: book.revision,
     created_at: book.created_at,
     updated_at: book.updated_at,
-    cover_url: coverId ? `/books/${book.id}/assets/${coverId}` : null,
+    cover_url: coverId ? bookAssetUrl(book.id, coverId) : null,
   };
 }
 
@@ -230,10 +194,11 @@ function normalizeAnchor(anchor, content) {
 }
 
 function normalizeAnnotation(input, content, chapterText, defaults = {}) {
-  const kind = input.kind === undefined ? defaults.kind || 'highlight' : input.kind;
   const body = input.body === undefined ? defaults.body || '' : input.body;
   const anchor = input.anchor === undefined ? defaults.anchor ?? null : normalizeAnchor(input.anchor, content);
   const quote = input.quote === undefined ? defaults.quote || '' : input.quote;
+  const inferredKind = body ? 'note' : quote || anchor ? 'highlight' : 'bookmark';
+  const kind = input.kind === undefined ? defaults.kind || inferredKind : input.kind;
   if (!['bookmark', 'highlight', 'note'].includes(kind)
       || typeof body !== 'string' || body.length > 5000
       || typeof quote !== 'string' || quote.length > 1000) throw failure(400, 'Invalid book annotation.');
@@ -326,7 +291,8 @@ function createReaderLibraryRouter({ getPool, getUser }) {
       author: `lower(COALESCE(b.metadata->'authors'->>0, '')), lower(b.title), b.id`,
     }[sort];
     values.push(limit + 1, offset);
-    const result = await getPool().query(`SELECT b.id, b.title, b.metadata, b.chapters, b.chapter, b.progress,
+    const result = await getPool().query(`SELECT b.id, b.title, b.metadata - 'toc' AS metadata,
+        jsonb_array_length(b.chapters) AS chapter_count, b.chapter, b.progress,
         b.revision, b.completed_at, b.created_at, b.updated_at
       FROM reader_books b WHERE ${conditions.join(' AND ')} ORDER BY ${order} LIMIT $${values.length - 1} OFFSET $${values.length}`, values);
     const hasMore = result.rows.length > limit;
@@ -361,7 +327,8 @@ function createReaderLibraryRouter({ getPool, getUser }) {
       await client.query('BEGIN');
       const inserted = await client.query(`INSERT INTO reader_books (user_id, title, chapters, metadata)
         VALUES ($1, $2, $3::jsonb, $4::jsonb)
-        RETURNING id, user_id, title, chapters, metadata, chapter, progress, revision, completed_at, created_at, updated_at`,
+        RETURNING id, user_id, title, metadata, jsonb_array_length(chapters) AS chapter_count,
+          chapter, progress, revision, completed_at, created_at, updated_at`,
       [user.id, parsed.title, JSON.stringify(parsed.chapters), JSON.stringify(metadata)]);
       const book = inserted.rows[0];
       for (const asset of parsed.assets) {
@@ -427,7 +394,8 @@ function createReaderLibraryRouter({ getPool, getUser }) {
     const user = await getUser(req.session);
     const collection = await ownedCollection(getPool(), req.params.collectionId, user.id);
     if (!collection) throw failure(404, 'Collection not found.');
-    const books = await getPool().query(`SELECT b.id, b.title, b.metadata, b.chapters, b.chapter, b.progress,
+    const books = await getPool().query(`SELECT b.id, b.title, b.metadata - 'toc' AS metadata,
+        jsonb_array_length(b.chapters) AS chapter_count, b.chapter, b.progress,
         b.revision, b.completed_at, b.created_at, b.updated_at
       FROM reader_book_collection_items ci JOIN reader_books b ON b.id = ci.book_id AND b.user_id = ci.user_id
       WHERE ci.collection_id = $1 AND ci.user_id = $2 ORDER BY lower(b.title), b.id`,
@@ -533,17 +501,15 @@ function createReaderLibraryRouter({ getPool, getUser }) {
     const expression = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
     for (let chapterIndex = 0; chapterIndex < book.chapters.length && matches.length < limit; chapterIndex++) {
       const content = contentAt(book.chapters, chapterIndex);
-      const hierarchy = book.chapters[chapterIndex].html
-        ? paragraphAncestors(safeRichHtml(book.chapters[chapterIndex].html)) : new Map();
-      for (const paragraph of content.paragraphs) {
+      const chapter = book.chapters[chapterIndex];
+      const searchableParagraphs = Array.isArray(chapter.paragraphs) && typeof chapter.html === 'string'
+        ? content.paragraphs.filter(paragraph => paragraph.id === 'epub:0')
+        : content.paragraphs;
+      for (const paragraph of searchableParagraphs) {
         expression.lastIndex = 0;
         let match;
         while ((match = expression.exec(paragraph.text)) && matches.length < limit) {
           const start = match.index;
-          if (nestedMatchAt(paragraph, start, match[0], content, hierarchy)) {
-            if (!match[0].length) expression.lastIndex++;
-            continue;
-          }
           const end = start + match[0].length;
           const left = Math.max(0, start - 60), right = Math.min(paragraph.text.length, end + 100);
           matches.push({
@@ -583,11 +549,11 @@ function createReaderLibraryRouter({ getPool, getUser }) {
       chapters: book.chapters.map(publicChapter),
       toc: Array.isArray(metadata.toc) ? metadata.toc : [],
       position_device: book.position_device,
-      cover_url: coverId ? `/books/${book.id}/assets/${coverId}` : null,
+      cover_url: coverId ? bookAssetUrl(book.id, coverId) : null,
       assets: assetRows.rows.map(asset => ({
         id: asset.asset_id,
         type: asset.media_type,
-        url: `/books/${book.id}/assets/${asset.asset_id}`,
+        url: bookAssetUrl(book.id, asset.asset_id),
       })),
       collections: collectionRows.rows,
       ...positionState(book.position, contentAt(book.chapters, book.chapter)),
@@ -618,7 +584,8 @@ function createReaderLibraryRouter({ getPool, getUser }) {
     const result = await getPool().query(`UPDATE reader_books SET title = COALESCE($3, title),
       metadata = metadata || $4::jsonb, revision = revision + 1, updated_at = NOW()
       WHERE id = $1 AND user_id = $2 AND revision = $5
-      RETURNING id, user_id, title, chapters, metadata, chapter, progress, revision, completed_at, created_at, updated_at`,
+      RETURNING id, user_id, title, metadata, jsonb_array_length(chapters) AS chapter_count,
+        chapter, progress, revision, completed_at, created_at, updated_at`,
     [req.params.id, user.id, title ?? null, JSON.stringify(metadata), revision]);
     if (!result.rows.length) {
       if (!(await ownedBook(getPool(), req.params.id, user.id))) throw failure(404, 'Book not found.');
