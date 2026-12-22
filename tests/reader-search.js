@@ -235,6 +235,30 @@ async function main() {
     assert.equal(sourceInfo.rules_blocked, 1);
     assert.equal(sourceInfo.rules_muted, 1);
     assert.equal((await request('/feeds')).body.feeds.find(row => row.id === ruleFeed).source_color, '#123abc');
+    const show = await saveFeed(pool, alice, { url: 'https://show.example/feed', title: 'Show', kind: 'podcast', entries: [] });
+    assert.equal((await request(`/source-settings/${show}`, 'PATCH', { revision: 0, rules })).status, 200);
+    await db.query("INSERT INTO reader_show_media_settings (feed_id, arrival) VALUES ($1, 'up_next')", [show]);
+    const episode = (key, title, published) => ({ key, title, content: '', url: '', published, audio: `https://show.example/${key}.mp3` });
+    const episodes = [episode('blocked', 'sale', '2026-03-03'), episode('muted', 'update', '2026-03-02'),
+      episode('kept', 'important sale', '2026-03-01')];
+    await saveFeed(pool, alice, { title: 'Show', kind: 'podcast', entries: episodes }, { feedId: show });
+    let queued = (await request('/podcasts/queue')).body.episodes.filter(row => row.feed_id === show);
+    assert.deepEqual(queued.map(row => row.title), ['important sale'], 'only visible arrivals are automatically queued');
+    let downloads = (await request('/media/download-candidates')).body.episodes.filter(row => row.feed_id === show);
+    assert.deepEqual(downloads.map(row => row.id), queued.map(row => row.id), 'latest downloads exclude muted and blocked arrivals');
+    await request(`/source-settings/${show}`, 'PATCH', { revision: 1, rules: [{ action: 'mute', term: 'important' }] });
+    await saveFeed(pool, alice, { title: 'Show', kind: 'podcast', entries: episodes }, { feedId: show });
+    queued = (await request('/podcasts/queue')).body.episodes.filter(row => row.feed_id === show);
+    assert.equal(queued.length, 1, 'reclassification does not remove existing queue entries');
+    await db.query("UPDATE reader_show_media_settings SET keep_downloads = 'queue' WHERE feed_id = $1", [show]);
+    downloads = (await request('/media/download-candidates')).body.episodes.filter(row => row.feed_id === show);
+    assert.deepEqual(downloads.map(row => row.id), queued.map(row => row.id), 'queue downloads retain explicitly queued items');
+    const newShow = await saveFeed(pool, alice, { url: 'https://new-show.example/feed', title: 'New show', kind: 'podcast', entries: [] });
+    await request(`/source-settings/${newShow}`, 'PATCH', { revision: 0, rules });
+    await saveFeed(pool, alice, { title: 'New show', kind: 'podcast', entries: episodes }, { feedId: newShow });
+    await saveFeed(pool, alice, { title: 'New show', kind: 'podcast', entries: [episode('later', 'update', '2026-03-04')] }, { feedId: newShow });
+    const newItems = (await request('/podcasts/new')).body.episodes.filter(row => row.feed_id === newShow);
+    assert.deepEqual(newItems.map(row => row.title), ['important sale'], 'New excludes muted and blocked episodes');
   } finally {
     await new Promise(resolve => server.close(resolve));
     await db.close();

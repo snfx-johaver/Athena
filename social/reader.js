@@ -430,8 +430,8 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', kind, active 
       const inserted = await client.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url, content, published_at, audio_url, image_url, media_kind, podcast_state, author_name, author_url, discussion_url, content_rich, source_visibility, created_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, clock_timestamp()) ON CONFLICT (feed_id, entry_key)
         DO NOTHING RETURNING id, published_at, created_at`, params);
-      if (inserted.rows.length && entry.audio && arrival === 'up_next') insertedAudio.push(inserted.rows[0]);
-      if (inserted.rows.length && entry.audio && arrival === 'new' && initial) initialNew.push(inserted.rows[0]);
+      if (inserted.rows.length && entry.audio && visibility === 'normal' && arrival === 'up_next') insertedAudio.push(inserted.rows[0]);
+      if (inserted.rows.length && entry.audio && visibility === 'normal' && arrival === 'new' && initial) initialNew.push(inserted.rows[0]);
       if (!inserted.rows.length) await client.query(`UPDATE reader_entries SET title = $3, url = $4, content = $5,
         fulltext_source_url = CASE WHEN full_content <> '' AND fulltext_source_url = '' THEN url ELSE fulltext_source_url END,
         published_at = $6, audio_url = $7, image_url = $8, media_kind = $9,
@@ -1276,7 +1276,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       CASE WHEN f.fulltext_policy = 'rss_only' THEN '' ELSE e.full_content END AS full_content, e.published_at,
       e.created_at, e.media_kind, (e.image_url <> '') AS has_image, e.audio_position, e.audio_revision, f.title AS feed_title
       FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
-      WHERE f.user_id = $1 AND e.audio_url <> '' AND e.podcast_state = 'new'
+      WHERE f.user_id = $1 AND e.audio_url <> '' AND e.podcast_state = 'new' AND e.source_visibility = 'normal'
         AND (e.created_at >= NOW() - INTERVAL '14 days' OR e.podcast_new_until > NOW())
         AND NOT EXISTS (SELECT 1 FROM reader_podcast_queue q WHERE q.user_id = $1 AND q.entry_id = e.id)
       ORDER BY e.created_at DESC, e.id LIMIT 200`, [user.id]);

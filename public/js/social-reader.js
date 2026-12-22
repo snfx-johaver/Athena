@@ -875,7 +875,7 @@
         ${matchingSources.map(feed => `<button type="button" data-scope-feed="${escape(feed.id)}">${escape(feed.title)}</button>`).join('')}</div>` : ''}
         ${matchingBooks.length ? `<div><h4>Matching books</h4>
         ${matchingBooks.map(item => `<button type="button" data-search-book="${escape(item.id)}">${escape(item.title)}</button>`).join('')}
-        ${moreBooks ? '<button type="button" data-view="books">More in Books</button>' : ''}</div>` : ''}
+        ${moreBooks ? '<button type="button" data-view="books">Open Books library</button>' : ''}</div>` : ''}
         ${bookSearchError ? `<p role="status">Book search unavailable: ${escape(bookSearchError)}</p>` : ''}
         <p>Source titles and book metadata use text matching; story filters apply to stories.</p>`;
       el('[data-list-tools]').hidden = !listView;
