@@ -89,7 +89,7 @@ const FROST = read('public/js/frost/Frost.js');
 const CONFIG_JS = read('public/js/frost/config.js');
 const SERVER = read('server.js');
 const ADMIN_HTML = read('public/admin/index.html');
-const ADMIN_JS = read('public/js/admin.js');
+const WAKE_CONFIG_JS = read('public/js/wake-configurator.js');
 const INDEX_HTML = read('public/index.html');
 const TURN_ACOUSTICS = read('lib/turnAcoustics.js');
 
@@ -845,12 +845,12 @@ check('the panel offers an empty option meaning "use the default"',
   /id="int-voice-trigger-mode"[\s\S]{0,400}<option value=""/.test(ADMIN_HTML));
 
 check('the panel LOADS both values',
-  /int-voice-trigger-mode'\)\.value\s*=\s*data\.voiceTriggerMode/.test(ADMIN_JS)
-  && /int-prelistener-silence'\)\.value\s*=\s*data\.voicePreListenerSilenceMs/.test(ADMIN_JS));
+  /int-voice-trigger-mode'\)\.value\s*=\s*data\.triggerMode/.test(WAKE_CONFIG_JS)
+  && /int-prelistener-silence'\)\.value\s*=\s*data\.preListenerSilenceMs/.test(WAKE_CONFIG_JS));
 
 check('the panel SAVES both values',
-  /voiceTriggerMode:\s*document\.getElementById\('int-voice-trigger-mode'\)/.test(ADMIN_JS)
-  && /voicePreListenerSilenceMs:\s*document\.getElementById\('int-prelistener-silence'\)/.test(ADMIN_JS));
+  /triggerMode:\s*document\.getElementById\('int-voice-trigger-mode'\)/.test(WAKE_CONFIG_JS)
+  && /preListenerSilenceMs:\s*document\.getElementById\('int-prelistener-silence'\)/.test(WAKE_CONFIG_JS));
 
 // The save key and the read key must be the same string, or the panel writes
 // a setting nothing ever reads -- silent, and indistinguishable from the

@@ -3815,6 +3815,7 @@
   }
 
   function decorateAdminAction(button) {
+    if (Object.hasOwn(button.dataset, 'keepLabel')) return;
     if (button.querySelector('svg:not(.admin-action-icon)')) return;
     const text = button.textContent.trim();
     const label = text.replace(/^[^\p{L}\p{N}]+/u, '').trim()
@@ -4780,13 +4781,6 @@
       // than a number the operator never chose. `|| ''` is safe here because
       // 0 is not a legal value -- the server floor is 500.
       document.getElementById('int-voice-silence-after-speech').value = data.voiceSilenceAfterSpeechMs || '';
-      // Empty option = absent key = migration default. Deliberately not
-      // pre-selected to 'speech-then-confirm': that would make the stored
-      // value and the default indistinguishable in the form, and a later
-      // change of default would silently pin every deployment that had merely
-      // opened this page.
-      document.getElementById('int-voice-trigger-mode').value = data.voiceTriggerMode || '';
-      document.getElementById('int-prelistener-silence').value = data.voicePreListenerSilenceMs || '';
       document.getElementById('int-voice-follow-up-enabled').checked = data.voiceFollowUpEnabled !== false;
       document.getElementById('int-voice-follow-up-seconds').value = data.voiceFollowUpSeconds || '';
       // `=== true` so an absent key loads as unchecked, matching the server's
@@ -5552,8 +5546,6 @@
       // counts as a number cannot smuggle a value past the range check or
       // mangle one into something the operator did not type.
       voiceSilenceAfterSpeechMs: document.getElementById('int-voice-silence-after-speech').value.trim(),
-      voiceTriggerMode: document.getElementById('int-voice-trigger-mode').value,
-      voicePreListenerSilenceMs: document.getElementById('int-prelistener-silence').value.trim(),
       ...collectFollowUpSettings(),
       sttStreaming: document.getElementById('int-stt-streaming').checked,
       spotifyBrowserClientId: document.getElementById('int-spotify-browser-client-id').value.trim(),
