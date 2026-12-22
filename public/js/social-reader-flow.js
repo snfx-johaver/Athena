@@ -29,7 +29,7 @@
     function nodeAt(paragraph, offset) {
       const nodes = textNodes(paragraph);
       for (const node of nodes) {
-        if (offset <= node.length) return { node, offset };
+        if (offset < node.length) return { node, offset };
         offset -= node.length;
       }
       const node = nodes[nodes.length - 1];
@@ -83,7 +83,8 @@
           if (scrolling) viewport.scrollTop += (rect.top - bounds.top) * viewport.clientHeight / bounds.height;
           else {
             const left = (rect.left - bounds.left) * width / bounds.width + viewport.scrollLeft;
-            index = Math.floor(Math.max(0, left + 1) / step);
+            const maximum = viewport.scrollWidth - width;
+            index = maximum > 0 && left >= maximum - 2 ? count - 1 : Math.floor(Math.max(0, left + 2) / step);
           }
         }
       } else if (typeof saved?.fraction === 'number') {

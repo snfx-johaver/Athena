@@ -1658,110 +1658,110 @@
             if (!listeners.signal.aborted) el('[data-status]').textContent = 'Music controls unavailable: ' + error.message;
           });
         }
-        if (event.target.closest('[data-save-url]')) void act(async () => {
-          const url = root.prompt('Story URL to save for later:');
-          if (url === null) return;
-          const result = await request('/entries/save-url', 'POST', { url });
-          if (result.state !== 'extracted') throw new Error(result.entry.fulltext_error || 'The article could not be extracted.');
-          view = 'saved'; await load(); await openEntry(result.entry.id);
-          return 'Story saved for later.';
-        });
-        if (event.target.closest('[data-share-story]') && selected) void act(async () => {
-          const story = [...entries, ...edition].find(row => row.id === selected);
-          const url = publicLink(story?.url);
-          if (!url) throw new Error('This story has no shareable publisher URL.');
-          if (root.navigator.share) await root.navigator.share({ title: story.title, url });
-          else if (root.navigator.clipboard?.writeText) await root.navigator.clipboard.writeText(url);
-          else throw new Error('Sharing is unavailable in this browser.');
-          return 'Story shared or link copied.';
-        });
-        if (event.target.closest('[data-use-further]') && furtherPosition) {
-          const latest = furtherPosition;
-          furtherPosition = null;
-          flow?.destroy(); flow = null; flowKey = `story:${latest.id}`;
-          flowAnchor = { paragraph: latest.position.paragraph_id, offset: latest.position.offset };
-          updateEntry(latest.id, latest); render();
-        }
-        const storyNote = event.target.closest('[data-story-note]');
-        if (storyNote && selected) {
-          const story = [...entries, ...edition].find(row => row.id === selected);
-          let selection;
-          try {
-            if (storyNote.dataset.storyNote === 'bookmark') {
-              const point = flow?.anchor();
-              if (!point) throw new Error('A reading position is not available yet.');
-              selection = { quote: '', anchor: { paragraph_id: point.paragraph, start: point.offset, end: point.offset,
-                content_revision: story.reading_content.revision } };
-            } else {
-              if (!root.SNFXReaderBookContent?.selection) throw new Error('Text selection is unavailable in this Reader version.');
-              selection = root.SNFXReaderBookContent.selection(el('[data-story]'), story.reading_content);
-            }
-          } catch (error) {
-            el('[data-status]').textContent = error.message.replace(/chapter/gi, 'story');
-          }
-          if (selection) void act(async () => {
-            const kind = storyNote.dataset.storyNote;
-            const body = kind === 'note' ? root.prompt('Note:') : '';
-            if (body === null) return;
-            const result = await request('/entries/' + encodeURIComponent(story.id) + '/annotations', 'POST',
-              { id: root.crypto.randomUUID(), kind, body, quote: selection.quote, anchor: selection.anchor, color: el('[data-story-color]').value });
-            storyNotes.unshift(result); render();
-            return 'Annotation saved.';
-          });
-        }
-        const storyJump = event.target.closest('[data-story-jump]');
-        if (storyJump) {
-          const note = storyNotes.find(item => item.id === storyJump.dataset.storyJump);
-          if (note?.anchor && !note.anchor_stale) {
-            flow?.destroy(); flow = null; flowKey = `story:${selected}`;
-            flowAnchor = { paragraph: note.anchor.paragraph_id, offset: note.anchor.start };
-            render();
-          }
-        }
-        const storyEdit = event.target.closest('[data-story-edit]');
-        if (storyEdit) void act(async () => {
-          const note = storyNotes.find(item => item.id === storyEdit.dataset.storyEdit);
-          const body = root.prompt('Edit note:', note.body);
-          if (body === null) return;
-          const color = el('[data-story-color]').value;
-          const result = await request(`/entries/${encodeURIComponent(selected)}/annotations/${encodeURIComponent(note.id)}`,
-            'PATCH', { revision: note.revision, body, color });
-          storyNotes = storyNotes.map(item => item.id === result.id ? result : item); render();
-          return 'Annotation updated.';
-        });
-        const storyDelete = event.target.closest('[data-story-delete]');
-        if (storyDelete) void act(async () => {
-          const note = storyNotes.find(item => item.id === storyDelete.dataset.storyDelete);
-          await request(`/entries/${encodeURIComponent(selected)}/annotations/${encodeURIComponent(note.id)}`, 'DELETE', { revision: note.revision });
-          storyNotes = storyNotes.filter(item => item.id !== note.id); render();
-          return 'Annotation deleted.';
-        });
-        if (event.target.closest('[data-story-notes-more]')) void act(async () => {
-          const result = await request(`/entries/${encodeURIComponent(selected)}/annotations?offset=${storyNotesNext}`);
-          storyNotes.push(...result.annotations); storyNotesNext = result.next_offset; render();
-        });
-        if (event.target.closest('[data-commonplace-more]')) void act(async () => { await loadCommonplace(true); render(); });
-        const commonOpen = event.target.closest('[data-commonplace-open]');
-        if (commonOpen) void act(async () => {
-          const note = commonplace.find(item => item.id === commonOpen.dataset.commonplaceOpen && item.source === commonOpen.dataset.source);
-          if (!note) throw new Error('Annotation is unavailable.');
-          if (note.source === 'story') {
-            view = 'all'; await openEntry(note.source_id);
-            if (note.anchor && !note.anchor_stale) {
-              flow?.destroy(); flow = null; flowKey = `story:${note.source_id}`;
-              flowAnchor = { paragraph: note.anchor.paragraph_id, offset: note.anchor.start }; render();
-            }
-          } else {
-            book = await request('/books/' + encodeURIComponent(note.source_id));
-            view = 'books'; selected = null; book.chapter = note.chapter;
-            flow?.destroy(); flow = null; flowKey = `book:${book.id}:${book.chapter}`;
-            flowAnchor = note.anchor && !note.anchor_stale ? { paragraph: note.anchor.paragraph_id, offset: note.anchor.start } : null;
-            render();
-          }
-          if (note.anchor_stale) return 'The original passage changed; its saved anchor is stale.';
-        });
         else music?.stop();
       }
+      if (event.target.closest('[data-save-url]')) void act(async () => {
+        const url = root.prompt('Story URL to save for later:');
+        if (url === null) return;
+        const result = await request('/entries/save-url', 'POST', { url });
+        if (result.state !== 'extracted') throw new Error(result.entry.fulltext_error || 'The article could not be extracted.');
+        view = 'saved'; await load(); await openEntry(result.entry.id);
+        return 'Story saved for later.';
+      });
+      if (event.target.closest('[data-share-story]') && selected) void act(async () => {
+        const story = [...entries, ...edition].find(row => row.id === selected);
+        const url = publicLink(story?.url);
+        if (!url) throw new Error('This story has no shareable publisher URL.');
+        if (root.navigator.share) await root.navigator.share({ title: story.title, url });
+        else if (root.navigator.clipboard?.writeText) await root.navigator.clipboard.writeText(url);
+        else throw new Error('Sharing is unavailable in this browser.');
+        return 'Story shared or link copied.';
+      });
+      if (event.target.closest('[data-use-further]') && furtherPosition) {
+        const latest = furtherPosition;
+        furtherPosition = null;
+        flow?.destroy(); flow = null; flowKey = `story:${latest.id}`;
+        flowAnchor = { paragraph: latest.position.paragraph_id, offset: latest.position.offset };
+        updateEntry(latest.id, latest); render();
+      }
+      const storyNote = event.target.closest('[data-story-note]');
+      if (storyNote && selected) {
+        const story = [...entries, ...edition].find(row => row.id === selected);
+        let selection;
+        try {
+          if (storyNote.dataset.storyNote === 'bookmark') {
+            const point = flow?.anchor();
+            if (!point) throw new Error('A reading position is not available yet.');
+            selection = { quote: '', anchor: { paragraph_id: point.paragraph, start: point.offset, end: point.offset,
+              content_revision: story.reading_content.revision } };
+          } else {
+            if (!root.SNFXReaderBookContent?.selection) throw new Error('Text selection is unavailable in this Reader version.');
+            selection = root.SNFXReaderBookContent.selection(el('[data-story]'), story.reading_content);
+          }
+        } catch (error) {
+          el('[data-status]').textContent = error.message.replace(/chapter/gi, 'story');
+        }
+        if (selection) void act(async () => {
+          const kind = storyNote.dataset.storyNote;
+          const body = kind === 'note' ? root.prompt('Note:') : '';
+          if (body === null) return;
+          const result = await request('/entries/' + encodeURIComponent(story.id) + '/annotations', 'POST',
+            { id: root.crypto.randomUUID(), kind, body, quote: selection.quote, anchor: selection.anchor, color: el('[data-story-color]').value });
+          storyNotes.unshift(result); render();
+          return 'Annotation saved.';
+        });
+      }
+      const storyJump = event.target.closest('[data-story-jump]');
+      if (storyJump) {
+        const note = storyNotes.find(item => item.id === storyJump.dataset.storyJump);
+        if (note?.anchor && !note.anchor_stale) {
+          flow?.destroy(); flow = null; flowKey = `story:${selected}`;
+          flowAnchor = { paragraph: note.anchor.paragraph_id, offset: note.anchor.start };
+          render();
+        }
+      }
+      const storyEdit = event.target.closest('[data-story-edit]');
+      if (storyEdit) void act(async () => {
+        const note = storyNotes.find(item => item.id === storyEdit.dataset.storyEdit);
+        const body = root.prompt('Edit note:', note.body);
+        if (body === null) return;
+        const color = el('[data-story-color]').value;
+        const result = await request(`/entries/${encodeURIComponent(selected)}/annotations/${encodeURIComponent(note.id)}`,
+          'PATCH', { revision: note.revision, body, color });
+        storyNotes = storyNotes.map(item => item.id === result.id ? result : item); render();
+        return 'Annotation updated.';
+      });
+      const storyDelete = event.target.closest('[data-story-delete]');
+      if (storyDelete) void act(async () => {
+        const note = storyNotes.find(item => item.id === storyDelete.dataset.storyDelete);
+        await request(`/entries/${encodeURIComponent(selected)}/annotations/${encodeURIComponent(note.id)}`, 'DELETE', { revision: note.revision });
+        storyNotes = storyNotes.filter(item => item.id !== note.id); render();
+        return 'Annotation deleted.';
+      });
+      if (event.target.closest('[data-story-notes-more]')) void act(async () => {
+        const result = await request(`/entries/${encodeURIComponent(selected)}/annotations?offset=${storyNotesNext}`);
+        storyNotes.push(...result.annotations); storyNotesNext = result.next_offset; render();
+      });
+      if (event.target.closest('[data-commonplace-more]')) void act(async () => { await loadCommonplace(true); render(); });
+      const commonOpen = event.target.closest('[data-commonplace-open]');
+      if (commonOpen) void act(async () => {
+        const note = commonplace.find(item => item.id === commonOpen.dataset.commonplaceOpen && item.source === commonOpen.dataset.source);
+        if (!note) throw new Error('Annotation is unavailable.');
+        if (note.source === 'story') {
+          view = 'all'; await openEntry(note.source_id);
+          if (note.anchor && !note.anchor_stale) {
+            flow?.destroy(); flow = null; flowKey = `story:${note.source_id}`;
+            flowAnchor = { paragraph: note.anchor.paragraph_id, offset: note.anchor.start }; render();
+          }
+        } else {
+          book = await request('/books/' + encodeURIComponent(note.source_id));
+          view = 'books'; selected = null; book.chapter = note.chapter;
+          flow?.destroy(); flow = null; flowKey = `book:${book.id}:${book.chapter}`;
+          flowAnchor = note.anchor && !note.anchor_stale ? { paragraph: note.anchor.paragraph_id, offset: note.anchor.start } : null;
+          render();
+        }
+        if (note.anchor_stale) return 'The original passage changed; its saved anchor is stale.';
+      });
       if (event.target.closest('[data-listen-refresh]')) void act(async () => {
         await load();
         await ensureMusic();

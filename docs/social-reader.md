@@ -47,8 +47,13 @@ an authenticated, account-scoped Athena route with the same public-network/DNS
 and redirect checks as feeds, a 2 MiB limit, a deadline and concurrency limits.
 Only PNG, JPEG, WebP and GIF are accepted; SVG and mismatched image data are
 rejected. Missing/broken pictures leave the headline readable. No separate image
-service is installed, the current frontend does not render publisher markup,
-and image copies are not stored for offline reading.
+service is installed, and image copies are not stored for offline reading.
+
+Stories expose selection-based highlights and notes, bookmarks, editing and
+exact-position navigation. Commonplace filters and exports story annotations
+and book notes; stale anchors are identified rather than relocated. A further
+saved position from another session is offered, not applied automatically.
+Save a story URL fetches the publisher text or reports extraction failure.
 
 ## Article API and renderer contract
 
