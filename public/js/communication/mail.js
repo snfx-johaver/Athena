@@ -70,7 +70,6 @@ export function createMailView(options = {}) {
   const doc = options.document || document;
   const fetcher = options.fetch || ((url, init) => window.snfxCsrfFetch(url, init));
   const endpoint = options.endpoint || '/api/communication/mail';
-  const confirm = options.confirm || (text => window.confirm(text));
   let storage = options.storage;
   let storageError = false;
   if (!storage) {
@@ -161,7 +160,15 @@ export function createMailView(options = {}) {
   const popupWindow = enhanceFrostDialog(popup, { title: 'Mail settings', content: popupBody,
     close: closePopup, document: doc });
   popup.addEventListener('cancel', event => { event.preventDefault(); closePopup(); });
-  element.append(top, status, content, backdrop, composer, popup);
+  const confirmation = node('dialog', 'communication-mail-confirm');
+  confirmation.setAttribute('aria-label', 'Confirm mail action');
+  const confirmationText = node('p');
+  const confirmationActions = node('div', 'frost-dialog-actions');
+  const cancelConfirmation = button('Cancel', () => finishConfirmation(false));
+  const acceptConfirmation = button('Confirm', () => finishConfirmation(true));
+  confirmationActions.append(cancelConfirmation, acceptConfirmation);
+  confirmation.append(confirmationText, confirmationActions);
+  element.append(top, status, content, backdrop, composer, popup, confirmation);
 
   let active = false, busy = false, generation = 0;
   let accounts = [], account = null, folderId = '', messages = [], nextCursor = null;
@@ -171,6 +178,30 @@ export function createMailView(options = {}) {
   const checked = new Set(), collapsed = new Set();
   let lastChecked = null, resizeCleanup = null;
   const controllers = new Set();
+  let resolveConfirmation = null;
+  function finishConfirmation(accepted) {
+    const resolve = resolveConfirmation;
+    resolveConfirmation = null;
+    if (confirmation.open) confirmation.close();
+    resolve?.(accepted);
+  }
+  confirmation.addEventListener('cancel', event => { event.preventDefault(); finishConfirmation(false); });
+  confirmation.addEventListener('close', () => finishConfirmation(false));
+  async function confirmAction(text) {
+    if (!active || resolveConfirmation) return false;
+    const current = generation;
+    let accepted;
+    if (options.confirm) accepted = await options.confirm(text);
+    else {
+      confirmationText.textContent = text;
+      accepted = await new Promise(resolve => {
+        resolveConfirmation = resolve;
+        confirmation.showModal();
+        cancelConfirmation.focus();
+      });
+    }
+    return accepted === true && active && current === generation && !busy;
+  }
   const notice = (text, error = false) => { status.textContent = text; status.dataset.state = error ? 'error' : 'ready'; };
   const capabilities = () => account?.capabilities || {};
   function lock() {
@@ -190,7 +221,8 @@ export function createMailView(options = {}) {
     element.setAttribute('aria-busy', String(busy));
   }
   function defaultPreferences() {
-    return { columns: ['from', 'subject', 'date'], widths: {}, folders: {}, pins: [], groupDates: true, compact: true, readingPane: false };
+    return { columns: ['from', 'subject', 'date'], widths: {}, folders: {}, pins: [], groupDates: true, compact: true,
+      readingPane: false, lastFolder: '', unread: false, sort: 'newest' };
   }
   function loadPreferences() {
     preferences = defaultPreferences();
@@ -208,6 +240,9 @@ export function createMailView(options = {}) {
         preferences.groupDates = saved.groupDates !== false;
         preferences.compact = saved.compact !== false;
         preferences.readingPane = saved.readingPane === true;
+        preferences.lastFolder = typeof saved.lastFolder === 'string' && saved.lastFolder.length <= 1024 ? saved.lastFolder : '';
+        preferences.unread = saved.unread === true;
+        preferences.sort = saved.sort === 'oldest' ? 'oldest' : 'newest';
       }
     } catch { notice('Saved mail preferences could not be read. Defaults are in use.', true); }
   }
@@ -215,6 +250,18 @@ export function createMailView(options = {}) {
     if (!storage) { notice('Mail preferences apply for this view only; browser storage is unavailable.', true); return; }
     try { storage.setItem('athena.mail.view.' + account.id, JSON.stringify(preferences)); }
     catch { notice('Mail preferences could not be saved in this browser.', true); }
+  }
+  function rememberAccount() {
+    if (!storage) { notice('Mail account selection applies for this view only; browser storage is unavailable.', true); return; }
+    try { storage.setItem('athena.mail.lastAccount', account.id); }
+    catch { notice('Mail account selection could not be saved in this browser.', true); }
+  }
+  function restoreSelection() {
+    folderId = preferences.lastFolder || (account.provider === 'microsoft' ? 'inbox' : 'INBOX');
+    unread.checked = preferences.unread;
+    sort.value = preferences.sort;
+    sortKey = 'date'; sortDirection = sort.value === 'oldest' ? 'asc' : 'desc';
+    folderTitle.textContent = preferences.lastFolder ? 'Selected folder' : 'Inbox';
   }
   function archiveFolder() {
     return account?.provider === 'microsoft' ? 'archive'
@@ -324,16 +371,17 @@ export function createMailView(options = {}) {
     navigationButton.setAttribute('aria-expanded', String(open));
     backdrop.hidden = !open && !element.classList.contains('reading-open') && composer.hidden;
   }
-  function closeOverlay() {
+  async function closeOverlay() {
     if (busy) return;
     if (!popup.hidden) { closePopup(); return; }
-    if (!composer.hidden && !confirm('Close this unsent draft? Save it first to keep it.')) return;
+    if (!composer.hidden && !await confirmAction('Close this unsent draft? Save it first to keep it.')) return;
     if (composer.open) composer.close();
     composer.hidden = true; composeBody.replaceChildren(); draftState = null;
     element.classList.remove('is-composing');
     element.classList.remove('reading-open'); toggleFolders(false); lock();
   }
   element.addEventListener('keydown', event => {
+    if (confirmation.open) return;
     if (event.key === 'Escape') { event.preventDefault(); closeOverlay(); }
     if (event.key === 'Tab' && (!popup.hidden || !composer.hidden)) {
       const inputs = [...(popup.hidden ? composer : popup).querySelectorAll('button,input,textarea,select')].filter(input => !input.disabled && !input.closest('[hidden]'));
@@ -377,19 +425,19 @@ export function createMailView(options = {}) {
       if (capabilities().folderMove) item('Move folder', 'folder', () => chooseDestination('Move folder', destination => {
         void run(current => changeFolder({ operation: 'folderMove', folderId: folder.id, destination }, current));
       }, folder.id));
-      item('Delete folder', 'trash', () => {
-        if (!confirm(account.provider === 'google'
+      item('Delete folder', 'trash', async () => {
+        if (!await confirmAction(account.provider === 'google'
           ? `Delete label "${folder.name}"? Messages will remain in All mail.`
           : `Delete folder "${folder.name}" and its contents, including subfolders?`)) return;
         closePopup(); void run(current => changeFolder({ operation: 'folderDelete', folderId: folder.id }, current));
       });
     }
-    if (capabilities().readState) item('Mark all as read', 'mail', () => {
-      if (!confirm(`Mark all unread messages in "${folder.name}" as read?`)) return;
+    if (capabilities().readState) item('Mark all as read', 'mail', async () => {
+      if (!await confirmAction(`Mark all unread messages in "${folder.name}" as read?`)) return;
       closePopup(); void run(current => folderMessages(folder, 'mark', current));
     });
-    if (capabilities().move && trashFolder() && folder.role !== 'trash' && !['TRASH', 'deleteditems'].includes(folder.id)) item('Empty folder to Trash', 'trash', () => {
-      if (!confirm(`Move all messages in "${folder.name}" to Trash? This does not empty subfolders.`)) return;
+    if (capabilities().move && trashFolder() && folder.role !== 'trash' && !['TRASH', 'deleteditems'].includes(folder.id)) item('Empty folder to Trash', 'trash', async () => {
+      if (!await confirmAction(`Move all messages in "${folder.name}" to Trash? This does not empty subfolders.`)) return;
       closePopup(); void run(current => folderMessages(folder, 'move', current));
     });
     const update = changes => {
@@ -474,6 +522,7 @@ export function createMailView(options = {}) {
         event.preventDefault(); event.stopPropagation?.();
         void run(async check => {
           folderId = folder.id; folderTitle.textContent = folder.name; selected = null; checked.clear(); collapsed.clear();
+          preferences.lastFolder = folder.id; savePreferences();
           search.value = ''; toggleFolders(false);
           reading.replaceChildren(node('p', '', 'Select a message to read.'));
           await loadMessages(false, check);
@@ -755,8 +804,8 @@ export function createMailView(options = {}) {
         flag.setAttribute('aria-pressed', String(message.flagged === true)); flag.title = message.flagged ? 'Remove flag / star' : 'Flag / star';
         actions.append(flag);
       }
-      if (capabilities().move && trashFolder()) actions.append(button('Delete ' + message.id, () => {
-        if (!confirm('Move this message to Trash?')) return;
+      if (capabilities().move && trashFolder()) actions.append(button('Delete ' + message.id, async () => {
+        if (!await confirmAction('Move this message to Trash?')) return;
         void run(async current => { await changeMessages([message], 'move', { destination: trashFolder() }, current); });
       }, 'trash'));
       row.append(actions);
@@ -789,10 +838,10 @@ export function createMailView(options = {}) {
     }
     if (current()) { renderRows(); lock(); notice(`${completed} ${completed === 1 ? 'message' : 'messages'} changed.`); }
   }
-  function bulkMove(destination) {
+  async function bulkMove(destination) {
     if (!destination || !checked.size) return;
     const targets = messages.filter(message => checked.has(message.id));
-    if (!confirm(`Move ${targets.length} selected emails ${destination === trashFolder() ? 'to Trash' : destination === archiveFolder() ? 'to Archive' : 'to the selected folder'}?`)) return;
+    if (!await confirmAction(`Move ${targets.length} selected emails ${destination === trashFolder() ? 'to Trash' : destination === archiveFolder() ? 'to Archive' : 'to the selected folder'}?`)) return;
     void run(current => changeMessages(targets, 'move', { destination }, current));
   }
   async function showInvitation(message, anchor) {
@@ -822,8 +871,8 @@ export function createMailView(options = {}) {
       if (invitation.canRespond && capabilities().rsvp) {
         const actions = node('div', 'communication-mail-actions');
         for (const [response, label, icon] of [['accept', 'Accept', 'check'], ['tentativelyAccept', 'Tentative', 'clock'], ['decline', 'Decline', 'close']]) {
-          const control = button(label, () => {
-            if (!confirm(`${label} "${invitation.subject}" and notify the organizer?`)) return;
+          const control = button(label, async () => {
+            if (!await confirmAction(`${label} "${invitation.subject}" and notify the organizer?`)) return;
             closePopup(); void run(async check => {
               await accountRequest({ operation: 'rsvp', messageId: message.id, response, revision: invitation.revision, confirmed: true });
               if (check()) notice('Meeting response accepted by the provider.');
@@ -869,8 +918,9 @@ export function createMailView(options = {}) {
       if (account.provider !== 'apple' || [...knownFolders.values()].some(folder => folder.role === 'archive')) {
         toolbar.append(button('Archive', () => void run(() => mutate('move', { destination: account.provider === 'microsoft' ? 'archive' : 'ARCHIVE' })), 'archive'));
       }
-      if (account.provider !== 'apple' || [...knownFolders.values()].some(folder => folder.role === 'trash')) toolbar.append(button('Move to trash', () => {
-        if (confirm('Move this message to Trash?')) void run(() => mutate('move', { destination: account.provider === 'microsoft' ? 'deleteditems' : 'TRASH' }));
+      if (account.provider !== 'apple' || [...knownFolders.values()].some(folder => folder.role === 'trash')) toolbar.append(button('Move to trash', async () => {
+        const message = selected;
+        if (await confirmAction('Move this message to Trash?') && selected === message) void run(() => mutate('move', { destination: account.provider === 'microsoft' ? 'deleteditems' : 'TRASH' }));
       }, 'trash'));
       const destination = node('select'); destination.setAttribute('aria-label', 'Destination folder');
       const empty = node('option', '', 'Choose destination folder'); empty.value = ''; destination.append(empty);
@@ -1028,33 +1078,49 @@ export function createMailView(options = {}) {
     for (const item of accounts) {
       const option = node('option', '', item.label); option.value = item.id; accountPicker.append(option);
     }
-    account = accounts.find(item => item.capabilities?.list) || null;
+    let lastAccount = '';
+    try { lastAccount = storage?.getItem('athena.mail.lastAccount') || ''; }
+    catch { notice('Saved mail account could not be read.', true); }
+    account = accounts.find(item => item.id === lastAccount && item.capabilities?.list)
+      || accounts.find(item => item.capabilities?.list) || null;
     if (!account) { notice(accounts.length ? 'Email identity could not be verified. Reconnect or check your provider.'
       : 'Connect a personal Microsoft, Gmail or opted-in iCloud Mail account in Communication settings.'); return; }
     accountPicker.value = account.id;
     loadPreferences();
     accountBrand.replaceChildren(providerIcon(account.provider, doc)); accountBrand.title = account.provider;
-    folderId = account.provider === 'google' ? 'INBOX' : account.provider === 'apple' ? 'INBOX' : 'inbox';
-    await loadFolders(current); if (current()) await loadMessages(false, current);
+    restoreSelection();
+    await loadFolders(current);
+    if (current()) {
+      folderTitle.textContent = knownFolders.get(folderId)?.name || folderTitle.textContent;
+      await loadMessages(false, current);
+    }
   }
   accountPicker.addEventListener('change', () => void run(async current => {
     account = accounts.find(item => item.id === accountPicker.value) || null;
     if (!account) throw new Error('Select an available email account.');
     loadPreferences(); checked.clear(); collapsed.clear(); sortKey = 'date'; sortDirection = 'desc';
-    folderId = account?.provider === 'microsoft' ? 'inbox' : 'INBOX'; knownFolders.clear();
+    restoreSelection(); knownFolders.clear(); rememberAccount();
     accountBrand.replaceChildren(providerIcon(account?.provider, doc)); accountBrand.title = account?.provider || '';
-    selected = null; reading.replaceChildren(node('p', '', 'Select a message to read.')); search.value = ''; sort.value = 'newest';
-    folderTitle.textContent = 'Inbox';
-    await loadFolders(current); if (current()) await loadMessages(false, current);
+    selected = null; reading.replaceChildren(node('p', '', 'Select a message to read.')); search.value = '';
+    await loadFolders(current);
+    if (current()) {
+      folderTitle.textContent = knownFolders.get(folderId)?.name || folderTitle.textContent;
+      await loadMessages(false, current);
+    }
   }));
   searchForm.addEventListener('submit', event => { event.preventDefault(); void run(current => loadMessages(false, current)); });
-  unread.addEventListener('change', () => void run(current => loadMessages(false, current)));
+  unread.addEventListener('change', () => {
+    preferences.unread = unread.checked; savePreferences();
+    void run(current => loadMessages(false, current));
+  });
   sort.addEventListener('change', () => {
     sortKey = 'date'; sortDirection = sort.value === 'oldest' ? 'asc' : 'desc';
+    preferences.sort = sort.value; savePreferences();
     collapsed.clear(); void run(current => loadMessages(false, current));
   });
   function clear() {
     active = false; generation++; busy = false;
+    finishConfirmation(false);
     for (const controller of controllers) controller.abort();
     controllers.clear(); accounts = []; account = null; messages = []; selected = null; draftState = null;
     checked.clear(); collapsed.clear(); lastChecked = null; resizeCleanup?.();

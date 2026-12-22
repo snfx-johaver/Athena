@@ -1623,7 +1623,15 @@
         ['Digest', installed.find(row => row.name === details.name)?.digest],
         ['Shared weights', installed.filter(row => row.name !== details.name && row.digest
           && row.digest === installed.find(item => item.name === details.name)?.digest).map(row => row.name).join(', ') || 'None observed'],
-      ]) : '';
+      ]) + (details.configured ? '<h4>Configured in OpenClaw (not measured runtime settings)</h4>' + llamaFacts([
+        ['Context window', details.configured.contextWindow],
+        ['Maximum output tokens', details.configured.maxTokens],
+        ['Reasoning', details.configured.reasoning === undefined ? null : details.configured.reasoning ? 'Enabled' : 'Disabled'],
+        ['Inputs', details.configured.input?.join(', ')],
+        ...Object.entries(details.configured.cost || {}).map(([key, value]) => ['Configured cost / million tokens: ' + key, value]),
+        ...Object.entries(details.configured.sampling || {}).map(([key, value]) => ['Configured ' + key, value]),
+      ]) : '<p>Native model settings are not available for this model.'
+        + (details.modelSettingsError ? ' Configuration error: ' + esc(details.modelSettingsError) + '.' : '') + '</p>') : '';
     const readings = state.readings.widgets;
     const { metrics, checkedAt } = infrastructureReading(readings, 'unraid');
     root.querySelector('.arch-llama-metrics').innerHTML =

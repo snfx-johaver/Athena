@@ -203,9 +203,9 @@ check('native automation outputs follow the architecture without duplicate board
   }
   assert.deepEqual(AUTOMATIONS.find(entry => entry.persona === 'hearth').deferredWorkBoards, []);
 });
-check('GRID refresh publishes one actionable target twice daily and offers only a revision-guarded native update', () => {
+check('GRID refresh publishes one actionable target daily and offers only a revision-guarded native update', () => {
   const definition = buildNativeAutomation('grid', { cron: '0 8 * * *', timeZone: 'Europe/Amsterdam' });
-  assert.deepEqual(definition.schedule, { cron: '0 8,20 * * *', timeZone: 'Europe/Amsterdam' });
+  assert.deepEqual(definition.schedule, { cron: '0 8 * * *', timeZone: 'Europe/Amsterdam' });
   const message = definition.nativeArguments.at(-1);
   assert.deepEqual(message.split('\n').filter(line => line.startsWith('persona=grid; boardId=')), [
     'persona=grid; boardId=risk-assurance; title=Security Posture',
@@ -214,17 +214,17 @@ check('GRID refresh publishes one actionable target twice daily and offers only 
     'persona=grid; boardId=frost-health; title=AI Health']);
   assert.match(message, /boardId=actions; title=Actions/);
   assert.doesNotMatch(message, /boardId=infrastructure-pulse|boardId=graphs-insights/);
-  assert.match(message, /next 08:00 or 20:00 refresh/);
+  assert.match(message, /next 08:00 refresh/);
   assert.match(message, /one concrete proposed next step/);
   const job = { id: 'native-grid', name: 'frost-private-grid-boards', configRevision: 'opaque-revision',
     enabled: false, agentId: 'main', sessionTarget: 'isolated', payload: { kind: 'agentTurn', message: 'Old job' },
-    schedule: { kind: 'cron', expr: '0 8 * * *', tz: 'Europe/Amsterdam' }, delivery: { mode: 'none' } };
+    schedule: { kind: 'cron', expr: '0 8,20 * * *', tz: 'Europe/Amsterdam' }, delivery: { mode: 'none' } };
   const before = structuredClone(job);
   const patch = gridActionsCronPatch(job);
   assert.equal(patch.expectedConfigRevision, job.configRevision);
   assert.equal(patch.id, job.id);
   assert.equal(patch.patch.enabled, true);
-  assert.deepEqual(patch.patch.schedule, { ...job.schedule, expr: '0 8,20 * * *' });
+  assert.deepEqual(patch.patch.schedule, { ...job.schedule, expr: '0 8 * * *' });
   assert.equal(patch.patch.payload.message, message);
   assert.deepEqual(Object.keys(patch.patch).sort(), ['enabled', 'payload', 'schedule']);
   assert.deepEqual(job, before);
@@ -232,9 +232,16 @@ check('GRID refresh publishes one actionable target twice daily and offers only 
     payload: { ...job.payload, ...patch.patch.payload },
     state: { nextRunAtMs: Date.now() + 3600000 } };
   assert.equal(verifyGridActionsCronReadback(job, after), true);
+  const gridOwnedJob = { ...job, agentId: 'grid' };
+  const gridOwnedPatch = gridActionsCronPatch(gridOwnedJob);
+  assert.equal(verifyGridActionsCronReadback(gridOwnedJob, {
+    ...gridOwnedJob, ...gridOwnedPatch.patch, configRevision: 'opaque-new-revision',
+    payload: { ...gridOwnedJob.payload, ...gridOwnedPatch.patch.payload },
+    state: { nextRunAtMs: Date.now() + 3600000 },
+  }), true);
   for (const change of [{ enabled: false }, { configRevision: job.configRevision },
     { agentId: 'another-agent' }, { state: { nextRunAtMs: Date.now() - 1 } },
-    { schedule: { ...after.schedule, expr: '0 8 * * *' } },
+    { schedule: { ...after.schedule, expr: '0 8,20 * * *' } },
     { delivery: { mode: 'announce' } }, { payload: { ...after.payload, model: 'unreviewed/model' } }]) {
     assert.throws(() => verifyGridActionsCronReadback(job, { ...after, ...change }), /readback/);
   }

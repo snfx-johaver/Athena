@@ -4338,7 +4338,7 @@ app.get('/api/architecture/llama', requireAuth, async (req, res) => {
   res.status(result.state === 'unavailable' ? 503 : 200).json(result);
 });
 
-// Only catalogue metadata is exposed; no native provider configuration is returned.
+// Returns catalogue metadata and a bounded allowlist of non-secret native model settings.
 app.post('/api/architecture/llama/details', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
   architectureHeaders(res);
   try {

@@ -193,6 +193,20 @@ check('relocated board links preserve canonical publication identities', () => {
   assert.equal(boardProducts.destinationFor('grid', null), '');
 });
 
+check('GRID views prefer current GRID publications and retain private legacy fallback', () => {
+  for (const id of ['risk-watch', 'security-posture', 'ai-health']) {
+    const destination = boardProducts.destinations[id];
+    const current = { slug: destination.slug, agent_key: 'grid', visibility: 'private',
+      metadata: { trust_domain: 'private' } };
+    const legacy = { slug: destination.legacySlug, agent_key: id === 'ai-health' ? 'echo' : 'sentinel',
+      visibility: 'private', metadata: { trust_domain: 'private' } };
+    assert.strictEqual(boardProducts.destinationBoard(id, [legacy, current]), current);
+    assert.strictEqual(boardProducts.destinationBoard(id, [legacy]), legacy);
+    assert.strictEqual(boardProducts.destinationBoard(id, [{ ...current, visibility: 'public' }]), null);
+    assert.strictEqual(boardProducts.destinationBoard(id, [{ ...current, metadata: { trust_domain: 'work' } }]), null);
+  }
+});
+
 check('relocated views fail closed for absent or non-private publications', () => {
   const destination = boardProducts.destinations.wellbeing;
   const candidate = { ...board('pulse', 'openclaw', 'wellbeing'),

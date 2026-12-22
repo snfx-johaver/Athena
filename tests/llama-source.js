@@ -9,7 +9,7 @@ const { admitEndpoint, localModel, fetchLocalInference, applicationEndpoint, app
   applicationSettingsPatch, connectionBase, embeddingEndpoint, embeddingKey } = require('../lib/llamaConnection');
 const { migrateLlamaSettings, migrateLlamaBundle } = require('../lib/llamaSettingsMigration');
 const { applyLlamaBundle } = require('../lib/llamaSettingsApplicator');
-const { createLlamaExplorer } = require('../lib/llamaExplorer');
+const { createLlamaExplorer, nativeConnection } = require('../lib/llamaExplorer');
 const { createLlamaModelManager } = require('../lib/llamaModelManager');
 const { createModelWarmer } = require('../lib/modelWarmer');
 const { inspect, assertControls } = require('../scripts/check-model-source.cjs');
@@ -18,6 +18,25 @@ async function main() {
   const provider = { baseUrl: 'http://127.0.0.1:8080/v1', api: 'openai-completions',
     models: [{ id: 'local-model' }] };
   const resolved = { valid: true, config: { models: { providers: { llama: provider } } } };
+  const modelConfig = { models: { providers: { llama: { ...provider, apiKey: 'fixture-secret',
+    models: [{ id: 'local-model', contextWindow: 8192, maxTokens: 1024, reasoning: false,
+      input: ['text', 'image'], cost: { input: 0, output: 1 }, apiKey: 'must-not-leak' }] } } },
+  agents: { defaults: { models: { 'llama/local-model': { params: {
+    temperature: 0.3, topP: 0.8, headers: { authorization: 'must-not-leak' },
+  } } } } } };
+  const native = nativeConnection({ valid: true, config: modelConfig });
+  const settingsExplorer = createLlamaExplorer({ resolveConnection: async () => native, fetchImpl: async url =>
+    Response.json(url.endsWith('/models') ? { data: [{ id: 'local-model' }] } : {}) });
+  const details = await settingsExplorer.getDetails('local-model');
+  assert.deepEqual(details.configured, { contextWindow: 8192, maxTokens: 1024, reasoning: false,
+    input: ['text', 'image'], cost: { input: 0, output: 1 }, sampling: { temperature: 0.3, topP: 0.8 } });
+  assert.doesNotMatch(JSON.stringify(await settingsExplorer.getOverview()), /fixture-secret|must-not-leak|apiKey|authorization/);
+  const malformed = structuredClone(modelConfig);
+  malformed.models.providers.llama.models.push({ id: 'local-model' });
+  const malformedNative = nativeConnection({ valid: true, config: malformed });
+  const malformedExplorer = createLlamaExplorer({ resolveConnection: async () => malformedNative, fetchImpl: async url =>
+    Response.json(url.endsWith('/models') ? { data: [{ id: 'local-model' }] } : {}) });
+  assert.equal((await malformedExplorer.getDetails('local-model')).modelSettingsError, 'duplicate_native_model');
   for (const host of ['127.0.0.1', '10.0.0.1', '172.16.0.1', '172.31.255.254', '192.168.1.1', '[::1]']) {
     assert.ok(await admitEndpoint('http://' + host + ':8080'));
     assert.ok(await admitEndpoint('http://' + host + ':8080', {

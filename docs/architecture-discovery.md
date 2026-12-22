@@ -89,9 +89,12 @@ Inference readiness is measured separately by the warmer, not by this read.
 
 Reads retain the demand-driven 60-second single-flight cache, four-second
 request/body deadline, one-MiB body bound and 512-model/slot limits. Redirects
-are rejected and credentials stay server-side. The details route returns only
-catalogue identity and explicit unknown metadata; it never calls a native
-model-information endpoint or exposes prompts/configuration.
+are rejected and credentials stay server-side. The details route includes
+catalogue identity, explicit unknown metadata and an allowlisted projection of
+per-model OpenClaw settings. These are configuration, not measured runtime
+settings. Invalid or ambiguous model settings are reported separately without
+blocking the served inventory. Prompts, credentials and arbitrary configuration
+are not exposed.
 
 Downloads, aliases, deletion, load/unload and GPU allocation are not provided
 by the OpenAI-compatible API. Their UI controls remain disabled and operation

@@ -296,7 +296,7 @@
   window.loadCommunication = async function () {
     const token = communicationGeneration;
     try {
-      communicationView = await import('/js/communication/index.js?v=39');
+      communicationView = await import('/js/communication/index.js?v=41');
       if (token !== communicationGeneration) return;
       communicationView.mountCommunicationSections({
         authenticated: window.SNFXAuthenticated === true,
@@ -2088,8 +2088,7 @@
     if (frostState.activeSurface?.startsWith('direct:')) {
       const id = frostState.activeSurface.slice(7);
       const destination = window.SNFXBoardProducts.destinations[id];
-      const board = window.SNFXExecutiveBoards.visibleBoards(data.boards || []).find(entry =>
-        entry.slug === destination?.slug && entry.visibility === 'private');
+      const board = window.SNFXBoardProducts.destinationBoard(id, window.SNFXExecutiveBoards.visibleBoards(data.boards || []));
       return board ? frostBoardCard(board, frostState.activeView, destination.label)
         : '<p role="status">' + escapeHtml(destination?.label || 'Board') + ' has not been published.</p>';
     }
@@ -2214,6 +2213,15 @@
 
   function frostSetTab(key, boardSlug, boardView, options) {
     frostPaintArchitectureActions();
+    const directSurface = options?.surface || frostState.activeSurface;
+    if (directSurface?.startsWith('direct:')) {
+      const destinationId = directSurface.slice(7);
+      const selected = window.SNFXBoardProducts.destinationBoard(destinationId,
+        window.SNFXExecutiveBoards.visibleBoards(frostState.data?.boards || []));
+      const destination = window.SNFXBoardProducts.destinations[destinationId];
+      boardSlug = selected?.slug || destination?.slug;
+      key = selected?.agent_key || destination?.role || key;
+    }
     const board = (frostState.data?.boards || []).find(entry => entry.slug === boardSlug);
     const surface = options?.surface || (frostState.activeSurface?.startsWith('direct:') ? frostState.activeSurface
       : frostState.activeSurface === 'social' && key === 'envoy' ? 'social' : ['nexus', 'nexus-life'].includes(key)
@@ -2487,12 +2495,13 @@
         return;
       }
       const boundAction = e.target.closest('[data-eb-action]');
-      if (boundAction && frostState.activeBoard) {
+      if (boundAction && (frostState.activeBoard || architecture || forge)) {
         e.preventDefault();
         const id = boundAction.dataset.ebAction;
-        frostSetTab(frostState.activeTab, frostState.activeBoard, 'executive');
+        if (!architecture && !forge) frostSetTab(frostState.activeTab, frostState.activeBoard, 'executive');
         const target = Array.from(container.querySelectorAll('[data-fcc-action-item]'))
-          .find(node => node.dataset.fccActionItem === id);
+          .find(node => node.dataset.fccActionItem === id
+            || node.dataset.fccActionBoard + ':' + node.dataset.fccActionItem === id);
         if (target) {
           let parent = target.parentElement;
           while (parent && parent !== container) {
@@ -2517,7 +2526,9 @@
       }
       const actionButton = e.target.closest('[data-fcc-action]');
       if (actionButton && (frostState.activeBoard || architecture || forge)) {
-        frostQueueBoardAction(actionButton);
+        void frostQueueBoardAction(actionButton).finally(() => {
+          if (architecture || forge) frostPaintArchitectureActions();
+        });
         return;
       }
       // Open a board from its index card or from the detail pager.
