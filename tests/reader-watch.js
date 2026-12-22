@@ -32,6 +32,9 @@ async function main() {
   const live = `ytInitialPlayerResponse = ${JSON.stringify({ videoDetails: { videoId: id, isLiveContent: true },
     playabilityStatus: { status: 'OK' }, microformat: { playerMicroformatRenderer: { liveBroadcastDetails: { isLiveNow: true } } } })};`;
   assert.equal(playerClassification(live, `https://www.youtube.com/watch?v=${id}`, id).broadcast, 'live');
+  const upcoming = `ytInitialPlayerResponse = ${JSON.stringify({ videoDetails: { videoId: id, isLiveContent: true },
+    playabilityStatus: { status: 'LIVE_STREAM_OFFLINE' } })};`;
+  assert.equal(playerClassification(upcoming, `https://www.youtube.com/watch?v=${id}`, id).broadcast, 'upcoming');
   assert.throws(() => normalizeSegments([{ category: 'sponsor', UUID: 'x', segment: [5, 1] }]), /invalid metadata/);
 
   const db = new PGlite();
@@ -112,7 +115,8 @@ async function headedCases() {
     connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
   const opener = async url => url.startsWith('https://www.youtube.com/shorts/')
     ? { url: `https://www.youtube.com/watch?v=${id}`, response: new Response(player({})), close: async () => {} }
-    : { response: new Response(JSON.stringify([{ category: 'sponsor', UUID: 'abc', segment: [2, 5] }])), close: async () => {} };
+    : { response: new Response(JSON.stringify([{ category: 'sponsor', UUID: 'abc', segment: [2, 5] },
+      { category: 'sponsor', UUID: 'outside', segment: [29, 100] }])), close: async () => {} };
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => { req.session = { username: 'alice' }; next(); });
@@ -162,16 +166,20 @@ async function headedCases() {
     }, video);
     await page.locator('summary').filter({ hasText: 'Skip segments' }).click();
     await page.locator('[data-watch-load-segments]').click();
-    await page.getByText('1 segments available.').waitFor();
+    await page.getByText('2 segments available.').waitFor();
     await iframe.locator('body').evaluate(() => parent.postMessage(JSON.stringify({ event: 'infoDelivery',
       info: { playerState: 1, currentTime: 3, duration: 30 } }), '*'));
     await page.getByText('Skipped sponsor.').waitFor();
     await page.locator('[data-watch-undo]').click();
+    await iframe.locator('body').evaluate(() => parent.postMessage(JSON.stringify({ event: 'infoDelivery',
+      info: { playerState: 1, currentTime: 29, duration: 30 } }), '*'));
+    await page.waitForFunction(() => document.querySelector('[data-watch-time]').textContent.startsWith('0:29'));
     await page.locator('[data-watch-speed]').selectOption('1.5');
     await page.locator('[data-watch-pause]').click();
     const commands = await iframe.locator('body').evaluate(() => window.commands);
     assert.ok(commands.some(command => command.func === 'seekTo' && command.args[0] === 5));
     assert.ok(commands.some(command => command.func === 'seekTo' && command.args[0] === 3));
+    assert.ok(!commands.some(command => command.func === 'seekTo' && command.args[0] === 100));
     assert.ok(commands.some(command => command.func === 'setPlaybackRate' && command.args[0] === 1.5));
     assert.ok(commands.some(command => command.func === 'pauseVideo'));
     await page.locator('[data-watch-info]').click();

@@ -234,7 +234,8 @@
       if (typeof data.info.duration === 'number' && Number.isFinite(data.info.duration)
           && data.info.duration >= 0 && data.info.duration <= 604800) duration = data.info.duration;
       updatePosition();
-      const segment = segments.find(item => !skipped.has(item.id) && currentTime >= item.start && currentTime < item.end);
+      const segment = segments.find(item => duration > 0 && item.end <= duration && !skipped.has(item.id)
+        && currentTime >= item.start && currentTime < item.end);
       if (segment) {
         undo = { time: currentTime, id: segment.id };
         skipped.add(segment.id);
