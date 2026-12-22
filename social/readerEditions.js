@@ -63,12 +63,14 @@ async function candidates(client, userId, today = {}, after = null, exclude = []
         CASE WHEN $9::boolean
           AND (COALESCE(e.published_at, e.created_at) AT TIME ZONE $10)::date BETWEEN $6::date - 6 AND $6::date
           AND cardinality(regexp_split_to_array(
-          BTRIM(COALESCE(NULLIF(e.full_content, ''), e.content)), '\\s+')) >= 1500 THEN 2 ELSE 0 END AS long_priority,
+          BTRIM(CASE WHEN f.fulltext_policy = 'rss_only' THEN e.content ELSE COALESCE(NULLIF(e.full_content, ''), e.content) END),
+          '\\s+')) >= 1500 THEN 2 ELSE 0 END AS long_priority,
         ROW_NUMBER() OVER (ORDER BY e.published_at DESC NULLS LAST, e.created_at DESC, e.id) AS global_rank,
         ROW_NUMBER() OVER (PARTITION BY f.id ORDER BY e.published_at DESC NULLS LAST, e.created_at DESC, e.id) AS feed_rank,
         COUNT(*) OVER (PARTITION BY f.id) AS feed_total, COUNT(*) OVER () AS total
       FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id LEFT JOIN stats s ON s.feed_id = f.id
-      WHERE f.user_id = $1 AND NOT e.is_read AND e.source_visibility = 'normal' AND f.kind = 'article' AND e.media_kind = 'article' AND e.audio_url = ''
+      WHERE f.user_id = $1 AND f.source_type = 'feed' AND NOT e.is_read
+        AND e.source_visibility = 'normal' AND f.kind = 'article' AND e.media_kind = 'article' AND e.audio_url = ''
         AND e.url !~* '^https?://(www\\.|m\\.|music\\.)?(youtube\\.com|youtu\\.be)/'
         AND NOT (f.id = ANY($2::uuid[])) AND NOT (f.folder = ANY($3::text[]))
         AND ($4::bigint IS NULL OR e.arrival_seq > $4)
@@ -84,7 +86,8 @@ async function candidates(client, userId, today = {}, after = null, exclude = []
     ), chosen AS (
       SELECT *, COUNT(*) OVER () AS eligible_count FROM ranked ORDER BY score DESC, id LIMIT 200
     )
-    SELECT chosen.*, e.title, e.url, e.content, e.full_content, e.image_url, e.published_at,
+    SELECT chosen.*, e.title, e.url, e.content,
+      CASE WHEN f.fulltext_policy = 'rss_only' THEN '' ELSE e.full_content END AS full_content, e.image_url, e.published_at,
       f.title AS feed_title, f.url AS feed_url FROM chosen
       JOIN reader_entries e ON e.id = chosen.id JOIN reader_feeds f ON f.id = e.feed_id
       ORDER BY chosen.score DESC, chosen.id`, [
@@ -161,10 +164,11 @@ async function readIssue(client, userId, issueId) {
 }
 
 async function entriesForIssue(client, userId, issue) {
-  const result = await client.query(`SELECT e.id, e.feed_id, e.title, e.url, e.content, e.full_content, e.audio_url,
+  const result = await client.query(`SELECT e.id, e.feed_id, e.title, e.url, e.content, e.full_content,
+      e.author_name, e.author_url, e.discussion_url, e.content_rich, e.full_content_rich, e.audio_url,
       e.audio_position, e.audio_revision, e.published_at, e.is_read, e.is_saved, e.progress,
       e.revision, e.reading_position AS position, e.position_updated_at, e.position_device,
-      e.image_url, (e.image_url <> '') AS has_image, f.title AS feed_title, f.folder, f.url AS feed_url
+      e.image_url, (e.image_url <> '') AS has_image, f.title AS feed_title, f.folder, f.url AS feed_url, f.fulltext_policy
     FROM unnest($2::uuid[]) WITH ORDINALITY AS item(id, position)
     JOIN reader_entries e ON e.id = item.id JOIN reader_feeds f ON f.id = e.feed_id
     WHERE f.user_id = $1 ORDER BY item.position`, [userId, issue.entry_ids]);
