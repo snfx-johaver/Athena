@@ -2697,7 +2697,39 @@
       el('[data-edition-sheet-choices]').innerHTML = '';
     }, { signal: listeners.signal });
     function visibleMenu(menu) {
-      if (!menu.getClientRects().length) return false;
+      const style = root.getComputedStyle(menu);
+      if (style.visibility !== 'visible' || menu.checkVisibility?.({ contentVisibilityAuto: true }) === false) return false;
+      let rects = [...menu.getClientRects()].map(rect => ({
+        left: Math.max(rect.left, 0), top: Math.max(rect.top, 0),
+        right: Math.min(rect.right, root.innerWidth), bottom: Math.min(rect.bottom, root.innerHeight),
+      })).filter(rect => rect.left < rect.right && rect.top < rect.bottom);
+      // Positioned descendants escape overflow clips until their containing block.
+      let escaping = ['fixed', 'absolute'].includes(style.position) ? style.position : null;
+      for (let element = menu; element && rects.length; element = element.parentElement) {
+        const computed = element === menu ? style : root.getComputedStyle(element);
+        if (Number(computed.opacity) === 0) return false;
+        if (element === menu) continue;
+        const containingBlock = computed.transform !== 'none' || computed.perspective !== 'none' ||
+          computed.filter !== 'none' || /\b(layout|paint|strict|content)\b/.test(computed.contain) ||
+          /\b(transform|perspective|filter)\b/.test(computed.willChange);
+        if (escaping && (containingBlock || (escaping === 'absolute' && computed.position !== 'static'))) escaping = null;
+        if (!escaping) {
+          const clipX = /^(auto|scroll|hidden|clip)$/.test(computed.overflowX);
+          const clipY = /^(auto|scroll|hidden|clip)$/.test(computed.overflowY);
+          if (clipX || clipY) {
+            const bounds = element.getBoundingClientRect();
+            const left = bounds.left + element.clientLeft, top = bounds.top + element.clientTop;
+            rects = rects.map(rect => ({
+              left: clipX ? Math.max(rect.left, left) : rect.left,
+              right: clipX ? Math.min(rect.right, left + element.clientWidth) : rect.right,
+              top: clipY ? Math.max(rect.top, top) : rect.top,
+              bottom: clipY ? Math.min(rect.bottom, top + element.clientHeight) : rect.bottom,
+            })).filter(rect => rect.left < rect.right && rect.top < rect.bottom);
+          }
+        }
+        if (!escaping && ['fixed', 'absolute'].includes(computed.position)) escaping = computed.position;
+      }
+      if (!rects.length) return false;
       for (let parent = menu.parentElement; parent;) {
         const closed = parent.closest('details:not([open])');
         if (!closed) break;
