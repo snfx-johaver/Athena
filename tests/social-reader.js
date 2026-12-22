@@ -124,6 +124,36 @@ async function main() {
     resolve: resolved, fetchImpl: async () => new Response('x'.repeat(2 * 1024 * 1024 + 1)),
   }), /too large/);
 
+  const migrationDb = new PGlite();
+  await migrationDb.exec(`CREATE FUNCTION uuid_generate_v4() RETURNS uuid LANGUAGE SQL AS 'SELECT gen_random_uuid()';
+    CREATE TABLE social_users (id uuid PRIMARY KEY, session_username text NOT NULL);
+    CREATE TABLE reader_books (id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+      user_id uuid NOT NULL REFERENCES social_users(id) ON DELETE CASCADE, title text NOT NULL,
+      chapters jsonb NOT NULL, chapter integer NOT NULL DEFAULT 0, progress real NOT NULL DEFAULT 0,
+      revision integer NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT NOW(),
+      updated_at timestamptz NOT NULL DEFAULT NOW());
+    CREATE TABLE reader_book_notes (id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+      book_id uuid NOT NULL REFERENCES reader_books(id) ON DELETE CASCADE, chapter integer NOT NULL,
+      progress real NOT NULL, quote text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT NOW());`);
+  const migrationOwner = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  await migrationDb.query('INSERT INTO social_users VALUES ($1, $2)', [migrationOwner, 'migration-owner']);
+  const migrationBook = (await migrationDb.query(`INSERT INTO reader_books (user_id, title, chapters)
+    VALUES ($1, 'Old book', '[]'::jsonb) RETURNING id`, [migrationOwner])).rows[0].id;
+  const oldNotes = (await migrationDb.query(`INSERT INTO reader_book_notes (book_id, chapter, progress, quote)
+    VALUES ($1, 0, 0, ''), ($1, 0, 0, 'selected text') RETURNING id, quote`, [migrationBook])).rows;
+  await migrationDb.exec(socialSchemaSection('READER'));
+  const migratedNotes = (await migrationDb.query(`SELECT id, quote, annotation_kind FROM reader_book_notes
+    ORDER BY quote`)).rows;
+  assert.deepEqual(migratedNotes.map(row => row.annotation_kind), ['bookmark', 'highlight'],
+    'legacy empty-quote bookmarks and quoted highlights keep their original kinds');
+  const legacyBookmarkId = oldNotes.find(row => row.quote === '').id;
+  await migrationDb.query("UPDATE reader_book_notes SET annotation_kind = 'note' WHERE id = $1", [legacyBookmarkId]);
+  await migrationDb.exec(socialSchemaSection('READER'));
+  assert.equal((await migrationDb.query('SELECT annotation_kind FROM reader_book_notes WHERE id = $1',
+    [legacyBookmarkId])).rows[0].annotation_kind, 'note',
+  'reapplying the schema preserves explicit annotation kinds');
+  await migrationDb.close();
+
   const db = new PGlite();
   await db.exec(`CREATE FUNCTION uuid_generate_v4() RETURNS uuid LANGUAGE SQL AS 'SELECT gen_random_uuid()';
     CREATE TABLE social_users (id uuid PRIMARY KEY, session_username text NOT NULL);`);
@@ -132,7 +162,8 @@ async function main() {
   const alice = '11111111-1111-4111-8111-111111111111';
   const bob = '22222222-2222-4222-8222-222222222222';
   await db.query('INSERT INTO social_users (id, session_username) VALUES ($1, $2), ($3, $4)', [alice, 'alice', bob, 'bob']);
-  const pool = { query: (...args) => db.query(...args),
+  const readerQueries = [];
+  const pool = { query: (...args) => { if (typeof args[0] === 'string') readerQueries.push(args[0]); return db.query(...args); },
     connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
   let identity = 'alice';
   let lastFeedUrl;
@@ -143,6 +174,7 @@ async function main() {
   let htmlRequests = 0, htmlClosed = 0, htmlType = 'text/html';
   let htmlBody = '<html><body><nav>Navigation</nav><article><h1>Full story</h1><p>Hello from publisher.</p><script>unsafe()</script></article></body></html>';
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=', 'base64');
+  const manyParagraphs = Array.from({ length: 250 }, () => '<p>needle repeat</p>').join('');
   const richEpub = zip([
     ['META-INF/container.xml', '<container><rootfiles><rootfile full-path="OEBPS/book.opf"/></rootfiles></container>'],
     ['OEBPS/book.opf', `<package><metadata><title>Rich Reading Fixture</title>
@@ -154,7 +186,8 @@ async function main() {
       <item id="imageOnly" href="image.xhtml" media-type="application/xhtml+xml"/>
       <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest>
       <spine><itemref idref="one"/><itemref idref="imageOnly"/></spine></package>`],
-    ['OEBPS/one.xhtml', '<html><body><h1>Rich text</h1><div><p>First 😀</p></div><p>red<br/>blue</p><p>Line\r\nbreak</p><img src="cover.png" alt="Cover"/></body></html>'],
+    ['OEBPS/one.xhtml', `<html><body><h1>Rich text</h1><div><p>First 😀</p></div><p>red<br/>blue</p><p>Line\r\nbreak</p>
+      <div><p>foo</p>foo</div><div><p>foo foo</p></div>${manyParagraphs}<img src="cover.png" alt="Cover"/></body></html>`],
     ['OEBPS/image.xhtml', '<html><body><img src="cover.png" alt="Only picture"/></body></html>'],
     ['OEBPS/cover.png', png],
     ['OEBPS/nav.xhtml', '<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Start</a></li><li><a href="image.xhtml">Illustration</a></li></ol></nav></body></html>'],
@@ -520,6 +553,11 @@ async function main() {
       { chapter: 0, progress: 0.6, revision: 1, position: bookPosition })).status, 409);
     assert.equal((await request(`/books/${book.id}/notes`, 'POST', { chapter: 0, progress: 0.5, quote: 'not in book' })).status, 400);
     const note = await (await request(`/books/${book.id}/notes`, 'POST', { chapter: 0, progress: 0.5, quote: 'Hello book.' })).json();
+    const legacyBookmarkResponse = await request(`/books/${book.id}/notes`, 'POST',
+      { chapter: 0, progress: 0.5, quote: '' });
+    assert.equal(legacyBookmarkResponse.status, 201);
+    assert.equal((await legacyBookmarkResponse.json()).kind, 'bookmark',
+      'anchor-free empty-quote legacy annotations remain bookmarks');
     const retryId = '33333333-3333-4333-8333-333333333333';
     const retryNote = { id: retryId, chapter: 0, progress: 0.5, quote: 'Hello book.' };
     assert.equal((await request(`/books/${book.id}/notes`, 'POST', retryNote)).status, 201);
@@ -547,6 +585,10 @@ async function main() {
     assert.match(richDetail.chapters[1].html, /data-epub-asset=/);
     assert.equal(richDetail.metadata.cover, richParsed.cover);
     assert.equal(richDetail.assets[0].url, richDetail.cover_url);
+    assert.equal(richDetail.cover_url, `/social/api/reader/books/${richBook.id}/assets/${richParsed.cover}`);
+    const directCoverResponse = await fetch(new URL(richDetail.cover_url, base));
+    assert.equal(directCoverResponse.status, 200, 'the advertised URL works without the API helper prefix');
+    assert.deepEqual(Buffer.from(await directCoverResponse.arrayBuffer()), png);
     assert.equal(Object.hasOwn(richDetail.metadata, 'toc'), false);
     assert.equal(richDetail.toc.length, 2);
     assert.doesNotMatch(richDetail.chapters[0].html, /\ssrc=|\shref=/, 'rendered markup never receives resource URLs');
@@ -580,19 +622,34 @@ async function main() {
     assert.equal((await request(`/books/${richBook.id}/progress`, 'POST',
       { chapter: 0, progress: 0, revision: 1, position: { ...richPosition, content_revision: 'stale' } })).status, 409);
     const richSearch = await (await request(`/books/${richBook.id}/search?q=redblue`)).json();
-    assert.equal(richSearch.matches[0].offset, 0);
-    assert.equal(richSearch.matches[0].paragraph_id.startsWith('epub:'), true);
-    assert.equal(richSearch.matches[0].end_offset, 7);
+    const richRootText = richDetail.chapters[0].reading_content.paragraphs.find(row => row.id === 'epub:0').text;
+    assert.equal(richSearch.matches[0].offset, richRootText.indexOf('redblue'));
+    assert.equal(richSearch.matches[0].paragraph_id, 'epub:0');
+    assert.equal(richSearch.matches[0].end_offset, richRootText.indexOf('redblue') + 7);
     const redParagraph = richDetail.chapters[0].html.match(/<p data-epub-paragraph="(\d+)">red<br[^>]*>blue<\/p>/);
     assert.ok(redParagraph);
-    assert.equal(richSearch.matches[0].paragraph_id, `epub:${redParagraph[1]}`,
-      'nested search hits bind to the innermost matching DOM paragraph');
+    assert.ok(richDetail.chapters[0].reading_content.paragraphs.some(row => row.id === `epub:${redParagraph[1]}`),
+      'nested paragraph records remain available for renderer selections');
     assert.equal(richParsed.chapters[0].text.includes('redblue'), false,
       'rich DOM text differs from the legacy plain-text extraction');
+    const fooSearch = await (await request(`/books/${richBook.id}/search?q=foo`)).json();
+    const expectedFooOffsets = [];
+    let fooOffset = richRootText.indexOf('foo');
+    while (fooOffset >= 0) {
+      expectedFooOffsets.push(fooOffset);
+      fooOffset = richRootText.indexOf('foo', fooOffset + 3);
+    }
+    assert.deepEqual(fooSearch.matches.map(match => match.offset), expectedFooOffsets,
+      'loose and nested repeated text each produce one exact whole-chapter hit');
+    assert.ok(fooSearch.matches.every(match => match.paragraph_id === 'epub:0'));
+    const manySearch = await (await request(`/books/${richBook.id}/search?q=needle&limit=100`)).json();
+    assert.equal(manySearch.matches.length, 100, 'search stops at the requested bound across many nested paragraphs');
+    assert.ok(manySearch.matches.every(match => match.paragraph_id === 'epub:0'));
     const annotationId = '55555555-5555-4555-8555-555555555555';
     const annotation = { id: annotationId, kind: 'highlight', chapter: 0, progress: 0.4,
       quote: 'redblue', body: 'Important note',
-      anchor: { paragraph_id: richSearch.matches[0].paragraph_id, start: 0, end: 7,
+      anchor: { paragraph_id: richSearch.matches[0].paragraph_id, start: richSearch.matches[0].offset,
+        end: richSearch.matches[0].end_offset,
         content_revision: richSearch.matches[0].content_revision } };
     assert.equal((await request(`/books/${richBook.id}/notes`, 'POST', annotation)).status, 201);
     assert.equal((await request(`/books/${richBook.id}/notes`, 'POST', annotation)).status, 200,
@@ -613,8 +670,17 @@ async function main() {
       { book_id: richBook.id })).status, 200);
     assert.equal((await request(`/books/collections/${collection.id}/books`, 'POST',
       { book_id: richBook.id })).status, 200, 'adding an existing membership is idempotent');
+    const collectionQueryStart = readerQueries.length;
     const collectionDetail = await (await request(`/books/collections/${collection.id}`)).json();
     assert.deepEqual(collectionDetail.books.map(row => row.id), [richBook.id]);
+    assert.equal(Object.hasOwn(collectionDetail.books[0], 'chapters'), false);
+    assert.equal(Object.hasOwn(collectionDetail.books[0].metadata, 'toc'), false);
+    const collectionListSql = readerQueries.slice(collectionQueryStart).find(query => query.includes('FROM reader_book_collection_items ci'));
+    assert.ok(collectionListSql);
+    const collectionProjection = collectionListSql.match(/SELECT([\s\S]*?)FROM reader_book_collection_items ci/)[1];
+    assert.match(collectionProjection, /jsonb_array_length\(b\.chapters\) AS chapter_count/i);
+    assert.match(collectionProjection, /b\.metadata - 'toc' AS metadata/i);
+    assert.doesNotMatch(collectionProjection, /(?:^|,)\s*b\.chapters\s*(?:,|$)/i);
     assert.equal((await (await request(`/books/${richBook.id}`)).json()).collections[0].id, collection.id);
     const collectionBooks = await request(`/books?collection_id=${collection.id}&sort=title`);
     assert.equal(collectionBooks.status, 200);
@@ -669,7 +735,18 @@ async function main() {
     assert.equal(coverResponse.headers.get('x-content-type-options'), 'nosniff');
     assert.match(coverResponse.headers.get('cache-control'), /private/);
     assert.deepEqual(Buffer.from(await coverResponse.arrayBuffer()), png);
-    const libraryJson = JSON.stringify(await (await request('/books')).json());
+    const libraryQueryStart = readerQueries.length;
+    const library = await (await request('/books')).json();
+    const libraryListSql = readerQueries.slice(libraryQueryStart).find(query => query.includes('FROM reader_books b WHERE'));
+    assert.ok(libraryListSql);
+    const libraryProjection = libraryListSql.match(/SELECT([\s\S]*?)FROM reader_books b/)[1];
+    assert.match(libraryProjection, /jsonb_array_length\(b\.chapters\) AS chapter_count/i);
+    assert.match(libraryProjection, /b\.metadata - 'toc' AS metadata/i);
+    assert.doesNotMatch(libraryProjection, /(?:^|,)\s*b\.chapters\s*(?:,|$)/i);
+    assert.ok(library.books.every(row => !Object.hasOwn(row, 'chapters') && !Object.hasOwn(row.metadata, 'toc')));
+    assert.equal(library.books.find(row => row.id === richBook.id).cover_url,
+      `/social/api/reader/books/${richBook.id}/assets/${richParsed.cover}`);
+    const libraryJson = JSON.stringify(library);
     assert.equal(libraryJson.includes(png.toString('base64')), false, 'library responses omit raw image bytes');
     identity = 'bob';
     assert.equal((await request(`/books/${richBook.id}/notes`)).status, 404);
