@@ -3815,6 +3815,7 @@
   }
 
   function decorateAdminAction(button) {
+    if (button.querySelector('svg:not(.admin-action-icon)')) return;
     const text = button.textContent.trim();
     const label = text.replace(/^[^\p{L}\p{N}]+/u, '').trim()
       || button.getAttribute('aria-label') || button.title;
@@ -3828,25 +3829,39 @@
     button.setAttribute('aria-label', button.dataset.adminActionName || label);
     button.title = button.getAttribute('aria-label');
     button.dataset.tooltip = button.title;
-    button.classList.add('module-icon-button', 'admin-icon-action');
     const icons = [
-      [/sav|apply|confirm|update credentials|use selected/i, 'M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8'],
-      [/remov|delet|clear|revok|disconnect|uninstall/i, 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6'],
-      [/cancel|close|hide|disable/i, 'm6 6 12 12M6 18 18 6'],
-      [/add|new|creat|generat|set up/i, 'M12 4v16M4 12h16'],
-      [/prev|back/i, 'm14 5-7 7 7 7'],
-      [/next|continue/i, 'm10 5 7 7-7 7'],
-      [/connect|pair|sign in|link|reauth/i, 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2'],
-      [/upload/i, 'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5'],
-      [/copy/i, 'M9 9h12v12H9zM15 9V3H3v12h6'],
-      [/test|check|validat/i, 'm5 12 4 4L19 6'],
-      [/preview|show/i, 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Zm7 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0'],
-      [/run|enable|use my|update$/i, 'm8 4 12 8-12 8Z'],
-      [/refresh|reload|load|rebuild|reconcil|retry|reset/i, 'M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 3M5 15a8 8 0 0 0 13 3'],
+      [/^(confirm|apply)\b/i, 'm5 12 4 4L19 6'],
+      [/^use (selected|image)\b/i, 'M5 12l4 4L19 6'],
+      [/^(sav|update credentials\b)/i, 'M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8'],
+      [/^(remov|delet|clear|revok|disconnect|uninstall)/i, 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6'],
+      [/^(cancel|close|hide)\b/i, 'm6 6 12 12M6 18 18 6'],
+      [/^disable\b/i, 'M9 5v14m6-14v14'],
+      [/^(add\b|new\b|creat|generat|set up\b)/i, 'M12 4v16M4 12h16'],
+      [/^(install|download)\b/i, 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4'],
+      [/^(details|information|help)\b/i, 'M12 11v6m0-10v.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0'],
+      [/^move\b.*\bup$/i, 'M12 19V5m-7 6 7-7 7 7'],
+      [/^move\b.*\bdown$/i, 'M12 5v14m7-6-7 7-7-7'],
+      [/^unpublish\b/i, 'M12 5v14m7-7-7 7-7-7'],
+      [/^publish\b/i, 'M12 16V4m-5 5 5-5 5 5M5 20h14'],
+      [/^edit\b/i, 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z'],
+      [/^(prev|previous|back)\b/i, 'm14 5-7 7 7 7'],
+      [/^(next|continue)\b/i, 'm10 5 7 7-7 7'],
+      [/^(connect|pair|sign in|link|reauthenticate)\b/i, 'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2'],
+      [/^upload\b/i, 'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5'],
+      [/^copy\b/i, 'M9 9h12v12H9zM15 9V3H3v12h6'],
+      [/^(test|check|validat)/i, 'm5 12 4 4L19 6'],
+      [/^(preview|show|read|view)\b/i, 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Zm7 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0'],
+      [/^(run|enable|use my)\b/i, 'm8 4 12 8-12 8Z'],
+      [/^(configure|settings|preferences)\b/i, 'M4 7h10m4 0h2M4 17h2m4 0h10M14 4v6M10 14v6'],
+      [/^(refresh|reload|load|rebuild|reconcil|retry|reset|updat)/i, 'M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 3M5 15a8 8 0 0 0 13 3'],
     ];
-    const path = icons.find(([pattern]) => pattern.test(label))?.[1]
-      || 'M4 7h10m4 0h2M4 17h2m4 0h10M14 4v6M10 14v6';
+    const path = icons.find(([pattern]) => pattern.test(label))?.[1];
     button.querySelector('.admin-action-icon')?.remove();
+    if (!path) {
+      button.classList.remove('module-icon-button', 'admin-icon-action');
+      return;
+    }
+    button.classList.add('module-icon-button', 'admin-icon-action');
     const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     icon.classList.add('admin-action-icon');
     for (const [name, value] of Object.entries({ viewBox: '0 0 24 24', fill: 'none',
