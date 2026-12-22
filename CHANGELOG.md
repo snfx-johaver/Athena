@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.135.1](https://github.com/snfx-johaver/Athena/compare/v5.135.0...v5.135.1) (2026-12-22)
+
+
+### Fixed
+
+* **reader:** keep mobile controls unobscured ([#926](https://github.com/snfx-johaver/Athena/issues/926)) ([39ffcd2](https://github.com/snfx-johaver/Athena/commit/39ffcd241f94fd3b73e62ae3bfccd22242c3b5b9))
+
 ## [5.135.0](https://github.com/snfx-johaver/Athena/compare/v5.134.0...v5.135.0) (2026-12-22)
 
 
