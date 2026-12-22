@@ -22,4 +22,10 @@ function validPosition(position, content) {
   return !(before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff);
 }
 
-module.exports = { readingContent, validPosition };
+function positionState(position, content) {
+  const present = position !== null && position !== undefined;
+  const valid = present && !!content && validPosition(position, content);
+  return { position: valid ? position : null, position_stale: present && !valid };
+}
+
+module.exports = { readingContent, validPosition, positionState };

@@ -13,7 +13,7 @@ const { convert } = require('html-to-text');
 const rateLimit = require('express-rate-limit');
 const { MAX_SOURCE_CHARS } = require('../lib/writingAssistant');
 const { MAX_ARCHIVE_BYTES, parseEpub } = require('./readerEpub');
-const { readingContent, validPosition } = require('./readerContent');
+const { readingContent, validPosition, positionState } = require('./readerContent');
 const { normalizeBrowserTaskUrl, isPrivateIp } = require('../lib/browserTaskUrl');
 
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -315,6 +315,10 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     preferences: { ...row.preferences, reading: { ...readingDefaults, ...row.preferences.reading } },
     revision: row.revision,
   });
+  const readingEntry = entry => {
+    const content = readingContent(entry.full_content || entry.content);
+    return { ...entry, reading_content: content, ...positionState(entry.position, content) };
+  };
   router.get('/preferences', handle(async (req, res) => {
     const user = await getUser(req.session);
     const result = await getPool().query('SELECT preferences, revision FROM reader_preferences WHERE user_id = $1', [user.id]);
@@ -357,7 +361,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
       WHERE f.user_id = $1 AND ($2 = '' OR position(lower($2) in lower(e.title || ' ' || e.content || ' ' || e.full_content)) > 0)
       ORDER BY e.published_at DESC NULLS LAST, e.created_at DESC LIMIT 200`, [user.id, search || '']);
-    res.json({ entries: result.rows.map(entry => ({ ...entry, reading_content: readingContent(entry.full_content || entry.content) })) });
+    res.json({ entries: result.rows.map(readingEntry) });
   }));
   async function snapshotEdition(userId, replace) {
     await getPool().query(`INSERT INTO reader_editions (user_id, edition_date, entry_ids)
@@ -373,7 +377,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       JOIN reader_entries e ON e.id = item.id JOIN reader_feeds f ON f.id = e.feed_id
       WHERE d.user_id = $1 AND d.edition_date = (NOW() AT TIME ZONE 'UTC')::date AND f.user_id = $1
       ORDER BY item.position`, [userId]);
-    return result.rows.map(entry => ({ ...entry, reading_content: readingContent(entry.full_content || entry.content) }));
+    return result.rows.map(readingEntry);
   }
   async function generateReaderText(source, instruction) {
     const ai = getAi();
@@ -513,10 +517,14 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       const content = extractArticle(Buffer.concat(chunks).toString('utf8'));
           controller.signal.throwIfAborted();
       const saved = await getPool().query(`UPDATE reader_entries e SET full_content = $3 FROM reader_feeds f
-        WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2 RETURNING e.full_content`,
+        WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2
+        RETURNING e.full_content, e.revision, e.reading_position AS position, e.position_updated_at, e.position_device`,
       [req.params.id, user.id, content]);
       if (!saved.rows.length) throw failure(404, 'Entry not found.');
-      res.json({ content: saved.rows[0].full_content });
+      const row = saved.rows[0];
+      const reading = readingContent(row.full_content);
+      res.json({ content: row.full_content, reading_content: reading, ...positionState(row.position, reading),
+        position_updated_at: row.position_updated_at, position_device: row.position_device, revision: row.revision });
     } finally {
       res.off('close', onClose);
       try {
@@ -745,7 +753,8 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     if (!result.rows.length) throw failure(404, 'Book not found.');
     const notes = await getPool().query('SELECT id, chapter, progress, quote, created_at FROM reader_book_notes WHERE book_id = $1 ORDER BY created_at', [req.params.id]);
     const book = result.rows[0];
-    res.json({ ...book, chapters: book.chapters.map(chapter => ({ ...chapter, reading_content: readingContent(chapter.text) })), notes: notes.rows });
+    const chapters = book.chapters.map(chapter => ({ ...chapter, reading_content: readingContent(chapter.text) }));
+    res.json({ ...book, chapters, ...positionState(book.position, chapters[book.chapter]?.reading_content), notes: notes.rows });
   }));
   router.post('/books/:id/progress', handle(async (req, res) => {
     const { chapter, progress, revision, position, device } = req.body || {};

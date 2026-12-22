@@ -46,6 +46,11 @@ positions use paragraph IDs and UTF-16 offsets, reject offsets inside surrogate
 pairs, and require the current content fingerprint and state revision. A
 legacy progress-only update clears its older anchor. These are plain-text
 anchors, not EPUB CFI or original EPUB styling.
+Story lists, editions and book details return `position: null` and
+`position_stale: true` when the stored anchor does not match the current
+content or its offsets are invalid; an absent anchor returns `null` and
+`false`. Publisher text extraction returns its new `reading_content` and the
+same position status, device, timestamp and state revision alongside `content`.
 
 `POST /social/api/reader/entries/read-batch` atomically updates up to 200
 owned stories by ID and revision. It returns an owner-bound, ten-minute undo

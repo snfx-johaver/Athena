@@ -272,6 +272,9 @@ async function main() {
     const article = await (await request(`/entries/${entry.id}/full-text`, 'POST')).json();
     assert.match(article.content, /Hello from publisher/);
     assert.doesNotMatch(article.content, /Navigation|unsafe/);
+    assert.equal(article.reading_content.revision, readingContent(article.content).revision);
+    assert.equal(article.position, null);
+    assert.equal(article.position_stale, false);
     htmlBody = '<html><body><p>No article markup</p></body></html>';
     assert.equal((await request(`/entries/${entry.id}/full-text`, 'POST')).status, 422);
     htmlType = 'application/json';
@@ -357,10 +360,26 @@ async function main() {
       { revision: positionedStory.revision, position: { ...storyPosition, content_revision: 'stale' } })).status, 409);
     assert.equal((await request(`/entries/${entry.id}/state`, 'POST',
       { revision: positionedStory.revision, position: { ...storyPosition, offset: 99999 } })).status, 400);
-    await db.query('UPDATE reader_entries SET full_content = $1 WHERE id = $2', ['A changed publisher article', entry.id]);
+    htmlBody = '<article><p>A changed publisher article</p></article>';
+    const extracted = await (await request(`/entries/${entry.id}/full-text`, 'POST')).json();
+    assert.equal(extracted.content, 'A changed publisher article');
+    assert.equal(extracted.reading_content.revision, readingContent(extracted.content).revision);
+    assert.notEqual(extracted.reading_content.revision, storyPosition.content_revision);
+    assert.equal(extracted.revision, positionedStory.revision);
+    assert.equal(extracted.position, null);
+    assert.equal(extracted.position_stale, true);
+    for (const route of ['/entries', '/edition']) {
+      const current = (await (await request(route)).json()).entries.find(row => row.id === entry.id);
+      assert.equal(current.position, null);
+      assert.equal(current.position_stale, true);
+      assert.equal(current.reading_content.revision, extracted.reading_content.revision);
+    }
     assert.equal((await request(`/entries/${entry.id}/state`, 'POST',
       { revision: positionedStory.revision, position: storyPosition })).status, 409);
     await db.query('UPDATE reader_entries SET full_content = $1 WHERE id = $2', [storyForPosition.full_content, entry.id]);
+    const restoredAnchor = (await (await request('/entries')).json()).entries.find(row => row.id === entry.id);
+    assert.deepEqual(restoredAnchor.position, storyPosition);
+    assert.equal(restoredAnchor.position_stale, false);
     const related = await (await request(`/entries/${entry.id}/related`, 'POST')).json();
     assert.equal(related.model, 'fixture-embedding');
     assert.equal(related.stories.length, 1);
@@ -439,6 +458,24 @@ async function main() {
       { chapter: 0, progress: 0.5, revision: 1, position: bookPosition, device: 'test device' });
     assert.equal(anchoredBook.status, 200);
     assert.deepEqual((await anchoredBook.json()).position, bookPosition);
+    let positionBook = await (await request(`/books/${book.id}`)).json();
+    assert.deepEqual(positionBook.position, bookPosition);
+    assert.equal(positionBook.position_stale, false);
+    await db.query('UPDATE reader_books SET reading_position = $2::jsonb WHERE id = $1',
+      [book.id, JSON.stringify({ ...bookPosition, offset: 99999 })]);
+    positionBook = await (await request(`/books/${book.id}`)).json();
+    assert.equal(positionBook.position, null);
+    assert.equal(positionBook.position_stale, true);
+    await db.query('UPDATE reader_books SET reading_position = $2::jsonb WHERE id = $1',
+      [book.id, JSON.stringify(bookPosition)]);
+    const changedChapters = parsedBook.chapters.map(chapter => ({ ...chapter, text: 'Changed book text' }));
+    await db.query('UPDATE reader_books SET chapters = $2::jsonb WHERE id = $1', [book.id, JSON.stringify(changedChapters)]);
+    positionBook = await (await request(`/books/${book.id}`)).json();
+    assert.equal(positionBook.position, null);
+    assert.equal(positionBook.position_stale, true);
+    assert.equal((await request(`/books/${book.id}/progress`, 'POST',
+      { chapter: 0, progress: 0.6, revision: 2, position: bookPosition })).status, 409);
+    await db.query('UPDATE reader_books SET chapters = $2::jsonb WHERE id = $1', [book.id, JSON.stringify(parsedBook.chapters)]);
     assert.equal((await request(`/books/${book.id}/progress`, 'POST',
       { chapter: 0, progress: 0.6, revision: 1, position: bookPosition })).status, 409);
     assert.equal((await request(`/books/${book.id}/notes`, 'POST', { chapter: 0, progress: 0.5, quote: 'not in book' })).status, 400);
