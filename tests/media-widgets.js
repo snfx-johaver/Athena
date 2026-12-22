@@ -87,6 +87,38 @@ test('personal playlists and saved albums use bounded native library operations,
     assert.equal(f.calls.length, 1);
   }
 });
+test('Spotify queue reads preserve three ordered episodes through native and HTTP projections without controlling playback', async () => {
+  const calls = [];
+  const queue = [1, 2, 3].map(number => ({ uri: 'spotify:episode:' + String(number).repeat(22),
+    name: 'Episode ' + number, type: 'track', show: 'Podcast', token: 'never-project' }));
+  let reading = { currently_playing: null, queue };
+  const client = createMediaClient({ run: async (binary, args) => {
+    calls.push({ binary, args });
+    return JSON.stringify(reading);
+  } });
+  const input = { provider: 'spotify', operation: 'queue' };
+  const result = projectMediaReceipt(await client.execute(input), input);
+  assert.deepEqual(result.items.map(item => [item.name, item.type]), [
+    ['Episode 1', 'episode'], ['Episode 2', 'episode'], ['Episode 3', 'episode'],
+  ]);
+  assert.equal(result.currentlyPlaying, null);
+  assert.doesNotMatch(JSON.stringify(result), /never-project/);
+  assert.deepEqual(calls, [{ binary: 'spogo', args: ['--engine', 'web', '--auth', 'oauth', '--no-input', '--json', 'queue', 'show'] }]);
+  for (const value of [
+    {}, { queue: null }, { queue: {} }, { queue: Array(101).fill(queue[0]) },
+    { queue: [{ uri: 'https://example.test/episode', name: 'Not a Spotify item' }] },
+    { queue: [null] }, { queue: [], currently_playing: { uri: queue[0].uri } },
+  ]) {
+    reading = value;
+    await assert.rejects(client.execute(input), /Invalid Spotify queue/);
+  }
+  reading = { queue: [], currently_playing: queue[0] };
+  assert.equal((await client.execute(input)).currentlyPlaying.type, 'episode');
+  for (const change of [{ provider: 'sonos' }, { deviceId: 'sonos:office' }, { action: 'next' }]) {
+    assert.throws(() => validateRequest({ ...input, ...change }));
+  }
+  assert.throws(() => projectMediaReceipt({ ...result, items: [{ ...result.items[0], type: 'track' }] }, input));
+});
 test('configured Google Cast uses native receiver authorization and direct verified volume without Home Assistant', async () => {
   const target = { id: '0123456789abcdef0123456789abcdef', name: 'Cast fixture',
     ip: '192.168.50.21', model: 'Nest Mini' };
@@ -427,7 +459,11 @@ test('HTTP music controls require authentication and reject body/route spoofing 
   app.use((req, _res, next) => { req.session = req.headers['x-test-auth'] ? { authenticated: true, username: 'fixture' } : {}; next(); });
   app.use('/api/frost/media', requireAuth, createMediaWidgetsRouter({
     connect: async () => ({ methods: ['snfx.media.execute'], stop() { stopped++; },
-      async request(method, input) { calls.push({ method, input }); return { provider: input.provider,
+      async request(method, input) {
+        calls.push({ method, input });
+        if (input.operation === 'queue') return { provider: 'spotify', operation: 'queue', checkedAt: new Date().toISOString(),
+          currentlyPlaying: null, items: [{ type: 'episode', uri: uri.replace(':album:', ':episode:'), name: 'Queued episode', detail: 'Podcast' }] };
+        return { provider: input.provider,
         operation: input.operation, devices: [], status: { playing: false, state: 'No active device',
           deviceId: '', title: '', artist: '', volume: null, muted: null },
         selectedDeviceId: '', checkedAt: new Date().toISOString() }; } }),
@@ -447,6 +483,13 @@ test('HTTP music controls require authentication and reject body/route spoofing 
     assert.equal((await request('/sonos/snapshot')).status, 200);
     assert.equal(calls.length, 1);
     assert.equal(stopped, 1);
+    assert.equal((await request('/spotify/queue', {}, false)).status, 401);
+    assert.equal((await request('/sonos/queue')).status, 400);
+    const queued = await request('/spotify/queue');
+    assert.equal(queued.status, 200);
+    assert.match(queued.headers.get('cache-control'), /no-store/);
+    assert.equal((await queued.json()).items[0].name, 'Queued episode');
+    assert.deepEqual(calls.at(-1), { method: 'snfx.media.execute', input: { provider: 'spotify', operation: 'queue' } });
     const serverSource = read('server.js');
     assert.match(serverSource, /app\.use\('\/api\/frost\/media', requireAuth, verifyCsrfUnsafe/);
     const plugin = read('integrations/openclaw/snfx-media/index.mjs');
@@ -751,5 +794,72 @@ test('real Spotify widget loads playlists by default and applies slider changes 
     widget.stop();
     if (previousWindow === undefined) delete global.window;
     else global.window = previousWindow;
+  }
+});
+test('Reader shares Sonos controls and refreshes the real Spotify queue, never confusing unavailable with empty', async () => {
+  const { createMediaWidget } = await import('data:text/javascript;base64,' + Buffer.from(read('public/js/frost/mediaWidgets.js')).toString('base64'));
+  const previousWindow = global.window;
+  global.window = { SNFXTime: require('../public/utils/siteTime') };
+  const calls = [];
+  let queueFailed = false, snapshotFailed = false;
+  let queue = [1, 2, 3].map(number => ({ name: 'Queued episode ' + number, detail: 'Podcast', type: 'episode',
+    uri: 'spotify:episode:' + String(number).repeat(22) }));
+  let release;
+  let pending;
+  const widget = createMediaWidget('spotify', { reader: true,
+    document: { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag) },
+    fetch: async (url, init) => {
+      const operation = url.split('/').at(-1), body = JSON.parse(init.body);
+      calls.push({ operation, body });
+      if (operation === 'queue' && pending) await pending;
+      if (operation === 'queue' && queueFailed || operation === 'snapshot' && snapshotFailed) {
+        return new Response(JSON.stringify({ message: 'Planted native failure' }), { status: 502 });
+      }
+      return Response.json(operation === 'queue' ? { provider: 'spotify', operation,
+        currentlyPlaying: null, items: queue } : operation === 'library'
+        ? { provider: 'spotify', operation, items: [], nextOffset: null }
+        : { provider: 'spotify', operation, devices: [{ id: 'sonos:office', name: 'Office', kind: 'sonos',
+          active: true, restricted: false, volume: 20 }], selectedDeviceId: 'sonos:office',
+          status: { playing: false, state: 'Paused', title: 'Episode', volume: 20, muted: false },
+          checkedAt: new Date().toISOString(), accepted: operation === 'control' });
+    } });
+  const panel = widget.element;
+  try {
+    widget.start(); await settle();
+    assert.deepEqual(calls.map(call => call.operation), ['snapshot', 'queue', 'library']);
+    assert.equal(panel.querySelectorAll('select')[0].value, 'sonos:office');
+    assert.equal(panel.querySelectorAll('select')[1].value, 'episode');
+    assert.equal(panel.querySelectorAll('.frost-media-library-body')[0].hidden, false);
+    const items = panel.querySelectorAll('ol')[0];
+    assert.deepEqual(items.children.map(row => row.children[0].children[0].textContent),
+      ['Queued episode 1', 'Queued episode 2', 'Queued episode 3']);
+    const refresh = panel.querySelectorAll('button').find(button => button.title === 'Refresh playback, devices and Spotify queue');
+    assert(refresh && !refresh.disabled);
+    const volume = panel.querySelectorAll('input')[0];
+    volume.value = '32'; volume.fire('change'); await settle();
+    assert.deepEqual(calls.find(call => call.operation === 'control').body,
+      { action: 'volume', deviceId: 'sonos:office', value: 32 });
+    queue = [queue[0]];
+    refresh.fire('click'); await settle();
+    assert.equal(items.children.length, 1);
+    queueFailed = true;
+    await widget.refresh();
+    assert.equal(items.children.length, 0);
+    assert(panel.querySelectorAll('.frost-media-help').some(node => /Spotify queue unavailable: Planted native failure/.test(node.textContent)));
+    assert.equal(refresh.disabled, false);
+    queueFailed = false; snapshotFailed = true;
+    await widget.refresh();
+    assert.equal(items.children.length, 1, 'Spotify queue stays readable when a Sonos snapshot fails');
+    assert(calls.filter(call => call.operation === 'control').every(call => call.body.action === 'volume'),
+      'refresh never starts playback or changes either queue');
+    snapshotFailed = false;
+    pending = new Promise(resolve => { release = resolve; });
+    const refreshing = widget.refresh(); await settle();
+    widget.clear(); release(); await refreshing;
+    assert.equal(items.children.length, 0, 'a late queue result cannot reappear after logout or unmount');
+    assert.equal(refresh.disabled, true);
+  } finally {
+    release?.(); widget.clear();
+    if (previousWindow === undefined) delete global.window; else global.window = previousWindow;
   }
 });

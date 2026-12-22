@@ -10,7 +10,8 @@ export function createMediaWidget(provider, options = {}) {
   const panel = node('section', 'frost-cc-panel frost-media-widget');
   panel.dataset.provider = provider;
   panel.dataset.widgetDetachable = 'true';
-  const title = node('h2', 'frost-cc-title', provider === 'spotify' ? 'Spotify' : 'Sonos');
+  const reader = provider === 'spotify' && options.reader === true;
+  const title = node(reader ? 'h4' : 'h2', 'frost-cc-title', reader ? 'Spotify & Sonos' : provider === 'spotify' ? 'Spotify' : 'Sonos');
   const content = node('div', 'frost-media-content');
   const message = node('p', 'frost-media-message', 'Open the widget to connect to native music controls.');
   message.setAttribute('role', 'status');
@@ -123,11 +124,25 @@ export function createMediaWidget(provider, options = {}) {
     transferSourceId ? { sourceDeviceId: transferSourceId } : {}), transport);
   const deviceRow = node('div', 'frost-media-device-row');
   deviceRow.appendChild(deviceLabel);
-  button('Refresh devices', 'refresh', () => void load(), deviceRow);
+  button(reader ? 'Refresh playback, devices and Spotify queue' : 'Refresh devices', 'refresh', () => void load(), deviceRow);
   button(helpText, 'info', () => {}, deviceRow);
   content.append(now, artworkMessage, transport, volumeRow, deviceRow, message);
   panel.append(title, content);
 
+  let queueItems;
+  let queueMessage;
+  if (reader) {
+    const queue = node('section', 'frost-media-queue');
+    const heading = node('h5', '', 'Spotify up next');
+    const help = node('p', 'frost-media-help', 'Your Spotify account queue, separate from Reader feed episodes and Sonos queues. '
+      + 'Moving the current item to Sonos does not move this queue.');
+    queueMessage = node('p', 'frost-media-help', 'Spotify queue has not been refreshed.');
+    queueMessage.setAttribute('role', 'status');
+    queueItems = node('ol', 'frost-media-results');
+    queueItems.setAttribute('aria-label', 'Spotify up next');
+    queue.append(heading, help, queueMessage, queueItems);
+    content.appendChild(queue);
+  }
   let query;
   let type;
   let results;
@@ -143,9 +158,9 @@ export function createMediaWidget(provider, options = {}) {
   if (provider === 'spotify') {
     const libraryTabs = node('div', 'frost-media-library-tabs');
     const libraryBody = node('div', 'frost-media-library-body');
-    let minimized = true;
+    let minimized = !reader;
     libraryBody.hidden = minimized;
-    const minimize = button('Expand music library', 'expand', () => {
+    const minimize = button(reader ? 'Minimize music library' : 'Expand music library', reader ? 'minimize' : 'expand', () => {
       minimized = !minimized;
       libraryBody.hidden = minimized;
       const label = minimized ? 'Expand music library' : 'Minimize music library';
@@ -154,7 +169,7 @@ export function createMediaWidget(provider, options = {}) {
       minimize.setAttribute('aria-expanded', String(!minimized));
       minimize.replaceChildren(icon(minimized ? 'expand' : 'minimize'));
     });
-    minimize.setAttribute('aria-expanded', 'false');
+    minimize.setAttribute('aria-expanded', String(!minimized));
     for (const [value, label] of [['playlist', 'My playlists'], ['album', 'Saved albums']]) {
       const tab = button(label, value, () => void library(value, false), libraryTabs);
       tab.dataset.libraryType = value;
@@ -181,6 +196,7 @@ export function createMediaWidget(provider, options = {}) {
       option.value = value;
       type.appendChild(option);
     }
+    if (reader) type.value = 'episode';
     typeLabel.appendChild(type);
     searchButton = button('Search', 'search', () => {}, form);
     searchButton.type = 'submit';
@@ -314,9 +330,16 @@ export function createMediaWidget(provider, options = {}) {
   }
   function load() {
     return run('snapshot', async current => {
-      const data = await request('snapshot', devices.value ? { deviceId: devices.value } : {});
+      let playbackError;
+      try {
+        const data = await request('snapshot', devices.value ? { deviceId: devices.value } : {});
+        if (current !== generation) return;
+        render(data);
+      } catch (error) { playbackError = error; }
       if (current !== generation) return;
-      render(data);
+      if (reader) await loadQueue(current);
+      if (current !== generation) return;
+      if (playbackError) throw playbackError;
       if (provider === 'spotify' && !libraryLoaded) {
         const collection = await request('library', { type: browseType, offset: 0 });
         if (current !== generation) return;
@@ -324,6 +347,28 @@ export function createMediaWidget(provider, options = {}) {
         libraryLoaded = true;
       }
     });
+  }
+  async function loadQueue(current) {
+    queueMessage.textContent = 'Refreshing Spotify queue...';
+    try {
+      const data = await request('queue', {});
+      if (current !== generation) return;
+      if (!Array.isArray(data.items) || data.items.length > 100) throw new Error('Invalid Spotify queue');
+      queueItems.replaceChildren();
+      for (const item of data.items) {
+        const row = node('li', 'frost-media-result');
+        const label = node('div');
+        label.append(node('strong', '', item.name), node('span', '', item.detail || item.type));
+        row.appendChild(label);
+        queueItems.appendChild(row);
+      }
+      queueMessage.textContent = (data.currentlyPlaying ? 'Currently playing on Spotify: ' + data.currentlyPlaying.name + '. ' : '')
+        + (data.items.length ? `${data.items.length} upcoming items.` : 'No upcoming items in the Spotify queue.');
+    } catch (error) {
+      if (current !== generation) return;
+      queueItems.replaceChildren();
+      queueMessage.textContent = 'Spotify queue unavailable: ' + error.message;
+    }
   }
   function control(action, values = {}) {
     const deviceId = devices.value;
@@ -334,6 +379,7 @@ export function createMediaWidget(provider, options = {}) {
       if (current === generation) {
         render(data);
         if (action === 'transfer') transferSourceId = '';
+        if (reader) await loadQueue(current);
       }
     });
   }
@@ -405,6 +451,8 @@ export function createMediaWidget(provider, options = {}) {
     snapshot = null;
     devices.replaceChildren();
     results?.replaceChildren();
+    queueItems?.replaceChildren();
+    if (queueMessage) queueMessage.textContent = 'Spotify queue has not been refreshed.';
     lastSearch = null;
     nextOffset = null;
     libraryLoaded = false;

@@ -19,7 +19,8 @@
     const listeners = new AbortController();
     const accountScope = root.SNFXAccountScope;
     let feeds = [], entries = [], edition = [], books = [], episodes = [], book = null, selected = null, busy = false;
-    let view = 'today', page = 0, search = '', watchLater = false, aiResult = null, relatedResult = null, spotifyItems = [], spotifyDevices = [], speech = null;
+    let view = 'today', page = 0, search = '', watchLater = false, aiResult = null, relatedResult = null, speech = null;
+    let music = null, musicLoading = null;
     let playing = null, audioSave = Promise.resolve(), lastAudioSave = 0, ignoredPauses = 0;
     host.innerHTML = `<div class="reader-frame">
       <aside class="reader-pane"><div class="reader-brand">Reader <span>your quiet corner</span></div>
@@ -42,6 +43,7 @@
         <h3 data-heading>Today</h3></div><div class="reader-actions" data-reading-actions><button type="button" data-digest>AI digest</button>
           <button type="button" data-edition-refresh>Refresh today</button>
           <button type="button" data-refresh>Refresh feeds</button></div>
+          <button type="button" data-listen-refresh hidden>Refresh listening</button>
           <button type="button" data-speech-stop hidden>Stop reading aloud</button></header>
         <form class="reader-search" data-search><label for="reader-search">Search stories</label>
           <input id="reader-search" type="search" maxlength="200"><button type="submit">Search</button></form>
@@ -52,16 +54,10 @@
         <div><div class="reader-list" data-entries></div><div class="reader-pages">
           <button type="button" data-previous>Previous</button><span data-page></span><button type="button" data-next>Next</button>
         </div></div><article class="reader-story" data-story><p>Choose a story to start reading.</p></article></div>
-        <section data-listen hidden><h4>Podcast queue</h4>
-          <p>Queue audio episodes from your subscribed feeds. Playback position is saved while listening.</p>
+        <section data-listen hidden><div class="reader-music" data-music></div><h4>Reader feed episode queue</h4>
+          <p>Audio from your subscribed feeds plays in this browser. This is separate from your Spotify queue. Playback position is saved while listening.</p>
           <audio controls preload="none" data-podcast-player></audio><div data-podcast-queue></div>
-          <h4>Spotify</h4><p>Search your existing Spotify connection. Playback uses a selected Spotify-compatible device; Spotify downloads are not available here.</p>
-          <form data-spotify-search><label>Search podcasts <input type="search" data-spotify-query maxlength="200" required></label>
-            <label>Type <select data-spotify-type><option value="show">Shows</option><option value="episode">Episodes</option></select></label>
-            <button type="submit">Search Spotify</button></form>
-          <div class="reader-actions"><button type="button" data-devices>Load playback devices</button>
-            <label>Playback device <select data-device><option value="">Choose a device</option></select></label></div>
-          <div data-spotify-results></div></section>
+          <p>Spotify downloads are not available here.</p></section>
         <section data-books hidden><p>Import an unencrypted EPUB up to 3 MiB. Text is extracted for safe reading; original layout and DRM are not supported.</p>
           <label>Upload EPUB <input type="file" data-book-upload accept=".epub,application/epub+zip"></label>
           <div class="reader-books-layout"><div data-book-list></div><article data-book></article></div></section></div></div>`;
@@ -134,17 +130,17 @@
       await load();
       return completed ? `${completed} offline changes synced.` : 'No offline changes to sync.';
     }
-    async function spotifyRequest(operation, body) {
-      const response = await fetch('/api/frost/media/spotify/' + operation, {
-        method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: listeners.signal,
-        headers: { 'Content-Type': 'application/json',
-          'X-CSRF-Token': await root.snfxRefreshCsrfToken?.() || root.snfxCsrfToken?.() || '' },
-        body: JSON.stringify(body),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.message || 'Spotify request failed.');
-      if (result.provider !== 'spotify' || result.operation !== operation) throw new Error('Invalid Spotify response.');
-      return result;
+    async function ensureMusic() {
+      if (!music && !musicLoading) musicLoading = (async () => {
+        const { createMediaWidget } = await import('/js/frost/mediaWidgets.js?v=9');
+        if (listeners.signal.aborted) return;
+        music = createMediaWidget('spotify', { reader: true });
+        el('[data-music]').replaceChildren(music.element);
+      })();
+      try {
+        await musicLoading;
+        if (!listeners.signal.aborted && view === 'listen') music?.start();
+      } finally { musicLoading = null; }
     }
     function stopSpeech() {
       if (!speech) return;
@@ -269,24 +265,17 @@
       el('[data-search]').hidden = listening || readingBooks;
       el('[data-reading-actions]').hidden = listening || readingBooks;
       el('[data-listen]').hidden = !listening;
+      el('[data-listen-refresh]').hidden = !listening;
       el('[data-books]').hidden = !readingBooks;
       el('[data-youtube]').hidden = view !== 'watch';
       el('[data-watch-later]').hidden = view !== 'watch';
       el('[data-watch-later]').textContent = watchLater ? 'Show all videos' : 'Show watch later';
       el('[data-watch-later]').setAttribute('aria-pressed', String(watchLater));
-      el('[data-spotify-results]').innerHTML = spotifyItems.map(item =>
-        `<div class="reader-spotify-item"><div><strong>${escape(item.name)}</strong><p>${escape(item.detail || item.type)}</p></div>
-          <button type="button" data-spotify-play="${escape(item.uri)}">Play on device</button></div>`).join('');
       el('[data-podcast-queue]').innerHTML = episodes.length ? episodes.map(item =>
         `<div class="reader-spotify-item"><div><strong>${escape(item.title)}</strong><p>${escape(item.feed_title)}</p></div>
           <button type="button" data-podcast-play="${escape(item.id)}">Play</button>
           <button type="button" data-podcast-remove="${escape(item.id)}">Remove</button></div>`).join('')
         : '<p class="reader-muted">No podcast episodes queued.</p>';
-      const device = el('[data-device]');
-      const chosenDevice = device.value;
-      device.innerHTML = '<option value="">Choose a device</option>' + spotifyDevices.map(item =>
-        `<option value="${escape(item.id)}"${item.restricted ? ' disabled' : ''}>${escape(item.name)}</option>`).join('');
-      if (spotifyDevices.some(item => item.id === chosenDevice && !item.restricted)) device.value = chosenDevice;
       el('[data-book-list]').innerHTML = books.length ? books.map(row =>
         `<button type="button" class="reader-entry${book?.id === row.id ? ' is-selected' : ''}" data-open-book="${escape(row.id)}">
           <strong>${escape(row.title)}</strong><span>Chapter ${row.chapter + 1}</span></button>`).join('')
@@ -394,19 +383,6 @@
       void act(load);
     }, { signal: listeners.signal });
     host.addEventListener('submit', event => {
-      if (!event.target.matches('[data-spotify-search]')) return;
-      event.preventDefault();
-      void act(async () => {
-        const type = el('[data-spotify-type]').value;
-        const query = el('[data-spotify-query]').value.trim();
-        const result = await spotifyRequest('search', { type, query, offset: 0 });
-        if (!Array.isArray(result.items)) throw new Error('Invalid Spotify results.');
-        spotifyItems = result.items;
-        render();
-        return result.unavailableCount ? `${result.unavailableCount} unavailable results skipped.` : '';
-      });
-    }, { signal: listeners.signal });
-    host.addEventListener('submit', event => {
       if (!event.target.matches('[data-youtube]')) return;
       event.preventDefault();
       void act(async () => {
@@ -472,7 +448,6 @@
       const save = event.target.closest('[data-save]');
       const viewButton = event.target.closest('[data-view]');
       const aiButton = event.target.closest('[data-ai]');
-      const play = event.target.closest('[data-spotify-play]');
       const videoButton = event.target.closest('[data-watch-play]');
       const openBook = event.target.closest('[data-open-book]');
       const openNote = event.target.closest('[data-open-note]');
@@ -531,7 +506,18 @@
         await root.SNFXReaderOffline.save(accountScope, 'book', book);
         return 'Book saved for offline reading.';
       });
-      if (viewButton) { view = viewButton.dataset.view; page = 0; render(); }
+      if (viewButton) {
+        view = viewButton.dataset.view; page = 0; render();
+        if (view === 'listen') void ensureMusic().catch(error => {
+          if (!listeners.signal.aborted) el('[data-status]').textContent = 'Music controls unavailable: ' + error.message;
+        });
+        else music?.stop();
+      }
+      if (event.target.closest('[data-listen-refresh]')) void act(async () => {
+        await load();
+        await ensureMusic();
+        await music?.refresh();
+      });
       if (event.target.closest('[data-watch-later]')) { watchLater = !watchLater; page = 0; render(); }
       if (event.target.closest('[data-previous]')) { page--; render(); }
       if (event.target.closest('[data-next]')) { page++; render(); }
@@ -571,21 +557,6 @@
         await request('/books/' + encodeURIComponent(book.id) + '/notes/' + encodeURIComponent(deleteNote.dataset.deleteNote), 'DELETE');
         book.notes = book.notes.filter(item => item.id !== deleteNote.dataset.deleteNote);
         render();
-      });
-      if (event.target.closest('[data-devices]')) void act(async () => {
-        const result = await spotifyRequest('snapshot', {});
-        if (!Array.isArray(result.devices)) throw new Error('Invalid Spotify device list.');
-        spotifyDevices = result.devices;
-        render();
-        if (result.selectedDeviceId) el('[data-device]').value = result.selectedDeviceId;
-        if (!spotifyDevices.length) return 'No playback devices are available.';
-      });
-      if (play) void act(async () => {
-        const deviceId = el('[data-device]').value;
-        if (!deviceId) throw new Error('Choose a playback device first.');
-        const result = await spotifyRequest('control', { action: 'play', deviceId, uri: play.dataset.spotifyPlay });
-        if (result.accepted !== true) throw new Error('Spotify did not confirm the playback request.');
-        return 'Playback requested on the selected device.';
       });
       if (videoButton) {
         const id = videoButton.dataset.watchPlay;
@@ -713,7 +684,7 @@
     player.addEventListener('error', () => {
       if (playing && !listeners.signal.aborted) el('[data-status]').textContent = 'Podcast playback failed.';
     }, { signal: listeners.signal });
-    mounted = { host, stop() { stopSpeech(); player.pause(); listeners.abort(); host.replaceChildren(); } };
+    mounted = { host, stop() { stopSpeech(); music?.clear(); player.pause(); listeners.abort(); host.replaceChildren(); } };
     void act(load);
   }
   root.SNFXSocialReader = { mount, stop() { mounted?.stop(); mounted = null; } };
