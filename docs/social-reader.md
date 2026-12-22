@@ -192,6 +192,9 @@ to the server query; results can move between windows when stories change.
 Saved searches retain the query text, not the filter controls: use query tokens
 to retain those scopes. Selected stories can be marked read or unread together
 and undone using the server receipt; these bulk actions require a connection.
+For unquoted searches without filter tokens, Reader also previews up to five
+matching source titles and book metadata matches. These use text matching, not
+the story index; the Books library provides its own search and pagination.
 Save-for-later and podcast-queue bulk operations also use revision-checked,
 ten-minute undo receipts. Queue operations accept audio entries only and fail
 atomically if the queue or story state changed; the Reader queue is separate

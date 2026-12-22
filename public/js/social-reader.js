@@ -22,6 +22,7 @@
     let feeds = [], entries = [], edition = [], books = [], episodes = [], newEpisodes = null, queueRevision = null, book = null, selected = null, busy = false;
     let view = 'today', page = 0, search = '', watchLater = false, aiResult = null, relatedResult = null, speech = null;
     let discovery = [], savedViews = [], resultTotal = 0, resultOffset = 0, sourceDetails = null, savedViewId = null, viewLayouts = {};
+    let matchingSources = [], matchingBooks = [], moreBooks = false, bookSearchError = '';
     const selectedEntries = new Set();
     let filters = { feed_id: '', folder: '', kind: '', read: '', saved: '' };
     const resultLimit = 60;
@@ -101,6 +102,7 @@
           <input type="text" data-channel placeholder="UC…" maxlength="24" required></label><button type="submit">Subscribe</button></form>
         <button type="button" data-watch-later hidden>Show watch later</button>
         <p data-status role="status" aria-live="polite"></p><div class="reader-layout" data-reading tabindex="0" aria-label="Reader content">
+        <section class="reader-search-extras" data-search-extras hidden></section>
         <div class="reader-list" data-entries></div><article class="reader-story" data-story hidden></article></div>
         <section data-listen hidden><div class="reader-music" data-music></div><h4>Reader feed episode queue</h4>
           <p>Audio from your subscribed feeds plays in this browser. This is separate from your Spotify queue. Playback position is saved while listening.</p>
@@ -821,6 +823,14 @@
       const layoutKey = view === 'saved' ? 'saved' : savedViewId ? 'view:' + savedViewId : 'all';
       const display = viewLayouts[layoutKey] || { list: 'cards', reader: 'paged' };
       const filteredList = listView && !selected;
+      el('[data-search-extras]').hidden = !filteredList || !search || (!matchingSources.length && !matchingBooks.length && !bookSearchError);
+      el('[data-search-extras]').innerHTML = `${matchingSources.length ? `<div><h4>Matching sources</h4>
+        ${matchingSources.map(feed => `<button type="button" data-scope-feed="${escape(feed.id)}">${escape(feed.title)}</button>`).join('')}</div>` : ''}
+        ${matchingBooks.length ? `<div><h4>Matching books</h4>
+        ${matchingBooks.map(item => `<button type="button" data-search-book="${escape(item.id)}">${escape(item.title)}</button>`).join('')}
+        ${moreBooks ? '<button type="button" data-view="books">More in Books</button>' : ''}</div>` : ''}
+        ${bookSearchError ? `<p role="status">Book search unavailable: ${escape(bookSearchError)}</p>` : ''}
+        <p>Source titles and book metadata use text matching; story filters apply to stories.</p>`;
       el('[data-list-tools]').hidden = !listView;
       el('[data-display-options]').hidden = !listView;
       el('[data-display-options] [name="list"]').value = display.list;
@@ -1047,12 +1057,17 @@
         params.set('limit', String(resultLimit));
         params.set('offset', String(resultOffset));
       }
-      const [feedResult, entryResult, editionResult, bookResult, podcastResult, newResult, sweepResult, viewResult] = await Promise.all([
+      const includeNames = listView && view !== 'saved' && search && !/[:"]/.test(search);
+      const [feedResult, entryResult, editionResult, bookResult, podcastResult, newResult, sweepResult, viewResult, bookSearch] = await Promise.all([
         request('/feeds'), request('/entries' + (params.size ? '?' + params : '')),
         request('/edition'), request('/books'), request('/podcasts/queue'),
         request('/podcasts/new').catch(error => { if (error.status === 404) return null; throw error; }),
-        request('/podcasts/new/sweep').catch(error => { if (error.status === 404) return null; throw error; }), request('/views')]);
+        request('/podcasts/new/sweep').catch(error => { if (error.status === 404) return null; throw error; }), request('/views'),
+        includeNames ? request('/books?' + new URLSearchParams({ search, limit: '5' }))
+          .catch(error => ({ error: error.message })) : null]);
       feeds = feedResult.feeds; entries = entryResult.entries; edition = editionResult.entries; books = bookResult.books;
+      matchingSources = includeNames ? feeds.filter(feed => feed.title.toLowerCase().includes(search.toLowerCase())).slice(0, 5) : [];
+      matchingBooks = bookSearch?.books || []; moreBooks = Boolean(bookSearch?.next_offset); bookSearchError = bookSearch?.error || '';
       savedViews = viewResult.views; resultTotal = entryResult.total ?? entries.length;
       editionMetadata = editionResult.edition || null;
       if (preferencesAvailable === null) {
@@ -1084,6 +1099,7 @@
     async function refreshList() {
       entries = [];
       resultTotal = 0;
+      matchingSources = []; matchingBooks = []; moreBooks = false; bookSearchError = '';
       selectedEntries.clear();
       render();
       await load();
@@ -1578,6 +1594,13 @@
       const scopeFolder = event.target.closest('[data-scope-folder]');
       const renameFolder = event.target.closest('[data-rename-folder]');
       const sourceOpen = event.target.closest('[data-source-details-open]');
+      const searchBook = event.target.closest('[data-search-book]');
+      if (searchBook) void act(async () => {
+        stopSpeech();
+        book = await request('/books/' + encodeURIComponent(searchBook.dataset.searchBook));
+        bookMatches = []; view = 'books'; selected = null; savedViewId = null;
+        render();
+      });
       if (sourceOpen) void act(async () => {
         sourceDetails = await request('/source-settings/' + encodeURIComponent(sourceOpen.dataset.sourceDetailsOpen));
         render();

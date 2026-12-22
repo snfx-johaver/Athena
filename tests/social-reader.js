@@ -1466,6 +1466,14 @@ async function testReaderNavigation() {
   await click('bulk-other-undo', '');
   await click('delete-view', 'view-1');
   assert.equal(savedViews.length, 0);
+  node('#reader-search').value = 'Example';
+  host.emit('submit', { matches: query => query === '[data-search]' });
+  await settle();
+  assert.match(node('[data-search-extras]').innerHTML, /Example &lt;News&gt;/);
+  assert.match(node('[data-search-extras]').innerHTML, /data-search-book="book"/);
+  assert.ok(calls.some(call => call.url.includes('/books?search=Example')));
+  await click('search-book', 'book');
+  assert.equal(node('[data-heading]').textContent, 'Books');
   document.emit('snfx-auth', document, { detail: { authenticated: false } });
   assert.equal(stopped, true);
   const count = calls.length;

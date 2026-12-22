@@ -105,6 +105,10 @@
 .reader-book-note button:first-child { overflow-wrap: anywhere; text-align: left; }
 .reader-stage [data-status] { color: var(--reader-coral); font-size: max(var(--site-min-font-size), .85rem); }
 .reader-layout { min-width: 0; min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior-y: contain; }
+.reader-search-extras { display: flex; flex-wrap: wrap; gap: 12px 24px; padding: 8px 0 16px; border-bottom: 1px solid var(--reader-line); }
+.reader-search-extras h4 { margin: 0 0 8px; }
+.reader-search-extras button { margin: 0 6px 6px 0; padding: 8px; color: var(--reader-ink); background: var(--surface-control); border: 1px solid var(--reader-line); border-radius: 8px; }
+.reader-search-extras p { flex-basis: 100%; margin: 0; color: var(--reader-muted); font-size: max(var(--site-min-font-size), .75rem); }
 .reader-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .reader-list-item { position: relative; min-width: 0; }
 .reader-list-item:has(.reader-select) .reader-headline { height: 100%; padding-right: 52px; }
