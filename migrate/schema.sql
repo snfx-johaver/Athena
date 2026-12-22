@@ -20,6 +20,15 @@ CREATE TABLE IF NOT EXISTS social_users (
 -- <<< SOCIAL USERS END
 
 -- >>> SOCIAL READER BEGIN
+CREATE TABLE IF NOT EXISTS reader_operation_receipts (
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  operation_id UUID NOT NULL,
+  fingerprint TEXT NOT NULL,
+  status INTEGER,
+  response JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, operation_id)
+);
 CREATE TABLE IF NOT EXISTS reader_feeds (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
