@@ -1,0 +1,122 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { crc32 } = require('node:zlib');
+const express = require('express');
+const { PGlite } = require('@electric-sql/pglite');
+const { socialSchemaSection } = require('../migrate/socialSchema');
+const { createReaderRouter } = require('../social/reader');
+
+function zip(entries) {
+  const local = [], central = [];
+  let offset = 0;
+  for (const [name, value] of entries) {
+    const file = Buffer.from(name), data = Buffer.from(value), checksum = crc32(data);
+    const header = Buffer.alloc(30), directory = Buffer.alloc(46);
+    header.writeUInt32LE(0x04034b50, 0); header.writeUInt16LE(20, 4); header.writeUInt16LE(0x800, 6);
+    header.writeUInt32LE(checksum, 14); header.writeUInt32LE(data.length, 18); header.writeUInt32LE(data.length, 22); header.writeUInt16LE(file.length, 26);
+    directory.writeUInt32LE(0x02014b50, 0); directory.writeUInt16LE(20, 4); directory.writeUInt16LE(20, 6); directory.writeUInt16LE(0x800, 8);
+    directory.writeUInt32LE(checksum, 16); directory.writeUInt32LE(data.length, 20); directory.writeUInt32LE(data.length, 24);
+    directory.writeUInt16LE(file.length, 28); directory.writeUInt32LE(offset, 42);
+    local.push(header, file, data); central.push(directory, file); offset += header.length + file.length + data.length;
+  }
+  const table = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(table.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, table, end]);
+}
+
+const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+const chapter = `<html><body><h1 id="start">Opening</h1><p>Hello &amp; <em>😀world</em><br/>again.</p><pre>Preformatted
+line &amp; text</pre><p><a href="two.xhtml#part">Next chapter</a><img src="pic.png" alt="Cover"/></p>
+${Array.from({ length: 60 }, (_, index) => `<p>Passage ${index}: ${'A calm reading sentence. '.repeat(8)}</p>`).join('')}</body></html>`;
+const epub = zip([
+  ['META-INF/container.xml', '<container><rootfiles><rootfile full-path="OEBPS/book.opf"/></rootfiles></container>'],
+  ['OEBPS/book.opf', `<package><metadata><title>Rich fixture</title><creator>Fixture Author</creator><meta name="cover" content="pic"/></metadata>
+    <manifest><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="two.xhtml" media-type="application/xhtml+xml"/>
+    <item id="pic" href="pic.png" media-type="image/png"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>`],
+  ['OEBPS/one.xhtml', chapter],
+  ['OEBPS/two.xhtml', '<html><body><h1 id="part">Second</h1><p>Another chapter.</p></body></html>'],
+  ['OEBPS/pic.png', image],
+]);
+
+async function main() {
+  const db = new PGlite(), user = '11111111-1111-4111-8111-111111111111';
+  let server, browser;
+  try {
+    await db.exec(`CREATE FUNCTION uuid_generate_v4() RETURNS uuid LANGUAGE SQL AS 'SELECT gen_random_uuid()';
+      CREATE TABLE social_users (id uuid PRIMARY KEY, session_username text NOT NULL);`);
+    await db.exec(socialSchemaSection('READER'));
+    await db.query('INSERT INTO social_users (id, session_username) VALUES ($1, $2)', [user, 'fixture']);
+    const pool = { query: (...args) => db.query(...args),
+      connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
+    const app = express();
+    app.use(express.json({ limit: '5mb' }));
+    app.get('/fixture', (_req, res) => res.type('html').send(`<!doctype html><html data-theme="light"><head>
+      <meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/ui/styles/tokens.css">
+      <link rel="stylesheet" href="/ui/styles/base.css"><link rel="stylesheet" href="/css/social-reader.css">
+      <link rel="stylesheet" href="/css/social-reader-books.css"></head><body><main id="reader"></main>
+      <script>window.SNFXAccountScope='fixture';window.snfxRefreshCsrfToken=async()=> 'fixture';</script>
+      <script src="/js/reader-media.js"></script><script src="/js/social-reader-edition.js"></script>
+      <script src="/js/social-reader-flow.js"></script><script src="/js/social-reader-book-content.js"></script>
+      <script src="/js/social-reader-book-tools.js"></script><script src="/js/social-reader-library.js"></script>
+      <script src="/js/social-reader.js"></script><script>SNFXSocialReader.mount(document.querySelector('#reader'));</script></body></html>`));
+    app.use('/social/api/reader', (req, res, next) => {
+      req.session = { authenticated: true, username: 'fixture', createdAt: Date.now() };
+      if (req.method !== 'GET' && req.get('X-CSRF-Token') !== 'fixture') return res.status(403).json({ error: 'CSRF rejected.' });
+      next();
+    }, createReaderRouter({ getPool: () => pool, getUser: async () => ({ id: user }),
+      resourceOpener: async () => { throw new Error('External requests are disabled.'); } }));
+    app.use(express.static(path.join(__dirname, '../public'), { index: false }));
+    server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const imported = await fetch(origin + '/social/api/reader/books', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'fixture' }, body: JSON.stringify({ epub: epub.toString('base64') }) });
+    assert.equal(imported.status, 201);
+    const book = await imported.json();
+    const response = await fetch(`${origin}/social/api/reader/books/${book.id}`);
+    assert.equal(response.status, 200);
+    const detail = await response.json();
+    assert.ok(detail.chapters[0].reading_content.paragraphs.some(item => item.text.includes('😀world')));
+    assert.ok(detail.cover_url);
+    if (process.argv.includes('--headed-ui')) {
+      const { chromium } = require('playwright-core');
+      browser = await chromium.launch({ executablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', headless: false });
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage(), errors = [], external = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await context.route('**/*', route => {
+        if (new URL(route.request().url()).origin !== origin) { external.push(route.request().url()); return route.abort(); }
+        return route.continue();
+      });
+      await page.goto(origin + '/fixture');
+      await page.locator('[data-view="books"]').first().click();
+      await page.locator(`[data-library-open="${book.id}"]`).click();
+      await page.locator('[data-book-chapter] [data-epub-paragraph="0"]').waitFor();
+      const parity = await page.locator('[data-book-chapter] [data-paragraph]').evaluateAll(nodes =>
+        nodes.map(node => ({ id: node.dataset.paragraph, text: node.textContent })));
+      const expected = detail.chapters[0].reading_content.paragraphs;
+      assert.equal(parity.length, expected.length);
+      for (const item of parity) assert.equal(item.text, expected.find(row => row.id === item.id).text);
+      assert.equal(await page.locator('[data-book-chapter] img').getAttribute('src'), detail.cover_url);
+      assert.equal((await db.query('SELECT revision FROM reader_books WHERE id=$1', [book.id])).rows[0].revision, 0);
+      await page.locator('[data-book-chapter] [data-flow-turn="1"]').click();
+      await page.waitForFunction(() => Number(document.querySelector('[data-book-progress]').value) > 0);
+      const stored = (await db.query('SELECT reading_position FROM reader_books WHERE id=$1', [book.id])).rows[0].reading_position;
+      assert.ok(stored.paragraph_id && stored.content_revision);
+      await page.locator('[data-books-back]').click();
+      await page.locator(`[data-library-open="${book.id}"]`).click();
+      await page.waitForSelector('[data-book-chapter] [data-paragraph]');
+      assert.deepEqual((await db.query('SELECT reading_position FROM reader_books WHERE id=$1', [book.id])).rows[0].reading_position, stored);
+      assert.deepEqual(external, []);
+      assert.deepEqual(errors, []);
+    }
+    console.log('Books UI fixture passed' + (browser ? ' with mounted headed browser' : ' (API contracts)'));
+  } finally {
+    await browser?.close();
+    if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+    await db.close();
+  }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });
