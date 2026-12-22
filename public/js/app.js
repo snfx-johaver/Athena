@@ -2096,7 +2096,7 @@
       return board ? frostBoardCard(board, frostState.activeView)
         : '<p role="status">No private draft queue has been published.</p>';
     }
-    if (key === 'nexus' && frostState.activeSurface === 'communication') {
+    if (frostState.activeSurface === 'communication') {
       const board = (data.boards || []).find(entry => window.SNFXCommunication.isPersonalBoard(entry)
         && entry.slug === 'openclaw-nexus-presentation-daily-brief');
       return board ? frostBoardCard(board, frostState.activeView)
@@ -2993,7 +2993,9 @@
       hosts.forEach(host => frostRenderCockpit(host, data));
       communicationHosts.forEach(host => frostRenderCommunication(host, data));
       frostPaintArchitectureActions();
-      if (window.SNFXBoardProducts.destinationFor(requestedTab, requestedBoard)) {
+      if (window.SNFXBoardProducts.destinationFor(requestedTab, requestedBoard)
+          || ['nexus', 'nexus-life'].includes(requestedTab) && (!requestedBoard
+            || requestedBoard === 'openclaw-nexus-presentation-daily-brief')) {
         void window.openFrostAgentBoard(requestedTab, requestedBoard, requestedView || 'executive');
       }
       if (requestedTab === 'forge') void window.openForgeSection(requestedView || 'executive');
@@ -3076,7 +3078,7 @@
         echo: 'openclaw-echo-presentation-frost-health',
         nexus: 'openclaw-nexus-presentation-daily-brief',
       };
-      boardSlug = defaults[key] || boardSlug;
+      boardSlug = defaults[key.replace(/-life$/, '')] || boardSlug;
     }
     const destinationId = window.SNFXBoardProducts.destinationFor(key, boardSlug);
     if (destinationId) {
@@ -3102,6 +3104,18 @@
       window.SNFXSocialInsights?.mount();
       document.querySelector('#social').scrollIntoView({ block: 'start' });
       return { ok: true, key, boardSlug: destination.slug };
+    }
+    if (['nexus', 'nexus-life'].includes(key) && boardSlug === 'openclaw-nexus-presentation-daily-brief') {
+      if (window.SNFXAuthenticated !== true) return { ok: false, error: 'Communication is unavailable.' };
+      const current = frostState;
+      await loadFrostCommand(false);
+      if (current !== frostState) return { ok: false, error: 'The session changed.' };
+      const host = document.querySelector('.custom-body--communication');
+      if (!host?.querySelector('.fcc-cockpit')) return { ok: false, error: 'Communication is unavailable.' };
+      communicationView?.showCommunicationView(host, 'reports');
+      frostSetTab('nexus', boardSlug, view, { surface: 'communication' });
+      host.closest('section[id]')?.scrollIntoView({ block: 'start' });
+      return { ok: true, key: 'nexus', boardSlug };
     }
     if (key === 'envoy' && (!boardSlug || boardSlug === 'openclaw-envoy-presentation-draft-queue')) {
       if (!window.SNFXProductModules?.social?.enabled || !document.querySelector('#socialDraftQueue')) {

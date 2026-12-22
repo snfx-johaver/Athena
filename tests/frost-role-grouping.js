@@ -188,6 +188,9 @@ check('relocated board links preserve canonical publication identities', () => {
   assert.equal(boardProducts.destinationFor('grid', 'openclaw-grid-presentation-boundary-watch'), 'risk-watch');
   assert.equal(boardProducts.destinationFor('hearth', 'openclaw-hearth-presentation-ai-spend'), 'ai-spend');
   assert.equal(boardProducts.destinationFor('keeper', 'openclaw-keeper-presentation-source-coverage'), '');
+  assert.equal(boardProducts.destinationFor('pulse', null), 'wellbeing');
+  assert.equal(boardProducts.destinationFor('sentinel-life', null), 'risk-watch');
+  assert.equal(boardProducts.destinationFor('grid', null), '');
 });
 
 check('relocated views fail closed for absent or non-private publications', () => {

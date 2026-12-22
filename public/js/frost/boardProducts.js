@@ -55,6 +55,10 @@
   });
   function destinationFor(role, boardSlug) {
     const key = String(role || '').replace(/-life$/, '');
+    if (!boardSlug) return {
+      atlas: 'research-learning', aureus: 'ai-spend', pulse: 'wellbeing',
+      sentinel: 'risk-watch', echo: 'ai-health',
+    }[key] || '';
     const suffix = String(boardSlug || '').replace(/^openclaw-[a-z]+-presentation-/, '');
     const aliases = {
       'atlas:research-learning': 'research-learning',
