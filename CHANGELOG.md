@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.131.4](https://github.com/snfx-johaver/Athena/compare/v5.131.3...v5.131.4) (2026-12-22)
+
+
+### Fixed
+
+* **admin:** match button icons to their actions ([#891](https://github.com/snfx-johaver/Athena/issues/891)) ([ad15110](https://github.com/snfx-johaver/Athena/commit/ad15110157d3cabf858b48c87af7bbbedc94f953))
+
 ## [5.131.3](https://github.com/snfx-johaver/Athena/compare/v5.131.2...v5.131.3) (2026-12-21)
 
 
