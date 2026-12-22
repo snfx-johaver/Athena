@@ -16,6 +16,7 @@ const { MAX_ARCHIVE_BYTES, parseEpub } = require('./readerEpub');
 const { readingContent, validPosition, positionState } = require('./readerContent');
 const editions = require('./readerEditions');
 const { createReaderMediaRouter } = require('./readerMedia');
+const { discoverSource } = require('./readerDiscovery');
 const podcast = require('./readerPodcast');
 const siteTime = require('../public/utils/siteTime');
 const { normalizeBrowserTaskUrl, isPrivateIp } = require('../lib/browserTaskUrl');
@@ -462,6 +463,10 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     const user = await getUser(req.session);
     const result = await getPool().query('SELECT id, url, title, folder, kind, kind_source, auto_refresh, last_attempt_at, last_error, updated_at FROM reader_feeds WHERE user_id = $1 ORDER BY folder, title', [user.id]);
     res.json({ feeds: result.rows, refresh: getRefreshStatus() });
+  }));
+  router.post('/discover', articleLimiter, handle(async (req, res) => {
+    await getUser(req.session);
+    res.json(await discoverSource(req.body?.url, { opener: resourceOpener, parseFeed }));
   }));
   router.get('/entries', handle(async (req, res) => {
     const user = await getUser(req.session);
@@ -1464,4 +1469,4 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   return router;
 }
 
-module.exports = { createReaderRouter, parseFeed, parseOpml, exportOpml, fetchFeed, saveFeed };
+module.exports = { createReaderRouter, parseFeed, parseOpml, exportOpml, fetchFeed, saveFeed, openPublicResource };

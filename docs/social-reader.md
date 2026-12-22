@@ -80,6 +80,17 @@ normal application schema migration. No additional service or persistent volume
 is provisioned; include the existing Social database in normal backups and
 restores.
 
+`POST /social/api/reader/discover` accepts `{url}` and previews accessible RSS,
+Atom or JSON feeds as `{feeds: [{url, title, kind}]}`. Website alternate links
+are resolved relative to the final page URL and verified as feeds. Discovery
+also recognizes subreddit and YouTube channel URLs; handles depend on
+publisher-advertised metadata, and playlists without an advertised feed are
+unsupported. Preview never subscribes: submit a chosen URL to `POST /feeds`
+to follow it. Discovery checks public addresses and redirects, reads at most
+2 MiB per response, checks at most five alternate candidates, and has a
+15-second overall deadline. An inaccessible or unsupported source returns an
+error rather than an empty success.
+
 The Reader API provides account-scoped reading preferences through
 `GET /social/api/reader/preferences` and revision-checked partial updates to
 `PATCH /social/api/reader/preferences`. The `reading` namespace contains reader
