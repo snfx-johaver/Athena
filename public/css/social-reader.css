@@ -123,6 +123,12 @@
 .reader-edition-picker summary { cursor: pointer; padding: 10px 14px; border: 1px solid var(--reader-line); border-radius: 20px; }
 .reader-edition-picker > div { position: absolute; z-index: 4; right: 0; min-width: 220px; padding: 8px; border: 1px solid var(--reader-line); border-radius: 12px; background: var(--reader-paper); box-shadow: 0 8px 24px #0003; }
 .reader-edition-picker > div button { display: block; width: 100%; text-align: left; border: 0; background: transparent; }
+.reader-edition-sheet { width: min(100% - 24px, 480px); max-height: 65dvh; margin: auto auto 12px; padding: 18px;
+  border: 1px solid var(--reader-line); border-radius: 16px; background: var(--reader-paper); color: var(--reader-ink); }
+.reader-edition-sheet::backdrop { background: #0008; }
+.reader-edition-sheet-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.reader-edition-sheet [data-edition-sheet-choices] { display: grid; overflow-y: auto; }
+.reader-edition-sheet button { padding: 10px; text-align: left; border: 0; color: var(--reader-ink); background: transparent; }
 .reader-list:has(.reader-edition-cover), .reader-list:has(.reader-section), .reader-list:has(.reader-edition-end) { display: block; height: 100%; }
 .reader-edition-cover { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(220px, 1fr); gap: 14px; height: 100%; min-height: 400px; padding-top: 16px; }
 .reader-edition-cover .reader-cover { min-width: 0; height: 100%; }
@@ -130,14 +136,26 @@
 .reader-edition-contents section { display: grid; gap: 3px; border-top: 1px solid var(--reader-line); padding-top: 12px; }
 .reader-edition-contents button { min-height: auto; text-align: left; border: 0; background: transparent; color: var(--reader-ink); padding: 3px; }
 .reader-edition-contents section button:first-child { font-weight: 700; color: var(--reader-coral); }
-.reader-section { height: 100%; display: flex; flex-direction: column; gap: 14px; padding-top: 18px; }
+.reader-section { height: 100%; display: flex; flex-direction: column; gap: 14px; padding-top: 18px; overflow-y: auto; }
 .reader-section header { flex: 0 0 auto; }
-.reader-section h2, .reader-edition-end h2 { font: 700 clamp(2.4rem, 5vw, 4.5rem)/1.05 var(--font); letter-spacing: -.04em; }
+.reader-section h2, .reader-edition-end h2 { font: 700 clamp(2.4rem, 5vw, 4.5rem)/1.05 var(--font); letter-spacing: -.04em; overflow-wrap: anywhere; }
 .reader-section header p { color: var(--reader-muted); margin-top: 8px; }
-.reader-section-cards { display: flex; gap: 12px; flex: 1; min-height: 0; }
-.reader-section-cards .reader-headline { flex: 1 1 0; min-width: 0; }
-.reader-section-cards .reader-artwork { flex: 1; min-height: 80px; aspect-ratio: auto; }
+.reader-section-cards { display: grid; gap: 12px; flex: 1 0 auto; min-height: 0; grid-auto-rows: minmax(min-content, 1fr); }
+.reader-section--opener .reader-section-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.reader-section--lead .reader-section-cards { grid-template-columns: 2fr 1fr 1fr; }
+.reader-section--duo .reader-section-cards, .reader-section--mosaic .reader-section-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.reader-section--spotlight .reader-headline strong { font-size: clamp(1.7rem, 3vw, 3rem); }
+.reader-section--compact .reader-headline { flex-direction: row; }
+.reader-section--compact .reader-section-cards .reader-artwork { flex: 0 0 35%; width: 35%; min-height: 0; border-radius: 15px 0 0 15px; }
+.reader-section--compact .reader-headline-copy { flex: 1; align-content: center; }
+.reader-section--briefing .reader-headline-copy { padding: 14px 20px; }
+.reader-section--briefing-single .reader-artwork { display: none; }
+.reader-section--briefing-single .reader-headline-copy { padding: 10px 20px; gap: 4px; }
+.reader-section-cards .reader-headline { min-width: 0; overflow: visible; }
+.reader-section-cards .reader-artwork { flex: 1; min-height: 80px; aspect-ratio: auto; border-radius: 15px 15px 0 0; }
 .reader-section-cards .reader-excerpt { display: none; }
+.reader-edition-measure { position: absolute; top: 0; left: -100000px; display: block; height: auto; visibility: hidden; pointer-events: none; }
+.reader-edition-measure-section { height: auto; overflow: visible; }
 .reader-card-number { color: var(--reader-coral); font-weight: 700; }
 .reader-edition-end { display: grid; align-content: center; justify-items: center; gap: 18px; height: 100%; text-align: center; }
 .reader-edition-end button { padding: 10px 16px; border: 1px solid var(--reader-line); border-radius: 10px; color: var(--reader-ink); background: var(--surface-control); }
@@ -152,6 +170,8 @@
 .reader-flow-settings label { display: flex; align-items: center; gap: 5px; font-size: .8rem; }
 .reader-flow-settings input[type="range"] { width: 80px; }
 .reader-flow-viewport { height: min(52dvh, 560px); min-height: 240px; width: 100%; overflow: hidden; }
+.reader-flow-viewport[data-mode="scroll"] { overflow-x: hidden; overflow-y: auto; }
+.reader-flow-viewport[data-mode="scroll"] .reader-flow-content { height: auto; column-count: auto; }
 .reader-flow-content { height: 100%; column-count: 2; column-gap: 40px; column-fill: auto;
   font: var(--flow-size)/var(--flow-line) Georgia, serif; overflow-wrap: anywhere; }
 .reader-flow-content p { margin: 0 0 1em; white-space: pre-wrap; }
@@ -213,7 +233,6 @@
   .reader-position-label { grid-column: 1 / -1; grid-row: 1; text-align: center; }
   .reader-edition-cover { grid-template-columns: 1fr; min-height: 0; }
   .reader-edition-contents { display: none; }
-  .reader-section-cards { overflow: hidden; }
   .reader-mobile-tabs { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--reader-line); }
   .reader-mobile-tabs button { border: 0; background: transparent; color: var(--reader-muted); }
   .reader-mobile-tabs button[aria-current="page"] { color: var(--reader-coral); font-weight: 700; }
@@ -225,6 +244,5 @@
   .reader-position[data-edition-active] .reader-position-stop { min-width: 0; min-height: 3px; padding: 0; }
   .reader-position[data-edition-active] .reader-position-line { margin: 0; height: 3px; }
   .reader-edition-bar > button { display: none; }
-  .reader-edition-picker > div { position: fixed; left: 12px; right: 12px; bottom: 60px; max-height: 65dvh; overflow-y: auto; }
   .reader-flow-viewport[data-columns="auto"] .reader-flow-content { column-count: 1; }
 }

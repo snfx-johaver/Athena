@@ -1,8 +1,11 @@
 (function (root) {
   'use strict';
 
-  function layout(entries, width, metadata) {
-    const capacity = Math.max(1, Math.min(5, Math.floor((Math.max(0, width) + 16) / 260)));
+  function layout(entries, width, metadata, options = {}) {
+    const height = options.height || 600;
+    const measureCard = options.measureCard || ((entry, cardWidth) =>
+      75 + Math.ceil((entry.title || '').length / Math.max(8, cardWidth / 12)) * 24);
+    const measureHeader = options.measureHeader || (() => 115);
     const sections = [];
     if (metadata?.sections) {
       const byId = new Map(entries.map(entry => [entry.id, entry])), used = new Set();
@@ -29,8 +32,38 @@
     const pages = [{ kind: 'cover' }];
     for (const section of sections) {
       section.start = pages.length;
-      for (let i = 0; i < section.entries.length; i += capacity) {
-        pages.push({ kind: 'section', section, entries: section.entries.slice(i, i + capacity), offset: i });
+      const available = Math.max(1, height - measureHeader(section) - 32);
+      for (let i = 0; i < section.entries.length;) {
+        const remaining = section.entries.slice(i);
+        const templates = i === 0
+          ? [{ name: 'opener', columns: [1, 1, 1], rows: 1 }]
+          : [{ name: 'mosaic', columns: [1, 1], rows: 2 },
+            { name: 'lead', columns: [2, 1, 1], rows: 1 },
+            ...(remaining.slice(0, 3).every(entry => !entry.has_image)
+              ? [{ name: 'briefing', columns: [1], rows: 3 }] : [])];
+        templates.push({ name: 'duo', columns: [1, 1], rows: 1 });
+        if (available < 260 && width >= 500 && remaining[0].has_image) {
+          templates.push({ name: 'compact', columns: [1], rows: 1 });
+        }
+        if (available < 260) templates.push({ name: 'briefing-single', columns: [1], rows: 1 });
+        templates.push({ name: 'spotlight', columns: [1], rows: 1 });
+        const fit = template => {
+          const slots = template.columns.length * template.rows;
+          if (remaining.length < slots) return false;
+          const total = template.columns.reduce((sum, part) => sum + part, 0);
+          const usable = width - (template.columns.length - 1) * 12;
+          const cellHeight = (available - (template.rows - 1) * 12) / template.rows;
+          return remaining.slice(0, slots).every((entry, index) => {
+            const cellWidth = usable * template.columns[index % template.columns.length] / total;
+            const minimum = measureCard(entry, template.name === 'compact' ? cellWidth * .65 : cellWidth, template.name) +
+              (entry.has_image && template.name !== 'compact' && template.name !== 'briefing-single' ? 80 : 0);
+            return cellWidth >= 180 && minimum <= cellHeight;
+          });
+        };
+        const chosen = templates.find(fit) || templates[templates.length - 1];
+        const count = Math.min(remaining.length, chosen.columns.length * chosen.rows);
+        pages.push({ kind: 'section', section, entries: remaining.slice(0, count), offset: i, template: chosen.name });
+        i += count;
       }
       section.count = pages.length - section.start;
     }

@@ -23,10 +23,11 @@
     let view = 'today', page = 0, search = '', watchLater = false, aiResult = null, relatedResult = null, speech = null;
     let music = null, musicLoading = null;
     let visibleEntries = [], position = { kind: 'page', index: 0, count: 0 };
-    let editionLayout = root.SNFXReaderEdition.layout([], 0), editionWidth = 0, editionMetadata = null, undoRead = null;
+    let editionLayout = root.SNFXReaderEdition.layout([], 0), editionWidth = 0, editionHeight = 0, editionMetadata = null, undoRead = null;
     let flow = null, flowKey = '', flowAnchor = null;
-    const reading = { columns: 'auto', font: 'serif', size: 18, line: 1.7, eink: false, theme: 'site', pageColor: 'default' };
+    const reading = { columns: 'auto', font: 'serif', size: 18, line: 1.7, eink: false, theme: 'site', pageColor: 'default', mode: 'pages' };
     let preferenceRevision = null, preferencesAvailable = null;
+    const pendingFlowSaves = new Map();
     const failedImages = new Set();
     let playing = null, audioSave = Promise.resolve(), lastAudioSave = 0, ignoredPauses = 0;
     host.innerHTML = `<div class="reader-frame">
@@ -83,7 +84,11 @@
           <button type="button" data-view="today">Today</button><button type="button" data-view="all">Feeds</button>
           <button type="button" data-view="listen">Listen</button><button type="button" data-view="watch">Watch</button>
           <button type="button" data-view="books">Books</button>
-        </nav></div></div>`;
+        </nav><div class="reader-headline reader-edition-measure" data-edition-measure aria-hidden="true"></div>
+        <dialog class="reader-edition-sheet" data-edition-sheet aria-labelledby="reader-sheet-title">
+          <div class="reader-edition-sheet-header"><h4 id="reader-sheet-title">Edition sections</h4>
+            <button type="button" data-close-edition-sheet aria-label="Close section picker">Close</button></div>
+          <div data-edition-sheet-choices></div></dialog></div></div>`;
     const el = selector => host.querySelector(selector);
     const mobile = root.matchMedia?.('(max-width: 760px)');
     let pageSize = mobile?.matches ? 1 : PAGE_SIZE;
@@ -346,10 +351,29 @@
         <span class="reader-eyebrow">${escape(entry.feed_title)}${entry.is_read ? '' : ' · New'}</span>
         <strong>${escape(entry.title)}</strong><span class="reader-excerpt">${escape(entry.content.slice(0, 180))}${entry.content.length > 180 ? '...' : ''}</span></span></button>`;
     }
+    function measureEditionCard(entry, width, template) {
+      const probe = el('[data-edition-measure]');
+      probe.className = `reader-edition-measure reader-section--${template}`;
+      probe.style.width = `${Math.max(1, width)}px`;
+      probe.innerHTML = `<div class="reader-headline"><span class="reader-headline-copy"><span class="reader-card-number">99</span>
+        <span class="reader-eyebrow">${escape(entry.feed_title)} · New</span><strong>${escape(entry.title)}</strong></span></div>`;
+      return probe.offsetHeight;
+    }
+    function measureEditionHeader(section) {
+      const probe = el('[data-edition-measure]');
+      probe.className = 'reader-edition-measure';
+      probe.style.width = `${Math.max(1, editionWidth)}px`;
+      probe.innerHTML = `<div class="reader-section reader-edition-measure-section"><header>
+        <span class="reader-eyebrow">Section 99 of 99</span><h2>${escape(section.name)}</h2>
+        <p>999 stories · 999 sources · about 999 min from available text</p></header></div>`;
+      return probe.offsetHeight;
+    }
     function readingFlow(text, content) {
       const paragraphs = content?.paragraphs || String(text).split(/\n{2,}/).filter(Boolean).map((value, index) => ({ id: String(index), text: value }));
       return `<div class="reader-flow-settings"><label>Theme <select data-flow-theme>
         ${['site', 'light', 'dark', 'eink'].map(value => `<option value="${value}"${reading.theme === value ? ' selected' : ''}>${value === 'site' ? 'Site' : value === 'eink' ? 'E-ink' : value[0].toUpperCase() + value.slice(1)}</option>`).join('')}</select></label>
+        <label>Layout <select data-flow-mode><option value="pages"${reading.mode === 'pages' ? ' selected' : ''}>Pages</option>
+        <option value="scroll"${reading.mode === 'scroll' ? ' selected' : ''}>Scroll</option></select></label>
         <label>Columns <select data-flow-columns>
         <option value="auto"${reading.columns === 'auto' ? ' selected' : ''}>Auto</option>
         <option value="one"${reading.columns === 'one' ? ' selected' : ''}>One</option>
@@ -362,7 +386,7 @@
           `<option value="${value}"${reading.pageColor === value ? ' selected' : ''}>${value[0].toUpperCase() + value.slice(1)}</option>`).join('')}</select></label>
         <label>Size <input type="range" min="12" max="36" value="${reading.size}" data-flow-size></label>
         <label>Line height <input type="range" min="1" max="3" step=".1" value="${reading.line}" data-flow-line></label></div>
-        <div class="reader-flow-viewport" data-flow-viewport tabindex="0" aria-label="Reading pages" data-columns="${reading.columns}" data-font="${reading.font}"
+        <div class="reader-flow-viewport" data-flow-viewport tabindex="0" aria-label="Reading text" data-mode="${reading.mode}" data-columns="${reading.columns}" data-font="${reading.font}"
           data-color="${reading.pageColor}" style="--flow-size:${reading.size}px;--flow-line:${reading.line}"><div class="reader-flow-content" data-flow-content>
           ${paragraphs.map(paragraph => `<p data-paragraph="${escape(paragraph.id)}">${escape(paragraph.text)}</p>`).join('')}</div></div>
         <div class="reader-flow-footer"><button type="button" data-flow-turn="-1">Previous page</button>
@@ -394,7 +418,7 @@
       const sourceKeys = current.section.entries.map(entry => entry.feed_id || entry.feed_url);
       const sources = sourceKeys.every(Boolean) ? new Set(sourceKeys).size : null;
       const minutes = estimateMinutes(current.section.entries);
-      return `<div class="reader-section"><header><span class="reader-eyebrow">Section ${sectionIndex + 1} of ${editionLayout.sections.length}</span>
+      return `<div class="reader-section reader-section--${current.template}"><header><span class="reader-eyebrow">Section ${sectionIndex + 1} of ${editionLayout.sections.length}</span>
         <h2>${escape(current.section.name)}</h2><p>${current.section.entries.length} stories${sources === null ? '' : ` · ${sources} ${sources === 1 ? 'source' : 'sources'}`}${minutes ? ` · about ${minutes} min from available text` : ''}</p></header>
         <div class="reader-section-cards">${current.entries.map((entry, index) => editionCard(entry, current.offset + index)).join('')}</div></div>`;
     }
@@ -425,9 +449,14 @@
       if (view === 'today') {
         const oldAnchor = root.SNFXReaderEdition.anchor(editionLayout.pages[page]);
         const nextWidth = el('[data-reading]').clientWidth || editionWidth || 780;
-        editionLayout = root.SNFXReaderEdition.layout(shown, nextWidth, search ? null : editionMetadata);
-        if (editionWidth && editionWidth !== nextWidth) page = root.SNFXReaderEdition.restore(editionLayout, oldAnchor);
+        const nextHeight = el('[data-reading]').clientHeight || editionHeight || 600;
+        const changed = editionWidth && (editionWidth !== nextWidth || editionHeight !== nextHeight);
         editionWidth = nextWidth;
+        editionHeight = nextHeight;
+        const options = { height: nextHeight };
+        if (document.createElement) Object.assign(options, { measureCard: measureEditionCard, measureHeader: measureEditionHeader });
+        editionLayout = root.SNFXReaderEdition.layout(shown, nextWidth, search ? null : editionMetadata, options);
+        if (changed) page = root.SNFXReaderEdition.restore(editionLayout, oldAnchor);
         page = Math.max(0, Math.min(page, editionLayout.pages.length - 1));
       } else page = Math.max(0, Math.min(page, pages - 1));
       el('[data-heading]').textContent = view === 'today' ? 'Today' : view === 'saved' ? 'Read later'
@@ -538,15 +567,26 @@
         const storedAnchor = stored && stored.content_revision === content?.revision
           ? { paragraph: stored.paragraph_id, offset: stored.offset } : null;
         const initial = flowAnchor || storedAnchor || { fraction: readingBooks ? book.progress : story.progress || 0 };
+        const targetBook = readingBooks ? book : null, targetChapter = targetBook?.chapter;
         flow = root.SNFXReaderFlow.create(viewport, initial, ({ fraction, anchor }) => {
           if (stored && !content) { el('[data-status]').textContent = 'Exact saved position is unavailable; progress was not overwritten.'; return; }
+          if (content?.revision && !anchor) { el('[data-status]').textContent = 'Reading position could not be located; progress was not overwritten.'; return; }
           const position = anchor && content?.revision
             ? { paragraph_id: anchor.paragraph, offset: anchor.offset, content_revision: content.revision } : undefined;
-          if (readingBooks && book) void act(() => saveBookProgress(book.chapter, fraction, position));
-          else if (story) void act(async () => {
+          if (targetBook) queueFlowSave(`book:${targetBook.id}:${targetChapter}`, async () => {
+            if (targetBook.chapter !== targetChapter) throw new Error('Chapter changed before reading progress could be saved.');
+            const result = await request('/books/' + encodeURIComponent(targetBook.id) + '/progress', 'POST',
+              { chapter: targetChapter, progress: fraction, revision: targetBook.revision, ...(position ? { position } : {}) });
+            Object.assign(targetBook, result);
+            const listed = books.find(row => row.id === targetBook.id);
+            if (listed) Object.assign(listed, { chapter: targetBook.chapter, progress: targetBook.progress, revision: targetBook.revision });
+            if (book === targetBook) el('[data-book-progress]').value = String(Math.round(fraction * 100));
+          });
+          else if (story) queueFlowSave(`story:${story.id}`, async () => {
             const result = await request('/entries/' + encodeURIComponent(story.id) + '/state', 'POST',
               { progress: fraction, revision: story.revision, ...(position ? { position } : {}) });
             updateEntry(story.id, result);
+            if (selected === story.id) el('[data-progress]').value = String(Math.round(fraction * 100));
           });
         });
       }
@@ -591,7 +631,7 @@
           const result = await request('/preferences');
           const prefs = result.preferences.reading;
           Object.assign(reading, { columns: prefs.columns, font: prefs.font, size: prefs.fontSize,
-            line: prefs.lineHeight, theme: prefs.theme, eink: prefs.theme === 'eink', pageColor: prefs.pageColor });
+            line: prefs.lineHeight, theme: prefs.theme, eink: prefs.theme === 'eink', pageColor: prefs.pageColor, mode: prefs.mode });
           preferenceRevision = result.revision;
           preferencesAvailable = true;
         } catch (error) {
@@ -620,13 +660,23 @@
     function updateEntry(id, changes) {
       for (const entry of [...entries, ...edition]) if (entry.id === id) Object.assign(entry, changes);
     }
+    function queueFlowSave(key, work) {
+      pendingFlowSaves.set(key, work);
+      Promise.resolve().then(flushFlowSaves);
+    }
+    function flushFlowSaves() {
+      if (busy || !pendingFlowSaves.size || listeners.signal.aborted) return;
+      const [key, work] = pendingFlowSaves.entries().next().value;
+      pendingFlowSaves.delete(key);
+      void act(work);
+    }
     async function act(work) {
       if (busy) { el('[data-status]').textContent = 'Another Reader operation is still in progress.'; return; }
       busy = true;
       el('[data-status]').textContent = 'Working…';
       try { el('[data-status]').textContent = await work() || ''; }
       catch (error) { if (!listeners.signal.aborted) el('[data-status]').textContent = error.message; }
-      finally { busy = false; }
+      finally { busy = false; flushFlowSaves(); }
     }
     host.addEventListener('error', event => {
       const image = event.target;
@@ -639,13 +689,15 @@
     function clearPreview() {
       root.clearTimeout(settleTimer);
       preview?.remove(); preview = null;
+      flow?.cancelPreview();
       const entriesNode = el('[data-entries]');
       entriesNode.style.transform = '';
       entriesNode.style.transition = '';
     }
     function dragPreview(dx) {
-      if (view !== 'today' || selected || position.kind !== 'edition' || reading.eink ||
-          root.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+      if (reading.eink || root.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+      if (flow && (selected || view === 'books')) { flow.preview(dx); return; }
+      if (view !== 'today' || selected || position.kind !== 'edition') return;
       const entriesNode = el('[data-entries]'), width = entriesNode.getBoundingClientRect().width;
       if (!width) return;
       const adjacent = page + (dx < 0 ? 1 : -1), valid = adjacent >= 0 && adjacent < position.count;
@@ -665,11 +717,14 @@
       preview.style.transform = `translateX(${movement + (dx < 0 ? logicalWidth : -logicalWidth)}px)`;
     }
     function settleDrag(dx, commit) {
+      if (flow && (selected || view === 'books')) {
+        flow.settle(dx, commit, !reading.eink && !root.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+        return;
+      }
       if (!preview) {
         if (commit) {
           const direction = dx < 0 ? 1 : -1;
-          if (flow && (selected || view === 'books')) flow.turn(direction);
-          else navigate(position.index + direction);
+          navigate(position.index + direction);
         }
         return;
       }
@@ -714,8 +769,10 @@
       settleDrag(dx, Math.abs(dx) > 96 || (Math.abs(dx) > 60 && Math.abs(dx) / elapsed > .5));
     }, { passive: true, signal: listeners.signal });
     host.addEventListener('wheel', event => {
-      if (view !== 'today' || selected || busy || position.kind !== 'edition' ||
-          !event.target.closest('[data-entries]') || event.target.closest('input, select, textarea, audio, video, iframe, [contenteditable]') ||
+      const inEdition = view === 'today' && !selected && position.kind === 'edition' && event.target.closest('[data-entries]');
+      const inFlow = flow && (selected || view === 'books') && event.target.closest('[data-flow-viewport]');
+      if ((!inEdition && !inFlow) || busy || event.ctrlKey ||
+          event.target.closest('a, button:not([data-entry]), input, select, textarea, audio, video, iframe, [contenteditable]') ||
           root.getSelection()?.toString() || Math.abs(event.deltaX) <= 2 || Math.abs(event.deltaX) <= Math.abs(event.deltaY) * .8) return;
       event.preventDefault();
       root.clearTimeout(wheelTimer);
@@ -763,18 +820,19 @@
       });
     }, { signal: listeners.signal });
     host.addEventListener('change', event => {
-      if (event.target.matches('[data-flow-columns], [data-flow-font], [data-flow-size], [data-flow-line], [data-flow-theme], [data-flow-color]')) {
+      if (event.target.matches('[data-flow-columns], [data-flow-font], [data-flow-size], [data-flow-line], [data-flow-theme], [data-flow-color], [data-flow-mode]')) {
         if (event.target.matches('[data-flow-columns]')) reading.columns = event.target.value;
         if (event.target.matches('[data-flow-font]')) reading.font = event.target.value;
         if (event.target.matches('[data-flow-size]')) reading.size = Number(event.target.value);
         if (event.target.matches('[data-flow-line]')) reading.line = Number(event.target.value);
         if (event.target.matches('[data-flow-theme]')) { reading.theme = event.target.value; reading.eink = reading.theme === 'eink'; }
         if (event.target.matches('[data-flow-color]')) reading.pageColor = event.target.value;
+        if (event.target.matches('[data-flow-mode]')) reading.mode = event.target.value;
         render();
         if (preferenceRevision !== null) void act(async () => {
           const result = await request('/preferences', 'PATCH', { revision: preferenceRevision, changes: { reading: {
             columns: reading.columns, font: reading.font, fontSize: reading.size, lineHeight: reading.line,
-            theme: reading.theme, pageColor: reading.pageColor } } });
+            theme: reading.theme, pageColor: reading.pageColor, mode: reading.mode } } });
           preferenceRevision = result.revision;
         });
       }
@@ -844,6 +902,12 @@
       const podcastPlay = event.target.closest('[data-podcast-play]');
       const podcastRemove = event.target.closest('[data-podcast-remove]');
       const continueBook = event.target.closest('[data-continue-book]');
+      if (mobile?.matches && event.target.closest('[data-edition-current]')) {
+        event.preventDefault();
+        el('[data-edition-sheet-choices]').innerHTML = el('[data-edition-choices]').innerHTML;
+        el('[data-edition-sheet]').showModal();
+      }
+      if (event.target.closest('[data-close-edition-sheet]')) el('[data-edition-sheet]').close();
       if (continueBook) void act(async () => {
         book = await request('/books/' + encodeURIComponent(continueBook.dataset.continueBook));
         view = 'books'; selected = null; page = 0; render();
@@ -936,6 +1000,7 @@
       const positionIndex = event.target.closest('[data-position-index]');
       if (positionStep) navigate(position.index + Number(positionStep.dataset.positionStep));
       if (positionIndex) {
+        if (el('[data-edition-sheet]').open) el('[data-edition-sheet]').close();
         navigate(Number(positionIndex.dataset.positionIndex));
         el('.reader-edition-picker').open = false;
       }
@@ -960,12 +1025,13 @@
       if (bookNote && book) {
         const selection = root.getSelection();
         const chapter = el('[data-book-chapter]');
+        const noteProgress = flow?.progress() ?? book.progress;
         const quote = bookNote.dataset.bookNote === 'highlight' && selection
           && chapter.contains(selection.anchorNode) && chapter.contains(selection.focusNode) ? selection.toString().trim() : '';
         void act(async () => {
           if (bookNote.dataset.bookNote === 'highlight' && !quote) throw new Error('Select text in this chapter first.');
           const note = await request('/books/' + encodeURIComponent(book.id) + '/notes', 'POST',
-            { chapter: book.chapter, progress: book.progress, quote });
+            { chapter: book.chapter, progress: noteProgress, quote });
           book.notes.push(note);
           render();
         });
@@ -1069,6 +1135,9 @@
         else if (ratio > .8) navigate(page + 1);
       }
     }, { signal: listeners.signal });
+    el('[data-edition-sheet]').addEventListener('close', () => {
+      el('[data-edition-sheet-choices]').innerHTML = '';
+    }, { signal: listeners.signal });
     document.addEventListener('keydown', event => {
       if (busy || !host.contains(event.target) || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
           event.target.closest?.('input, textarea, select, button, a, audio, video, [contenteditable], [role="dialog"]') ||
@@ -1099,7 +1168,8 @@
       if (next !== undefined) { event.preventDefault(); navigate(next); }
     }, { signal: listeners.signal });
     const resizeObserver = root.ResizeObserver ? new root.ResizeObserver(() => {
-      if (view === 'today' && !selected && editionWidth !== el('[data-reading]').clientWidth) render();
+      if (view === 'today' && !selected && (editionWidth !== el('[data-reading]').clientWidth ||
+          editionHeight !== el('[data-reading]').clientHeight)) render();
     }) : null;
     resizeObserver?.observe(el('[data-reading]'));
     document.addEventListener('snfx-auth', event => {

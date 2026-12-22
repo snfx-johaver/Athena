@@ -11,8 +11,8 @@ belong to the signed-in user and are stored in the existing Social PostgreSQL da
 
 Reader follows Athena's palette by default. Today has a separate cover, section
 pages and end page; its section map is weighted by the number of pages in each
-section. The layout uses the available reading width and preserves its first
-story or section opener when resized. On older servers without edition metadata,
+section. The layout measures available width, height and headline fit, and preserves
+its first story or section opener when resized. On older servers without edition metadata,
 consecutive stories from the same feed folder form a section in snapshot order.
 The date and bind time appear only when supplied by the server.
 
@@ -20,13 +20,13 @@ Opening a story marks it read; turning edition pages does not. **Back to
 headlines** returns to the edition page. When the server supplies edition and
 revision-safe batch-read support, the end page can mark remaining stories read
 and undo that operation; conflicting changes are reported. The phone map is
-noninteractive: use the section picker above it or the five view tabs below it.
+noninteractive: use the modal section picker above it or the five view tabs below it.
 Horizontal touch/pen gestures and trackpad input turn edition pages without
 taking over vertical scrolling or text selection. Keyboard shortcuts work while
 the Reader content has focus, rather than while a control is being edited.
 
 Stories and extracted book chapters use a shared, measured column flow with
-page controls and reading settings. Estimated time is based on available text,
+page controls, a scroll mode and reading settings. Estimated time is based on available text,
 which may be only a feed excerpt. With the compatible server, preferences and
 content-revision-checked paragraph positions are account-scoped; older servers
 use session-only settings and the existing fractional progress. A new reading

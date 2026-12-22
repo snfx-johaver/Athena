@@ -421,7 +421,50 @@ async function main() {
     await db.close();
   }
   await testReaderNavigation();
+  testReaderFlow();
   console.log('Social reader: parsing, artwork, network guards, persistence, navigation and user isolation passed');
+}
+
+function testReaderFlow() {
+  const first = { data: 'Start text', length: 10, start: 0 };
+  const inline = { data: 'x'.repeat(50), length: 50, start: 10 };
+  const paragraph = { dataset: { paragraph: 'inline' }, textContent: first.data + inline.data, nodes: [first, inline] };
+  const content = { textContent: paragraph.textContent, style: {}, querySelectorAll: () => [paragraph] };
+  const label = {}, remaining = {}, frames = [];
+  const viewport = { dataset: { mode: 'pages' }, clientWidth: 100, clientHeight: 100, scrollWidth: 600, scrollLeft: 0,
+    parentElement: { querySelector: key => key === '[data-flow-label]' ? label : remaining },
+    querySelector: () => content, getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 100, width: 100, height: 100 }),
+    addEventListener() {}, removeEventListener() {} };
+  const document = {
+    createTreeWalker(item) {
+      let index = 0;
+      return { nextNode() { this.currentNode = item.nodes[index++]; return Boolean(this.currentNode); } };
+    },
+    createRange() {
+      let node, offset;
+      return { setStart(value, at) { node = value; offset = at; }, setEnd() {},
+        getBoundingClientRect() { const left = (node.start + offset) * 10 - viewport.scrollLeft;
+          return { left, right: left + 10, top: 0, bottom: 10 }; } };
+    },
+  };
+  const window = { document, NodeFilter: { SHOW_TEXT: 4 }, ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: callback => (frames.push(callback), frames.length), cancelAnimationFrame() {},
+    getComputedStyle: () => ({ columnGap: '0px' }), clearTimeout, setTimeout };
+  const context = { window, document };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-flow.js'), 'utf8'), context);
+  let saved;
+  const flow = window.SNFXReaderFlow.create(viewport, null, value => { saved = value; });
+  frames.shift()();
+  flow.preview(-40);
+  assert.equal(content.style.transform, 'translateX(-40px)');
+  flow.settle(-40, false, false);
+  assert.equal(content.style.transform, '');
+  flow.settle(-120, true, false);
+  flow.turn(1);
+  assert.equal(viewport.scrollLeft, 200);
+  assert.equal(saved.anchor.paragraph, 'inline');
+  assert.ok(saved.anchor.offset > first.length, 'anchors include offsets inside nested text nodes');
+  flow.destroy();
 }
 
 async function testReaderNavigation() {
@@ -480,7 +523,7 @@ async function testReaderNavigation() {
     if (resource === '/preferences' && !preferencesAvailable) return { ok: false, status: 404, json: async () => ({ error: 'Not found' }) };
     if (resource === '/feeds') result = { feeds: [], refresh: { available: true } };
     else if (resource === '/preferences') result = { preferences: { reading: { theme: 'dark', font: 'sans', fontSize: 20,
-      lineHeight: 1.5, columns: 'one', pageColor: 'paper' } }, revision: 1 };
+      lineHeight: 1.5, columns: 'one', pageColor: 'paper', mode: 'pages' } }, revision: 1 };
     else if (resource === '/entries' || resource === '/edition') result = { entries: rows };
     else if (resource === '/books') result = { books: [book] };
     else if (resource === '/books/book') result = book;
@@ -603,10 +646,22 @@ async function testReaderNavigation() {
   const model = window.SNFXReaderEdition;
   const wide = model.layout(rows, 780), narrow = model.layout(rows, 260);
   assert.deepEqual(Array.from(wide.segments, item => item.count), [1, 1, 2, 1]);
-  assert.equal(model.restore(narrow, model.anchor(wide.pages[3])), 7);
+  assert.ok(narrow.pages[model.restore(narrow, model.anchor(wide.pages[3]))].entries.some(entry => entry.id === wide.pages[3].entries[0].id));
   assert.equal(model.restore(narrow, model.anchor(wide.pages[wide.pages.length - 1])), narrow.pages.length - 1);
   assert.equal(model.restore(narrow, model.anchor(wide.pages[1])), 1);
   assert.equal(model.layout([], 780).pages.length, 2);
+  const many = Array.from({ length: 8 }, (_, index) => ({ id: `m${index}`, title: `Title ${index}`,
+    folder: 'One', has_image: true }));
+  const measured = { measureHeader: () => 100, measureCard: () => 100 };
+  const tall = model.layout(many, 1200, null, { ...measured, height: 1000 });
+  const short = model.layout(many, 1200, null, { ...measured, height: 280 });
+  const medium = model.layout(many, 1200, null, { ...measured, height: 400 });
+  assert.ok(tall.pages.some(item => item.template === 'mosaic'), 'tall stages can fit a mosaic');
+  assert.ok(medium.pages.some(item => item.template === 'lead'), 'medium stages use a single-row lead layout');
+  assert.ok(short.pages.length > tall.pages.length, 'height changes the number of edition pages');
+  const long = model.layout(many, 1200, null, { ...measured, height: 400, measureCard: () => 400 });
+  assert.equal(long.pages[1].entries.length, 1, 'oversized text is not squeezed into a multi-card page');
+  assert.deepEqual(Array.from(tall.pages.flatMap(item => item.entries || []), item => item.id), many.map(item => item.id));
   const metadata = { sections: [{ id: 'one', title: 'First', entry_ids: rows.slice(0, 3).map(row => row.id) },
     { id: 'two', title: 'Second', entry_ids: rows.slice(3).map(row => row.id) }] };
   assert.deepEqual(Array.from(model.layout(rows, 780, metadata).sections, section => section.id), ['one', 'two']);
@@ -628,6 +683,20 @@ async function testReaderNavigation() {
       assert.deepEqual(Array.from(current.segments, item => item.count), [1, 1, 2, 1]);
       assert.equal(changed.restore(current, { kind: 'end' }), current.pages.length - 1);
     }, assert.AssertionError, 'the control detects a broken edition map');
+  }
+  for (const mutation of [
+    source.replace('const height = options.height || 600;', 'const height = 1000;'),
+    source.replace('return cellWidth >= 180 && minimum <= cellHeight;', 'return cellWidth >= 180;'),
+  ]) {
+    assert.notEqual(mutation, source);
+    const isolated = { window: {} };
+    vm.runInNewContext(mutation, isolated);
+    const changed = isolated.window.SNFXReaderEdition;
+    assert.throws(() => {
+      const tallPage = changed.layout(many, 1200, null, { ...measured, height: 1000 });
+      const shortPage = changed.layout(many, 1200, null, { ...measured, height: 280, measureCard: () => 400 });
+      assert.ok(shortPage.pages.length > tallPage.pages.length);
+    }, assert.AssertionError, 'the control detects ignored geometry or content fit');
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
