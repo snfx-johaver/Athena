@@ -143,6 +143,11 @@
     const media = await readMediaBody(response, {
       signal, onProgress, maxBytes, label: 'Podcast', mimePattern: /^audio\/[a-z0-9.+-]+$/,
     });
+    if (signal?.aborted) throw new DOMException('Podcast download was cancelled.', 'AbortError');
+    if (automatic && !shouldAutoDownload({
+      enabled: settings.auto_downloads_enabled === true, keepDownloads: settings.keep_downloads || 'latest2',
+      limit: settings.auto_download_limit ?? 3, downloaded: settings.downloaded ?? 0,
+    })) throw new Error('Automatic download stopped because Wi-Fi or the download limit is unavailable.');
     return offline().saveMedia(scope, 'audio', episodeId, media.blob);
   }
 

@@ -76,6 +76,7 @@
 .reader-listen-controls input[type="number"] { width: 5rem; }
 .reader-listen-controls [data-episode-metadata] { display: grid; gap: 5px; max-height: 24rem; overflow: auto; }
 .reader-listen-controls [data-episode-metadata] button { text-align: left; }
+.reader-show-notes { white-space: pre-wrap; }
 .reader-stage [data-podcast-player] { width: min(100%, 42rem); }
 .reader-story iframe { width: 100%; aspect-ratio: 16 / 9; margin: 18px 0; border: 0; }
 .reader-books-layout { display: grid; grid-template-columns: minmax(140px, 30%) minmax(0, 1fr); gap: 24px; margin-top: 20px; }
