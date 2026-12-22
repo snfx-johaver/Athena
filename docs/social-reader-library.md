@@ -3,6 +3,14 @@
 The endpoints below are relative to `/social/api/reader` and use the existing
 authenticated, same-origin Reader session and CSRF policy.
 
+Book progress and annotation mutations accept an optional
+`X-Reader-Operation` UUID. The server stores the successful response in the
+same transaction as the mutation, scoped to the authenticated account.
+Retrying the same method, URL, and JSON payload with that UUID returns the
+original status and response; reusing it for a different request returns 409.
+Failed operations do not create receipts. Callers without the header retain
+the normal revision-guarded behavior.
+
 ## Library and import
 
 - `GET /books` accepts `search` (up to 200 characters), `status` (`unread`,
