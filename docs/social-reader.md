@@ -91,6 +91,16 @@ to follow it. Discovery checks public addresses and redirects, reads at most
 15-second overall deadline. An inaccessible or unsupported source returns an
 error rather than an empty success.
 
+In Reader, discovery previews candidates before a separate subscription action;
+already subscribed candidate URLs are labelled. The source rail can scope the
+story list to a source or folder, and rename or ungroup folders without removing
+their stories. Search runs against the indexed entries API rather than the
+frozen Today issue. Its filters, total and next/previous result windows apply
+to the server query; results can move between windows when stories change.
+Saved searches retain the query text, not the filter controls: use query tokens
+to retain those scopes. Selected stories can be marked read or unread together
+and undone using the server receipt; these bulk actions require a connection.
+
 ### Search and sources API
 
 `GET /social/api/reader/entries` returns `{entries, total, limit, offset}`;

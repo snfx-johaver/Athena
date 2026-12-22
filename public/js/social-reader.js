@@ -21,6 +21,10 @@
     const accountScope = root.SNFXAccountScope;
     let feeds = [], entries = [], edition = [], books = [], episodes = [], newEpisodes = null, queueRevision = null, book = null, selected = null, busy = false;
     let view = 'today', page = 0, search = '', watchLater = false, aiResult = null, relatedResult = null, speech = null;
+    let discovery = [], savedViews = [], resultTotal = 0, resultOffset = 0;
+    const selectedEntries = new Set();
+    let filters = { feed_id: '', folder: '', kind: '', read: '', saved: '' };
+    const resultLimit = 60;
     let music = null, musicLoading = null;
     let visibleEntries = [], position = { kind: 'page', index: 0, count: 0 };
     let editionLayout = root.SNFXReaderEdition.layout([], 0), editionWidth = 0, editionHeight = 0, editionMetadata = null, undoRead = null;
@@ -41,9 +45,12 @@
           <button type="button" data-view="saved">Read later</button><button type="button" data-view="listen">Listen</button>
           <button type="button" data-view="watch">Watch</button><button type="button" data-view="books">Books</button></nav>
         <div class="reader-pane-label">YOUR FEEDS</div><p data-refresh-status role="status"></p><div data-feeds></div>
-        <form data-add><label for="reader-url">Add a feed</label><input id="reader-url" type="url" placeholder="Feed URL" required>
+        <div class="reader-pane-label">SAVED SEARCHES</div><div data-saved-views></div>
+        <form data-add><label for="reader-url">Discover a source</label><input id="reader-url" type="url" placeholder="Website, feed, subreddit or YouTube URL" required>
           <label for="reader-folder">Folder (optional)</label><input id="reader-folder" maxlength="80">
-          <button type="submit">Add feed</button></form>
+          <button type="submit">Preview sources</button></form>
+        <p class="reader-muted">RSS, Atom, JSON Feed, podcasts, subreddits and supported YouTube channels or advertised playlist feeds. Not all playlists offer feeds.</p>
+        <div data-discovery aria-live="polite"></div>
         <div class="reader-import"><label for="reader-opml">Import OPML</label>
           <input id="reader-opml" type="file" accept=".opml,.xml,text/xml,application/xml">
           <a href="/social/api/reader/opml">Export OPML</a></div>
@@ -64,7 +71,23 @@
             <button type="button" data-position-step="1" aria-label="Next page">&rsaquo;</button>
           </div></header>
         <form class="reader-search" data-search><label for="reader-search">Search stories</label>
-          <input id="reader-search" type="search" maxlength="200"><button type="submit">Search</button></form>
+          <input id="reader-search" type="search" maxlength="200" placeholder="Terms, feed:, folder:, kind:, is:, after:, before:">
+          <button type="submit">Search</button><button type="button" data-save-view>Save search</button>
+          <small>Terms are combined; quotes group filter values, not phrases.</small></form>
+        <form class="reader-search reader-filters" data-filters hidden>
+          <label>Source <select name="feed_id" data-filter-feed></select></label>
+          <label>Folder <select name="folder" data-filter-folder></select></label>
+          <label>Kind <select name="kind"><option value="">All kinds</option><option value="article">Articles</option><option value="podcast">Podcasts</option><option value="youtube">YouTube</option></select></label>
+          <label>Reading <select name="read"><option value="">All</option><option value="false">Unread</option><option value="true">Read</option></select></label>
+          <label>Saved <select name="saved"><option value="">All</option><option value="true">Saved</option><option value="false">Not saved</option></select></label>
+          <button type="submit">Apply filters</button></form>
+        <div class="reader-search reader-results" data-results hidden><span data-result-count></span>
+          <button type="button" data-result-prev>Previous results</button><button type="button" data-result-next>Next results</button></div>
+        <div class="reader-search reader-bulk" data-bulk hidden>
+          <span data-selection-count></span><button type="button" data-bulk-read="true">Mark selected read</button>
+          <button type="button" data-bulk-read="false">Mark selected unread</button>
+          <button type="button" data-bulk-undo hidden>Undo mark read</button>
+          <small>Bulk actions require an online connection.</small></div>
         <form class="reader-search" data-youtube hidden><label>YouTube channel ID
           <input type="text" data-channel placeholder="UC…" maxlength="24" required></label><button type="submit">Subscribe</button></form>
         <button type="button" data-watch-later hidden>Show watch later</button>
@@ -654,12 +677,35 @@
       if (flow) { flowAnchor = flow.destroy(); flow = null; }
       el('.reader-frame').classList.toggle('reader-eink', reading.eink);
       el('.reader-frame').dataset.readingTheme = reading.theme;
-      el('[data-feeds]').innerHTML = feeds.length ? feeds.map(feed =>
-        `<div class="reader-feed"><span>${feed.folder ? `<small>${escape(feed.folder)} / </small>` : ''}${escape(feed.title)}</span>
+      el('[data-discovery]').innerHTML = discovery.map((source, index) => {
+        const duplicate = feeds.some(feed => feed.url === source.url);
+        return `<div class="reader-discovery-result"><strong>${escape(source.title)}</strong>
+          <small>${escape(source.kind)} · ${escape(source.url)}</small>
+          <button type="button" data-subscribe="${index}"${duplicate ? ' disabled' : ''}>${duplicate ? 'Already subscribed' : 'Subscribe'}</button></div>`;
+      }).join('');
+      el('[data-saved-views]').innerHTML = savedViews.map(item =>
+        `<div class="reader-saved-view"><button type="button" data-open-view="${escape(item.id)}">${escape(item.name)}</button>
+          <button type="button" data-rename-view="${escape(item.id)}" aria-label="Rename ${escape(item.name)}">Rename</button>
+          <button type="button" data-delete-view="${escape(item.id)}" aria-label="Delete ${escape(item.name)}">Delete</button></div>`).join('')
+        || '<p class="reader-muted">No saved searches.</p>';
+      el('[data-filter-feed]').innerHTML = '<option value="">All sources</option>' + feeds.map(feed =>
+        `<option value="${escape(feed.id)}"${filters.feed_id === feed.id ? ' selected' : ''}>${escape(feed.title)}</option>`).join('');
+      const folders = [...new Set(feeds.map(feed => feed.folder).filter(Boolean))];
+      el('[data-filter-folder]').innerHTML = '<option value="">All folders</option>'
+        + `<option value="u:"${filters.folder === 'u:' ? ' selected' : ''}>Ungrouped</option>` + folders.map(folder =>
+          `<option value="${escape('g:' + folder)}"${filters.folder === 'g:' + folder ? ' selected' : ''}>${escape(folder)}</option>`).join('');
+      for (const key of ['kind', 'read', 'saved']) el(`[data-filters] [name="${key}"]`).value = filters[key];
+      const feedRow = feed =>
+        `<div class="reader-feed"><button type="button" class="reader-feed-name" data-scope-feed="${escape(feed.id)}">${escape(feed.title)}</button>
           <button type="button" data-auto="${escape(feed.id)}" aria-label="${feed.auto_refresh ? 'Disable' : 'Enable'} automatic refresh for ${escape(feed.title)}" title="${feed.auto_refresh ? 'Automatic refresh on' : 'Automatic refresh off'}">${feed.auto_refresh ? '⟳' : '○'}</button>
           <button type="button" data-folder="${escape(feed.id)}" aria-label="Move ${escape(feed.title)} to a folder">✎</button>
           <button type="button" data-remove="${escape(feed.id)}" aria-label="Remove ${escape(feed.title)}">×</button>
-          ${feed.last_error ? `<small role="status">${escape(feed.last_error)}</small>` : ''}</div>`).join('')
+          ${feed.last_error ? `<small role="status">${escape(feed.last_error)}</small>` : ''}</div>`;
+      el('[data-feeds]').innerHTML = feeds.length ? [...new Set(feeds.map(feed => feed.folder || ''))].map(folder =>
+        `<div class="reader-folder"><div class="reader-folder-heading">
+          <button type="button" data-scope-folder="${escape(folder ? 'g:' + folder : 'u:')}">${escape(folder || 'Ungrouped')}</button>
+          ${folder ? `<button type="button" data-rename-folder="${escape(folder)}" aria-label="Rename or ungroup ${escape(folder)}">Edit</button>` : ''}</div>
+          ${feeds.filter(feed => (feed.folder || '') === folder).map(feedRow).join('')}</div>`).join('')
         : '<p class="reader-muted">No feeds yet.</p>';
       let shown = view === 'today' ? edition : entries;
       if (view === 'saved') shown = shown.filter(entry => entry.is_saved);
@@ -668,10 +714,6 @@
         catch { return false; }
       });
       if (view === 'watch' && watchLater) shown = shown.filter(entry => entry.is_saved);
-      if (view === 'today' && search) {
-        const query = search.toLocaleLowerCase();
-        shown = shown.filter(entry => (entry.title + ' ' + entry.content).toLocaleLowerCase().includes(query));
-      }
       visibleEntries = shown;
       const pages = Math.max(1, Math.ceil(shown.length / pageSize));
       if (view === 'today') {
@@ -683,7 +725,7 @@
         editionHeight = nextHeight;
         const options = { height: nextHeight };
         if (document.createElement) Object.assign(options, { measureCard: measureEditionCard, measureHeader: measureEditionHeader });
-        editionLayout = root.SNFXReaderEdition.layout(shown, nextWidth, search ? null : editionMetadata, options);
+        editionLayout = root.SNFXReaderEdition.layout(shown, nextWidth, editionMetadata, options);
         if (changed) page = root.SNFXReaderEdition.restore(editionLayout, oldAnchor);
         page = Math.max(0, Math.min(page, editionLayout.pages.length - 1));
       } else page = Math.max(0, Math.min(page, pages - 1));
@@ -697,6 +739,18 @@
       el('[data-edition-bar]').hidden = view !== 'today' || Boolean(selected);
       el('[data-reading]').hidden = listening || readingBooks;
       el('[data-search]').hidden = listening || readingBooks || Boolean(selected);
+      const filteredList = (view === 'all' || view === 'saved') && !selected;
+      el('[data-filters]').hidden = !filteredList;
+      el('[data-results]').hidden = !filteredList;
+      el('[data-bulk]').hidden = !filteredList;
+      el('[data-selection-count]').textContent = `${selectedEntries.size} selected`;
+      el('[data-bulk-undo]').hidden = !undoRead;
+      el('[data-filters] [name="saved"]').disabled = view === 'saved';
+      el('[data-result-count]').textContent = entries.length
+        ? `${resultOffset + 1}–${resultOffset + entries.length} of ${resultTotal} results`
+        : resultTotal ? `No results on this page · ${resultTotal} total` : 'No results';
+      el('[data-result-prev]').disabled = resultOffset === 0;
+      el('[data-result-next]').disabled = resultOffset + entries.length >= resultTotal;
       el('[data-reading-actions]').hidden = listening || readingBooks || Boolean(selected);
       el('[data-listen]').hidden = !listening;
       el('[data-listen-refresh]').hidden = !listening;
@@ -762,9 +816,10 @@
       }
       const story = [...entries, ...edition].find(entry => entry.id === selected);
       el('[data-entries]').innerHTML = story ? '' : view === 'today' ? renderEdition() : shown.length ? shown.slice(page * pageSize, page * pageSize + pageSize).map((entry, index) =>
-        `<button type="button" class="reader-entry reader-headline${index === 0 && page === 0 ? ' reader-cover' : ''}${entry.id === selected ? ' is-selected' : ''}" data-entry="${escape(entry.id)}">
+        `${filteredList ? `<div class="reader-list-item"><label class="reader-select"><input type="checkbox" data-select-entry="${escape(entry.id)}"${selectedEntries.has(entry.id) ? ' checked' : ''}> Select ${escape(entry.title)}</label>` : ''}
+        <button type="button" class="reader-entry reader-headline${!filteredList && index === 0 && page === 0 ? ' reader-cover' : ''}${entry.id === selected ? ' is-selected' : ''}" data-entry="${escape(entry.id)}">
           ${artwork(entry, index === 0)}<span class="reader-headline-copy"><span class="reader-eyebrow">${escape(entry.feed_title)}${entry.is_read ? '' : ' · New'}</span>
-          <strong>${escape(entry.title)}</strong><span class="reader-excerpt">${escape(entry.content.slice(0, 180))}${entry.content.length > 180 ? '...' : ''}</span></span></button>`).join('')
+          <strong>${escape(entry.title)}</strong><span class="reader-excerpt">${escape(entry.content.slice(0, 180))}${entry.content.length > 180 ? '...' : ''}</span></span></button>${filteredList ? '</div>' : ''}`).join('')
         : '<div class="reader-empty"><strong>A little room to read.</strong><p>No stories in this view. Add a feed or refresh today’s edition.</p></div>';
       const ai = aiResult && (aiResult.id === selected || aiResult.id === 'edition')
         ? `<section class="reader-ai"><strong>AI-generated ${escape(aiResult.label)}</strong>
@@ -874,12 +929,25 @@
       else { page = index; render(); el('[data-reading]').scrollTop = 0; }
     }
     async function load() {
-      const [feedResult, entryResult, editionResult, bookResult, podcastResult, newResult, sweepResult] = await Promise.all([
-        request('/feeds'), request('/entries' + (search ? '?search=' + encodeURIComponent(search) : '')),
+      const listView = view === 'all' || view === 'saved';
+      const params = new URLSearchParams();
+      if (search && view !== 'today') params.set('search', search);
+      if (listView) {
+        for (const [key, value] of Object.entries(filters)) {
+          if (key === 'folder' && value) params.set(key, value === 'u:' ? '' : value.slice(2));
+          else if (value) params.set(key, value);
+        }
+        if (view === 'saved' && !filters.saved) params.set('saved', 'true');
+        params.set('limit', String(resultLimit));
+        params.set('offset', String(resultOffset));
+      }
+      const [feedResult, entryResult, editionResult, bookResult, podcastResult, newResult, sweepResult, viewResult] = await Promise.all([
+        request('/feeds'), request('/entries' + (params.size ? '?' + params : '')),
         request('/edition'), request('/books'), request('/podcasts/queue'),
         request('/podcasts/new').catch(error => { if (error.status === 404) return null; throw error; }),
-        request('/podcasts/new/sweep').catch(error => { if (error.status === 404) return null; throw error; })]);
+        request('/podcasts/new/sweep').catch(error => { if (error.status === 404) return null; throw error; }), request('/views')]);
       feeds = feedResult.feeds; entries = entryResult.entries; edition = editionResult.entries; books = bookResult.books;
+      savedViews = viewResult.views; resultTotal = entryResult.total ?? entries.length;
       editionMetadata = editionResult.edition || null;
       if (preferencesAvailable === null) {
         try {
@@ -905,6 +973,13 @@
         : feedResult.refresh?.error || 'Automatic refresh is unavailable.';
       render();
       if (view === 'listen') scheduleAutoDownloads();
+    }
+    async function refreshList() {
+      entries = [];
+      resultTotal = 0;
+      selectedEntries.clear();
+      render();
+      await load();
     }
     async function saveBookProgress(chapter, progress, position) {
       const chapterChanged = chapter !== book.chapter;
@@ -1058,17 +1133,33 @@
       if (!event.target.matches('[data-add]')) return;
       event.preventDefault();
       void act(async () => {
-        await request('/feeds', 'POST', { url: el('#reader-url').value, folder: el('#reader-folder').value });
-        el('#reader-url').value = '';
-        await load();
+        discovery = [];
+        render();
+        const result = await request('/discover', 'POST', { url: el('#reader-url').value.trim() });
+        discovery = result.feeds;
+        render();
+        return `${discovery.length} source${discovery.length === 1 ? '' : 's'} found. Choose one to subscribe.`;
       });
+    }, { signal: listeners.signal });
+    host.addEventListener('input', event => {
+      if (event.target.matches('#reader-url') && discovery.length) {
+        discovery = [];
+        render();
+      }
     }, { signal: listeners.signal });
     host.addEventListener('submit', event => {
       if (!event.target.matches('[data-search]')) return;
       event.preventDefault();
       search = el('#reader-search').value.trim();
-      page = 0;
-      void act(load);
+      view = 'all'; selected = null; resultOffset = 0; page = 0;
+      void act(refreshList);
+    }, { signal: listeners.signal });
+    host.addEventListener('submit', event => {
+      if (!event.target.matches('[data-filters]')) return;
+      event.preventDefault();
+      for (const key of Object.keys(filters)) filters[key] = el(`[data-filters] [name="${key}"]`).value;
+      resultOffset = 0; page = 0;
+      void act(refreshList);
     }, { signal: listeners.signal });
     host.addEventListener('submit', event => {
       if (!event.target.matches('[data-youtube]')) return;
@@ -1082,6 +1173,11 @@
       });
     }, { signal: listeners.signal });
     host.addEventListener('change', event => {
+      if (event.target.matches('[data-select-entry]')) {
+        if (event.target.checked) selectedEntries.add(event.target.dataset.selectEntry);
+        else selectedEntries.delete(event.target.dataset.selectEntry);
+        el('[data-selection-count]').textContent = `${selectedEntries.size} selected`;
+      }
       if (event.target.matches('[data-sleep]')) {
         sleepTimer?.(); sleepTimer = null;
         try {
@@ -1223,6 +1319,99 @@
       const deleteAudio = event.target.closest('[data-podcast-delete-download]');
       const deleteImage = event.target.closest('[data-artwork-delete-download]');
       const continueBook = event.target.closest('[data-continue-book]');
+      const subscribe = event.target.closest('[data-subscribe]');
+      const openView = event.target.closest('[data-open-view]');
+      const renameView = event.target.closest('[data-rename-view]');
+      const deleteView = event.target.closest('[data-delete-view]');
+      const scopeFeed = event.target.closest('[data-scope-feed]');
+      const scopeFolder = event.target.closest('[data-scope-folder]');
+      const renameFolder = event.target.closest('[data-rename-folder]');
+      const bulkRead = event.target.closest('[data-bulk-read]');
+      if (bulkRead) void act(async () => {
+        if (root.navigator.onLine === false) throw new Error('Bulk actions are unavailable offline.');
+        const chosen = entries.filter(entry => selectedEntries.has(entry.id));
+        if (!chosen.length) throw new Error('Select at least one story.');
+        const read = bulkRead.dataset.bulkRead === 'true';
+        const result = await request('/entries/read-batch', 'POST',
+          { entries: chosen.map(entry => ({ id: entry.id, revision: entry.revision })), read });
+        undoRead = result.undo;
+        await refreshList();
+        return `${result.entries.length} stories marked ${read ? 'read' : 'unread'}.`;
+      });
+      if (event.target.closest('[data-bulk-undo]') && undoRead) void act(async () => {
+        if (root.navigator.onLine === false) throw new Error('Undo is unavailable offline.');
+        await request('/entries/read-batch/undo', 'POST', { token: undoRead.token });
+        undoRead = null;
+        await refreshList();
+        return 'Mark read undone.';
+      });
+      if (scopeFeed || scopeFolder) void act(async () => {
+        filters = { feed_id: scopeFeed?.dataset.scopeFeed || '', folder: scopeFolder?.dataset.scopeFolder || '',
+          kind: '', read: '', saved: '' };
+        search = ''; el('#reader-search').value = '';
+        view = 'all'; selected = null; resultOffset = 0; page = 0;
+        await refreshList();
+        if (mobile?.matches) el('[data-reader-menu]').open = false;
+      });
+      if (renameFolder) void act(async () => {
+        const from = renameFolder.dataset.renameFolder;
+        const to = root.prompt('Rename folder (leave empty to ungroup its sources):', from);
+        if (to === null) return;
+        await request('/folders', 'PATCH', { from, to: to.trim() });
+        if (filters.folder === 'g:' + from) filters.folder = to.trim() ? 'g:' + to.trim() : 'u:';
+        preferencesAvailable = null;
+        await refreshList();
+        return to.trim() ? 'Folder renamed.' : 'Sources ungrouped.';
+      });
+      if (event.target.closest('[data-save-view]')) void act(async () => {
+        const query = el('#reader-search').value.trim();
+        if (!query) throw new Error('Enter a search to save.');
+        const name = root.prompt('Name this search:');
+        if (name === null) return;
+        await request('/views', 'POST', { name, query });
+        savedViews = (await request('/views')).views;
+        render();
+        return 'Search saved. Filter controls are not included; use search tokens to save a scope.';
+      });
+      if (openView) void act(async () => {
+        const item = savedViews.find(row => row.id === openView.dataset.openView);
+        if (!item) throw new Error('Saved search is unavailable.');
+        filters = { feed_id: '', folder: '', kind: '', read: '', saved: '' };
+        search = item.query; el('#reader-search').value = search;
+        view = 'all'; selected = null; resultOffset = 0; page = 0;
+        await refreshList();
+      });
+      if (renameView) void act(async () => {
+        const item = savedViews.find(row => row.id === renameView.dataset.renameView);
+        if (!item) throw new Error('Saved search is unavailable.');
+        const name = root.prompt('Rename search:', item.name);
+        if (name === null) return;
+        await request('/views/' + encodeURIComponent(item.id), 'PATCH', { name, revision: item.revision });
+        savedViews = (await request('/views')).views;
+        render();
+      });
+      if (deleteView) void act(async () => {
+        const item = savedViews.find(row => row.id === deleteView.dataset.deleteView);
+        if (!item) throw new Error('Saved search is unavailable.');
+        if (!root.confirm(`Delete saved search "${item.name}"?`)) return;
+        await request('/views/' + encodeURIComponent(item.id), 'DELETE', { revision: item.revision });
+        savedViews = (await request('/views')).views;
+        render();
+      });
+      if (event.target.closest('[data-result-prev]') && resultOffset > 0) void act(async () => {
+        resultOffset = Math.max(0, resultOffset - resultLimit); page = 0; await refreshList();
+      });
+      if (event.target.closest('[data-result-next]') && resultOffset + entries.length < resultTotal) void act(async () => {
+        resultOffset += resultLimit; page = 0; await refreshList();
+      });
+      if (subscribe) void act(async () => {
+        const source = discovery[Number(subscribe.dataset.subscribe)];
+        if (!source) throw new Error('Preview the source again before subscribing.');
+        if (feeds.some(feed => feed.url === source.url)) throw new Error('This source is already subscribed.');
+        await request('/feeds', 'POST', { url: source.url, folder: el('#reader-folder').value });
+        await load();
+        return `Subscribed to ${source.title}.`;
+      });
       if (mobile?.matches && event.target.closest('[data-edition-current]')) {
         event.preventDefault();
         el('[data-edition-sheet-choices]').innerHTML = el('[data-edition-choices]').innerHTML;
@@ -1427,7 +1616,12 @@
         return 'Book saved for offline reading.';
       });
       if (viewButton) {
-        view = viewButton.dataset.view; page = 0; selected = null; aiResult = null; render();
+        view = viewButton.dataset.view; page = 0; selected = null; aiResult = null;
+        resultOffset = 0;
+        if (view === 'saved') filters.saved = 'true';
+        else if (filters.saved === 'true') filters.saved = '';
+        render();
+        if (view === 'all' || view === 'saved') void act(refreshList);
         el('[data-reading]').scrollTop = 0;
         if (mobile?.matches) el('[data-reader-menu]').open = false;
         if (view === 'listen') {

@@ -1057,7 +1057,7 @@ function testReaderFlow() {
 
 async function testReaderNavigation() {
   const nodes = new Map(), calls = [];
-  let now = 1000, selection = '', stopped = false, preferencesAvailable = false, podcastQueue = [], playCount = 0;
+  let now = 1000, selection = '', stopped = false, preferencesAvailable = false, podcastQueue = [], playCount = 0, subscriptions = [], savedViews = [], promptValue = '';
   const node = selector => {
     if (nodes.has(selector)) return nodes.get(selector);
     const handlers = new Map(), attributes = new Map();
@@ -1106,6 +1106,7 @@ async function testReaderNavigation() {
   let resize;
   const media = { matches: false, addEventListener(_type, handler) { resize = handler; } };
   const window = { SNFXAccountScope: 'fixture', getSelection: () => ({ toString: () => selection }), matchMedia: () => media,
+    prompt: () => promptValue, confirm: () => true,
     navigator: {}, setTimeout, clearTimeout };
   const player = node('[data-podcast-player]');
   Object.assign(player, { currentTime: 0, duration: 100, readyState: 1, paused: true, ended: false,
@@ -1117,16 +1118,51 @@ async function testReaderNavigation() {
     const resource = url.replace('/social/api/reader', '');
     let result;
     if (resource === '/preferences' && !preferencesAvailable) return { ok: false, status: 404, json: async () => ({ error: 'Not found' }) };
-    if (resource === '/feeds') result = { feeds: [], refresh: { available: true } };
+    if (resource === '/discover') result = { feeds: [{ url: 'https://example.com/feed', title: 'Example <News>', kind: 'article' }] };
+    else if (resource === '/feeds' && options.method === 'POST') {
+      subscriptions.push({ id: 'feed-1', title: 'Example <News>', ...JSON.parse(options.body), auto_refresh: true });
+      result = { id: 'feed-1' };
+    }
+    else if (resource === '/feeds') result = { feeds: subscriptions, refresh: { available: true } };
+    else if (resource === '/views' && options.method === 'POST') {
+      savedViews.push({ id: 'view-1', revision: 1, ...JSON.parse(options.body) });
+      result = savedViews[0];
+    }
+    else if (resource === '/views/view-1' && options.method === 'PATCH') {
+      const body = JSON.parse(options.body);
+      assert.equal(body.revision, savedViews[0].revision);
+      Object.assign(savedViews[0], { name: body.name, revision: body.revision + 1 });
+      result = savedViews[0];
+    }
+    else if (resource === '/views/view-1' && options.method === 'DELETE') {
+      assert.equal(JSON.parse(options.body).revision, savedViews[0].revision);
+      savedViews = [];
+      result = { id: 'view-1' };
+    }
+    else if (resource === '/views') result = { views: savedViews };
     else if (resource === '/preferences') result = { preferences: { reading: { theme: 'dark', font: 'sans', fontSize: 20,
       lineHeight: 1.5, columns: 'one', pageColor: 'paper', mode: 'pages' },
     listen: { trim_silence: false, voice_boost: false, auto_downloads_enabled: false, auto_download_limit: 3, continue_new: false } }, revision: 1 };
-    else if (resource === '/entries' || resource === '/edition') result = { entries: rows };
+    else if (resource === '/entries' || resource.startsWith('/entries?') || resource === '/edition') {
+      const query = resource.includes('?') ? new URLSearchParams(resource.split('?')[1]) : null;
+      result = query?.get('search') === 'climate is:unread'
+        ? { entries: query.get('offset') === '60' ? rows.slice(0, 1) : rows, total: 61 }
+        : { entries: rows, total: rows.length };
+    }
     else if (resource === '/books') result = { books: [book] };
     else if (resource === '/books/book') result = book;
     else if (resource === '/podcasts/queue') result = { episodes: podcastQueue, revision: 1 };
     else if (resource === '/podcasts/new') result = { episodes: [] };
     else if (resource === '/podcasts/new/sweep') result = { last_sweep: null };
+    else if (resource === '/entries/read-batch') {
+      const body = JSON.parse(options.body);
+      assert.equal(body.entries[0].id, 'story-0');
+      result = { entries: body.entries, undo: { token: 'receipt' } };
+    }
+    else if (resource === '/entries/read-batch/undo') {
+      assert.equal(JSON.parse(options.body).token, 'receipt');
+      result = { entries: [] };
+    }
     else if (resource.startsWith('/media/shows/')) result = { settings: showSettings };
     else if (resource.endsWith('/chapters')) result = { available: true, chapters: [{ startTime: 0, title: 'Start' }, { startTime: 35, title: 'Next' }] };
     else if (resource.endsWith('/transcript')) result = { available: true, segments: [{ t: 12, text: 'Spoken text' }] };
@@ -1145,7 +1181,7 @@ async function testReaderNavigation() {
     } else throw new Error('Unexpected Reader request: ' + resource);
     return { ok: true, json: async () => structuredClone(result) };
   };
-  const context = { window, document, fetch, AbortController, URL, performance: { now: () => now } };
+  const context = { window, document, fetch, AbortController, URL, URLSearchParams, performance: { now: () => now } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-edition.js'), 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/reader-media.js'), 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader.js'), 'utf8'), context);
@@ -1242,6 +1278,51 @@ async function testReaderNavigation() {
   assert.equal(node('[data-books]').scrollTop, 0);
   const progress = calls.find(call => call.url.endsWith('/progress'));
   assert.deepEqual(JSON.parse(progress.body), { chapter: 1, progress: 0, revision: 0 });
+  node('#reader-url').value = 'https://example.com/';
+  node('#reader-folder').value = 'News';
+  host.emit('submit', { matches: query => query === '[data-add]' });
+  await settle();
+  assert.match(node('[data-discovery]').innerHTML, /Example &lt;News&gt;/);
+  assert.equal(subscriptions.length, 0, 'discovery does not subscribe');
+  await click('subscribe', '0');
+  assert.equal(subscriptions.length, 1);
+  assert.equal(subscriptions[0].folder, 'News');
+  assert.match(node('[data-discovery]').innerHTML, /Already subscribed/);
+  await click('subscribe', '0');
+  assert.equal(subscriptions.length, 1, 'duplicate subscriptions are not submitted');
+  host.emit('input', { matches: query => query === '#reader-url' });
+  assert.equal(node('[data-discovery]').innerHTML, '', 'editing the URL invalidates the preview');
+  node('#reader-search').value = 'climate is:unread';
+  host.emit('submit', { matches: query => query === '[data-search]' });
+  await settle();
+  assert.ok(calls.some(call => call.url.includes('search=climate+is%3Aunread') && call.url.includes('limit=60')));
+  assert.equal(node('[data-result-count]').textContent, '1–7 of 61 results');
+  await click('result-next', '');
+  assert.ok(calls.some(call => call.url.includes('offset=60')));
+  assert.equal(node('[data-result-count]').textContent, '61–61 of 61 results');
+  await click('result-prev', '');
+  assert.equal(node('[data-result-count]').textContent, '1–7 of 61 results');
+  promptValue = 'Climate';
+  await click('save-view', '');
+  assert.match(node('[data-saved-views]').innerHTML, /Climate/);
+  promptValue = 'Climate news';
+  await click('rename-view', 'view-1');
+  assert.equal(savedViews[0].revision, 2);
+  node('#reader-search').value = 'other';
+  await click('open-view', 'view-1');
+  assert.equal(node('#reader-search').value, 'climate is:unread');
+  host.emit('change', { matches: query => query === '[data-select-entry]', dataset: { selectEntry: 'story-0' }, checked: true });
+  assert.equal(node('[data-selection-count]').textContent, '1 selected');
+  window.navigator.onLine = false;
+  await click('bulk-read', 'true');
+  assert.match(node('[data-status]').textContent, /unavailable offline/);
+  window.navigator.onLine = true;
+  await click('bulk-read', 'true');
+  assert.equal(node('[data-bulk-undo]').hidden, false);
+  await click('bulk-undo', '');
+  assert.equal(node('[data-bulk-undo]').hidden, true);
+  await click('delete-view', 'view-1');
+  assert.equal(savedViews.length, 0);
   document.emit('snfx-auth', document, { detail: { authenticated: false } });
   assert.equal(stopped, true);
   const count = calls.length;
