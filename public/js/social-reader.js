@@ -97,6 +97,7 @@
           <p>Spotify downloads are not available here.</p></section>
         <section data-books hidden><div data-book-library></div><article data-book hidden></article></section>
         <section class="reader-commonplace" data-commonplace hidden></section>
+        <div data-watch-module></div>
         <nav class="reader-position" data-position hidden aria-label="Reader position">
           <button type="button" data-position-step="-1" aria-label="Previous page">&lsaquo;</button>
           <span class="reader-position-label" data-position-label aria-live="polite" aria-atomic="true"></span>
@@ -191,6 +192,7 @@
       if (!response.ok) throw Object.assign(new Error(result.error || 'Reader request failed.'), { status: response.status });
       return result;
     }
+    const watch = root.SNFXReaderWatch?.mount(el('[data-watch-module]'), { request });
     async function enableOffline() {
       if (!root.SNFXReaderOffline || !root.navigator.serviceWorker || !root.indexedDB) {
         throw new Error('Offline reading is not available in this browser.');
@@ -818,21 +820,25 @@
       el('[data-edition-meta]').textContent = view === 'today' && editionMetadata
         ? [editionMetadata.date, bound && !Number.isNaN(bound.getTime()) ? `bound ${bound.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''].filter(Boolean).join(' · ')
         : '';
-      const listening = view === 'listen', readingBooks = view === 'books', readingCommonplace = view === 'commonplace';
+      const listening = view === 'listen', readingBooks = view === 'books', watching = view === 'watch', readingCommonplace = view === 'commonplace';
       el('[data-edition-bar]').hidden = view !== 'today' || Boolean(selected);
       el('[data-legacy-edition-refresh]').hidden = view !== 'today' || Boolean(selected) || Boolean(editionMetadata);
       el('[data-legacy-edition-refresh]').disabled = root.navigator.onLine === false;
       renderTodayTools();
-      el('[data-reading]').hidden = listening || readingBooks || readingCommonplace;
-      el('[data-search]').hidden = listening || readingBooks || readingCommonplace || Boolean(selected);
-      el('[data-reading-actions]').hidden = listening || readingBooks || readingCommonplace || Boolean(selected);
+      el('[data-reading]').hidden = listening || readingBooks || watching || readingCommonplace;
+      el('[data-search]').hidden = listening || readingBooks || watching || readingCommonplace || Boolean(selected);
+      el('[data-reading-actions]').hidden = listening || readingBooks || watching || readingCommonplace || Boolean(selected);
       el('[data-listen]').hidden = !listening;
       el('[data-listen-refresh]').hidden = !listening;
       el('[data-books]').hidden = !readingBooks;
       el('[data-commonplace]').hidden = !readingCommonplace;
       if (readingCommonplace) renderCommonplace();
-      el('[data-youtube]').hidden = view !== 'watch';
-      el('[data-watch-later]').hidden = view !== 'watch';
+      el('[data-youtube]').hidden = true;
+      el('[data-watch-later]').hidden = true;
+      if (reading.eink) watch?.stopPlayer();
+      watch?.show(watching && !reading.eink);
+      if (watching && reading.eink) el('[data-status]').textContent = 'Watch is unavailable in e-ink mode.';
+      else if (watching && !watch) el('[data-status]').textContent = 'Watch is unavailable because its module did not load.';
       el('[data-watch-later]').textContent = watchLater ? 'Show all videos' : 'Show watch later';
       el('[data-watch-later]').setAttribute('aria-pressed', String(watchLater));
       el('[data-podcast-queue]').innerHTML = episodes.length ? episodes.map(item =>
@@ -947,7 +953,7 @@
       el('[data-story]').hidden = !story && !ai;
       el('[data-entries]').hidden = Boolean(story);
       el('[data-reading]').classList.toggle('has-story', Boolean(story));
-      if (listening || readingCommonplace || (readingBooks && !book)) renderPosition([], 'page', 0);
+      if (watching || listening || readingCommonplace || (readingBooks && !book)) renderPosition([], 'page', 0);
       else if (readingBooks) renderPosition(book.chapters.map(chapter => chapter.title), 'chapter', book.chapter);
       else if (story) {
         const index = shown.findIndex(entry => entry.id === selected);
@@ -2167,7 +2173,7 @@
     player.addEventListener('error', () => {
       if (playing && !listeners.signal.aborted) el('[data-status]').textContent = 'Podcast playback failed.';
     }, { signal: listeners.signal });
-    mounted = { host, stop() { if (view === 'today' && today.snapshot) today.remember(); today.stop(); stopSpeech(); music?.stop(); player.pause(); releasePodcastResources(); flow?.destroy(); root.SNFXReaderBookContent.clearHighlights(); bookLibrary.destroy(); resizeObserver?.disconnect(); clearPreview(); root.clearTimeout(wheelTimer); root.clearInterval?.(todayTimer); listeners.abort(); host.replaceChildren(); } };
+    mounted = { host, stop() { if (view === 'today' && today.snapshot) today.remember(); today.stop(); watch?.destroy(); stopSpeech(); music?.stop(); player.pause(); releasePodcastResources(); flow?.destroy(); root.SNFXReaderBookContent.clearHighlights(); bookLibrary.destroy(); resizeObserver?.disconnect(); clearPreview(); root.clearTimeout(wheelTimer); root.clearInterval?.(todayTimer); listeners.abort(); host.replaceChildren(); } };
     void act(load);
   }
   root.SNFXSocialReader = { mount, stop() { mounted?.stop(); mounted = null; } };

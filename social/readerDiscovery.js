@@ -14,6 +14,10 @@ function providerUrl(value) {
       && /^\/r\/[A-Za-z0-9_]+\/?$/.test(url.pathname)) {
     url.pathname = `${url.pathname.replace(/\/$/, '')}/.rss`;
   } else if ((host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com')
+      && url.pathname === '/playlist' && /^[A-Za-z0-9_-]{10,128}$/.test(url.searchParams.get('list') || '')
+      && !url.username && !url.password && ['http:', 'https:'].includes(url.protocol)) {
+    return `https://www.youtube.com/feeds/videos.xml?playlist_id=${url.searchParams.get('list')}`;
+  } else if ((host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com')
       && /^\/channel\/UC[A-Za-z0-9_-]{22}\/?$/.test(url.pathname)) {
     return `https://www.youtube.com/feeds/videos.xml?channel_id=${url.pathname.split('/')[2]}`;
   }

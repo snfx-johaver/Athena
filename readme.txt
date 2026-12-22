@@ -1919,6 +1919,7 @@ snfx-online/
       social-insights.css     Responsive, theme-aware social analytics dashboard
       social-reader.css       Responsive reading pane and feed list
       social-reader-today.css Scoped Today edition controls
+      social-reader-watch.css Watch player and channel presentation
       social-reader-books.css Responsive book library and rich reading controls
       media-executive.css     Strictly scoped main Media surfaces, charts and responsive controls
       executive-boards.css    Shared Council executive cards, charts and accessible action icons
@@ -1945,6 +1946,7 @@ snfx-online/
       social-insights.js      Social page navigation, reporting dashboard and Admin setup links
       social-reader.js        Authenticated feed reader and manual refresh controls
       social-reader-today.js  Today edition history, preferences and controls
+      social-reader-watch.js  Watch views, controlled player and provider actions
       social-reader-book-content.js Canonical rich chapter rendering and anchors
       social-reader-book-tools.js Book reader controls and annotation presentation
       social-reader-library.js Book library, collections and goal controls
@@ -2071,6 +2073,7 @@ snfx-online/
     router.js                 Social API routes (auth-gated)
     reader.js                 Feed parsing, guarded fetching and user-scoped reader routes
     readerMedia.js            Additive per-show settings and validated podcast metadata routes
+    readerWatch.js            Account-scoped Watch state and bounded provider metadata
     db.js                     PostgreSQL pool & schema migrations
     queue.js                  BullMQ worker (concurrency: 3)
     ws.js                     WebSocket handler (rate-limited)
@@ -2257,6 +2260,7 @@ snfx-online/
     reader-discovery.js       Feed discovery, public-network guard and preview controls
     reader-search.js          Indexed entry search, saved views and folder transactions
     reader-media.js           Feed settings, chapter/transcript validation, scoped media cache and TubeQR metadata controls
+    reader-watch.js           Watch ownership, provider metadata, progress and isolated player controls
     reader-edition-schedule.js  Local-time edition schedule and timezone boundary controls
     reader-editions.js        Bound issue migration, scheduling, controls and ownership
     reader-today-controls.js  Today issue state, preference revisions and cancellation
