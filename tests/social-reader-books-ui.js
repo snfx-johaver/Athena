@@ -413,17 +413,26 @@ async function main() {
       assert.equal((await failedLookup).status(), 502);
       await page.getByText('Provider returned HTTP 404.', { exact: true }).waitFor();
       assert.equal(await page.getByText('A greeting.', { exact: true }).count(), 0);
+      await page.evaluate(async () => {
+        const current = await (await fetch('/social/api/reader/preferences')).json();
+        const response = await fetch('/social/api/reader/preferences', {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'fixture' },
+          body: JSON.stringify({ revision: current.revision, changes: { books: { catalog_url: '' } } }),
+        });
+        if (!response.ok) throw new Error(await response.text());
+      });
+      await page.locator('[data-books-back]').click();
+      await page.getByText('OPDS catalog is not configured.', { exact: true }).waitFor();
+      assert.equal(await page.getByText('Fixture catalog', { exact: true }).count(), 0);
       assert.deepEqual(external, []);
       assert.deepEqual(errors, []);
     }
-    if (!browser) {
-      const current = await (await fetch(origin + '/social/api/reader/preferences')).json();
-      const configured = await fetch(origin + '/social/api/reader/preferences', { method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'fixture' },
-        body: JSON.stringify({ revision: current.revision, changes: { books: {
-          catalog_url: 'https://catalog.example/opds', dictionary_url: 'https://dictionary.example/{word}' } } }) });
-      assert.equal(configured.status, 200);
-    }
+    const current = await (await fetch(origin + '/social/api/reader/preferences')).json();
+    const configured = await fetch(origin + '/social/api/reader/preferences', { method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'fixture' },
+      body: JSON.stringify({ revision: current.revision, changes: { books: {
+        catalog_url: 'https://catalog.example/opds', dictionary_url: 'https://dictionary.example/{word}' } } }) });
+    assert.equal(configured.status, 200);
     assert.equal((await post('/books/provider/catalog', { url: 'https://elsewhere.example/' })).status, 400);
     assert.equal((await post('/books/provider/catalog/import',
       { acquisition_url: 'https://catalog.example/paid.epub' })).status, 400);

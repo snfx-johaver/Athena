@@ -98,7 +98,9 @@
         state.next = result.next_offset;
         state.collections = collections.collections;
         state.stats = stats;
-        state.settings = preferences.value?.preferences?.books || null;
+        const settings = preferences.value?.preferences?.books || null;
+        if (state.settings?.catalog_url !== settings?.catalog_url) state.catalog = null;
+        state.settings = settings;
         state.settingsError = preferences.error ? `Provider settings unavailable: ${preferences.error}` : '';
       } catch (error) {
         if (token === generation && !listeners.signal.aborted) state.error = error.message;
