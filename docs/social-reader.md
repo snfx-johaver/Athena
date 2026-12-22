@@ -532,6 +532,9 @@ Podcast endpoints are relative to `/social/api/reader`:
 - Queue and New entries carry `feed_id`, publication and ingestion dates,
   content, artwork availability and `audio_position`/`audio_revision`, without publisher
   audio or image URLs. `/entries` exposes the account-scoped audio proxy.
+- `GET /entries/:id/audio-progress` returns owned episode title and position/revision
+  for offline download. `POST` to the same route accepts `{position, revision}`;
+  optional `X-Reader-Operation` UUID receipts allow safe retry of a committed request.
 
 Only newly inserted audio episodes receive their show's arrival rule. On a
 show's first nonempty fetch with the default New rule, only the newest audio

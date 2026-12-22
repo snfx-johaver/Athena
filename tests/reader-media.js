@@ -373,6 +373,21 @@ async function browserCases() {
   await assert.rejects(store.acknowledge(SCOPE_ALICE, retained, 5), /account is locked/);
   await store.setActive(SCOPE_ALICE);
   assert.equal((await store.list(SCOPE_ALICE, 'pending')).find(row => row.kind === 'book').body.progress, 0.8);
+  await store.saveMedia(SCOPE_ALICE, 'audio', audioId, new Blob(['audio'], { type: 'audio/mpeg' }),
+    { title: 'Episode', audio_position: 2, audio_revision: 3 });
+  await store.queueAudioProgress(SCOPE_ALICE, audioId, 4);
+  const firstAudio = (await store.list(SCOPE_ALICE, 'pending')).find(row => row.kind === 'audio-progress');
+  await store.queueAudioProgress(SCOPE_ALICE, audioId, 6);
+  const audioChanges = (await store.list(SCOPE_ALICE, 'pending')).filter(row => row.kind === 'audio-progress');
+  assert.equal(audioChanges.length, 2);
+  assert.equal(audioChanges.find(row => row.token !== firstAudio.token).body.revision, 4);
+  await assert.rejects(store.removeMedia(SCOPE_ALICE, 'audio', audioId), /unsynced changes/);
+  await assert.rejects(store.saveMedia(SCOPE_ALICE, 'audio', audioId, new Blob(['audio'], { type: 'audio/mpeg' }),
+    { audio_position: 0, audio_revision: 3 }), /Sync or resolve/);
+  await store.acknowledge(SCOPE_ALICE, firstAudio, 4);
+  assert.equal((await store.getMedia(SCOPE_ALICE, 'audio', audioId)).audio_position, 6);
+  await store.removeAudioAndChanges(SCOPE_ALICE, audioId);
+  assert.equal((await store.list(SCOPE_ALICE, 'pending')).some(row => row.kind === 'audio-progress'), false);
 
   let saved = null, fetchCount = 0;
   window.SNFXReaderOffline = {

@@ -18,6 +18,7 @@
     window.SNFXReaderBookContent?.clearHighlights();
   }
   function releaseAudio() {
+    saveAudioPosition(true);
     player.pause();
     player.removeAttribute('src');
     player.load();
