@@ -57,6 +57,10 @@ ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS folder TEXT NOT NULL DEFAULT '
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS auto_refresh BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ;
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'article'
+  CHECK (kind IN ('article', 'podcast', 'youtube'));
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS kind_source TEXT NOT NULL DEFAULT 'legacy'
+  CHECK (kind_source IN ('auto', 'manual', 'legacy'));
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS is_saved BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS progress REAL NOT NULL DEFAULT 0
   CHECK (progress >= 0 AND progress <= 1);
@@ -64,11 +68,19 @@ ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DE
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS full_content TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS media_kind TEXT NOT NULL DEFAULT 'article'
+  CHECK (media_kind IN ('article', 'audio', 'video'));
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_position REAL NOT NULL DEFAULT 0 CHECK (audio_position >= 0);
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_revision INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS reading_position JSONB;
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS position_updated_at TIMESTAMPTZ;
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS position_device TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS arrival_seq BIGSERIAL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reader_entries_arrival_seq ON reader_entries (arrival_seq);
+UPDATE reader_entries SET media_kind = 'audio' WHERE media_kind = 'article' AND audio_url <> '';
+UPDATE reader_entries SET media_kind = 'video' WHERE media_kind = 'article'
+  AND url ~* '^https?://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/';
 CREATE TABLE IF NOT EXISTS reader_podcast_queue (
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
   entry_id UUID NOT NULL REFERENCES reader_entries(id) ON DELETE CASCADE,
@@ -96,6 +108,77 @@ CREATE TABLE IF NOT EXISTS reader_editions (
   entry_ids UUID[] NOT NULL,
   PRIMARY KEY (user_id, edition_date)
 );
+CREATE TABLE IF NOT EXISTS reader_issues (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  issue_order BIGSERIAL NOT NULL,
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  edition_date DATE NOT NULL,
+  bound_at TIMESTAMPTZ,
+  timezone TEXT,
+  kind TEXT NOT NULL,
+  seed INTEGER NOT NULL,
+  cover_entry_id UUID,
+  entry_ids UUID[] NOT NULL,
+  sections JSONB NOT NULL,
+  cards JSONB NOT NULL DEFAULT '{}'::jsonb,
+  revision INTEGER NOT NULL DEFAULT 0,
+  arrival_watermark BIGINT,
+  scheduled_key TEXT,
+  legacy_date DATE,
+  UNIQUE (user_id, scheduled_key),
+  UNIQUE (user_id, legacy_date)
+);
+ALTER TABLE reader_issues ADD COLUMN IF NOT EXISTS issue_order BIGSERIAL;
+ALTER TABLE reader_issues ADD COLUMN IF NOT EXISTS cards JSONB NOT NULL DEFAULT '{}'::jsonb;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reader_issues_order ON reader_issues (issue_order);
+CREATE TABLE IF NOT EXISTS reader_edition_periods (
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  period_date DATE NOT NULL,
+  period TEXT NOT NULL CHECK (period IN ('morning', 'evening')),
+  bound_at TIMESTAMPTZ NOT NULL,
+  entry_ids UUID[] NOT NULL,
+  arrival_watermark BIGINT NOT NULL,
+  PRIMARY KEY (user_id, period_date, period)
+);
+ALTER TABLE reader_editions ADD COLUMN IF NOT EXISTS migrated_issue_id UUID;
+INSERT INTO reader_issues
+  (id, user_id, edition_date, bound_at, timezone, kind, seed, cover_entry_id, entry_ids, sections, legacy_date)
+SELECT uuid_generate_v4(), user_id, edition_date, NULL, NULL, 'legacy', 0,
+  entry_ids[1], entry_ids,
+  CASE WHEN cardinality(entry_ids) = 0 THEN '[]'::jsonb
+    ELSE jsonb_build_array(jsonb_build_object('id', 'legacy', 'title', 'Stories',
+      'kind', 'legacy', 'entry_ids', to_jsonb(entry_ids))) END,
+  edition_date
+FROM reader_editions WHERE migrated_issue_id IS NULL
+ON CONFLICT (user_id, legacy_date) DO NOTHING;
+UPDATE reader_editions d SET migrated_issue_id = i.id FROM reader_issues i
+  WHERE d.migrated_issue_id IS NULL AND i.user_id = d.user_id AND i.legacy_date = d.edition_date;
+DELETE FROM reader_issues WHERE id IN (
+  SELECT id FROM (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id
+      ORDER BY bound_at DESC NULLS LAST, edition_date DESC, issue_order DESC) AS position
+    FROM reader_issues
+  ) ranked WHERE position > 15
+);
+CREATE TABLE IF NOT EXISTS reader_held_entries (
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  entry_id UUID NOT NULL REFERENCES reader_entries(id) ON DELETE CASCADE,
+  issue_id UUID NOT NULL,
+  section_id TEXT NOT NULL,
+  section_title TEXT NOT NULL,
+  section_kind TEXT NOT NULL,
+  section_index INTEGER NOT NULL,
+  position INTEGER NOT NULL,
+  release_date DATE NOT NULL,
+  PRIMARY KEY (user_id, entry_id)
+);
+UPDATE reader_feeds f SET kind = 'youtube', kind_source = 'auto'
+  WHERE kind_source = 'legacy' AND url ~* '^https?://(www\.)?youtube\.com/feeds/videos\.xml';
+UPDATE reader_feeds f SET kind = 'podcast', kind_source = 'auto'
+  WHERE kind_source = 'legacy' AND
+    (SELECT COUNT(*) FROM reader_entries e WHERE e.feed_id = f.id AND e.audio_url <> '') >= 3 AND
+    (SELECT COUNT(*) FROM reader_entries e WHERE e.feed_id = f.id AND e.audio_url <> '') * 5 >=
+    (SELECT COUNT(*) FROM reader_entries e WHERE e.feed_id = f.id) * 3;
 CREATE TABLE IF NOT EXISTS reader_read_receipts (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,

@@ -14,6 +14,8 @@ const rateLimit = require('express-rate-limit');
 const { MAX_SOURCE_CHARS } = require('../lib/writingAssistant');
 const { MAX_ARCHIVE_BYTES, parseEpub } = require('./readerEpub');
 const { readingContent, validPosition, positionState } = require('./readerContent');
+const editions = require('./readerEditions');
+const siteTime = require('../public/utils/siteTime');
 const { normalizeBrowserTaskUrl, isPrivateIp } = require('../lib/browserTaskUrl');
 
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -26,6 +28,8 @@ const parser = new XMLParser({ ignoreAttributes: false, removeNSPrefix: true, pa
 const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
 const readingDefaults = Object.freeze({ theme: 'site', font: 'serif', fontSize: 18, lineHeight: 1.7,
   columns: 'auto', pageColor: 'default', mode: 'pages' });
+const todayDefaults = Object.freeze({ evening: false, weekend: false,
+  excluded_feed_ids: [], excluded_folders: [], feed_weights: {} });
 const readingOptions = {
   theme: ['site', 'light', 'dark', 'eink'],
   font: ['serif', 'classic', 'sans', 'original'],
@@ -68,7 +72,7 @@ function feedImage(item, content, base) {
 }
 
 function parseFeed(raw, base) {
-  let title, items;
+  let title, items, podcastMetadata = false;
   if (raw.trimStart().startsWith('{')) {
     let json;
     try { json = JSON.parse(raw); } catch { throw failure(422, 'This is not a valid JSON feed.'); }
@@ -81,6 +85,7 @@ function parseFeed(raw, base) {
       content: item.content_text || item.content_html || item.summary, date: item.date_published,
       image: publicUrl(item.image, base) || publicUrl(item.banner_image, base) || feedImage({}, item.content_html, base),
       audio: list(item.attachments).find(attachment => /^audio\//i.test(attachment?.mime_type || ''))?.url,
+      video: list(item.attachments).find(attachment => /^video\//i.test(attachment?.mime_type || ''))?.url,
     }));
   } else {
     if (/<!DOCTYPE|<!ENTITY/i.test(raw) || XMLValidator.validate(raw) !== true) {
@@ -90,11 +95,15 @@ function parseFeed(raw, base) {
     if (parsed.rss?.channel || parsed.RDF?.channel) {
       const channel = parsed.rss?.channel || parsed.RDF.channel;
       title = channel.title;
+      podcastMetadata = ['episodic', 'serial'].includes(String(channel.type || '').toLowerCase())
+        && /<itunes:type\b/i.test(raw);
       items = list(channel.item || parsed.RDF?.item).map(item => ({
         key: item.guid?.['#text'] || item.guid || item.link, title: item.title,
         url: item.link, content: item.encoded || item.description, date: item.pubDate,
         image: feedImage(item, item.encoded || item.description, base),
         audio: list(item.enclosure).find(enclosure => /^audio\//i.test(enclosure?.['@_type'] || ''))?.['@_url'],
+        video: list(item.enclosure).concat(list(item.content), list(item.group?.content))
+          .find(media => /^video\//i.test(media?.['@_type'] || '') || media?.['@_medium'] === 'video')?.['@_url'],
       }));
     } else if (parsed.feed) {
       title = parsed.feed.title;
@@ -104,6 +113,7 @@ function parseFeed(raw, base) {
         content: item.content || item.summary, date: item.published || item.updated,
         image: feedImage(item, item.content || item.summary, base),
         audio: list(item.link).find(link => link?.['@_rel'] === 'enclosure' && /^audio\//i.test(link['@_type'] || ''))?.['@_href'],
+        video: list(item.link).find(link => link?.['@_rel'] === 'enclosure' && /^video\//i.test(link['@_type'] || ''))?.['@_href'],
       }));
     } else throw failure(422, 'Only RSS, Atom and JSON feeds are supported.');
   }
@@ -113,10 +123,17 @@ function parseFeed(raw, base) {
     const content = text(item.content, 50000);
     const key = text(item.key, 2000) || url || createHash('sha256').update(name + '\n' + content).digest('hex');
     const date = Date.parse(item.date);
-    return { key, title: name, url, content, image: item.image || '', audio: publicUrl(item.audio, base),
+    const audio = publicUrl(item.audio, base);
+    return { key, title: name, url, content, image: item.image || '', audio,
+      media_kind: item.video ? 'video' : item.audio ? 'audio' : 'article',
       published: Number.isFinite(date) ? new Date(date).toISOString() : null };
   });
-  return { title: text(title, 500) || new URL(base).hostname, entries };
+  const host = new URL(base).hostname.toLowerCase();
+  const audioCount = entries.filter(entry => entry.audio).length;
+  const kind = /(^|\.)youtube\.com$/.test(host) ? 'youtube'
+    : audioCount >= 3 && audioCount / entries.length >= 0.6
+      || audioCount > 0 && podcastMetadata ? 'podcast' : 'article';
+  return { title: text(title, 500) || host, entries, kind };
 }
 
 function extractArticle(raw) {
@@ -246,25 +263,37 @@ async function fetchFeed(raw, options = {}) {
   } finally { await close(); }
 }
 
-async function saveFeed(pool, userId, feed, { feedId, folder = '', active = () => true } = {}) {
+async function saveFeed(pool, userId, feed, { feedId, folder = '', kind, active = () => true } = {}) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query('SELECT id FROM social_users WHERE id = $1 FOR UPDATE', [userId]);
     if (!active()) throw new Error('Reader refresh stopped.');
     const result = feedId
-      ? await client.query(`UPDATE reader_feeds SET title = $3, updated_at = NOW(), last_error = ''
-          WHERE id = $1 AND user_id = $2 RETURNING id`, [feedId, userId, feed.title])
-      : await client.query(`INSERT INTO reader_feeds (user_id, url, title, folder) VALUES ($1, $2, $3, $4)
-          ON CONFLICT (user_id, url) DO UPDATE SET title = EXCLUDED.title, updated_at = NOW(), last_error = '' RETURNING id`,
-      [userId, feed.url, feed.title, folder]);
+      ? await client.query(`UPDATE reader_feeds SET title = $3, updated_at = NOW(), last_error = '',
+          kind = CASE WHEN kind_source <> 'manual' AND $4 <> 'article' THEN $4 ELSE kind END,
+          kind_source = CASE WHEN kind_source <> 'manual' AND $4 <> 'article' THEN 'auto' ELSE kind_source END
+          WHERE id = $1 AND user_id = $2 RETURNING id`, [feedId, userId, feed.title, feed.kind || 'article'])
+      : await client.query(`INSERT INTO reader_feeds (user_id, url, title, folder, kind, kind_source)
+          VALUES ($1, $2, $3, $4, $5, $6)
+          ON CONFLICT (user_id, url) DO UPDATE SET title = EXCLUDED.title, updated_at = NOW(), last_error = '',
+            kind = CASE WHEN EXCLUDED.kind_source = 'manual' OR
+              (reader_feeds.kind_source <> 'manual' AND EXCLUDED.kind <> 'article')
+              THEN EXCLUDED.kind ELSE reader_feeds.kind END,
+            kind_source = CASE WHEN EXCLUDED.kind_source = 'manual' OR
+              (reader_feeds.kind_source <> 'manual' AND EXCLUDED.kind <> 'article')
+              THEN EXCLUDED.kind_source ELSE reader_feeds.kind_source END RETURNING id`,
+      [userId, feed.url, feed.title, folder, kind || feed.kind || 'article', kind ? 'manual' : 'auto']);
     if (!result.rows.length) throw failure(404, 'Feed not found.');
     for (const entry of feed.entries) {
       if (!active()) throw new Error('Reader refresh stopped.');
-      await client.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url, content, published_at, audio_url, image_url)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (feed_id, entry_key)
+      await client.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url, content, published_at, audio_url, image_url, media_kind, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp()) ON CONFLICT (feed_id, entry_key)
         DO UPDATE SET title = EXCLUDED.title, url = EXCLUDED.url, content = EXCLUDED.content,
-          published_at = EXCLUDED.published_at, audio_url = EXCLUDED.audio_url, image_url = EXCLUDED.image_url`,
-      [result.rows[0].id, entry.key, entry.title, entry.url, entry.content, entry.published, entry.audio || '', entry.image || '']);
+          published_at = EXCLUDED.published_at, audio_url = EXCLUDED.audio_url, image_url = EXCLUDED.image_url,
+          media_kind = EXCLUDED.media_kind`,
+      [result.rows[0].id, entry.key, entry.title, entry.url, entry.content, entry.published, entry.audio || '', entry.image || '',
+        entry.media_kind || (entry.audio ? 'audio' : 'article')]);
     }
     if (!active()) throw new Error('Reader refresh stopped.');
     await client.query('COMMIT');
@@ -277,7 +306,8 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', active = () =
 
 function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () => null,
   getRefreshStatus = () => ({ available: false, error: 'Reader automatic refresh is not running.' }),
-  getEmbeddings = () => null, resourceOpener = openPublicResource }) {
+  getEmbeddings = () => null, getTimeZone = () => 'UTC', now = null,
+  resourceOpener = openPublicResource }) {
   const router = express.Router();
   const aiLimiter = rateLimit({
     windowMs: 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
@@ -311,8 +341,17 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     console.error('[Reader] Request failed:', error.status ? error.message : 'internal error');
     res.status(error.status || 500).json({ error: error.status ? error.message : 'Reader request failed.' });
   });
+  const readTimeZone = () => {
+    try { return siteTime.resolve({ siteTimeZone: getTimeZone() }).siteTimeZone; }
+    catch (error) {
+      if (error instanceof RangeError) throw failure(503, 'Reader site timezone configuration is invalid.');
+      throw error;
+    }
+  };
+  const readInstant = async client => now ? now() : (await client.query('SELECT clock_timestamp() AS instant')).rows[0].instant;
   const preferenceResponse = row => ({
-    preferences: { ...row.preferences, reading: { ...readingDefaults, ...row.preferences.reading } },
+    preferences: { ...row.preferences, reading: { ...readingDefaults, ...row.preferences.reading },
+      today: { ...todayDefaults, ...row.preferences.today } },
     revision: row.revision,
   });
   const readingEntry = entry => {
@@ -327,27 +366,55 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   router.patch('/preferences', handle(async (req, res) => {
     const { revision, changes } = req.body || {};
     const reading = changes?.reading;
+    const today = changes?.today;
+    const validObject = value => value && typeof value === 'object' && !Array.isArray(value);
     if (!Number.isInteger(revision) || revision < 0 || revision >= 2147483647
-        || !changes || typeof changes !== 'object' || Array.isArray(changes)
-        || Object.keys(changes).length !== 1 || !reading || typeof reading !== 'object' || Array.isArray(reading)
-        || !Object.keys(reading).length || Object.entries(reading).some(([key, value]) => {
+        || !validObject(changes) || !Object.keys(changes).length
+        || Object.keys(changes).some(key => !['reading', 'today'].includes(key))
+        || reading !== undefined && (!validObject(reading) || !Object.keys(reading).length || Object.entries(reading).some(([key, value]) => {
           if (key === 'fontSize') return typeof value !== 'number' || !Number.isFinite(value) || value < 12 || value > 36;
           if (key === 'lineHeight') return typeof value !== 'number' || !Number.isFinite(value) || value < 1 || value > 3;
           return !Object.hasOwn(readingOptions, key) || !readingOptions[key].includes(value);
-        })) throw failure(400, 'Invalid Reader preferences.');
+        }))
+        || today !== undefined && (!validObject(today) || !Object.keys(today).length || Object.entries(today).some(([key, value]) => {
+          if (key === 'evening' || key === 'weekend') return typeof value !== 'boolean';
+          if (key === 'excluded_feed_ids') return !Array.isArray(value) || value.length > 500
+            || value.some(id => typeof id !== 'string' || !uuid.test(id)) || new Set(value.map(id => id.toLowerCase())).size !== value.length;
+          if (key === 'excluded_folders') return !Array.isArray(value) || value.length > 500
+            || value.some(folder => typeof folder !== 'string' || folder.length > 80)
+            || new Set(value).size !== value.length;
+          if (key === 'feed_weights') return !validObject(value) || Object.entries(value).length > 500
+            || Object.entries(value).some(([id, weight]) => !uuid.test(id)
+              || typeof weight !== 'number' || !Number.isFinite(weight) || weight < 0 || weight > 3)
+            || new Set(Object.keys(value).map(id => id.toLowerCase())).size !== Object.keys(value).length;
+          return true;
+        }))) throw failure(400, 'Invalid Reader preferences.');
     const user = await getUser(req.session);
     const pool = getPool();
-    await pool.query('INSERT INTO reader_preferences (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [user.id]);
-    const result = await pool.query(`UPDATE reader_preferences SET
-      preferences = jsonb_set(preferences, '{reading}', COALESCE(preferences->'reading', '{}'::jsonb) || $3::jsonb),
-      revision = revision + 1 WHERE user_id = $1 AND revision = $2 RETURNING preferences, revision`,
-    [user.id, revision, JSON.stringify(reading)]);
-    if (!result.rows.length) throw failure(409, 'Reader preferences changed on another device. Reload before saving.');
-    res.json(preferenceResponse(result.rows[0]));
+    const normalizedToday = today ? { ...today } : {};
+    if (today?.excluded_feed_ids) normalizedToday.excluded_feed_ids = today.excluded_feed_ids.map(id => id.toLowerCase());
+    if (today?.feed_weights) normalizedToday.feed_weights = Object.fromEntries(
+      Object.entries(today.feed_weights).map(([id, weight]) => [id.toLowerCase(), weight]));
+    const feedIds = [...new Set([...(normalizedToday.excluded_feed_ids || []), ...Object.keys(normalizedToday.feed_weights || {})])];
+    const updated = await editions.transaction(pool, user.id, async client => {
+      if (feedIds.length) {
+        const owned = await client.query('SELECT id FROM reader_feeds WHERE user_id = $1 AND id = ANY($2::uuid[])', [user.id, feedIds]);
+        if (owned.rows.length !== feedIds.length) throw failure(400, 'Feed preferences must name your feeds.');
+      }
+      await client.query('INSERT INTO reader_preferences (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [user.id]);
+      const result = await client.query(`UPDATE reader_preferences SET
+        preferences = jsonb_set(jsonb_set(preferences, '{reading}', COALESCE(preferences->'reading', '{}'::jsonb) || $3::jsonb),
+          '{today}', COALESCE(preferences->'today', '{}'::jsonb) || $4::jsonb),
+        revision = revision + 1 WHERE user_id = $1 AND revision = $2 RETURNING preferences, revision`,
+      [user.id, revision, JSON.stringify(reading || {}), JSON.stringify(normalizedToday)]);
+      if (!result.rows.length) throw failure(409, 'Reader preferences changed on another device. Reload before saving.');
+      return result.rows[0];
+    });
+    res.json(preferenceResponse(updated));
   }));
   router.get('/feeds', handle(async (req, res) => {
     const user = await getUser(req.session);
-    const result = await getPool().query('SELECT id, url, title, folder, auto_refresh, last_attempt_at, last_error, updated_at FROM reader_feeds WHERE user_id = $1 ORDER BY folder, title', [user.id]);
+    const result = await getPool().query('SELECT id, url, title, folder, kind, kind_source, auto_refresh, last_attempt_at, last_error, updated_at FROM reader_feeds WHERE user_id = $1 ORDER BY folder, title', [user.id]);
     res.json({ feeds: result.rows, refresh: getRefreshStatus() });
   }));
   router.get('/entries', handle(async (req, res) => {
@@ -363,21 +430,55 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       ORDER BY e.published_at DESC NULLS LAST, e.created_at DESC LIMIT 200`, [user.id, search || '']);
     res.json({ entries: result.rows.map(readingEntry) });
   }));
-  async function snapshotEdition(userId, replace) {
-    await getPool().query(`INSERT INTO reader_editions (user_id, edition_date, entry_ids)
-      SELECT $1, (NOW() AT TIME ZONE 'UTC')::date, COALESCE(array_agg(id), ARRAY[]::uuid[])
-      FROM (SELECT e.id FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
-        WHERE f.user_id = $1 ORDER BY e.published_at DESC NULLS LAST, e.created_at DESC, e.id LIMIT 80) selected
-      HAVING COUNT(*) > 0
-      ON CONFLICT (user_id, edition_date) DO ${replace ? 'UPDATE SET entry_ids = EXCLUDED.entry_ids' : 'NOTHING'}`, [userId]);
-    const result = await getPool().query(`SELECT e.id, e.title, e.url, e.content, e.full_content, e.audio_url, e.audio_position, e.audio_revision, e.published_at, e.is_read,
-        e.is_saved, e.progress, e.revision, e.reading_position AS position, e.position_updated_at, e.position_device,
-        (e.image_url <> '') AS has_image, f.title AS feed_title, f.folder, f.url AS feed_url
-      FROM reader_editions d CROSS JOIN LATERAL unnest(d.entry_ids) WITH ORDINALITY AS item(id, position)
-      JOIN reader_entries e ON e.id = item.id JOIN reader_feeds f ON f.id = e.feed_id
-      WHERE d.user_id = $1 AND d.edition_date = (NOW() AT TIME ZONE 'UTC')::date AND f.user_id = $1
-      ORDER BY item.position`, [userId]);
-    return result.rows.map(readingEntry);
+  async function snapshotEdition(userId, { issueId, replace = false } = {}) {
+    return editions.transaction(getPool(), userId, async client => {
+      const prefs = await client.query('SELECT preferences FROM reader_preferences WHERE user_id = $1', [userId]);
+      const timezone = readTimeZone();
+      const instant = await readInstant(client);
+      const today = { ...prefs.rows[0]?.preferences?.today, local_date: editions.localDate(instant, timezone) };
+      if (!issueId && !replace) await editions.ensureDue(client, userId, timezone, instant, today);
+      let issue = issueId ? await editions.readIssue(client, userId, issueId) : await editions.currentIssue(client, userId);
+      if (replace || !issue) {
+        if (replace && !(await editions.candidates(client, userId, today)).total) {
+          throw failure(409, 'Nothing new to bind.');
+        }
+        issue = await editions.insertIssue(client, userId, timezone, replace ? 'manual' : 'initial', instant, today);
+      }
+      const entries = (await editions.entriesForIssue(client, userId, issue)).map(entry => {
+        const snapshot = issue.cards?.[entry.id] || editions.cardSnapshot(entry);
+        const { image_source, ...card } = snapshot;
+        const live = { ...entry };
+        delete live.image_url;
+        return readingEntry({ ...live, title: card.title, feed_title: card.feed_title, folder: card.folder,
+          feed_url: card.feed_url, published_at: card.published_at, url: card.url, has_image: !!image_source,
+          card: { ...card, image_url: image_source
+            ? `/social/api/reader/entries/${entry.id}/image?edition=${issue.id}` : null } });
+      });
+      const latest = await editions.currentIssue(client, userId);
+      const newCount = issue.bound_at
+        ? (await editions.candidates(client, userId, today, issue.arrival_watermark, issue.entry_ids)).total : null;
+      const week = await client.query(`SELECT to_char(e.read_at AT TIME ZONE $2, 'YYYY-MM-DD') AS date, COUNT(*)::integer AS count
+        FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
+        WHERE f.user_id = $1 AND e.is_read AND e.read_at IS NOT NULL
+          AND (e.read_at AT TIME ZONE $2)::date BETWEEN $3::date - 6 AND $3::date
+        GROUP BY 1`, [userId, timezone, today.local_date]);
+      const held = await client.query(`SELECT h.entry_id, h.issue_id AS edition_id, h.release_date, e.title, e.feed_id
+        FROM reader_held_entries h JOIN reader_entries e ON e.id = h.entry_id
+        WHERE h.user_id = $1 AND h.release_date > $2::date ORDER BY h.release_date, h.entry_id`,
+      [userId, today.local_date]);
+      const counts = new Map(week.rows.map(row => [row.date, row.count]));
+      const end = new Date(`${today.local_date}T12:00:00Z`);
+      const readingWeek = Array.from({ length: 7 }, (_, index) => {
+        const day = new Date(end.getTime() - (6 - index) * 86400000).toISOString().slice(0, 10);
+        return { date: day, read: counts.get(day) || 0 };
+      });
+      return { entries, edition: editions.publicIssue(issue), new_count: newCount,
+        new_edition: latest && latest.id !== issue.id ? editions.publicIssue(latest) : null,
+        completion: { total: entries.length, read: entries.filter(entry => entry.is_read).length,
+          remaining: entries.filter(entry => !entry.is_read).length }, reading_week: readingWeek,
+        held_for_tomorrow: held.rows.map(row => ({ ...row,
+          release_date: row.release_date instanceof Date ? row.release_date.toISOString().slice(0, 10) : String(row.release_date).slice(0, 10) })) };
+    });
   }
   async function generateReaderText(source, instruction) {
     const ai = getAi();
@@ -393,20 +494,174 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     }
   }
   router.get('/edition', handle(async (req, res) => {
+    if (req.query.issue !== undefined && (typeof req.query.issue !== 'string' || !uuid.test(req.query.issue))) {
+      throw failure(400, 'Invalid edition.');
+    }
     const user = await getUser(req.session);
-    res.json({ entries: await snapshotEdition(user.id, false) });
+    res.json(await snapshotEdition(user.id, { issueId: req.query.issue }));
   }));
   router.post('/edition/refresh', handle(async (req, res) => {
     const user = await getUser(req.session);
-    res.json({ entries: await snapshotEdition(user.id, true) });
+    res.json(await snapshotEdition(user.id, { replace: true }));
+  }));
+  router.get('/editions', handle(async (req, res) => {
+    const user = await getUser(req.session);
+    const current = await editions.currentIssue(getPool(), user.id);
+    const result = await getPool().query(`SELECT * FROM reader_issues WHERE user_id = $1 AND id <> $2
+      ORDER BY bound_at DESC NULLS LAST, edition_date DESC, issue_order DESC LIMIT 14`, [user.id, current?.id || null]);
+    res.json({ editions: result.rows.map(row => ({ ...editions.publicIssue(row), stories: row.entry_ids.length })) });
+  }));
+  async function changeIssue(req, operation) {
+    const { edition_id: id, revision, entry_id: suppliedEntryId } = req.body || {};
+    if (typeof id !== 'string' || !uuid.test(id) || !Number.isInteger(revision) || revision < 0
+        || revision >= 2147483647 || operation !== 'add' && (typeof suppliedEntryId !== 'string' || !uuid.test(suppliedEntryId))) {
+      throw failure(400, 'Invalid edition change.');
+    }
+    const entryId = suppliedEntryId?.toLowerCase();
+    const user = await getUser(req.session);
+    await editions.transaction(getPool(), user.id, async client => {
+      const result = await client.query('SELECT * FROM reader_issues WHERE id = $1 AND user_id = $2 FOR UPDATE', [id, user.id]);
+      if (!result.rows.length) throw failure(404, 'Edition not found.');
+      const issue = result.rows[0];
+      if (issue.revision !== revision) throw failure(409, 'Edition changed on another device.');
+      const instant = await readInstant(client);
+      const sections = issue.sections.map(section => ({ ...section, entry_ids: [...section.entry_ids] }));
+      const cards = { ...issue.cards };
+      let cover = issue.cover_entry_id;
+      let changed = false;
+      if (operation === 'add') {
+        if (!issue.bound_at) throw failure(409, 'The original edition time is unknown.');
+        const prefs = await client.query('SELECT preferences FROM reader_preferences WHERE user_id = $1', [user.id]);
+        const today = { ...prefs.rows[0]?.preferences?.today, local_date: editions.localDate(instant, readTimeZone()) };
+        const arrivals = (await editions.candidates(client, user.id, today, issue.arrival_watermark, issue.entry_ids))
+          .entries.slice(0, Math.max(0, 200 - issue.entry_ids.length));
+        if (!arrivals.length) throw failure(409, 'No additional stories are available.');
+        let section = sections.find(item => item.kind === 'arrivals');
+        if (!section) {
+          section = { id: 'arrivals', title: 'New since this edition', kind: 'arrivals', entry_ids: [] };
+          sections.push(section);
+        }
+        section.entry_ids.push(...arrivals.map(entry => entry.id));
+        for (const entry of arrivals) cards[entry.id] = editions.cardSnapshot(entry);
+        if (!cover) cover = arrivals[0].id;
+        changed = true;
+      } else if (operation === 'unhold') {
+        const date = editions.localDate(instant, readTimeZone());
+        await client.query('DELETE FROM reader_held_entries WHERE user_id = $1 AND release_date <= $2::date', [user.id, date]);
+        const held = await client.query(`SELECT * FROM reader_held_entries
+          WHERE user_id = $1 AND entry_id = $2 FOR UPDATE`, [user.id, entryId]);
+        if (held.rows.length) {
+          const item = held.rows[0];
+          if (item.issue_id !== issue.id) throw failure(409, 'This story was held from another edition.');
+          let section = sections.find(section => section.id === item.section_id);
+          if (!section) {
+            section = { id: item.section_id, title: item.section_title, kind: item.section_kind, entry_ids: [] };
+            sections.splice(Math.min(item.section_index, sections.length), 0, section);
+          }
+          if (!issue.entry_ids.includes(entryId)) section.entry_ids.splice(Math.min(item.position, section.entry_ids.length), 0, entryId);
+          if (!cover) cover = entryId;
+          await client.query('DELETE FROM reader_held_entries WHERE user_id = $1 AND entry_id = $2', [user.id, entryId]);
+          changed = true;
+        }
+      } else {
+        const sectionIndex = sections.findIndex(section => section.entry_ids.includes(entryId));
+        if (sectionIndex < 0) throw failure(404, 'Story is not in this edition.');
+        const section = sections[sectionIndex];
+        const position = section.entry_ids.indexOf(entryId);
+        if (operation === 'hold') {
+          const date = editions.localDate(instant, readTimeZone());
+          await client.query('DELETE FROM reader_held_entries WHERE user_id = $1 AND release_date <= $2::date', [user.id, date]);
+          const count = await client.query('SELECT COUNT(*)::integer AS count FROM reader_held_entries WHERE user_id = $1', [user.id]);
+          if (count.rows[0].count >= 50) throw failure(409, 'Too many stories are held.');
+          const tomorrow = new Date(`${date}T12:00:00Z`);
+          tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+          await client.query(`INSERT INTO reader_held_entries
+            (user_id, entry_id, issue_id, section_id, section_title, section_kind, section_index, position, release_date)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+            ON CONFLICT (user_id, entry_id) DO UPDATE SET issue_id = EXCLUDED.issue_id,
+              section_id = EXCLUDED.section_id, section_title = EXCLUDED.section_title, section_kind = EXCLUDED.section_kind,
+              section_index = EXCLUDED.section_index, position = EXCLUDED.position, release_date = EXCLUDED.release_date`,
+          [user.id, entryId, issue.id, section.id, section.title, section.kind, sectionIndex, position,
+            tomorrow.toISOString().slice(0, 10)]);
+          section.entry_ids.splice(position, 1);
+          if (cover === entryId) cover = null;
+        } else {
+          section.entry_ids.splice(position, 1);
+          let top = sections.find(item => item.kind === 'top');
+          if (!top) {
+            top = { id: 'top', title: 'Top stories', kind: 'top', entry_ids: [] };
+            sections.unshift(top);
+          }
+          top.entry_ids.unshift(entryId);
+          cover = entryId;
+        }
+        changed = true;
+      }
+      if (changed) {
+        const nonempty = sections.filter(section => section.entry_ids.length);
+        const ids = nonempty.flatMap(section => section.entry_ids);
+        if (!cover) cover = ids[0] || null;
+        await client.query(`UPDATE reader_issues SET sections = $2::jsonb, entry_ids = $3::uuid[],
+          cover_entry_id = $4, cards = $5::jsonb, revision = revision + 1 WHERE id = $1`,
+        [id, JSON.stringify(nonempty), ids, cover, JSON.stringify(cards)]);
+      }
+    });
+    return snapshotEdition(user.id, { issueId: id });
+  }
+  for (const operation of ['add', 'lead', 'hold', 'unhold']) {
+    router.post(`/edition/${operation}`, handle(async (req, res) => {
+      res.json(await changeIssue(req, operation));
+    }));
+  }
+  router.put('/edition/weights', handle(async (req, res) => {
+    const { feed_id: suppliedId, revision, bump, weight } = req.body || {};
+    if (typeof suppliedId !== 'string' || !uuid.test(suppliedId)
+        || !Number.isInteger(revision) || revision < 0 || revision >= 2147483647
+        || (bump === true) === (weight !== undefined)
+        || bump !== undefined && bump !== true
+        || weight !== undefined && (typeof weight !== 'number' || !Number.isFinite(weight) || weight < 0 || weight > 3)) {
+      throw failure(400, 'Invalid feed weight.');
+    }
+    const user = await getUser(req.session);
+    const feedId = suppliedId.toLowerCase();
+    const result = await editions.transaction(getPool(), user.id, async client => {
+      const feed = await client.query('SELECT id FROM reader_feeds WHERE id = $1 AND user_id = $2', [feedId, user.id]);
+      if (!feed.rows.length) throw failure(404, 'Feed not found.');
+      await client.query('INSERT INTO reader_preferences (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [user.id]);
+      const current = (await client.query('SELECT preferences, revision FROM reader_preferences WHERE user_id = $1', [user.id])).rows[0];
+      if (current.revision !== revision) throw failure(409, 'Reader preferences changed on another device. Reload before saving.');
+      const weights = { ...current.preferences.today?.feed_weights };
+      const before = weights[feedId] ?? 1;
+      weights[feedId] = bump ? Math.max(0, before - 0.25) : weight;
+      const updated = await client.query(`UPDATE reader_preferences SET
+        preferences = jsonb_set(preferences, '{today}', COALESCE(preferences->'today', '{}'::jsonb) || $2::jsonb),
+        revision = revision + 1 WHERE user_id = $1 RETURNING preferences, revision`,
+      [user.id, JSON.stringify({ feed_weights: weights })]);
+      return { before, ...preferenceResponse(updated.rows[0]) };
+    });
+    res.json(result);
+  }));
+  router.delete('/edition/weights', handle(async (req, res) => {
+    const revision = req.body?.revision;
+    if (!Number.isInteger(revision) || revision < 0 || revision >= 2147483647) throw failure(400, 'Invalid revision.');
+    const user = await getUser(req.session);
+    const result = await editions.transaction(getPool(), user.id, async client => {
+      await client.query('INSERT INTO reader_preferences (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [user.id]);
+      const updated = await client.query(`UPDATE reader_preferences SET
+        preferences = jsonb_set(preferences, '{today}', COALESCE(preferences->'today', '{}'::jsonb) || '{"feed_weights":{}}'::jsonb),
+        revision = revision + 1 WHERE user_id = $1 AND revision = $2 RETURNING preferences, revision`, [user.id, revision]);
+      if (!updated.rows.length) throw failure(409, 'Reader preferences changed on another device. Reload before saving.');
+      return preferenceResponse(updated.rows[0]);
+    });
+    res.json(result);
   }));
   router.post('/edition/digest', aiLimiter, handle(async (req, res) => {
     const user = await getUser(req.session);
-    const edition = await snapshotEdition(user.id, false);
-    if (!edition.length) throw failure(422, 'Today’s edition has no stories.');
-    const source = edition.slice(0, 10).map(entry => `${entry.title}\n${entry.full_content || entry.content}`).join('\n\n');
+    const { entries } = await snapshotEdition(user.id);
+    if (!entries.length) throw failure(422, 'Today’s edition has no stories.');
+    const source = entries.slice(0, 10).map(entry => `${entry.title}\n${entry.full_content || entry.content}`).join('\n\n');
     res.json({ ...await generateReaderText(source,
-      'Write a concise digest of these stories. Identify uncertainty and do not invent facts.'), stories: Math.min(edition.length, 10) });
+      'Write a concise digest of these stories. Identify uncertainty and do not invent facts.'), stories: Math.min(entries.length, 10) });
   }));
   router.post('/entries/:id/ai', aiLimiter, handle(async (req, res) => {
     const languages = { en: 'English', nl: 'Dutch', fr: 'French', de: 'German', es: 'Spanish' };
@@ -429,9 +684,18 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   }));
   router.get('/entries/:id/image', imageLimiter, handle(async (req, res) => {
     if (!uuid.test(req.params.id)) throw failure(400, 'Invalid story.');
+    if (req.query.edition !== undefined && (typeof req.query.edition !== 'string' || !uuid.test(req.query.edition))) {
+      throw failure(400, 'Invalid edition.');
+    }
     const user = await getUser(req.session);
-    const result = await getPool().query(`SELECT e.image_url FROM reader_entries e
-      JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
+    const result = req.query.edition
+      ? await getPool().query(`SELECT CASE WHEN i.cards ? e.id::text THEN i.cards -> e.id::text ->> 'image_source'
+          ELSE e.image_url END AS image_url
+        FROM reader_issues i JOIN reader_entries e ON e.id = $1 AND e.id = ANY(i.entry_ids)
+        JOIN reader_feeds f ON f.id = e.feed_id
+        WHERE i.id = $3 AND i.user_id = $2 AND f.user_id = $2`, [req.params.id, user.id, req.query.edition])
+      : await getPool().query(`SELECT e.image_url FROM reader_entries e
+        JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
     if (!result.rows[0]?.image_url) throw failure(404, 'Story image not found.');
     if (imageRequests >= 8 || (activeImages.get(user.id) || 0) >= 4) throw failure(429, 'Reader images are busy.');
     imageRequests++;
@@ -852,27 +1116,37 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     if (req.body.folder !== undefined && (typeof req.body.folder !== 'string' || req.body.folder.length > 80)) {
       throw failure(400, 'Invalid folder.');
     }
+    if (req.body.kind !== undefined && !['article', 'podcast', 'youtube'].includes(req.body.kind)) {
+      throw failure(400, 'Invalid feed kind.');
+    }
     const user = await getUser(req.session);
     const feed = await fetcher(url);
-    const id = await saveFeed(getPool(), user.id, feed, { folder: req.body.folder?.trim() || '' });
-    res.json({ id, title: feed.title, imported: feed.entries.length });
+    const id = await saveFeed(getPool(), user.id, feed, { folder: req.body.folder?.trim() || '', kind: req.body.kind });
+    const saved = await getPool().query('SELECT kind, kind_source FROM reader_feeds WHERE id = $1 AND user_id = $2', [id, user.id]);
+    res.json({ id, title: feed.title, imported: feed.entries.length, ...saved.rows[0] });
   }));
   router.patch('/feeds/:id', handle(async (req, res) => {
-    const { folder, autoRefresh } = req.body || {};
-    if (!uuid.test(req.params.id) || folder === undefined && autoRefresh === undefined
+    const { folder, autoRefresh, kind } = req.body || {};
+    if (!uuid.test(req.params.id) || folder === undefined && autoRefresh === undefined && kind === undefined
         || folder !== undefined && (typeof folder !== 'string' || folder.length > 80)
-        || autoRefresh !== undefined && typeof autoRefresh !== 'boolean') {
+        || autoRefresh !== undefined && typeof autoRefresh !== 'boolean'
+        || kind !== undefined && !['article', 'podcast', 'youtube'].includes(kind)) {
       throw failure(400, 'Invalid feed settings.');
     }
     const user = await getUser(req.session);
-    const result = await getPool().query(`UPDATE reader_feeds SET folder = COALESCE($3, folder),
-      auto_refresh = COALESCE($4, auto_refresh) WHERE id = $1 AND user_id = $2 RETURNING id, folder, auto_refresh`,
-    [req.params.id, user.id, folder === undefined ? null : folder.trim(), autoRefresh ?? null]);
-    if (!result.rows.length) throw failure(404, 'Feed not found.');
-    res.json(result.rows[0]);
+    const updated = await editions.transaction(getPool(), user.id, async client => {
+      const result = await client.query(`UPDATE reader_feeds SET folder = COALESCE($3, folder),
+        auto_refresh = COALESCE($4, auto_refresh), kind = COALESCE($5, kind),
+        kind_source = CASE WHEN $5::text IS NULL THEN kind_source ELSE 'manual' END
+        WHERE id = $1 AND user_id = $2 RETURNING id, folder, auto_refresh, kind, kind_source`,
+      [req.params.id, user.id, folder === undefined ? null : folder.trim(), autoRefresh ?? null, kind ?? null]);
+      if (!result.rows.length) throw failure(404, 'Feed not found.');
+      return result.rows[0];
+    });
+    res.json(updated);
   }));
   async function lockBatch(client, userId, ids) {
-    const result = await client.query(`SELECT e.id, e.is_read, e.revision
+    const result = await client.query(`SELECT e.id, e.is_read, e.read_at, e.revision
       FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
       WHERE f.user_id = $1 AND e.id = ANY($2::uuid[]) ORDER BY e.id FOR UPDATE OF e`, [userId, ids]);
     return new Map(result.rows.map(row => [row.id.toLowerCase(), row]));
@@ -880,7 +1154,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   router.post('/entries/read-batch', handle(async (req, res) => {
     const { entries, read, edition_id: editionId } = req.body || {};
     if (!Array.isArray(entries) || !entries.length || entries.length > 200 || typeof read !== 'boolean'
-        || editionId !== undefined
+        || editionId !== undefined && (typeof editionId !== 'string' || !uuid.test(editionId))
         || entries.some(item => !item || typeof item !== 'object' || Array.isArray(item)
           || typeof item.id !== 'string' || !uuid.test(item.id)
           || !Number.isInteger(item.revision) || item.revision < 0 || item.revision >= 2147483647)
@@ -891,6 +1165,15 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
+      if (editionId !== undefined) {
+        const edition = await client.query('SELECT entry_ids FROM reader_issues WHERE id = $1 AND user_id = $2 FOR SHARE',
+          [editionId, user.id]);
+        if (!edition.rows.length) throw failure(404, 'Edition not found.');
+        const members = new Set(edition.rows[0].entry_ids.map(id => id.toLowerCase()));
+        if (entries.some(item => !members.has(item.id.toLowerCase()))) {
+          throw failure(409, 'Story is not in this edition.');
+        }
+      }
       await client.query(`DELETE FROM reader_read_receipts WHERE id IN
         (SELECT id FROM reader_read_receipts WHERE user_id = $1 AND expires_at <= NOW() ORDER BY expires_at LIMIT 100)`,
       [user.id]);
@@ -905,10 +1188,11 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
         const before = { is_read: row.is_read, revision: row.revision };
         let revision = row.revision;
         if (row.is_read !== read) {
-          const updated = await client.query('UPDATE reader_entries SET is_read = $2, revision = revision + 1 WHERE id = $1 RETURNING revision',
+          const updated = await client.query(`UPDATE reader_entries SET is_read = $2,
+            read_at = CASE WHEN $2 THEN NOW() ELSE NULL END, revision = revision + 1 WHERE id = $1 RETURNING revision`,
             [row.id, read]);
           revision = updated.rows[0].revision;
-          changes.push({ id: row.id, revision, is_read: row.is_read });
+          changes.push({ id: row.id, revision, is_read: row.is_read, read_at: row.read_at });
         }
         result.push({ id: row.id, is_read: read, revision, before });
       }
@@ -943,8 +1227,8 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       }
       const entries = [];
       for (const item of changes) {
-        const result = await client.query(`UPDATE reader_entries SET is_read = $2, revision = revision + 1
-          WHERE id = $1 RETURNING id, is_read, revision`, [item.id, item.is_read]);
+        const result = await client.query(`UPDATE reader_entries SET is_read = $2, read_at = $3, revision = revision + 1
+          WHERE id = $1 RETURNING id, is_read, revision`, [item.id, item.is_read, item.read_at ?? null]);
         entries.push(result.rows[0]);
       }
       await client.query('UPDATE reader_read_receipts SET consumed_at = NOW() WHERE id = $1', [token]);
@@ -960,7 +1244,9 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     if (!uuid.test(req.params.id) || typeof req.body?.read !== 'boolean'
         || revision !== undefined && (!Number.isInteger(revision) || revision < 0)) throw failure(400, 'Invalid entry.');
     const user = await getUser(req.session);
-    const result = await getPool().query(`UPDATE reader_entries e SET is_read = $3, revision = e.revision + 1 FROM reader_feeds f
+    const result = await getPool().query(`UPDATE reader_entries e SET is_read = $3,
+      read_at = CASE WHEN NOT $3 THEN NULL WHEN NOT e.is_read THEN NOW() ELSE e.read_at END,
+      revision = e.revision + 1 FROM reader_feeds f
       WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2 AND ($4::integer IS NULL OR e.revision = $4)
       RETURNING e.id, e.revision`, [req.params.id, user.id, req.body.read, revision ?? null]);
     if (!result.rows.length) {
@@ -1029,9 +1315,12 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   router.delete('/feeds/:id', handle(async (req, res) => {
     if (!uuid.test(req.params.id)) throw failure(400, 'Invalid feed.');
     const user = await getUser(req.session);
-    const result = await getPool().query('DELETE FROM reader_feeds WHERE id = $1 AND user_id = $2 RETURNING id', [req.params.id, user.id]);
-    if (!result.rows.length) throw failure(404, 'Feed not found.');
-    res.json({ id: result.rows[0].id });
+    const id = await editions.transaction(getPool(), user.id, async client => {
+      const result = await client.query('DELETE FROM reader_feeds WHERE id = $1 AND user_id = $2 RETURNING id', [req.params.id, user.id]);
+      if (!result.rows.length) throw failure(404, 'Feed not found.');
+      return result.rows[0].id;
+    });
+    res.json({ id });
   }));
   return router;
 }
