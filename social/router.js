@@ -46,6 +46,16 @@ const rateLimit = require('express-rate-limit');
 
 const router = express.Router();
 let readerAi = null;
+let readerTubeQrReadiness = () => ({ available: false, reason: 'TinyTubeQR is unavailable.' });
+function configureReaderTubeQrReadiness(reader) {
+  if (typeof reader !== 'function') throw new TypeError('Reader TinyTubeQR readiness reader required');
+  readerTubeQrReadiness = reader;
+}
+let readerTimeZone = () => 'UTC';
+function configureReaderTimeZone(reader) {
+  if (typeof reader !== 'function') throw new TypeError('Reader timezone reader required');
+  readerTimeZone = reader;
+}
 let readerRefreshStatus = () => ({ available: false, error: 'Reader automatic refresh is not running.' });
 function configureReaderAi(value) {
   if (!value || typeof value.transform !== 'function' || typeof value.errorResponse !== 'function') {
@@ -97,6 +107,8 @@ router.use('/api/reader', require('./reader').createReaderRouter({
   getUser: session => getOrCreateSocialUser(session?.username),
   getAi: () => readerAi,
   getRefreshStatus: () => readerRefreshStatus(),
+  getTimeZone: () => readerTimeZone(),
+  getTubeQrReadiness: () => readerTubeQrReadiness(),
   getEmbeddings: () => {
     const settings = loadSocialSettings();
     if (!settings.embeddings?.enabled) return null;
@@ -1685,6 +1697,9 @@ module.exports = {
   configureEmbeddingIntegrations,
   configureReaderAi,
   configureReaderRefreshStatus,
+  configureReaderTimeZone,
+  configureReaderTubeQrReadiness,
+  getReaderTimeZone: () => readerTimeZone(),
   getProviders,
   loadSocialSettings,
   saveSocialSettings,

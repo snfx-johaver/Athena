@@ -4048,6 +4048,9 @@ app.use('/api/communication/calls/history', requireAuth, moduleAdministrator, ve
   }));
 social.configureActivity(() => productModules.isEnabled('social'));
 social.configureEmbeddingIntegrations(() => readJSON('settings.json').integrations || {});
+social.configureReaderTimeZone(() => siteTime.resolve(readJSON('settings.json')).siteTimeZone);
+social.configureReaderTubeQrReadiness(() => require('./social/readerMedia').tubeQrReadiness(
+  () => productModules.isEnabled('tubeqr'), getTubeqrRouter));
 
 const connectionMonitoringEnabled = () => mediaProcessingIntegrations().connectionMonitoring?.enabled === true;
 const sabMonitoringEnabled = () => productModules.isEnabled('media')

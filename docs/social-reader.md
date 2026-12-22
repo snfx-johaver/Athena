@@ -4,8 +4,9 @@ The Reader view under Social currently supports adding public RSS, Atom and JSON
 feed URLs, reading the text supplied by those feeds, manually refreshing them,
 organizing feeds into folders, importing or exporting OPML, and removing a
 subscription. Opening an entry marks it read; saved-for-later state and explicit
-reading progress synchronize between devices. The Today view snapshots up to
-80 entries per UTC day and stays stable until explicitly refreshed. Search
+reading progress synchronize between devices. Today binds up to 60 eligible,
+unread article stories per issue, with a stable server-owned order, sections,
+cover and seed. Search
 covers the latest 200 matching stories. Subscriptions, entries and reading state
 belong to the signed-in user and are stored in the existing Social PostgreSQL database.
 
@@ -43,6 +44,36 @@ rejected. Missing/broken pictures leave the headline readable. No separate image
 service is installed, publisher HTML is not rendered, and image copies are not
 stored for offline reading.
 
+The first Today request binds an issue, including an empty one when there are no
+eligible stories. The existing Reader worker checks every five minutes and
+binds a morning issue at or after 06:00 in the Admin site timezone. Evening at
+17:00 is optional and requires that day's morning issue and at least three new
+eligible stories stored since that bind; the optional Saturday morning issue
+is a weekend issue. An unset site timezone uses the existing UTC default;
+invalid timezone settings are reported rather than silently replaced. Manual
+refresh binds a new issue, while adding arrivals changes only the explicitly
+identified issue. The current issue and 14 earlier issues are retained.
+Historical issue requests do not silently switch to a newer issue. Old UTC
+snapshots retain their stored ordering but have `bound_at: null`: their original
+bind time and arrival count are unknown. New issues retain visual card metadata
+as well as story IDs and ordering, while story bodies and reading state remain
+live. Legacy snapshots cannot reconstruct their original cards. A card's image
+source is fixed at bind time, although the publisher can change the bytes at
+that URL. Removing a feed also removes its stories from retained issues.
+New arrivals use a stored-entry sequence watermark, not publication time.
+Feed ingestion and edition binding serialize on the account's Social user row;
+any new entry-ingest path must use that same lock before inserting entries.
+
+Feed `kind` is `article`, `podcast` or `youtube`, with `kind_source` of `auto`,
+`manual` or `legacy`. Feed create/update accepts an explicit manual kind that
+refresh does not overwrite. Detection uses YouTube provider URLs, structured
+podcast metadata and audio enclosures. Existing subscriptions are backfilled
+from stored YouTube and substantial audio evidence; other legacy subscriptions
+default to `article` without asserting verified provider metadata. Individual
+audio and video enclosures and YouTube entries are excluded from article issues
+even in a mixed or manually mislabeled feed. Arbitrary malformed feeds cannot
+always be classified automatically.
+
 Reader ships inside the Athena app and uses Social's existing module lifecycle.
 Its idempotent schema is applied during Social initialization as well as by the
 normal application schema migration. No additional service or persistent volume
@@ -51,8 +82,10 @@ restores.
 
 The Reader API provides account-scoped reading preferences through
 `GET /social/api/reader/preferences` and revision-checked partial updates to
-`PATCH /social/api/reader/preferences`. The currently supported namespace is
-`reading`; unsupported settings are rejected. Story lists and book chapters
+`PATCH /social/api/reader/preferences`. The `reading` namespace contains reader
+appearance options; `today` holds `evening`, `weekend`, `excluded_feed_ids`,
+`excluded_folders` and `feed_weights` (0 to 3, lower selects fewer stories).
+Both namespaces share one revision, and unknown settings are rejected. Story lists and book chapters
 also expose paragraph text and a content fingerprint. Optional anchored
 positions use paragraph IDs and UTF-16 offsets, reject offsets inside surrogate
 pairs, and require the current content fingerprint and state revision. A
@@ -69,7 +102,28 @@ owned stories by ID and revision. It returns an owner-bound, ten-minute undo
 token; `/entries/read-batch/undo` consumes that token only when all changed
 stories still have the expected revisions. A conflicting batch or undo returns
 409 without partial changes. An expired, consumed, or foreign token returns
-404. The optional edition-scoped batch parameter is not yet available.
+404. An optional `edition_id` requires every selected story to belong to that
+owned issue, checked atomically with the story revisions.
+
+`GET /social/api/reader/edition` returns `{entries, edition, new_count,
+new_edition, completion, reading_week, held_for_tomorrow}`; `?issue=<id>` reads
+an owned earlier issue, and `/editions` lists the 14 earlier issues. Edition metadata includes
+`id`, `date`, `bound_at`, `timezone`, `kind`, `seed`, `cover_entry_id`,
+`sections` with ordered `entry_ids`, and `revision`. `/edition/refresh` binds a
+new issue explicitly. Each entry's `card` provides the bound `title`,
+`feed_id`, `feed_title`, `folder`, `feed_url`, `excerpt`, `image_url` (an account-scoped
+proxy, or null), `minutes`, `published_at` and `url`. Use `card` for issue
+layout; `content`, `full_content` and `reading_content` are live.
+`/edition/add` takes `{edition_id, revision}`;
+`/edition/lead`, `/edition/hold` and `/edition/unhold` additionally take
+`entry_id`. These operations return the edition response and reject stale
+revisions. Holding releases the story on the next local date. Reading-week
+counts include currently read stories whose read timestamps are known; older
+reads without timestamps are not invented.
+`PUT /edition/weights` accepts `{feed_id, revision, bump: true}` to lower a
+feed's weight, or `{feed_id, revision, weight}` to set or undo it; it returns
+the previous weight and updated preferences. `DELETE /edition/weights` accepts
+the preferences revision and resets all weights.
 
 Feed fetches do not access private network destinations. Automatic refresh is
 opt-in per feed and uses a bounded worker and queue on the existing Redis
@@ -160,6 +214,48 @@ embedded media and DRM are not supported. Reading progress uses a revision
 check so an older device cannot silently overwrite a newer update; bookmarks
 and selected-text highlights are stored per user.
 
+The EPUB parser also produces an additive rich-import format for future
+integration; the current API does not persist its book-level fields or render
+the rich chapter fields. `parseEpub` still returns `title` and spine-ordered
+`chapters` with `title` and legacy `text`. It additionally returns `creators`,
+`authors` and `identifiers` arrays, nullable `language`, nullable `series` (`name` and
+nullable `position`), nullable `cover` asset ID, `assets`, and `toc`. Missing
+optional values are empty arrays or null, not inferred. `creators` contains
+all named Dublin Core creators; `authors` includes only creators explicitly
+marked with the `aut` or `author` role. Metadata and TOC labels
+come from the EPUB; chapter titles retain the existing numbered fallback.
+
+Each chapter has sanitized `html` and `paragraphs` (`id`, `text`). HTML contains
+only passive structural and inline markup; scripts, styles, live image sources
+and live links are removed. Image-only spine chapters remain in the output with
+empty legacy text; the current text-only reader cannot display their image.
+A block's `data-epub-paragraph` matches its
+paragraph ID; its text is that element's DOM `textContent`, with offsets in
+UTF-16 code units. ID 0 is an encompassing chapter wrapper, so even text outside
+ordinary paragraph elements has an anchor. Nested blocks may overlap. These are independent paragraph
+anchors, not EPUB CFIs. Fragment targets are `data-epub-id` attributes; internal
+links carry `data-epub-chapter` (zero-based spine index) and optionally
+`data-epub-fragment`. External HTTP(S) links are inert `data-epub-external`
+values and require a separate user action and URL policy before opening.
+`toc` entries carry `label`, `chapter`, nullable `fragment`, and zero-based
+`depth`; a non-link group label has a null chapter. Navigation to non-spine
+documents is currently rejected rather than silently discarded.
+
+Each asset has a content-derived opaque `id`, declared `type` and base64 `data`.
+Only PNG, JPEG, GIF and WebP manifest images with matching file signatures are
+accepted. This is signature checking, not a complete image decode. HTML images
+carry `data-epub-asset`, never archive paths or `src`. A future integration must
+persist assets per account and book, verify membership on every request, send
+the validated type with `X-Content-Type-Options: nosniff`, and substitute only
+an authenticated same-origin asset route derived from that ID. It must not
+render EPUB URLs, scripts, styles or arbitrary HTML attributes. Cover, metadata,
+TOC, assets and rich rendering need schema, API and UI work before they appear.
+The existing 3 MiB archive, 2 MiB per extracted file, 12 MiB total extracted
+and 1,000-entry limits remain and now apply to every ZIP file entry. The
+200-chapter limit, 12,582,912 UTF-16-code-unit combined rich HTML limit,
+10,000 TOC-entry limit and 64-level TOC depth limit also apply. Raising a parser
+constant alone would not raise the route/body limits.
+
 Read aloud sends story or chapter text to Athena's configured speech provider,
 using the existing speech route and queue. Playback can be stopped; speech
 requests are not automatically retried after a timeout.
@@ -186,11 +282,10 @@ The media slice adds `social/readerMedia.js`, whose
 factory is intended to mount at `/social/api/reader/media` inside Social's
 existing authenticated router. Core registration supplies the existing
 PostgreSQL pool, canonical social-user resolver and the same public-resource
-opener used by Reader feeds and audio; it must also supply TubeQR readiness
-from the module lifecycle. This module does not enable TubeQR or own global
-listen/watch preferences.
+opener used by Reader feeds and audio. TubeQR readiness is checked only after
+the module lifecycle reports it enabled; Reader does not enable TubeQR.
 
-When mounted, the router exposes per-show rule reads and partial updates at
+Mounted under `/social/api/reader/media`, the router exposes per-show rule reads and partial updates at
 `/shows/:id/settings`, episode metadata availability at
 `/episodes/:id/metadata`, checked chapter and transcript reads at
 `/episodes/:id/chapters` and `/episodes/:id/transcript`, and an explicit
@@ -201,10 +296,38 @@ unreadable responses remain errors rather than empty metadata. When TubeQR is
 enabled, its existing YouTube info response exposes the description and
 validated chapters yt-dlp actually returned. The existing oEmbed fallback
 reports description and chapters unavailable rather than inferring them.
-Show rules use the feed-keyed `reader_show_media_settings` table, not a second
-account-wide preferences store. Shared defaults belong to the revision-checked
-`GET/PATCH /social/api/reader/preferences`; its validated listen/watch
-namespaces are still a core integration dependency.
+Show rules use the feed-keyed `reader_show_media_settings` table. Empty
+`trim_silence` and `voice_boost` inherit the global listen preference; `on`
+and `off` override it. The shared revision-checked `GET/PATCH
+/social/api/reader/preferences` includes `listen` defaults `trim_silence:false`,
+`voice_boost:false`, `auto_downloads_enabled:false`, `auto_download_limit:3`
+(integer 1–3), and `continue_new:false`; `books.annual_goal` defaults to 0
+(integer 0–10000). Partial updates preserve all other namespaces and use the
+same revision as reading and Today settings. No watch preference is implied.
+
+Podcast endpoints are relative to `/social/api/reader`:
+
+- `GET /podcasts/queue` returns `{episodes, revision}` in Up next order.
+  `POST /podcasts/queue` with `{id}` appends an owned episode; `DELETE
+  /podcasts/queue/:id` removes it. `PUT /podcasts/queue` with `{revision, ids}`
+  atomically replaces the complete order; stale revisions or an incomplete,
+  foreign or duplicate order are rejected. The queue is capped at 100.
+- `GET /podcasts/new` lists New episodes at most 14 days since ingestion.
+  `PUT /podcasts/episodes/:id/state` with `{state:"library"}` dismisses one;
+  `"played"`, `"skipped"` and `"new"` are also explicit transitions. Played
+  and skipped remove the episode from Up next without deleting content.
+  `POST /podcasts/new/sweep` moves older New entries to the library and returns
+  `{swept}`; it does not delete episodes.
+- Queue and New entries carry `feed_id`, publication and ingestion dates,
+  content, artwork availability and playback progress, without publisher
+  audio or image URLs. `/entries` exposes the account-scoped audio proxy.
+
+Only newly inserted audio episodes receive their show's arrival rule. For
+`up_next`, each newly ingested batch is appended in the show's newest/oldest
+publication order (ingestion time when undated). A full queue rejects the
+feed transaction rather than silently dropping arrivals. Refresh leaves
+existing episode state, queue order and progress unchanged. Merely loading or
+refreshing never starts playback.
 
 The Listen view uses `window.SNFXReaderMedia` with its existing audio player.
 Show settings, chapters, timed transcripts and notes require the mounted media
@@ -232,8 +355,8 @@ or claim Watch metadata that the configured tools do not return.
 
 The browser helper is additive, not self-loading: the UI integrator must load
 `/reader-offline/storage.js` before `/js/reader-media.js` and update their
-versioned asset references. Core owns mounting the API router and adding
-the listen/watch preference namespaces.
+versioned asset references. Core mounts the media router and owns the shared
+listening preferences.
 
 `configureAudio` reuses one Web Audio source per element. Reconfiguration
 replaces its previous controls, and `destroy()` resets any gain boost while
