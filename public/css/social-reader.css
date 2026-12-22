@@ -317,4 +317,37 @@
   .reader-flow-viewport[data-columns="auto"] .reader-flow-content { column-count: 1; }
   .reader-flow-footer { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 6px; }
   .reader-story .reader-flow-footer { position: sticky; bottom: 0; z-index: 1; margin: 0; padding: 8px 0; background: var(--reader-paper); }
+
+  /* Keep the existing assistant and site controls in a shared bottom strip. */
+  body.reader-mobile-visible #socialReader .reader-stage {
+    padding-bottom: calc(max(128px + env(safe-area-inset-bottom, 0px) + env(safe-area-inset-bottom, 0px), var(--reader-dock-clearance, 0px)) + var(--reader-viewport-offset, 0px));
+  }
+  /* Long spotlight titles must fit the scrollable reading viewport beside the dock. */
+  body.reader-mobile-visible .reader-section--spotlight .reader-headline strong {
+    font-size: max(var(--site-min-font-size), 1.15rem);
+  }
+  body.reader-mobile-visible .frost-orb.frost-orb {
+    width: 120px; zoom: 1.25; align-items: flex-start;
+  }
+  body.reader-mobile-visible .frost-orb.frost-orb .frost-orb-cloud {
+    --frost-avatar-size: 176px; width: 176px; height: 176px; flex: 0 0 auto;
+    transform: scale(.25); transform-origin: top left; margin: 0 -132px -132px 0;
+  }
+  body.reader-mobile-visible .frost-orb.frost-orb .frost-mute-btn {
+    top: 24px; left: calc(100% + 8px); transform: scale(4); transform-origin: top left;
+  }
+  body.reader-mobile-visible .frost-orb.frost-orb .frost-mute-btn:hover { transform: scale(4.4); }
+  body.reader-mobile-visible .frost-orb.frost-orb .frost-mic-mute { left: calc(100% + 160px); }
+  body.reader-mobile-visible .frost-orb.frost-orb .frost-orb-label {
+    top: auto; bottom: 100%; left: 0; transform: none; max-width: 220px; white-space: normal;
+  }
+  body.reader-mobile-visible #nav .nav-controls {
+    flex-direction: row; flex-wrap: wrap; gap: 1px; padding: 2px;
+    max-width: calc(125vw - 190px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  }
+}
+@media (max-width: 360px) {
+  body.reader-mobile-visible #socialReader .reader-stage {
+    padding-bottom: calc(max(165px + env(safe-area-inset-bottom, 0px) + env(safe-area-inset-bottom, 0px), var(--reader-dock-clearance, 0px)) + var(--reader-viewport-offset, 0px));
+  }
 }
