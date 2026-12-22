@@ -112,12 +112,13 @@ function rendererHarness(mutate = source => source, environment = {}) {
     created.push(el);
     return el;
   }
-  const window = { SNFXTime: siteTime };
+  const window = { SNFXTime: siteTime, addEventListener() {},
+    SNFXBoardProducts: require('../public/js/frost/boardProducts') };
   vm.runInNewContext(mutate(source).replace(/\}\)\(\);\s*$/, `
     window.test = {
       initialState, compactArchitecturePanel, compactMetrics, routingPoint, paintRouting, paintStack, routingEvidence, wire,
       paintExecutive, paintCounts, componentStatus, statusChip, renderTabContent, paintLlama, confirmLlama,
-      toggleAllSections, updateExpandControl, shell, routingShell, readOperationalData,
+      toggleAllSections, updateExpandControl, shell, gridTabs, routingShell, readOperationalData,
       synchronizeArchitecture, watchRoutingSnapshot, clearGraphExplorers,
       componentEndpoints, endpointLabel, paintEndpoints,
       subscribe(view) { routingViews.add(view); },
@@ -647,6 +648,18 @@ async function main() {
       'arch-view-menu arch-tabstrip arch-bar arch-figures arch-lists arch-panel arch-inventory'
     ),
     'control: the order check accepts inventory placed before the active panel');
+  });
+
+  check('Grid adds direct board destinations without changing the saved topology', () => {
+    const { api } = rendererHarness();
+    const source = topology.getTopology();
+    const before = JSON.stringify(source);
+    const tabs = api.gridTabs(source);
+    assert.deepEqual(Array.from(tabs.slice(-3), tab => [tab.id, tab.label]), [
+      ['risk-watch', 'Risk Watch'], ['security-posture', 'Security Posture'], ['ai-health', 'AI Health'],
+    ]);
+    assert.ok(tabs.slice(-3).every(tab => tab.html.includes(`data-relocated-board="${tab.id}"`)));
+    assert.equal(JSON.stringify(source), before);
   });
 
   check('all disclosures start expanded and the shared control closes and reopens them', () => {

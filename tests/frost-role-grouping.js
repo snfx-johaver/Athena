@@ -89,11 +89,12 @@ const poll = (appJs.match(/let frostActionPollTimer = null;\n/) || [''])[0];
 const exportedFunctions = [
   'frostTabOf', 'frostBoardsFor', 'frostRoleTabs', 'frostBoardsForRole',
   'frostResolveTab', 'frostRenderIndex', 'frostRenderDetail', 'frostRenderOverview',
-  'frostBadge', 'frostSynopsis', 'frostWorstStatus',
+  'frostBadge', 'frostSynopsis', 'frostWorstStatus', 'frostRenderPanel',
 ];
 // eslint-disable-next-line no-new-func
 const F = new Function('document', 'window',
-  `${escapeHtml}\n${state}\n${poll}\n${region}\nreturn {${exportedFunctions.join(',')}};`
+  `${escapeHtml}\n${state}\n${poll}\n${region}\nreturn {${exportedFunctions.join(',')},
+    selectSurface(value) { frostState.activeSurface = value; frostState.activeView = 'executive'; }};`
 )(fakeDocument(), {
   SNFXExecutiveBoards: require('../public/js/executive-boards'),
   SNFXBoardProducts: boardProducts,
@@ -169,12 +170,53 @@ const tileKeys = html =>
 
 console.log('\nfrost canonical agent grouping\n');
 
-check('general Boards navigation includes the core Nexus brief and Echo lens', () => {
+check('general Boards navigation retains Keeper and excludes relocated roles', () => {
   const html = F.frostRenderOverview(data);
   const keys = tileKeys(html);
-  assert.deepStrictEqual(keys, ['sentinel', 'atlas', 'nexus',
-    'echo', 'keeper', 'aureus', 'pulse']);
+  assert.deepStrictEqual(keys, ['keeper']);
   assert.ok(!keys.some(key => key.endsWith('-life')));
+});
+
+check('relocated board links preserve canonical publication identities', () => {
+  for (const [id, destination] of Object.entries(boardProducts.destinations)) {
+    assert.equal(boardProducts.destinationFor(destination.role, destination.slug), id);
+    assert.equal(boardProducts.find({
+      slug: destination.slug, agent_key: destination.role,
+      metadata: { trust_domain: 'private' },
+    }).id, destination.slug.split('-presentation-')[1]);
+  }
+  assert.equal(boardProducts.destinationFor('grid', 'openclaw-grid-presentation-boundary-watch'), 'risk-watch');
+  assert.equal(boardProducts.destinationFor('hearth', 'openclaw-hearth-presentation-ai-spend'), 'ai-spend');
+  assert.equal(boardProducts.destinationFor('keeper', 'openclaw-keeper-presentation-source-coverage'), '');
+  assert.equal(boardProducts.destinationFor('pulse', null), 'wellbeing');
+  assert.equal(boardProducts.destinationFor('sentinel-life', null), 'risk-watch');
+  assert.equal(boardProducts.destinationFor('grid', null), '');
+});
+
+check('relocated views fail closed for absent or non-private publications', () => {
+  const destination = boardProducts.destinations.wellbeing;
+  const candidate = { ...board('pulse', 'openclaw', 'wellbeing'),
+    slug: destination.slug, visibility: 'public' };
+  F.selectSurface('direct:wellbeing');
+  assert.match(F.frostRenderPanel('pulse', { ...data, boards: [] }), /Wellbeing has not been published/);
+  assert.match(F.frostRenderPanel('pulse', { ...data, boards: [candidate] }), /Wellbeing has not been published/);
+  F.selectSurface('command');
+});
+
+check('every relocated view renders its original private board directly', () => {
+  const state = { activeSurface: '', activeView: 'markdown' };
+  const render = new Function('frostState', 'window', 'frostBoardCard', 'escapeHtml',
+    `return (${extractFn(appJs, 'function frostRenderPanel(key, data) {')});`)(
+    state, { SNFXBoardProducts: boardProducts, SNFXExecutiveBoards: require('../public/js/executive-boards') },
+    (source, view) => source.slug + ':' + view, value => String(value));
+  for (const [id, destination] of Object.entries(boardProducts.destinations)) {
+    const source = { slug: destination.slug, agent_key: destination.role, visibility: 'private',
+      metadata: { trust_domain: 'private' } };
+    state.activeSurface = 'direct:' + id;
+    assert.equal(render(destination.role, { boards: [source] }), destination.slug + ':markdown');
+    assert.match(render(destination.role, { boards: [{ ...source, metadata: { trust_domain: 'work' } }] }),
+      /has not been published/);
+  }
 });
 
 check('sentinel uses Security host while other command roles use Boards host', () => {
@@ -209,9 +251,9 @@ check('desktop Council cards form two rows of six', () => {
   );
 });
 
-check('the general Boards count includes the core Nexus role', () => {
+check('the general Boards count reflects the remaining Keeper role', () => {
   const html = F.frostRenderOverview(data);
-  assert.match(html, /<span class="fcc-stat-num">7<\/span><span class="fcc-stat-label">Council/);
+  assert.match(html, /<span class="fcc-stat-num">1<\/span><span class="fcc-stat-label">Council/);
 });
 
 check('one canonical tile reports private board status', () => {

@@ -44,6 +44,33 @@
   const retiredRoles = Object.freeze(['governance', 'mcp', 'hub', 'scout']);
   const privateOnlyRoles = Object.freeze(Object.keys(rows));
   const externalRoles = Object.freeze(['curator', 'grid', 'hearth', 'forge', 'envoy']);
+  const destinations = Object.freeze({
+    'research-learning': Object.freeze({ surface: 'social', role: 'atlas', slug: 'openclaw-atlas-presentation-research-learning', label: 'Research & Learning' }),
+    'ai-spend': Object.freeze({ surface: 'heart', role: 'aureus', slug: 'openclaw-aureus-presentation-ai-spend', label: 'AI Spend' }),
+    'wealth-risk': Object.freeze({ surface: 'heart', role: 'aureus', slug: 'openclaw-aureus-presentation-wealth-risk', label: 'Wealth & Risk' }),
+    wellbeing: Object.freeze({ surface: 'heart', role: 'pulse', slug: 'openclaw-pulse-presentation-wellbeing-trends', label: 'Wellbeing' }),
+    'risk-watch': Object.freeze({ surface: 'architecture', role: 'sentinel', slug: 'openclaw-sentinel-presentation-boundary-watch', label: 'Risk Watch' }),
+    'security-posture': Object.freeze({ surface: 'architecture', role: 'sentinel', slug: 'openclaw-sentinel-presentation-risk-assurance', label: 'Security Posture' }),
+    'ai-health': Object.freeze({ surface: 'architecture', role: 'echo', slug: 'openclaw-echo-presentation-frost-health', label: 'AI Health' }),
+  });
+  function destinationFor(role, boardSlug) {
+    const key = String(role || '').replace(/-life$/, '');
+    if (!boardSlug) return {
+      atlas: 'research-learning', aureus: 'ai-spend', pulse: 'wellbeing',
+      sentinel: 'risk-watch', echo: 'ai-health',
+    }[key] || '';
+    const suffix = String(boardSlug || '').replace(/^openclaw-[a-z]+-presentation-/, '');
+    const aliases = {
+      'atlas:research-learning': 'research-learning',
+      'aureus:ai-spend': 'ai-spend', 'hearth:ai-spend': 'ai-spend',
+      'aureus:wealth-risk': 'wealth-risk', 'hearth:wealth-risk': 'wealth-risk',
+      'pulse:wellbeing-trends': 'wellbeing', 'hearth:wellbeing-trends': 'wellbeing',
+      'sentinel:boundary-watch': 'risk-watch', 'grid:boundary-watch': 'risk-watch',
+      'sentinel:risk-assurance': 'security-posture', 'grid:risk-assurance': 'security-posture',
+      'echo:frost-health': 'ai-health', 'grid:frost-health': 'ai-health',
+    };
+    return aliases[key + ':' + suffix] || '';
+  }
   function retiredEngagement(board) {
     return ['openclaw-envoy-presentation-social-engagement', 'envoy-social-engagement']
       .includes(String(board?.slug || '').toLowerCase());
@@ -69,7 +96,7 @@
     }
     return retiredWork(board) ? 'Work boards and HUB products are retired; preserve their records without republishing them' : '';
   }
-  const api = Object.freeze({ definitions, retiredRoles, privateOnlyRoles, externalRoles, retiredWork, retiredEngagement, publicationError, slug, find, title, resolveLink });
+  const api = Object.freeze({ definitions, retiredRoles, privateOnlyRoles, externalRoles, destinations, destinationFor, retiredWork, retiredEngagement, publicationError, slug, find, title, resolveLink });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXBoardProducts = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

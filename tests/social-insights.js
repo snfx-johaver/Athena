@@ -17,7 +17,7 @@ async function main() {
   const css = fs.readFileSync(path.join(__dirname, '../public/css/style.css'), 'utf8');
   assert.match(html, /<h2 class="section-title">Blog Scheduler<\/h2>\s*<div class="social-console">\s*<nav class="social-view-nav"/,
     'Social keeps its title above the shared panel and menu');
-  assert.match(html, /<div id="socialInsights" class="social-insights" hidden><\/div>\s*<div id="socialDraftQueue" hidden><\/div>\s*<div id="socialReader" hidden><\/div>\s*<\/div>\s*<\/div>\s*<\/section>/,
+  assert.match(html, /<div id="socialInsights" class="social-insights" hidden><\/div>\s*<div id="socialDraftQueue" hidden><\/div>\s*<div id="socialResearchLearning" data-relocated-board="research-learning" hidden><\/div>\s*<div id="socialReader" hidden><\/div>\s*<\/div>\s*<\/div>\s*<\/section>/,
     'all Social views stay inside the same panel');
   assert.match(css, /\.kmt-console,\s*\.social-console\s*\{[^}]*background: var\(--kmt-surface\)/,
     'Social and Media share the panel background');
@@ -354,6 +354,7 @@ async function main() {
     ['?socialView=scheduling', '#social', 0],
     ['?socialView=draft-queue', '#social', 0],
     ['?socialView=reader', '#social', 0],
+    ['?socialView=research-learning', '#social', 0],
     ['?socialView=insights&insightTab=website', '#social', 0, false],
   ]) {
     const frames = [], nodes = new Map(), events = new Map(), input = new Map(), refresh = new Map();
@@ -363,10 +364,10 @@ async function main() {
       if (!nodes.has(selector)) nodes.set(selector, node());
       return nodes.get(selector);
     } };
-    const heading = node(), scheduling = node(), queue = node(), reader = node();
-    let scrolls = 0, cancelledSnaps = 0, scrollUpdates = 0, queueMounts = 0, readerMounts = 0;
+    const heading = node(), scheduling = node(), queue = node(), reader = node(), research = node();
+    let scrolls = 0, cancelledSnaps = 0, scrollUpdates = 0, queueMounts = 0, readerMounts = 0, researchMounts = 0;
     const section = { querySelectorAll: () => [], querySelector: selector =>
-      ({ '#socialInsights': host, '.section-title': heading, '#socialScheduling': scheduling, '#socialDraftQueue': queue, '#socialReader': reader })[selector],
+      ({ '#socialInsights': host, '.section-title': heading, '#socialScheduling': scheduling, '#socialDraftQueue': queue, '#socialReader': reader, '#socialResearchLearning': research })[selector],
     scrollIntoView(options) {
       assert.equal(options.block, 'start');
       assert.equal(options.behavior, 'instant', 'deep links do not inherit an in-flight smooth scroll');
@@ -376,6 +377,7 @@ async function main() {
       window: { SNFXProductModules: { social: { installed: true, enabled: socialEnabled } },
         mountSocialDraftQueue() { queueMounts++; },
         SNFXSocialReader: { mount(element) { assert.equal(element, reader); readerMounts++; } },
+        mountRelocatedBoard(host, id) { assert.equal(host, research); assert.equal(id, 'research-learning'); researchMounts++; },
         addEventListener(name, fn) { input.set(name, fn); },
         ScrollTrigger: {
           addEventListener(name, fn) { refresh.set(name, fn); },
@@ -399,6 +401,8 @@ async function main() {
       assert.equal(queueMounts, query.includes('draft-queue') ? 1 : 0);
       assert.equal(reader.hidden, !query.includes('reader'));
       assert.equal(readerMounts, query.includes('reader') ? 1 : 0);
+      assert.equal(research.hidden, !query.includes('research-learning'));
+      assert.equal(researchMounts, query.includes('research-learning') ? 1 : 0);
     }
     assert.equal(scrolls, 0, 'wait for the authenticated section and selected dashboard to finish mounting');
     frames.splice(0).forEach(fn => fn());
