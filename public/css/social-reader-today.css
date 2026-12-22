@@ -1,6 +1,6 @@
 .reader-today-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--reader-muted); font-size: max(var(--site-min-font-size), .8rem); }
 .reader-today-tools details { position: relative; }
-.reader-today-tools summary { cursor: pointer; padding: 9px 12px; border: 1px solid var(--reader-line); border-radius: 9px; color: var(--reader-ink); background: var(--surface-control); }
+.reader-today-tools summary { cursor: pointer; padding: 9px 12px; border: 1px solid var(--reader-line); border-radius: 9px; color: var(--reader-ink); background: var(--reader-surface-control); }
 .reader-today-panel { position: absolute; z-index: 20; right: 0; width: min(28rem, 80vw); max-height: min(70vh, 38rem); overflow: auto; display: grid; gap: 8px; padding: 16px; border: 1px solid var(--reader-line); border-radius: 12px; color: var(--reader-ink); background: var(--reader-paper); box-shadow: 0 12px 30px #0003; }
 .reader-today-panel p { margin: 0; overflow-wrap: anywhere; }
 .reader-today-panel > details { border-top: 1px solid var(--reader-line); }

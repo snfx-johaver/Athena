@@ -8,6 +8,7 @@ const { PGlite } = require('@electric-sql/pglite');
 const { socialSchemaSection } = require('../migrate/socialSchema');
 const { createReaderRouter, openPublicResource } = require('../social/reader');
 const { parseCatalog, parseDefinitions, providerUrl } = require('../social/readerBookProviders');
+const { assertReaderThemeAppearance } = require('./helpers/reader-theme-appearance');
 
 function anchorVisible(anchor) {
   const viewport = document.querySelector('[data-flow-viewport]');
@@ -173,7 +174,8 @@ async function main() {
     app.get('/fixture', (_req, res) => res.type('html').send(`<!doctype html><html data-theme="light"><head>
       <meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/ui/styles/tokens.css">
       <link rel="stylesheet" href="/ui/styles/base.css"><link rel="stylesheet" href="/css/social-reader.css">
-      <link rel="stylesheet" href="/css/social-reader-books.css"><link rel="stylesheet" href="/css/social-reader-today.css"></head><body><main id="reader"></main>
+      <link rel="stylesheet" href="/css/social-reader-books.css"><link rel="stylesheet" href="/css/social-reader-today.css">
+      <link rel="stylesheet" href="/css/social-reader-watch.css"></head><body><main id="reader"></main>
       <script>window.SNFXAccountScope='${'a'.repeat(64)}';window.snfxRefreshCsrfToken=async()=> 'fixture';</script>
       <script src="/reader-offline/storage.js"></script>
       <script src="/js/reader-media.js"></script><script src="/js/social-reader-edition.js"></script>
@@ -357,6 +359,7 @@ async function main() {
       if (process.argv.includes('--capture')) await page.screenshot({ path: path.join(__dirname, '../.tmp/books-library.png') });
       await page.locator(`[data-library-open="${book.id}"]`).click();
       await page.locator('[data-book-chapter] [data-epub-paragraph="0"]').waitFor();
+      await assertReaderThemeAppearance(page, '[data-book-chapter] .book-appearance');
       const parity = await page.locator('[data-book-chapter] [data-paragraph]').evaluateAll(nodes =>
         nodes.map(node => ({ id: node.dataset.paragraph, text: node.textContent })));
       const expected = detail.chapters[0].reading_content.paragraphs;
