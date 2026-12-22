@@ -1789,6 +1789,7 @@ snfx-online/
     githubIntegration.js     Shared GitHub credential selection and repository settings
     markdownWorkspace.js      Native bounded Markdown browsing and revision-checked saves
     mediaWidgets.js           Authenticated native Sonos and Spotify widget bridge
+    spotifyBrowserPlayback.js Session-bound browser Spotify authorization and playback
     nativeBrowser.js          Owner-bound native Browser dashboard UI transport
     nativeBrowserFrame.js     Single-frame native screencast transport and decoder
     nativeAgentProjection.js Native current-session graph and pending approval projection
@@ -1969,6 +1970,7 @@ snfx-online/
         codeWorkspace.js      Native project editor, views and unsaved draft preservation
         markdownWorkspaceWidget.js Agent workspace browser and floating Markdown editor
         mediaWidgets.js       Unified Spotify/Sonos library and device playback
+        spotifyBrowserPlayer.js Shared opt-in Spotify Web Playback SDK player
         floatingWidgets.js    Detachable music widgets with account-owned geometry
         dockedResize.js       Docked pointer sizing, cancellation and keyboard controls
         nativeBrowser.js      Native OpenClaw screenshot window and explicit controls
@@ -2219,6 +2221,7 @@ snfx-online/
     home-automation-ui.js     Personal editor, Security coverage and camera presentation
     markdown-workspace.js    Workspace Markdown boundaries, save conflicts and floating editor
     media-widgets.js         Native music validation, default targets and command contracts
+    spotify-browser-playback.js Browser Spotify PKCE, private token custody and SDK controls
     native-browser.js        Native Browser ownership, HTTP, frames and UI controls
     writing-assistant.js      Local-only model, security, editor wiring and draft behavior
     unraid-metrics.js         GPU/pool parsing and private Compose wiring

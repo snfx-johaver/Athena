@@ -1221,6 +1221,14 @@
 
           <!-- Curator media services -->
           <div class="content-block" data-integration-section="media">
+            <h3>Spotify on this device</h3>
+            <div class="form-group">
+              <label for="int-spotify-browser-client-id">Spotify application client ID</label>
+              <input id="int-spotify-browser-client-id" type="text" class="input" maxlength="32" autocomplete="off" />
+              <small class="form-hint">Public client ID, not a secret. Enable Web Playback SDK for your Spotify app and register this site's canonical HTTPS origin followed by /api/frost/media/spotify/browser/callback as an exact redirect URI. Premium is required. Each user connects separately from the music widget or Reader; native Sonos/Cast credentials are never shared.</small>
+            </div>
+          </div>
+          <div class="content-block" data-integration-section="media">
             <h3>🎬 Curator media services</h3>
             <p class="block-desc">One Curator Media Pulse combines library, requests, downloads, subtitles, profiles and indexers. Plex remains the owned-library source of truth; Sonarr remains read-only. Saving config does not run provider actions. Credentials stay encrypted server-side.</p>
             <div class="integration-status" id="int-curator-status"></div>
@@ -2663,7 +2671,7 @@
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=5"></script>
   <script src="/js/frost/forgeBoard.js?v=2"></script>
-  <script src="/js/admin.js?v=192"></script>
+  <script src="/js/admin.js?v=193"></script>
   <script src="/js/keeper-discovery-admin.js?v=7"></script>
   <script src="/js/keeper-review.js?v=1"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=5"></script>
