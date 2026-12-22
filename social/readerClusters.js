@@ -82,20 +82,30 @@ async function rebuildClusters({ pool, userId, embedding, signal }) {
       AND e.media_kind = 'article' AND e.source_visibility = 'normal' AND e.created_at >= NOW() - INTERVAL '14 days'
     ORDER BY e.created_at DESC, e.id LIMIT 40`, [userId]);
   const rows = found.rows, vectors = [];
+  let groups;
   try {
     for (const row of rows) {
       workSignal.throwIfAborted();
       vectors.push(await embedding.embed(`${row.title}\n${(row.full_content || row.content).slice(0, 1000)}`, workSignal));
     }
     workSignal.throwIfAborted();
-    const groups = clusterStories(rows, vectors);
+    groups = clusterStories(rows, vectors);
+  } catch (error) {
+    if (signal.aborted) throw error;
+    if (deadline.aborted) throw failure(504, 'Story grouping timed out.');
+    throw failure(502, 'Story grouping embeddings are unavailable.');
+  }
+  try {
     return await editions.transaction(pool, userId, async client => {
       const current = await client.query(`SELECT e.id, ${entryFingerprint('e', 'f')} AS fingerprint FROM reader_entries e
         JOIN reader_feeds f ON f.id = e.feed_id
-        WHERE f.user_id = $1 AND e.id = ANY($2::uuid[]) AND f.kind = 'article' AND f.source_type = 'feed'
-          AND e.media_kind = 'article' AND e.source_visibility = 'normal'`, [userId, rows.map(row => row.id)]);
-      const hashes = new Map(current.rows.map(row => [row.id, row.fingerprint]));
-      if (rows.some(row => hashes.get(row.id) !== row.fingerprint)) throw failure(409, 'Stories changed while groups were calculated.');
+        WHERE f.user_id = $1 AND f.kind = 'article' AND f.source_type = 'feed'
+          AND e.media_kind = 'article' AND e.source_visibility = 'normal' AND e.created_at >= NOW() - INTERVAL '14 days'
+        ORDER BY e.created_at DESC, e.id LIMIT 40`, [userId]);
+      if (current.rows.length !== rows.length || current.rows.some((row, i) =>
+        rows[i].id !== row.id || rows[i].fingerprint !== row.fingerprint)) {
+        throw failure(409, 'Stories changed while groups were calculated.');
+      }
       workSignal.throwIfAborted();
       await client.query('DELETE FROM reader_ai_clusters WHERE user_id = $1', [userId]);
       for (const group of groups) {
@@ -112,9 +122,8 @@ async function rebuildClusters({ pool, userId, embedding, signal }) {
       return groups.length;
     });
   } catch (error) {
-    if (error.status || signal.aborted) throw error;
     if (deadline.aborted) throw failure(504, 'Story grouping timed out.');
-    throw failure(502, 'Story grouping embeddings are unavailable.');
+    throw error;
   }
 }
 

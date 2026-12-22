@@ -163,7 +163,8 @@ any new entry-ingest path must use that same lock before inserting entries.
 
 Reader uses the existing writing and Social embedding services. The Reader
 worker attempts one background AI item per tick: an editor's note for a
-bound current issue, then story grouping. A note uses at most 16 stories;
+bound current issue, then story grouping. A note uses at most 16 stories,
+with one representative per stored group;
 each generated line must cite valid story IDs or the result is rejected.
 Notes are stored with their issue, omitted when `preferences.ai.hidden`
 contains `today`, and invalidated by issue curation. Existing stored notes
@@ -182,7 +183,7 @@ window, but invalidated if their source stories change or disappear. This is
 separate from the existing current-edition `/edition/digest`.
 
 `POST /ai/clusters` refreshes persistent groups from at most 40 recent
-stories. Grouping requires different feeds, publication times within 48 hours,
+stories with a 60-second deadline. Grouping requires different feeds, publication times within 48 hours,
 and embedding similarity above each report's nearby baseline. It does not
 replace existing groups if embeddings fail. `GET /entries/:id` exposes other
 current group members in `also`; changed source text invalidates old membership.

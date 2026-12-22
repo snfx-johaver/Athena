@@ -29,9 +29,10 @@ async function main() {
         VALUES ($1, $2, $2, $3, NOW()) RETURNING id`, [feed, title, `${title} report`])).rows[0];
       ids.push(entry.id);
     }
-    let available = true, invalid = false, calls = 0, embeddings = true;
+    let available = true, invalid = false, calls = 0, embeddings = true, lastSource = '';
     const ai = { async transform({ source }) {
       calls++;
+      lastSource = source;
       const id = invalid ? bob : source.match(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i)[0];
       return { text: JSON.stringify({ lines: [{ text: 'A cited sentence.', ids: [id] }] }), model: 'test-model' };
     }, errorResponse: () => ({ status: 502, error: 'AI unavailable' }) };
@@ -103,6 +104,16 @@ async function main() {
       signal: aborted.signal }), error => error.name === 'AbortError');
     assert.equal((await (await request(`/entries/${ids[0]}`)).json()).also.length, 1,
       'cancelled grouping leaves stored membership intact');
+    let arrival;
+    await assert.rejects(rebuildClusters({ pool, userId: alice,
+      embedding: { model: 'arrival', async embed() {
+        if (!arrival) arrival = (await db.query(`INSERT INTO reader_entries (feed_id, entry_key, title)
+          SELECT feed_id, 'new-arrival', 'New arrival' FROM reader_entries WHERE id = $1 RETURNING id`, [ids[0]])).rows[0].id;
+        return [1, 0];
+      } }, signal: new AbortController().signal }), error => error.status === 409);
+    await db.query('DELETE FROM reader_entries WHERE id = $1', [arrival]);
+    assert.equal((await (await request(`/entries/${ids[0]}`)).json()).also.length, 1,
+      'an arrival during grouping cannot replace the last complete grouping');
     assert.equal((await request(`/entries/${ids[0]}`, 'GET', null, 'bob')).status, 404);
     embeddings = false;
     assert.equal((await request('/ai/clusters', 'POST', {})).status, 503);
@@ -139,6 +150,8 @@ async function main() {
       signal: new AbortController().signal });
     assert.ok((await db.query('SELECT ai_note FROM reader_issues WHERE id = $1', [issue.id])).rows[0].ai_note,
       'the existing Reader worker writes an edition-bound note');
+    assert.notEqual(lastSource.includes(ids[0]), lastSource.includes(ids[1]),
+      'the editor receives one representative from a persistent story group');
     await runAiWork({ pool, getAi: () => null, getEmbeddings: () => ({ model: 'worker',
       embed: async input => input.startsWith('Alpha') ? [1, 0, 0] : input.startsWith('Beta') ? [0.99, 0.1, 0]
         : input.startsWith('Gamma') ? [0, 1, 0] : [0, 0, 1] }), active: () => true,

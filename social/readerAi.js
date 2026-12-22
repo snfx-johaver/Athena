@@ -37,6 +37,29 @@ async function preferences(pool, userId) {
   return result.rows[0]?.preferences || {};
 }
 
+async function representativeStories(pool, userId, entries) {
+  const membership = await pool.query(`SELECT c.id AS cluster_id, e.id AS entry_id
+    FROM reader_ai_clusters c JOIN reader_ai_cluster_members m ON m.cluster_id = c.id
+    JOIN reader_entries e ON e.id = m.entry_id JOIN reader_feeds f ON f.id = e.feed_id
+    WHERE c.user_id = $1 AND f.user_id = $1 AND e.id = ANY($2::uuid[]) AND e.source_visibility = 'normal'
+      AND m.fingerprint = ${entryFingerprint('e', 'f')}`, [userId, entries.map(entry => entry.id)]);
+  const groups = new Map(), membershipByEntry = new Map();
+  for (const row of membership.rows) {
+    if (!groups.has(row.cluster_id)) groups.set(row.cluster_id, []);
+    groups.get(row.cluster_id).push(row.entry_id);
+    membershipByEntry.set(row.entry_id, row.cluster_id);
+  }
+  const result = [], seen = new Set();
+  for (const row of entries) {
+    const cluster = membershipByEntry.get(row.id);
+    const key = cluster && groups.get(cluster).length > 1 ? cluster : row.id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({ ...row, group_size: groups.get(key)?.length || 1 });
+  }
+  return result;
+}
+
 async function generateText(getAi, source, instruction) {
   const ai = getAi();
   if (!ai) throw failure(503, 'Reader AI is not configured.');
@@ -55,7 +78,7 @@ async function writeEditionNote({ pool, userId, issueId, generateReaderText, sna
   if (hidden(await preferences(pool, userId), 'today')) throw failure(409, 'Today AI text is hidden.');
   const snapshot = await snapshotEdition(userId, { issueId });
   if (snapshot.edition.ai_note) return snapshot.edition.ai_note;
-  const entries = snapshot.entries.slice(0, 16);
+  const entries = (await representativeStories(pool, userId, snapshot.entries)).slice(0, 16);
   if (!entries.length) throw failure(422, 'This edition has no stories.');
   const result = await generateReaderText(sourceText(entries),
     'Write a concise editor’s note using only the supplied stories. Return JSON only: {"lines":[{"text":"one sentence","ids":["story UUID"]}]}. Each sentence must cite one or more supplied story UUIDs. Do not invent facts.');
@@ -119,25 +142,7 @@ function createReaderAiRouter({ getPool, getUser, getEmbeddings, generateReaderT
       WHERE f.user_id = $1 AND f.source_type = 'feed' AND f.kind = 'article'
         AND e.media_kind = 'article' AND e.source_visibility = 'normal' AND e.created_at >= $2 AND e.created_at <= $3
       ORDER BY e.created_at DESC, e.id LIMIT 60`, [user.id, start, new Date(now)]);
-    const membership = await getPool().query(`SELECT c.id AS cluster_id, e.id AS entry_id
-      FROM reader_ai_clusters c JOIN reader_ai_cluster_members m ON m.cluster_id = c.id
-      JOIN reader_entries e ON e.id = m.entry_id JOIN reader_feeds f ON f.id = e.feed_id
-      WHERE c.user_id = $1 AND f.user_id = $1 AND e.id = ANY($2::uuid[]) AND e.source_visibility = 'normal'
-        AND m.fingerprint = ${entryFingerprint('e', 'f')}`, [user.id, result.rows.map(entry => entry.id)]);
-    const groups = new Map(), membershipByEntry = new Map();
-    for (const row of membership.rows) {
-      if (!groups.has(row.cluster_id)) groups.set(row.cluster_id, []);
-      groups.get(row.cluster_id).push(row.entry_id);
-      membershipByEntry.set(row.entry_id, row.cluster_id);
-    }
-    const entries = [], seen = new Set();
-    for (const row of result.rows) {
-      const cluster = membershipByEntry.get(row.id);
-      const key = cluster && groups.get(cluster).length > 1 ? cluster : row.id;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      entries.push({ ...row, group_size: groups.get(key)?.length || 1 });
-    }
+    const entries = await representativeStories(getPool(), user.id, result.rows);
     entries.sort((a, b) => b.group_size - a.group_size);
     if (entries.length < 3) return res.json({ lines: [], stories: [] });
     const generated = await generateReaderText(sourceText(entries.slice(0, 16)),
