@@ -1089,7 +1089,7 @@ async function testReaderNavigation() {
     return element;
   };
   const host = node('host'), document = node('document');
-  host.querySelector = query => query === 'dialog[open], .reader-edition-picker[open]' ? null : node(query);
+  host.querySelector = query => query === 'dialog[open], [role="menu"]:not([hidden]), details[open]:not([data-reader-menu])' ? null : node(query);
   const steps = [-1, 1].map(step => {
     const button = node(`step${step}`);
     button.dataset.positionStep = String(step);
@@ -1147,6 +1147,7 @@ async function testReaderNavigation() {
   };
   const context = { window, document, fetch, AbortController, URL, performance: { now: () => now } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-edition.js'), 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-today.js'), 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/reader-media.js'), 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader.js'), 'utf8'), context);
   const settle = () => new Promise(resolve => setImmediate(resolve));

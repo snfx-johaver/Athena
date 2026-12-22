@@ -26,6 +26,14 @@ Horizontal touch/pen gestures and trackpad input turn edition pages without
 taking over vertical scrolling or text selection. Keyboard shortcuts work while
 the Reader content has focus, rather than while a control is being edited.
 
+The Today edition menu offers the previous 14 issues, a return to the current
+issue, explicit arrival additions, reading-week and completion details, and
+held stories. It also provides lead, hold and reversible feed-weight actions.
+Evening and weekend editions and feed or folder exclusions use the shared
+revision-checked Reader preferences. Edition page places are saved per device
+and account. A newly bound issue is offered without replacing the open one;
+manual binding is unavailable offline or while reading an earlier issue.
+
 Stories and extracted book chapters use a shared, measured column flow with
 page controls, a scroll mode and reading settings. Estimated time is based on available text,
 which may be only a feed excerpt. With the compatible server, preferences and
