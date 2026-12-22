@@ -1,6 +1,11 @@
 (function (root) {
   'use strict';
   const DB = 'athena-reader-offline-v1';
+  const DB_VERSION = 2;
+  const DEFAULT_MEDIA_QUOTA = 512 * 1024 * 1024;
+  const MAX_MEDIA_QUOTA = 2 * 1024 * 1024 * 1024;
+  const MAX_MEDIA_ITEM = 256 * 1024 * 1024;
+  const MEDIA_KINDS = ['audio', 'video', 'image', 'speech'];
   const channel = root.BroadcastChannel ? new root.BroadcastChannel('athena-reader-account') : null;
   const notify = () => {
     if (channel) channel.postMessage('changed');
@@ -15,17 +20,26 @@
   function assertKey(scope, kind, id) {
     if (!validScope(scope) || !['story', 'book'].includes(kind) || !validId(id)) throw new Error('Invalid offline account or item.');
   }
+  function assertMediaKey(scope, kind, id) {
+    if (!validScope(scope) || !MEDIA_KINDS.includes(kind) || !validId(id)) throw new Error('Invalid offline media account or item.');
+  }
+  function quotaKey(scope) { return `media-quota:${scope}`; }
   function open() {
     return new Promise((resolve, reject) => {
-      const request = root.indexedDB.open(DB, 1);
+      const request = root.indexedDB.open(DB, DB_VERSION);
       request.onupgradeneeded = () => {
         const db = request.result;
-        db.createObjectStore('meta', { keyPath: 'key' });
-        for (const name of ['items', 'pending']) db.createObjectStore(name, { keyPath: 'key' }).createIndex('scope', 'scope');
+        if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
+        for (const name of ['items', 'pending', 'media']) {
+          if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: 'key' }).createIndex('scope', 'scope');
+        }
       };
       request.onerror = () => reject(new Error('Offline storage is unavailable.'));
       request.onblocked = () => reject(new Error('Offline storage is blocked by another tab.'));
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        request.result.onversionchange = () => request.result.close();
+        resolve(request.result);
+      };
     });
   }
   async function run(stores, mode, callback) {
@@ -165,8 +179,8 @@
   }
   async function clear(scope) {
     if (!validScope(scope)) throw new Error('Invalid offline account.');
-    await run(['items', 'pending', 'meta'], 'readwrite', tx => {
-      for (const name of ['items', 'pending']) {
+    await run(['items', 'pending', 'media', 'meta'], 'readwrite', tx => {
+      for (const name of ['items', 'pending', 'media']) {
         const request = tx.objectStore(name).index('scope').openKeyCursor(scope);
         request.onsuccess = () => {
           const cursor = request.result;
@@ -175,6 +189,7 @@
       }
       const meta = tx.objectStore('meta'), current = meta.get('active');
       current.onsuccess = () => { if (current.result?.scope === scope) meta.delete('active'); };
+      meta.delete(quotaKey(scope));
     });
     notify();
   }
@@ -191,11 +206,157 @@
       };
     });
   }
+  async function saveMedia(scope, kind, id, blob, details = {}) {
+    assertMediaKey(scope, kind, id);
+    if (!(root.Blob && blob instanceof root.Blob) || !Number.isSafeInteger(blob.size) || blob.size < 1
+        || blob.size > MAX_MEDIA_ITEM || !/^(audio|video|image)\/[a-z0-9.+-]+$/i.test(blob.type)) {
+      throw new Error('Offline media must be a supported, bounded media file.');
+    }
+    if (!details || typeof details !== 'object' || Array.isArray(details)
+        || details.title !== undefined && (typeof details.title !== 'string' || details.title.length > 500)) {
+      throw new Error('Invalid offline media details.');
+    }
+    const itemKey = key(scope, kind, id);
+    const record = {
+      key: itemKey, scope, kind, id, blob, bytes: blob.size,
+      mimeType: blob.type.toLowerCase(), title: details.title || '',
+      savedAt: new Date().toISOString(),
+    };
+    let quotaExceeded = false, accountLocked = false;
+    await run(['media', 'meta'], 'readwrite', tx => {
+      const media = tx.objectStore('media'), meta = tx.objectStore('meta');
+      const allRequest = media.index('scope').getAll(scope);
+      const activeRequest = meta.get('active'), quotaRequest = meta.get(quotaKey(scope));
+      let all, activeScope, quota, count = 0;
+      function finish() {
+        if (++count !== 3) return;
+        if (activeScope !== scope) { accountLocked = true; tx.abort(); return; }
+        const used = all.reduce((sum, item) => sum + item.bytes, 0)
+          - (all.find(item => item.key === itemKey)?.bytes || 0);
+        const limit = quota?.bytes ?? DEFAULT_MEDIA_QUOTA;
+        if (used + record.bytes > limit) { quotaExceeded = true; tx.abort(); return; }
+        media.put(record);
+      }
+      allRequest.onsuccess = () => { all = allRequest.result; finish(); };
+      activeRequest.onsuccess = () => { activeScope = activeRequest.result?.scope || null; finish(); };
+      quotaRequest.onsuccess = () => { quota = quotaRequest.result; finish(); };
+    }).catch(error => {
+      if (accountLocked) throw new Error('Offline account is locked.');
+      if (quotaExceeded) throw new Error('Offline media quota exceeded; remove downloads or increase the quota.');
+      throw error;
+    });
+    notify();
+    return { id, kind, bytes: record.bytes, mimeType: record.mimeType, savedAt: record.savedAt };
+  }
+  async function listMedia(scope) {
+    if (!validScope(scope)) throw new Error('Invalid offline account.');
+    let accountLocked = false, records;
+    await run(['media', 'meta'], 'readonly', tx => {
+      const request = tx.objectStore('media').index('scope').getAll(scope);
+      const activeRequest = tx.objectStore('meta').get('active');
+      let activeScope, count = 0;
+      function finish() {
+        if (++count !== 2) return;
+        if (activeScope !== scope) { accountLocked = true; return; }
+        records = request.result;
+      }
+      request.onsuccess = finish;
+      activeRequest.onsuccess = () => { activeScope = activeRequest.result?.scope || null; finish(); };
+    });
+    if (accountLocked) throw new Error('Offline account is locked.');
+    return records;
+  }
+  async function getMedia(scope, kind, id) {
+    assertMediaKey(scope, kind, id);
+    let accountLocked = false, record = null;
+    await run(['media', 'meta'], 'readonly', tx => {
+      const request = tx.objectStore('media').get(key(scope, kind, id));
+      const activeRequest = tx.objectStore('meta').get('active');
+      let activeScope, count = 0;
+      function finish() {
+        if (++count !== 2) return;
+        if (activeScope !== scope) { accountLocked = true; return; }
+        record = request.result || null;
+      }
+      request.onsuccess = finish;
+      activeRequest.onsuccess = () => { activeScope = activeRequest.result?.scope || null; finish(); };
+    });
+    if (accountLocked) throw new Error('Offline account is locked.');
+    return record;
+  }
+  async function mediaUsage(scope) {
+    const records = await listMedia(scope);
+    return { items: records.length, bytes: records.reduce((sum, record) => sum + record.bytes, 0) };
+  }
+  async function mediaQuota(scope) {
+    if (!validScope(scope)) throw new Error('Invalid offline account.');
+    let accountLocked = false, record;
+    await run(['meta'], 'readonly', tx => {
+      const meta = tx.objectStore('meta');
+      const activeRequest = meta.get('active'), quotaRequest = meta.get(quotaKey(scope));
+      let activeScope, quota, count = 0;
+      function finish() {
+        if (++count !== 2) return;
+        if (activeScope !== scope) { accountLocked = true; return; }
+        record = quota;
+      }
+      activeRequest.onsuccess = () => { activeScope = activeRequest.result?.scope || null; finish(); };
+      quotaRequest.onsuccess = () => { quota = quotaRequest.result; finish(); };
+    });
+    if (accountLocked) throw new Error('Offline account is locked.');
+    return { bytes: record?.bytes ?? DEFAULT_MEDIA_QUOTA, isDefault: !record };
+  }
+  async function setMediaQuota(scope, bytes) {
+    if (!validScope(scope) || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_MEDIA_QUOTA) {
+      throw new Error('Invalid offline media quota.');
+    }
+    let accountLocked = false;
+    await run(['meta'], 'readwrite', tx => {
+      const meta = tx.objectStore('meta'), request = meta.get('active');
+      request.onsuccess = () => {
+        if (request.result?.scope !== scope) { accountLocked = true; tx.abort(); return; }
+        if (bytes === DEFAULT_MEDIA_QUOTA) meta.delete(quotaKey(scope));
+        else meta.put({ key: quotaKey(scope), scope, bytes });
+      };
+    }).catch(error => {
+      if (accountLocked) throw new Error('Offline account is locked.');
+      throw error;
+    });
+    notify();
+    return mediaQuota(scope);
+  }
+  async function removeMedia(scope, kind, id) {
+    assertMediaKey(scope, kind, id);
+    let accountLocked = false, missing = false, bytes = 0;
+    await run(['media', 'meta'], 'readwrite', tx => {
+      const meta = tx.objectStore('meta'), media = tx.objectStore('media');
+      const activeRequest = meta.get('active'), mediaRequest = media.get(key(scope, kind, id));
+      let activeScope, record, count = 0;
+      function finish() {
+        if (++count !== 2) return;
+        if (activeScope !== scope) { accountLocked = true; tx.abort(); return; }
+        if (!record) { missing = true; return; }
+        bytes = record.bytes;
+        media.delete(key(scope, kind, id));
+      }
+      activeRequest.onsuccess = () => { activeScope = activeRequest.result?.scope || null; finish(); };
+      mediaRequest.onsuccess = () => { record = mediaRequest.result; finish(); };
+    }).catch(error => {
+      if (accountLocked) throw new Error('Offline account is locked.');
+      throw error;
+    });
+    if (missing) throw new Error('Offline media not found.');
+    notify();
+    return { removed: true, id, kind, bytes };
+  }
   function onScopeChange(callback) {
     if (channel) channel.addEventListener('message', callback);
     else root.addEventListener('storage', event => { if (event.key === 'athena-reader-account-event') callback(); });
   }
-  root.SNFXReaderOffline = { setActive, active, clearActiveUnless, save, list, update, addNote, acknowledge, clear, remove, onScopeChange };
+  root.SNFXReaderOffline = {
+    setActive, active, clearActiveUnless, save, list, update, addNote, acknowledge, clear, remove, onScopeChange,
+    saveMedia, getMedia, listMedia, mediaUsage, mediaQuota, setMediaQuota, removeMedia,
+  };
   if (root.document) root.document.addEventListener('snfx-auth', event => {
     const scope = event.detail?.authenticated ? event.detail.accountScope : null;
     void clearActiveUnless(scope).catch(() => console.error('[Reader] Offline account lock failed.'));
