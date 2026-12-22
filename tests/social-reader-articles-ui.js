@@ -6,6 +6,7 @@ const express = require('express');
 const { PGlite } = require('@electric-sql/pglite');
 const { socialSchemaSection } = require('../migrate/socialSchema');
 const { createReaderRouter, parseFeed, saveFeed } = require('../social/reader');
+const { assertReaderThemeAppearance } = require('./helpers/reader-theme-appearance');
 
 async function main() {
   const db = new PGlite(), user = '11111111-1111-4111-8111-111111111111';
@@ -36,7 +37,7 @@ async function main() {
       <meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/ui/styles/tokens.css">
       <link rel="stylesheet" href="/ui/styles/base.css"><link rel="stylesheet" href="/css/style.css">
       <link rel="stylesheet" href="/css/social-reader.css"><link rel="stylesheet" href="/css/social-reader-today.css">
-      <link rel="stylesheet" href="/css/social-reader-books.css"></head><body><main id="reader"></main>
+      <link rel="stylesheet" href="/css/social-reader-watch.css"><link rel="stylesheet" href="/css/social-reader-books.css"></head><body><main id="reader"></main>
       <script>window.SNFXAccountScope='fixture';window.snfxRefreshCsrfToken=async()=> 'fixture';</script>
       <script src="/js/reader-media.js"></script><script src="/js/social-reader-edition.js"></script>
       <script src="/js/social-reader-today.js"></script>
@@ -82,6 +83,7 @@ async function main() {
       assert.equal((await read).status(), 200);
       const root = page.locator('[data-story] [data-paragraph="rich:0"]');
       await root.waitFor();
+      await assertReaderThemeAppearance(page, '[data-story] .reader-appearance');
       assert.equal(await root.textContent(), article.reading_content.paragraphs[0].text);
       assert.equal(await root.locator('em').textContent(), '😀highlight');
       const link = root.getByRole('link', { name: 'Related story' });
