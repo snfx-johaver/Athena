@@ -91,6 +91,19 @@ async function main() {
   const plain = await parseEpub(fixture(minimal));
   assert.deepEqual([plain.creators, plain.authors, plain.identifiers, plain.language, plain.series, plain.cover, plain.toc],
     [[], [], [], null, null, null, []]);
+  for (const [markup, expected] of [
+    ['<pre>\nfirst\nsecond</pre>', 'first\nsecond'],
+    ['<pre>\n\nfirst\nsecond</pre>', '\nfirst\nsecond'],
+    ['<pre>&#10;first &#x1f600;</pre>', 'first 😀'],
+    ['<pre>\n<em>first</em></pre>', 'first'],
+    ['<pre><em>\nfirst</em></pre>', '\nfirst'],
+    ['<pre><br/>\nfirst</pre>', '\nfirst'],
+    ['<pre> \nfirst</pre>', ' \nfirst'],
+    ['<pre>first\nsecond</pre>', 'first\nsecond'],
+  ]) {
+    const parsed = await parseEpub(fixture(minimal, [], `<html><body>${markup}</body></html>`));
+    assert.deepEqual(parsed.chapters[0].paragraphs.map(paragraph => paragraph.text), Array(4).fill(expected), markup);
+  }
   const notSeries = await parseEpub(fixture(opf3.replace('>series</meta>', '>set</meta>'), [['OEBPS/nav.xhtml', nav]]));
   assert.equal(notSeries.series, null);
   const hostile = '<html><body><p onclick="evil()">Safe <a href="javascript:evil()">bad</a><a href="https://example.com/">external</a><img src="https://example.com/pic.png" onerror="evil()"/><iframe src="https://example.com/">frame</iframe><style>body{display:none}</style><script>evil()</script></p></body></html>';
