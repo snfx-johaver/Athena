@@ -727,7 +727,9 @@ async function headedReaderCases() {
   app.get('/fixture', (_req, res) => res.type('html').send(`<!doctype html><div id="reader"></div>
     <script>window.SNFXAccountScope = '${SCOPE_ALICE}'</script><script src="/reader-offline/storage.js"></script>
     <script src="/js/reader-media.js"></script><script src="/js/social-reader-edition.js"></script>
-    <script src="/js/social-reader-flow.js"></script><script src="/js/social-reader.js"></script>
+    <script src="/js/social-reader-flow.js"></script><script src="/js/social-reader-book-content.js"></script>
+    <script src="/js/social-reader-book-tools.js"></script><script src="/js/social-reader-library.js"></script>
+    <script src="/js/social-reader.js"></script>
     <script>SNFXSocialReader.mount(document.querySelector('#reader'))</script>`));
   app.use(express.static(path.join(__dirname, '../public')));
   const server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
