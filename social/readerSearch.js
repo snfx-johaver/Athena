@@ -6,7 +6,7 @@ const entryVector = "to_tsvector('simple'::regconfig, e.title || ' ' || e.conten
 const feedVector = "to_tsvector('simple'::regconfig, f.title)";
 
 function searchOptions(query, now = Date.now()) {
-  const allowed = new Set(['search', 'feed_id', 'folder', 'kind', 'read', 'saved', 'after', 'before', 'limit', 'offset']);
+  const allowed = new Set(['search', 'feed_id', 'entry_ids', 'folder', 'kind', 'read', 'saved', 'after', 'before', 'limit', 'offset']);
   if (Object.keys(query).some(key => !allowed.has(key) || typeof query[key] !== 'string')) {
     throw failure(400, 'Unsupported or repeated search parameter.');
   }
@@ -48,6 +48,11 @@ function searchOptions(query, now = Date.now()) {
   options.terms = terms.join(' ').trim();
   if (options.terms.split(/\s+/).length > 20) throw failure(400, 'Search has too many terms.');
   if (options.feed_id !== undefined && !uuid.test(options.feed_id)) throw failure(400, 'Invalid feed ID.');
+  if (options.entry_ids !== undefined) {
+    const ids = options.entry_ids.split(',');
+    if (!ids.length || ids.length > 500 || ids.some(id => !uuid.test(id))) throw failure(400, 'Invalid entry IDs.');
+    options.entry_ids = [...new Set(ids.map(id => id.toLowerCase()))];
+  }
   if (options.feed && options.feed_id) throw failure(400, 'Use either feed: or feed_id, not both.');
   if (options.folder !== undefined && options.folder.length > 80) throw failure(400, 'Invalid folder.');
   if (options.kind !== undefined && !['article', 'podcast', 'youtube'].includes(options.kind)) throw failure(400, 'Invalid kind.');
@@ -87,7 +92,11 @@ async function findEntries(pool, userId, query) {
   }
   const params = [userId], conditions = ['f.user_id = $1'];
   const add = (value, sql) => { params.push(value); conditions.push(sql.replace('?', `$${params.length}`)); };
+  if (!options.search?.trim() && !options.feed_id && !options.entry_ids && options.saved !== 'true') {
+    conditions.push("f.source_type = 'feed'");
+  }
   if (options.feed_id) add(options.feed_id, 'f.id = ?::uuid');
+  if (options.entry_ids) add(options.entry_ids, 'e.id = ANY(?::uuid[])');
   if (options.folder !== undefined) add(options.folder, 'f.folder = ?');
   if (options.kind) add(options.kind, 'f.kind = ?');
   if (options.read !== undefined) add(options.read === 'true', 'e.is_read = ?');

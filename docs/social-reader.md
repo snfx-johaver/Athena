@@ -117,12 +117,19 @@ ambiguous titles return 400, so use `feed_id` for exact identity. `kind:` is
 undated entries do not match a date filter. Unknown tokens, malformed values
 and conflicting filters return 400.
 
-Equivalent structured parameters are `feed_id` (UUID), `folder` (exact
+Equivalent structured parameters are `feed_id` (UUID), `entry_ids` (a
+comma-separated list of up to 500 UUIDs), `folder` (exact
 name, including empty for ungrouped), `kind`, `read` and `saved` (`true` or
 `false`), `after` and `before`. They can be combined with search tokens;
 conflicting filters are rejected. A foreign feed ID matches no entries.
 The entry and source-title search indexes are maintained automatically when
 feed refresh, source renaming or publisher-text extraction changes stored data.
+The reserved `source_type='saved'` is distinct from feed kind and is not
+settable through subscription APIs. Saved-source entries are excluded from
+normal lists but included when a request explicitly supplies `saved=true`,
+`feed_id`, `entry_ids`, or a nonempty `search`. Results remain owner-scoped.
+This does not change saved flags on ordinary feeds. Saved sources are also
+excluded from feed, folder and OPML lists.
 
 `GET /feeds` also accepts `folder` and `kind`. Its `last_attempt_at` and
 `last_error` are the stored refresh evidence, not a live connectivity probe;

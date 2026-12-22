@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS reader_entries (
 );
 CREATE INDEX IF NOT EXISTS idx_reader_entries_feed ON reader_entries (feed_id, published_at DESC);
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS folder TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'feed'
+  CHECK (source_type IN ('feed', 'saved'));
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS auto_refresh BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ;
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT '';

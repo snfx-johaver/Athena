@@ -84,6 +84,27 @@ async function main() {
     assert.deepEqual((await request(`/entries?search=${encodeURIComponent('rankword is:saved after:7d')}`)).body.entries.map(entry => entry.title), ['High']);
     assert.equal((await request('/entries?search=rankword&read=true')).body.total, 1);
     assert.equal((await request('/entries?search=rankword&before=2020-01-01')).body.total, 0);
+    const savedFeed = '77777777-7777-4777-8777-777777777777';
+    const savedEntry = '88888888-8888-4888-8888-888888888888';
+    await db.query(`INSERT INTO reader_feeds (id,user_id,url,title,folder,source_type)
+      VALUES ($1,$2,'https://saved.example/internal','Saved','News','saved')`, [savedFeed, alice]);
+    await db.query(`INSERT INTO reader_entries (id,feed_id,entry_key,title,content,is_saved)
+      VALUES ($1,$2,'s','Bookmark','platypus',true)`, [savedEntry, savedFeed]);
+    assert.equal((await request('/entries')).body.total, 252);
+    assert.equal((await request('/entries?saved=true')).body.total, 2);
+    assert.equal((await request(`/entries?feed_id=${savedFeed}`)).body.total, 1);
+    assert.equal((await request(`/entries?entry_ids=${savedEntry}`)).body.total, 1);
+    assert.equal((await request('/entries?search=platypus')).body.total, 1);
+    assert.equal((await request('/entries?entry_ids=not-a-uuid')).status, 400);
+    assert.equal((await request('/feeds?folder=News')).body.feeds.some(item => item.id === savedFeed), false);
+    assert.equal((await request('/feeds/' + savedFeed, 'PATCH', { folder: 'Changed' })).status, 404);
+    assert.equal((await request('/feeds/' + savedFeed, 'DELETE')).status, 404);
+    assert.equal((await request('/feeds', 'POST', { url: 'https://a.example/feed', source_type: 'saved' })).status, 400);
+    const opml = await fetch(`http://127.0.0.1:${server.address().port}/reader/opml`);
+    assert.doesNotMatch(await opml.text(), /saved\.example/);
+    await assert.rejects(saveFeed(pool, alice, {
+      url: 'https://saved.example/internal', title: 'No', kind: 'article', entries: [],
+    }), /cannot be used/);
     identity = bob;
     assert.equal((await request('/entries?search=unicorn')).body.total, 1);
     identity = alice;

@@ -280,7 +280,7 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', kind, active 
       ? await client.query(`UPDATE reader_feeds SET title = $3, updated_at = NOW(), last_error = '',
           kind = CASE WHEN kind_source <> 'manual' AND $4 <> 'article' THEN $4 ELSE kind END,
           kind_source = CASE WHEN kind_source <> 'manual' AND $4 <> 'article' THEN 'auto' ELSE kind_source END
-          WHERE id = $1 AND user_id = $2 RETURNING id`, [feedId, userId, feed.title, feed.kind || 'article'])
+          WHERE id = $1 AND user_id = $2 AND source_type = 'feed' RETURNING id`, [feedId, userId, feed.title, feed.kind || 'article'])
       : await client.query(`INSERT INTO reader_feeds (user_id, url, title, folder, kind, kind_source)
           VALUES ($1, $2, $3, $4, $5, $6)
           ON CONFLICT (user_id, url) DO UPDATE SET title = EXCLUDED.title, updated_at = NOW(), last_error = '',
@@ -289,9 +289,10 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', kind, active 
               THEN EXCLUDED.kind ELSE reader_feeds.kind END,
             kind_source = CASE WHEN EXCLUDED.kind_source = 'manual' OR
               (reader_feeds.kind_source <> 'manual' AND EXCLUDED.kind <> 'article')
-              THEN EXCLUDED.kind_source ELSE reader_feeds.kind_source END RETURNING id`,
+              THEN EXCLUDED.kind_source ELSE reader_feeds.kind_source END
+          WHERE reader_feeds.source_type = 'feed' RETURNING id`,
       [userId, feed.url, feed.title, folder, kind || feed.kind || 'article', kind ? 'manual' : 'auto']);
-    if (!result.rows.length) throw failure(404, 'Feed not found.');
+    if (!result.rows.length) throw failure(feedId ? 404 : 409, feedId ? 'Feed not found.' : 'This URL cannot be used as a subscription.');
     const prior = await client.query('SELECT 1 FROM reader_entries WHERE feed_id = $1 LIMIT 1', [result.rows[0].id]);
     const initial = !prior.rows.length;
     const settings = await client.query('SELECT arrival, play_order FROM reader_show_media_settings WHERE feed_id = $1', [result.rows[0].id]);
@@ -466,7 +467,8 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     if (folder !== undefined && (typeof folder !== 'string' || folder.length > 80)
         || kind !== undefined && !['article', 'podcast', 'youtube'].includes(kind)) throw failure(400, 'Invalid source filter.');
     const result = await getPool().query(`SELECT id, url, title, folder, kind, kind_source, auto_refresh, last_attempt_at, last_error, updated_at
-      FROM reader_feeds WHERE user_id = $1 AND ($2::text IS NULL OR folder = $2) AND ($3::text IS NULL OR kind = $3)
+      FROM reader_feeds WHERE user_id = $1 AND source_type = 'feed'
+      AND ($2::text IS NULL OR folder = $2) AND ($3::text IS NULL OR kind = $3)
       ORDER BY folder, title, id`, [user.id, folder ?? null, kind ?? null]);
     res.json({ feeds: result.rows, refresh: getRefreshStatus() });
   }));
@@ -474,7 +476,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     const user = await getUser(req.session);
     const result = await getPool().query(`SELECT folder, count(*)::integer AS feeds,
       count(*) FILTER (WHERE last_error <> '')::integer AS failing
-      FROM reader_feeds WHERE user_id = $1 GROUP BY folder ORDER BY folder`, [user.id]);
+      FROM reader_feeds WHERE user_id = $1 AND source_type = 'feed' GROUP BY folder ORDER BY folder`, [user.id]);
     res.json({ folders: result.rows });
   }));
   router.patch('/folders', handle(async (req, res) => {
@@ -485,10 +487,10 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     }
     const user = await getUser(req.session);
     const updated = await editions.transaction(getPool(), user.id, async client => {
-      const feeds = await client.query('SELECT id FROM reader_feeds WHERE user_id = $1 AND folder = $2 ORDER BY id', [user.id, from]);
+      const feeds = await client.query("SELECT id FROM reader_feeds WHERE user_id = $1 AND folder = $2 AND source_type = 'feed' ORDER BY id", [user.id, from]);
       if (!feeds.rows.length) throw failure(404, 'Folder not found.');
       if (to) {
-        const target = await client.query('SELECT 1 FROM reader_feeds WHERE user_id = $1 AND folder = $2 LIMIT 1', [user.id, to]);
+        const target = await client.query("SELECT 1 FROM reader_feeds WHERE user_id = $1 AND folder = $2 AND source_type = 'feed' LIMIT 1", [user.id, to]);
         if (target.rows.length) throw failure(409, 'Destination folder already exists.');
       }
       const pref = await client.query('SELECT preferences FROM reader_preferences WHERE user_id = $1', [user.id]);
@@ -508,7 +510,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
           revision = revision + 1 WHERE user_id = $1`,
         [user.id, JSON.stringify({ ...today, excluded_folders: nextFolders, excluded_feed_ids: nextIds })]);
       }
-      await client.query('UPDATE reader_feeds SET folder = $3 WHERE user_id = $1 AND folder = $2', [user.id, from, to]);
+      await client.query("UPDATE reader_feeds SET folder = $3 WHERE user_id = $1 AND folder = $2 AND source_type = 'feed'", [user.id, from, to]);
       return feeds.rows.length;
     });
     res.json({ from, to, updated });
@@ -1221,7 +1223,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   });
   router.get('/opml', handle(async (req, res) => {
     const user = await getUser(req.session);
-    const result = await getPool().query('SELECT title, url, folder FROM reader_feeds WHERE user_id = $1 ORDER BY folder, title', [user.id]);
+    const result = await getPool().query("SELECT title, url, folder FROM reader_feeds WHERE user_id = $1 AND source_type = 'feed' ORDER BY folder, title", [user.id]);
     res.type('application/xml').attachment('reader-feeds.opml').send(exportOpml(result.rows));
   }));
   router.post('/opml/parse', handle(async (req, res) => {
@@ -1229,6 +1231,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   }));
   router.use(createReaderLibraryRouter({ getPool, getUser }));
   router.post('/feeds', handle(async (req, res) => {
+    if (req.body?.source_type !== undefined || req.body?.sourceType !== undefined) throw failure(400, 'Source type is not a subscription setting.');
     const channel = req.body?.youtubeChannel;
     if (channel !== undefined && (typeof channel !== 'string' || !/^UC[A-Za-z0-9_-]{22}$/.test(channel)
         || req.body.url !== undefined)) throw failure(400, 'Enter a valid YouTube channel ID.');
@@ -1259,7 +1262,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       const result = await client.query(`UPDATE reader_feeds SET folder = COALESCE($3, folder),
         auto_refresh = COALESCE($4, auto_refresh), kind = COALESCE($5, kind),
         kind_source = CASE WHEN $5::text IS NULL THEN kind_source ELSE 'manual' END
-        WHERE id = $1 AND user_id = $2 RETURNING id, folder, auto_refresh, kind, kind_source`,
+        WHERE id = $1 AND user_id = $2 AND source_type = 'feed' RETURNING id, folder, auto_refresh, kind, kind_source`,
       [req.params.id, user.id, folder === undefined ? null : folder.trim(), autoRefresh ?? null, kind ?? null]);
       if (!result.rows.length) throw failure(404, 'Feed not found.');
       return result.rows[0];
@@ -1439,7 +1442,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     const id = await editions.transaction(getPool(), user.id, async client => {
       const queued = await client.query(`SELECT 1 FROM reader_podcast_queue q JOIN reader_entries e ON e.id = q.entry_id
         WHERE q.user_id = $1 AND e.feed_id = $2 LIMIT 1`, [user.id, req.params.id]);
-      const result = await client.query('DELETE FROM reader_feeds WHERE id = $1 AND user_id = $2 RETURNING id', [req.params.id, user.id]);
+      const result = await client.query("DELETE FROM reader_feeds WHERE id = $1 AND user_id = $2 AND source_type = 'feed' RETURNING id", [req.params.id, user.id]);
       if (!result.rows.length) throw failure(404, 'Feed not found.');
       if (queued.rows.length) await bumpQueue(client, user.id);
       return result.rows[0].id;
