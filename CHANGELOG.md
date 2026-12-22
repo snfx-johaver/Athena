@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.132.1](https://github.com/snfx-johaver/Athena/compare/v5.132.0...v5.132.1) (2026-12-22)
+
+
+### Fixed
+
+* **reader:** inherit themed music surfaces ([#898](https://github.com/snfx-johaver/Athena/issues/898)) ([bc84373](https://github.com/snfx-johaver/Athena/commit/bc84373b6abe7c87e097fd4b6c8936afdb3cf66b))
+* **reader:** integrate Spotify queue and Sonos controls ([#897](https://github.com/snfx-johaver/Athena/issues/897)) ([fa8c238](https://github.com/snfx-johaver/Athena/commit/fa8c238df1098bed9845fab10618e5fccb77b7a5))
+
 ## [5.132.0](https://github.com/snfx-johaver/Athena/compare/v5.131.5...v5.132.0) (2026-12-22)
 
 
