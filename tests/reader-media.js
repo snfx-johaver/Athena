@@ -484,22 +484,7 @@ async function routerCases() {
   const db = new PGlite();
   await db.exec(`CREATE FUNCTION uuid_generate_v4() RETURNS uuid LANGUAGE SQL AS 'SELECT gen_random_uuid()';
     CREATE TABLE social_users (id uuid PRIMARY KEY, session_username text NOT NULL);
-    ${socialSchemaSection('READER')}
-    CREATE TABLE reader_show_media_settings (
-      feed_id UUID PRIMARY KEY REFERENCES reader_feeds(id) ON DELETE CASCADE,
-      arrival TEXT NOT NULL DEFAULT 'new' CHECK (arrival IN ('up_next','new','library')),
-      play_order TEXT NOT NULL DEFAULT 'newest' CHECK (play_order IN ('newest','oldest')),
-      speed REAL NOT NULL DEFAULT 1 CHECK (speed >= 0.5 AND speed <= 3),
-      skip_intro INTEGER NOT NULL DEFAULT 0 CHECK (skip_intro BETWEEN 0 AND 600),
-      skip_outro INTEGER NOT NULL DEFAULT 0 CHECK (skip_outro BETWEEN 0 AND 600),
-      keep_downloads TEXT NOT NULL DEFAULT 'latest2' CHECK (keep_downloads IN ('none','latest2','queue')),
-      skip_sponsors BOOLEAN NOT NULL DEFAULT true,
-      allow_shorts BOOLEAN NOT NULL DEFAULT false,
-      position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0),
-      trim_silence TEXT NOT NULL DEFAULT '' CHECK (trim_silence IN ('','on','off')),
-      voice_boost TEXT NOT NULL DEFAULT '' CHECK (voice_boost IN ('','on','off')),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );`);
+    ${socialSchemaSection('READER')}`);
   await db.query('INSERT INTO social_users (id, session_username) VALUES ($1, $2), ($3, $4)', [ALICE, 'alice', BOB, 'bob']);
   await db.query(`INSERT INTO reader_feeds (id, user_id, url, title) VALUES
     ($1, $2, 'https://podcast.example/feed.xml', 'Alice show'), ($3, $4, 'https://podcast.example/bob.xml', 'Bob show')`,
