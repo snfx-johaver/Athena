@@ -412,6 +412,11 @@ serialiseCsp((header, responses) => {
   ok(/script-src /.test(header) && /connect-src /.test(header) && /img-src /.test(header),
     'the serialised header carries script-src, connect-src and img-src');
 
+  const frameTokens = directiveTokens(header, 'frame-src') || [];
+  ok(frameTokens.includes('https://www.youtube-nocookie.com'), 'frame-src permits the explicitly loaded YouTube player');
+  ok(!frameTokens.some(source => sourcePermits(source, 'www.youtube-nocookie.com.evil.example')),
+    'frame-src refuses YouTube lookalike domains');
+
   // The tag itself. Without this the script never loads and nothing else matters.
   const scriptTokens = directiveTokens(header, 'script-src') || [];
   ok(scriptTokens.includes('https://www.googletagmanager.com'),
