@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.134.0](https://github.com/snfx-johaver/Athena/compare/v5.133.0...v5.134.0) (2026-12-22)
+
+
+### Added
+
+* **media:** add browser Spotify playback and clarify inactive queues ([38ba7d2](https://github.com/snfx-johaver/Athena/commit/38ba7d2d43e20ee4c002bdf944fcbcc66302ff49))
+
 ## [5.133.0](https://github.com/snfx-johaver/Athena/compare/v5.132.1...v5.133.0) (2026-12-22)
 
 
