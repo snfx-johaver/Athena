@@ -92,6 +92,9 @@ async function main() {
     assert.equal(new Set([...pageA.body.entries, ...pageB.body.entries].map(entry => entry.id)).size, 4);
     await db.query("UPDATE reader_entries SET full_content = 'extracted quokka' WHERE feed_id = $1 AND entry_key = '1'", [feed]);
     assert.equal((await request('/entries?search=quokka')).body.total, 1);
+    await db.query("UPDATE reader_feeds SET fulltext_policy = 'rss_only' WHERE id = $1", [feed]);
+    assert.equal((await request('/entries?search=quokka')).body.total, 0, 'disabled extracted text must not produce search hits');
+    await db.query("UPDATE reader_feeds SET fulltext_policy = 'on_demand' WHERE id = $1", [feed]);
     await saveFeed(pool, alice, { title: 'The Verge', kind: 'article', entries: [
       { key: '1', title: 'Fresh hedgehog', url: '', content: 'updated badger', published: '2026-01-01' },
     ] }, { feedId: feed });

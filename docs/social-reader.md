@@ -10,6 +10,12 @@ cover and seed. Search covers the full stored corpus, with bounded pages.
 Subscriptions, entries and reading state
 belong to the signed-in user and are stored in the existing Social PostgreSQL database.
 
+Feed-provided story attribution is available as `author_name`, `author_url` and
+`discussion_url` on entry and edition responses. Missing or invalid values are
+empty strings. URLs are HTTP(S) metadata, not proof that a discussion exists;
+Reader does not contact them. Attribution remains live rather than changing a
+frozen edition card.
+
 Reader follows Athena's palette by default. Today has a separate cover, section
 pages and end page; its section map is weighted by the number of pages in each
 section. The layout measures available width, height and headline fit, and preserves
@@ -31,8 +37,10 @@ controls, a scroll mode and reading settings. Story time estimates use available
 text, which may be only a feed excerpt; book time estimates appear only after
 enough reading activity to estimate a session pace. Preferences and
 content-revision-checked paragraph positions are account-scoped. A new reading
-position is not saved until a page is turned. Original EPUB styling and rich
-article formatting remain unsupported.
+position is not saved until a page is turned. Imported EPUB semantic formatting
+and owned images use Reader typography, not arbitrary publisher styles.
+The backend rich-article contract below requires a compatible renderer; it does
+not yet change the article frontend.
 
 Artwork is discovered from RSS/Atom media metadata or embedded feed images and
 JSON Feed image/banner fields when a feed is added or refreshed. Existing
@@ -41,8 +49,82 @@ an authenticated, account-scoped Athena route with the same public-network/DNS
 and redirect checks as feeds, a 2 MiB limit, a deadline and concurrency limits.
 Only PNG, JPEG, WebP and GIF are accepted; SVG and mismatched image data are
 rejected. Missing/broken pictures leave the headline readable. No separate image
-service is installed, publisher HTML is not rendered, and image copies are not
-stored for offline reading.
+service is installed, the current frontend does not render publisher markup,
+and image copies are not stored for offline reading.
+
+## Article API and renderer contract
+
+`GET /social/api/reader/entries/:id`, `/entries`, and edition responses provide
+`reading_content` and retain plain `content` and `full_content` for existing
+search and AI. Rich feed content and fetched article bodies are separately
+stored as sanitized markup. `reading_content.html`, when present, has only
+allowlisted formatting. Its links have inert `data-reader-href` HTTP(S) metadata
+rather than an `href`; images have same-origin owner-checked `src` paths.
+Do not expose the database's `content_rich` or `full_content_rich` values:
+they include private publisher image-source mappings. Image fetches use the
+existing public-resource checks and limits, and check ownership before contact.
+
+For rich content, `reading_content.paragraphs` contains the single `rich:0`
+root and its exact DOM `textContent`; `revision` fingerprints that markup and
+text. Offsets are UTF-16 code units within that root. In particular, `<br>`
+does not add a text character and HTML parsing handles initial `<pre>` newlines.
+The renderer must insert the supplied markup unchanged and compute selections
+against that root's actual `textContent`; it must not normalize whitespace or
+insert text into it. Plain legacy rows retain their existing `p0`, `p1`, ...
+paragraphs and revision algorithm. Changed content or a changed source policy
+can make a stored position or annotation stale; it is never relocated.
+
+Feed create and `PATCH /feeds/:id` accept `fulltextPolicy`: `rss_only`,
+`on_demand` (default), or `always`. `rss_only` projects feed content and rejects
+publisher extraction without deleting previously fetched content. `on_demand`
+allows `POST /entries/:id/full-text`. `always` also uses that same guarded
+extractor during explicit feed refresh and the existing refresh worker;
+per-entry `fulltext_error` and `fulltext_attempt_at` report failures. Existing
+feed `autoRefresh` still determines whether the worker refreshes it. A refresh
+attempts at most four pending articles within a 20-second budget, with a
+six-second per-article deadline and at most two publisher extractions running
+per process. Completed unchanged articles are reused. Failed extractions are
+eligible for retry after one hour; unattempted entries remain pending for a
+later refresh. Changing a publisher URL makes its article eligible again.
+
+`POST /entries/save-url` accepts `{ "url": "https://..." }`. It deduplicates
+per account and returns `{ state: "extracted" | "failed", entry }`; failure
+retains an explicit error and does not invent an article. The account's
+synthetic source uses the reserved `urn:athena:reader:saved` identifier and
+`source_type = 'saved'`; it is not refreshed as a feed or included in Today.
+Publisher-provided author and discussion metadata are stored only when present;
+no discussion is inferred.
+
+`POST /entries/:id/annotations` accepts a client UUID `id`, `kind`
+(`bookmark`, `highlight`, or `note`), `body` (up to 5000 UTF-16 units),
+`quote` (up to 10000), `color` (`yellow`, `green`, `blue`, `pink`, `purple`,
+or `orange`), and `anchor` with `paragraph_id`, `start`, `end`, and
+`content_revision`. Highlight and note quotes must exactly match a nonempty
+anchored passage; a bookmark is a zero-length anchor with an empty quote.
+Surrogate pairs cannot be split. A retry of the same create UUID and payload
+returns the existing annotation, even after editing or content changes; a
+different payload or a replay after deletion returns 409. GET on that path
+lists up to 200 with `next_offset`; GET with `/:annotationId` reads one.
+PATCH accepts a required `revision` and changed `body` and/or `color`; DELETE
+requires `revision`. Both enforce ownership and reject revision conflicts.
+`anchor_stale` reports mismatches while retaining the original anchor.
+
+For offline retries, `POST /entries/:id/read`, `POST /entries/:id/state` and
+annotation PATCH/DELETE accept an optional `X-Reader-Operation` UUID header.
+The same account, operation ID, method, route and JSON payload return the
+original committed status and body, including after a later deletion; reuse
+for a different request returns 409. Failed mutations do not leave receipts.
+Without the header, existing revision-guarded behavior is unchanged.
+
+`GET /commonplace` searches story annotations and existing book notes with
+`search`, `source` (`story` or `book`), `kind` (`bookmark`, `highlight`, or
+`note`), `source_id` (owned story or book UUID), `limit` (1-100), and `offset`;
+`next_offset` enables pagination. Export accepts the same filters.
+Rows include source, title, source ID, chapter/title when applicable, anchor,
+kind, body, quote, revision and stale state. It reads only each referenced book
+chapter, not complete libraries. `GET /commonplace/export?format=json` or
+`format=markdown` exports all matching rows rather than just one page; exports
+over 2000 rows or 8 MiB fail explicitly with 413 and can be narrowed by search.
 
 The first Today request binds an issue, including an empty one when there are no
 eligible stories. The existing Reader worker checks every five minutes and

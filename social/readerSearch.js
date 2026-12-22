@@ -2,7 +2,7 @@
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const failure = (status, message) => Object.assign(new Error(message), { status });
-const entryVector = "to_tsvector('simple'::regconfig, e.title || ' ' || e.content || ' ' || e.full_content)";
+const entryVector = "to_tsvector('simple'::regconfig, e.title || ' ' || e.content || ' ' || CASE WHEN f.fulltext_policy = 'rss_only' THEN '' ELSE e.full_content END)";
 const feedVector = "to_tsvector('simple'::regconfig, f.title)";
 
 function searchOptions(query, now = Date.now()) {
@@ -121,6 +121,7 @@ async function findEntries(pool, userId, query) {
         SELECT sourced.id FROM reader_feeds source JOIN reader_entries sourced ON sourced.feed_id = source.id
         WHERE source.user_id = $1 AND to_tsvector('simple'::regconfig, source.title) @@ ${q}
       )`);
+      conditions.push(`(${entryVector} @@ ${q} OR ${feedVector} @@ ${q})`);
       ranks.push(`ts_rank(${entryVector}, ${q}) + ts_rank(${feedVector}, ${q})`);
     }
     rank = `${ranks.join(' + ')} DESC, `;
@@ -128,10 +129,11 @@ async function findEntries(pool, userId, query) {
   const where = `FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id WHERE ${conditions.join(' AND ')}`;
   const count = await pool.query(`SELECT count(*)::integer AS total ${where}`, params);
   const result = await pool.query(`SELECT e.id, e.feed_id, e.media_kind, e.created_at, e.title, e.url, e.content, e.full_content,
+    e.author_name, e.author_url, e.discussion_url, e.content_rich, e.full_content_rich, e.fulltext_error, e.fulltext_attempt_at,
     CASE WHEN e.audio_url <> '' THEN '/social/api/reader/entries/' || e.id::text || '/audio' ELSE '' END AS audio_url,
     e.audio_position, e.audio_revision, e.published_at, e.podcast_state, e.is_read, e.is_saved, e.progress,
     e.revision, e.reading_position AS position, e.position_updated_at, e.position_device,
-    (e.image_url <> '') AS has_image, f.title AS feed_title, f.folder, f.url AS feed_url
+    (e.image_url <> '') AS has_image, f.title AS feed_title, f.folder, f.url AS feed_url, f.fulltext_policy
     ${where} ORDER BY ${rank}e.published_at DESC NULLS LAST, e.created_at DESC, e.id DESC
     LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, options.limit, options.offset]);
   return { entries: result.rows, total: count.rows[0].total, limit: options.limit, offset: options.offset };
