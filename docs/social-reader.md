@@ -47,8 +47,7 @@ enough reading activity to estimate a session pace. Preferences and
 content-revision-checked paragraph positions are account-scoped. A new reading
 position is not saved until a page is turned. Imported EPUB semantic formatting
 and owned images use Reader typography, not arbitrary publisher styles.
-The backend rich-article contract below requires a compatible renderer; it does
-not yet change the article frontend.
+Safe article formatting is displayed.
 
 Artwork is discovered from RSS/Atom media metadata or embedded feed images and
 JSON Feed image/banner fields when a feed is added or refreshed. Existing
@@ -57,8 +56,14 @@ an authenticated, account-scoped Athena route with the same public-network/DNS
 and redirect checks as feeds, a 2 MiB limit, a deadline and concurrency limits.
 Only PNG, JPEG, WebP and GIF are accepted; SVG and mismatched image data are
 rejected. Missing/broken pictures leave the headline readable. No separate image
-service is installed, the current frontend does not render publisher markup,
-and explicitly saved stories can retain their account-owned image copies offline.
+service is installed, and explicitly saved stories can retain their
+account-owned image copies offline.
+
+Stories expose selection-based highlights and notes, bookmarks, editing and
+exact-position navigation. Commonplace filters and exports story annotations
+and book notes; stale anchors are identified rather than relocated. A further
+saved position from another session is offered, not applied automatically.
+Save a story URL fetches the publisher text or reports extraction failure.
 
 ## Article API and renderer contract
 
@@ -67,7 +72,8 @@ and explicitly saved stories can retain their account-owned image copies offline
 search and AI. Rich feed content and fetched article bodies are separately
 stored as sanitized markup. `reading_content.html`, when present, has only
 allowlisted formatting. Its links have inert `data-reader-href` HTTP(S) metadata
-rather than an `href`; images have same-origin owner-checked `src` paths.
+rather than an `href`; the Reader validates and enables them as ordinary
+new-tab links after rendering. Images have same-origin owner-checked `src` paths.
 Do not expose the database's `content_rich` or `full_content_rich` values:
 they include private publisher image-source mappings. Image fetches use the
 existing public-resource checks and limits, and check ownership before contact.

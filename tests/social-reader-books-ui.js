@@ -289,6 +289,13 @@ async function main() {
       assert.equal(detail.chapters[0].reading_content.paragraphs.find(item => item.id === note.anchor.paragraph_id)
         .text.slice(note.anchor.start, note.anchor.end), note.quote);
       assert.equal(await page.evaluate(() => CSS.highlights.get('reader-book-highlights')?.size), 1);
+      await page.locator('[data-view="commonplace"]').first().click();
+      await page.locator('[data-commonplace-filter] select[name="source"]').selectOption('book');
+      await page.locator('[data-commonplace-filter] button').click();
+      await page.locator('[data-commonplace-open][data-source="book"]').click();
+      await page.locator('[data-book-chapter] [data-epub-paragraph="0"]').waitFor();
+      assert.equal(await page.locator('[data-book] h4').textContent(), 'Rich fixture');
+      assert.equal(await page.evaluate(() => CSS.highlights.get('reader-book-highlights')?.size), 1);
       await page.locator('summary').filter({ hasText: 'Bookmarks & notes' }).click();
       page.once('dialog', dialog => dialog.accept('A reminder'));
       const edited = page.waitForResponse(result => result.url().includes('/notes/') && result.request().method() === 'PATCH');
