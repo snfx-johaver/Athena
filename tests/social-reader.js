@@ -143,6 +143,27 @@ async function main() {
   let htmlRequests = 0, htmlClosed = 0, htmlType = 'text/html';
   let htmlBody = '<html><body><nav>Navigation</nav><article><h1>Full story</h1><p>Hello from publisher.</p><script>unsafe()</script></article></body></html>';
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=', 'base64');
+  const richEpub = zip([
+    ['META-INF/container.xml', '<container><rootfiles><rootfile full-path="OEBPS/book.opf"/></rootfiles></container>'],
+    ['OEBPS/book.opf', `<package><metadata><title>Rich Reading Fixture</title>
+      <creator id="author" role="aut">Ada Author</creator><creator id="editor" role="edt">Eli Editor</creator>
+      <language>en</language><meta id="series" property="belongs-to-collection">Fixture Saga</meta>
+      <meta refines="#series" property="collection-type">series</meta><meta refines="#series" property="group-position">2</meta>
+      </metadata><manifest><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/>
+      <item id="picture" href="cover.png" media-type="image/png" properties="cover-image"/>
+      <item id="imageOnly" href="image.xhtml" media-type="application/xhtml+xml"/>
+      <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest>
+      <spine><itemref idref="one"/><itemref idref="imageOnly"/></spine></package>`],
+    ['OEBPS/one.xhtml', '<html><body><h1>Rich text</h1><div><p>First 😀</p></div><p>red<br/>blue</p><p>Line\r\nbreak</p><img src="cover.png" alt="Cover"/></body></html>'],
+    ['OEBPS/image.xhtml', '<html><body><img src="cover.png" alt="Only picture"/></body></html>'],
+    ['OEBPS/cover.png', png],
+    ['OEBPS/nav.xhtml', '<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="one.xhtml">Start</a></li><li><a href="image.xhtml">Illustration</a></li></ol></nav></body></html>'],
+  ]);
+  const richParsed = await parseEpub(richEpub);
+  assert.deepEqual(richParsed.creators, ['Ada Author', 'Eli Editor']);
+  assert.deepEqual(richParsed.authors, ['Ada Author']);
+  assert.equal(richParsed.chapters[1].text, '');
+  assert.match(richParsed.chapters[1].html, /data-epub-asset=/);
   let imageBody = png, imageType = 'image/png', imageStatus = 200, imageRequests = 0, imageClosed = 0;
   let imageGate, imageStarted;
   const ai = { async transform(input) { aiCalls.push(input); return { text: 'AI result', model: 'fixture-27b' }; },
@@ -482,7 +503,12 @@ async function main() {
     assert.equal(positionBook.position_stale, true);
     await db.query('UPDATE reader_books SET reading_position = $2::jsonb WHERE id = $1',
       [book.id, JSON.stringify(bookPosition)]);
-    const changedChapters = parsedBook.chapters.map(chapter => ({ ...chapter, text: 'Changed book text' }));
+    const changedChapters = parsedBook.chapters.map(chapter => ({
+      ...chapter, text: 'Changed book text', html: chapter.html.replace('Hello book.', 'Changed book text'),
+      paragraphs: chapter.paragraphs.map(paragraph => ({
+        ...paragraph, text: paragraph.text.replace('Hello book.', 'Changed book text'),
+      })),
+    }));
     await db.query('UPDATE reader_books SET chapters = $2::jsonb WHERE id = $1', [book.id, JSON.stringify(changedChapters)]);
     positionBook = await (await request(`/books/${book.id}`)).json();
     assert.equal(positionBook.position, null);
@@ -502,6 +528,184 @@ async function main() {
     bookDetail = await (await request(`/books/${book.id}`)).json();
     assert.equal(bookDetail.notes[0].id, note.id);
     assert.equal(bookDetail.notes.filter(row => row.id === retryId).length, 1);
+    const richUpload = await request('/books', 'POST', { epub: richEpub.toString('base64') });
+    assert.equal(richUpload.status, 201);
+    const richBook = await richUpload.json();
+    assert.equal(richBook.title, 'Rich Reading Fixture');
+    assert.equal(richBook.status, 'unread');
+    const storedRich = await db.query('SELECT metadata, chapters, completed_at FROM reader_books WHERE id = $1', [richBook.id]);
+    assert.deepEqual(storedRich.rows[0].metadata.creators, ['Ada Author', 'Eli Editor']);
+    assert.deepEqual(storedRich.rows[0].metadata.authors, ['Ada Author']);
+    assert.equal(storedRich.rows[0].metadata.cover, richParsed.cover);
+    assert.equal(storedRich.rows[0].metadata.toc.length, 2);
+    assert.equal(Object.hasOwn(storedRich.rows[0].metadata, 'assets'), false);
+    assert.equal(storedRich.rows[0].completed_at, null, 'import does not fabricate a completion date');
+    assert.equal((await db.query('SELECT COUNT(*)::integer AS count FROM reader_book_assets WHERE book_id = $1', [richBook.id])).rows[0].count, 1);
+    let richDetail = await (await request(`/books/${richBook.id}`)).json();
+    assert.equal(richDetail.chapters.length, 2, 'image-only chapters are persisted');
+    assert.equal(richDetail.chapters[1].text, '');
+    assert.match(richDetail.chapters[1].html, /data-epub-asset=/);
+    assert.equal(richDetail.metadata.cover, richParsed.cover);
+    assert.equal(richDetail.assets[0].url, richDetail.cover_url);
+    assert.equal(Object.hasOwn(richDetail.metadata, 'toc'), false);
+    assert.equal(richDetail.toc.length, 2);
+    assert.doesNotMatch(richDetail.chapters[0].html, /\ssrc=|\shref=/, 'rendered markup never receives resource URLs');
+    const firstParagraph = richDetail.chapters[0].reading_content.paragraphs.find(row => row.text === 'First 😀');
+    const firstParagraphAttr = richDetail.chapters[0].html.match(/<p data-epub-paragraph="(\d+)">First 😀<\/p>/);
+    assert.ok(firstParagraphAttr);
+    assert.ok(richDetail.chapters[0].reading_content.paragraphs.some(row => row.id === `epub:${firstParagraphAttr[1]}`),
+      'position paragraph IDs map directly to data-epub-paragraph');
+    assert.ok(richDetail.chapters[0].reading_content.paragraphs.some(row => row.text === 'First 😀'),
+      'nested rich paragraphs retain DOM textContent');
+    assert.ok(richDetail.chapters[0].reading_content.paragraphs.some(row => row.text === 'Line\nbreak'),
+      'CRLF is normalized to the exact rendered text');
+    await db.query('UPDATE reader_books SET reading_position = $2::jsonb WHERE id = $1', [richBook.id,
+      JSON.stringify({ paragraph_id: 'p0', offset: 1, content_revision: readingContent(richParsed.chapters[0].text).revision })]);
+    const staleLegacyAnchor = await (await request(`/books/${richBook.id}`)).json();
+    assert.equal(staleLegacyAnchor.position, null);
+    assert.equal(staleLegacyAnchor.position_stale, true, 'old rich-book plain-text anchors are explicitly stale');
+    await db.query('UPDATE reader_books SET reading_position = NULL WHERE id = $1', [richBook.id]);
+    const richNoop = await (await request(`/books/${richBook.id}/progress`, 'POST',
+      { chapter: 0, progress: 0, revision: 0 })).json();
+    assert.equal(richNoop.revision, 0, 'initial zero progress does not write');
+    const richPosition = { paragraph_id: firstParagraph.id, offset: 6,
+      content_revision: richDetail.chapters[0].reading_content.revision };
+    const savedRichPosition = await request(`/books/${richBook.id}/progress`, 'POST',
+      { chapter: 0, progress: 0, revision: 0, position: richPosition });
+    assert.equal(savedRichPosition.status, 200);
+    assert.deepEqual((await savedRichPosition.json()).position, richPosition);
+    assert.equal((await request(`/books/${richBook.id}/progress`, 'POST',
+      { chapter: 0, progress: 0, revision: 1, position: { ...richPosition, offset: 7 } })).status, 400,
+    'UTF-16 offsets cannot split a surrogate pair');
+    assert.equal((await request(`/books/${richBook.id}/progress`, 'POST',
+      { chapter: 0, progress: 0, revision: 1, position: { ...richPosition, content_revision: 'stale' } })).status, 409);
+    const richSearch = await (await request(`/books/${richBook.id}/search?q=redblue`)).json();
+    assert.equal(richSearch.matches[0].offset, 0);
+    assert.equal(richSearch.matches[0].paragraph_id.startsWith('epub:'), true);
+    assert.equal(richSearch.matches[0].end_offset, 7);
+    const redParagraph = richDetail.chapters[0].html.match(/<p data-epub-paragraph="(\d+)">red<br[^>]*>blue<\/p>/);
+    assert.ok(redParagraph);
+    assert.equal(richSearch.matches[0].paragraph_id, `epub:${redParagraph[1]}`,
+      'nested search hits bind to the innermost matching DOM paragraph');
+    assert.equal(richParsed.chapters[0].text.includes('redblue'), false,
+      'rich DOM text differs from the legacy plain-text extraction');
+    const annotationId = '55555555-5555-4555-8555-555555555555';
+    const annotation = { id: annotationId, kind: 'highlight', chapter: 0, progress: 0.4,
+      quote: 'redblue', body: 'Important note',
+      anchor: { paragraph_id: richSearch.matches[0].paragraph_id, start: 0, end: 7,
+        content_revision: richSearch.matches[0].content_revision } };
+    assert.equal((await request(`/books/${richBook.id}/notes`, 'POST', annotation)).status, 201);
+    assert.equal((await request(`/books/${richBook.id}/notes`, 'POST', annotation)).status, 200,
+      'identical annotation IDs are idempotent');
+    assert.equal((await request(`/books/${richBook.id}/notes`, 'POST', { ...annotation, body: 'different' })).status, 409);
+    const annotationEdit = await request(`/books/${richBook.id}/notes/${annotationId}`, 'PATCH',
+      { revision: 0, kind: 'note', body: 'Edited note' });
+    assert.equal(annotationEdit.status, 200);
+    const editedAnnotation = await annotationEdit.json();
+    assert.equal(editedAnnotation.revision, 1);
+    assert.equal(editedAnnotation.anchor_stale, false);
+    assert.equal((await (await request(`/books/${richBook.id}/notes/${annotationId}`)).json()).body, 'Edited note');
+    assert.equal((await request(`/books/${richBook.id}/notes/${annotationId}`, 'PATCH',
+      { revision: 0, body: 'Stale edit' })).status, 409);
+    assert.equal((await request(`/books/${richBook.id}/notes`, 'GET')).status, 200);
+    const collection = await (await request('/books/collections', 'POST', { name: 'Favorites' })).json();
+    assert.equal((await request(`/books/collections/${collection.id}/books`, 'POST',
+      { book_id: richBook.id })).status, 200);
+    assert.equal((await request(`/books/collections/${collection.id}/books`, 'POST',
+      { book_id: richBook.id })).status, 200, 'adding an existing membership is idempotent');
+    const collectionDetail = await (await request(`/books/collections/${collection.id}`)).json();
+    assert.deepEqual(collectionDetail.books.map(row => row.id), [richBook.id]);
+    assert.equal((await (await request(`/books/${richBook.id}`)).json()).collections[0].id, collection.id);
+    const collectionBooks = await request(`/books?collection_id=${collection.id}&sort=title`);
+    assert.equal(collectionBooks.status, 200);
+    assert.deepEqual((await collectionBooks.json()).books.map(row => row.id), [richBook.id]);
+    assert.equal((await request('/books?sort=author&status=in_progress')).status, 200);
+    assert.equal((await request('/books?sort=progress&status=unread')).status, 200);
+    assert.equal((await request('/books?sort=created&limit=1')).status, 200);
+    assert.equal((await (await request('/books?limit=1&offset=0')).json()).next_offset, 1);
+    assert.equal((await request(`/books/collections/${collection.id}`, 'PATCH',
+      { revision: 0, name: 'Starred' })).status, 200);
+    assert.equal((await request(`/books/collections/${collection.id}`, 'PATCH',
+      { revision: 0, name: 'Stale name' })).status, 409);
+    assert.equal((await request(`/books?search=Rich%20Reading%20Fixture&status=unread`)).status, 200);
+    const metadataEdit = await request(`/books/${richBook.id}`, 'PATCH',
+      { revision: 1, title: 'Curated Fixture', creators: ['Ada Author', 'Eli Editor'],
+        authors: ['Ada Author'], series: { name: 'Curated Saga', position: '4' } });
+    assert.equal(metadataEdit.status, 200);
+    const editedBook = await metadataEdit.json();
+    assert.equal(editedBook.revision, 2);
+    assert.deepEqual(editedBook.metadata.authors, ['Ada Author']);
+    assert.deepEqual(editedBook.metadata.creators, ['Ada Author', 'Eli Editor']);
+    assert.deepEqual(editedBook.metadata.series, { name: 'Curated Saga', position: '4' });
+    assert.equal((await request(`/books/${richBook.id}`, 'PATCH',
+      { revision: 1, title: 'Stale edit' })).status, 409);
+    for (const [chapter, progress, revision, expectedComplete] of [
+      [0, 0.995, 2, false], [1, 0.994, 3, false], [1, 0.995, 4, true],
+    ]) {
+      const saved = await request(`/books/${richBook.id}/progress`, 'POST', { chapter, progress, revision });
+      assert.equal(saved.status, 200);
+      assert.equal((await saved.json()).status, expectedComplete ? 'completed' : 'in_progress');
+      const completion = (await db.query('SELECT completed_at FROM reader_books WHERE id = $1', [richBook.id])).rows[0].completed_at;
+      assert.equal(!!completion, expectedComplete, 'only crossing the final-chapter threshold records completion');
+    }
+    await db.query(`INSERT INTO reader_preferences (user_id, preferences) VALUES ($1, '{"books":{"annual_goal":7}}')
+      ON CONFLICT (user_id) DO UPDATE SET preferences = reader_preferences.preferences || EXCLUDED.preferences`, [alice]);
+    const statsYear = new Date((await db.query('SELECT completed_at FROM reader_books WHERE id = $1',
+      [richBook.id])).rows[0].completed_at).getUTCFullYear();
+    const bookStats = await (await request(`/books/stats?year=${statsYear}`)).json();
+    assert.equal(bookStats.completed_this_year, 1);
+    assert.equal(bookStats.annual_goal, 7);
+    assert.equal((await request('/books?status=completed')).status, 200);
+    const historicalCompleteId = (await db.query(`INSERT INTO reader_books
+      (user_id, title, chapters, chapter, progress)
+      VALUES ($1, 'Legacy complete', '[{"text":"old"}]'::jsonb, 0, 1) RETURNING id`, [alice])).rows[0].id;
+    assert.equal((await db.query('SELECT completed_at FROM reader_books WHERE id = $1',
+      [historicalCompleteId])).rows[0].completed_at, null, 'legacy completion has no fabricated timestamp');
+    assert.equal((await (await request(`/books/stats?year=${statsYear}`)).json()).completed_this_year, 1,
+      'annual totals include only real completion timestamps');
+    assert.equal((await request(`/books/${richBook.id}/assets/${richParsed.cover}`)).status, 200);
+    const coverResponse = await request(`/books/${richBook.id}/assets/${richParsed.cover}`);
+    assert.equal(coverResponse.headers.get('content-type'), 'image/png');
+    assert.equal(coverResponse.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(coverResponse.headers.get('cache-control'), /private/);
+    assert.deepEqual(Buffer.from(await coverResponse.arrayBuffer()), png);
+    const libraryJson = JSON.stringify(await (await request('/books')).json());
+    assert.equal(libraryJson.includes(png.toString('base64')), false, 'library responses omit raw image bytes');
+    identity = 'bob';
+    assert.equal((await request(`/books/${richBook.id}/notes`)).status, 404);
+    assert.equal((await request(`/books/${richBook.id}/notes/${annotationId}`, 'PATCH',
+      { revision: 1, body: 'foreign edit' })).status, 404);
+    assert.equal((await request(`/books/${richBook.id}/assets/${richParsed.cover}`)).status, 404);
+    assert.equal((await request(`/books/${richBook.id}`, 'PATCH',
+      { revision: 5, title: 'Foreign edit' })).status, 404);
+    assert.equal((await request(`/books/collections/${collection.id}`)).status, 404);
+    const bobBook = await (await request('/books', 'POST', { epub: richEpub.toString('base64') })).json();
+    assert.equal((await request(`/books/${bobBook.id}/assets/${richParsed.cover}`)).status, 200,
+      'the same image hash is authorized only through the owned book');
+    const bobAssetsBeforeDelete = await db.query('SELECT COUNT(*)::integer AS count FROM reader_book_assets WHERE book_id = $1', [bobBook.id]);
+    assert.equal(bobAssetsBeforeDelete.rows[0].count, 1);
+    assert.equal((await request(`/books/${bobBook.id}`, 'DELETE')).status, 200);
+    assert.equal((await db.query('SELECT COUNT(*)::integer AS count FROM reader_book_assets WHERE book_id = $1', [bobBook.id])).rows[0].count, 0);
+    identity = 'alice';
+    assert.equal((await request(`/books/${richBook.id}/notes/${annotationId}`, 'DELETE', { revision: 0 })).status, 409);
+    assert.equal((await request(`/books/${richBook.id}/notes/${annotationId}`, 'DELETE', { revision: 1 })).status, 200);
+    assert.equal((await request(`/books/collections/${collection.id}/books/${richBook.id}`, 'DELETE')).status, 200);
+    assert.equal((await (await request(`/books/collections/${collection.id}`)).json()).books.length, 0);
+    assert.equal((await request(`/books/collections/${collection.id}`, 'DELETE', { revision: 1 })).status, 200);
+    const legacyBookId = (await db.query(`INSERT INTO reader_books (user_id, title, chapters)
+      VALUES ($1, 'Legacy plain book', '[{"title":"Text","text":"First paragraph\\n\\nSecond paragraph"}]'::jsonb)
+      RETURNING id`, [alice])).rows[0].id;
+    const legacyBook = await (await request(`/books/${legacyBookId}`)).json();
+    assert.deepEqual(legacyBook.chapters[0].reading_content.paragraphs.map(row => row.id), ['p0', 'p1']);
+    assert.equal(legacyBook.chapters[0].reading_content.revision,
+      readingContent('First paragraph\n\nSecond paragraph').revision);
+    const legacyPosition = { paragraph_id: 'p1', offset: 2, content_revision: legacyBook.chapters[0].reading_content.revision };
+    await db.query('UPDATE reader_books SET reading_position = $2::jsonb WHERE id = $1',
+      [legacyBookId, JSON.stringify(legacyPosition)]);
+    const legacyPositionResponse = await (await request(`/books/${legacyBookId}`)).json();
+    assert.deepEqual(legacyPositionResponse.position, legacyPosition, 'legacy plain-book anchors remain valid');
+    assert.equal((await request(`/books/${legacyBookId}/notes`, 'POST',
+      { chapter: 0, quote: 'Second paragraph', kind: 'note', body: 'Legacy anchor-free note' })).status, 201);
     const exported = await (await request('/opml')).text();
     assert.deepEqual(parseOpml(exported), [{ url: 'https://example.com/feed', folder: 'Reading' }]);
     assert.deepEqual((await (await request('/opml/parse', 'POST', { opml: exported })).json()).feeds,
@@ -547,7 +751,7 @@ async function main() {
     assert.equal((await request(`/feeds/${feed.id}`, 'DELETE')).status, 404);
     identity = 'alice';
     assert.equal((await request(`/podcasts/queue/${entry.id}`, 'DELETE')).status, 200);
-    assert.equal((await request(`/books/${book.id}/notes/${note.id}`, 'DELETE')).status, 200);
+    assert.equal((await request(`/books/${book.id}/notes/${note.id}`, 'DELETE', { revision: 0 })).status, 200);
     assert.equal((await request(`/books/${book.id}`, 'DELETE')).status, 200);
     assert.equal((await request(`/feeds/${feed.id}`, 'DELETE')).status, 200);
     assert.deepEqual((await (await request('/entries')).json()).entries, []);
@@ -559,7 +763,7 @@ async function main() {
 
     const prefsBefore = await (await request('/preferences')).json();
     assert.equal(prefsBefore.preferences.listen.auto_download_limit, 3);
-    assert.equal(prefsBefore.preferences.books.annual_goal, 0);
+    assert.equal(prefsBefore.preferences.books.annual_goal, 7, 'library statistics and media controls share persisted book preferences');
     const prefResult = await request('/preferences', 'PATCH', { revision: prefsBefore.revision,
       changes: { listen: { voice_boost: true }, books: { annual_goal: 12 } } });
     const prefSaved = await prefResult.json();
