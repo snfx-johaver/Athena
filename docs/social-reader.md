@@ -9,6 +9,28 @@ reading progress synchronize between devices. The Today view snapshots up to
 covers the latest 200 matching stories. Subscriptions, entries and reading state
 belong to the signed-in user and are stored in the existing Social PostgreSQL database.
 
+Reader follows Athena's light/dark palette and typography. Stories are arranged
+in pages of up to three headlines (one on phones), with a large opening cover
+and feed-provided artwork.
+The labelled, segmented strip at the bottom shows the current page, story or
+book chapter; select a segment or use its Previous/Next buttons to move.
+Horizontal touch/pen swipes navigate those same positions, without taking over
+vertical scrolling, text selection or playback/progress controls. Opening a
+headline shows the story; **Back to headlines** returns to its page.
+The position strip stays outside the scrolling reading area. On phones,
+**Reader menu & feeds** opens the navigation and feed tools without crowding the
+page; choosing a view closes it again.
+
+Artwork is discovered from RSS/Atom media metadata or embedded feed images and
+JSON Feed image/banner fields when a feed is added or refreshed. Existing
+subscriptions acquire artwork on their next refresh. Images are delivered through
+an authenticated, account-scoped Athena route with the same public-network/DNS
+and redirect checks as feeds, a 2 MiB limit, a deadline and concurrency limits.
+Only PNG, JPEG, WebP and GIF are accepted; SVG and mismatched image data are
+rejected. Missing/broken pictures leave the headline readable. No separate image
+service is installed, publisher HTML is not rendered, and image copies are not
+stored for offline reading.
+
 Reader ships inside the Athena app and uses Social's existing module lifecycle.
 Its idempotent schema is applied during Social initialization as well as by the
 normal application schema migration. No additional service or persistent volume

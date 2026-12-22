@@ -35,6 +35,28 @@ function publicUrl(value, base) {
   } catch { return ''; }
 }
 
+function feedImage(item, content, base) {
+  const candidates = [item.image?.['@_href'], item.image?.url, item.image,
+    ...list(item.thumbnail).map(image => image?.['@_url']),
+    ...list(item.group?.thumbnail).map(image => image?.['@_url']),
+    ...list(item.content).concat(list(item.group?.content), list(item.enclosure), list(item.link))
+      .filter(media => media?.['@_medium'] === 'image' || /^image\//i.test(media?.['@_type'] || ''))
+      .map(media => media['@_url'] || media['@_href'])];
+  for (const candidate of candidates) {
+    const url = publicUrl(candidate, base);
+    if (url) return url;
+  }
+  let first = '';
+  sanitize(typeof content === 'string' ? content : String(content?.['#text'] || ''), {
+    allowedTags: ['img'], allowedAttributes: { img: ['src'] },
+    transformTags: { img(tagName, attribs) {
+      if (!first) first = publicUrl(attribs.src, base);
+      return { tagName, attribs };
+    } },
+  });
+  return first;
+}
+
 function parseFeed(raw, base) {
   let title, items;
   if (raw.trimStart().startsWith('{')) {
@@ -47,6 +69,7 @@ function parseFeed(raw, base) {
     items = json.items.filter(item => item && typeof item === 'object' && !Array.isArray(item)).map(item => ({
       key: item.id, title: item.title, url: item.url || item.external_url,
       content: item.content_text || item.content_html || item.summary, date: item.date_published,
+      image: publicUrl(item.image, base) || publicUrl(item.banner_image, base) || feedImage({}, item.content_html, base),
       audio: list(item.attachments).find(attachment => /^audio\//i.test(attachment?.mime_type || ''))?.url,
     }));
   } else {
@@ -60,6 +83,7 @@ function parseFeed(raw, base) {
       items = list(channel.item || parsed.RDF?.item).map(item => ({
         key: item.guid?.['#text'] || item.guid || item.link, title: item.title,
         url: item.link, content: item.encoded || item.description, date: item.pubDate,
+        image: feedImage(item, item.encoded || item.description, base),
         audio: list(item.enclosure).find(enclosure => /^audio\//i.test(enclosure?.['@_type'] || ''))?.['@_url'],
       }));
     } else if (parsed.feed) {
@@ -68,6 +92,7 @@ function parseFeed(raw, base) {
         key: item.id, title: item.title,
         url: list(item.link).find(link => !link['@_rel'] || link['@_rel'] === 'alternate')?.['@_href'],
         content: item.content || item.summary, date: item.published || item.updated,
+        image: feedImage(item, item.content || item.summary, base),
         audio: list(item.link).find(link => link?.['@_rel'] === 'enclosure' && /^audio\//i.test(link['@_type'] || ''))?.['@_href'],
       }));
     } else throw failure(422, 'Only RSS, Atom and JSON feeds are supported.');
@@ -78,7 +103,7 @@ function parseFeed(raw, base) {
     const content = text(item.content, 50000);
     const key = text(item.key, 2000) || url || createHash('sha256').update(name + '\n' + content).digest('hex');
     const date = Date.parse(item.date);
-    return { key, title: name, url, content, audio: publicUrl(item.audio, base),
+    return { key, title: name, url, content, image: item.image || '', audio: publicUrl(item.audio, base),
       published: Number.isFinite(date) ? new Date(date).toISOString() : null };
   });
   return { title: text(title, 500) || new URL(base).hostname, entries };
@@ -225,11 +250,11 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', active = () =
     if (!result.rows.length) throw failure(404, 'Feed not found.');
     for (const entry of feed.entries) {
       if (!active()) throw new Error('Reader refresh stopped.');
-      await client.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url, content, published_at, audio_url)
-        VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (feed_id, entry_key)
+      await client.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url, content, published_at, audio_url, image_url)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (feed_id, entry_key)
         DO UPDATE SET title = EXCLUDED.title, url = EXCLUDED.url, content = EXCLUDED.content,
-          published_at = EXCLUDED.published_at, audio_url = EXCLUDED.audio_url`,
-      [result.rows[0].id, entry.key, entry.title, entry.url, entry.content, entry.published, entry.audio || '']);
+          published_at = EXCLUDED.published_at, audio_url = EXCLUDED.audio_url, image_url = EXCLUDED.image_url`,
+      [result.rows[0].id, entry.key, entry.title, entry.url, entry.content, entry.published, entry.audio || '', entry.image || '']);
     }
     if (!active()) throw new Error('Reader refresh stopped.');
     await client.query('COMMIT');
@@ -256,11 +281,17 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     windowMs: 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
     message: { error: 'Too many podcast requests; try again shortly.' },
   });
+  const imageLimiter = rateLimit({
+    windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false,
+    message: { error: 'Too many Reader image requests; try again shortly.' },
+  });
   const relatedLimiter = rateLimit({
     windowMs: 60 * 1000, max: 6, standardHeaders: true, legacyHeaders: false,
     message: { error: 'Too many related-story requests; try again shortly.' },
   });
   const activeAudio = new Map();
+  const activeImages = new Map();
+  let imageRequests = 0;
   let relatedActive = false, activeArticles = 0;
   router.use((req, res, next) => {
     res.set({ 'Cache-Control': 'no-store, private', Vary: 'Cookie' });
@@ -280,7 +311,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     const search = req.query.search;
     if (search !== undefined && (typeof search !== 'string' || search.length > 200)) throw failure(400, 'Invalid search.');
     const result = await getPool().query(`SELECT e.id, e.title, e.url, e.content, e.full_content, e.audio_url, e.audio_position, e.audio_revision,
-        e.published_at, e.is_read, e.is_saved, e.progress, e.revision,
+        e.published_at, e.is_read, e.is_saved, e.progress, e.revision, (e.image_url <> '') AS has_image,
         f.title AS feed_title, f.folder, f.url AS feed_url
       FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
       WHERE f.user_id = $1 AND ($2 = '' OR position(lower($2) in lower(e.title || ' ' || e.content || ' ' || e.full_content)) > 0)
@@ -295,7 +326,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       HAVING COUNT(*) > 0
       ON CONFLICT (user_id, edition_date) DO ${replace ? 'UPDATE SET entry_ids = EXCLUDED.entry_ids' : 'NOTHING'}`, [userId]);
     const result = await getPool().query(`SELECT e.id, e.title, e.url, e.content, e.full_content, e.audio_url, e.audio_position, e.audio_revision, e.published_at, e.is_read,
-        e.is_saved, e.progress, e.revision, f.title AS feed_title, f.folder, f.url AS feed_url
+        e.is_saved, e.progress, e.revision, (e.image_url <> '') AS has_image, f.title AS feed_title, f.folder, f.url AS feed_url
       FROM reader_editions d CROSS JOIN LATERAL unnest(d.entry_ids) WITH ORDINALITY AS item(id, position)
       JOIN reader_entries e ON e.id = item.id JOIN reader_feeds f ON f.id = e.feed_id
       WHERE d.user_id = $1 AND d.edition_date = (NOW() AT TIME ZONE 'UTC')::date AND f.user_id = $1
@@ -349,6 +380,59 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       ? 'Summarize this story concisely. Identify uncertainty and do not invent facts.'
       : `Translate this story into ${languages[req.body.language]}. Preserve its meaning.`;
     res.json(await generateReaderText(`${entry.title}\n\n${content}`, instruction));
+  }));
+  router.get('/entries/:id/image', imageLimiter, handle(async (req, res) => {
+    if (!uuid.test(req.params.id)) throw failure(400, 'Invalid story.');
+    const user = await getUser(req.session);
+    const result = await getPool().query(`SELECT e.image_url FROM reader_entries e
+      JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
+    if (!result.rows[0]?.image_url) throw failure(404, 'Story image not found.');
+    if (imageRequests >= 8 || (activeImages.get(user.id) || 0) >= 4) throw failure(429, 'Reader images are busy.');
+    imageRequests++;
+    activeImages.set(user.id, (activeImages.get(user.id) || 0) + 1);
+    const controller = new AbortController();
+    const onClose = () => { if (!res.writableEnded) controller.abort(); };
+    res.on('close', onClose);
+    let resource;
+    try {
+      resource = await resourceOpener(result.rows[0].image_url, {
+        signal: controller.signal, headers: { Accept: 'image/jpeg, image/png, image/webp, image/gif' },
+      });
+      const upstream = resource.response;
+      const type = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!upstream.ok || !upstream.body || !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(type)) {
+        await upstream.body?.cancel();
+        throw failure(502, 'The feed did not return a supported image.');
+      }
+      if (Number(upstream.headers.get('content-length')) > MAX_BYTES) {
+        await upstream.body.cancel();
+        throw failure(413, 'Story image is too large.');
+      }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of upstream.body) {
+        size += chunk.length;
+        if (size > MAX_BYTES) throw failure(413, 'Story image is too large.');
+        chunks.push(chunk);
+      }
+      const bytes = Buffer.concat(chunks);
+      const valid = type === 'image/jpeg' ? bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]))
+        : type === 'image/png' ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+          : type === 'image/webp' ? bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
+            : /^GIF8[79]a$/.test(bytes.toString('ascii', 0, 6));
+      if (!valid) throw failure(502, 'The feed returned invalid image data.');
+      controller.signal.throwIfAborted();
+      res.set({ 'Content-Type': type, 'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox" }).send(bytes);
+    } finally {
+      res.off('close', onClose);
+      try { if (resource) await resource.close(); }
+      finally {
+        imageRequests--;
+        const remaining = activeImages.get(user.id) - 1;
+        if (remaining) activeImages.set(user.id, remaining); else activeImages.delete(user.id);
+      }
+    }
   }));
   router.post('/entries/:id/full-text', articleLimiter, handle(async (req, res) => {
     if (!uuid.test(req.params.id)) throw failure(400, 'Invalid story.');

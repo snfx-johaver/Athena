@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS reader_entries (
   url TEXT NOT NULL DEFAULT '',
   content TEXT NOT NULL DEFAULT '',
   full_content TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '',
   audio_url TEXT NOT NULL DEFAULT '',
   audio_position REAL NOT NULL DEFAULT 0 CHECK (audio_position >= 0),
   audio_revision INTEGER NOT NULL DEFAULT 0,
@@ -61,6 +62,7 @@ ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS progress REAL NOT NULL DEFAU
   CHECK (progress >= 0 AND progress <= 1);
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS full_content TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_position REAL NOT NULL DEFAULT 0 CHECK (audio_position >= 0);
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_revision INTEGER NOT NULL DEFAULT 0;

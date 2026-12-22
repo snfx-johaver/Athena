@@ -1,6 +1,7 @@
 (function (root) {
   'use strict';
   let mounted;
+  const PAGE_SIZE = 3;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   function youtubeId(value) {
@@ -21,9 +22,12 @@
     let feeds = [], entries = [], edition = [], books = [], episodes = [], book = null, selected = null, busy = false;
     let view = 'today', page = 0, search = '', watchLater = false, aiResult = null, relatedResult = null, speech = null;
     let music = null, musicLoading = null;
+    let visibleEntries = [], position = { kind: 'page', index: 0, count: 0 };
+    const failedImages = new Set();
     let playing = null, audioSave = Promise.resolve(), lastAudioSave = 0, ignoredPauses = 0;
     host.innerHTML = `<div class="reader-frame">
-      <aside class="reader-pane"><div class="reader-brand">Reader <span>your quiet corner</span></div>
+      <aside class="reader-pane"><details class="reader-menu" data-reader-menu><summary>Reader menu &amp; feeds</summary>
+        <div class="reader-brand">Reader <span>your quiet corner</span></div>
         <nav class="reader-nav" aria-label="Reader views">
           <button type="button" data-view="today">Today</button><button type="button" data-view="all">All stories</button>
           <button type="button" data-view="saved">Read later</button><button type="button" data-view="listen">Listen</button>
@@ -38,7 +42,7 @@
         <div class="reader-import"><button type="button" data-offline-enable>Enable offline reading</button>
           <button type="button" data-offline-sync>Sync offline changes</button>
           <a href="/reader-offline/index.html">Open offline reader</a>
-          <p>Saved copies are accessible to anyone using this browser profile.</p></div></aside>
+          <p>Saved copies are accessible to anyone using this browser profile.</p></div></details></aside>
       <div class="reader-stage"><header class="reader-bar"><div><span class="reader-eyebrow">YOUR READING</span>
         <h3 data-heading>Today</h3></div><div class="reader-actions" data-reading-actions><button type="button" data-digest>AI digest</button>
           <button type="button" data-edition-refresh>Refresh today</button>
@@ -51,17 +55,34 @@
           <input type="text" data-channel placeholder="UC…" maxlength="24" required></label><button type="submit">Subscribe</button></form>
         <button type="button" data-watch-later hidden>Show watch later</button>
         <p data-status role="status" aria-live="polite"></p><div class="reader-layout" data-reading>
-        <div><div class="reader-list" data-entries></div><div class="reader-pages">
-          <button type="button" data-previous>Previous</button><span data-page></span><button type="button" data-next>Next</button>
-        </div></div><article class="reader-story" data-story><p>Choose a story to start reading.</p></article></div>
+        <div class="reader-list" data-entries></div><article class="reader-story" data-story hidden></article></div>
         <section data-listen hidden><div class="reader-music" data-music></div><h4>Reader feed episode queue</h4>
           <p>Audio from your subscribed feeds plays in this browser. This is separate from your Spotify queue. Playback position is saved while listening.</p>
           <audio controls preload="none" data-podcast-player></audio><div data-podcast-queue></div>
           <p>Spotify downloads are not available here.</p></section>
         <section data-books hidden><p>Import an unencrypted EPUB up to 3 MiB. Text is extracted for safe reading; original layout and DRM are not supported.</p>
           <label>Upload EPUB <input type="file" data-book-upload accept=".epub,application/epub+zip"></label>
-          <div class="reader-books-layout"><div data-book-list></div><article data-book></article></div></section></div></div>`;
+          <div class="reader-books-layout"><div data-book-list></div><article data-book></article></div></section>
+        <nav class="reader-position" data-position hidden aria-label="Reader position">
+          <button type="button" data-position-step="-1" aria-label="Previous page">&lsaquo;</button>
+          <span class="reader-position-label" data-position-label aria-live="polite" aria-atomic="true"></span>
+          <div class="reader-position-track" data-position-track></div>
+          <button type="button" data-position-step="1" aria-label="Next page">&rsaquo;</button>
+        </nav></div></div>`;
     const el = selector => host.querySelector(selector);
+    const mobile = root.matchMedia?.('(max-width: 760px)');
+    let pageSize = mobile?.matches ? 1 : PAGE_SIZE;
+    const syncMenu = () => {
+      el('[data-reader-menu]').open = !mobile?.matches;
+      const size = mobile?.matches ? 1 : PAGE_SIZE;
+      if (size === pageSize) return;
+      page = Math.floor(page * pageSize / size);
+      pageSize = size;
+      render();
+      el('[data-reading]').scrollTop = 0;
+    };
+    syncMenu();
+    mobile?.addEventListener('change', syncMenu, { signal: listeners.signal });
     async function request(path, method = 'GET', body) {
       const headers = {};
       if (method !== 'GET') {
@@ -237,6 +258,31 @@
       }, { once: true });
       await player.play();
     }
+    function artwork(entry, lead = false) {
+      if (!entry.has_image) return '';
+      if (failedImages.has(entry.id)) return '<span class="reader-artwork"><span class="reader-image-error">Image unavailable</span></span>';
+      return `<span class="reader-artwork"><img src="/social/api/reader/entries/${encodeURIComponent(entry.id)}/image"
+        data-artwork="${escape(entry.id)}" alt="" loading="${lead ? 'eager' : 'lazy'}" decoding="async" draggable="false">
+        <span class="reader-image-error" hidden>Image unavailable</span></span>`;
+    }
+    function renderPosition(items, kind, index) {
+      const focusedIndex = document.activeElement?.dataset.positionIndex;
+      position = { kind, index, count: items.length };
+      el('[data-position]').hidden = !items.length;
+      el('[data-position-label]').textContent = `${kind === 'chapter' ? 'Chapter' : kind === 'story' ? 'Story' : 'Page'} ${index + 1} of ${items.length}`;
+      el('[data-position-track]').innerHTML = items.map((item, i) =>
+        `<button type="button" class="reader-position-stop" data-position-index="${i}"
+          aria-label="${escape(`${kind} ${i + 1}: ${item}`)}"${i === index ? ' aria-current="step"' : ''}>
+          <span class="reader-position-line" aria-hidden="true"></span><span>${escape(item)}</span></button>`).join('');
+      for (const step of host.querySelectorAll('[data-position-step]')) {
+        const previous = Number(step.dataset.positionStep) < 0;
+        step.disabled = previous ? index <= 0 : index >= items.length - 1;
+        step.setAttribute('aria-label', `${previous ? 'Previous' : 'Next'} ${kind}`);
+      }
+      const track = el('[data-position-track]'), current = track.children[index];
+      if (current) track.scrollLeft = Math.max(0, current.offsetLeft - track.offsetLeft - track.clientWidth / 2 + current.clientWidth / 2);
+      if (focusedIndex !== undefined) track.children[index]?.focus({ preventScroll: true });
+    }
     function render() {
       el('[data-feeds]').innerHTML = feeds.length ? feeds.map(feed =>
         `<div class="reader-feed"><span>${feed.folder ? `<small>${escape(feed.folder)} / </small>` : ''}${escape(feed.title)}</span>
@@ -256,8 +302,9 @@
         const query = search.toLocaleLowerCase();
         shown = shown.filter(entry => (entry.title + ' ' + entry.content).toLocaleLowerCase().includes(query));
       }
-      const pages = Math.max(1, Math.ceil(shown.length / 10));
-      page = Math.min(page, pages - 1);
+      visibleEntries = shown;
+      const pages = Math.max(1, Math.ceil(shown.length / pageSize));
+      page = Math.max(0, Math.min(page, pages - 1));
       el('[data-heading]').textContent = view === 'today' ? 'Today' : view === 'saved' ? 'Read later'
         : view === 'listen' ? 'Listen' : view === 'watch' ? 'Watch' : view === 'books' ? 'Books' : 'All stories';
       const listening = view === 'listen', readingBooks = view === 'books';
@@ -300,14 +347,12 @@
       for (const button of host.querySelectorAll('[data-view]')) {
         button.setAttribute('aria-current', button.dataset.view === view ? 'page' : 'false');
       }
-      el('[data-entries]').innerHTML = shown.length ? shown.slice(page * 10, page * 10 + 10).map(entry =>
-        `<button type="button" class="reader-entry${entry.id === selected ? ' is-selected' : ''}" data-entry="${escape(entry.id)}">
-          <span>${escape(entry.feed_title)}${entry.is_read ? '' : ' · New'}</span><strong>${escape(entry.title)}</strong></button>`).join('')
-        : '<div class="reader-empty"><strong>A little room to read.</strong><p>No stories in this view. Add a feed or refresh today’s edition.</p></div>';
-      el('[data-page]').textContent = `Page ${page + 1} of ${pages}`;
-      el('[data-previous]').disabled = page === 0;
-      el('[data-next]').disabled = page >= pages - 1;
       const story = [...entries, ...edition].find(entry => entry.id === selected);
+      el('[data-entries]').innerHTML = story ? '' : shown.length ? shown.slice(page * pageSize, page * pageSize + pageSize).map((entry, index) =>
+        `<button type="button" class="reader-entry reader-headline${index === 0 && page === 0 ? ' reader-cover' : ''}${entry.id === selected ? ' is-selected' : ''}" data-entry="${escape(entry.id)}">
+          ${artwork(entry, index === 0)}<span class="reader-headline-copy"><span class="reader-eyebrow">${escape(entry.feed_title)}${entry.is_read ? '' : ' · New'}</span>
+          <strong>${escape(entry.title)}</strong><span class="reader-excerpt">${escape(entry.content.slice(0, 180))}${entry.content.length > 180 ? '...' : ''}</span></span></button>`).join('')
+        : '<div class="reader-empty"><strong>A little room to read.</strong><p>No stories in this view. Add a feed or refresh today’s edition.</p></div>';
       const ai = aiResult && (aiResult.id === selected || aiResult.id === 'edition')
         ? `<section class="reader-ai"><strong>AI-generated ${escape(aiResult.label)}</strong>
           <p>Model: ${escape(aiResult.model)}${aiResult.truncated ? ' · Input was shortened' : ''}</p>
@@ -318,7 +363,8 @@
           `<button type="button" class="reader-entry" data-entry="${escape(item.id)}"><span>${escape(item.feed_title)}</span><strong>${escape(item.title)}</strong></button>`).join('')
           : '<p>No other recent stories.</p>'}</section>` : '';
       const video = story ? youtubeId(story.url) : '';
-      el('[data-story]').innerHTML = story ? `<span class="reader-eyebrow">${escape(story.feed_title)}</span>
+      el('[data-story]').innerHTML = story ? `<button type="button" data-back-headlines>Back to headlines</button>
+        ${artwork(story, true)}<span class="reader-eyebrow">${escape(story.feed_title)}</span>
         <h4>${escape(story.title)}</h4><div class="reader-actions">
           <button type="button" data-save="${escape(story.id)}">${story.is_saved ? (video ? 'Remove from watch later' : 'Remove from read later') : (video ? 'Save for watch later' : 'Save for later')}</button>
           <button type="button" data-offline-story>Save offline</button>
@@ -337,6 +383,44 @@
           value="${Math.round((story.progress || 0) * 100)}" data-progress="${escape(story.id)}"></label>
         ${story.url ? `<a href="${escape(story.url)}" target="_blank" rel="noopener noreferrer">Read the original ↗</a>` : ''}`
         : ai || '<p>Choose a story to start reading.</p>';
+      el('[data-story]').hidden = !story && !ai;
+      el('[data-entries]').hidden = Boolean(story);
+      el('[data-reading]').classList.toggle('has-story', Boolean(story));
+      if (listening || (readingBooks && !book)) renderPosition([], 'page', 0);
+      else if (readingBooks) renderPosition(book.chapters.map(chapter => chapter.title), 'chapter', book.chapter);
+      else if (story) {
+        const index = shown.findIndex(entry => entry.id === selected);
+        renderPosition(index < 0 ? [] : shown.map(entry => entry.folder || entry.feed_title), 'story', index);
+      } else {
+        renderPosition(shown.length ? Array.from({ length: pages }, (_, i) =>
+          i === 0 ? 'Headlines' : [...new Set(shown.slice(i * pageSize, (i + 1) * pageSize)
+            .map(entry => entry.folder || entry.feed_title))].join(' / ')) : [], 'page', page);
+      }
+    }
+    async function openEntry(id) {
+      stopSpeech();
+      selected = id;
+      aiResult = null;
+      relatedResult = null;
+      if (![...entries, ...edition].some(row => row.id === id)) {
+        search = '';
+        el('#reader-search').value = '';
+        entries = (await request('/entries')).entries;
+      }
+      const index = visibleEntries.findIndex(entry => entry.id === id);
+      if (index >= 0) page = Math.floor(index / pageSize);
+      render();
+      el('[data-reading]').scrollTop = 0;
+      const result = await request('/entries/' + encodeURIComponent(id) + '/read', 'POST', { read: true });
+      updateEntry(id, { is_read: true, revision: result.revision });
+    }
+    function navigate(index) {
+      if (!Number.isInteger(index) || index < 0 || index >= position.count || index === position.index) return;
+      if (busy) { el('[data-status]').textContent = 'Another Reader operation is still in progress.'; return; }
+      stopSpeech();
+      if (position.kind === 'chapter') void act(() => saveBookProgress(index, 0));
+      else if (position.kind === 'story') void act(() => openEntry(visibleEntries[index].id));
+      else { page = index; render(); el('[data-reading]').scrollTop = 0; }
     }
     async function load() {
       const [feedResult, entryResult, editionResult, bookResult, podcastResult] = await Promise.all([
@@ -349,11 +433,13 @@
       render();
     }
     async function saveBookProgress(chapter, progress) {
+      const chapterChanged = chapter !== book.chapter;
       const result = await request('/books/' + encodeURIComponent(book.id) + '/progress', 'POST',
         { chapter, progress, revision: book.revision });
       Object.assign(book, result);
       books = (await request('/books')).books;
       render();
+      if (chapterChanged) el('[data-books]').scrollTop = 0;
     }
     function updateEntry(id, changes) {
       for (const entry of [...entries, ...edition]) if (entry.id === id) Object.assign(entry, changes);
@@ -366,6 +452,43 @@
       catch (error) { if (!listeners.signal.aborted) el('[data-status]').textContent = error.message; }
       finally { busy = false; }
     }
+    host.addEventListener('error', event => {
+      const image = event.target;
+      if (!image.matches?.('[data-artwork]')) return;
+      failedImages.add(image.dataset.artwork);
+      image.hidden = true;
+      image.parentElement.querySelector('.reader-image-error').hidden = false;
+    }, { capture: true, signal: listeners.signal });
+    let gesture = null, suppressClickUntil = 0;
+    host.addEventListener('pointerdown', event => {
+      gesture = null;
+      suppressClickUntil = 0;
+      if (!event.isPrimary || !['touch', 'pen'].includes(event.pointerType) || busy) return;
+      const zone = event.target.closest('[data-entries], [data-story], [data-book-chapter]');
+      if (!zone || event.target.closest('a, input, select, textarea, audio, video, iframe, [contenteditable="true"], button:not([data-entry])')) return;
+      if (root.getSelection()?.toString()) return;
+      gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now(), zone };
+    }, { passive: true, signal: listeners.signal });
+    host.addEventListener('pointermove', event => {
+      if (!gesture || event.pointerId !== gesture.id) return;
+      const dx = Math.abs(event.clientX - gesture.x), dy = Math.abs(event.clientY - gesture.y);
+      if (dy > 20 && dy > dx) gesture = null;
+    }, { passive: true, signal: listeners.signal });
+    host.addEventListener('pointercancel', () => { gesture = null; }, { passive: true, signal: listeners.signal });
+    host.addEventListener('pointerup', event => {
+      const start = gesture;
+      gesture = null;
+      if (!start || event.pointerId !== start.id || !start.zone.contains(event.target) || root.getSelection()?.toString()) return;
+      const dx = event.clientX - start.x, dy = Math.abs(event.clientY - start.y);
+      if (performance.now() - start.at > 800 || Math.abs(dx) < 70 || Math.abs(dx) < dy * 1.5) return;
+      suppressClickUntil = performance.now() + 400;
+      navigate(position.index + (dx < 0 ? 1 : -1));
+    }, { passive: true, signal: listeners.signal });
+    host.addEventListener('click', event => {
+      if (performance.now() >= suppressClickUntil || event.detail === 0) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, { capture: true, signal: listeners.signal });
     host.addEventListener('submit', event => {
       if (!event.target.matches('[data-add]')) return;
       event.preventDefault();
@@ -507,7 +630,9 @@
         return 'Book saved for offline reading.';
       });
       if (viewButton) {
-        view = viewButton.dataset.view; page = 0; render();
+        view = viewButton.dataset.view; page = 0; selected = null; aiResult = null; render();
+        el('[data-reading]').scrollTop = 0;
+        if (mobile?.matches) el('[data-reader-menu]').open = false;
         if (view === 'listen') void ensureMusic().catch(error => {
           if (!listeners.signal.aborted) el('[data-status]').textContent = 'Music controls unavailable: ' + error.message;
         });
@@ -519,8 +644,13 @@
         await music?.refresh();
       });
       if (event.target.closest('[data-watch-later]')) { watchLater = !watchLater; page = 0; render(); }
-      if (event.target.closest('[data-previous]')) { page--; render(); }
-      if (event.target.closest('[data-next]')) { page++; render(); }
+      const positionStep = event.target.closest('[data-position-step]');
+      const positionIndex = event.target.closest('[data-position-index]');
+      if (positionStep) navigate(position.index + Number(positionStep.dataset.positionStep));
+      if (positionIndex) navigate(Number(positionIndex.dataset.positionIndex));
+      if (event.target.closest('[data-back-headlines]')) {
+        stopSpeech(); selected = null; aiResult = null; render(); el('[data-reading]').scrollTop = 0;
+      }
       if (openBook) void act(async () => {
         book = await request('/books/' + encodeURIComponent(openBook.dataset.openBook));
         render();
@@ -616,20 +746,7 @@
         selected = null;
         await load();
       });
-      if (item) void act(async () => {
-        selected = item.dataset.entry;
-        aiResult = null;
-        relatedResult = null;
-        if (![...entries, ...edition].some(row => row.id === selected)) {
-          search = '';
-          el('#reader-search').value = '';
-          entries = (await request('/entries')).entries;
-        }
-        render();
-        const result = await request('/entries/' + encodeURIComponent(selected) + '/read', 'POST', { read: true });
-        updateEntry(selected, { is_read: true, revision: result.revision });
-        render();
-      });
+      if (item) void act(() => openEntry(item.dataset.entry));
       if (event.target.closest('[data-digest]')) void act(async () => {
         const result = await request('/edition/digest', 'POST');
         selected = null;
@@ -638,6 +755,7 @@
       });
       if (event.target.closest('[data-edition-refresh]')) void act(async () => {
         edition = (await request('/edition/refresh', 'POST')).entries;
+        failedImages.clear();
         view = 'today'; page = 0;
         render();
       });
@@ -647,6 +765,7 @@
           try { await request('/feeds', 'POST', { url: feed.url }); }
           catch (error) { failures.push(`${feed.title}: ${error.message}`); }
         }
+        failedImages.clear();
         await load();
         if (failures.length) throw new Error(`${failures.length} feed refreshes failed: ${failures.slice(0, 3).join('; ')}`);
       });
