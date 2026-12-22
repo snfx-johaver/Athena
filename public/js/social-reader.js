@@ -4,6 +4,10 @@
   const PAGE_SIZE = 3;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  function publicLink(value) {
+    try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : ''; }
+    catch { return ''; }
+  }
   function youtubeId(value) {
     try {
       const url = new URL(value);
@@ -25,6 +29,8 @@
     let visibleEntries = [], position = { kind: 'page', index: 0, count: 0 };
     let editionLayout = root.SNFXReaderEdition.layout([], 0), editionWidth = 0, editionHeight = 0, editionMetadata = null, undoRead = null;
     let flow = null, flowKey = '', flowAnchor = null;
+    let storyNotes = [], storyNotesNext = null, commonplace = [], commonplaceNext = null;
+    let commonplaceQuery = { search: '', source: '', kind: '' }, furtherPosition = null;
     const reading = { columns: 'auto', font: 'serif', size: 18, line: 1.7, eink: false, theme: 'site', pageColor: 'default', mode: 'pages' };
     let preferenceRevision = null, preferencesAvailable = null;
     const pendingFlowSaves = new Map();
@@ -39,11 +45,13 @@
         <nav class="reader-nav" aria-label="Reader views">
           <button type="button" data-view="today">Today</button><button type="button" data-view="all">All stories</button>
           <button type="button" data-view="saved">Read later</button><button type="button" data-view="listen">Listen</button>
-          <button type="button" data-view="watch">Watch</button><button type="button" data-view="books">Books</button></nav>
+          <button type="button" data-view="watch">Watch</button><button type="button" data-view="books">Books</button>
+          <button type="button" data-view="commonplace">Commonplace</button></nav>
         <div class="reader-pane-label">YOUR FEEDS</div><p data-refresh-status role="status"></p><div data-feeds></div>
         <form data-add><label for="reader-url">Add a feed</label><input id="reader-url" type="url" placeholder="Feed URL" required>
           <label for="reader-folder">Folder (optional)</label><input id="reader-folder" maxlength="80">
           <button type="submit">Add feed</button></form>
+        <button type="button" data-save-url>Save a story URL</button>
         <div class="reader-import"><label for="reader-opml">Import OPML</label>
           <input id="reader-opml" type="file" accept=".opml,.xml,text/xml,application/xml">
           <a href="/social/api/reader/opml">Export OPML</a></div>
@@ -88,6 +96,7 @@
         <section data-books hidden><p>Import an unencrypted EPUB up to 3 MiB. Text is extracted for safe reading; original layout and DRM are not supported.</p>
           <label>Upload EPUB <input type="file" data-book-upload accept=".epub,application/epub+zip"></label>
           <div class="reader-books-layout"><div data-book-list></div><article data-book></article></div></section>
+        <section class="reader-commonplace" data-commonplace hidden></section>
         <nav class="reader-position" data-position hidden aria-label="Reader position">
           <button type="button" data-position-step="-1" aria-label="Previous page">&lsaquo;</button>
           <span class="reader-position-label" data-position-label aria-live="polite" aria-atomic="true"></span>
@@ -616,9 +625,39 @@
         <label>Line height <input type="range" min="1" max="3" step=".1" value="${reading.line}" data-flow-line></label></div>
         <div class="reader-flow-viewport" data-flow-viewport tabindex="0" aria-label="Reading text" data-mode="${reading.mode}" data-columns="${reading.columns}" data-font="${reading.font}"
           data-color="${reading.pageColor}" style="--flow-size:${reading.size}px;--flow-line:${reading.line}"><div class="reader-flow-content" data-flow-content>
-          ${paragraphs.map(paragraph => `<p data-paragraph="${escape(paragraph.id)}">${escape(paragraph.text)}</p>`).join('')}</div></div>
+          ${content?.html && paragraphs.length === 1 && paragraphs[0].id === 'rich:0'
+            ? `<div data-paragraph="rich:0">${content.html}</div>`
+            : paragraphs.map(paragraph => `<p data-paragraph="${escape(paragraph.id)}">${escape(paragraph.text)}</p>`).join('')}</div></div>
         <div class="reader-flow-footer"><button type="button" data-flow-turn="-1">Previous page</button>
         <span data-flow-label aria-live="polite"></span><span data-flow-remaining></span><button type="button" data-flow-turn="1">Next page</button></div>`;
+    }
+    function commonplaceParams(offset = 0) {
+      const params = new URLSearchParams({ limit: '50', offset: String(offset) });
+      for (const [key, value] of Object.entries(commonplaceQuery)) if (value) params.set(key, value);
+      return params.toString();
+    }
+    async function loadCommonplace(more = false) {
+      const result = await request('/commonplace?' + commonplaceParams(more ? commonplaceNext : 0));
+      commonplace = more ? [...commonplace, ...result.items] : result.items;
+      commonplaceNext = result.next_offset;
+    }
+    function renderCommonplace() {
+      const options = (values, selected) => values.map(([value, label]) =>
+        `<option value="${value}"${selected === value ? ' selected' : ''}>${label}</option>`).join('');
+      el('[data-commonplace]').innerHTML = `<h2>Commonplace</h2><p>Your bookmarks, highlights, and notes.</p>
+        <form data-commonplace-filter><label>Search <input name="search" type="search" maxlength="200" value="${escape(commonplaceQuery.search)}"></label>
+          <label>Source <select name="source">${options([['', 'All sources'], ['story', 'Stories'], ['book', 'Books']], commonplaceQuery.source)}</select></label>
+          <label>Kind <select name="kind">${options([['', 'All kinds'], ['bookmark', 'Bookmarks'], ['highlight', 'Highlights'], ['note', 'Notes']], commonplaceQuery.kind)}</select></label>
+          <button type="submit">Apply</button></form>
+        <div class="reader-actions"><a href="/social/api/reader/commonplace/export?format=markdown&amp;${escape(commonplaceParams())}">Export Markdown</a>
+          <a href="/social/api/reader/commonplace/export?format=json&amp;${escape(commonplaceParams())}">Export JSON</a></div>
+        ${commonplace.length ? commonplace.map(item => `<div class="reader-annotation"><strong>${escape(item.title)}</strong>
+          <span> · ${escape(item.source)} · ${escape(item.kind)}${item.chapter === null ? '' : ` · chapter ${item.chapter + 1}`}</span>
+          ${item.quote ? `<blockquote>${escape(item.quote)}</blockquote>` : ''}${item.body ? `<p>${escape(item.body)}</p>` : ''}
+          ${item.anchor_stale ? '<p role="status">Original passage changed; its anchor is stale.</p>' : ''}
+          <button type="button" data-commonplace-open="${escape(item.id)}" data-source="${escape(item.source)}">Open</button></div>`).join('')
+          : '<p>No matching annotations.</p>'}
+        ${commonplaceNext !== null ? '<button type="button" data-commonplace-more>Load more</button>' : ''}`;
     }
     function renderEdition(at = page) {
       const current = editionLayout.pages[at];
@@ -688,19 +727,22 @@
         page = Math.max(0, Math.min(page, editionLayout.pages.length - 1));
       } else page = Math.max(0, Math.min(page, pages - 1));
       el('[data-heading]').textContent = view === 'today' ? 'Today' : view === 'saved' ? 'Read later'
-        : view === 'listen' ? 'Listen' : view === 'watch' ? 'Watch' : view === 'books' ? 'Books' : 'All stories';
+        : view === 'listen' ? 'Listen' : view === 'watch' ? 'Watch' : view === 'books' ? 'Books'
+          : view === 'commonplace' ? 'Commonplace' : 'All stories';
       const bound = editionMetadata?.bound_at ? new Date(editionMetadata.bound_at) : null;
       el('[data-edition-meta]').textContent = view === 'today' && editionMetadata
         ? [editionMetadata.date, bound && !Number.isNaN(bound.getTime()) ? `bound ${bound.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''].filter(Boolean).join(' · ')
         : '';
-      const listening = view === 'listen', readingBooks = view === 'books';
+      const listening = view === 'listen', readingBooks = view === 'books', readingCommonplace = view === 'commonplace';
       el('[data-edition-bar]').hidden = view !== 'today' || Boolean(selected);
-      el('[data-reading]').hidden = listening || readingBooks;
-      el('[data-search]').hidden = listening || readingBooks || Boolean(selected);
-      el('[data-reading-actions]').hidden = listening || readingBooks || Boolean(selected);
+      el('[data-reading]').hidden = listening || readingBooks || readingCommonplace;
+      el('[data-search]').hidden = listening || readingBooks || readingCommonplace || Boolean(selected);
+      el('[data-reading-actions]').hidden = listening || readingBooks || readingCommonplace || Boolean(selected);
       el('[data-listen]').hidden = !listening;
       el('[data-listen-refresh]').hidden = !listening;
       el('[data-books]').hidden = !readingBooks;
+      el('[data-commonplace]').hidden = !readingCommonplace;
+      if (readingCommonplace) renderCommonplace();
       el('[data-youtube]').hidden = view !== 'watch';
       el('[data-watch-later]').hidden = view !== 'watch';
       el('[data-watch-later]').textContent = watchLater ? 'Show all videos' : 'Show watch later';
@@ -776,12 +818,16 @@
           `<button type="button" class="reader-entry" data-entry="${escape(item.id)}"><span>${escape(item.feed_title)}</span><strong>${escape(item.title)}</strong></button>`).join('')
           : '<p>No other recent stories.</p>'}</section>` : '';
       const video = story ? youtubeId(story.url) : '';
+      const author = story && publicLink(story.author_url);
+      const discussion = story && publicLink(story.discussion_url);
+      const original = story && publicLink(story.url);
       el('[data-story]').innerHTML = story ? `<button type="button" data-back-headlines>Back to headlines</button>
         ${artwork(story, true)}<span class="reader-eyebrow">${escape(story.feed_title)}</span>
         <h4>${escape(story.title)}</h4><details class="reader-story-actions"><summary>Story actions</summary><div class="reader-actions">
           <button type="button" data-save="${escape(story.id)}">${story.is_saved ? (video ? 'Remove from watch later' : 'Remove from read later') : (video ? 'Save for watch later' : 'Save for later')}</button>
           <button type="button" data-offline-story>Save offline</button>
           <button type="button" data-speak-story>Read aloud</button>
+          <button type="button" data-share-story>Share</button>
           ${story.audio_url ? `<button type="button" data-podcast-enqueue="${escape(story.id)}">Add podcast to queue</button>` : ''}
           <button type="button" data-related>Find related stories</button>
           ${story.url ? '<button type="button" data-full-text>Fetch publisher text</button>' : ''}
@@ -791,16 +837,30 @@
           <button type="button" data-ai="translate">Translate</button>
         </div></details>${video ? `<button type="button" data-watch-play="${video}">Load YouTube player</button><div data-video></div>` : ''}
         ${ai}${related}${story.full_content ? '<p class="reader-muted">Text fetched from the publisher.</p>' : ''}
+        <p>${story.author_name ? `By ${author ? `<a href="${escape(author)}" target="_blank" rel="noopener noreferrer">${escape(story.author_name)}</a>` : escape(story.author_name)}` : ''}
+          ${discussion ? ` · <a href="${escape(discussion)}" target="_blank" rel="noopener noreferrer">Discussion</a>` : ''}</p>
         ${story.position_stale ? '<p class="reader-muted">The saved position belongs to an older version of this text; using reading progress.</p>' : ''}
+        ${furtherPosition ? '<p role="status">A further position is available from another session. <button type="button" data-use-further>Continue there</button></p>' : ''}
         ${readingFlow(story.full_content || story.content || 'This feed does not include article text.', story.reading_content)}
+        <section class="reader-annotations"><h5>Highlights and notes</h5><div class="reader-actions">
+          <button type="button" data-story-note="highlight">Highlight selection</button>
+          <button type="button" data-story-note="note">Note selection</button>
+          <button type="button" data-story-note="bookmark">Bookmark position</button>
+          <label>Color <select data-story-color>${['yellow', 'green', 'blue', 'pink', 'purple', 'orange'].map(color => `<option>${color}</option>`).join('')}</select></label></div>
+          ${storyNotes.length ? storyNotes.map(note => `<div class="reader-annotation">${note.quote ? `<blockquote>${escape(note.quote)}</blockquote>` : '<strong>Bookmark</strong>'}
+            ${note.body ? `<p>${escape(note.body)}</p>` : ''}${note.anchor_stale ? '<p role="status">Original passage changed; anchor is stale.</p>' : ''}
+            <button type="button" data-story-jump="${escape(note.id)}"${note.anchor_stale ? ' disabled' : ''}>Jump</button>
+            <button type="button" data-story-edit="${escape(note.id)}">Edit</button>
+            <button type="button" data-story-delete="${escape(note.id)}">Delete</button></div>`).join('') : '<p>No annotations yet.</p>'}
+          ${storyNotesNext !== null ? '<button type="button" data-story-notes-more>Load more annotations</button>' : ''}</section>
         <label class="reader-progress">${video ? 'Video progress (set manually)' : 'Reading progress'} <input type="range" min="0" max="100" step="1"
           value="${Math.round((story.progress || 0) * 100)}" data-progress="${escape(story.id)}"></label>
-        ${story.url ? `<a href="${escape(story.url)}" target="_blank" rel="noopener noreferrer">Read the original ↗</a>` : ''}`
+        ${original ? `<a href="${escape(original)}" target="_blank" rel="noopener noreferrer">Read the original ↗</a>` : ''}`
         : ai || '<p>Choose a story to start reading.</p>';
       el('[data-story]').hidden = !story && !ai;
       el('[data-entries]').hidden = Boolean(story);
       el('[data-reading]').classList.toggle('has-story', Boolean(story));
-      if (listening || (readingBooks && !book)) renderPosition([], 'page', 0);
+      if (listening || readingCommonplace || (readingBooks && !book)) renderPosition([], 'page', 0);
       else if (readingBooks) renderPosition(book.chapters.map(chapter => chapter.title), 'chapter', book.chapter);
       else if (story) {
         const index = shown.findIndex(entry => entry.id === selected);
@@ -814,6 +874,8 @@
       const nextFlowKey = readingBooks && book ? `book:${book.id}:${book.chapter}` : story ? `story:${story.id}` : '';
       if (nextFlowKey !== flowKey) { flowAnchor = null; flowKey = nextFlowKey; }
       const viewport = el('[data-flow-viewport]');
+      if (story && !readingBooks && !readingCommonplace) root.SNFXReaderStory?.show(viewport, story.reading_content, storyNotes);
+      else root.SNFXReaderStory?.clear();
       if (nextFlowKey && viewport && root.ResizeObserver && root.requestAnimationFrame && root.SNFXReaderFlow) {
         const content = readingBooks ? book.chapters[book.chapter].reading_content : story.reading_content;
         const stored = readingBooks ? book.position : story.position;
@@ -849,6 +911,7 @@
       selected = id;
       aiResult = null;
       relatedResult = null;
+      furtherPosition = null;
       if (![...entries, ...edition].some(row => row.id === id)) {
         search = '';
         el('#reader-search').value = '';
@@ -856,13 +919,37 @@
       }
       const index = visibleEntries.findIndex(entry => entry.id === id);
       if (index >= 0 && view !== 'today') page = Math.floor(index / pageSize);
+      const [detail, notes] = await Promise.all([
+        request('/entries/' + encodeURIComponent(id)), request('/entries/' + encodeURIComponent(id) + '/annotations'),
+      ]);
+      if (![...edition, ...entries].some(row => row.id === id)) entries.unshift(detail);
+      updateEntry(id, detail);
+      storyNotes = notes.annotations;
+      storyNotesNext = notes.next_offset;
       const entry = [...edition, ...entries].find(row => row.id === id);
-      if (!entry) throw new Error('The selected story is unavailable.');
       render();
       el('[data-reading]').scrollTop = 0;
       if (!entry.is_read) {
         const result = await request('/entries/' + encodeURIComponent(id) + '/read', 'POST', { read: true, revision: entry.revision });
         updateEntry(id, { is_read: true, revision: result.revision });
+      }
+    }
+    async function checkFurtherPosition() {
+      if (!selected || !flow || busy || listeners.signal.aborted) return;
+      const id = selected;
+      const latest = await request('/entries/' + encodeURIComponent(id));
+      if (selected !== id || !flow) return;
+      if (!latest.position_stale && latest.position && latest.progress > flow.progress() + 0.01) {
+        furtherPosition = latest;
+        if (!el('[data-use-further]')) {
+          const offer = document.createElement('p');
+          offer.setAttribute('role', 'status');
+          offer.append('A further position is available from another session. ');
+          const button = document.createElement('button');
+          button.type = 'button'; button.dataset.useFurther = '';
+          button.textContent = 'Continue there'; offer.append(button);
+          el('[data-story]').prepend(offer);
+        }
       }
     }
     function navigate(index) {
@@ -980,6 +1067,11 @@
     }
     function settleDrag(dx, commit) {
       if (flow && (selected || view === 'books')) {
+        if (commit && dx < 0 && selected && flow.atEnd()) {
+          flow.cancelPreview();
+          navigate(position.index + 1);
+          return;
+        }
         flow.settle(dx, commit, !reading.eink && !root.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
         return;
       }
@@ -1069,6 +1161,13 @@
       search = el('#reader-search').value.trim();
       page = 0;
       void act(load);
+    }, { signal: listeners.signal });
+    host.addEventListener('submit', event => {
+      if (!event.target.matches('[data-commonplace-filter]')) return;
+      event.preventDefault();
+      const form = event.target;
+      commonplaceQuery = { search: form.elements.search.value.trim(), source: form.elements.source.value, kind: form.elements.kind.value };
+      void act(async () => { await loadCommonplace(); render(); });
     }, { signal: listeners.signal });
     host.addEventListener('submit', event => {
       if (!event.target.matches('[data-youtube]')) return;
@@ -1198,6 +1297,12 @@
       }
     }, { signal: listeners.signal });
     host.addEventListener('click', event => {
+      const articleLink = event.target.closest('[data-reader-href]');
+      if (articleLink && el('[data-story]').contains(articleLink)) {
+        const href = publicLink(articleLink.dataset.readerHref);
+        if (href) root.open(href, '_blank', 'noopener,noreferrer');
+        return;
+      }
       const remove = event.target.closest('[data-remove]');
       const item = event.target.closest('[data-entry]');
       const folder = event.target.closest('[data-folder]');
@@ -1251,7 +1356,10 @@
         return 'Mark read undone.';
       });
       const flowTurn = event.target.closest('[data-flow-turn]');
-      if (flowTurn && flow && !busy) flow.turn(Number(flowTurn.dataset.flowTurn));
+      if (flowTurn && flow && !busy) {
+        const direction = Number(flowTurn.dataset.flowTurn);
+        if (!flow.turn(direction) && direction > 0 && selected && flow.atEnd()) navigate(position.index + 1);
+      }
       if (enqueue) void act(async () => {
         await request('/podcasts/queue', 'POST', { id: enqueue.dataset.podcastEnqueue });
         await Promise.all([refreshPodcastQueue(), refreshNewEpisodes()]);
@@ -1428,6 +1536,7 @@
       });
       if (viewButton) {
         view = viewButton.dataset.view; page = 0; selected = null; aiResult = null; render();
+        if (view === 'commonplace') void act(async () => { await loadCommonplace(); render(); });
         el('[data-reading]').scrollTop = 0;
         if (mobile?.matches) el('[data-reader-menu]').open = false;
         if (view === 'listen') {
@@ -1436,6 +1545,108 @@
             if (!listeners.signal.aborted) el('[data-status]').textContent = 'Music controls unavailable: ' + error.message;
           });
         }
+        if (event.target.closest('[data-save-url]')) void act(async () => {
+          const url = root.prompt('Story URL to save for later:');
+          if (url === null) return;
+          const result = await request('/entries/save-url', 'POST', { url });
+          if (result.state !== 'extracted') throw new Error(result.entry.fulltext_error || 'The article could not be extracted.');
+          view = 'saved'; await load(); await openEntry(result.entry.id);
+          return 'Story saved for later.';
+        });
+        if (event.target.closest('[data-share-story]') && selected) void act(async () => {
+          const story = [...entries, ...edition].find(row => row.id === selected);
+          const url = publicLink(story?.url);
+          if (!url) throw new Error('This story has no shareable publisher URL.');
+          if (root.navigator.share) await root.navigator.share({ title: story.title, url });
+          else if (root.navigator.clipboard?.writeText) await root.navigator.clipboard.writeText(url);
+          else throw new Error('Sharing is unavailable in this browser.');
+          return 'Story shared or link copied.';
+        });
+        if (event.target.closest('[data-use-further]') && furtherPosition) {
+          const latest = furtherPosition;
+          furtherPosition = null;
+          flow?.destroy(); flow = null; flowKey = `story:${latest.id}`;
+          flowAnchor = { paragraph: latest.position.paragraph_id, offset: latest.position.offset };
+          updateEntry(latest.id, latest); render();
+        }
+        const storyNote = event.target.closest('[data-story-note]');
+        if (storyNote && selected) {
+          const story = [...entries, ...edition].find(row => row.id === selected);
+          let selection;
+          try {
+            if (storyNote.dataset.storyNote === 'bookmark') {
+              const point = flow?.anchor();
+              if (!point) throw new Error('A reading position is not available yet.');
+              selection = { quote: '', anchor: { paragraph_id: point.paragraph, start: point.offset, end: point.offset,
+                content_revision: story.reading_content.revision } };
+            } else {
+              if (!root.SNFXReaderBookContent?.selection) throw new Error('Text selection is unavailable in this Reader version.');
+              selection = root.SNFXReaderBookContent.selection(el('[data-story]'), story.reading_content);
+            }
+          } catch (error) {
+            el('[data-status]').textContent = error.message.replace(/chapter/gi, 'story');
+          }
+          if (selection) void act(async () => {
+            const kind = storyNote.dataset.storyNote;
+            const body = kind === 'note' ? root.prompt('Note:') : '';
+            if (body === null) return;
+            const result = await request('/entries/' + encodeURIComponent(story.id) + '/annotations', 'POST',
+              { id: root.crypto.randomUUID(), kind, body, quote: selection.quote, anchor: selection.anchor, color: el('[data-story-color]').value });
+            storyNotes.unshift(result); render();
+            return 'Annotation saved.';
+          });
+        }
+        const storyJump = event.target.closest('[data-story-jump]');
+        if (storyJump) {
+          const note = storyNotes.find(item => item.id === storyJump.dataset.storyJump);
+          if (note?.anchor && !note.anchor_stale) {
+            flow?.destroy(); flow = null; flowKey = `story:${selected}`;
+            flowAnchor = { paragraph: note.anchor.paragraph_id, offset: note.anchor.start };
+            render();
+          }
+        }
+        const storyEdit = event.target.closest('[data-story-edit]');
+        if (storyEdit) void act(async () => {
+          const note = storyNotes.find(item => item.id === storyEdit.dataset.storyEdit);
+          const body = root.prompt('Edit note:', note.body);
+          if (body === null) return;
+          const color = el('[data-story-color]').value;
+          const result = await request(`/entries/${encodeURIComponent(selected)}/annotations/${encodeURIComponent(note.id)}`,
+            'PATCH', { revision: note.revision, body, color });
+          storyNotes = storyNotes.map(item => item.id === result.id ? result : item); render();
+          return 'Annotation updated.';
+        });
+        const storyDelete = event.target.closest('[data-story-delete]');
+        if (storyDelete) void act(async () => {
+          const note = storyNotes.find(item => item.id === storyDelete.dataset.storyDelete);
+          await request(`/entries/${encodeURIComponent(selected)}/annotations/${encodeURIComponent(note.id)}`, 'DELETE', { revision: note.revision });
+          storyNotes = storyNotes.filter(item => item.id !== note.id); render();
+          return 'Annotation deleted.';
+        });
+        if (event.target.closest('[data-story-notes-more]')) void act(async () => {
+          const result = await request(`/entries/${encodeURIComponent(selected)}/annotations?offset=${storyNotesNext}`);
+          storyNotes.push(...result.annotations); storyNotesNext = result.next_offset; render();
+        });
+        if (event.target.closest('[data-commonplace-more]')) void act(async () => { await loadCommonplace(true); render(); });
+        const commonOpen = event.target.closest('[data-commonplace-open]');
+        if (commonOpen) void act(async () => {
+          const note = commonplace.find(item => item.id === commonOpen.dataset.commonplaceOpen && item.source === commonOpen.dataset.source);
+          if (!note) throw new Error('Annotation is unavailable.');
+          if (note.source === 'story') {
+            view = 'all'; await openEntry(note.source_id);
+            if (note.anchor && !note.anchor_stale) {
+              flow?.destroy(); flow = null; flowKey = `story:${note.source_id}`;
+              flowAnchor = { paragraph: note.anchor.paragraph_id, offset: note.anchor.start }; render();
+            }
+          } else {
+            book = await request('/books/' + encodeURIComponent(note.source_id));
+            view = 'books'; selected = null; book.chapter = note.chapter;
+            flow?.destroy(); flow = null; flowKey = `book:${book.id}:${book.chapter}`;
+            flowAnchor = note.anchor && !note.anchor_stale ? { paragraph: note.anchor.paragraph_id, offset: note.anchor.start } : null;
+            render();
+          }
+          if (note.anchor_stale) return 'The original passage changed; its saved anchor is stale.';
+        });
         else music?.stop();
       }
       if (event.target.closest('[data-listen-refresh]')) void act(async () => {
@@ -1593,7 +1804,10 @@
       if (flow && (selected || view === 'books')) {
         const direction = event.key === 'ArrowRight' || event.key === 'PageDown' || (event.key === ' ' && !event.shiftKey) ? 1
           : event.key === 'ArrowLeft' || event.key === 'PageUp' || (event.key === ' ' && event.shiftKey) ? -1 : 0;
-        if (direction) { event.preventDefault(); flow.turn(direction); }
+        if (direction) {
+          event.preventDefault();
+          if (!flow.turn(direction) && direction > 0 && selected && flow.atEnd()) navigate(position.index + 1);
+        }
         return;
       }
       if (view !== 'today' || selected || position.kind !== 'edition') return;
@@ -1614,6 +1828,11 @@
         return;
       } else return;
       if (next !== undefined) { event.preventDefault(); navigate(next); }
+    }, { signal: listeners.signal });
+    root.addEventListener?.('focus', () => {
+      void checkFurtherPosition().catch(error => {
+        if (!listeners.signal.aborted) el('[data-status]').textContent = `Unable to check another session's position: ${error.message}`;
+      });
     }, { signal: listeners.signal });
     const resizeObserver = root.ResizeObserver ? new root.ResizeObserver(() => {
       if (view === 'today' && !selected && (editionWidth !== el('[data-reading]').clientWidth ||

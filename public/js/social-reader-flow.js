@@ -167,6 +167,8 @@
         }, 220);
       },
       progress() { return scrolling ? scrollFraction() : count <= 1 ? 1 : index / (count - 1); },
+      atEnd() { return scrolling ? scrollFraction() >= 0.999 : index === count - 1; },
+      anchor() { return lastAnchor || locate(); },
       cancelPreview,
       reflow,
       destroy() {

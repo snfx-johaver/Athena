@@ -1147,6 +1147,8 @@ async function testReaderNavigation() {
       lineHeight: 1.5, columns: 'one', pageColor: 'paper', mode: 'pages' },
     listen: { trim_silence: false, voice_boost: false, auto_downloads_enabled: false, auto_download_limit: 3, continue_new: false } }, revision: 1 };
     else if (resource === '/entries' || resource === '/edition') result = { entries: rows };
+    else if (/^\/entries\/[^/]+\/annotations$/.test(resource) && options.method === 'GET') result = { annotations: [], next_offset: null };
+    else if (/^\/entries\/[^/]+$/.test(resource) && options.method === 'GET') result = rows.find(row => row.id === resource.split('/')[2]);
     else if (resource === '/books') result = { books: [book] };
     else if (resource === '/books/book') result = book;
     else if (resource === '/podcasts/queue') result = { episodes: podcastQueue, revision: 1 };
