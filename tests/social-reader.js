@@ -1105,7 +1105,7 @@ async function testReaderNavigation() {
     chapters: [0, 1, 2].map(index => ({ title: `Chapter ${index}`, text: `Text ${index}` })) };
   let resize;
   const media = { matches: false, addEventListener(_type, handler) { resize = handler; } };
-  const window = { SNFXAccountScope: 'fixture', getSelection: () => ({ toString: () => selection }), matchMedia: () => media,
+  const window = { SNFXAccountScope: 'fixture', performance: { now: () => now }, getSelection: () => ({ toString: () => selection }), matchMedia: () => media,
     navigator: {}, setTimeout, clearTimeout };
   const player = node('[data-podcast-player]');
   Object.assign(player, { currentTime: 0, duration: 100, readyState: 1, paused: true, ended: false,
@@ -1153,7 +1153,7 @@ async function testReaderNavigation() {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/reader-media.js'), 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-book-tools.js'), 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-library.js'), 'utf8'), context);
-  window.SNFXReaderBookContent = { render() {} };
+  window.SNFXReaderBookContent = { render() {}, showHighlights() {}, clearHighlights() {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader.js'), 'utf8'), context);
   const settle = () => new Promise(resolve => setImmediate(resolve));
   const click = async (attribute, value) => {

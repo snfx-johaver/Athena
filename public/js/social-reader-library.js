@@ -23,10 +23,17 @@
       `<option value="${escape(value)}"${value === selected ? ' selected' : ''}>${escape(label)}</option>`).join('');
     function render() {
       const stats = state.stats;
-      container.innerHTML = `<div class="book-library">
+      const current = state.books.find(book => book.status === 'in_progress');
+      container.innerHTML = `<div class="book-library"><fieldset class="book-library-fields"${state.loading ? ' disabled' : ''}>
         <header class="book-library-intro"><div><span class="reader-eyebrow">YOUR COLLECTION</span>
           <h2>Books for a quieter moment.</h2><p>Your reading, all in one place.</p></div>
           <label class="book-import">Import EPUB <input type="file" data-book-upload accept=".epub,application/epub+zip"></label></header>
+        ${current ? `<section class="book-featured"><div><span class="reader-eyebrow">CONTINUE READING</span>
+          <h3>${escape(current.title)}</h3><p>${escape((current.metadata?.authors || []).join(', ') || (current.metadata?.creators || []).join(', ') || 'Unknown author')}</p>
+          <progress max="1" value="${Number(current.whole_progress) || 0}" aria-label="Book progress"></progress>
+          <p>${Math.round((current.whole_progress || 0) * 100)}% read</p>
+          <button type="button" data-library-continue="${escape(current.id)}">Continue reading</button></div>
+          <div class="book-featured-cover"><span class="book-cover">${cover(current)}</span></div></section>` : ''}
         <div class="book-library-stats">${stats ? `<span><strong>${stats.total}</strong> books</span>
           <span><strong>${stats.in_progress}</strong> reading</span><span><strong>${stats.completed_this_year}</strong> finished in ${stats.year}</span>
           <form data-library-goal><label>Annual goal <input name="goal" type="number" min="0" max="10000" value="${stats.annual_goal}"></label>
@@ -50,7 +57,7 @@
           <span>${Math.round((book.whole_progress || 0) * 100)}% · ${book.status === 'in_progress' ? 'Reading' : book.status === 'completed' ? 'Finished' : 'Unread'}</span>
           <progress max="1" value="${Number(book.whole_progress) || 0}" aria-label="Book progress"></progress></button>`).join('')}</div>
         ${!state.loading && !state.books.length ? '<p class="reader-muted">No books match this view.</p>' : ''}
-        ${state.next !== null ? '<button type="button" data-library-more>Load more books</button>' : ''}</div>`;
+        ${state.next !== null ? '<button type="button" data-library-more>Load more books</button>' : ''}</fieldset></div>`;
     }
     async function refresh(append = false) {
       const token = ++generation;
@@ -103,9 +110,11 @@
     }, { signal: listeners.signal });
     container.addEventListener('click', event => {
       const open = event.target.closest('[data-library-open]');
+      const resume = event.target.closest('[data-library-continue]');
       const rename = event.target.closest('[data-collection-rename]');
       const remove = event.target.closest('[data-collection-delete]');
       if (open) openBook(open.dataset.libraryOpen);
+      if (resume) openBook(resume.dataset.libraryContinue);
       if (event.target.closest('[data-library-more]') && state.next !== null && !state.loading) void refresh(true);
       if (rename || remove) {
         const row = state.collections.find(item => item.id === (rename || remove).dataset[rename ? 'collectionRename' : 'collectionDelete']);

@@ -24,7 +24,7 @@
     let music = null, musicLoading = null;
     let visibleEntries = [], position = { kind: 'page', index: 0, count: 0 };
     let editionLayout = root.SNFXReaderEdition.layout([], 0), editionWidth = 0, editionHeight = 0, editionMetadata = null, undoRead = null;
-    let flow = null, flowKey = '', flowAnchor = null, bookMatches = [];
+    let flow = null, flowKey = '', flowAnchor = null, bookMatches = [], bookPace = null, bookLightSettings = null;
     const reading = { columns: 'auto', font: 'serif', size: 18, line: 1.7, eink: false, theme: 'site', pageColor: 'default', mode: 'pages' };
     let preferenceRevision = null, preferencesAvailable = null;
     const pendingFlowSaves = new Map();
@@ -166,6 +166,12 @@
     async function requireOffline() {
       if (!root.SNFXReaderOffline || await root.SNFXReaderOffline.active() !== accountScope
           || accountScope !== root.SNFXAccountScope) throw new Error('Enable offline reading for this account first.');
+    }
+    async function saveOfflineBook() {
+      await requireOffline();
+      if (!book) throw new Error('Choose a book first.');
+      await root.SNFXReaderOffline.save(accountScope, 'book', book);
+      return 'Book saved for offline reading.';
     }
     async function syncOffline() {
       await requireOffline();
@@ -605,7 +611,7 @@
     }
     function readingFlow(text, content, bookChapter = false) {
       const paragraphs = content?.paragraphs || String(text).split(/\n{2,}/).filter(Boolean).map((value, index) => ({ id: String(index), text: value }));
-      return `<div class="reader-flow-settings"><label>Theme <select data-flow-theme>
+      return `${bookChapter ? '<details class="book-appearance"><summary>Reading appearance</summary>' : ''}<div class="reader-flow-settings"><label>Theme <select data-flow-theme>
         ${['site', 'light', 'dark', 'eink'].map(value => `<option value="${value}"${reading.theme === value ? ' selected' : ''}>${value === 'site' ? 'Site' : value === 'eink' ? 'E-ink' : value[0].toUpperCase() + value.slice(1)}</option>`).join('')}</select></label>
         <label>Layout <select data-flow-mode><option value="pages"${reading.mode === 'pages' ? ' selected' : ''}>Pages</option>
         <option value="scroll"${reading.mode === 'scroll' ? ' selected' : ''}>Scroll</option></select></label>
@@ -620,12 +626,38 @@
         <label>Page <select data-flow-color>${['default', 'paper', 'sepia', 'sage', 'dusk', 'slate', 'black'].map(value =>
           `<option value="${value}"${reading.pageColor === value ? ' selected' : ''}>${value[0].toUpperCase() + value.slice(1)}</option>`).join('')}</select></label>
         <label>Size <input type="range" min="12" max="36" value="${reading.size}" data-flow-size></label>
-        <label>Line height <input type="range" min="1" max="3" step=".1" value="${reading.line}" data-flow-line></label></div>
+        <label>Line height <input type="range" min="1" max="3" step=".1" value="${reading.line}" data-flow-line></label></div>${bookChapter ? '</details>' : ''}
         <div class="reader-flow-viewport" data-flow-viewport tabindex="0" aria-label="Reading text" data-mode="${reading.mode}" data-columns="${reading.columns}" data-font="${reading.font}"
           data-color="${reading.pageColor}" style="--flow-size:${reading.size}px;--flow-line:${reading.line}"><div class="reader-flow-content" data-flow-content>
           ${bookChapter ? '' : paragraphs.map(paragraph => `<p data-paragraph="${escape(paragraph.id)}">${escape(paragraph.text)}</p>`).join('')}</div></div>
         <div class="reader-flow-footer"><button type="button" data-flow-turn="-1">Previous page</button>
         <span data-flow-label aria-live="polite"></span><span data-flow-remaining></span><button type="button" data-flow-turn="1">Next page</button></div>`;
+    }
+    function bookWords(chapter) {
+      const paragraphs = chapter.reading_content?.paragraphs || [];
+      const rootParagraph = paragraphs.find(item => item.id === 'epub:0');
+      return (rootParagraph ? rootParagraph.text : paragraphs.map(item => item.text).join(' '))
+        .trim().split(/\s+/).filter(Boolean).length;
+    }
+    function updateBookPace(target, chapter, fraction) {
+      const now = root.performance.now();
+      if (!bookPace || bookPace.id !== target.id || bookPace.chapter !== chapter) {
+        bookPace = { id: target.id, chapter, fraction, at: now, words: 0, seconds: 0 };
+        return;
+      }
+      const seconds = (now - bookPace.at) / 1000;
+      if (fraction > bookPace.fraction && seconds > 0 && seconds <= 900) {
+        bookPace.words += bookWords(target.chapters[chapter]) * (fraction - bookPace.fraction);
+        bookPace.seconds += seconds;
+      }
+      bookPace.fraction = fraction;
+      bookPace.at = now;
+      const output = el('[data-book-pace]');
+      if (!output || bookPace.seconds < 30 || bookPace.words < 20) return;
+      const rate = bookPace.words * 60 / bookPace.seconds;
+      const chapterLeft = bookWords(target.chapters[chapter]) * (1 - fraction);
+      const bookLeft = chapterLeft + target.chapters.slice(chapter + 1).reduce((sum, item) => sum + bookWords(item), 0);
+      output.textContent = `At your current pace: about ${Math.max(1, Math.ceil(chapterLeft / rate))} min left in this chapter · ${Math.max(1, Math.ceil(bookLeft / rate))} min in this book`;
     }
     function renderEdition(at = page) {
       const current = editionLayout.pages[at];
@@ -754,7 +786,7 @@
         ${readingFlow(book.chapters[book.chapter].text, book.chapters[book.chapter].reading_content, true)}</div>
         <label class="reader-progress">Chapter progress <input type="range" min="0" max="100" step="1"
           value="${Math.round(book.progress * 100)}" data-book-progress></label>
-        <p class="reader-muted">Book progress: ${Math.round((book.whole_progress || 0) * 100)}%</p>` : '';
+        <p class="reader-muted">Book progress: <span data-book-whole-progress>${Math.round((book.whole_progress || 0) * 100)}%</span> · <span data-book-pace>Reading pace needs more time.</span></p>` : '';
       for (const button of host.querySelectorAll('[data-view]')) {
         button.setAttribute('aria-current', button.dataset.view === view ? 'page' : 'false');
       }
@@ -815,11 +847,13 @@
       if (readingBooks && book) {
         try {
           root.SNFXReaderBookContent.render(el('[data-book-chapter] [data-flow-content]'), book.chapters[book.chapter], book);
+          root.SNFXReaderBookContent.showHighlights(el('[data-book-chapter] [data-flow-content]'), book);
         } catch (error) {
           bookContentValid = false;
+          root.SNFXReaderBookContent.clearHighlights();
           el('[data-status]').textContent = error.message;
         }
-      }
+      } else root.SNFXReaderBookContent.clearHighlights();
       const viewport = readingBooks ? el('[data-book-chapter] [data-flow-viewport]') : el('[data-story] [data-flow-viewport]');
       if (nextFlowKey && viewport && bookContentValid && root.ResizeObserver && root.requestAnimationFrame && root.SNFXReaderFlow) {
         const content = readingBooks ? book.chapters[book.chapter].reading_content : story.reading_content;
@@ -828,11 +862,15 @@
           ? { paragraph: stored.paragraph_id, offset: stored.offset } : null;
         const initial = flowAnchor || storedAnchor || { fraction: readingBooks ? book.progress : story.progress || 0 };
         const targetBook = readingBooks ? book : null, targetChapter = targetBook?.chapter;
+        if (targetBook && (!bookPace || bookPace.id !== targetBook.id || bookPace.chapter !== targetChapter)) {
+          updateBookPace(targetBook, targetChapter, targetBook.progress);
+        }
         flow = root.SNFXReaderFlow.create(viewport, initial, ({ fraction, anchor }) => {
           if (stored && !content) { el('[data-status]').textContent = 'Exact saved position is unavailable; progress was not overwritten.'; return; }
           if (content?.revision && !anchor && content.paragraphs.some(paragraph => paragraph.text.length)) { el('[data-status]').textContent = 'Reading position could not be located; progress was not overwritten.'; return; }
           const position = anchor && content?.revision
             ? { paragraph_id: anchor.paragraph, offset: anchor.offset, content_revision: content.revision } : undefined;
+          if (targetBook) updateBookPace(targetBook, targetChapter, fraction);
           if (targetBook) queueFlowSave(`book:${targetBook.id}:${targetChapter}`, async () => {
             if (targetBook.chapter !== targetChapter) throw new Error('Chapter changed before reading progress could be saved.');
             const result = await request('/books/' + encodeURIComponent(targetBook.id) + '/progress', 'POST',
@@ -840,7 +878,10 @@
             Object.assign(targetBook, result);
             const listed = books.find(row => row.id === targetBook.id);
             if (listed) Object.assign(listed, { chapter: targetBook.chapter, progress: targetBook.progress, revision: targetBook.revision });
-            if (book === targetBook) el('[data-book-progress]').value = String(Math.round(fraction * 100));
+            if (book === targetBook) {
+              el('[data-book-progress]').value = String(Math.round(fraction * 100));
+              el('[data-book-whole-progress]').textContent = `${Math.round(result.whole_progress * 100)}%`;
+            }
           });
           else if (story) queueFlowSave(`story:${story.id}`, async () => {
             const result = await request('/entries/' + encodeURIComponent(story.id) + '/state', 'POST',
@@ -915,8 +956,11 @@
     }
     async function saveBookProgress(chapter, progress, position) {
       const chapterChanged = chapter !== book.chapter;
+      const previousChapter = book.chapter;
       if (flow) { flow.destroy(); flow = null; }
+      pendingFlowSaves.delete(`book:${book.id}:${previousChapter}`);
       flowAnchor = null;
+      bookPace = null;
       const result = await request('/books/' + encodeURIComponent(book.id) + '/progress', 'POST',
         { chapter, progress, revision: book.revision, ...(position ? { position } : {}) });
       Object.assign(book, result);
@@ -927,7 +971,7 @@
       render();
       if (chapterChanged) el('[data-books]').scrollTop = 0;
     }
-    async function jumpBook(chapter, position, fragment) {
+    async function jumpBook(chapter, position, fragment, progress) {
       if (!Number.isInteger(chapter) || chapter < 0 || chapter >= book.chapters.length) throw new Error('Chapter is unavailable.');
       const content = book.chapters[chapter].reading_content;
       if (fragment) {
@@ -937,7 +981,17 @@
         if (!position) throw new Error('This chapter fragment is unavailable.');
       }
       if (position && position.content_revision !== content.revision) throw new Error('This position is stale. Reload the book.');
-      await saveBookProgress(chapter, 0, position || undefined);
+      if (position && progress === undefined) {
+        const all = content.paragraphs;
+        const rootParagraph = all.find(paragraph => paragraph.id === 'epub:0');
+        const paragraphs = rootParagraph ? [rootParagraph] : all;
+        const index = paragraphs.findIndex(paragraph => paragraph.id === position.paragraph_id);
+        const total = paragraphs.reduce((sum, paragraph) => sum + paragraph.text.length, 0);
+        if (index >= 0 && total) {
+          progress = (paragraphs.slice(0, index).reduce((sum, paragraph) => sum + paragraph.text.length, 0) + position.offset) / total;
+        }
+      }
+      await saveBookProgress(chapter, Math.max(0, Math.min(1, progress ?? 0)), position || undefined);
     }
     function updateEntry(id, changes) {
       for (const entry of [...entries, ...edition]) if (entry.id === id) Object.assign(entry, changes);
@@ -1483,12 +1537,7 @@
         await root.SNFXReaderOffline.save(accountScope, 'story', { ...story, content: story.full_content || story.content });
         return 'Story saved for offline reading.';
       });
-      if (event.target.closest('[data-offline-book]')) void act(async () => {
-        await requireOffline();
-        if (!book) throw new Error('Choose a book first.');
-        await root.SNFXReaderOffline.save(accountScope, 'book', book);
-        return 'Book saved for offline reading.';
-      });
+      if (event.target.closest('[data-offline-book]')) void act(saveOfflineBook);
       if (viewButton) {
         view = viewButton.dataset.view; page = 0; selected = null; aiResult = null; render();
         if (view === 'books') void bookLibrary.refresh();
@@ -1524,7 +1573,21 @@
         render();
       });
       if (event.target.closest('[data-books-back]')) {
-        stopSpeech(); book = null; bookMatches = []; render(); void bookLibrary.refresh();
+        stopSpeech(); book = null; bookMatches = []; render(); el('[data-books]').scrollTop = 0; void bookLibrary.refresh();
+      }
+      if (event.target.closest('[data-book-lights]') && book) {
+        if (bookLightSettings) {
+          Object.assign(reading, bookLightSettings); bookLightSettings = null;
+        } else {
+          bookLightSettings = { theme: reading.theme, pageColor: reading.pageColor, eink: reading.eink };
+          Object.assign(reading, { theme: 'dark', pageColor: 'black', eink: false });
+        }
+        render();
+        if (preferenceRevision !== null) void act(async () => {
+          const result = await request('/preferences', 'PATCH', { revision: preferenceRevision,
+            changes: { reading: { theme: reading.theme, pageColor: reading.pageColor } } });
+          preferenceRevision = result.revision;
+        });
       }
       const tocButton = event.target.closest('[data-book-toc]');
       const matchButton = event.target.closest('[data-book-match]');
@@ -1555,7 +1618,7 @@
         render();
       });
       if (bookNote && book) {
-        const noteProgress = flow?.progress() ?? book.progress;
+        const noteProgress = book.progress;
         void act(async () => {
           const kind = bookNote.dataset.bookNote;
           let selected = {};
@@ -1574,7 +1637,7 @@
         const note = book.notes.find(item => item.id === openNote.dataset.openNote);
         if (note?.anchor_stale) throw new Error('This annotation position is stale. Reload before navigating.');
         if (note?.anchor) await jumpBook(note.chapter, { paragraph_id: note.anchor.paragraph_id,
-          offset: note.anchor.start, content_revision: note.anchor.content_revision });
+          offset: note.anchor.start, content_revision: note.anchor.content_revision }, null, note.progress);
         else if (note) await saveBookProgress(note.chapter, note.progress);
       });
       const editNote = event.target.closest('[data-edit-note]');
@@ -1768,7 +1831,7 @@
     player.addEventListener('error', () => {
       if (playing && !listeners.signal.aborted) el('[data-status]').textContent = 'Podcast playback failed.';
     }, { signal: listeners.signal });
-    mounted = { host, stop() { stopSpeech(); music?.stop(); player.pause(); releasePodcastResources(); flow?.destroy(); bookLibrary.destroy(); resizeObserver?.disconnect(); clearPreview(); root.clearTimeout(wheelTimer); listeners.abort(); host.replaceChildren(); } };
+    mounted = { host, stop() { stopSpeech(); music?.stop(); player.pause(); releasePodcastResources(); flow?.destroy(); root.SNFXReaderBookContent.clearHighlights(); bookLibrary.destroy(); resizeObserver?.disconnect(); clearPreview(); root.clearTimeout(wheelTimer); listeners.abort(); host.replaceChildren(); } };
     void act(load);
   }
   root.SNFXSocialReader = { mount, stop() { mounted?.stop(); mounted = null; } };

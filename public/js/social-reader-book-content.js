@@ -99,7 +99,7 @@
 
   function fragmentPosition(container, fragment, content) {
     const target = [...container.querySelectorAll('[data-epub-id]')].find(node => node.dataset.epubId === fragment);
-    const paragraph = target?.closest('[data-paragraph]');
+    const paragraph = target?.closest('[data-paragraph="epub:0"]') || target?.closest('[data-paragraph]');
     if (!target || !paragraph) return null;
     const canonical = content.paragraphs.find(item => item.id === paragraph.dataset.paragraph);
     if (!canonical) return null;
@@ -110,5 +110,36 @@
     return { paragraph_id: canonical.id, offset: range.toString().length, content_revision: content.revision };
   }
 
-  root.SNFXReaderBookContent = { render, selection, fragmentPosition };
+  function showHighlights(container, book) {
+    if (!root.CSS?.highlights || !root.Highlight) return;
+    const ranges = [];
+    const content = book.chapters[book.chapter].reading_content;
+    const nodes = [...container.querySelectorAll('[data-paragraph]')];
+    function point(paragraph, offset) {
+      const walker = document.createTreeWalker(paragraph, root.NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (offset <= node.length) return { node, offset };
+        offset -= node.length;
+      }
+      return null;
+    }
+    for (const note of book.notes) {
+      const anchor = note.anchor;
+      if (note.chapter !== book.chapter || note.anchor_stale || !anchor || anchor.start === anchor.end
+          || anchor.content_revision !== content.revision) continue;
+      const paragraph = nodes.find(node => node.dataset.paragraph === anchor.paragraph_id);
+      const canonical = content.paragraphs.find(item => item.id === anchor.paragraph_id);
+      if (!paragraph || !canonical || canonical.text.slice(anchor.start, anchor.end) !== note.quote) continue;
+      const start = point(paragraph, anchor.start), end = point(paragraph, anchor.end);
+      if (!start || !end) continue;
+      const range = document.createRange();
+      range.setStart(start.node, start.offset); range.setEnd(end.node, end.offset); ranges.push(range);
+    }
+    root.CSS.highlights.set('reader-book-highlights', new root.Highlight(...ranges));
+  }
+  function clearHighlights() {
+    root.CSS?.highlights?.delete('reader-book-highlights');
+  }
+  root.SNFXReaderBookContent = { render, selection, fragmentPosition, showHighlights, clearHighlights };
 })(window);

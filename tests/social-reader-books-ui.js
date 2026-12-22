@@ -28,16 +28,18 @@ function zip(entries) {
 }
 
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
-const chapter = `<html><body><h1 id="start">Opening</h1><p>Hello &amp; <em>😀world</em><br/>again.</p><pre>Preformatted
+const chapter = `<html><body><h1 id="start">Opening</h1><p>Hello &amp; <em>😀world</em><br/>again.</p><pre>
+Preformatted
 line &amp; text</pre><p><a href="two.xhtml#part">Next chapter</a><img src="pic.png" alt="Cover"/></p>
 ${Array.from({ length: 60 }, (_, index) => `<p>Passage ${index}: ${'A calm reading sentence. '.repeat(8)}</p>`).join('')}</body></html>`;
 const epub = zip([
   ['META-INF/container.xml', '<container><rootfiles><rootfile full-path="OEBPS/book.opf"/></rootfiles></container>'],
   ['OEBPS/book.opf', `<package><metadata><title>Rich fixture</title><creator>Fixture Author</creator><meta name="cover" content="pic"/></metadata>
     <manifest><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="two.xhtml" media-type="application/xhtml+xml"/>
-    <item id="pic" href="pic.png" media-type="image/png"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>`],
+    <item id="three" href="three.xhtml" media-type="application/xhtml+xml"/><item id="pic" href="pic.png" media-type="image/png"/></manifest><spine><itemref idref="one"/><itemref idref="two"/><itemref idref="three"/></spine></package>`],
   ['OEBPS/one.xhtml', chapter],
   ['OEBPS/two.xhtml', '<html><body><h1 id="part">Second</h1><p>Another chapter.</p></body></html>'],
+  ['OEBPS/three.xhtml', '<html><body><img src="pic.png" alt="Illustration"/></body></html>'],
   ['OEBPS/pic.png', image],
 ]);
 
@@ -92,6 +94,8 @@ async function main() {
       });
       await page.goto(origin + '/fixture');
       await page.locator('[data-view="books"]').first().click();
+      await page.locator(`[data-library-open="${book.id}"]`).waitFor();
+      if (process.argv.includes('--capture')) await page.screenshot({ path: path.join(__dirname, '../.tmp/books-library.png') });
       await page.locator(`[data-library-open="${book.id}"]`).click();
       await page.locator('[data-book-chapter] [data-epub-paragraph="0"]').waitFor();
       const parity = await page.locator('[data-book-chapter] [data-paragraph]').evaluateAll(nodes =>
@@ -100,15 +104,147 @@ async function main() {
       assert.equal(parity.length, expected.length);
       for (const item of parity) assert.equal(item.text, expected.find(row => row.id === item.id).text);
       assert.equal(await page.locator('[data-book-chapter] img').getAttribute('src'), detail.cover_url);
+      if (process.argv.includes('--capture')) await page.screenshot({ path: path.join(__dirname, '../.tmp/books-reading.png') });
+      const failures = await page.evaluate(({ chapter, book }) => {
+        const probe = document.createElement('div'), content = window.SNFXReaderBookContent;
+        const result = [];
+        for (const changed of [
+          { ...chapter, html: chapter.html.replace('Hello', 'Wrong') },
+          { ...chapter, html: chapter.html.replace('<p ', '<p onclick="bad()" ') },
+        ]) {
+          try { content.render(probe, changed, book); result.push(false); }
+          catch { result.push(true); }
+        }
+        return result;
+      }, { chapter: detail.chapters[0], book: detail });
+      assert.deepEqual(failures, [true, true]);
       assert.equal((await db.query('SELECT revision FROM reader_books WHERE id=$1', [book.id])).rows[0].revision, 0);
+      await page.locator('summary').filter({ hasText: 'Bookmarks & notes' }).click();
+      await page.evaluate(() => {
+        const node = document.querySelector('[data-book-chapter] em').firstChild;
+        const range = document.createRange();
+        range.setStart(node, 0); range.setEnd(node, node.length);
+        const selected = window.getSelection(); selected.removeAllRanges(); selected.addRange(range);
+      });
+      const savedNote = page.waitForResponse(result => result.url().endsWith(`/books/${book.id}/notes`) && result.request().method() === 'POST');
+      await page.locator('[data-book-note="highlight"]').click();
+      assert.equal((await savedNote).status(), 201);
+      const note = (await db.query('SELECT quote, anchor FROM reader_book_notes WHERE book_id=$1', [book.id])).rows[0];
+      assert.equal(note.quote, '😀world');
+      assert.equal(note.anchor.paragraph_id, 'epub:0');
+      assert.equal(detail.chapters[0].reading_content.paragraphs.find(item => item.id === note.anchor.paragraph_id)
+        .text.slice(note.anchor.start, note.anchor.end), note.quote);
+      assert.equal(await page.evaluate(() => CSS.highlights.get('reader-book-highlights')?.size), 1);
+      await page.locator('summary').filter({ hasText: 'Bookmarks & notes' }).click();
+      page.once('dialog', dialog => dialog.accept('A reminder'));
+      const edited = page.waitForResponse(result => result.url().includes('/notes/') && result.request().method() === 'PATCH');
+      await page.locator('[data-edit-note]').click();
+      assert.equal((await edited).status(), 200);
+      assert.equal((await db.query('SELECT body FROM reader_book_notes WHERE book_id=$1', [book.id])).rows[0].body, 'A reminder');
+      await page.locator('summary').filter({ hasText: 'Bookmarks & notes' }).click();
+      const removed = page.waitForResponse(result => result.url().includes('/notes/') && result.request().method() === 'DELETE');
+      await page.locator('[data-delete-note]').click();
+      assert.equal((await removed).status(), 200);
+      assert.equal(Number((await db.query('SELECT COUNT(*) AS count FROM reader_book_notes WHERE book_id=$1', [book.id])).rows[0].count), 0);
+      assert.equal(await page.evaluate(() => CSS.highlights.get('reader-book-highlights')?.size), 0);
+      await page.evaluate(() => {
+        const now = performance.now.bind(performance);
+        Object.defineProperty(performance, 'now', { configurable: true, value: () => now() + 36000 });
+      });
       await page.locator('[data-book-chapter] [data-flow-turn="1"]').click();
       await page.waitForFunction(() => Number(document.querySelector('[data-book-progress]').value) > 0);
+      await page.getByText('At your current pace:', { exact: false }).waitFor();
       const stored = (await db.query('SELECT reading_position FROM reader_books WHERE id=$1', [book.id])).rows[0].reading_position;
       assert.ok(stored.paragraph_id && stored.content_revision);
       await page.locator('[data-books-back]').click();
       await page.locator(`[data-library-open="${book.id}"]`).click();
       await page.waitForSelector('[data-book-chapter] [data-paragraph]');
       assert.deepEqual((await db.query('SELECT reading_position FROM reader_books WHERE id=$1', [book.id])).rows[0].reading_position, stored);
+      await page.setViewportSize({ width: 820, height: 900 });
+      await page.locator('.book-appearance summary').click();
+      const columns = page.waitForResponse(result => result.url().endsWith('/preferences') && result.request().method() === 'PATCH');
+      await page.locator('[data-flow-columns]').selectOption('one');
+      assert.equal((await columns).status(), 200);
+      assert.deepEqual((await db.query('SELECT reading_position FROM reader_books WHERE id=$1', [book.id])).rows[0].reading_position, stored);
+      const dark = page.waitForResponse(result => result.url().endsWith('/preferences') && result.request().method() === 'PATCH');
+      await page.locator('[data-book-lights]').click();
+      assert.equal((await dark).status(), 200);
+      assert.equal(await page.locator('[data-book-chapter] [data-flow-viewport]').getAttribute('data-color'), 'black');
+      await page.locator('summary').filter({ hasText: 'Search this book' }).click();
+      await page.locator('[data-book-search] input').fill('Another chapter');
+      await page.locator('[data-book-search] button').click();
+      const jumped = page.waitForResponse(result => result.url().endsWith(`/books/${book.id}/progress`));
+      await page.locator('[data-book-match="0"]').click();
+      assert.equal((await jumped).status(), 200);
+      assert.equal((await db.query('SELECT chapter FROM reader_books WHERE id=$1', [book.id])).rows[0].chapter, 1);
+      await page.locator('summary').filter({ hasText: 'Contents' }).click();
+      const tocJump = page.waitForResponse(result => result.url().endsWith(`/books/${book.id}/progress`));
+      await page.locator('[data-book-toc="0"]').click();
+      assert.equal((await tocJump).status(), 200);
+      const fragmentJump = page.waitForResponse(result => result.url().endsWith(`/books/${book.id}/progress`));
+      await page.locator('[data-epub-chapter="1"]').evaluate(node => node.click());
+      assert.equal((await fragmentJump).status(), 200);
+      const fragmentPosition = (await db.query('SELECT chapter, reading_position FROM reader_books WHERE id=$1', [book.id])).rows[0];
+      assert.equal(fragmentPosition.chapter, 1);
+      assert.ok(fragmentPosition.reading_position.paragraph_id);
+      const next = page.waitForResponse(result => result.url().endsWith(`/books/${book.id}/progress`));
+      await page.locator('[data-book-next]').click();
+      assert.equal((await next).status(), 200);
+      await page.locator('[data-book-chapter] img').waitFor();
+      assert.equal(await page.locator('[data-book-chapter] [data-epub-paragraph="0"]').textContent(), '');
+      await page.locator('summary').filter({ hasText: 'Book details' }).click();
+      await page.locator('[data-book-metadata] input[name="title"]').fill('Edited fixture');
+      await page.locator('[data-book-metadata] textarea[name="authors"]').fill('New Author');
+      await page.locator('[data-book-metadata] input[name="series"]').fill('A series');
+      const savedMetadata = page.waitForResponse(result => result.url().endsWith(`/books/${book.id}`) && result.request().method() === 'PATCH');
+      await page.locator('[data-book-metadata] button').click();
+      assert.equal((await savedMetadata).status(), 200);
+      assert.equal((await db.query('SELECT title FROM reader_books WHERE id=$1', [book.id])).rows[0].title, 'Edited fixture');
+      await db.query('UPDATE reader_books SET revision=revision+1 WHERE id=$1', [book.id]);
+      await page.locator('summary').filter({ hasText: 'Book details' }).click();
+      await page.locator('[data-book-metadata] input[name="title"]').fill('Stale edit');
+      const conflict = page.waitForResponse(result => result.url().endsWith(`/books/${book.id}`) && result.request().method() === 'PATCH');
+      await page.locator('[data-book-metadata] button').click();
+      assert.equal((await conflict).status(), 409);
+      await page.getByText('Book changed on another device. Reload before saving.').waitFor();
+      await page.locator('[data-books-back]').click();
+      await page.locator('summary').filter({ hasText: 'Manage collections' }).click();
+      await page.locator('[data-collection-create] input').fill('Favorites');
+      const created = page.waitForResponse(result => result.url().endsWith('/books/collections') && result.request().method() === 'POST');
+      await page.locator('[data-collection-create] button').click();
+      assert.equal((await created).status(), 201);
+      await page.locator(`[data-library-open="${book.id}"]`).click();
+      await page.locator('summary').filter({ hasText: 'Book details' }).click();
+      const member = page.waitForResponse(result => result.url().endsWith('/books') && result.request().method() === 'POST');
+      await page.locator('[data-book-collection]').check();
+      assert.equal((await member).status(), 200);
+      assert.equal(Number((await db.query('SELECT COUNT(*) AS count FROM reader_book_collection_items WHERE book_id=$1', [book.id])).rows[0].count), 1);
+      await page.locator('[data-books-back]').click();
+      await page.locator('[data-library-goal] input').fill('12');
+      const goal = page.waitForResponse(result => result.url().endsWith('/preferences') && result.request().method() === 'PATCH');
+      await page.locator('[data-library-goal] button').click();
+      assert.equal((await goal).status(), 200);
+      assert.equal((await db.query('SELECT preferences FROM reader_preferences WHERE user_id=$1', [user])).rows[0].preferences.books.annual_goal, 12);
+      for (let index = 0; index < 25; index++) {
+        await db.query(`INSERT INTO reader_books (user_id,title,chapters) VALUES ($1,$2,$3::jsonb)`,
+          [user, `Shelf book ${index}`, JSON.stringify([{ title: 'Chapter', text: 'Plain text.' }])]);
+      }
+      await page.locator('[data-view="books"]').first().click();
+      await page.locator('[data-library-more]').click();
+      await page.waitForFunction(() => document.querySelectorAll('[data-library-open]').length === 26);
+      assert.equal(await page.locator('[data-library-open]').count(), 26);
+      await page.locator('[data-library-filters] input[name="search"]').fill('Edited fixture');
+      await page.locator('[data-library-filters] button').click();
+      await page.waitForFunction(() => document.querySelectorAll('[data-library-open]').length === 1);
+      assert.equal(await page.locator('[data-library-open] strong').textContent(), 'Edited fixture');
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.ok(await page.locator('[data-library-open]').first().isVisible());
+      if (process.argv.includes('--capture')) await page.screenshot({ path: path.join(__dirname, '../.tmp/books-mobile.png') });
+      await page.locator('[data-library-filters] input[name="search"]').fill('Shelf book 0');
+      await page.locator('[data-library-filters] button').click();
+      await page.waitForFunction(() => document.querySelector('[data-library-open] strong')?.textContent === 'Shelf book 0');
+      await page.locator('[data-library-open]').first().click();
+      await page.getByText('Plain text.', { exact: true }).waitFor();
       assert.deepEqual(external, []);
       assert.deepEqual(errors, []);
     }
