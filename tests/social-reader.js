@@ -253,8 +253,9 @@ async function main() {
     getUser: async session => ({ id: session.username === 'alice' ? alice : bob }) }));
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}/social/api/reader`;
-  const request = (path, method = 'GET', body, csrf = true) => fetch(base + path, { method,
-    headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': 'test' } : {}) },
+  const request = (path, method = 'GET', body, csrf = true, operation) => fetch(base + path, { method,
+    headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': 'test' } : {}),
+      ...(operation ? { 'X-Reader-Operation': operation } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}) });
   try {
     identity = null;
@@ -729,6 +730,46 @@ async function main() {
       [historicalCompleteId])).rows[0].completed_at, null, 'legacy completion has no fabricated timestamp');
     assert.equal((await (await request(`/books/stats?year=${statsYear}`)).json()).completed_this_year, 1,
       'annual totals include only real completion timestamps');
+    const receiptBookId = (await db.query(`INSERT INTO reader_books (user_id, title, chapters)
+      VALUES ($1, 'Receipt test', '[{"title":"Text","text":"Hello reader"}]'::jsonb) RETURNING id`, [alice])).rows[0].id;
+    const progressOperation = '11111111-2222-4333-8444-555555555555';
+    const progressBody = { chapter: 0, progress: 0.4, revision: 0 };
+    const progressPath = `/books/${receiptBookId}/progress`;
+    const savedReceipt = await request(progressPath, 'POST', progressBody, true, progressOperation);
+    assert.equal(savedReceipt.status, 200);
+    const progressReceipt = await savedReceipt.json();
+    for (let retry = 0; retry < 2; retry++) {
+      const replay = await request(progressPath, 'POST', progressBody, true, progressOperation);
+      assert.equal(replay.status, 200);
+      assert.deepEqual(await replay.json(), progressReceipt);
+    }
+    assert.equal((await request(progressPath, 'POST', { ...progressBody, progress: 0.6 }, true, progressOperation)).status, 409);
+    assert.equal((await (await request(`/books/${receiptBookId}`)).json()).revision, 1);
+    const noteReceiptId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const createOperation = '55555555-2222-4333-8444-555555555555';
+    const createBody = { id: noteReceiptId, chapter: 0, progress: 0.4, quote: 'Hello' };
+    assert.equal((await request(`/books/${receiptBookId}/notes`, 'POST',
+      createBody, true, createOperation)).status, 201);
+    const notePath = `/books/${receiptBookId}/notes/${noteReceiptId}`;
+    const editOperation = '22222222-2222-4333-8444-555555555555';
+    const editBody = { revision: 0, body: 'Saved edit' };
+    assert.equal((await request(notePath, 'PATCH', editBody, true, editOperation)).status, 200);
+    assert.equal((await request(notePath, 'PATCH', editBody, true, editOperation)).status, 200);
+    assert.equal((await request(notePath, 'PATCH', { ...editBody, body: 'Other' }, true, editOperation)).status, 409);
+    const deleteOperation = '33333333-2222-4333-8444-555555555555';
+    assert.equal((await request(notePath, 'DELETE', { revision: 1 }, true, deleteOperation)).status, 200);
+    assert.equal((await request(notePath, 'DELETE', { revision: 1 }, true, deleteOperation)).status, 200);
+    assert.equal((await request(notePath, 'DELETE', { revision: 1 }, true, deleteOperation)).status, 200);
+    assert.equal((await request(`/books/${receiptBookId}/notes`, 'POST', createBody, true, createOperation)).status, 201);
+    assert.equal((await request(notePath)).status, 404, 'create replay does not resurrect a deleted annotation');
+    identity = 'bob';
+    assert.equal((await request(progressPath, 'POST', progressBody, true, progressOperation)).status, 404);
+    assert.equal((await request(notePath, 'DELETE', { revision: 1 }, true, deleteOperation)).status, 404);
+    identity = 'alice';
+    const failedOperation = '44444444-2222-4333-8444-555555555555';
+    assert.equal((await request(progressPath, 'POST', { ...progressBody, revision: 0 }, true, failedOperation)).status, 409);
+    assert.equal((await request(progressPath, 'POST', { ...progressBody, revision: 1 }, true, failedOperation)).status, 200,
+      'failed operations roll back their receipt');
     assert.equal((await request(`/books/${richBook.id}/assets/${richParsed.cover}`)).status, 200);
     const coverResponse = await request(`/books/${richBook.id}/assets/${richParsed.cover}`);
     assert.equal(coverResponse.headers.get('content-type'), 'image/png');

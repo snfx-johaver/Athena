@@ -6,6 +6,7 @@ const sanitize = require('sanitize-html');
 const { convert } = require('html-to-text');
 const { MAX_ARCHIVE_BYTES, parseEpub } = require('./readerEpub');
 const { readingContent, validPosition, positionState } = require('./readerContent');
+const { withReaderReceipt } = require('./readerReceipt');
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const assetIdPattern = /^[0-9a-f]{64}$/;
@@ -595,17 +596,15 @@ function createReaderLibraryRouter({ getPool, getUser }) {
   }));
 
   router.post('/books/:id/progress', handle(async (req, res) => {
-    const { chapter, progress, revision, position, device } = req.body || {};
-    if (!uuid.test(req.params.id) || !Number.isInteger(chapter) || chapter < 0
-        || typeof progress !== 'number' || !Number.isFinite(progress) || progress < 0 || progress > 1
-        || !Number.isInteger(revision) || revision < 0
-        || device !== undefined && (typeof device !== 'string' || device.length > 80)) {
-      throw failure(400, 'Invalid book progress.');
-    }
     const user = await getUser(req.session);
-    const client = await getPool().connect();
-    try {
-      await client.query('BEGIN');
+    const result = await withReaderReceipt({ pool: getPool(), userId: user.id, req }, async client => {
+      const { chapter, progress, revision, position, device } = req.body || {};
+      if (!uuid.test(req.params.id) || !Number.isInteger(chapter) || chapter < 0
+          || typeof progress !== 'number' || !Number.isFinite(progress) || progress < 0 || progress > 1
+          || !Number.isInteger(revision) || revision < 0
+          || device !== undefined && (typeof device !== 'string' || device.length > 80)) {
+        throw failure(400, 'Invalid book progress.');
+      }
       const book = await requireBook(client, req.params.id, user.id, true);
       if (chapter >= book.chapters.length) throw failure(400, 'Invalid book chapter.');
       if (revision !== book.revision) throw failure(409, 'Book progress changed on another device. Reload before saving.');
@@ -618,13 +617,12 @@ function createReaderLibraryRouter({ getPool, getUser }) {
       }
       if (chapter === 0 && progress === 0 && position === undefined
           && book.chapter === 0 && book.progress === 0 && !book.position) {
-        await client.query('COMMIT');
-        return res.json({
+        return { status: 200, body: {
           chapter: book.chapter, progress: book.progress, revision: book.revision,
           updated_at: book.updated_at, position: book.position, position_device: book.position_device,
           completed_at: book.completed_at, whole_progress: wholeProgress(book.chapter, book.progress, book.chapters.length),
           status: bookStatus(book),
-        });
+        } };
       }
       const saved = await client.query(`UPDATE reader_books SET chapter = $3, progress = $4, revision = revision + 1,
         updated_at = NOW(), reading_position = $5::jsonb, position_device = $6,
@@ -637,15 +635,12 @@ function createReaderLibraryRouter({ getPool, getUser }) {
       [book.id, user.id, chapter, progress, position === undefined ? null : JSON.stringify({
         paragraph_id: position.paragraph_id, offset: position.offset, content_revision: position.content_revision,
       }), device || '']);
-      await client.query('COMMIT');
       const row = saved.rows[0];
-      res.json({ ...row, whole_progress: wholeProgress(row.chapter, row.progress, book.chapters.length), status: bookStatus({
+      return { status: 200, body: { ...row, whole_progress: wholeProgress(row.chapter, row.progress, book.chapters.length), status: bookStatus({
         ...book, chapter: row.chapter, progress: row.progress, completed_at: row.completed_at,
-      }) });
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally { client.release(); }
+      }) } };
+    });
+    res.status(result.status).json(result.body);
   }));
 
   router.get('/books/:id/notes', handle(async (req, res) => {
@@ -671,94 +666,103 @@ function createReaderLibraryRouter({ getPool, getUser }) {
   }));
 
   router.post('/books/:id/notes', handle(async (req, res) => {
-    const { chapter, progress = 0, id } = req.body || {};
-    if (!uuid.test(req.params.id) || !Number.isInteger(chapter) || chapter < 0
-        || typeof progress !== 'number' || !Number.isFinite(progress) || progress < 0 || progress > 1
-        || id !== undefined && !uuid.test(id)) throw failure(400, 'Invalid book annotation.');
     const user = await getUser(req.session);
-    const book = await ownedBook(getPool(), req.params.id, user.id);
-    if (!book) throw failure(404, 'Book not found.');
-    const content = contentAt(book.chapters, chapter);
-    if (!content) throw failure(400, 'Invalid book chapter.');
-    const annotation = normalizeAnnotation(req.body, content, book.chapters[chapter].text);
-    const noteId = id || randomUUID();
-    const inserted = await getPool().query(`INSERT INTO reader_book_notes
-        (id, book_id, chapter, progress, quote, annotation_kind, body, anchor)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-      ON CONFLICT (id) DO NOTHING
-      RETURNING id, chapter, progress, quote, annotation_kind AS kind, body, anchor, revision, created_at`,
-    [noteId, book.id, chapter, progress, annotation.quote, annotation.kind, annotation.body,
-      annotation.anchor ? JSON.stringify(annotation.anchor) : null]);
-    if (inserted.rows.length) return res.status(201).json({ ...inserted.rows[0], anchor_stale: false });
-    const existing = await getPool().query(`SELECT n.id, n.chapter, n.progress, n.quote, n.annotation_kind AS kind,
-        n.body, n.anchor, n.revision, n.created_at
-      FROM reader_book_notes n JOIN reader_books b ON b.id = n.book_id
-      WHERE n.id = $1 AND n.book_id = $2 AND b.user_id = $3`,
-    [noteId, book.id, user.id]);
-    const row = existing.rows[0];
-    if (!row || row.chapter !== chapter || Math.abs(row.progress - progress) > 0.000001
-        || row.quote !== annotation.quote || row.kind !== annotation.kind || row.body !== annotation.body
-        || !sameAnchor(row.anchor, annotation.anchor)) {
-      throw failure(409, 'Book annotation ID is already in use.');
-    }
-    res.json(safeNote(row, book.chapters));
+    const result = await withReaderReceipt({ pool: getPool(), userId: user.id, req }, async client => {
+      const { chapter, progress = 0, id } = req.body || {};
+      if (!uuid.test(req.params.id) || !Number.isInteger(chapter) || chapter < 0
+          || typeof progress !== 'number' || !Number.isFinite(progress) || progress < 0 || progress > 1
+          || id !== undefined && !uuid.test(id)) throw failure(400, 'Invalid book annotation.');
+      const book = await ownedBook(client, req.params.id, user.id);
+      if (!book) throw failure(404, 'Book not found.');
+      const content = contentAt(book.chapters, chapter);
+      if (!content) throw failure(400, 'Invalid book chapter.');
+      const annotation = normalizeAnnotation(req.body, content, book.chapters[chapter].text);
+      const noteId = id || randomUUID();
+      const inserted = await client.query(`INSERT INTO reader_book_notes
+          (id, book_id, chapter, progress, quote, annotation_kind, body, anchor)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+        ON CONFLICT (id) DO NOTHING
+        RETURNING id, chapter, progress, quote, annotation_kind AS kind, body, anchor, revision, created_at`,
+      [noteId, book.id, chapter, progress, annotation.quote, annotation.kind, annotation.body,
+        annotation.anchor ? JSON.stringify(annotation.anchor) : null]);
+      if (inserted.rows.length) return { status: 201, body: { ...inserted.rows[0], anchor_stale: false } };
+      const existing = await client.query(`SELECT n.id, n.chapter, n.progress, n.quote, n.annotation_kind AS kind,
+          n.body, n.anchor, n.revision, n.created_at
+        FROM reader_book_notes n JOIN reader_books b ON b.id = n.book_id
+        WHERE n.id = $1 AND n.book_id = $2 AND b.user_id = $3`,
+      [noteId, book.id, user.id]);
+      const row = existing.rows[0];
+      if (!row || row.chapter !== chapter || Math.abs(row.progress - progress) > 0.000001
+          || row.quote !== annotation.quote || row.kind !== annotation.kind || row.body !== annotation.body
+          || !sameAnchor(row.anchor, annotation.anchor)) {
+        throw failure(409, 'Book annotation ID is already in use.');
+      }
+      return { status: 200, body: safeNote(row, book.chapters) };
+    });
+    res.status(result.status).json(result.body);
   }));
 
   router.patch('/books/:id/notes/:noteId', handle(async (req, res) => {
-    if (!uuid.test(req.params.id) || !uuid.test(req.params.noteId) || !isObject(req.body)
-        || !Number.isInteger(req.body.revision) || req.body.revision < 0) {
-      throw failure(400, 'Invalid book annotation update.');
-    }
     const user = await getUser(req.session);
-    const book = await ownedBook(getPool(), req.params.id, user.id);
-    if (!book) throw failure(404, 'Book not found.');
-    const found = await getPool().query(`SELECT id, chapter, progress, quote, annotation_kind AS kind,
-        body, anchor, revision, created_at FROM reader_book_notes WHERE id = $1 AND book_id = $2`,
-    [req.params.noteId, book.id]);
-    const old = found.rows[0];
-    if (!old) throw failure(404, 'Book annotation not found.');
-    if (old.revision !== req.body.revision) throw failure(409, 'Book annotation changed on another device. Reload before saving.');
-    const allowed = ['kind', 'body', 'quote', 'anchor'];
-    if (!allowed.some(key => Object.hasOwn(req.body, key))
-        || Object.keys(req.body).some(key => !allowed.includes(key) && key !== 'revision')) {
-      throw failure(400, 'Invalid book annotation fields.');
-    }
-    const content = contentAt(book.chapters, old.chapter);
-    const anchorInput = Object.hasOwn(req.body, 'anchor')
-      ? req.body.anchor : old.anchor;
-    const normalized = normalizeAnnotation({
-      kind: req.body.kind === undefined ? old.kind : req.body.kind,
-      body: req.body.body === undefined ? old.body : req.body.body,
-      quote: req.body.quote === undefined ? old.quote : req.body.quote,
-      anchor: anchorInput,
-    }, content, book.chapters[old.chapter].text);
-    const updated = await getPool().query(`UPDATE reader_book_notes SET quote = $4, annotation_kind = $5,
-        body = $6, anchor = $7::jsonb, revision = revision + 1
-      WHERE id = $1 AND book_id = $2 AND revision = $3
-      RETURNING id, chapter, progress, quote, annotation_kind AS kind, body, anchor, revision, created_at`,
-    [old.id, book.id, old.revision, normalized.quote, normalized.kind, normalized.body,
-      normalized.anchor ? JSON.stringify(normalized.anchor) : null]);
-    if (!updated.rows.length) throw failure(409, 'Book annotation changed on another device. Reload before saving.');
-    res.json(safeNote(updated.rows[0], book.chapters));
+    const result = await withReaderReceipt({ pool: getPool(), userId: user.id, req }, async client => {
+      if (!uuid.test(req.params.id) || !uuid.test(req.params.noteId) || !isObject(req.body)
+          || !Number.isInteger(req.body.revision) || req.body.revision < 0) {
+        throw failure(400, 'Invalid book annotation update.');
+      }
+      const book = await ownedBook(client, req.params.id, user.id);
+      if (!book) throw failure(404, 'Book not found.');
+      const found = await client.query(`SELECT id, chapter, progress, quote, annotation_kind AS kind,
+          body, anchor, revision, created_at FROM reader_book_notes WHERE id = $1 AND book_id = $2`,
+      [req.params.noteId, book.id]);
+      const old = found.rows[0];
+      if (!old) throw failure(404, 'Book annotation not found.');
+      if (old.revision !== req.body.revision) throw failure(409, 'Book annotation changed on another device. Reload before saving.');
+      const allowed = ['kind', 'body', 'quote', 'anchor'];
+      if (!allowed.some(key => Object.hasOwn(req.body, key))
+          || Object.keys(req.body).some(key => !allowed.includes(key) && key !== 'revision')) {
+        throw failure(400, 'Invalid book annotation fields.');
+      }
+      const content = contentAt(book.chapters, old.chapter);
+      const anchorInput = Object.hasOwn(req.body, 'anchor')
+        ? req.body.anchor : old.anchor;
+      const normalized = normalizeAnnotation({
+        kind: req.body.kind === undefined ? old.kind : req.body.kind,
+        body: req.body.body === undefined ? old.body : req.body.body,
+        quote: req.body.quote === undefined ? old.quote : req.body.quote,
+        anchor: anchorInput,
+      }, content, book.chapters[old.chapter].text);
+      const updated = await client.query(`UPDATE reader_book_notes SET quote = $4, annotation_kind = $5,
+          body = $6, anchor = $7::jsonb, revision = revision + 1
+        WHERE id = $1 AND book_id = $2 AND revision = $3
+        RETURNING id, chapter, progress, quote, annotation_kind AS kind, body, anchor, revision, created_at`,
+      [old.id, book.id, old.revision, normalized.quote, normalized.kind, normalized.body,
+        normalized.anchor ? JSON.stringify(normalized.anchor) : null]);
+      if (!updated.rows.length) throw failure(409, 'Book annotation changed on another device. Reload before saving.');
+      return { status: 200, body: safeNote(updated.rows[0], book.chapters) };
+    });
+    res.status(result.status).json(result.body);
   }));
 
   router.delete('/books/:id/notes/:noteId', handle(async (req, res) => {
-    if (!uuid.test(req.params.id) || !uuid.test(req.params.noteId)) throw failure(400, 'Invalid book annotation update.');
     const user = await getUser(req.session);
-    const book = await ownedBook(getPool(), req.params.id, user.id);
-    if (!book) throw failure(404, 'Book not found.');
-    const current = await getPool().query('SELECT revision FROM reader_book_notes WHERE id = $1 AND book_id = $2',
-      [req.params.noteId, req.params.id]);
-    if (!current.rows.length) throw failure(404, 'Book annotation not found.');
-    const revision = req.body?.revision;
-    if (!Number.isInteger(revision) || revision < 0) throw failure(400, 'Invalid book annotation update.');
-    const deleted = await getPool().query(`DELETE FROM reader_book_notes n USING reader_books b
-      WHERE n.id = $1 AND n.book_id = $2 AND b.id = n.book_id AND b.user_id = $3 AND n.revision = $4
-      RETURNING n.id`, [req.params.noteId, req.params.id, user.id, revision]);
-    if (!deleted.rows.length) {
-      throw failure(409, 'Book annotation changed on another device. Reload before deleting.');
-    }
-    res.json({ id: deleted.rows[0].id });
+    const result = await withReaderReceipt({ pool: getPool(), userId: user.id, req }, async client => {
+      if (!uuid.test(req.params.id) || !uuid.test(req.params.noteId)) throw failure(400, 'Invalid book annotation update.');
+      const book = await ownedBook(client, req.params.id, user.id);
+      if (!book) throw failure(404, 'Book not found.');
+      const current = await client.query('SELECT revision FROM reader_book_notes WHERE id = $1 AND book_id = $2',
+        [req.params.noteId, req.params.id]);
+      if (!current.rows.length) throw failure(404, 'Book annotation not found.');
+      const revision = req.body?.revision;
+      if (!Number.isInteger(revision) || revision < 0) throw failure(400, 'Invalid book annotation update.');
+      const deleted = await client.query(`DELETE FROM reader_book_notes n USING reader_books b
+        WHERE n.id = $1 AND n.book_id = $2 AND b.id = n.book_id AND b.user_id = $3 AND n.revision = $4
+        RETURNING n.id`, [req.params.noteId, req.params.id, user.id, revision]);
+      if (!deleted.rows.length) {
+        throw failure(409, 'Book annotation changed on another device. Reload before deleting.');
+      }
+      return { status: 200, body: { id: deleted.rows[0].id } };
+    });
+    res.status(result.status).json(result.body);
   }));
 
   router.delete('/books/:id', handle(async (req, res) => {
