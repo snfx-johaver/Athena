@@ -422,6 +422,10 @@ async function main() {
       { entries: batch.entries.map(({ id, revision }) => ({ id, revision })), read: true })).json();
     assert.ok(unchangedBatch.entries.every(row => row.revision === 1), 'no-op actions do not rewrite rows');
     assert.deepEqual((await (await request('/entries/read-batch/undo', 'POST', { token: unchangedBatch.undo.token })).json()).entries, []);
+    const otherReceipt = (await db.query(`INSERT INTO reader_read_receipts (user_id, changes, expires_at, receipt_kind)
+      VALUES ($1, '[]'::jsonb, NOW() + INTERVAL '1 hour', 'saved') RETURNING id`, [alice])).rows[0].id;
+    assert.equal((await request('/entries/read-batch/undo', 'POST', { token: otherReceipt })).status, 404);
+    assert.equal((await db.query('SELECT consumed_at FROM reader_read_receipts WHERE id = $1', [otherReceipt])).rows[0].consumed_at, null);
     identity = 'bob';
     assert.equal((await request('/entries/read-batch/undo', 'POST', { token: batch.undo.token })).status, 404);
     assert.equal((await request('/entries/read-batch', 'POST', { entries: batchItems, read: true })).status, 409);
