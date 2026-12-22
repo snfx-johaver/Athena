@@ -8,6 +8,47 @@ const { PGlite } = require('@electric-sql/pglite');
 const { socialSchemaSection } = require('../migrate/socialSchema');
 const { createReaderRouter } = require('../social/reader');
 
+async function keyboardMenuCase(page) {
+  await page.locator('[data-edition-count]').waitFor();
+  await page.locator('[data-today-menu] > summary').click();
+  await page.locator('[data-today-group="history"] > summary').click();
+  const beforeMenu = await page.locator('[data-edition-count]').textContent();
+  await page.locator('[data-reading]').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.locator('[data-edition-count]').textContent(), beforeMenu,
+    'visible edition menus inhibit page shortcuts');
+  await page.locator('[data-today-menu] > summary').click();
+  const hiddenDetails = await page.locator('[data-today-group="history"]').evaluate(node => ({
+    open: node.open, ancestorOpen: node.closest('[data-today-menu]').open, rects: node.getClientRects().length,
+  }));
+  assert.equal(hiddenDetails.open, true);
+  assert.equal(hiddenDetails.ancestorOpen, false);
+  assert.ok(hiddenDetails.rects > 0, 'control: Edge reports a rectangle for the hidden nested details');
+  await page.evaluate(() => {
+    const menu = document.createElement('div');
+    menu.id = 'fixture-visible-menu'; menu.setAttribute('role', 'menu'); menu.textContent = 'Visible menu';
+    document.querySelector('[data-reading]').append(menu);
+  });
+  await page.locator('[data-reading]').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.locator('[data-edition-count]').textContent(), beforeMenu,
+    'a visible ARIA menu inhibits page shortcuts');
+  await page.evaluate(() => {
+    document.querySelector('#fixture-visible-menu').remove();
+    const dialog = document.createElement('dialog');
+    dialog.id = 'fixture-open-dialog'; dialog.textContent = 'Open dialog'; document.body.append(dialog); dialog.show();
+  });
+  await page.locator('[data-reading]').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.locator('[data-edition-count]').textContent(), beforeMenu,
+    'a visible dialog inhibits page shortcuts');
+  await page.evaluate(() => document.querySelector('#fixture-open-dialog').remove());
+  await page.locator('[data-reading]').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.notEqual(await page.locator('[data-edition-count]').textContent(), beforeMenu,
+    'a nested open details under a closed menu must not inhibit page shortcuts');
+}
+
 function zip(entries) {
   const local = [], central = [];
   let offset = 0;
@@ -94,6 +135,12 @@ async function main() {
         return route.continue();
       });
       await page.goto(origin + '/fixture');
+      await keyboardMenuCase(page);
+      if (process.argv.includes('--keyboard-only')) {
+        assert.deepEqual(errors, []);
+        console.log('Reader nested-menu keyboard fixture passed');
+        return;
+      }
       await page.locator('[data-view="books"]').first().click();
       await page.locator(`[data-library-open="${book.id}"]`).waitFor();
       if (process.argv.includes('--capture')) await page.screenshot({ path: path.join(__dirname, '../.tmp/books-library.png') });

@@ -1834,11 +1834,22 @@
     el('[data-edition-sheet]').addEventListener('close', () => {
       el('[data-edition-sheet-choices]').innerHTML = '';
     }, { signal: listeners.signal });
+    function visibleMenu(menu) {
+      if (!menu.getClientRects().length) return false;
+      for (let parent = menu.parentElement; parent;) {
+        const closed = parent.closest('details:not([open])');
+        if (!closed) break;
+        const summary = [...closed.children].find(child => child.localName === 'summary');
+        if (!summary?.contains(menu)) return false;
+        parent = closed.parentElement;
+      }
+      return true;
+    }
     document.addEventListener('keydown', event => {
       if (busy || !host.contains(event.target) || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
           event.target.closest?.('input, textarea, select, button, a, audio, video, [contenteditable], [role="dialog"]') ||
           [...document.querySelectorAll('dialog[open], [role="menu"]:not([hidden]), details[open]:not([data-reader-menu])')]
-            .some(menu => menu.getClientRects().length) ||
+            .some(visibleMenu) ||
           (mobile?.matches && el('[data-reader-menu]').open)) return;
       if (flow && (selected || view === 'books')) {
         const direction = event.key === 'ArrowRight' || event.key === 'PageDown' || (event.key === ' ' && !event.shiftKey) ? 1
