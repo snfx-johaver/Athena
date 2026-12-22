@@ -195,7 +195,7 @@
     "n3": "^2.13.12",
     "nodemailer": "10.6.1",
     "otpauth": "^9.6.0",
-    "parse5": "7.3.0",
+    "parse5": "8.1.1",
     "pg": "^8.23.1",
     "pngjs": "^7.0.0",
     "qrcode": "^1.5.4",
@@ -208,6 +208,9 @@
   },
   "overrides": {
     "cross-spawn": "https://codeload.github.com/moxystudio/node-cross-spawn/tar.gz/9bfd202a902078177b7e80d5eed4514ee6efc2d0",
+    "htmlparser2": {
+      "domutils": "4.1.2"
+    },
     "@openclaw/gateway-client": {
       "ws": "^8.23.0"
     }
