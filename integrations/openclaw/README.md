@@ -457,6 +457,13 @@ loads personal playlists by default, with saved albums and separate catalogue
 search. Slider changes apply on release (or keyboard change), with device
 readback rather than a separate commit button.
 
+Social Reader's Listen view embeds these same controls, including Sonos targets.
+Its read-only `queue` operation runs `spogo queue show` using that same OAuth
+configuration, showing Spotify's account-wide up-next items separately from
+Reader feed episodes and Sonos queues. Refresh the installed external `snfx-media`
+extension when adding this operation; neither OpenClaw core nor credentials change.
+Older extensions or queue read failures display an explicit unavailable state.
+
 Connect-to-Connect transfer resumes the active Spotify session on the selected
 device. Transfer involving Sonos moves only the current Spotify track/episode,
 then pauses the source after target readback confirms playback. It does not move

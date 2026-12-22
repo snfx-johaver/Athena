@@ -6,6 +6,7 @@ const net = require('node:net');
 const TYPES = ['track', 'album', 'artist', 'playlist', 'episode', 'show'];
 const ACTIONS = ['play', 'pause', 'next', 'previous', 'volume', 'mute', 'transfer'];
 const SEARCH_LIMIT = 10;
+const QUEUE_LIMIT = 100;
 const MAX_ARTWORK_BYTES = 192 * 1024;
 function validArtwork(value) {
   if (typeof value !== 'string' || value.length > MAX_ARTWORK_BYTES * 4 / 3 + 32) return false;
@@ -48,12 +49,14 @@ const fail = message => { throw new Error(message); };
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 function validateRequest(input) {
   if (!object(input) || !['sonos', 'spotify'].includes(input.provider)
-      || !['snapshot', 'search', 'library', 'control'].includes(input.operation)) fail('Invalid music request');
+      || !['snapshot', 'search', 'library', 'queue', 'control'].includes(input.operation)) fail('Invalid music request');
   const keys = input.operation === 'search' ? ['provider', 'operation', 'type', 'query', 'offset']
     : input.operation === 'library' ? ['provider', 'operation', 'type', 'offset']
     : input.operation === 'control' ? ['provider', 'operation', 'action', 'deviceId', 'sourceDeviceId', 'uri', 'value']
+      : input.operation === 'queue' ? ['provider', 'operation']
       : ['provider', 'operation', 'deviceId'];
   if (Object.keys(input).some(key => !keys.includes(key))) fail('Invalid music request');
+  if (input.operation === 'queue' && input.provider !== 'spotify') fail('Invalid Spotify queue request');
   for (const id of [input.deviceId, input.sourceDeviceId]) {
     if (id !== undefined && (typeof id !== 'string'
         || !/^(?:(?:sonos|cast):)?[a-zA-Z0-9_-]{1,128}$/.test(id))) fail('Invalid music device');
@@ -134,6 +137,23 @@ function projectSearch(raw, input) {
     detail: Array.isArray(item.artists) ? item.artists.map(text).join(', ').slice(0, 300)
       : text(item.owner || item.publisher) })),
     nextOffset: next < raw.total && next <= 1000 ? next : null };
+}
+function projectQueue(raw) {
+  // spogo also emits null for unavailable playback; it cannot prove an empty queue.
+  if (!object(raw) || !Array.isArray(raw.queue) || raw.queue.length > QUEUE_LIMIT) {
+    fail('Invalid Spotify queue response');
+  }
+  const item = value => {
+    const match = /^spotify:(track|episode):[a-zA-Z0-9]{22}$/.exec(value?.uri || '');
+    if (!object(value) || !match || typeof value.name !== 'string' || !value.name.trim()) {
+      fail('Invalid Spotify queue item');
+    }
+    return { type: match[1], uri: value.uri, name: text(value.name),
+      detail: text(value.show || value.publisher || (Array.isArray(value.artists)
+        ? value.artists.filter(artist => typeof artist === 'string').join(', ') : '')) };
+  };
+  return { currentlyPlaying: raw.currently_playing == null ? null : item(raw.currently_playing),
+    items: raw.queue.map(item), checkedAt: new Date().toISOString() };
 }
 function projectStatus(provider, raw, deviceId) {
   if (!object(raw)) fail('Invalid music status response');
@@ -267,6 +287,8 @@ function createMediaClient({ speakers = () => [], castDevices = () => [], defaul
         return { provider: input.provider, operation: input.operation,
           ...projectSearch({ ...raw, type: input.type, offset: input.offset ?? 0 }, input) };
       }
+      if (input.operation === 'queue') return { provider: input.provider, operation: input.operation,
+        ...projectQueue(await command(['queue', 'show'])) };
       const preferred = defaultSpeakerId();
       if (preferred && !configured.some(item => item.id === preferred)) fail('Default Sonos speaker is not configured');
       const selectedId = input.deviceId || (isSpotify && preferred ? 'sonos:' + preferred
@@ -424,4 +446,4 @@ function createMediaClient({ speakers = () => [], castDevices = () => [], defaul
   return { execute };
 }
 module.exports = { createMediaClient, validateRequest, validateSpeakers, validateCastDevices, spotifyDevices, projectSearch, projectStatus, SEARCH_LIMIT,
-  validArtwork, artworkUrl, MAX_ARTWORK_BYTES, currentSpotifyUri };
+  validArtwork, artworkUrl, MAX_ARTWORK_BYTES, currentSpotifyUri, QUEUE_LIMIT };

@@ -48,6 +48,19 @@
 .reader-ai p { color: var(--reader-muted); font-size: max(var(--site-min-font-size), .8rem); }
 .reader-stage [hidden] { display: none; }
 .reader-stage [data-listen] form { display: flex; flex-wrap: wrap; gap: 10px; margin: 20px 0; }
+.reader-music {
+  --text: var(--reader-ink);
+  --border: var(--reader-line);
+  --card-bg: #fff;
+  --accent: var(--reader-coral);
+  margin-bottom: 28px;
+}
+.reader-music .frost-media-widget { padding: 18px; border: 1px solid var(--reader-line); border-radius: 14px; }
+.reader-music .frost-cc-title { margin: 0 0 18px; font: 600 1.4rem Georgia, serif; }
+.reader-music .frost-media-queue h5 { margin: 14px 0 8px; font: 600 1.1rem Georgia, serif; }
+.reader-music .frost-media-results { padding: 0; list-style: none; }
+.reader-music .frost-media-result strong, .reader-music .frost-media-result span { white-space: normal; overflow-wrap: anywhere; }
+.reader-music .frost-media-content .frost-media-search { display: grid; }
 .reader-spotify-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--reader-line); }
 .reader-spotify-item p { color: var(--reader-muted); font-size: max(var(--site-min-font-size), .8rem); }
 .reader-story iframe { width: 100%; aspect-ratio: 16 / 9; margin: 18px 0; border: 0; }

@@ -37,8 +37,20 @@ account and may be unrelated; no new embedding service or index is provisioned.
 If the configured embedding service cannot generate vectors, the action
 reports an error instead of substituting another model.
 
-Listen searches shows and episodes through Athena's existing Spotify integration
-and sends explicit playback requests to a selected device. Spotify RSS
+Listen reuses the music widget's existing Spotify, Sonos LAN and configured Cast
+device selection, now-playing display, transport, volume, mute and transfer controls.
+It opens with episode search selected, while retaining podcast/music search and
+the existing personal music library. **Refresh listening** reloads the Reader feed
+queue, playback, devices and Spotify's account-wide **Up next** queue; music state
+also refreshes while Listen is open. Spotify's queue is separate from the Reader
+feed episode queue and from a Sonos speaker's own queue. Transferring the current
+item to Sonos does not transfer Spotify's queue or playback position.
+Queue failures are shown explicitly rather than displayed as an empty queue.
+An absent/null Spotify queue is also unavailable, not proof that saved episodes
+or another device's queue are empty.
+The installed `snfx-media` extension must include the `queue` operation and its
+existing `spogo` must support `queue show`; no new credentials are required.
+Playback changes still require explicit user controls. Spotify RSS
 discovery and Spotify offline downloads are not available. RSS, Atom and JSON
 feed audio enclosures can be queued and played through Athena; audio requests
 are bounded, checked against private-network destinations, and are not stored
