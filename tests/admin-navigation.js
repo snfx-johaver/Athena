@@ -494,13 +494,20 @@ test('Admin icons preserve contextual names, async receipts, handlers and hidden
   function node() {
     const attributes = new Map(), classes = new Set();
     return {
-      dataset: {}, textContent: '', title: '', children: [],
-      classList: { add: (...names) => names.forEach(name => classes.add(name)) },
+      dataset: {}, textContent: '', title: '', children: [], attributes,
+      classList: {
+        add: (...names) => names.forEach(name => classes.add(name)),
+        remove: (...names) => names.forEach(name => classes.delete(name)),
+        contains: name => classes.has(name),
+      },
       getAttribute: name => attributes.get(name) || null,
       setAttribute: (name, value) => attributes.set(name, value),
       append(child) { this.children.push(child); child.parent = this; },
       remove() { this.parent.children = this.parent.children.filter(child => child !== this); },
-      querySelector() { return this.children.find(child => child.icon) || null; },
+      querySelector(selector) {
+        return this.children.find(child => child.icon && (selector === 'svg:not(.admin-action-icon)'
+          ? !child.classList.contains('admin-action-icon') : child.classList.contains('admin-action-icon'))) || null;
+      },
     };
   }
   const context = {
@@ -529,6 +536,57 @@ test('Admin icons preserve contextual names, async receipts, handlers and hidden
   assert.strictEqual(button.getAttribute('aria-label'), 'Saving...');
   assert.strictEqual(button.children.length, 1, 'textContent receipts must restore their icon');
   assert.strictEqual(button.onclick, handler);
+  const actionPath = (label, name = '') => {
+    const action = node();
+    action.textContent = label;
+    if (name) action.setAttribute('aria-label', name);
+    context.decorateAdminAction(action);
+    return action.children[0]?.children[0]?.attributes.get('d');
+  };
+  const editPath = actionPath('Edit');
+  const publishPath = actionPath('Publish');
+  const unpublishPath = actionPath('Unpublish');
+  const moveUpPath = actionPath('Move "A post title" up');
+  const moveDownPath = actionPath('Move "A post title" down');
+  const installPath = actionPath('Install Social');
+  const configurePath = actionPath('Configure Social');
+  const detailsPath = actionPath('Details');
+  const updatePath = actionPath('Update');
+  const enablePath = actionPath('Enable Social');
+  const confirmEnablePath = actionPath('Confirm and enable MFA');
+  assert.notStrictEqual(editPath, publishPath, 'editing and publishing use distinct icons');
+  assert.notStrictEqual(publishPath, unpublishPath, 'publishing and unpublishing use distinct icons');
+  assert.notStrictEqual(moveUpPath, moveDownPath, 'reorder directions use distinct icons');
+  assert.notStrictEqual(installPath, configurePath, 'installing and configuring use distinct icons');
+  assert.notStrictEqual(detailsPath, configurePath, 'details and settings use distinct icons');
+  assert.notStrictEqual(updatePath, enablePath, 'updating and enabling use distinct icons');
+  assert.notStrictEqual(confirmEnablePath, enablePath, 'confirming an action is distinct from enabling it');
+  assert.strictEqual(actionPath('▲', 'Move "New post about downloading" up'), moveUpPath,
+    'post titles cannot override the reorder action');
+  assert.strictEqual(actionPath('▼', 'Move "New post about downloading" down'), moveDownPath);
+  assert.strictEqual(actionPath('Copy LinkedIn text'), actionPath('Copy'),
+    'LinkedIn in the object of a copy action must not select a connection icon');
+  assert.strictEqual(actionPath('Upload image'), actionPath('Upload'),
+    'upload must not be mistaken for download');
+  assert.strictEqual(actionPath('Reload settings'), actionPath('Refresh'));
+  assert.strictEqual(actionPath('Test saved connection'), actionPath('Check'));
+  assert.strictEqual(actionPath('Preview Theme Models'), actionPath('Show'));
+  assert.strictEqual(actionPath('Create access token'), actionPath('Add'));
+  assert.strictEqual(actionPath('Generate new recovery key'), actionPath('Add'));
+  assert.strictEqual(actionPath('Unknown action'), undefined,
+    'unmapped actions retain their visible text instead of receiving a misleading icon');
+  const owned = node();
+  owned.setAttribute('aria-label', 'Configure Social');
+  const ownedIcon = context.document.createElementNS('', 'svg');
+  owned.append(ownedIcon);
+  context.decorateAdminAction(owned);
+  assert.deepStrictEqual(owned.children, [ownedIcon], 'owner-supplied SVG icons are preserved');
+  assert.strictEqual(owned.classList.contains('admin-icon-action'), false);
+  button.textContent = 'Request failed';
+  button.children = [];
+  context.decorateAdminAction(button);
+  assert.strictEqual(button.classList.contains('admin-icon-action'), false,
+    'unmapped async receipts must remain visible after replacing a decorated label');
   const remove = node();
   remove.textContent = 'Remove';
   remove.setAttribute('aria-label', 'Remove selected track');
