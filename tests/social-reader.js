@@ -1168,6 +1168,22 @@ async function testReaderNavigation() {
     return element;
   };
   const host = node('host'), document = node('document');
+  const bodyClasses = new Set();
+  document.body = node('body');
+  document.body.classList = {
+    contains: name => bodyClasses.has(name),
+    toggle(name, force) {
+      const enabled = force === undefined ? !bodyClasses.has(name) : Boolean(force);
+      if (enabled) bodyClasses.add(name); else bodyClasses.delete(name);
+      return enabled;
+    },
+    remove: name => bodyClasses.delete(name),
+  };
+  host.style = {
+    setProperty(name, value) { this[name] = String(value); },
+    getPropertyValue(name) { return this[name] || ''; },
+    removeProperty(name) { const previous = this.getPropertyValue(name); delete this[name]; return previous; },
+  };
   host.querySelector = query => query === 'dialog[open], [role="menu"]:not([hidden]), details[open]:not([data-reader-menu])' ? null : node(query);
   const steps = [-1, 1].map(step => {
     const button = node(`step${step}`);
@@ -1186,8 +1202,19 @@ async function testReaderNavigation() {
     chapters: [0, 1, 2].map(index => ({ title: `Chapter ${index}`, text: `Text ${index}` })) };
   let resize;
   const media = { matches: false, addEventListener(_type, handler) { resize = handler; } };
+  const intersections = [], resizes = [];
   const window = { SNFXAccountScope: 'fixture', performance: { now: () => now }, getSelection: () => ({ toString: () => selection }), matchMedia: () => media,
-    prompt: () => promptValue, confirm: () => true,
+    prompt: () => promptValue, confirm: () => true, innerHeight: 844,
+    IntersectionObserver: class {
+      constructor(callback) { this.callback = callback; this.disconnected = false; intersections.push(this); }
+      observe(target) { this.target = target; }
+      disconnect() { this.disconnected = true; }
+    },
+    ResizeObserver: class {
+      constructor(callback) { this.callback = callback; this.disconnected = false; resizes.push(this); }
+      observe() {}
+      disconnect() { this.disconnected = true; }
+    },
     navigator: {}, setTimeout, clearTimeout,
     addEventListener: (...args) => node('window').addEventListener(...args) };
   const player = node('[data-podcast-player]');
@@ -1510,8 +1537,25 @@ async function testReaderNavigation() {
   assert.ok(calls.some(call => call.url.includes('/books?search=Example')));
   await click('search-book', 'book');
   assert.equal(node('[data-heading]').textContent, 'Books');
+  const frame = node('.reader-frame');
+  frame.offsetHeight = 950;
+  frame.getBoundingClientRect = () => ({ height: 760, bottom: 900 });
+  media.matches = true;
+  assert.equal(intersections[0].target, frame);
+  intersections[0].callback([{ isIntersecting: true }]);
+  assert.equal(document.body.classList.contains('reader-mobile-visible'), true);
+  assert.equal(host.style.getPropertyValue('--reader-viewport-offset'), '70px');
+  assert.equal(host.style.getPropertyValue('--reader-dock-clearance'), '10px');
   document.emit('snfx-auth', document, { detail: { authenticated: false } });
   assert.equal(stopped, true);
+  assert.equal(document.body.classList.contains('reader-mobile-visible'), false);
+  assert.equal(host.style.getPropertyValue('--reader-viewport-offset'), '');
+  assert.equal(host.style.getPropertyValue('--reader-dock-clearance'), '');
+  assert.equal(intersections[0].disconnected, true);
+  assert.ok(resizes.length >= 2 && resizes.every(observer => observer.disconnected));
+  node('window').emit('scroll', window);
+  assert.equal(host.style.getPropertyValue('--reader-viewport-offset'), '', 'unmount removes viewport listeners');
+  media.matches = false;
   const count = calls.length;
   await click('position-step', '1');
   assert.equal(calls.length, count, 'unmount removes navigation handlers');
@@ -1581,7 +1625,15 @@ async function testReaderNavigation() {
   host.emit('touchend', node('[data-entries]'), { touches: [], changedTouches: [{ identifier: 1, clientX: 100, clientY: 220 }] });
   await settle();
   assert.equal(calls.filter(call => call.url.endsWith('/feeds') && call.method === 'POST').length, refreshes + 1);
+  assert.notEqual(intersections[1], intersections[0], 'remount creates a fresh visibility observer');
+  intersections[1].callback([{ isIntersecting: true }]);
+  assert.equal(document.body.classList.contains('reader-mobile-visible'), true);
   document.emit('snfx-auth', document, { detail: { authenticated: false } });
+  assert.equal(document.body.classList.contains('reader-mobile-visible'), false);
+  assert.equal(host.style.getPropertyValue('--reader-viewport-offset'), '');
+  assert.equal(host.style.getPropertyValue('--reader-dock-clearance'), '');
+  assert.ok(intersections.every(observer => observer.disconnected));
+  assert.ok(resizes.every(observer => observer.disconnected));
   const model = window.SNFXReaderEdition;
   const wide = model.layout(rows, 780), narrow = model.layout(rows, 260);
   assert.deepEqual(Array.from(wide.segments, item => item.count), [1, 1, 2, 1]);
