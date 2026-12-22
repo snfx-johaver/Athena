@@ -1,15 +1,15 @@
 'use strict';
 
 const { Queue, Worker } = require('bullmq');
-const { fetchFeed, saveFeed } = require('./reader');
+const { fetchFeed, saveFeed, populateAlwaysArticles } = require('./reader');
 const editions = require('./readerEditions');
 const { sweepStalePodcasts } = require('./readerPodcast');
 
-async function refreshDueFeeds({ pool, fetcher = fetchFeed, active, signal, limit = 20 }) {
+async function refreshDueFeeds({ pool, fetcher = fetchFeed, resourceOpener, active, signal, limit = 20 }) {
   let processed = 0;
   while (processed < limit && active()) {
     const claimed = await pool.query(`UPDATE reader_feeds SET last_attempt_at = NOW()
-      WHERE id = (SELECT id FROM reader_feeds WHERE auto_refresh = true
+      WHERE id = (SELECT id FROM reader_feeds WHERE auto_refresh = true AND source_type = 'feed'
         AND (last_attempt_at IS NULL OR last_attempt_at < NOW() - INTERVAL '1 hour')
         ORDER BY last_attempt_at ASC NULLS FIRST, id FOR UPDATE SKIP LOCKED LIMIT 1)
       RETURNING id, user_id, url, last_attempt_at`);
@@ -19,6 +19,8 @@ async function refreshDueFeeds({ pool, fetcher = fetchFeed, active, signal, limi
       const fetched = await fetcher(feed.url, { signal });
       if (!active()) throw new Error('Reader refresh stopped.');
       await saveFeed(pool, feed.user_id, fetched, { feedId: feed.id, active });
+      await populateAlwaysArticles(pool, feed.user_id, feed.id, fetched.entries.map(entry => entry.key),
+        { resourceOpener, active, signal });
     } catch (error) {
       if (!active()) {
         await pool.query('UPDATE reader_feeds SET last_attempt_at = NULL WHERE id = $1 AND last_attempt_at = $2',

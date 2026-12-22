@@ -55,6 +55,10 @@ CREATE TABLE IF NOT EXISTS reader_entries (
 CREATE INDEX IF NOT EXISTS idx_reader_entries_feed ON reader_entries (feed_id, published_at DESC);
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS folder TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS auto_refresh BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'feed'
+  CHECK (source_type IN ('feed', 'saved'));
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS fulltext_policy TEXT NOT NULL DEFAULT 'on_demand'
+  CHECK (fulltext_policy IN ('rss_only', 'on_demand', 'always'));
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ;
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'article'
@@ -66,6 +70,13 @@ ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS progress REAL NOT NULL DEFAU
   CHECK (progress >= 0 AND progress <= 1);
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS full_content TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS content_rich JSONB;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS full_content_rich JSONB;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS fulltext_error TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS fulltext_attempt_at TIMESTAMPTZ;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS author_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS author_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS discussion_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS media_kind TEXT NOT NULL DEFAULT 'article'
@@ -83,6 +94,21 @@ ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS podcast_state_revision INTEG
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS podcast_new_until TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_reader_entries_podcast_new ON reader_entries (created_at, feed_id) WHERE podcast_state = 'new';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_reader_entries_arrival_seq ON reader_entries (arrival_seq);
+CREATE TABLE IF NOT EXISTS reader_story_annotations (
+  id UUID PRIMARY KEY,
+  entry_id UUID NOT NULL REFERENCES reader_entries(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('bookmark', 'highlight', 'note')),
+  body TEXT NOT NULL DEFAULT '' CHECK (length(body) <= 5000),
+  quote TEXT NOT NULL DEFAULT '' CHECK (length(quote) <= 10000),
+  color TEXT NOT NULL DEFAULT 'yellow',
+  anchor JSONB NOT NULL,
+  creation_hash TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  deleted_at TIMESTAMPTZ
+);
+ALTER TABLE reader_story_annotations ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_reader_story_annotations_entry ON reader_story_annotations (entry_id, created_at DESC, id);
 UPDATE reader_entries SET media_kind = 'audio' WHERE media_kind = 'article' AND audio_url <> '';
 UPDATE reader_entries SET media_kind = 'video' WHERE media_kind = 'article'
   AND url ~* '^https?://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/';
