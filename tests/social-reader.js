@@ -1082,7 +1082,7 @@ function testReaderFlow() {
 
 async function testReaderNavigation() {
   const nodes = new Map(), calls = [];
-  let now = 1000, selection = '', stopped = false, preferencesAvailable = false;
+  let now = 1000, selection = '', stopped = false, preferencesAvailable = false, podcastQueue = [], playCount = 0;
   const node = selector => {
     if (nodes.has(selector)) return nodes.get(selector);
     const handlers = new Map(), attributes = new Map();
@@ -1096,6 +1096,9 @@ async function testReaderNavigation() {
       },
       querySelector: key => node(key), querySelectorAll: () => [],
       replaceChildren() { stopped = true; },
+      removeEventListener(type, handler) {
+        handlers.set(type, (handlers.get(type) || []).filter(entry => entry.handler !== handler));
+      },
       addEventListener(type, handler, options = {}) {
         if (!handlers.has(type)) handlers.set(type, []);
         handlers.get(type).push({ handler, options });
@@ -1128,7 +1131,12 @@ async function testReaderNavigation() {
   let resize;
   const media = { matches: false, addEventListener(_type, handler) { resize = handler; } };
   const window = { SNFXAccountScope: 'fixture', getSelection: () => ({ toString: () => selection }), matchMedia: () => media,
-    setTimeout, clearTimeout };
+    navigator: {}, setTimeout, clearTimeout };
+  const player = node('[data-podcast-player]');
+  Object.assign(player, { currentTime: 0, duration: 100, readyState: 1, paused: true, ended: false,
+    play() { playCount++; this.paused = false; return Promise.resolve(); },
+    pause() { this.paused = true; }, load() {} });
+  const showSettings = { speed: 1.5, skip_intro: 0, skip_outro: 0, trim_silence: '', voice_boost: '', keep_downloads: 'queue' };
   const fetch = async (url, options) => {
     calls.push({ url, ...options });
     const resource = url.replace('/social/api/reader', '');
@@ -1136,11 +1144,24 @@ async function testReaderNavigation() {
     if (resource === '/preferences' && !preferencesAvailable) return { ok: false, status: 404, json: async () => ({ error: 'Not found' }) };
     if (resource === '/feeds') result = { feeds: [], refresh: { available: true } };
     else if (resource === '/preferences') result = { preferences: { reading: { theme: 'dark', font: 'sans', fontSize: 20,
-      lineHeight: 1.5, columns: 'one', pageColor: 'paper', mode: 'pages' } }, revision: 1 };
+      lineHeight: 1.5, columns: 'one', pageColor: 'paper', mode: 'pages' },
+    listen: { trim_silence: false, voice_boost: false, auto_downloads_enabled: false, auto_download_limit: 3, continue_new: false } }, revision: 1 };
     else if (resource === '/entries' || resource === '/edition') result = { entries: rows };
     else if (resource === '/books') result = { books: [book] };
     else if (resource === '/books/book') result = book;
-    else if (resource === '/podcasts/queue') result = { episodes: [] };
+    else if (resource === '/podcasts/queue') result = { episodes: podcastQueue, revision: 1 };
+    else if (resource === '/podcasts/new') result = { episodes: [] };
+    else if (resource === '/podcasts/new/sweep') result = { last_sweep: null };
+    else if (resource.startsWith('/media/shows/')) result = { settings: showSettings };
+    else if (resource.endsWith('/chapters')) result = { available: true, chapters: [{ startTime: 0, title: 'Start' }, { startTime: 35, title: 'Next' }] };
+    else if (resource.endsWith('/transcript')) result = { available: true, segments: [{ t: 12, text: 'Spoken text' }] };
+    else if (resource.endsWith('/audio-progress')) result = { audio_position: JSON.parse(options.body).position, audio_revision: 1 };
+    else if (resource.startsWith('/podcasts/episodes/') && resource.endsWith('/state')) {
+      podcastQueue = podcastQueue.filter(row => !resource.includes(row.id)); result = {};
+    }
+    else if (resource.startsWith('/podcasts/queue/') && options.method === 'DELETE') {
+      podcastQueue = podcastQueue.filter(row => !resource.endsWith(row.id)); result = {};
+    }
     else if (resource.endsWith('/read')) result = { revision: 1 };
     else if (resource.endsWith('/state')) result = { revision: JSON.parse(options.body).revision + 1 };
     else if (resource === '/books/book/progress') {
@@ -1151,11 +1172,12 @@ async function testReaderNavigation() {
   };
   const context = { window, document, fetch, AbortController, URL, performance: { now: () => now } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader-edition.js'), 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/reader-media.js'), 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-reader.js'), 'utf8'), context);
   const settle = () => new Promise(resolve => setImmediate(resolve));
   const click = async (attribute, value) => {
     const target = { dataset: { [attribute.replace(/-([a-z])/g, (_, char) => char.toUpperCase())]: value },
-      closest: query => query === `[data-${attribute}]` ? target : null };
+      closest: query => query.split(',').some(part => part.trim() === `[data-${attribute}]`) ? target : null };
     host.emit('click', target);
     await settle();
   };
@@ -1251,10 +1273,40 @@ async function testReaderNavigation() {
   await click('position-step', '1');
   assert.equal(calls.length, count, 'unmount removes navigation handlers');
   preferencesAvailable = true;
+  rows[0].card = { excerpt: 'Frozen excerpt', image_url: null, minutes: 13 };
+  rows[1].card = { excerpt: 'Frozen second', image_url: '/social/api/reader/entries/story-1/image?edition=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', minutes: 2 };
+  podcastQueue = [{ id: 'episode-1', feed_id: 'feed-1', title: 'First episode', feed_title: 'Show', audio_revision: 0 },
+    { id: 'episode-2', feed_id: 'feed-1', title: 'Second episode', feed_title: 'Show', audio_revision: 0 }];
   window.SNFXSocialReader.mount(host);
   await settle();
+  assert.match(node('[data-entries]').innerHTML, /Frozen excerpt/);
+  assert.doesNotMatch(node('[data-entries]').innerHTML, /\/entries\/story-0\/image/, 'a frozen missing image does not fall back to live artwork');
+  assert.match(node('[data-position]').dataset.remaining, /16 min/, 'remaining time includes frozen card minutes');
+  await click('position-index', '1');
+  assert.match(node('[data-entries]').innerHTML, /\/entries\/story-1\/image\?edition=aaaaaaaa/);
+  await click('position-index', '0');
   await click('entry', 'story-0');
   assert.match(node('[data-story]').innerHTML, /data-font="sans"/, 'preferences load even without edition metadata');
+  assert.match(node('[data-story]').innerHTML, /Feed text/, 'opening a frozen card retains the live article body');
+  await click('podcast-play', 'episode-1');
+  assert.equal(playCount, 1, 'playback starts only after the explicit play action');
+  assert.equal(player.playbackRate, 1.5, 'show playback settings affect the existing audio element');
+  await click('podcast-details', 'episode-1');
+  await click('load-chapters', '');
+  assert.match(node('[data-episode-metadata]').innerHTML, /data-podcast-seek="35"/);
+  await click('podcast-seek', '35');
+  assert.equal(player.currentTime, 35, 'chapter controls seek the playing episode');
+  await click('load-transcript', '');
+  assert.match(node('[data-episode-metadata]').innerHTML, /Spoken text/);
+  await click('podcast-seek', '12');
+  assert.equal(player.currentTime, 12, 'transcript controls seek the playing episode');
+  host.emit('change', { matches: query => query === '[data-sleep]', value: 'episode' });
+  player.currentTime = 100; player.ended = true;
+  player.emit('ended', player);
+  await settle(); await settle();
+  assert.equal(podcastQueue.length, 1, 'episode sleep still removes the finished episode');
+  assert.ok(calls.some(call => call.url.endsWith('/episode-1/audio-progress')), 'episode sleep still saves progress');
+  assert.equal(playCount, 1, 'episode sleep suppresses automatic next playback');
   document.emit('snfx-auth', document, { detail: { authenticated: false } });
   const model = window.SNFXReaderEdition;
   const wide = model.layout(rows, 780), narrow = model.layout(rows, 260);

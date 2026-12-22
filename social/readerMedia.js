@@ -307,6 +307,22 @@ function createReaderMediaRouter({ getPool, getUser, resourceOpener, getTubeQrRe
     if (!result.rows.length) throw failure(404, 'Podcast show not found.');
     res.json({ settings: normalizeShowSettings(result.rows[0]) });
   }));
+  router.get('/download-candidates', handle(async (req, res) => {
+    const user = await getUser(req.session);
+    const result = await getPool().query(`WITH ranked AS (
+      SELECT e.id, e.feed_id, e.published_at, e.created_at,
+        COALESCE(s.keep_downloads, 'latest2') AS keep_downloads,
+        ROW_NUMBER() OVER (PARTITION BY e.feed_id ORDER BY COALESCE(e.published_at, e.created_at) DESC, e.id) AS show_rank,
+        EXISTS (SELECT 1 FROM reader_podcast_queue q WHERE q.user_id = $1 AND q.entry_id = e.id) AS queued
+      FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
+      LEFT JOIN reader_show_media_settings s ON s.feed_id = f.id
+      WHERE f.user_id = $1 AND f.kind <> 'youtube' AND e.media_kind = 'audio' AND e.audio_url <> ''
+    )
+    SELECT id, feed_id, keep_downloads FROM ranked
+    WHERE (keep_downloads = 'latest2' AND show_rank <= 2) OR (keep_downloads = 'queue' AND queued)
+    ORDER BY COALESCE(published_at, created_at) DESC, id LIMIT 3`, [user.id]);
+    res.json({ episodes: result.rows });
+  }));
   router.get('/episodes/:id/metadata', metadataLimiter, handle(async (req, res) => {
     if (!uuid.test(req.params.id)) throw failure(400, 'Invalid podcast episode.');
     const user = await getUser(req.session);

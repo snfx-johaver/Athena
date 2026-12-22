@@ -157,14 +157,19 @@ function richChapter(html, path, chapters, assetsByPath) {
   const wrapped = `<div data-epub-paragraph="0">${clean}</div>`;
   const tree = markupParser.parse(`<root>${wrapped}</root>`);
   const paragraphs = [];
-  function walk(nodes) {
+  function walk(nodes, skipLeadingLineFeed = false) {
     let text = '';
-    for (const node of nodes || []) {
-      if (typeof node['#text'] === 'string') { text += node['#text']; continue; }
+    for (const [index, node] of (nodes || []).entries()) {
+      if (typeof node['#text'] === 'string') {
+        const content = node['#text'];
+        // HTML parsing ignores one LF immediately after a pre start tag.
+        text += skipLeadingLineFeed && index === 0 && content.startsWith('\n') ? content.slice(1) : content;
+        continue;
+      }
       const tag = Object.keys(node).find(key => key !== ':@');
       if (!tag) continue;
       if (tag === 'img' && node[':@']?.['@_data-epub-asset']) hasImages = true;
-      const inner = walk(node[tag]);
+      const inner = walk(node[tag], tag === 'pre');
       const id = node[':@']?.['@_data-epub-paragraph'];
       if (id !== undefined) paragraphs.push({ id: Number(id), text: inner });
       text += inner;

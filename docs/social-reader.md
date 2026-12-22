@@ -445,6 +445,8 @@ Mounted under `/social/api/reader/media`, the router exposes per-show rule reads
 `/episodes/:id/metadata`, checked chapter and transcript reads at
 `/episodes/:id/chapters` and `/episodes/:id/transcript`, and an explicit
 TubeQR video-download availability check at `/watch/download-readiness`.
+`GET /download-candidates` returns up to three owned audio episodes selected
+from show download rules, using stable IDs and never publisher audio URLs.
 Chapter and transcript resources are fetched through the public-resource
 opener with redirect/DNS checks and strict byte limits; private, oversized or
 unreadable responses remain errors rather than empty metadata. When TubeQR is
@@ -495,13 +497,29 @@ feed transaction rather than silently dropping arrivals. Refresh leaves
 existing episode state, queue order and progress unchanged. Merely loading or
 refreshing never starts playback.
 
-The additive browser API is `window.SNFXReaderMedia`. It detects Wi-Fi only
+The Listen view uses `window.SNFXReaderMedia` with its existing audio player.
+Show settings are available from subscribed shows even with an empty queue.
+Chapters, timed transcripts and timestamp links in notes require the mounted media
+router and queue feed IDs. Global defaults require the listen preferences
+namespace; older servers report these capabilities unavailable. Play and
+downloads are explicit. Downloaded audio can be played from the queue while
+Reader is open, including after its audio network route is unavailable.
+Offline storage lists actual byte usage and allows individual media deletion.
+Automatic downloads check show latest-two and queue rules on entering Listen,
+refresh, preference changes and queue changes. All existing audio downloads count
+toward the global limit, and are never deleted automatically. New episodes can be queued,
+dismissed, marked played or skipped; queue ordering uses the server revision.
+If enabled, continuing new episodes starts only after the current queue ends.
+
+The browser helper detects Wi-Fi only
 when the browser positively reports it, applies the fourteen-day New window,
 streams podcast downloads through the existing account-scoped audio route,
 and saves Reader artwork only through its account-scoped image route. Both
 return actual IndexedDB byte receipts. Automatic downloads require
 the caller's explicit opt-in, an unmetered known Wi-Fi connection and a
 remaining slot; unavailable connection information disables automation.
+Automatic and manual downloads are serialized across Reader tabs with browser
+locks; automatic downloads are unavailable if those locks are unavailable.
 `SNFXReaderOffline` adds account-scoped media Blob storage, quota/usage
 receipts, removal and offline Blob URLs. Its default media quota is 512 MiB
 per account scope, adjustable from 0 to 2 GiB; exceeding it preserves existing
@@ -511,7 +529,8 @@ or claim Watch metadata that the configured tools do not return.
 
 The browser helper is additive, not self-loading: the UI integrator must load
 `/reader-offline/storage.js` before `/js/reader-media.js` and update their
-versioned asset references. Visible controls remain a UI integration task.
+versioned asset references. Core mounts the media router and owns the shared
+listening preferences.
 
 `configureAudio` reuses one Web Audio source per element. Reconfiguration
 replaces its previous controls, and `destroy()` resets any gain boost while
