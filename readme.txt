@@ -2244,6 +2244,7 @@ snfx-online/
     social-insights-admin.js  Provider-isolated Admin report settings, failure controls and field help
     social-insights-http.js   Isolated actual-router auth, credential storage and masking controls
     social-reader.js          Feed parsing, guarded fetch and per-user persistence controls
+    social-reader-epub-rich.js Rich EPUB metadata, navigation, sanitization and archive controls
     social-runtime-honesty.js Concurrent user creation and unavailable Social data stay explicit
     social-reconcile.js       Boot reconciler behaviour
     frost-markdown-dos.js     Markdown renderer DoS guards
