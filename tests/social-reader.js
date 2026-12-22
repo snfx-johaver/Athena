@@ -1164,7 +1164,9 @@ async function testReaderNavigation() {
     button.closest = query => query === '[data-position-step]' ? button : null;
     return button;
   });
-  host.querySelectorAll = query => query === '[data-position-step]' ? steps : [];
+  const bulkButtons = [node('bulk-read-button'), node('bulk-undo-button')];
+  host.querySelectorAll = query => query === '[data-position-step]' ? steps
+    : query === '[data-bulk-read], [data-bulk-action], [data-bulk-undo], [data-bulk-other-undo]' ? bulkButtons : [];
   const rows = Array.from({ length: 7 }, (_, index) => ({ id: `story-${index}`, title: `Headline ${index}`,
     content: 'Feed text', feed_title: index < 2 ? 'Shared title' : `Feed ${index}`, feed_url: `https://feed${index}.example/rss`,
     folder: index < 3 ? 'News' : 'Technology',
@@ -1175,7 +1177,8 @@ async function testReaderNavigation() {
   const media = { matches: false, addEventListener(_type, handler) { resize = handler; } };
   const window = { SNFXAccountScope: 'fixture', performance: { now: () => now }, getSelection: () => ({ toString: () => selection }), matchMedia: () => media,
     prompt: () => promptValue, confirm: () => true,
-    navigator: {}, setTimeout, clearTimeout };
+    navigator: {}, setTimeout, clearTimeout,
+    addEventListener: (...args) => node('window').addEventListener(...args) };
   const player = node('[data-podcast-player]');
   Object.assign(player, { currentTime: 0, duration: 100, readyState: 1, paused: true, ended: false,
     play() { playCount++; this.paused = false; return Promise.resolve(); },
@@ -1430,9 +1433,13 @@ async function testReaderNavigation() {
   host.emit('change', { matches: query => query === '[data-select-entry]', dataset: { selectEntry: 'story-0' }, checked: true });
   assert.equal(node('[data-selection-count]').textContent, '1 selected');
   window.navigator.onLine = false;
+  node('window').emit('offline', window);
+  assert.ok(bulkButtons.every(button => button.disabled), 'bulk actions and undo are disabled offline');
   await click('bulk-read', 'true');
   assert.match(node('[data-status]').textContent, /unavailable offline/);
   window.navigator.onLine = true;
+  node('window').emit('online', window);
+  assert.ok(bulkButtons.every(button => !button.disabled), 'bulk actions become available online');
   await click('bulk-read', 'true');
   assert.equal(node('[data-bulk-undo]').hidden, false);
   await click('bulk-undo', '');

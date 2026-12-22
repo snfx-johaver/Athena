@@ -147,6 +147,7 @@
     let pageSize = mobile?.matches ? 1 : PAGE_SIZE;
     const syncMenu = () => {
       el('[data-reader-menu]').open = !mobile?.matches;
+      if (mobile?.matches) el('[data-list-tools]').open = false;
       const size = mobile?.matches ? 1 : PAGE_SIZE;
       if (size === pageSize) return;
       if (!['today', 'all', 'saved'].includes(view)) page = Math.floor(page * pageSize / size);
@@ -722,6 +723,13 @@
         <h2>${escape(current.section.name)}</h2><p>${current.section.entries.length} stories${sources === null ? '' : ` · ${sources} ${sources === 1 ? 'source' : 'sources'}`}${minutes ? ` · about ${minutes} min from available text` : ''}</p></header>
         <div class="reader-section-cards">${current.entries.map((entry, index) => editionCard(entry, current.offset + index)).join('')}</div></div>`;
     }
+    function syncBulkAvailability() {
+      for (const button of host.querySelectorAll('[data-bulk-read], [data-bulk-action], [data-bulk-undo], [data-bulk-other-undo]')) {
+        button.disabled = root.navigator.onLine === false;
+      }
+    }
+    root.addEventListener('online', syncBulkAvailability, { signal: listeners.signal });
+    root.addEventListener('offline', syncBulkAvailability, { signal: listeners.signal });
     function render() {
       if (flow) { flowAnchor = flow.destroy(); flow = null; }
       el('.reader-frame').classList.toggle('reader-eink', reading.eink);
@@ -823,6 +831,7 @@
       el('[data-selection-count]').textContent = `${selectedEntries.size} selected`;
       el('[data-bulk-undo]').hidden = !undoRead;
       el('[data-bulk-other-undo]').hidden = !undoBulk;
+      syncBulkAvailability();
       el('[data-filters] [name="saved"]').disabled = view === 'saved';
       el('[data-result-count]').textContent = entries.length
         ? `${resultOffset + 1}–${resultOffset + entries.length} of ${resultTotal} results`
@@ -893,7 +902,7 @@
       el('[data-entries]').dataset.listLayout = listView ? display.list : '';
       el('[data-entries]').innerHTML = story && !beside ? '' : view === 'today' ? renderEdition() : shown.length ? pageEntries.map((entry, index) =>
         `${listView && (index === 0 || dateLabel(pageEntries[index - 1]) !== dateLabel(entry)) ? `<h4 class="reader-date-group">${escape(dateLabel(entry))}</h4>` : ''}
-        ${listView ? `<div class="reader-list-item">${filteredList ? `<label class="reader-select"><input type="checkbox" data-select-entry="${escape(entry.id)}"${selectedEntries.has(entry.id) ? ' checked' : ''}> Select ${escape(entry.title)}</label>` : ''}` : ''}
+        ${listView ? `<div class="reader-list-item">${filteredList ? `<label class="reader-select"><input type="checkbox" data-select-entry="${escape(entry.id)}"${selectedEntries.has(entry.id) ? ' checked' : ''}><span class="reader-visually-hidden">Select ${escape(entry.title)}</span></label>` : ''}` : ''}
         <button type="button" class="reader-entry reader-headline${!listView && index === 0 && page === 0 ? ' reader-cover' : ''}${entry.id === selected ? ' is-selected' : ''}" data-entry="${escape(entry.id)}">
           ${artwork(entry, index === 0)}<span class="reader-headline-copy"><span class="reader-eyebrow">${escape(entry.feed_title)}${entry.is_read ? '' : ' · New'}</span>
           <strong>${escape(entry.title)}</strong><span class="reader-excerpt">${escape(entry.content.slice(0, 180))}${entry.content.length > 180 ? '...' : ''}</span></span></button>${listView ? '</div>' : ''}`).join('')
@@ -1341,7 +1350,13 @@
           revision: sourceDetails.source_revision, title: form.elements.title.value.trim() || null,
           color: form.elements.color.value.trim(), rules,
         });
-        await load();
+        try {
+          feeds = (await request('/feeds')).feeds;
+          render();
+          await load();
+        } catch (error) {
+          throw new Error(`Source settings were saved, but the list could not be refreshed: ${error.message}`);
+        }
         return 'Source settings saved; rules apply on the next refresh.';
       });
     }, { signal: listeners.signal });
