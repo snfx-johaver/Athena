@@ -527,8 +527,15 @@ async function main() {
     assert.equal(unchanged.progress, 0.5);
     assert.equal((await request(`/feeds/${feed.id}`, 'PATCH', { folder: 'Reading' })).status, 200);
     assert.equal((await request(`/feeds/${feed.id}`, 'PATCH', { autoRefresh: true })).status, 200);
+    assert.equal((await request(`/source-settings/${feed.id}`, 'PATCH', { revision: 0, title: 'Custom source' })).status, 200);
+    assert.equal((await request('/feeds', 'POST', { url: 'https://example.com/feed' })).status, 200);
+    assert.equal((await (await request('/feeds')).json()).feeds.find(row => row.id === feed.id).title, 'Custom source',
+      'explicit refresh retains the custom title');
     assert.equal(await refreshDueFeeds({ pool, active: () => true,
       fetcher: async () => ({ url: 'https://example.com/feed', ...rss }) }), 1);
+    assert.equal((await (await request('/feeds')).json()).feeds.find(row => row.id === feed.id).title, 'Custom source',
+      'worker refresh retains the custom title');
+    assert.equal((await request(`/source-settings/${feed.id}`, 'PATCH', { revision: 1, title: null })).status, 200);
     assert.match((await (await request('/entries?search=publisher')).json()).entries[0].full_content, /Hello from publisher/,
       'feed refresh preserves previously fetched publisher text');
     assert.equal(await refreshDueFeeds({ pool, active: () => true,
@@ -1192,6 +1199,8 @@ async function testReaderNavigation() {
       lineHeight: 1.5, columns: 'one', pageColor: 'paper', mode: 'pages' },
     listen: { trim_silence: false, voice_boost: false, auto_downloads_enabled: false, auto_download_limit: 3, continue_new: false } }, revision: 1 };
     else if (resource === '/entries' || resource === '/edition' || resource === '/edition/refresh') result = { entries: rows };
+    else if (/^\/entries\/[^/]+\/annotations$/.test(resource) && options.method === 'GET') result = { annotations: [], next_offset: null };
+    else if (/^\/entries\/[^/]+$/.test(resource) && options.method === 'GET') result = rows.find(row => row.id === resource.split('/')[2]);
     else if (resource === '/books') result = { books: [book] };
     else if (resource.startsWith('/books?')) result = { books: [book], next_offset: null };
     else if (resource === '/books/collections') result = { collections: [] };
