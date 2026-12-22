@@ -63,7 +63,17 @@ ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'ar
   CHECK (kind IN ('article', 'podcast', 'youtube'));
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS kind_source TEXT NOT NULL DEFAULT 'legacy'
   CHECK (kind_source IN ('auto', 'manual', 'legacy'));
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS publisher_title TEXT NOT NULL DEFAULT '';
+UPDATE reader_feeds SET publisher_title = title WHERE publisher_title = '';
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS title_override TEXT;
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS source_color TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS source_rules JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS source_revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS rules_blocked INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS rules_muted INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS is_saved BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS source_visibility TEXT NOT NULL DEFAULT 'normal'
+  CHECK (source_visibility IN ('normal', 'muted', 'blocked'));
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS progress REAL NOT NULL DEFAULT 0
   CHECK (progress >= 0 AND progress <= 1);
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;
