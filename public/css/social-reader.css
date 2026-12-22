@@ -67,8 +67,8 @@
 .reader-music .frost-media-content .frost-media-search { display: grid; }
 .reader-spotify-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--reader-line); }
 .reader-spotify-item p { color: var(--reader-muted); font-size: max(var(--site-min-font-size), .8rem); }
-.reader-stage [data-podcast-queue] .reader-spotify-item { flex-wrap: wrap; justify-content: flex-start; }
-.reader-stage [data-podcast-queue] .reader-spotify-item > div { flex: 1 1 100%; }
+.reader-stage :is([data-podcast-queue], [data-podcast-new]) .reader-spotify-item { flex-wrap: wrap; justify-content: flex-start; }
+.reader-stage :is([data-podcast-queue], [data-podcast-new]) .reader-spotify-item > div { flex: 1 1 100%; }
 .reader-listen-controls { display: grid; gap: 12px; margin: 18px 0; }
 .reader-listen-controls form { align-items: end; }
 .reader-listen-controls form h4, .reader-listen-controls form p { flex-basis: 100%; margin: 0; }

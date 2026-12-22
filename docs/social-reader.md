@@ -337,7 +337,9 @@ downloads are explicit. Downloaded audio can be played from the queue while
 Reader is open, including after its audio network route is unavailable.
 Offline storage lists actual byte usage and allows individual media deletion.
 Automatic downloads run on listening refresh only for shows configured to keep
-the queue; the latest-two policy and continuing new episodes are not automated.
+the queue; the latest-two policy is not automated. New episodes can be queued,
+dismissed, marked played or skipped; queue ordering uses the server revision.
+If enabled, continuing new episodes starts only after the current queue ends.
 
 The browser helper detects Wi-Fi only
 when the browser positively reports it, applies the fourteen-day New window,

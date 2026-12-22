@@ -778,11 +778,15 @@ async function testReaderNavigation() {
     else if (resource === '/entries' || resource === '/edition') result = { entries: rows };
     else if (resource === '/books') result = { books: [book] };
     else if (resource === '/books/book') result = book;
-    else if (resource === '/podcasts/queue') result = { episodes: podcastQueue };
+    else if (resource === '/podcasts/queue') result = { episodes: podcastQueue, revision: 1 };
+    else if (resource === '/podcasts/new') result = { episodes: [] };
     else if (resource.startsWith('/media/shows/')) result = { settings: showSettings };
     else if (resource.endsWith('/chapters')) result = { available: true, chapters: [{ startTime: 0, title: 'Start' }, { startTime: 35, title: 'Next' }] };
     else if (resource.endsWith('/transcript')) result = { available: true, segments: [{ t: 12, text: 'Spoken text' }] };
     else if (resource.endsWith('/audio-progress')) result = { audio_position: JSON.parse(options.body).position, audio_revision: 1 };
+    else if (resource.startsWith('/podcasts/episodes/') && resource.endsWith('/state')) {
+      podcastQueue = podcastQueue.filter(row => !resource.includes(row.id)); result = {};
+    }
     else if (resource.startsWith('/podcasts/queue/') && options.method === 'DELETE') {
       podcastQueue = podcastQueue.filter(row => !resource.endsWith(row.id)); result = {};
     }

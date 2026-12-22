@@ -19,7 +19,7 @@
     mounted?.stop();
     const listeners = new AbortController();
     const accountScope = root.SNFXAccountScope;
-    let feeds = [], entries = [], edition = [], books = [], episodes = [], book = null, selected = null, busy = false;
+    let feeds = [], entries = [], edition = [], books = [], episodes = [], newEpisodes = null, queueRevision = null, book = null, selected = null, busy = false;
     let view = 'today', page = 0, search = '', watchLater = false, aiResult = null, relatedResult = null, speech = null;
     let music = null, musicLoading = null;
     let visibleEntries = [], position = { kind: 'page', index: 0, count: 0 };
@@ -80,7 +80,7 @@
               <option value="chapter">End of chapter</option><option value="episode">End of episode</option></select></label>
             <button type="button" data-media-usage>Offline storage usage</button><div data-media-list></div>
             <p data-listen-status role="status"></p><div data-podcast-detail-panel></div>
-          </div><div data-podcast-queue></div>
+          </div><h4>New episodes</h4><div data-podcast-new></div><h4>Up next</h4><div data-podcast-queue></div>
           <p>Spotify downloads are not available here.</p></section>
         <section data-books hidden><p>Import an unencrypted EPUB up to 3 MiB. Text is extracted for safe reading; original layout and DRM are not supported.</p>
           <label>Upload EPUB <input type="file" data-book-upload accept=".epub,application/epub+zip"></label>
@@ -274,6 +274,14 @@
       audioSave = next;
       await next;
     }
+    async function refreshPodcastQueue() {
+      const result = await request('/podcasts/queue');
+      episodes = result.episodes;
+      queueRevision = result.revision;
+    }
+    async function refreshNewEpisodes() {
+      newEpisodes = (await request('/podcasts/new')).episodes;
+    }
     function reportAudioError(error) {
       if (!listeners.signal.aborted) el('[data-status]').textContent = error.message || 'Podcast playback failed.';
     }
@@ -325,7 +333,10 @@
       const player = el('[data-podcast-player]'), previous = playing, position = player.currentTime;
       playing = null;
       if (!player.paused) { ignoredPauses++; player.pause(); }
-      if (previous) await saveAudioPosition(previous, position);
+      if (previous) {
+        try { await saveAudioPosition(previous, position); }
+        catch (error) { playing = previous; throw error; }
+      }
       if (listeners.signal.aborted) return;
       releasePodcastResources();
       playing = item;
@@ -373,7 +384,8 @@
         <label><input type="checkbox" name="voice_boost"${listenPreferences.voice_boost ? ' checked' : ''}> Voice boost</label>
         <label><input type="checkbox" name="auto_downloads_enabled"${listenPreferences.auto_downloads_enabled ? ' checked' : ''}> Automatically download queued episodes on unmetered Wi-Fi</label>
         <label>Download limit <input type="number" name="auto_download_limit" min="1" max="3" value="${escape(listenPreferences.auto_download_limit)}" required></label>
-        <p class="reader-muted">Only shows set to keep the queue are downloaded automatically. Continuing new episodes is not yet available.</p>
+        <label><input type="checkbox" name="continue_new"${listenPreferences.continue_new ? ' checked' : ''}> Continue with new episodes after the queue</label>
+        <p class="reader-muted">Only shows set to keep the queue are downloaded automatically.</p>
         <button type="submit">Save listening defaults</button></form>`;
     }
     async function autoDownloadQueue() {
@@ -391,7 +403,7 @@
       const cache = new Map();
       for (const item of episodes) {
         if (listeners.signal.aborted || accountScope !== root.SNFXAccountScope || generation !== podcastGeneration) return;
-        if (!item.feed_id || audioIds.has(item.id)) continue;
+        if (!item.feed_id || item.has_audio === false || audioIds.has(item.id)) continue;
         if (!cache.has(item.feed_id)) {
           cache.set(item.feed_id, (await request('/media/shows/' + encodeURIComponent(item.feed_id) + '/settings')).settings);
         }
@@ -637,15 +649,28 @@
       el('[data-watch-later]').setAttribute('aria-pressed', String(watchLater));
       el('[data-podcast-queue]').innerHTML = episodes.length ? episodes.map(item =>
         `<div class="reader-spotify-item"><div><strong>${escape(item.title)}</strong><p>${escape(item.feed_title)}</p></div>
+          ${item.has_audio === false ? '<span>Audio unavailable</span>' : `
           <button type="button" data-podcast-play="${escape(item.id)}">Play</button>
           <button type="button" data-podcast-offline-play="${escape(item.id)}">Play offline</button>
           <button type="button" data-podcast-details="${escape(item.id)}">Details</button>
-          <button type="button" data-podcast-download="${escape(item.id)}">Download audio</button>
+          <button type="button" data-podcast-download="${escape(item.id)}">Download audio</button>`}
           ${item.has_image ? `<button type="button" data-artwork-download="${escape(item.id)}">Download artwork</button>` : ''}
           <button type="button" data-podcast-delete-download="${escape(item.id)}">Delete audio download</button>
           <button type="button" data-artwork-delete-download="${escape(item.id)}">Delete artwork download</button>
+          <button type="button" data-queue-move="-1" data-id="${escape(item.id)}" aria-label="Move ${escape(item.title)} up">Move up</button>
+          <button type="button" data-queue-move="1" data-id="${escape(item.id)}" aria-label="Move ${escape(item.title)} down">Move down</button>
+          <button type="button" data-episode-state="played" data-id="${escape(item.id)}">Mark played</button>
+          <button type="button" data-episode-state="skipped" data-id="${escape(item.id)}">Skip</button>
           <button type="button" data-podcast-remove="${escape(item.id)}">Remove</button></div>`).join('')
         : '<p class="reader-muted">No podcast episodes queued.</p>';
+      el('[data-podcast-new]').innerHTML = newEpisodes === null ? '<p class="reader-muted">New episodes are unavailable on this server.</p>'
+        : newEpisodes.length ? newEpisodes.map(item =>
+        `<div class="reader-spotify-item"><div><strong>${escape(item.title)}</strong><p>${escape(item.feed_title)}</p></div>
+          <button type="button" data-podcast-enqueue="${escape(item.id)}">Add to queue</button>
+          <button type="button" data-episode-state="library" data-id="${escape(item.id)}">Dismiss</button>
+          <button type="button" data-episode-state="played" data-id="${escape(item.id)}">Mark played</button>
+          <button type="button" data-episode-state="skipped" data-id="${escape(item.id)}">Skip</button></div>`).join('')
+        : '<p class="reader-muted">No new episodes.</p>';
       el('[data-book-list]').innerHTML = books.length ? books.map(row =>
         `<button type="button" class="reader-entry${book?.id === row.id ? ' is-selected' : ''}" data-open-book="${escape(row.id)}">
           <strong>${escape(row.title)}</strong><span>Chapter ${row.chapter + 1}</span></button>`).join('')
@@ -785,9 +810,10 @@
       else { page = index; render(); el('[data-reading]').scrollTop = 0; }
     }
     async function load() {
-      const [feedResult, entryResult, editionResult, bookResult, podcastResult] = await Promise.all([
+      const [feedResult, entryResult, editionResult, bookResult, podcastResult, newResult] = await Promise.all([
         request('/feeds'), request('/entries' + (search ? '?search=' + encodeURIComponent(search) : '')),
-        request('/edition'), request('/books'), request('/podcasts/queue')]);
+        request('/edition'), request('/books'), request('/podcasts/queue'),
+        request('/podcasts/new').catch(error => { if (error.status === 404) return null; throw error; })]);
       feeds = feedResult.feeds; entries = entryResult.entries; edition = editionResult.entries; books = bookResult.books;
       editionMetadata = editionResult.edition || null;
       if (preferencesAvailable === null) {
@@ -805,6 +831,8 @@
         }
       }
       episodes = podcastResult.episodes;
+      queueRevision = podcastResult.revision;
+      newEpisodes = newResult?.episodes || null;
       renderListenPreferences();
       el('[data-refresh-status]').textContent = feedResult.refresh?.available ? ''
         : feedResult.refresh?.error || 'Automatic refresh is unavailable.';
@@ -1087,7 +1115,7 @@
           if (preferenceRevision === null || !listenPreferences) throw new Error('Global listening preferences are unavailable.');
           const listen = { trim_silence: form.elements.trim_silence.checked, voice_boost: form.elements.voice_boost.checked,
             auto_downloads_enabled: form.elements.auto_downloads_enabled.checked,
-            auto_download_limit: Number(form.elements.auto_download_limit.value), continue_new: listenPreferences.continue_new };
+            auto_download_limit: Number(form.elements.auto_download_limit.value), continue_new: form.elements.continue_new.checked };
           const result = await request('/preferences', 'PATCH', { revision: preferenceRevision, changes: { listen } });
           if (!result.preferences?.listen) throw new Error('The server did not confirm listening preferences.');
           preferenceRevision = result.revision;
@@ -1114,6 +1142,8 @@
       const enqueue = event.target.closest('[data-podcast-enqueue]');
       const podcastPlay = event.target.closest('[data-podcast-play]');
       const podcastRemove = event.target.closest('[data-podcast-remove]');
+      const queueMove = event.target.closest('[data-queue-move]');
+      const episodeState = event.target.closest('[data-episode-state]');
       const offlinePlay = event.target.closest('[data-podcast-offline-play]');
       const podcastDetails = event.target.closest('[data-podcast-details]');
       const downloadAudio = event.target.closest('[data-podcast-download]');
@@ -1152,9 +1182,37 @@
       if (flowTurn && flow && !busy) flow.turn(Number(flowTurn.dataset.flowTurn));
       if (enqueue) void act(async () => {
         await request('/podcasts/queue', 'POST', { id: enqueue.dataset.podcastEnqueue });
-        episodes = (await request('/podcasts/queue')).episodes;
+        await refreshPodcastQueue();
         render();
         return 'Podcast added to the queue.';
+      });
+      if (queueMove) void act(async () => {
+        if (!Number.isInteger(queueRevision)) throw new Error('Queue reordering is unavailable on this server.');
+        const from = episodes.findIndex(row => row.id === queueMove.dataset.id);
+        const to = from + Number(queueMove.dataset.queueMove);
+        if (from < 0 || to < 0 || to >= episodes.length) return;
+        const ids = episodes.map(row => row.id);
+        [ids[from], ids[to]] = [ids[to], ids[from]];
+        await request('/podcasts/queue', 'PUT', { revision: queueRevision, ids });
+        await refreshPodcastQueue();
+        render();
+        return 'Queue order saved.';
+      });
+      if (episodeState) void act(async () => {
+        const id = episodeState.dataset.id, state = episodeState.dataset.episodeState;
+        if (playing?.id === id && (state === 'played' || state === 'skipped')) {
+          const current = playing, player = el('[data-podcast-player]');
+          playing = null;
+          if (!player.paused) { ignoredPauses++; player.pause(); }
+          try { await saveAudioPosition(current, player.currentTime); }
+          catch (error) { playing = current; throw error; }
+          releasePodcastResources();
+          player.removeAttribute('src'); player.load();
+        }
+        await request('/podcasts/episodes/' + encodeURIComponent(id) + '/state', 'PUT', { state });
+        await Promise.all([refreshPodcastQueue(), refreshNewEpisodes()]);
+        render();
+        return `Episode marked ${state}.`;
       });
       if (podcastPlay) void act(() => playPodcast(episodes.find(row => row.id === podcastPlay.dataset.podcastPlay)));
       if (offlinePlay) void act(() => playPodcast(episodes.find(row => row.id === offlinePlay.dataset.podcastOfflinePlay), true));
@@ -1228,12 +1286,13 @@
           const player = el('[data-podcast-player]'), previous = playing;
           playing = null;
           if (!player.paused) { ignoredPauses++; player.pause(); }
-          await saveAudioPosition(previous, player.currentTime);
+          try { await saveAudioPosition(previous, player.currentTime); }
+          catch (error) { playing = previous; throw error; }
           releasePodcastResources();
           player.removeAttribute('src'); player.load();
         }
         await request('/podcasts/queue/' + encodeURIComponent(id), 'DELETE');
-        episodes = (await request('/podcasts/queue')).episodes;
+        await refreshPodcastQueue();
         render();
       });
       if (event.target.closest('[data-speech-stop]')) { stopSpeech(); el('[data-status]').textContent = 'Stopped reading aloud.'; }
@@ -1485,13 +1544,19 @@
       void (async () => {
         await saveAudioPosition(finished, player.currentTime);
         if (playing !== finished) return;
-        await request('/podcasts/queue/' + encodeURIComponent(finished.id), 'DELETE');
-        episodes = (await request('/podcasts/queue')).episodes;
+        await request('/podcasts/episodes/' + encodeURIComponent(finished.id) + '/state', 'PUT', { state: 'played' });
+        await Promise.all([refreshPodcastQueue(), refreshNewEpisodes()]);
         if (playing !== finished) return;
         playing = null;
         releasePodcastResources();
+        const generation = podcastGeneration;
         render();
-        if (!stopAfterEpisode && episodes[0]) await playPodcast(episodes[0]);
+        if (!stopAfterEpisode && !episodes.length && listenPreferences?.continue_new && newEpisodes.length) {
+          await request('/podcasts/queue', 'POST', { id: newEpisodes[0].id });
+          await refreshPodcastQueue();
+          render();
+        }
+        if (!stopAfterEpisode && generation === podcastGeneration && !playing && episodes[0]) await playPodcast(episodes[0]);
       })().catch(reportAudioError);
     }, { signal: listeners.signal });
     player.addEventListener('error', () => {

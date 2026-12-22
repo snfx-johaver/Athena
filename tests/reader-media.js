@@ -628,21 +628,31 @@ Hello there
 
 async function headedReaderCases() {
   const { chromium } = require('playwright-core');
+  const { createReaderRouter } = require('../social/reader');
   const db = new PGlite();
   await db.exec(`CREATE FUNCTION uuid_generate_v4() RETURNS uuid LANGUAGE SQL AS 'SELECT gen_random_uuid()';
     CREATE TABLE social_users (id uuid PRIMARY KEY, session_username text NOT NULL);
     ${socialSchemaSection('READER')}`);
   await db.query('INSERT INTO social_users (id, session_username) VALUES ($1, $2)', [ALICE, 'alice']);
   await db.query("INSERT INTO reader_feeds (id, user_id, url, title) VALUES ($1, $2, 'https://podcast.example/feed.xml', 'Fixture show')", [ALICE_FEED, ALICE]);
-  await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, audio_url) VALUES
-    ($1, $2, 'ep-key', 'Fixture episode', 'https://media.example/episode.wav'),
-    ($3, $2, 'next-key', 'Next episode', 'https://media.example/next.wav')`, [ALICE_ENTRY, ALICE_FEED, BOB_ENTRY]);
-  const pool = { query: (...args) => db.query(...args) };
+  const newEntry = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const nextNewEntry = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, audio_url, image_url, podcast_state) VALUES
+    ($1, $2, 'ep-key', 'Fixture episode', 'https://media.example/episode.wav', 'https://media.example/image.png', 'library'),
+    ($3, $2, 'next-key', 'Next episode', 'https://media.example/next.wav', 'https://media.example/image.png', 'library'),
+    ($4, $2, 'new-key', 'New episode', 'https://media.example/new.wav', '', 'new'),
+    ($5, $2, 'new-next', 'Next new episode', 'https://media.example/new-next.wav', 'https://media.example/image.png', 'new')`,
+  [ALICE_ENTRY, ALICE_FEED, BOB_ENTRY, newEntry, nextNewEntry]);
+  await db.query(`INSERT INTO reader_podcast_queue (user_id, entry_id, position) VALUES ($1, $2, 1), ($1, $3, 2)`, [ALICE, ALICE_ENTRY, BOB_ENTRY]);
+  const pool = { query: (...args) => db.query(...args), connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
   const feed = `<rss xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><item><guid>ep-key</guid>
     <enclosure url="https://media.example/episode.wav" type="audio/wav"/>
     <podcast:chapters url="https://cdn.example/chapters.json"/><podcast:transcript url="https://cdn.example/transcript.vtt"/>
     </item></channel></rss>`;
   const resourceOpener = async url => {
+    if (url.endsWith('.wav')) return { response: new Response(wav, { headers: {
+      'content-type': 'audio/wav', 'content-length': String(wav.length),
+    } }), close: async () => {} };
     const body = url.includes('feed.xml') ? feed : url.includes('chapters.json')
       ? JSON.stringify({ chapters: [{ startTime: 0, title: 'Start' }, { startTime: 3, title: 'Second' }] })
       : 'WEBVTT\n\n00:00:02.000 --> 00:00:03.000\nFixture words\n';
@@ -651,41 +661,23 @@ async function headedReaderCases() {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => { req.session = { username: 'alice' }; next(); });
-  app.use('/social/api/reader/media', createReaderMediaRouter({
-    getPool: () => pool, getUser: async () => ({ id: ALICE }), resourceOpener,
-  }));
-  let queue = [ALICE_ENTRY, BOB_ENTRY], saves = 0;
-  const row = id => ({ id, feed_id: ALICE_FEED, title: id === ALICE_ENTRY ? 'Fixture episode' : 'Next episode',
-    feed_title: 'Fixture show', content: 'Fixture notes', has_image: true, audio_position: 0, audio_revision: 0 });
-  app.get('/social/api/reader/feeds', (_req, res) => res.json({ feeds: [], refresh: { available: true } }));
-  app.get(['/social/api/reader/entries', '/social/api/reader/edition'], (_req, res) => res.json({ entries: [] }));
-  app.get('/social/api/reader/books', (_req, res) => res.json({ books: [] }));
-  app.get('/social/api/reader/podcasts/queue', (_req, res) => res.json({ episodes: queue.map(row) }));
-  app.delete('/social/api/reader/podcasts/queue/:id', (req, res) => {
-    queue = queue.filter(id => id !== req.params.id); res.json({ id: req.params.id });
-  });
-  app.post('/social/api/reader/entries/:id/audio-progress', (req, res) => {
-    saves++; res.json({ audio_position: req.body.position, audio_revision: req.body.revision + 1 });
-  });
-  app.get('/social/api/reader/preferences', (_req, res) => res.json({ revision: 0, preferences: {
-    reading: { columns: 'auto', font: 'serif', fontSize: 18, lineHeight: 1.7, theme: 'site', pageColor: 'default', mode: 'pages' },
-    listen: { trim_silence: false, voice_boost: false, auto_downloads_enabled: false, auto_download_limit: 3, continue_new: false },
-  } }));
   const samples = 8000 * 8, wav = Buffer.alloc(44 + samples * 2);
   wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
   wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24);
   wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
   wav.write('data', 36); wav.writeUInt32LE(samples * 2, 40);
-  app.get('/social/api/reader/entries/:id/audio', (_req, res) => res.type('audio/wav').send(wav));
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lX8AAAAASUVORK5CYII=', 'base64');
   let markStarted, markClosed;
   const slowStarted = new Promise(resolve => { markStarted = resolve; });
   const slowClosed = new Promise(resolve => { markClosed = resolve; });
   app.get('/social/api/reader/entries/:id/image', (req, res) => {
-    if (req.params.id !== BOB_ENTRY) return res.type('image/png').send(image);
+    if (req.params.id !== nextNewEntry) return res.type('image/png').send(image);
     res.type('image/png'); res.write(image.subarray(0, 8));
     res.on('close', markClosed); markStarted();
   });
+  app.use('/social/api/reader', createReaderRouter({
+    getPool: () => pool, getUser: async () => ({ id: ALICE }), resourceOpener,
+  }));
   app.get('/js/frost/mediaWidgets.js', (_req, res) => res.type('application/javascript').send(
     'export function createMediaWidget() { return { element: document.createElement("div"), start(){}, stop(){}, clear(){}, refresh(){} }; }'));
   app.get('/fixture', (_req, res) => res.type('html').send(`<!doctype html><div id="reader"></div>
@@ -714,6 +706,31 @@ async function headedReaderCases() {
       await window.SNFXReaderOffline.setActive(alice);
     }, { alice: SCOPE_ALICE, bob: SCOPE_BOB, id: BOB_ENTRY });
     await page.locator('[data-view="listen"]').first().click();
+    await page.locator(`[data-podcast-enqueue="${newEntry}"]`).click();
+    await page.getByText('Podcast added to the queue.').waitFor();
+    await page.locator(`[data-queue-move="-1"][data-id="${newEntry}"]`).click();
+    await page.getByText('Queue order saved.').waitFor();
+    let order = (await db.query('SELECT entry_id FROM reader_podcast_queue WHERE user_id = $1 ORDER BY position', [ALICE])).rows.map(item => item.entry_id);
+    assert.deepEqual(order, [ALICE_ENTRY, newEntry, BOB_ENTRY]);
+    const changedElsewhere = await page.evaluate(async () => {
+      const current = await (await fetch('/social/api/reader/podcasts/queue')).json();
+      return (await fetch('/social/api/reader/podcasts/queue', { method: 'PUT', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ revision: current.revision, ids: current.episodes.map(item => item.id) }) })).status;
+    });
+    assert.equal(changedElsewhere, 200);
+    await page.locator(`[data-queue-move="1"][data-id="${newEntry}"]`).click();
+    await page.getByText('Podcast queue changed on another device.').waitFor();
+    assert.deepEqual((await db.query('SELECT entry_id FROM reader_podcast_queue WHERE user_id = $1 ORDER BY position', [ALICE])).rows.map(item => item.entry_id), order);
+    const refreshed = page.waitForResponse(response => response.url().endsWith('/podcasts/queue') && response.request().method() === 'GET');
+    await page.locator('[data-listen-refresh]').click();
+    await refreshed;
+    await page.waitForFunction(() => document.querySelector('[data-status]').textContent !== 'Working…');
+    await page.locator(`[data-episode-state="skipped"][data-id="${newEntry}"]`).first().click();
+    await page.getByText('Episode marked skipped.').waitFor();
+    assert.equal((await db.query('SELECT podcast_state FROM reader_entries WHERE id = $1', [newEntry])).rows[0].podcast_state, 'skipped');
+    await page.locator('[data-listen-preferences-form] input[name="continue_new"]').check();
+    await page.locator('[data-listen-preferences-form] button[type="submit"]').click();
+    await page.getByText('Listening defaults saved.').waitFor();
     await page.locator(`[data-podcast-details="${ALICE_ENTRY}"]`).click();
     await page.locator('[data-show-settings] input[name="speed"]').fill('1.5');
     await page.locator('[data-show-settings] button[type="submit"]').click();
@@ -744,14 +761,21 @@ async function headedReaderCases() {
     await page.locator('[data-sleep]').selectOption('episode');
     await page.locator('[data-podcast-player]').evaluate(audio => { audio.currentTime = audio.duration - .1; });
     await page.waitForFunction(() => !document.querySelector('[data-podcast-play="' + 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' + '"]'));
-    assert.equal(queue.length, 1);
-    assert.ok(saves > 0);
+    order = (await db.query('SELECT entry_id FROM reader_podcast_queue WHERE user_id = $1 ORDER BY position', [ALICE])).rows.map(item => item.entry_id);
+    assert.deepEqual(order, [BOB_ENTRY]);
+    const finished = (await db.query('SELECT audio_revision, podcast_state FROM reader_entries WHERE id = $1', [ALICE_ENTRY])).rows[0];
+    assert.ok(finished.audio_revision > 0);
+    assert.equal(finished.podcast_state, 'played');
     assert.equal(await page.locator('[data-podcast-player]').evaluate(audio => audio.paused), true);
     assert.equal(blockedAudioRequests, 0, 'offline playback and episode sleep never request network audio or auto-next');
     await page.unrouteAll();
     await page.locator(`[data-podcast-play="${BOB_ENTRY}"]`).click();
     await page.waitForFunction(() => navigator.mediaSession.metadata?.title === 'Next episode');
-    await page.locator(`[data-artwork-download="${BOB_ENTRY}"]`).click();
+    await page.waitForFunction(() => Number.isFinite(document.querySelector('[data-podcast-player]').duration));
+    await page.locator('[data-podcast-player]').evaluate(audio => { audio.currentTime = audio.duration - .1; });
+    await page.waitForFunction(() => navigator.mediaSession.metadata?.title === 'Next new episode');
+    assert.equal((await db.query('SELECT podcast_state FROM reader_entries WHERE id = $1', [BOB_ENTRY])).rows[0].podcast_state, 'played');
+    await page.locator(`[data-artwork-download="${nextNewEntry}"]`).click();
     await slowStarted;
     await page.evaluate(() => {
       navigator.mediaSession.metadata = new MediaMetadata({ title: 'Spotify fixture' });
