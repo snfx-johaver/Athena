@@ -820,7 +820,7 @@ async function headedReaderCases() {
   await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, content, content_rich, image_url)
     VALUES ($1, $2, 'offline-story', 'Offline story fixture', 'Story offline 😀', $3::jsonb, 'https://media.example/card.png')`,
   [offlineStoryId, ALICE_FEED, JSON.stringify({
-    html: `<p>Story offline 😀</p><img data-reader-asset="${offlineStoryAsset}" alt="Illustration" />`,
+    html: `<p>Story offline 😀 ${'More story text for measured pages. '.repeat(700)}</p><img data-reader-asset="${offlineStoryAsset}" alt="Illustration" />`,
     images: { [offlineStoryAsset]: 'https://media.example/story.png' },
   })]);
   await db.query(`INSERT INTO reader_podcast_queue (user_id, entry_id, position) VALUES ($1, $2, 1), ($1, $3, 2)`, [ALICE, ALICE_ENTRY, BOB_ENTRY]);
@@ -1000,9 +1000,18 @@ async function headedReaderCases() {
     page.once('dialog', dialog => dialog.accept());
     await page.locator('[data-story-note-delete]').last().click();
     await page.getByText('7 changes waiting to sync.').waitFor();
+    await page.waitForFunction(() => /Page 1 of ([2-9]|[1-9]\d+)/.test(document.querySelector('[data-flow-label]')?.textContent));
+    await page.locator('[data-page="1"]').click();
+    await page.getByText('8 changes waiting to sync.').waitFor();
+    const turnPosition = await page.evaluate(async scope =>
+      (await window.SNFXReaderOffline.list(scope, 'pending')).find(row => row.kind === 'story' && row.body.position).body.position,
+    SCOPE_ALICE);
+    assert.equal(turnPosition.paragraph_id, 'rich:0');
+    assert.ok(turnPosition.offset > 0);
     await context.setOffline(false);
     const sentStory = await page.evaluate(async ({ scope, id }) => {
-      const change = (await window.SNFXReaderOffline.list(scope, 'pending')).find(row => row.kind === 'story');
+      const change = (await window.SNFXReaderOffline.list(scope, 'pending')).filter(row => row.kind === 'story')
+        .sort((a, b) => a.body.revision - b.body.revision)[0];
       const response = await fetch(`/social/api/reader/entries/${id}/state`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Reader-Operation': change.token },
         body: JSON.stringify(change.body),
@@ -1013,9 +1022,9 @@ async function headedReaderCases() {
     await context.setOffline(true);
     const editingTab = await context.newPage();
     await editingTab.goto(`http://127.0.0.1:${server.address().port}/reader-offline/index.html`);
-    await editingTab.evaluate(({ scope, id }) => window.SNFXReaderOffline.update(scope, 'story', id,
-      { saved: true, progress: 0.25 }), { scope: SCOPE_ALICE, id: offlineStoryId });
-    await page.getByText('8 changes waiting to sync.').waitFor();
+    await editingTab.evaluate(({ scope, id, position }) => window.SNFXReaderOffline.update(scope, 'story', id,
+      { saved: true, progress: 0.25, position }), { scope: SCOPE_ALICE, id: offlineStoryId, position: turnPosition });
+    await page.getByText('9 changes waiting to sync.').waitFor();
     await editingTab.close();
     const queued = await page.evaluate(scope => window.SNFXReaderOffline.list(scope, 'pending'), SCOPE_ALICE);
     assert.deepEqual(queued.find(row => row.token === sentStory.token).body, sentStory.body,
@@ -1023,11 +1032,13 @@ async function headedReaderCases() {
     await context.setOffline(false);
     await page.goto(`http://127.0.0.1:${server.address().port}/fixture`);
     await page.locator('[data-offline-sync]').click();
-    await page.getByText('8 offline changes synced.').waitFor();
+    await page.getByText('9 offline changes synced.').waitFor();
     assert.equal((await db.query('SELECT progress FROM reader_books WHERE id = $1', [offlineBookId])).rows[0].progress, 0.5);
     assert.equal((await db.query('SELECT is_saved FROM reader_entries WHERE id = $1', [offlineStoryId])).rows[0].is_saved, true);
     assert.equal((await db.query('SELECT is_read FROM reader_entries WHERE id = $1', [offlineStoryId])).rows[0].is_read, true);
     assert.equal((await db.query('SELECT progress FROM reader_entries WHERE id = $1', [offlineStoryId])).rows[0].progress, 0.25);
+    assert.deepEqual((await db.query('SELECT reading_position FROM reader_entries WHERE id = $1', [offlineStoryId])).rows[0].reading_position,
+      turnPosition);
     const storyNotes = (await db.query('SELECT quote, body, anchor, deleted_at FROM reader_story_annotations WHERE entry_id = $1',
       [offlineStoryId])).rows;
     assert.equal(storyNotes.find(note => note.quote === 'Story').body, 'Offline story note');
