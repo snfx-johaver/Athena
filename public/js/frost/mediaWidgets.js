@@ -11,12 +11,25 @@ export function createMediaWidget(provider, options = {}) {
   panel.dataset.provider = provider;
   panel.dataset.widgetDetachable = 'true';
   const reader = provider === 'spotify' && options.reader === true;
+  const browserDeviceId = 'browser:local';
+  let browserPlayer = options.browserPlayer || null;
+  let browserData = null;
+  let unsubscribeBrowser = null;
+  function addBrowserDevice() {
+    if (provider !== 'spotify') return;
+    const option = node('option', '', 'This device - Spotify browser player');
+    option.value = browserDeviceId;
+    devices.appendChild(option);
+  }
   const title = node(reader ? 'h4' : 'h2', 'frost-cc-title', reader ? 'Spotify & Sonos' : provider === 'spotify' ? 'Spotify' : 'Sonos');
   const content = node('div', 'frost-media-content');
   const message = node('p', 'frost-media-message', 'Open the widget to connect to native music controls.');
   message.setAttribute('role', 'status');
   const deviceLabel = node('label', 'frost-media-label', 'Playback device');
   const devices = node('select');
+  addBrowserDevice();
+  devices.value = '';
+  if (new URLSearchParams(window.location?.search || '').get('musicDevice') === 'browser') devices.value = browserDeviceId;
   devices.setAttribute('aria-label', provider + ' playback device');
   deviceLabel.appendChild(devices);
   const helpText = 'Sonos plays directly through OpenClaw. Spotify Connect lists devices available to your account. '
@@ -35,6 +48,8 @@ export function createMediaWidget(provider, options = {}) {
     search: 'M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
     more: 'm6 9 6 6 6-6',
     music: 'M9 18V5l11-2v13M9 8l11-2M9 18a3 3 0 1 1-3-3h3M20 16a3 3 0 1 1-3-3h3',
+    device: 'M3 4h18v13H3ZM8 21h8M12 17v4',
+    power: 'M12 3v9M6 6a9 9 0 1 0 12 0',
     info: 'M12 11v6M12 7h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
     minimize: 'M5 12h14',
     expand: 'M5 12h14M12 5v14',
@@ -70,13 +85,17 @@ export function createMediaWidget(provider, options = {}) {
   const track = node('strong', 'frost-media-track-title', 'No current reading');
   const artist = node('span', 'frost-media-artist');
   const album = node('span', 'frost-media-album');
+  const spotifyLink = node('a', 'frost-media-help', 'Open in Spotify');
+  spotifyLink.target = '_blank';
+  spotifyLink.rel = 'noopener noreferrer';
+  spotifyLink.hidden = true;
   const stateRow = node('div', 'frost-media-state');
   const equalizer = node('span', 'frost-media-equalizer');
   equalizer.setAttribute('aria-hidden', 'true');
   for (let i = 0; i < 4; i++) equalizer.appendChild(node('i'));
   const state = node('span');
   stateRow.append(equalizer, state);
-  details.append(track, artist, album, stateRow);
+  details.append(track, artist, album, stateRow, spotifyLink);
   now.append(cover, details);
   const artworkMessage = node('p', 'frost-media-help');
   artworkMessage.hidden = true;
@@ -124,6 +143,26 @@ export function createMediaWidget(provider, options = {}) {
     transferSourceId ? { sourceDeviceId: transferSourceId } : {}), transport);
   const deviceRow = node('div', 'frost-media-device-row');
   deviceRow.appendChild(deviceLabel);
+  let browserConnect;
+  let browserDisconnect;
+  if (provider === 'spotify') {
+    browserConnect = button('Connect Spotify on this device', 'device', () => void run('connect', async current => {
+      devices.value = browserDeviceId;
+      const local = await getBrowserPlayer();
+      if (current !== generation) return;
+      await local.connect();
+      if (current !== generation) return;
+      await renderBrowser();
+      libraryLoaded = false;
+      results.replaceChildren();
+      if (reader) await loadQueue(current);
+      await loadInitialLibrary(current);
+    }), deviceRow);
+    browserDisconnect = button('Disconnect Spotify on this device', 'power', () => void run('disconnect', async current => {
+      if (browserPlayer) await browserPlayer.disconnect();
+      if (current === generation) { await renderBrowser(); results.replaceChildren(); libraryLoaded = false; }
+    }), deviceRow);
+  }
   button(reader ? 'Refresh playback, devices and Spotify queue' : 'Refresh devices', 'refresh', () => void load(), deviceRow);
   button(helpText, 'info', () => {}, deviceRow);
   content.append(now, artworkMessage, transport, volumeRow, deviceRow, message);
@@ -216,15 +255,40 @@ export function createMediaWidget(provider, options = {}) {
   let timer = null;
   let snapshot = null;
   let transferSourceId = '';
+  async function getBrowserPlayer() {
+    if (!browserPlayer) {
+      const module = await import('./spotifyBrowserPlayer.js?v=1');
+      browserPlayer = module.getSpotifyBrowserPlayer();
+    }
+    if (!unsubscribeBrowser) unsubscribeBrowser = browserPlayer.subscribe(() => {
+      if (active && !busy && devices.value === browserDeviceId) void load();
+    });
+    return browserPlayer;
+  }
+  async function renderBrowser() {
+    const current = generation;
+    const reading = browserPlayer ? await browserPlayer.snapshot() : {
+      connected: false, status: { playing: false, state: 'Connect Spotify on this device to play here.',
+        title: '', artist: '', album: '', volume: null, muted: null },
+    };
+    if (current !== generation) return;
+    browserData = reading;
+    render({ devices: snapshot?.devices || [], selectedDeviceId: browserDeviceId,
+      status: reading.status, checkedAt: new Date().toISOString() });
+    if (reading.error) { message.hidden = false; message.textContent = reading.error; }
+  }
   function updateControls() {
-    const target = snapshot?.devices.find(device => device.id === devices.value);
+    const local = devices.value === browserDeviceId;
+    const target = local ? { kind: 'browser', restricted: !browserData?.connected }
+      : snapshot?.devices.find(device => device.id === devices.value);
     const playable = !!target && !target.restricted;
     for (const element of content.querySelectorAll('button, input, select')) element.disabled = !active || busy;
     for (const element of transport.querySelectorAll('button')) element.disabled = !active || busy || !playable;
     volume.disabled = !active || busy || !playable || snapshot?.status.volume === null;
     if (transfer) {
-      transfer.disabled = !active || busy || !playable;
-      transfer.title = target?.kind === 'sonos' ? 'Move the current Spotify track to this Sonos speaker' : 'Transfer playback to this device';
+      transfer.disabled = !active || busy || !playable || local;
+      transfer.title = local ? 'Choose music and press Play to listen here; Sonos queues are not transferred.'
+        : target?.kind === 'sonos' ? 'Move the current Spotify track to this Sonos speaker' : 'Transfer playback to this device';
     }
     if (mute) {
       const label = snapshot?.status.muted ? 'Unmute' : 'Mute';
@@ -232,9 +296,14 @@ export function createMediaWidget(provider, options = {}) {
       mute.setAttribute('aria-label', label);
       mute.replaceChildren(icon(snapshot?.status.muted ? 'volume' : 'mute'));
       mute.setAttribute('aria-pressed', String(snapshot?.status.muted === true));
-      mute.disabled = !active || busy || !playable || !['sonos', 'cast'].includes(target?.kind) || typeof snapshot?.status.muted !== 'boolean';
-      if (!['sonos', 'cast'].includes(target?.kind)) mute.title = 'Sonos or Google Cast mute; use volume for Spotify Connect';
+      mute.disabled = !active || busy || !playable || !['sonos', 'cast', 'browser'].includes(target?.kind) || typeof snapshot?.status.muted !== 'boolean';
+      if (!['sonos', 'cast', 'browser'].includes(target?.kind)) mute.title = 'Sonos or Google Cast mute; use volume for Spotify Connect';
     }
+    if (browserConnect) {
+      browserConnect.disabled = !active || busy || local && browserData?.connected === true;
+      browserDisconnect.disabled = !active || busy || !browserPlayer;
+    }
+    volume.title = local && snapshot?.status.volume === null ? 'Use physical device volume controls when browser volume is unavailable (including iOS).' : '';
     for (const element of results?.querySelectorAll('button') || []) element.disabled = !active || busy || !playable;
     panel.setAttribute('aria-busy', String(busy));
     panel.dataset.animating = String(active && snapshot?.status.playing === true);
@@ -243,7 +312,8 @@ export function createMediaWidget(provider, options = {}) {
     if (!data || !Array.isArray(data.devices) || !data.status) throw new Error('Invalid music snapshot');
     snapshot = data;
     devices.replaceChildren();
-    if (!data.devices.length) {
+    addBrowserDevice();
+    if (!data.devices.length && provider !== 'spotify') {
       const option = node('option', '', 'No devices available');
       option.value = '';
       devices.appendChild(option);
@@ -264,8 +334,13 @@ export function createMediaWidget(provider, options = {}) {
     album.textContent = data.status.album || '';
     album.title = album.textContent;
     const artwork = data.status.artwork;
-    const safeArtwork = typeof artwork === 'string' && artwork.length <= 262176
-      && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(artwork);
+    const safeArtwork = typeof artwork === 'string' && (artwork.length <= 262176
+      && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(artwork)
+      || devices.value === browserDeviceId && /^https:\/\/i\.scdn\.co\/image\/[a-f0-9]{40,64}$/.test(artwork));
+    const spotifyItem = /^spotify:(track|episode):([A-Za-z0-9]{22})$/.exec(data.status.uri || '');
+    spotifyLink.hidden = !spotifyItem;
+    if (spotifyItem) spotifyLink.href = 'https://open.spotify.com/' + spotifyItem[1] + '/' + spotifyItem[2];
+    else spotifyLink.removeAttribute('href');
     if (safeArtwork) {
       if (coverImage.getAttribute('src') !== artwork) {
         coverImage.setAttribute('src', artwork);
@@ -286,6 +361,10 @@ export function createMediaWidget(provider, options = {}) {
     updateControls();
   }
   async function request(operation, body) {
+    if (provider === 'spotify' && devices.value === browserDeviceId && ['queue', 'search', 'library'].includes(operation)) {
+      if (!browserPlayer || !browserData?.connected) throw new Error('Connect Spotify on this device first.');
+      return browserPlayer.request(operation, body);
+    }
     const controller = new AbortController();
     requestController = controller;
     try {
@@ -332,27 +411,42 @@ export function createMediaWidget(provider, options = {}) {
     return run('snapshot', async current => {
       let playbackError;
       try {
-        const data = await request('snapshot', devices.value ? { deviceId: devices.value } : {});
-        if (current !== generation) return;
-        render(data);
+        if (devices.value === browserDeviceId) await renderBrowser();
+        else {
+          const data = await request('snapshot', devices.value ? { deviceId: devices.value } : {});
+          if (current !== generation) return;
+          render(data);
+        }
       } catch (error) { playbackError = error; }
       if (current !== generation) return;
       if (reader) await loadQueue(current);
       if (current !== generation) return;
       if (playbackError) throw playbackError;
-      if (provider === 'spotify' && !libraryLoaded) {
-        const collection = await request('library', { type: browseType, offset: 0 });
-        if (current !== generation) return;
-        renderResults(collection, false);
-        libraryLoaded = true;
-      }
+      if (devices.value === browserDeviceId && !browserData?.connected) return;
+      await loadInitialLibrary(current);
     });
+  }
+  async function loadInitialLibrary(current) {
+    if (provider !== 'spotify' || libraryLoaded || devices.value === browserDeviceId && !browserData?.connected) return;
+    const collection = await request('library', { type: browseType, offset: 0 });
+    if (current !== generation) return;
+    renderResults(collection, false);
+    libraryLoaded = true;
   }
   async function loadQueue(current) {
     queueMessage.textContent = 'Refreshing Spotify queue...';
     try {
       const data = await request('queue', {});
       if (current !== generation) return;
+      if (data.availability === 'inactive') {
+        if (data.items !== null || data.currentlyPlaying !== null) throw new Error('Invalid inactive Spotify queue');
+        queueItems.replaceChildren();
+        queueMessage.textContent = 'Spotify reports no active playback session. Your queue is unavailable, not empty. '
+          + 'Refresh after Spotify has an active session on the device holding your queue. '
+          + 'Saved episodes and Sonos queues are separate from Spotify up next.';
+        return;
+      }
+      if (data.availability !== undefined && data.availability !== 'available') throw new Error('Invalid Spotify queue availability');
       if (!Array.isArray(data.items) || data.items.length > 100) throw new Error('Invalid Spotify queue');
       queueItems.replaceChildren();
       for (const item of data.items) {
@@ -374,6 +468,11 @@ export function createMediaWidget(provider, options = {}) {
     const deviceId = devices.value;
     if (!deviceId) { message.textContent = 'Choose an available playback device.'; return; }
     return run('control', async current => {
+      if (deviceId === browserDeviceId) {
+        await browserPlayer.control(action, values);
+        if (current === generation) { await renderBrowser(); if (reader) await loadQueue(current); }
+        return;
+      }
       const data = await request('control', { action, deviceId, ...values });
       if (data.accepted !== true) throw new Error('Music control was not confirmed. Refresh before retrying.');
       if (current === generation) {
@@ -434,6 +533,13 @@ export function createMediaWidget(provider, options = {}) {
     });
   }
   devices.addEventListener('change', () => {
+    if (provider === 'spotify') {
+      libraryLoaded = false;
+      results.replaceChildren();
+      lastSearch = null;
+      nextOffset = null;
+      more.hidden = true;
+    }
     if (snapshot?.selectedDeviceId && snapshot.selectedDeviceId !== devices.value) transferSourceId = snapshot.selectedDeviceId;
     void load();
   });
@@ -443,11 +549,15 @@ export function createMediaWidget(provider, options = {}) {
     busy = false;
     clearTimeout(timer);
     requestController?.abort();
+    unsubscribeBrowser?.();
+    unsubscribeBrowser = null;
     message.textContent = 'Music updates paused.';
     updateControls();
   }
   function clear() {
     stop();
+    browserPlayer?.reset();
+    browserData = null;
     snapshot = null;
     devices.replaceChildren();
     results?.replaceChildren();
@@ -462,6 +572,8 @@ export function createMediaWidget(provider, options = {}) {
     track.textContent = 'No current reading';
     artist.textContent = '';
     album.textContent = '';
+    spotifyLink.hidden = true;
+    spotifyLink.removeAttribute('href');
     coverImage.removeAttribute('src');
     coverImage.alt = '';
     coverImage.hidden = true;
@@ -474,5 +586,8 @@ export function createMediaWidget(provider, options = {}) {
   }
   updateControls();
   return { element: panel, render, clear, stop, refresh: load,
-    start() { if (active) return; active = true; generation++; void load(); } };
+    start() { if (active) return; active = true; generation++;
+      if (!devices.children.length) { addBrowserDevice(); devices.value = ''; }
+      if (browserPlayer) void getBrowserPlayer();
+      void load(); } };
 }

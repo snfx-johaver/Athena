@@ -98,6 +98,7 @@ test('Spotify queue reads preserve three ordered episodes through native and HTT
   } });
   const input = { provider: 'spotify', operation: 'queue' };
   const result = projectMediaReceipt(await client.execute(input), input);
+  assert.equal(result.availability, 'available');
   assert.deepEqual(result.items.map(item => [item.name, item.type]), [
     ['Episode 1', 'episode'], ['Episode 2', 'episode'], ['Episode 3', 'episode'],
   ]);
@@ -118,6 +119,48 @@ test('Spotify queue reads preserve three ordered episodes through native and HTT
     assert.throws(() => validateRequest({ ...input, ...change }));
   }
   assert.throws(() => projectMediaReceipt({ ...result, items: [{ ...result.items[0], type: 'track' }] }, input));
+});
+test('a null Spotify queue checks playback read-only and reports inactive with an unknown count, not an empty queue', async () => {
+  const calls = [];
+  let queue = { queue: null };
+  let status = { is_playing: false, device: { id: '' } };
+  let statusError;
+  const client = createMediaClient({ run: async (binary, args) => {
+    calls.push({ binary, args });
+    if (args.at(-1) === 'status') {
+      if (statusError) throw statusError;
+      return JSON.stringify(status);
+    }
+    return JSON.stringify(queue);
+  } });
+  const input = { provider: 'spotify', operation: 'queue' };
+  const result = projectMediaReceipt(await client.execute(input), input);
+  assert.deepEqual(result, { provider: 'spotify', operation: 'queue', availability: 'inactive',
+    checkedAt: result.checkedAt, currentlyPlaying: null, items: null });
+  assert.deepEqual(calls.map(call => call.args.slice(6)), [['queue', 'show'], ['status']]);
+  assert(calls.every(call => call.binary === 'spogo'));
+  for (const change of [{ items: [] }, { currentlyPlaying: {} }, { availability: 'unknown' }]) {
+    assert.throws(() => projectMediaReceipt({ ...result, ...change }, input), /Invalid native music receipt/);
+  }
+  for (const value of [
+    { is_playing: true, device: { id: 'connect-device' } },
+    { is_playing: false, device: { id: 'connect-device' } },
+    { is_playing: false, device: {} }, { device: { id: '' } },
+    { is_playing: false, device: { id: '' }, item: { name: 'Current episode' } },
+  ]) {
+    status = value;
+    await assert.rejects(client.execute(input), /Invalid Spotify queue response/);
+  }
+  status = { is_playing: false, device: { id: '' } };
+  statusError = new Error('Planted playback read failure');
+  await assert.rejects(client.execute(input), /Planted playback read failure/);
+  statusError = null;
+  queue = { queue: [] };
+  const before = calls.length;
+  const empty = projectMediaReceipt(await client.execute(input), input);
+  assert.equal(empty.availability, 'available');
+  assert.deepEqual(empty.items, []);
+  assert.equal(calls.length, before + 1, 'An explicit queue array needs no activity inference');
 });
 test('configured Google Cast uses native receiver authorization and direct verified volume without Home Assistant', async () => {
   const target = { id: '0123456789abcdef0123456789abcdef', name: 'Cast fixture',
@@ -796,12 +839,86 @@ test('real Spotify widget loads playlists by default and applies slider changes 
     else global.window = previousWindow;
   }
 });
+test('music widget and Reader play locally through the shared browser adapter without sending local IDs or accounts to native controls', async () => {
+  const { createMediaWidget } = await import('data:text/javascript;base64,' + Buffer.from(read('public/js/frost/mediaWidgets.js')).toString('base64'));
+  const previousWindow = global.window;
+  global.window = { SNFXTime: require('../public/utils/siteTime') };
+  try {
+    for (const reader of [false, true]) {
+      const nativeCalls = [];
+      const browserCalls = [];
+      let connected = false;
+      let playing = false;
+      let subscription;
+      const browserPlayer = {
+        subscribe(callback) { subscription = callback; return () => { subscription = null; }; },
+        async connect() { browserCalls.push('connect'); connected = true; return true; },
+        async disconnect() { connected = false; },
+        reset() { connected = false; },
+        async snapshot() { return { connected, status: { playing, state: playing ? 'Playing' : 'Paused', title: 'Local song',
+          artist: 'Local artist', volume: 35, muted: false, uri: 'spotify:track:' + 'a'.repeat(22) } }; },
+        async control(action, values) { browserCalls.push({ action, values }); if (action === 'play') playing = true; },
+        async request(operation) {
+          browserCalls.push(operation);
+          return { provider: 'spotify', operation, availability: 'available', currentlyPlaying: null,
+            items: operation === 'queue' ? [{ name: 'Local episode', type: 'episode' }]
+              : [{ name: 'Local playlist', type: 'playlist', uri }], nextOffset: null };
+        },
+      };
+      const widget = createMediaWidget('spotify', { reader, browserPlayer,
+        document: { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag) },
+        fetch: async (url, init) => {
+          const operation = url.split('/').at(-1);
+          nativeCalls.push({ operation, body: JSON.parse(init.body) });
+          return new Response(JSON.stringify(operation === 'library' || operation === 'queue'
+            ? { provider: 'spotify', operation, items: [], nextOffset: null }
+            : { provider: 'spotify', operation, devices: [{ id: 'sonos:office', name: 'Office', kind: 'sonos',
+              restricted: false }], selectedDeviceId: 'sonos:office', status: { state: 'Paused', playing: false, volume: 20 },
+              checkedAt: new Date().toISOString() }));
+        } });
+      try {
+        widget.start();
+        await settle();
+        assert.deepEqual(browserCalls, [], 'opening either surface never authorizes or plays automatically');
+        const panel = widget.element;
+        const select = panel.querySelectorAll('select')[0];
+        assert(select.children.some(option => option.value === 'browser:local'));
+        const before = nativeCalls.length;
+        panel.querySelectorAll('button').find(button => button.title === 'Connect Spotify on this device').fire('click');
+        await settle();
+        assert.equal(select.value, 'browser:local');
+        assert.equal(nativeCalls.length, before, 'local connection and initial library/queue stay with the browser account');
+        assert(browserCalls.includes('library'));
+        const localResults = panel.querySelectorAll('.frost-media-results').at(-1);
+        assert.equal(localResults.children[0].querySelectorAll('strong')[0].textContent, 'Local playlist');
+        assert.equal(panel.querySelectorAll('button').find(button => button.title.startsWith('Choose music and press Play')).disabled, true);
+        localResults.querySelectorAll('button')[0].fire('click');
+        await settle();
+        assert.deepEqual(browserCalls.find(call => call.action === 'play'), { action: 'play', values: { uri } });
+        assert.equal(panel.dataset.playing, 'true');
+        assert.equal(nativeCalls.length, before);
+        if (reader) {
+          const queue = panel.querySelectorAll('ol')[0];
+          assert.equal(queue.children[0].querySelectorAll('strong')[0].textContent, 'Local episode');
+        }
+        widget.stop();
+        assert.equal(subscription, null, 'hidden surfaces unsubscribe without stopping the shared player');
+        widget.clear();
+        assert.equal(connected, false, 'logout clears the SDK');
+        assert.equal(select.children.length, 0);
+      } finally { widget.stop(); }
+    }
+  } finally {
+    if (previousWindow === undefined) delete global.window;
+    else global.window = previousWindow;
+  }
+});
 test('Reader shares Sonos controls and refreshes the real Spotify queue, never confusing unavailable with empty', async () => {
   const { createMediaWidget } = await import('data:text/javascript;base64,' + Buffer.from(read('public/js/frost/mediaWidgets.js')).toString('base64'));
   const previousWindow = global.window;
   global.window = { SNFXTime: require('../public/utils/siteTime') };
   const calls = [];
-  let queueFailed = false, snapshotFailed = false;
+  let queueFailed = false, snapshotFailed = false, queueInactive = false;
   let queue = [1, 2, 3].map(number => ({ name: 'Queued episode ' + number, detail: 'Podcast', type: 'episode',
     uri: 'spotify:episode:' + String(number).repeat(22) }));
   let release;
@@ -816,7 +933,8 @@ test('Reader shares Sonos controls and refreshes the real Spotify queue, never c
         return new Response(JSON.stringify({ message: 'Planted native failure' }), { status: 502 });
       }
       return Response.json(operation === 'queue' ? { provider: 'spotify', operation,
-        currentlyPlaying: null, items: queue } : operation === 'library'
+        availability: queueInactive ? 'inactive' : 'available',
+        currentlyPlaying: null, items: queueInactive ? null : queue } : operation === 'library'
         ? { provider: 'spotify', operation, items: [], nextOffset: null }
         : { provider: 'spotify', operation, devices: [{ id: 'sonos:office', name: 'Office', kind: 'sonos',
           active: true, restricted: false, volume: 20 }], selectedDeviceId: 'sonos:office',
@@ -850,6 +968,19 @@ test('Reader shares Sonos controls and refreshes the real Spotify queue, never c
     queueFailed = false; snapshotFailed = true;
     await widget.refresh();
     assert.equal(items.children.length, 1, 'Spotify queue stays readable when a Sonos snapshot fails');
+    queueInactive = true;
+    await widget.refresh();
+    assert.equal(items.children.length, 0, 'Inactive state clears previously displayed queue entries');
+    assert(panel.querySelectorAll('.frost-media-help').some(node =>
+      /no active playback session.*unavailable, not empty/.test(node.textContent)));
+    assert(!panel.querySelectorAll('.frost-media-help').some(node => /No upcoming items/.test(node.textContent)));
+    queueInactive = false; queue = [];
+    await widget.refresh();
+    assert(panel.querySelectorAll('.frost-media-help').some(node => /No upcoming items/.test(node.textContent)));
+    queue = [{ name: 'Episode after reconnect', type: 'episode', uri: 'spotify:episode:' + '4'.repeat(22) }];
+    await widget.refresh();
+    assert.equal(items.children.length, 1, 'An active queue replaces the inactive notice on refresh');
+    assert(!panel.querySelectorAll('.frost-media-help').some(node => /no active playback session/.test(node.textContent)));
     assert(calls.filter(call => call.operation === 'control').every(call => call.body.action === 'volume'),
       'refresh never starts playback or changes either queue');
     snapshotFailed = false;

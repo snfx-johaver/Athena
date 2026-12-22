@@ -153,7 +153,7 @@
     }
     async function ensureMusic() {
       if (!music && !musicLoading) musicLoading = (async () => {
-        const { createMediaWidget } = await import('/js/frost/mediaWidgets.js?v=9');
+        const { createMediaWidget } = await import('/js/frost/mediaWidgets.js?v=10');
         if (listeners.signal.aborted) return;
         music = createMediaWidget('spotify', { reader: true });
         el('[data-music]').replaceChildren(music.element);
@@ -772,6 +772,7 @@
     }, { signal: listeners.signal });
     document.addEventListener('snfx-auth', event => {
       if (!event.detail.authenticated || event.detail.accountScope !== accountScope) {
+        music?.clear();
         mounted?.stop(); mounted = null;
       }
     }, { signal: listeners.signal });
@@ -803,7 +804,7 @@
     player.addEventListener('error', () => {
       if (playing && !listeners.signal.aborted) el('[data-status]').textContent = 'Podcast playback failed.';
     }, { signal: listeners.signal });
-    mounted = { host, stop() { stopSpeech(); music?.clear(); player.pause(); listeners.abort(); host.replaceChildren(); } };
+    mounted = { host, stop() { stopSpeech(); music?.stop(); player.pause(); listeners.abort(); host.replaceChildren(); } };
     void act(load);
   }
   root.SNFXSocialReader = { mount, stop() { mounted?.stop(); mounted = null; } };

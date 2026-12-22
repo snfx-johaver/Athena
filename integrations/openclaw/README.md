@@ -463,6 +463,13 @@ configuration, showing Spotify's account-wide up-next items separately from
 Reader feed episodes and Sonos queues. Refresh the installed external `snfx-media`
 extension when adding this operation; neither OpenClaw core nor credentials change.
 Older extensions or queue read failures display an explicit unavailable state.
+For a null queue, the extension makes a read-only `spogo status` check. A
+positively inactive session returns `availability: "inactive"` with `items: null`
+(unknown count); valid arrays return `availability: "available"`. Active or
+malformed null responses still fail explicitly. This distinguishes Spotify not
+exposing a device's queue from an empty queue without starting playback, using
+browser cookies, or reading OAuth token files. Refresh the external extension
+alongside the app when introducing this response state.
 
 Connect-to-Connect transfer resumes the active Spotify session on the selected
 device. Transfer involving Sonos moves only the current Spotify track/episode,

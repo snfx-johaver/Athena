@@ -413,6 +413,15 @@ serialiseCsp((header, responses) => {
     'the serialised header carries script-src, connect-src and img-src');
 
   const frameTokens = directiveTokens(header, 'frame-src') || [];
+  for (const name of ['script-src', 'frame-src']) {
+    const sources = directiveTokens(header, name) || [];
+    ok(sources.includes('https://sdk.scdn.co'), `${name} permits the official Spotify SDK origin`);
+    ok(!sources.some(source => sourcePermits(source, 'sdk.scdn.co.evil.example')
+      || sourcePermits(source, 'unrelated.scdn.co')), `${name} refuses Spotify lookalikes and unrelated CDN subdomains`);
+  }
+  ok((directiveTokens(header, 'img-src') || []).includes('https://i.scdn.co'), 'Spotify album artwork has an explicit image origin');
+  ok(!(directiveTokens(header, 'img-src') || []).some(source => sourcePermits(source, 'i.scdn.co.evil.example')
+    || sourcePermits(source, 'unrelated.scdn.co')), 'album artwork does not allow Spotify lookalikes or unrelated CDN subdomains');
   ok(frameTokens.includes('https://www.youtube-nocookie.com'), 'frame-src permits the explicitly loaded YouTube player');
   ok(!frameTokens.some(source => sourcePermits(source, 'www.youtube-nocookie.com.evil.example')),
     'frame-src refuses YouTube lookalike domains');

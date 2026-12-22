@@ -187,6 +187,7 @@ const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/native
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
 const { createCodeWorkspace, createCodeWorkspaceRouter } = require('./lib/codeWorkspace');
 const { createMediaWidgetsRouter } = require('./lib/mediaWidgets');
+const { createSpotifyBrowserRouter, spotifyBrowserSettingsPatch } = require('./lib/spotifyBrowserPlayback');
 const { createMicrosoftTodoRouter } = require('./lib/microsoftTodo');
 const { createCalendarRouter } = require('./lib/frostCalendar');
 const { createNavigator, createNavigatorRouter, createNavigatorAdminRouter } = require('./lib/navigator');
@@ -1208,16 +1209,16 @@ app.use(helmet({
       // --- SECURITY: Disable upgrade-insecure-requests (no HTTPS on local network) ---
       upgradeInsecureRequests: null,
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "cdn.jsdelivr.net", "cdn.quilljs.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "cdn.jsdelivr.net", "cdn.quilljs.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com", "https://sdk.scdn.co"],
       scriptSrcAttr: ["'unsafe-inline'"],
       styleSrc: ["'self'", "'unsafe-inline'", "fonts.googleapis.com", "cdn.quilljs.com", "cdn.jsdelivr.net"],
       fontSrc: ["'self'", "fonts.gstatic.com"],
-      imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com", "https://i.imgflip.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com", "https://mapsresources-pa.googleapis.com",
+      imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com", "https://i.imgflip.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com", "https://mapsresources-pa.googleapis.com", "https://i.scdn.co",
         req => aboutImageSource(readJSON('content.json'), req.session?.authenticated === true)],
       mediaSrc: ["'self'", "blob:"],
       connectSrc: ["'self'", "blob:", "data:", "https://i.imgflip.com", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://cdn.quilljs.com", "https://www.linkedin.com", "https://www.facebook.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://analytics.google.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com", "https://www.gstatic.com/maps/", "https://mapsresources-pa.googleapis.com"],
       // --- SECURITY: Allow LinkedIn embed iframes ---
-      frameSrc: ["'self'", "https://www.linkedin.com", "https://login.microsoftonline.com", "https://login.live.com", "https://www.facebook.com", "https://www.youtube-nocookie.com"],
+      frameSrc: ["'self'", "https://www.linkedin.com", "https://login.microsoftonline.com", "https://login.live.com", "https://www.facebook.com", "https://www.youtube-nocookie.com", "https://sdk.scdn.co"],
       // Only the calendar renderer may be framed, and only by this origin.
       frameAncestors: [req => req.path === '/ui/calendar.html' ? "'self'" : "'none'"],
       // --- SECURITY: Block all form submissions to external origins ---
@@ -1973,6 +1974,12 @@ app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
 }));
 app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter({
   pool: dal.getPool(),
+}));
+app.use('/api/frost/media/spotify/browser', requireAuth, verifyCsrfUnsafe, createSpotifyBrowserRouter({
+  getClientId: () => readJSON('settings.json')?.integrations?.spotifyBrowserClientId || '',
+  getOrigin: () => process.env.AUTH_ORIGIN || require('./lib/canonicalHost').CANONICAL_ORIGIN,
+  encrypt, decrypt,
+  onError: details => logger.warn('app', 'Spotify browser playback request failed', details),
 }));
 app.use('/api/frost/media', requireAuth, verifyCsrfUnsafe, createMediaWidgetsRouter({
   connect: () => connectGateway({
@@ -7508,7 +7515,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
     return res.status(409).json({ error: 'GitHub settings moved to Integrations > GitHub.', settingsUrl: '/admin#integrations/github' });
   }
   const updated = { ...current };
-  try { Object.assign(updated, elevenlabsSpeech.settingsPatch(body), azureSpeech.settingsPatch(body)); }
+  try { Object.assign(updated, elevenlabsSpeech.settingsPatch(body), azureSpeech.settingsPatch(body), spotifyBrowserSettingsPatch(body)); }
   catch (error) { return res.status(error.status || 400).json({ error: error.message }); }
 
   if ('writingUrl' in body) {

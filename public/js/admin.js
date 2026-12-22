@@ -4792,6 +4792,7 @@
       // `=== true` so an absent key loads as unchecked, matching the server's
       // migration default (see sttStreaming in /api/ai/config).
       document.getElementById('int-stt-streaming').checked = data.sttStreaming === true;
+      document.getElementById('int-spotify-browser-client-id').value = data.spotifyBrowserClientId || '';
       document.getElementById('int-localai-url').value = data.llamaUrl || data.localaiUrl || '';
       document.getElementById('int-localai-key').value = '';
       document.getElementById('int-localai-key').placeholder = data.llamaKey || data.localaiKey || '(not set)';
@@ -5555,6 +5556,7 @@
       voicePreListenerSilenceMs: document.getElementById('int-prelistener-silence').value.trim(),
       ...collectFollowUpSettings(),
       sttStreaming: document.getElementById('int-stt-streaming').checked,
+      spotifyBrowserClientId: document.getElementById('int-spotify-browser-client-id').value.trim(),
       localaiUrl: document.getElementById('int-localai-url').value.trim(),
       localaiKey: document.getElementById('int-localai-key').value.trim(),
       writingUrl: document.getElementById('int-writing-url').value.trim(),
