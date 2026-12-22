@@ -3,7 +3,7 @@
 const express = require('express');
 const { lookup } = require('node:dns/promises');
 const { isIP } = require('node:net');
-const { createHash, randomUUID } = require('node:crypto');
+const { createHash } = require('node:crypto');
 const { Agent } = require('undici');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
@@ -12,8 +12,8 @@ const sanitize = require('sanitize-html');
 const { convert } = require('html-to-text');
 const rateLimit = require('express-rate-limit');
 const { MAX_SOURCE_CHARS } = require('../lib/writingAssistant');
-const { MAX_ARCHIVE_BYTES, parseEpub } = require('./readerEpub');
 const { readingContent, validPosition, positionState } = require('./readerContent');
+const { createReaderLibraryRouter } = require('./readerLibrary');
 const editions = require('./readerEditions');
 const siteTime = require('../public/utils/siteTime');
 const { normalizeBrowserTaskUrl, isPrivateIp } = require('../lib/browserTaskUrl');
@@ -987,126 +987,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   router.post('/opml/parse', handle(async (req, res) => {
     res.json({ feeds: parseOpml(req.body?.opml) });
   }));
-  router.get('/books', handle(async (req, res) => {
-    const user = await getUser(req.session);
-    const result = await getPool().query(`SELECT id, title, chapter, progress, revision, updated_at
-      FROM reader_books WHERE user_id = $1 ORDER BY updated_at DESC`, [user.id]);
-    res.json({ books: result.rows });
-  }));
-  router.post('/books', handle(async (req, res) => {
-    const encoded = req.body?.epub;
-    if (typeof encoded !== 'string' || encoded.length > Math.ceil(MAX_ARCHIVE_BYTES / 3) * 4
-        || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
-      throw failure(400, 'Upload a valid EPUB file under 3 MiB.');
-    }
-    const bytes = Buffer.from(encoded, 'base64');
-    if (bytes.toString('base64') !== encoded) throw failure(400, 'Upload a valid EPUB file.');
-    const user = await getUser(req.session);
-    const book = await parseEpub(bytes);
-    const result = await getPool().query(`INSERT INTO reader_books (user_id, title, chapters)
-      VALUES ($1, $2, $3::jsonb) RETURNING id, title, chapter, progress, revision`,
-    [user.id, book.title, JSON.stringify(book.chapters)]);
-    res.status(201).json(result.rows[0]);
-  }));
-  router.get('/books/:id', handle(async (req, res) => {
-    if (!uuid.test(req.params.id)) throw failure(400, 'Invalid book.');
-    const user = await getUser(req.session);
-    const result = await getPool().query(`SELECT id, title, chapters, chapter, progress, revision, updated_at,
-      reading_position AS position, position_device FROM reader_books WHERE id = $1 AND user_id = $2`,
-      [req.params.id, user.id]);
-    if (!result.rows.length) throw failure(404, 'Book not found.');
-    const notes = await getPool().query('SELECT id, chapter, progress, quote, created_at FROM reader_book_notes WHERE book_id = $1 ORDER BY created_at', [req.params.id]);
-    const book = result.rows[0];
-    const chapters = book.chapters.map(chapter => ({ ...chapter, reading_content: readingContent(chapter.text) }));
-    res.json({ ...book, chapters, ...positionState(book.position, chapters[book.chapter]?.reading_content), notes: notes.rows });
-  }));
-  router.post('/books/:id/progress', handle(async (req, res) => {
-    const { chapter, progress, revision, position, device } = req.body || {};
-    if (!uuid.test(req.params.id) || !Number.isInteger(chapter) || chapter < 0
-        || typeof progress !== 'number' || !Number.isFinite(progress) || progress < 0 || progress > 1
-        || !Number.isInteger(revision) || revision < 0
-        || device !== undefined && (typeof device !== 'string' || device.length > 80)) throw failure(400, 'Invalid book progress.');
-    const user = await getUser(req.session);
-    if (position !== undefined) {
-      const client = await getPool().connect();
-      try {
-        await client.query('BEGIN');
-        const selected = await client.query('SELECT chapters, revision FROM reader_books WHERE id = $1 AND user_id = $2 FOR UPDATE',
-          [req.params.id, user.id]);
-        const book = selected.rows[0];
-        if (!book) throw failure(404, 'Book not found.');
-        if (chapter >= book.chapters.length) throw failure(400, 'Invalid book chapter.');
-        const content = readingContent(book.chapters[chapter].text);
-        if (revision !== book.revision || position?.content_revision !== content.revision) {
-          throw failure(409, 'Book content or progress changed on another device. Reload before saving.');
-        }
-        if (!validPosition(position, content)) throw failure(400, 'Invalid book position.');
-        const result = await client.query(`UPDATE reader_books SET chapter = $3, progress = $4, revision = revision + 1,
-          updated_at = NOW(), reading_position = $5::jsonb, position_device = $6 WHERE id = $1 AND user_id = $2
-          RETURNING chapter, progress, revision, updated_at, reading_position AS position, position_device`,
-        [req.params.id, user.id, chapter, progress, JSON.stringify({
-          paragraph_id: position.paragraph_id, offset: position.offset, content_revision: position.content_revision,
-        }), device || '']);
-        await client.query('COMMIT');
-        return res.json(result.rows[0]);
-      } catch (error) {
-        await client.query('ROLLBACK');
-        throw error;
-      } finally { client.release(); }
-    }
-    const result = await getPool().query(`UPDATE reader_books SET chapter = $3, progress = $4, revision = revision + 1, updated_at = NOW()
-      , reading_position = NULL, position_device = '' WHERE id = $1 AND user_id = $2 AND revision = $5 AND $3 < jsonb_array_length(chapters)
-      RETURNING chapter, progress, revision`, [req.params.id, user.id, chapter, progress, revision]);
-    if (!result.rows.length) {
-      const current = await getPool().query('SELECT revision, jsonb_array_length(chapters) AS count FROM reader_books WHERE id = $1 AND user_id = $2',
-        [req.params.id, user.id]);
-      if (!current.rows.length) throw failure(404, 'Book not found.');
-      if (chapter >= current.rows[0].count) throw failure(400, 'Invalid book chapter.');
-      throw failure(409, 'Book progress changed on another device. Reload before saving.');
-    }
-    res.json(result.rows[0]);
-  }));
-  router.post('/books/:id/notes', handle(async (req, res) => {
-    const { chapter, progress, quote, id } = req.body || {};
-    if (!uuid.test(req.params.id) || !Number.isInteger(chapter) || chapter < 0
-        || typeof progress !== 'number' || !Number.isFinite(progress) || progress < 0 || progress > 1
-        || typeof quote !== 'string' || quote.length > 1000 || id !== undefined && !uuid.test(id)) {
-      throw failure(400, 'Invalid book note.');
-    }
-    const user = await getUser(req.session);
-    const result = await getPool().query('SELECT chapters FROM reader_books WHERE id = $1 AND user_id = $2', [req.params.id, user.id]);
-    if (!result.rows.length) throw failure(404, 'Book not found.');
-    const text = result.rows[0].chapters[chapter]?.text;
-    if (typeof text !== 'string' || quote && !text.includes(quote)) throw failure(400, 'The highlighted text is not in this chapter.');
-    const noteId = id || randomUUID();
-    const note = await getPool().query(`INSERT INTO reader_book_notes (id, book_id, chapter, progress, quote)
-      VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING RETURNING id, chapter, progress, quote, created_at`,
-    [noteId, req.params.id, chapter, progress, quote]);
-    if (note.rows.length) return res.status(201).json(note.rows[0]);
-    const existing = await getPool().query(`SELECT id, chapter, progress, quote, created_at FROM reader_book_notes
-      WHERE id = $1 AND book_id = $2`, [noteId, req.params.id]);
-    const row = existing.rows[0];
-    if (!row || row.chapter !== chapter || Math.abs(row.progress - progress) > 0.000001 || row.quote !== quote) {
-      throw failure(409, 'Book note ID is already in use.');
-    }
-    res.json(row);
-  }));
-  router.delete('/books/:id/notes/:noteId', handle(async (req, res) => {
-    if (!uuid.test(req.params.id) || !uuid.test(req.params.noteId)) throw failure(400, 'Invalid book note.');
-    const user = await getUser(req.session);
-    const result = await getPool().query(`DELETE FROM reader_book_notes n USING reader_books b
-      WHERE n.id = $1 AND n.book_id = $2 AND b.id = n.book_id AND b.user_id = $3 RETURNING n.id`,
-    [req.params.noteId, req.params.id, user.id]);
-    if (!result.rows.length) throw failure(404, 'Book note not found.');
-    res.json({ id: result.rows[0].id });
-  }));
-  router.delete('/books/:id', handle(async (req, res) => {
-    if (!uuid.test(req.params.id)) throw failure(400, 'Invalid book.');
-    const user = await getUser(req.session);
-    const result = await getPool().query('DELETE FROM reader_books WHERE id = $1 AND user_id = $2 RETURNING id', [req.params.id, user.id]);
-    if (!result.rows.length) throw failure(404, 'Book not found.');
-    res.json({ id: result.rows[0].id });
-  }));
+  router.use(createReaderLibraryRouter({ getPool, getUser }));
   router.post('/feeds', handle(async (req, res) => {
     const channel = req.body?.youtubeChannel;
     if (channel !== undefined && (typeof channel !== 'string' || !/^UC[A-Za-z0-9_-]{22}$/.test(channel)

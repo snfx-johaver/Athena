@@ -197,22 +197,67 @@ CREATE TABLE IF NOT EXISTS reader_books (
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
   chapters JSONB NOT NULL,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
   chapter INTEGER NOT NULL DEFAULT 0,
   progress REAL NOT NULL DEFAULT 0 CHECK (progress >= 0 AND progress <= 1),
   revision INTEGER NOT NULL DEFAULT 0,
+  completed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE reader_books ADD COLUMN IF NOT EXISTS reading_position JSONB;
 ALTER TABLE reader_books ADD COLUMN IF NOT EXISTS position_device TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_books ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE reader_books ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reader_books_owner_id ON reader_books (user_id, id);
 CREATE TABLE IF NOT EXISTS reader_book_notes (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   book_id UUID NOT NULL REFERENCES reader_books(id) ON DELETE CASCADE,
   chapter INTEGER NOT NULL,
   progress REAL NOT NULL CHECK (progress >= 0 AND progress <= 1),
   quote TEXT NOT NULL DEFAULT '',
+  annotation_kind TEXT NOT NULL DEFAULT 'highlight',
+  body TEXT NOT NULL DEFAULT '',
+  anchor JSONB,
+  revision INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE reader_book_notes ADD COLUMN IF NOT EXISTS annotation_kind TEXT NOT NULL DEFAULT 'highlight';
+ALTER TABLE reader_book_notes ADD COLUMN IF NOT EXISTS body TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_book_notes ADD COLUMN IF NOT EXISTS anchor JSONB;
+ALTER TABLE reader_book_notes ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS reader_book_assets (
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  book_id UUID NOT NULL,
+  asset_id TEXT NOT NULL CHECK (asset_id ~ '^[0-9a-f]{64}$'),
+  media_type TEXT NOT NULL CHECK (media_type IN ('image/png', 'image/jpeg', 'image/gif', 'image/webp')),
+  data BYTEA NOT NULL CHECK (octet_length(data) <= 2097152),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (book_id, asset_id),
+  FOREIGN KEY (user_id, book_id) REFERENCES reader_books(user_id, id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS reader_book_collections (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  revision INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reader_book_collections_name
+  ON reader_book_collections (user_id, lower(name));
+CREATE TABLE IF NOT EXISTS reader_book_collection_items (
+  user_id UUID NOT NULL,
+  collection_id UUID NOT NULL,
+  book_id UUID NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (collection_id, book_id),
+  FOREIGN KEY (user_id, collection_id) REFERENCES reader_book_collections(user_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id, book_id) REFERENCES reader_books(user_id, id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_reader_book_collection_items_book
+  ON reader_book_collection_items (user_id, book_id);
 -- <<< SOCIAL READER END
 
 -- >>> SOCIAL BLOG BEGIN
