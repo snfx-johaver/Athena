@@ -92,6 +92,7 @@ async function findEntries(pool, userId, query) {
   }
   const params = [userId], conditions = ['f.user_id = $1'];
   const add = (value, sql) => { params.push(value); conditions.push(sql.replace('?', `$${params.length}`)); };
+  if (!options.entry_ids && options.saved !== 'true') conditions.push("(e.source_visibility <> 'blocked' OR e.is_saved)");
   if (!options.search?.trim() && !options.feed_id && !options.entry_ids && options.saved !== 'true') {
     conditions.push("f.source_type = 'feed'");
   }

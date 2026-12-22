@@ -186,6 +186,41 @@ to follow it. Discovery checks public addresses and redirects, reads at most
 15-second overall deadline. An inaccessible or unsupported source returns an
 error rather than an empty success.
 
+Source settings use an optional display-name override and color; clearing the
+name restores the latest publisher title. Up to 50 literal, case-insensitive
+rules of at most 100 characters match the first 20,000 characters of story title
+and content. Matching `keep` takes precedence over `block`, then `mute`.
+Rules are applied on refresh: blocked stories are hidden from ordinary lists,
+and blocked and muted stories are excluded from future editions; neither is
+deleted. Blocked or muted podcast arrivals are excluded from New, automatic
+queue additions, and latest-episode automatic downloads. Existing queue entries
+are preserved, including for queue-based downloads.
+Saved stories and explicitly requested entry IDs remain accessible; frozen
+editions are unchanged. The source details display counts from the last
+refresh, not a live count of all matching stories.
+
+In Reader, discovery previews candidates before a separate subscription action;
+already subscribed candidate URLs are labelled. The source rail can scope the
+story list to a source or folder, and rename or ungroup folders without removing
+their stories. Search runs against the indexed entries API rather than the
+frozen Today issue. Its filters, total and next/previous result windows apply
+to the server query; results can move between windows when stories change.
+Saved searches retain the query text and applied filter controls. Selected stories can be marked read or unread together
+and undone using the server receipt; these bulk actions require a connection.
+For unquoted searches without filter tokens, Reader also previews up to five
+matching source titles and book metadata matches. These use text matching, not
+the story index; the Books library provides its own search and pagination.
+Save-for-later and podcast-queue bulk operations also use revision-checked,
+ten-minute undo receipts. Queue operations accept audio entries only and fail
+atomically if the queue or story state changed; the Reader queue is separate
+from Spotify. Undo refuses to overwrite subsequent changes.
+List/card and beside/paged/full-reader choices are stored per built-in or saved
+view in the account's existing revisioned Reader preferences. On mobile,
+swiping a story right marks it read, swiping left saves it, and pulling down
+from the top of a list refreshes sources. These actions require a connection.
+In story lists, `/` focuses search, `j`/`k` open the next/previous story, and
+`r`/`s` toggle read/saved state.
+
 ### Search and sources API
 
 `GET /social/api/reader/entries` returns `{entries, total, limit, offset}`;
@@ -234,19 +269,25 @@ returns `{folders:[{folder, feeds, failing}]}` from the existing feed records.
 destination that already has feeds returns 409. This changes neither
 subscriptions nor stories. It updates Today exclusions under the same account
 lock as ingestion and preference updates, without changing frozen issue cards.
+Renaming a folder moves its layout and saved-view folder selectors. Ungrouping
+retains an existing ungrouped layout if present; saved selectors for the old
+folder remain unavailable rather than silently widening to all ungrouped feeds.
 Ungrouping an excluded folder retains the exclusions by feed ID; the request
 returns 409 if that would exceed the 500-ID limit or if the destination's
 existing exclusion would unexpectedly exclude previously included feeds.
 
-`GET /views` returns `{views:[{id,name,query,revision,created_at,updated_at}]}`
-in creation order. `POST /views` accepts `{name,query,id?}` and returns the
-view with 201. Supplying the same client UUID, name and raw query again returns
+`GET /views` returns `{views:[{id,name,query,filters,revision,created_at,updated_at}]}`
+in creation order. `POST /views` accepts `{name,query,filters?,id?}` and returns the
+view with 201. Filters store the applied `feed_id`, `folder` (`u:` for ungrouped
+or `g:` followed by a folder name), `kind`, `read`, and `saved` selectors.
+Supplying the same client UUID, name, raw query and filters again returns
 the existing view with 200; an ID collision returns 409. `PATCH /views/:id`
-requires `{revision,name?,query?}`, increments the revision and returns the
+requires `{revision,name?,query?,filters?}`, increments the revision and returns the
 view; `DELETE /views/:id` requires `{revision}` and returns `{id}`. Stale
 revisions return 409 and foreign or missing views 404. Names are 1–100
-characters after trimming; raw queries are 1–200 characters and are stored,
-not executed or rewritten. Each account can store at most 100 views. Replaying
+characters after trimming; raw queries are at most 200 characters and are stored,
+not executed or rewritten. A view needs a nonempty query or at least one filter.
+Existing views without filters retain their original behavior. Each account can store at most 100 views. Replaying
 a successful patch or delete is not idempotent and must be reconciled by
 reading the current list.
 

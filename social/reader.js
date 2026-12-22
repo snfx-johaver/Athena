@@ -430,8 +430,8 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', kind, active 
       const inserted = await client.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url, content, published_at, audio_url, image_url, media_kind, podcast_state, author_name, author_url, discussion_url, content_rich, source_visibility, created_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, clock_timestamp()) ON CONFLICT (feed_id, entry_key)
         DO NOTHING RETURNING id, published_at, created_at`, params);
-      if (inserted.rows.length && entry.audio && arrival === 'up_next') insertedAudio.push(inserted.rows[0]);
-      if (inserted.rows.length && entry.audio && arrival === 'new' && initial) initialNew.push(inserted.rows[0]);
+      if (inserted.rows.length && entry.audio && visibility === 'normal' && arrival === 'up_next') insertedAudio.push(inserted.rows[0]);
+      if (inserted.rows.length && entry.audio && visibility === 'normal' && arrival === 'new' && initial) initialNew.push(inserted.rows[0]);
       if (!inserted.rows.length) await client.query(`UPDATE reader_entries SET title = $3, url = $4, content = $5,
         fulltext_source_url = CASE WHEN full_content <> '' AND fulltext_source_url = '' THEN url ELSE fulltext_source_url END,
         fulltext_error = CASE WHEN url IS DISTINCT FROM $4 THEN '' ELSE fulltext_error END,
@@ -631,6 +631,10 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       }
       const pref = await client.query('SELECT preferences FROM reader_preferences WHERE user_id = $1', [user.id]);
       const today = pref.rows[0]?.preferences?.today || {};
+      const layouts = pref.rows[0]?.preferences?.view_layouts;
+      const oldLayoutKey = 'folder:' + from, newLayoutKey = 'folder:' + to;
+      const moveLayout = layouts && typeof layouts === 'object' && !Array.isArray(layouts)
+        && Object.hasOwn(layouts, oldLayoutKey);
       const excludedFolders = today.excluded_folders || [];
       const sourceExcluded = excludedFolders.includes(from);
       if (excludedFolders.includes(to) && !sourceExcluded) {
@@ -642,11 +646,25 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
           ...(!to && !excludedFolders.includes('') ? feeds.rows.map(feed => feed.id) : [])])];
         if (nextIds.length > 500) throw failure(409, 'Too many excluded feeds to ungroup safely.');
         if (to && !nextFolders.includes(to)) nextFolders.push(to);
-        await client.query(`UPDATE reader_preferences SET preferences = jsonb_set(preferences, '{today}', $2::jsonb),
-          revision = revision + 1 WHERE user_id = $1`,
-        [user.id, JSON.stringify({ ...today, excluded_folders: nextFolders, excluded_feed_ids: nextIds })]);
+        today.excluded_folders = nextFolders;
+        today.excluded_feed_ids = nextIds;
+      }
+      if (sourceExcluded || moveLayout) {
+        const nextPreferences = { ...pref.rows[0].preferences };
+        if (sourceExcluded) nextPreferences.today = today;
+        if (moveLayout) {
+          const nextLayouts = { ...layouts };
+          if (!Object.hasOwn(nextLayouts, newLayoutKey)) nextLayouts[newLayoutKey] = nextLayouts[oldLayoutKey];
+          delete nextLayouts[oldLayoutKey];
+          nextPreferences.view_layouts = nextLayouts;
+        }
+        await client.query('UPDATE reader_preferences SET preferences = $2::jsonb, revision = revision + 1 WHERE user_id = $1',
+          [user.id, JSON.stringify(nextPreferences)]);
       }
       await client.query("UPDATE reader_feeds SET folder = $3 WHERE user_id = $1 AND folder = $2 AND source_type = 'feed'", [user.id, from, to]);
+      if (to) await client.query(`UPDATE reader_saved_views SET filters = jsonb_set(filters, '{folder}', to_jsonb($3::text)),
+        revision = revision + 1, updated_at = NOW() WHERE user_id = $1 AND filters->>'folder' = $2`,
+      [user.id, 'g:' + from, 'g:' + to]);
       return feeds.rows.length;
     });
     res.json({ from, to, updated });
@@ -657,47 +675,70 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   }));
   router.get('/views', handle(async (req, res) => {
     const user = await getUser(req.session);
-    const result = await getPool().query(`SELECT id, name, query, revision, created_at, updated_at
+    const result = await getPool().query(`SELECT id, name, query, filters, revision, created_at, updated_at
       FROM reader_saved_views WHERE user_id = $1 ORDER BY created_at, id`, [user.id]);
     res.json({ views: result.rows });
   }));
   const validViewName = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 100;
-  const validViewQuery = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 200;
+  const validViewQuery = value => typeof value === 'string' && value.length <= 200;
+  const viewFilters = value => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const keys = ['feed_id', 'folder', 'kind', 'read', 'saved'];
+    if (Object.keys(value).some(key => !keys.includes(key) || typeof value[key] !== 'string')) return null;
+    const result = {};
+    for (const key of keys) {
+      const item = value[key];
+      if (!item) continue;
+      if (key === 'feed_id' && !uuid.test(item)
+          || key === 'folder' && item !== 'u:' && !(item.startsWith('g:') && item.length > 2 && item.length <= 82)
+          || key === 'kind' && !['article', 'podcast', 'youtube'].includes(item)
+          || ['read', 'saved'].includes(key) && !['true', 'false'].includes(item)) return null;
+      result[key] = item;
+    }
+    return result;
+  };
+  const validViewScope = (query, filters) => validViewQuery(query) && filters
+    && (query.trim().length > 0 || Object.keys(filters).length > 0);
   router.post('/views', handle(async (req, res) => {
-    const { id = randomUUID(), name, query } = req.body || {};
-    if (!uuid.test(id) || !validViewName(name) || !validViewQuery(query)) throw failure(400, 'Invalid saved view.');
+    const { id = randomUUID(), name, query, filters = {} } = req.body || {};
+    const scope = viewFilters(filters);
+    if (!uuid.test(id) || !validViewName(name) || !validViewScope(query, scope)) throw failure(400, 'Invalid saved view.');
     const user = await getUser(req.session);
     const view = await editions.transaction(getPool(), user.id, async client => {
-      const existing = await client.query('SELECT id, name, query, revision, created_at, updated_at FROM reader_saved_views WHERE id = $1 AND user_id = $2', [id, user.id]);
+      const existing = await client.query('SELECT id, name, query, filters, revision, created_at, updated_at FROM reader_saved_views WHERE id = $1 AND user_id = $2', [id, user.id]);
       if (existing.rows.length) {
         const row = existing.rows[0];
-        if (row.name !== name.trim() || row.query !== query) throw failure(409, 'Saved view ID is already in use.');
+        if (row.name !== name.trim() || row.query !== query
+            || JSON.stringify(viewFilters(row.filters)) !== JSON.stringify(scope)) throw failure(409, 'Saved view ID is already in use.');
         return { row, created: false };
       }
       const count = await client.query('SELECT count(*)::integer AS count FROM reader_saved_views WHERE user_id = $1', [user.id]);
       if (count.rows[0].count >= 100) throw failure(409, 'Saved view limit reached.');
-      const inserted = await client.query(`INSERT INTO reader_saved_views (id, user_id, name, query)
-        VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING
-        RETURNING id, name, query, revision, created_at, updated_at`, [id, user.id, name.trim(), query]);
+      const inserted = await client.query(`INSERT INTO reader_saved_views (id, user_id, name, query, filters)
+        VALUES ($1, $2, $3, $4, $5::jsonb) ON CONFLICT (id) DO NOTHING
+        RETURNING id, name, query, filters, revision, created_at, updated_at`, [id, user.id, name.trim(), query, JSON.stringify(scope)]);
       if (!inserted.rows.length) throw failure(409, 'Saved view ID is already in use.');
       return { row: inserted.rows[0], created: true };
     });
     res.status(view.created ? 201 : 200).json(view.row);
   }));
   router.patch('/views/:id', handle(async (req, res) => {
-    const { revision, name, query } = req.body || {};
+    const { revision, name, query, filters } = req.body || {};
+    const scope = filters === undefined ? undefined : viewFilters(filters);
     if (!uuid.test(req.params.id) || !Number.isInteger(revision) || revision < 0 || revision >= 2147483647
-        || name === undefined && query === undefined || name !== undefined && !validViewName(name)
-        || query !== undefined && !validViewQuery(query)) throw failure(400, 'Invalid saved view.');
+        || name === undefined && query === undefined && filters === undefined || name !== undefined && !validViewName(name)
+        || query !== undefined && !validViewQuery(query) || filters !== undefined && !scope) throw failure(400, 'Invalid saved view.');
     const user = await getUser(req.session);
     const row = await editions.transaction(getPool(), user.id, async client => {
-      const existing = await client.query('SELECT revision FROM reader_saved_views WHERE id = $1 AND user_id = $2', [req.params.id, user.id]);
+      const existing = await client.query('SELECT revision, query, filters FROM reader_saved_views WHERE id = $1 AND user_id = $2', [req.params.id, user.id]);
       if (!existing.rows.length) throw failure(404, 'Saved view not found.');
       if (existing.rows[0].revision !== revision) throw failure(409, 'Saved view changed on another device.');
+      if (!validViewScope(query ?? existing.rows[0].query, scope ?? viewFilters(existing.rows[0].filters))) throw failure(400, 'Invalid saved view.');
       const result = await client.query(`UPDATE reader_saved_views SET name = COALESCE($3, name), query = COALESCE($4, query),
+        filters = COALESCE($5::jsonb, filters),
         revision = revision + 1, updated_at = NOW() WHERE id = $1 AND user_id = $2
-        RETURNING id, name, query, revision, created_at, updated_at`,
-      [req.params.id, user.id, name === undefined ? null : name.trim(), query ?? null]);
+        RETURNING id, name, query, filters, revision, created_at, updated_at`,
+      [req.params.id, user.id, name === undefined ? null : name.trim(), query ?? null, scope === undefined ? null : JSON.stringify(scope)]);
       return result.rows[0];
     });
     res.json(row);
@@ -1278,7 +1319,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       CASE WHEN f.fulltext_policy = 'rss_only' THEN '' ELSE e.full_content END AS full_content, e.published_at,
       e.created_at, e.media_kind, (e.image_url <> '') AS has_image, e.audio_position, e.audio_revision, f.title AS feed_title
       FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
-      WHERE f.user_id = $1 AND e.audio_url <> '' AND e.podcast_state = 'new'
+      WHERE f.user_id = $1 AND e.audio_url <> '' AND e.podcast_state = 'new' AND e.source_visibility = 'normal'
         AND (e.created_at >= NOW() - INTERVAL '14 days' OR e.podcast_new_until > NOW())
         AND NOT EXISTS (SELECT 1 FROM reader_podcast_queue q WHERE q.user_id = $1 AND q.entry_id = e.id)
       ORDER BY e.created_at DESC, e.id LIMIT 200`, [user.id]);
