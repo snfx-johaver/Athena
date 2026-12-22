@@ -36,6 +36,7 @@
 .frost-media-widget [hidden] { display: none !important; }
 .frost-media-track { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .frost-media-widget .frost-media-track-title { font-size: max(var(--site-min-font-size), .9rem); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frost-media-track a { color: var(--text, #e7ecf2); text-decoration: underline; }
 .frost-media-artist, .frost-media-album { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .frost-media-album { opacity: .68; }
 .frost-media-album:empty { display: none; }

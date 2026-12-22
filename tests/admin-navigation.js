@@ -246,7 +246,7 @@ test('integrations include the unified GitHub category without a redundant Conne
   const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Frost Widgets Panel -->/);
   assert(integrationPanel, 'integration panel is missing');
   const blocks = Array.from(integrationPanel[1].matchAll(/<(?:div|section) class="content-block"([^>]*)>/g));
-  assert.strictEqual(blocks.length, 27, 'GitHub adds one shared settings card without duplicating existing cards');
+  assert.strictEqual(blocks.length, 28, 'GitHub and browser Spotify each add one dedicated settings card without duplicates');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
   assert.doesNotMatch(html, /id="panel-database"/);
   const tabs = html.match(/<nav class="admin-section-tabs"[\s\S]*?<\/nav>/)?.[0];
@@ -260,7 +260,7 @@ test('integrations include the unified GitHub category without a redundant Conne
     ['int-azure-speech-region', 'voice'], ['int-azure-speech-locales', 'voice'], ['int-writing-url', 'assistant'],
     ['db-emb-enabled', 'assistant'], ['db-li-client-id', 'social'], ['db-ig-client-id', 'social'],
     ['int-ga-id', 'analytics'], ['db-pg-host', 'database'], ['db-redis-host', 'database'],
-    ['int-connections-enabled', 'tools'], ['int-sabnzbd-monitoring', 'media'],
+    ['int-connections-enabled', 'tools'], ['int-sabnzbd-monitoring', 'media'], ['int-spotify-browser-client-id', 'media'],
     ['communication-admin', 'communication']]) {
     const before = html.slice(0, html.indexOf(`id="${id}"`));
     const card = [...before.matchAll(/<(?:div|section) class="content-block"[^>]*data-integration-section="([^"]+)"/g)].at(-1);

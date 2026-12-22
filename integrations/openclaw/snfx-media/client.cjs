@@ -152,7 +152,7 @@ function projectQueue(raw) {
       detail: text(value.show || value.publisher || (Array.isArray(value.artists)
         ? value.artists.filter(artist => typeof artist === 'string').join(', ') : '')) };
   };
-  return { currentlyPlaying: raw.currently_playing == null ? null : item(raw.currently_playing),
+  return { availability: 'available', currentlyPlaying: raw.currently_playing == null ? null : item(raw.currently_playing),
     items: raw.queue.map(item), checkedAt: new Date().toISOString() };
 }
 function projectStatus(provider, raw, deviceId) {
@@ -287,8 +287,18 @@ function createMediaClient({ speakers = () => [], castDevices = () => [], defaul
         return { provider: input.provider, operation: input.operation,
           ...projectSearch({ ...raw, type: input.type, offset: input.offset ?? 0 }, input) };
       }
-      if (input.operation === 'queue') return { provider: input.provider, operation: input.operation,
-        ...projectQueue(await command(['queue', 'show'])) };
+      if (input.operation === 'queue') {
+        const raw = await command(['queue', 'show']);
+        if (object(raw) && raw.queue === null && raw.currently_playing == null) {
+          const playback = await command(['status']);
+          if (object(playback) && playback.is_playing === false && object(playback.device)
+              && playback.device.id === '' && playback.item == null && playback.track == null) {
+            return { provider: input.provider, operation: input.operation, availability: 'inactive',
+              currentlyPlaying: null, items: null, checkedAt: new Date().toISOString() };
+          }
+        }
+        return { provider: input.provider, operation: input.operation, ...projectQueue(raw) };
+      }
       const preferred = defaultSpeakerId();
       if (preferred && !configured.some(item => item.id === preferred)) fail('Default Sonos speaker is not configured');
       const selectedId = input.deviceId || (isSpotify && preferred ? 'sonos:' + preferred
@@ -445,5 +455,5 @@ function createMediaClient({ speakers = () => [], castDevices = () => [], defaul
   }
   return { execute };
 }
-module.exports = { createMediaClient, validateRequest, validateSpeakers, validateCastDevices, spotifyDevices, projectSearch, projectStatus, SEARCH_LIMIT,
+module.exports = { createMediaClient, validateRequest, validateSpeakers, validateCastDevices, spotifyDevices, projectSearch, projectQueue, projectStatus, SEARCH_LIMIT,
   validArtwork, artworkUrl, MAX_ARTWORK_BYTES, currentSpotifyUri, QUEUE_LIMIT };

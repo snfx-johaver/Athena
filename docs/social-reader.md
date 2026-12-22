@@ -70,6 +70,12 @@ item to Sonos does not transfer Spotify's queue or playback position.
 Queue failures are shown explicitly rather than displayed as an empty queue.
 An absent/null Spotify queue is also unavailable, not proof that saved episodes
 or another device's queue are empty.
+When spogo returns a null queue, Listen checks Spotify playback read-only.
+If Spotify reports no active playback session, Listen explains that the queue
+is unavailable with an unknown count instead of showing an empty list or a
+generic authorization error. Refresh after Spotify exposes an active session
+on the device holding the queue; Athena never starts playback to obtain it.
+An explicit queue array, including an empty one, remains a valid queue reading.
 The installed `snfx-media` extension must include the `queue` operation and its
 existing `spogo` must support `queue show`; no new credentials are required.
 Playback changes still require explicit user controls. Spotify RSS
@@ -78,6 +84,35 @@ feed audio enclosures can be queued and played through Athena; audio requests
 are bounded, checked against private-network destinations, and are not stored
 for offline playback. Episode positions and queue entries are account-scoped.
 Requests larger than 256 MiB are rejected.
+
+**This device - Spotify browser player** plays through the current browser's
+audio output in both Listen and the Spotify music widget. Choose **Connect
+Spotify on this device** to authorize your own Spotify Premium account and
+initialize the official Web Playback SDK. After returning from authorization,
+press Connect again, then choose music or press Play; authorization alone never
+starts playback. A user gesture, HTTPS and a browser with protected-audio support
+are required. Use physical volume controls on iOS.
+
+An administrator first configures the public Spotify application client ID in
+**Integrations > Media** and registers the canonical site's exact
+`/api/frost/media/spotify/browser/callback` HTTPS URL in that Spotify application's
+redirect list. Enable the Web Playback SDK for the application; development-mode
+applications must also allow the intended Spotify users. No client secret is
+needed. Playback authorization uses PKCE, is tied to the signed-in Athena session
+and is encrypted server-side; only its own short-lived SDK token reaches the
+browser. Native Sonos/Cast/spogo authorization is never exported.
+
+The widget and Reader share one browser player per page. When This device is
+selected, playlists, saved albums, search and Up next all use that browser
+authorization, not the native account. Sonos, Cast and remote Connect devices
+retain their existing controls and native authorization. Cross-account/remote
+queue transfer is not supported. Disconnect removes this session's browser
+authorization; signing out clears the player and destroys the session.
+Provider, Premium, autoplay and DRM failures remain visible. A playback request
+is not displayed as Playing until the SDK reports playback. Spotify can reject
+individual content or podcast playback; Athena does not substitute previews.
+
+Source: https://developer.spotify.com/personal/documentation/web-playback-sdk/tutorials/getting-started
 
 Watch accepts YouTube channel IDs and reads the public channel feed. A video
 player is loaded from YouTube only when explicitly selected; video downloads
