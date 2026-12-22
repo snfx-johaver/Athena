@@ -323,6 +323,17 @@ async function browserCases() {
   abortController.abort();
   await assert.rejects(cancelled, error => error.name === 'AbortError');
   assert.equal(fetchCount, 4, 'unsafe and disallowed automatic requests never reach the network');
+  window.navigator.connection = { type: 'wifi', effectiveType: '4g', saveData: false };
+  const previousSaved = saved;
+  await assert.rejects(readerMedia.downloadEpisode({
+    scope: SCOPE_ALICE, episodeId: audioId, url: `/social/api/reader/entries/${audioId}/audio`, automatic: true,
+    settings: { auto_downloads_enabled: true, keep_downloads: 'latest2' },
+    fetchImpl: async () => new Response(new Blob(['audio'], { type: 'audio/mpeg' }), {
+      status: 200, headers: { 'content-type': 'audio/mpeg' },
+    }),
+    onProgress: () => { window.navigator.connection.type = 'unknown'; },
+  }), /stopped because Wi-Fi/);
+  assert.equal(saved, previousSaved, 'a lost Wi-Fi capability prevents saving the automatic download');
   const artwork = await readerMedia.downloadArtwork({
     scope: SCOPE_ALICE, entryId: audioId, url: `/social/api/reader/entries/${audioId}/image`,
     fetchImpl: async (url, options) => {
@@ -494,9 +505,9 @@ async function routerCases() {
   await db.query(`INSERT INTO reader_feeds (id, user_id, url, title) VALUES
     ($1, $2, 'https://podcast.example/feed.xml', 'Alice show'), ($3, $4, 'https://podcast.example/bob.xml', 'Bob show')`,
   [ALICE_FEED, ALICE, BOB_FEED, BOB]);
-  await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, audio_url) VALUES
-    ($1, $2, 'ep-key', 'Episode', 'https://media.example/episode.mp3'),
-    ($3, $4, 'bob-key', 'Bob episode', 'https://media.example/bob.mp3')`,
+  await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, audio_url, media_kind) VALUES
+    ($1, $2, 'ep-key', 'Episode', 'https://media.example/episode.mp3', 'audio'),
+    ($3, $4, 'bob-key', 'Bob episode', 'https://media.example/bob.mp3', 'audio')`,
   [ALICE_ENTRY, ALICE_FEED, BOB_ENTRY, BOB_FEED]);
   const pool = {
     query: (...args) => db.query(...args),
@@ -550,6 +561,19 @@ Hello there
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   try {
+    const latest = '00000000-0000-4000-8000-000000000001';
+    const tied = '00000000-0000-4000-8000-000000000002';
+    const older = '00000000-0000-4000-8000-000000000003';
+    await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, audio_url, media_kind, published_at) VALUES
+      ($1, $4, 'latest', 'Latest', 'https://media.example/latest.mp3', 'audio', '2030-01-01'),
+      ($2, $4, 'tied', 'Tied', 'https://media.example/tied.mp3', 'audio', '2030-01-01'),
+      ($3, $4, 'older', 'Older', 'https://media.example/older.mp3', 'audio', '2029-01-01')`,
+    [latest, tied, older, ALICE_FEED]);
+    await db.query(`INSERT INTO reader_entries (feed_id, entry_key, title, media_kind)
+      SELECT $1, 'article-' || n, 'Article', 'article' FROM generate_series(1, 201) AS n`, [ALICE_FEED]);
+    let candidates = (await (await request('/download-candidates')).json()).episodes;
+    assert.deepEqual(candidates.map(item => item.id), [latest, tied], 'latest two ignores newer non-audio entries and foreign shows');
+    assert.ok(candidates.every(item => item.feed_id === ALICE_FEED && item.keep_downloads === 'latest2'));
     let response = await request(`/shows/${ALICE_FEED}/settings`);
     assert.equal(response.status, 200);
     assert.deepEqual((await response.json()).settings, {
@@ -560,6 +584,11 @@ Hello there
     response = await request(`/shows/${ALICE_FEED}/settings`, 'PUT', { speed: 1.5, arrival: 'up_next', keep_downloads: 'queue' });
     assert.equal(response.status, 200);
     assert.equal((await response.json()).settings.speed, 1.5);
+    await db.query('INSERT INTO reader_podcast_queue (user_id, entry_id, position) VALUES ($1, $2, 1)', [ALICE, older]);
+    candidates = (await (await request('/download-candidates')).json()).episodes;
+    assert.deepEqual(candidates.map(item => item.id), [older], 'queue policy selects only queued episodes');
+    await request(`/shows/${ALICE_FEED}/settings`, 'PUT', { keep_downloads: 'none' });
+    assert.deepEqual((await (await request('/download-candidates')).json()).episodes, [], 'none disables candidates');
     response = await request(`/shows/${ALICE_FEED}/settings`, 'PUT', { speed: 5 });
     assert.equal(response.status, 400);
     response = await request(`/shows/${BOB_FEED}/settings`);
@@ -626,9 +655,307 @@ Hello there
   }
 }
 
+async function headedReaderCases() {
+  const { chromium } = require('playwright-core');
+  const { createReaderRouter, saveFeed, parseFeed } = require('../social/reader');
+  const db = new PGlite();
+  await db.exec(`CREATE FUNCTION uuid_generate_v4() RETURNS uuid LANGUAGE SQL AS 'SELECT gen_random_uuid()';
+    CREATE TABLE social_users (id uuid PRIMARY KEY, session_username text NOT NULL);
+    ${socialSchemaSection('READER')}`);
+  await db.query('INSERT INTO social_users (id, session_username) VALUES ($1, $2)', [ALICE, 'alice']);
+  await db.query("INSERT INTO reader_feeds (id, user_id, url, title) VALUES ($1, $2, 'https://podcast.example/feed.xml', 'Fixture show')", [ALICE_FEED, ALICE]);
+  await db.query("INSERT INTO reader_feeds (id, user_id, url, title, kind) VALUES ($1, $2, 'https://empty.example/feed.xml', 'Empty show', 'podcast')", [BOB_FEED, ALICE]);
+  const newEntry = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const nextNewEntry = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const expiredEntry = '99999999-9999-4999-8999-999999999999';
+  await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, audio_url, image_url, podcast_state) VALUES
+    ($1, $2, 'ep-key', 'Fixture episode', 'https://media.example/episode.wav', 'https://media.example/image.png', 'library'),
+    ($3, $2, 'next-key', 'Next episode', 'https://media.example/next.wav', 'https://media.example/image.png', 'library'),
+    ($4, $2, 'new-key', 'New episode', 'https://media.example/new.wav', '', 'new'),
+    ($5, $2, 'new-next', 'Next new episode', 'https://media.example/new-next.wav', 'https://media.example/image.png', 'new')`,
+  [ALICE_ENTRY, ALICE_FEED, BOB_ENTRY, newEntry, nextNewEntry]);
+  await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, audio_url, podcast_state, created_at)
+    VALUES ($1, $2, 'old-key', 'Expired episode', 'https://media.example/old.wav', 'new', NOW() - INTERVAL '15 days')`,
+  [expiredEntry, ALICE_FEED]);
+  await db.query(`UPDATE reader_entries SET media_kind = 'audio' WHERE feed_id = $1`, [ALICE_FEED]);
+  await db.query(`UPDATE reader_entries SET content = 'Start 0:02 and 00:00:04. Invalid 0:75, 1:3:45 and 99:99:99. <script>bad</script>' WHERE id = $1`, [ALICE_ENTRY]);
+  await db.query(`INSERT INTO reader_podcast_queue (user_id, entry_id, position) VALUES ($1, $2, 1), ($1, $3, 2)`, [ALICE, ALICE_ENTRY, BOB_ENTRY]);
+  const pool = { query: (...args) => db.query(...args), connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
+  const feed = `<rss xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><item><guid>ep-key</guid>
+    <enclosure url="https://media.example/episode.wav" type="audio/wav"/>
+    <podcast:chapters url="https://cdn.example/chapters.json"/><podcast:transcript url="https://cdn.example/transcript.vtt"/>
+    </item></channel></rss>`;
+  const resourceOpener = async url => {
+    if (url.endsWith('.wav')) return { response: new Response(wav, { headers: {
+      'content-type': 'audio/wav', 'content-length': String(wav.length),
+    } }), close: async () => {} };
+    const body = url.includes('feed.xml') ? feed : url.includes('chapters.json')
+      ? JSON.stringify({ chapters: [{ startTime: 0, title: 'Start' }, { startTime: 3, title: 'Second' }] })
+      : 'WEBVTT\n\n00:00:02.000 --> 00:00:03.000\nFixture words\n';
+    return { response: new Response(body), close: async () => {} };
+  };
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.session = { username: 'alice' }; next(); });
+  const samples = 8000 * 8, wav = Buffer.alloc(44 + samples * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write('data', 36); wav.writeUInt32LE(samples * 2, 40);
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lX8AAAAASUVORK5CYII=', 'base64');
+  let markStarted, markClosed;
+  const slowStarted = new Promise(resolve => { markStarted = resolve; });
+  const slowClosed = new Promise(resolve => { markClosed = resolve; });
+  let holdAudioId, markAudioStarted, markAudioClosed;
+  const slowAudioStarted = new Promise(resolve => { markAudioStarted = resolve; });
+  const slowAudioClosed = new Promise(resolve => { markAudioClosed = resolve; });
+  app.get('/social/api/reader/entries/:id/audio', (req, res, next) => {
+    if (req.params.id !== holdAudioId) return next();
+    res.type('audio/wav'); res.write(wav.subarray(0, 100));
+    res.on('close', markAudioClosed); markAudioStarted();
+  });
+  app.get('/social/api/reader/entries/:id/image', (req, res) => {
+    if (req.params.id !== nextNewEntry) return res.type('image/png').send(image);
+    res.type('image/png'); res.write(image.subarray(0, 8));
+    res.on('close', markClosed); markStarted();
+  });
+  app.use('/social/api/reader', createReaderRouter({
+    getPool: () => pool, getUser: async () => ({ id: ALICE }), resourceOpener,
+  }));
+  app.get('/js/frost/mediaWidgets.js', (_req, res) => res.type('application/javascript').send(
+    'export function createMediaWidget() { return { element: document.createElement("div"), start(){}, stop(){}, clear(){}, refresh(){} }; }'));
+  app.get('/fixture', (_req, res) => res.type('html').send(`<!doctype html><div id="reader"></div>
+    <script>window.SNFXAccountScope = '${SCOPE_ALICE}'</script><script src="/reader-offline/storage.js"></script>
+    <script src="/js/reader-media.js"></script><script src="/js/social-reader-edition.js"></script>
+    <script src="/js/social-reader-flow.js"></script><script src="/js/social-reader.js"></script>
+    <script>SNFXSocialReader.mount(document.querySelector('#reader'))</script>`));
+  app.use(express.static(path.join(__dirname, '../public')));
+  const server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
+  let browser;
+  try {
+    browser = await chromium.launch({ executablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', headless: false });
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.fixtureConnection = { type: 'unknown', effectiveType: '4g', saveData: false };
+      Object.defineProperty(navigator, 'connection', { configurable: true, value: window.fixtureConnection });
+      window.fixtureUrls = { created: [], revoked: [] };
+      const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
+      URL.createObjectURL = blob => { const url = create(blob); window.fixtureUrls.created.push(url); return url; };
+      URL.revokeObjectURL = url => { window.fixtureUrls.revoked.push(url); revoke(url); };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/fixture`);
+    await page.waitForSelector(`[data-podcast-play="${ALICE_ENTRY}"]`, { state: 'attached' });
+    await page.evaluate(async ({ alice, bob, id }) => {
+      await window.SNFXReaderOffline.setActive(bob);
+      await window.SNFXReaderOffline.saveMedia(bob, 'image', id, new Blob(['other'], { type: 'image/png' }));
+      await window.SNFXReaderOffline.setActive(alice);
+    }, { alice: SCOPE_ALICE, bob: SCOPE_BOB, id: BOB_ENTRY });
+    await page.locator('[data-view="listen"]').first().click();
+    await page.locator('summary').filter({ hasText: 'Subscribed shows and settings' }).click();
+    await page.locator(`[data-listen-show="${BOB_FEED}"]`).click();
+    await page.locator('[data-show-settings] select[name="arrival"]').selectOption('up_next');
+    await page.locator('[data-show-settings] select[name="play_order"]').selectOption('oldest');
+    await page.locator('[data-show-settings] button[type="submit"]').click();
+    await page.getByText('Show settings saved.').waitFor();
+    const ingested = parseFeed(`<rss><channel><title>Empty show</title>
+      <item><guid>newer</guid><title>Newer</title><pubDate>2026-02-01T00:00:00Z</pubDate><enclosure url="https://media.example/newer.wav" type="audio/wav"/></item>
+      <item><guid>older</guid><title>Older</title><pubDate>2026-01-01T00:00:00Z</pubDate><enclosure url="https://media.example/older.wav" type="audio/wav"/></item>
+      </channel></rss>`, 'https://empty.example/feed.xml');
+    await saveFeed(pool, ALICE, { ...ingested, url: 'https://empty.example/feed.xml' }, { feedId: BOB_FEED });
+    assert.deepEqual((await db.query(`SELECT e.title FROM reader_podcast_queue q JOIN reader_entries e ON e.id = q.entry_id
+      WHERE e.feed_id = $1 ORDER BY q.position`, [BOB_FEED])).rows.map(row => row.title), ['Older', 'Newer']);
+    await db.query('DELETE FROM reader_entries WHERE feed_id = $1', [BOB_FEED]);
+    await page.locator('[data-listen-refresh]').click();
+    await page.waitForFunction(() => document.querySelector('[data-status]').textContent !== 'Working…');
+    await page.locator('[data-new-sweep]').click();
+    await page.getByText('1 expired new episodes moved to library.').waitFor();
+    await page.locator('[data-new-sweep-undo]').click();
+    await page.getByText('1 episodes restored to New.').waitFor();
+    await page.locator(`[data-episode-state="library"][data-id="${expiredEntry}"]`).click();
+    await page.getByText('Episode marked library.').waitFor();
+    await page.locator(`[data-podcast-enqueue="${newEntry}"]`).click();
+    await page.getByText('Podcast added to the queue.').waitFor();
+    await page.locator(`[data-queue-move="-1"][data-id="${newEntry}"]`).click();
+    await page.getByText('Queue order saved.').waitFor();
+    let order = (await db.query('SELECT entry_id FROM reader_podcast_queue WHERE user_id = $1 ORDER BY position', [ALICE])).rows.map(item => item.entry_id);
+    assert.deepEqual(order, [ALICE_ENTRY, newEntry, BOB_ENTRY]);
+    const changedElsewhere = await page.evaluate(async () => {
+      const current = await (await fetch('/social/api/reader/podcasts/queue')).json();
+      return (await fetch('/social/api/reader/podcasts/queue', { method: 'PUT', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ revision: current.revision, ids: current.episodes.map(item => item.id) }) })).status;
+    });
+    assert.equal(changedElsewhere, 200);
+    await page.locator(`[data-queue-move="1"][data-id="${newEntry}"]`).click();
+    await page.getByText('Podcast queue changed on another device.').waitFor();
+    assert.deepEqual((await db.query('SELECT entry_id FROM reader_podcast_queue WHERE user_id = $1 ORDER BY position', [ALICE])).rows.map(item => item.entry_id), order);
+    const refreshed = page.waitForResponse(response => response.url().endsWith('/podcasts/queue') && response.request().method() === 'GET');
+    await page.locator('[data-listen-refresh]').click();
+    await refreshed;
+    await page.waitForFunction(() => document.querySelector('[data-status]').textContent !== 'Working…');
+    await page.locator(`[data-episode-state="skipped"][data-id="${newEntry}"]`).first().click();
+    await page.getByText('Episode marked skipped.').waitFor();
+    assert.equal((await db.query('SELECT podcast_state FROM reader_entries WHERE id = $1', [newEntry])).rows[0].podcast_state, 'skipped');
+    await page.locator('[data-listen-preferences-form] input[name="continue_new"]').check();
+    await page.locator('[data-listen-preferences-form] button[type="submit"]').click();
+    await page.getByText('Listening defaults saved.').waitFor();
+    await page.locator(`[data-podcast-details="${ALICE_ENTRY}"]`).click();
+    await page.locator('[data-show-settings] input[name="speed"]').fill('1.5');
+    await page.locator('[data-show-settings] button[type="submit"]').click();
+    await page.getByText('Show settings saved.').waitFor();
+    assert.equal((await db.query('SELECT speed FROM reader_show_media_settings WHERE feed_id = $1', [ALICE_FEED])).rows[0].speed, 1.5);
+    await page.locator(`[data-podcast-download="${ALICE_ENTRY}"]`).click();
+    await page.getByText(/Episode downloaded: \d+ bytes/).waitFor();
+    assert.equal((await page.evaluate(scope => window.SNFXReaderOffline.mediaUsage(scope), SCOPE_ALICE)).bytes, wav.length);
+    await page.locator(`[data-artwork-download="${ALICE_ENTRY}"]`).click();
+    await page.getByText(/Artwork downloaded: \d+ bytes/).waitFor();
+    assert.equal((await page.evaluate(scope => window.SNFXReaderOffline.mediaUsage(scope), SCOPE_ALICE)).bytes, wav.length + image.length);
+    let blockedAudioRequests = 0;
+    await page.route('**/social/api/reader/entries/*/audio', route => { blockedAudioRequests++; return route.abort(); });
+    await page.locator(`[data-podcast-offline-play="${ALICE_ENTRY}"]`).click();
+    await page.waitForFunction(() => document.querySelector('[data-podcast-player]').currentTime > .1);
+    assert.equal(await page.locator('[data-podcast-player]').evaluate(audio => audio.playbackRate), 1.5);
+    await page.locator(`[data-podcast-delete-download="${ALICE_ENTRY}"]`).click();
+    await page.getByText(`Deleted ${wav.length} bytes of offline audio.`).waitFor();
+    await page.locator(`[data-artwork-delete-download="${ALICE_ENTRY}"]`).click();
+    await page.getByText(`Deleted ${image.length} bytes of offline image.`).waitFor();
+    assert.equal((await page.evaluate(scope => window.SNFXReaderOffline.mediaUsage(scope), SCOPE_ALICE)).bytes, 0);
+    await page.locator('[data-load-chapters]').click();
+    await page.locator('[data-episode-metadata] [data-podcast-seek="3"]').click();
+    assert.ok(await page.locator('[data-podcast-player]').evaluate(audio => audio.currentTime >= 3));
+    await page.locator('[data-load-transcript]').click();
+    await page.locator('[data-episode-metadata] [data-podcast-seek="2"]').click();
+    assert.ok(await page.locator('[data-podcast-player]').evaluate(audio => audio.currentTime >= 2 && audio.currentTime < 3));
+    await page.locator('summary').filter({ hasText: 'Show notes' }).click();
+    assert.deepEqual(await page.locator('[data-note-seek]').allTextContents(), ['0:02', '00:00:04']);
+    assert.equal(await page.locator('.reader-show-notes script').count(), 0);
+    await page.locator('[data-note-seek][data-podcast-seek="4"]').click();
+    assert.ok(await page.locator('[data-podcast-player]').evaluate(audio => audio.currentTime >= 4 && audio.currentTime < 5));
+    await page.locator('[data-sleep]').selectOption('episode');
+    await page.locator('[data-podcast-player]').evaluate(audio => { audio.currentTime = audio.duration - .1; });
+    await page.waitForFunction(() => !document.querySelector('[data-podcast-play="' + 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' + '"]'));
+    order = (await db.query('SELECT entry_id FROM reader_podcast_queue WHERE user_id = $1 ORDER BY position', [ALICE])).rows.map(item => item.entry_id);
+    assert.deepEqual(order, [BOB_ENTRY]);
+    const finished = (await db.query('SELECT audio_revision, podcast_state FROM reader_entries WHERE id = $1', [ALICE_ENTRY])).rows[0];
+    assert.ok(finished.audio_revision > 0);
+    assert.equal(finished.podcast_state, 'played');
+    assert.equal(await page.locator('[data-podcast-player]').evaluate(audio => audio.paused), true);
+    assert.equal(blockedAudioRequests, 0, 'offline playback and episode sleep never request network audio or auto-next');
+    await page.unrouteAll();
+    await page.locator(`[data-podcast-play="${BOB_ENTRY}"]`).click();
+    await page.waitForFunction(() => navigator.mediaSession.metadata?.title === 'Next episode');
+    await page.waitForFunction(() => Number.isFinite(document.querySelector('[data-podcast-player]').duration));
+    await page.locator('[data-podcast-player]').evaluate(audio => audio.pause());
+    const positionBeforeWrongSeek = await page.locator('[data-podcast-player]').evaluate(audio => audio.currentTime);
+    await page.locator('[data-note-seek][data-podcast-seek="4"]').click();
+    await page.getByText('Play this episode before seeking.').waitFor();
+    assert.equal(await page.locator('[data-podcast-player]').evaluate(audio => audio.currentTime), positionBeforeWrongSeek);
+    await page.locator('[data-podcast-player]').evaluate(audio => audio.play());
+    await page.locator('[data-podcast-player]').evaluate(audio => { audio.currentTime = audio.duration - .1; });
+    await page.waitForFunction(() => navigator.mediaSession.metadata?.title === 'Next new episode');
+    await page.locator('[data-podcast-player]').evaluate(audio => audio.pause());
+    assert.equal((await db.query('SELECT podcast_state FROM reader_entries WHERE id = $1', [BOB_ENTRY])).rows[0].podcast_state, 'played');
+    const retainedId = '12345678-1234-4234-8234-123456789abc';
+    await page.evaluate(async ({ scope, id }) => window.SNFXReaderOffline.saveMedia(scope, 'audio', id,
+      new Blob(['retained'], { type: 'audio/wav' })), { scope: SCOPE_ALICE, id: retainedId });
+    await page.evaluate(() => {
+      window.fixtureReceipts = [];
+      const save = window.SNFXReaderOffline.saveMedia;
+      window.SNFXReaderOffline.saveMedia = async (...args) => {
+        const receipt = await save(...args);
+        window.fixtureReceipts.push(receipt);
+        return receipt;
+      };
+    });
+    await page.locator('[data-listen-preferences-form] input[name="auto_downloads_enabled"]').check();
+    await page.locator('[data-listen-status]').evaluate(node => { node.textContent = ''; });
+    await page.locator('[data-listen-preferences-form] button[type="submit"]').click();
+    await page.getByText('Automatic downloads require a positively identified unmetered Wi-Fi connection.').waitFor();
+    assert.equal((await page.evaluate(scope => window.SNFXReaderOffline.listMedia(scope), SCOPE_ALICE)).filter(row => row.kind === 'audio').length, 1);
+    await page.evaluate(() => { window.fixtureConnection.type = 'wifi'; window.fixtureConnection.saveData = true; });
+    await page.locator('[data-listen-status]').evaluate(node => { node.textContent = ''; });
+    await page.locator('[data-listen-refresh]').click();
+    await page.waitForFunction(() => document.querySelector('[data-status]').textContent !== 'Working…');
+    await page.getByText('Automatic downloads require a positively identified unmetered Wi-Fi connection.').waitFor();
+    assert.equal((await page.evaluate(scope => window.SNFXReaderOffline.listMedia(scope), SCOPE_ALICE)).filter(row => row.kind === 'audio').length, 1);
+    const receiptsAcrossTabs = [];
+    await context.exposeFunction('recordFixtureReceipt', receipt => receiptsAcrossTabs.push(receipt));
+    const secondPage = await context.newPage();
+    await secondPage.addInitScript(() => {
+      window.fixtureConnection = { type: 'unknown', effectiveType: '4g', saveData: false };
+      Object.defineProperty(navigator, 'connection', { configurable: true, value: window.fixtureConnection });
+    });
+    await secondPage.goto(`http://127.0.0.1:${server.address().port}/fixture`);
+    await secondPage.waitForSelector(`[data-podcast-play="${nextNewEntry}"]`, { state: 'attached' });
+    for (const tab of [page, secondPage]) await tab.evaluate(() => {
+      const save = window.SNFXReaderOffline.saveMedia;
+      window.SNFXReaderOffline.saveMedia = async (...args) => {
+        const receipt = await save(...args);
+        await window.recordFixtureReceipt(receipt);
+        return receipt;
+      };
+      window.fixtureConnection.type = 'wifi';
+      window.fixtureConnection.saveData = false;
+    });
+    await page.locator('[data-view="all"]').first().click();
+    await Promise.all([page.locator('[data-view="listen"]').first().click(), secondPage.locator('[data-view="listen"]').first().click()]);
+    for (let attempt = 0; attempt < 100 && receiptsAcrossTabs.filter(row => row.kind === 'audio').length < 2; attempt++) {
+      await page.waitForTimeout(100);
+    }
+    assert.equal(receiptsAcrossTabs.filter(row => row.kind === 'audio').length, 2);
+    let activeLocks;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const locks = await page.evaluate(() => navigator.locks.query());
+      activeLocks = [...locks.held, ...locks.pending].filter(lock => lock.name.startsWith('reader-media:'));
+      if (!activeLocks.length) break;
+      await page.waitForTimeout(100);
+    }
+    assert.deepEqual(activeLocks, [], 'both tabs finish their serialized download checks');
+    const savedAudio = (await page.evaluate(scope => window.SNFXReaderOffline.listMedia(scope), SCOPE_ALICE)).filter(row => row.kind === 'audio');
+    assert.equal(savedAudio.find(row => row.id === retainedId).bytes, 8);
+    assert.deepEqual(savedAudio.filter(row => row.id !== retainedId).map(row => row.bytes), [wav.length, wav.length]);
+    const actualCandidates = (await (await fetch(`http://127.0.0.1:${server.address().port}/social/api/reader/media/download-candidates`)).json()).episodes;
+    assert.deepEqual(savedAudio.filter(row => row.id !== retainedId).map(row => row.id).sort(), actualCandidates.map(row => row.id).sort());
+    assert.equal(receiptsAcrossTabs.filter(row => row.kind === 'audio').length, 2, 'two tabs do not duplicate or exceed the global limit');
+    await secondPage.close();
+    holdAudioId = savedAudio.find(row => row.id !== retainedId).id;
+    await page.evaluate(async ({ scope, id }) => window.SNFXReaderOffline.removeMedia(scope, 'audio', id),
+      { scope: SCOPE_ALICE, id: holdAudioId });
+    await page.locator('[data-view="all"]').first().click();
+    await page.locator('[data-view="listen"]').first().click();
+    await Promise.race([slowAudioStarted, new Promise((_, reject) => setTimeout(() => reject(new Error('Automatic download did not start.')), 5000))]);
+    await page.locator('[data-listen-preferences-form] input[name="auto_downloads_enabled"]').uncheck();
+    await page.locator('[data-listen-preferences-form] button[type="submit"]').click();
+    await page.getByText('Listening defaults saved.').waitFor();
+    await Promise.race([slowAudioClosed, new Promise((_, reject) => setTimeout(() => reject(new Error('Automatic download was not cancelled.')), 5000))]);
+    assert.equal((await page.evaluate(scope => window.SNFXReaderOffline.listMedia(scope), SCOPE_ALICE)).some(row => row.id === holdAudioId), false);
+    await page.locator(`[data-artwork-download="${nextNewEntry}"]`).click();
+    await slowStarted;
+    await page.evaluate(() => {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: 'Spotify fixture' });
+      document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: false } }));
+    });
+    await Promise.race([slowClosed, new Promise((_, reject) => setTimeout(() => reject(new Error('Download was not aborted on sign out.')), 5000))]);
+    assert.equal(await page.evaluate(() => navigator.mediaSession.metadata.title), 'Spotify fixture');
+    assert.equal(await page.evaluate(async ({ bob, id }) => {
+      await window.SNFXReaderOffline.setActive(bob);
+      return (await window.SNFXReaderOffline.getMedia(bob, 'image', id)).bytes;
+    }, { bob: SCOPE_BOB, id: BOB_ENTRY }), 5, 'sign out does not delete another account’s media');
+    const urls = await page.evaluate(() => window.fixtureUrls);
+    assert.ok(urls.created.length > 0);
+    assert.deepEqual(urls.created, urls.revoked);
+    await context.close();
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
+    await db.close();
+  }
+}
+
 async function main() {
   await browserCases();
   await routerCases();
+  if (process.argv.includes('--headed-ui')) await headedReaderCases();
   console.log('Reader media contracts passed');
 }
 
