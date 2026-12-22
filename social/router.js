@@ -97,6 +97,13 @@ router.use('/api/reader', require('./reader').createReaderRouter({
   getUser: session => getOrCreateSocialUser(session?.username),
   getAi: () => readerAi,
   getRefreshStatus: () => readerRefreshStatus(),
+  getEmbeddings: () => {
+    const settings = loadSocialSettings();
+    if (!settings.embeddings?.enabled) return null;
+    const config = embeddingConfig(settings);
+    return { model: config.embeddingModel || DEFAULT_EMBEDDING_MODEL,
+      embed: (text, signal) => embeddings.generateEmbedding(text, config, { signal }) };
+  },
 }));
 
 // ---- Helper: get or create social user from session ----

@@ -34,15 +34,20 @@ function zip(entries) {
 }
 
 async function main() {
-  const rss = parseFeed('<rss><channel><title>News</title><item><guid>one</guid><title>First</title><description><![CDATA[<p>Hello</p><script>bad()</script>]]></description></item></channel></rss>', 'https://example.com/feed');
+  const rss = parseFeed('<rss><channel><title>News</title><item><guid>one</guid><title>First</title><description><![CDATA[<p>Hello</p><script>bad()</script>]]></description><enclosure url="https://media.example/episode.mp3" type="audio/mpeg"/></item></channel></rss>', 'https://example.com/feed');
   assert.equal(rss.title, 'News');
   assert.equal(rss.entries[0].content, 'Hello');
   assert.equal(rss.entries[0].url, '');
+  assert.equal(rss.entries[0].audio, 'https://media.example/episode.mp3');
   const atom = parseFeed('<feed><title>Atom</title><entry><id>one</id><title>Entry</title><link href="/story"/><summary>Text</summary></entry></feed>', 'https://example.com/feed');
   assert.equal(atom.entries[0].url, 'https://example.com/story');
   const json = parseFeed(JSON.stringify({ version: 'https://jsonfeed.org/version/1.1', title: 'JSON',
-    items: [{ id: 'one', title: 'Story', content_text: 'Body' }] }), 'https://example.com/feed');
+    items: [{ id: 'one', title: 'Story', content_text: 'Body',
+      attachments: [{ url: '/episode.ogg', mime_type: 'audio/ogg' }] }] }), 'https://example.com/feed');
   assert.equal(json.entries[0].content, 'Body');
+  assert.equal(json.entries[0].audio, 'https://example.com/episode.ogg');
+  const audioAtom = parseFeed('<feed><entry><id>one</id><link rel="enclosure" type="audio/mpeg" href="/episode.mp3"/></entry></feed>', 'https://example.com/feed');
+  assert.equal(audioAtom.entries[0].audio, 'https://example.com/episode.mp3');
   assert.throws(() => parseFeed('<!DOCTYPE rss><rss/>', 'https://example.com/feed'), /valid feed/);
   assert.throws(() => parseFeed('{oops', 'https://example.com/feed'), /valid JSON/);
   const opml = exportOpml([{ title: 'News & more', url: 'https://example.com/feed?a=1&b=2', folder: 'Work & life' }]);
@@ -100,6 +105,10 @@ async function main() {
   let identity = 'alice';
   const aiCalls = [];
   let aiAvailable = true;
+  let embeddingsAvailable = true, embeddingInvalid = false, embeddingGate, embeddingStarted;
+  let audioRequests = 0, audioType = 'audio/mpeg', audioRange, audioGate, markStarted;
+  let htmlRequests = 0, htmlClosed = 0, htmlType = 'text/html';
+  let htmlBody = '<html><body><nav>Navigation</nav><article><h1>Full story</h1><p>Hello from publisher.</p><script>unsafe()</script></article></body></html>';
   const ai = { async transform(input) { aiCalls.push(input); return { text: 'AI result', model: 'fixture-27b' }; },
     errorResponse: () => ({ status: 502, error: 'AI unavailable' }) };
   const app = express();
@@ -113,7 +122,28 @@ async function main() {
     next();
   });
   app.use('/social/api/reader', createReaderRouter({ getPool: () => pool, getUser: async session => ({ id: session.username === 'alice' ? alice : bob }),
-    fetcher: async () => ({ url: 'https://example.com/feed', ...rss }), getAi: () => aiAvailable ? ai : null }));
+    fetcher: async () => ({ url: 'https://example.com/feed', ...rss }), getAi: () => aiAvailable ? ai : null,
+    getEmbeddings: () => embeddingsAvailable ? { model: 'fixture-embedding',
+      embed: async input => {
+        if (embeddingGate) { embeddingStarted(); await embeddingGate; }
+        return embeddingInvalid ? [0, 0] : input.startsWith('First') ? [1, 0] : [0.8, 0.6];
+      } } : null,
+    resourceOpener: async (url, options) => {
+      if (options.headers.Accept.includes('text/html')) {
+        assert.equal(url, 'https://example.com/story');
+        htmlRequests++;
+        return { response: new Response(htmlBody, { headers: { 'content-type': htmlType } }), close: async () => { htmlClosed++; } };
+      }
+      assert.equal(url, 'https://media.example/episode.mp3');
+      audioRequests++; audioRange = options.headers.Range;
+      if (audioGate) {
+        markStarted();
+        await audioGate;
+      }
+      return { response: new Response('audio', { status: audioRange ? 206 : 200,
+        headers: { 'content-type': audioType, ...(audioRange ? { 'content-range': 'bytes 0-4/5' } : {}) } }),
+      close: async () => {} };
+    } }));
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}/social/api/reader`;
   const request = (path, method = 'GET', body, csrf = true) => fetch(base + path, { method,
@@ -131,8 +161,73 @@ async function main() {
     const entry = (await (await request('/entries')).json()).entries[0];
     assert.equal(entry.title, 'First');
     assert.equal(entry.folder, 'News');
+    assert.deepEqual((await (await request('/podcasts/queue')).json()).episodes, [],
+      'the podcast queue is available before the first audio request');
+    await db.query('UPDATE reader_entries SET url = $1 WHERE id = $2', ['https://example.com/story', entry.id]);
+    const article = await (await request(`/entries/${entry.id}/full-text`, 'POST')).json();
+    assert.match(article.content, /Hello from publisher/);
+    assert.doesNotMatch(article.content, /Navigation|unsafe/);
+    htmlBody = '<html><body><p>No article markup</p></body></html>';
+    assert.equal((await request(`/entries/${entry.id}/full-text`, 'POST')).status, 422);
+    htmlType = 'application/json';
+    assert.equal((await request(`/entries/${entry.id}/full-text`, 'POST')).status, 422);
+    htmlType = 'text/html'; htmlBody = 'x'.repeat(2 * 1024 * 1024 + 1);
+    assert.equal((await request(`/entries/${entry.id}/full-text`, 'POST')).status, 413);
+    assert.equal(htmlClosed, htmlRequests, 'publisher connections are closed on success and errors');
+    assert.match((await (await request('/entries?search=publisher')).json()).entries[0].full_content, /Hello from publisher/);
+    const audio = await fetch(`${base}/entries/${entry.id}/audio`, { headers: { Range: 'bytes=0-4' } });
+    assert.equal(audio.status, 206);
+    assert.equal(await audio.text(), 'audio');
+    assert.equal(audioRange, 'bytes=0-4');
+    assert.equal((await fetch(`${base}/entries/${entry.id}/audio`, { headers: { Range: 'bytes=0-1,2-3' } })).status, 416);
+    audioType = 'text/html';
+    assert.equal((await request(`/entries/${entry.id}/audio`)).status, 502);
+    audioType = 'audio/mpeg';
+    let releaseAudio, startedCount = 0, startedBoth;
+    audioGate = new Promise(resolve => { releaseAudio = resolve; });
+    const bothStarted = new Promise(resolve => { startedBoth = resolve; });
+    markStarted = () => { if (++startedCount === 2) startedBoth(); };
+    const streams = [request(`/entries/${entry.id}/audio`), request(`/entries/${entry.id}/audio`)];
+    let deadline;
+    try {
+      await Promise.race([bothStarted, new Promise((_, reject) => {
+        deadline = setTimeout(() => reject(new Error('Podcast streams did not start.')), 5000);
+      })]);
+      assert.equal((await request(`/entries/${entry.id}/audio`)).status, 429);
+    } finally { clearTimeout(deadline); audioGate = null; releaseAudio(); }
+    for (const stream of await Promise.all(streams)) assert.equal(await stream.text(), 'audio');
+    assert.equal((await request('/podcasts/queue', 'POST', { id: entry.id })).status, 200);
+    assert.equal((await request('/podcasts/queue', 'POST', { id: entry.id })).status, 200);
+    assert.equal((await (await request('/podcasts/queue')).json()).episodes.length, 1);
+    const audioProgress = await (await request(`/entries/${entry.id}/audio-progress`, 'POST', { position: 15, revision: 0 })).json();
+    assert.equal(audioProgress.audio_position, 15);
+    assert.equal(audioProgress.audio_revision, 1);
+    assert.equal((await request(`/entries/${entry.id}/audio-progress`, 'POST', { position: 25, revision: 0 })).status, 409);
+    assert.equal((await (await request('/podcasts/queue')).json()).episodes[0].audio_position, 15);
     assert.equal((await (await request('/edition')).json()).entries.length, 1, 'empty editions are not frozen before a feed is added');
     await db.query(`INSERT INTO reader_entries (feed_id, entry_key, title) VALUES ($1, 'later', 'Later story')`, [feed.id]);
+    const related = await (await request(`/entries/${entry.id}/related`, 'POST')).json();
+    assert.equal(related.model, 'fixture-embedding');
+    assert.equal(related.stories.length, 1);
+    assert.equal(related.stories[0].title, 'Later story');
+    embeddingsAvailable = false;
+    assert.equal((await request(`/entries/${entry.id}/related`, 'POST')).status, 503);
+    embeddingsAvailable = true; embeddingInvalid = true;
+    assert.equal((await request(`/entries/${entry.id}/related`, 'POST')).status, 502);
+    embeddingInvalid = false;
+    let releaseEmbeddings, resolveStarted;
+    embeddingGate = new Promise(resolve => { releaseEmbeddings = resolve; });
+    const firstStarted = new Promise(resolve => { resolveStarted = resolve; });
+    embeddingStarted = resolveStarted;
+    const firstRelated = request(`/entries/${entry.id}/related`, 'POST');
+    let relatedDeadline;
+    try {
+      await Promise.race([firstStarted, new Promise((_, reject) => {
+        relatedDeadline = setTimeout(() => reject(new Error('Embedding request did not start.')), 5000);
+      })]);
+      assert.equal((await request(`/entries/${entry.id}/related`, 'POST')).status, 429);
+    } finally { clearTimeout(relatedDeadline); embeddingGate = null; releaseEmbeddings(); }
+    assert.equal((await firstRelated).status, 200);
     assert.equal((await (await request('/edition')).json()).entries.length, 1, 'the daily edition is stable until explicitly refreshed');
     assert.equal((await (await request('/edition/refresh', 'POST')).json()).entries.length, 2);
     assert.equal((await (await request('/entries?search=later')).json()).entries.length, 1);
@@ -162,6 +257,8 @@ async function main() {
     assert.equal((await request(`/feeds/${feed.id}`, 'PATCH', { autoRefresh: true })).status, 200);
     assert.equal(await refreshDueFeeds({ pool, active: () => true,
       fetcher: async () => ({ url: 'https://example.com/feed', ...rss }) }), 1);
+    assert.match((await (await request('/entries?search=publisher')).json()).entries[0].full_content, /Hello from publisher/,
+      'feed refresh preserves previously fetched publisher text');
     assert.equal(await refreshDueFeeds({ pool, active: () => true,
       fetcher: async () => assert.fail('Feed is not due twice in an hour') }), 0);
     await db.query('UPDATE reader_feeds SET last_attempt_at = NULL WHERE id = $1', [feed.id]);
@@ -208,10 +305,21 @@ async function main() {
     assert.equal(restored.is_saved, true);
     assert.equal(restored.folder, 'Reading');
     identity = 'bob';
+    const previousHtmlRequests = htmlRequests;
+    assert.equal((await request(`/entries/${entry.id}/full-text`, 'POST')).status, 404);
+    assert.equal(htmlRequests, previousHtmlRequests, 'another account cannot contact the publisher');
+    const previousAudioRequests = audioRequests;
+    assert.equal((await request(`/entries/${entry.id}/audio`)).status, 404);
+    assert.equal(audioRequests, previousAudioRequests, 'another account cannot contact the audio host');
+    assert.deepEqual((await (await request('/podcasts/queue')).json()).episodes, []);
+    assert.equal((await request('/podcasts/queue', 'POST', { id: entry.id })).status, 404);
+    assert.equal((await request(`/podcasts/queue/${entry.id}`, 'DELETE')).status, 404);
+    assert.equal((await request(`/entries/${entry.id}/audio-progress`, 'POST', { position: 5, revision: 1 })).status, 404);
     assert.deepEqual((await (await request('/entries')).json()).entries, []);
     assert.equal((await request(`/entries/${entry.id}/read`, 'POST', { read: false })).status, 404);
     assert.equal((await request(`/entries/${entry.id}/state`, 'POST', { saved: false })).status, 404);
     assert.equal((await request(`/entries/${entry.id}/ai`, 'POST', { action: 'summarize' })).status, 404);
+    assert.equal((await request(`/entries/${entry.id}/related`, 'POST')).status, 404);
     assert.equal((await request(`/feeds/${feed.id}`, 'PATCH', { folder: '' })).status, 404);
     assert.deepEqual((await (await request('/books')).json()).books, []);
     assert.equal((await request(`/books/${book.id}`)).status, 404);
@@ -220,6 +328,7 @@ async function main() {
     assert.equal((await request(`/books/${book.id}/progress`, 'POST', { chapter: 0, progress: 0, revision: 1 })).status, 404);
     assert.equal((await request(`/feeds/${feed.id}`, 'DELETE')).status, 404);
     identity = 'alice';
+    assert.equal((await request(`/podcasts/queue/${entry.id}`, 'DELETE')).status, 200);
     assert.equal((await request(`/books/${book.id}/notes/${note.id}`, 'DELETE')).status, 200);
     assert.equal((await request(`/books/${book.id}`, 'DELETE')).status, 200);
     assert.equal((await request(`/feeds/${feed.id}`, 'DELETE')).status, 200);

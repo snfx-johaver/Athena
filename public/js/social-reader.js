@@ -18,8 +18,9 @@
     mounted?.stop();
     const listeners = new AbortController();
     const accountScope = root.SNFXAccountScope;
-    let feeds = [], entries = [], edition = [], books = [], book = null, selected = null, busy = false;
-    let view = 'today', page = 0, search = '', aiResult = null, spotifyItems = [], spotifyDevices = [], speech = null;
+    let feeds = [], entries = [], edition = [], books = [], episodes = [], book = null, selected = null, busy = false;
+    let view = 'today', page = 0, search = '', watchLater = false, aiResult = null, relatedResult = null, spotifyItems = [], spotifyDevices = [], speech = null;
+    let playing = null, audioSave = Promise.resolve(), lastAudioSave = 0, ignoredPauses = 0;
     host.innerHTML = `<div class="reader-frame">
       <aside class="reader-pane"><div class="reader-brand">Reader <span>your quiet corner</span></div>
         <nav class="reader-nav" aria-label="Reader views">
@@ -46,11 +47,15 @@
           <input id="reader-search" type="search" maxlength="200"><button type="submit">Search</button></form>
         <form class="reader-search" data-youtube hidden><label>YouTube channel ID
           <input type="text" data-channel placeholder="UC…" maxlength="24" required></label><button type="submit">Subscribe</button></form>
+        <button type="button" data-watch-later hidden>Show watch later</button>
         <p data-status role="status" aria-live="polite"></p><div class="reader-layout" data-reading>
         <div><div class="reader-list" data-entries></div><div class="reader-pages">
           <button type="button" data-previous>Previous</button><span data-page></span><button type="button" data-next>Next</button>
         </div></div><article class="reader-story" data-story><p>Choose a story to start reading.</p></article></div>
-        <section data-listen hidden><p>Search your existing Spotify connection. Playback uses a selected Spotify-compatible device; Spotify downloads are not available here. For RSS podcasts, add their feed separately.</p>
+        <section data-listen hidden><h4>Podcast queue</h4>
+          <p>Queue audio episodes from your subscribed feeds. Playback position is saved while listening.</p>
+          <audio controls preload="none" data-podcast-player></audio><div data-podcast-queue></div>
+          <h4>Spotify</h4><p>Search your existing Spotify connection. Playback uses a selected Spotify-compatible device; Spotify downloads are not available here.</p>
           <form data-spotify-search><label>Search podcasts <input type="search" data-spotify-query maxlength="200" required></label>
             <label>Type <select data-spotify-type><option value="show">Shows</option><option value="episode">Episodes</option></select></label>
             <button type="submit">Search Spotify</button></form>
@@ -90,6 +95,10 @@
       });
       if (listeners.signal.aborted || accountScope !== root.SNFXAccountScope) throw new Error('The active account changed.');
       await root.SNFXReaderOffline.setActive(accountScope);
+      if (listeners.signal.aborted || accountScope !== root.SNFXAccountScope) {
+        await root.SNFXReaderOffline.clearActiveUnless(root.SNFXAccountScope);
+        throw new Error('The active account changed.');
+      }
     }
     async function requireOffline() {
       if (!root.SNFXReaderOffline || await root.SNFXReaderOffline.active() !== accountScope
@@ -99,8 +108,9 @@
       await requireOffline();
       const pending = await root.SNFXReaderOffline.list(accountScope, 'pending');
       const failures = [];
-      let completed = 0;
-      for (const change of pending) {
+      let completed = 0, skipped = 0;
+      for (let index = 0; index < pending.length; index++) {
+        const change = pending[index];
         if (listeners.signal.aborted || accountScope !== root.SNFXAccountScope) throw new Error('The active account changed; sync stopped.');
         const path = change.kind === 'story' ? '/entries/' + encodeURIComponent(change.id) + '/state'
           : '/books/' + encodeURIComponent(change.id) + (change.kind === 'note' ? '/notes' : '/progress');
@@ -112,10 +122,16 @@
         } catch (error) {
           if (listeners.signal.aborted) throw error;
           failures.push(error.message);
+          if (!error.status || [401, 403, 429].includes(error.status)) {
+            skipped = pending.length - index - 1;
+            break;
+          }
         }
       }
+      if (failures.length) {
+        return `${completed} synced; ${failures.length + skipped} retained offline: ${failures.slice(0, 3).join('; ')}`;
+      }
       await load();
-      if (failures.length) return `${completed} synced; ${failures.length} retained offline: ${failures.slice(0, 3).join('; ')}`;
       return completed ? `${completed} offline changes synced.` : 'No offline changes to sync.';
     }
     async function spotifyRequest(operation, body) {
@@ -139,6 +155,7 @@
     }
     async function readAloud(text) {
       stopSpeech();
+      el('[data-podcast-player]').pause();
       if (!root.FrostSpeechChunker || !root.FrostSpeechText) throw new Error('Speech support is unavailable.');
       const clean = root.FrostSpeechText.sanitizeForSpeech(text || '').trim();
       if (!clean) throw new Error('There is no text to read.');
@@ -154,7 +171,7 @@
           if (session.controller.signal.aborted) return;
           el('[data-status]').textContent = 'Reading aloud…';
           const response = await fetch('/api/ai/tts', {
-            method: 'POST', signal: session.controller.signal, cache: 'no-store',
+            method: 'POST', signal: AbortSignal.any([session.controller.signal, AbortSignal.timeout(120000)]), cache: 'no-store',
             headers: { 'Content-Type': 'application/json',
               'X-CSRF-Token': await root.snfxRefreshCsrfToken?.() || root.snfxCsrfToken?.() || '' },
             body: JSON.stringify({ input: chunk, redactInput: true, ...(provider ? { providerPin: provider } : {}) }),
@@ -186,6 +203,44 @@
         if (speech === session) { speech = null; el('[data-speech-stop]').hidden = true; }
       }
     }
+    async function saveAudioPosition(item, position) {
+      if (!item || item.progressConflict || !Number.isFinite(position) || position < 0) return;
+      const save = async () => {
+        if (item.progressConflict) return;
+        try {
+          const result = await request('/entries/' + encodeURIComponent(item.id) + '/audio-progress', 'POST',
+            { position: Math.min(position, 604800), revision: item.audio_revision });
+          Object.assign(item, result);
+          updateEntry(item.id, result);
+        } catch (error) {
+          if (error.status === 409) item.progressConflict = true;
+          throw error;
+        }
+      };
+      const next = audioSave.then(save, save);
+      audioSave = next;
+      await next;
+    }
+    function reportAudioError(error) {
+      if (!listeners.signal.aborted) el('[data-status]').textContent = error.message || 'Podcast playback failed.';
+    }
+    async function playPodcast(item) {
+      if (!item) throw new Error('Podcast episode is unavailable.');
+      stopSpeech();
+      const player = el('[data-podcast-player]'), previous = playing, position = player.currentTime;
+      playing = null;
+      if (!player.paused) { ignoredPauses++; player.pause(); }
+      if (previous) await saveAudioPosition(previous, position);
+      if (listeners.signal.aborted) return;
+      playing = item;
+      lastAudioSave = Date.now();
+      player.src = '/social/api/reader/entries/' + encodeURIComponent(item.id) + '/audio';
+      player.addEventListener('loadedmetadata', () => {
+        if (playing !== item || !Number.isFinite(player.duration)) return;
+        if (item.audio_position > 0 && item.audio_position < player.duration) player.currentTime = item.audio_position;
+      }, { once: true });
+      await player.play();
+    }
     function render() {
       el('[data-feeds]').innerHTML = feeds.length ? feeds.map(feed =>
         `<div class="reader-feed"><span>${feed.folder ? `<small>${escape(feed.folder)} / </small>` : ''}${escape(feed.title)}</span>
@@ -200,6 +255,7 @@
         try { const feed = new URL(entry.feed_url); return feed.hostname === 'www.youtube.com' && feed.pathname === '/feeds/videos.xml'; }
         catch { return false; }
       });
+      if (view === 'watch' && watchLater) shown = shown.filter(entry => entry.is_saved);
       if (view === 'today' && search) {
         const query = search.toLocaleLowerCase();
         shown = shown.filter(entry => (entry.title + ' ' + entry.content).toLocaleLowerCase().includes(query));
@@ -215,9 +271,17 @@
       el('[data-listen]').hidden = !listening;
       el('[data-books]').hidden = !readingBooks;
       el('[data-youtube]').hidden = view !== 'watch';
+      el('[data-watch-later]').hidden = view !== 'watch';
+      el('[data-watch-later]').textContent = watchLater ? 'Show all videos' : 'Show watch later';
+      el('[data-watch-later]').setAttribute('aria-pressed', String(watchLater));
       el('[data-spotify-results]').innerHTML = spotifyItems.map(item =>
         `<div class="reader-spotify-item"><div><strong>${escape(item.name)}</strong><p>${escape(item.detail || item.type)}</p></div>
           <button type="button" data-spotify-play="${escape(item.uri)}">Play on device</button></div>`).join('');
+      el('[data-podcast-queue]').innerHTML = episodes.length ? episodes.map(item =>
+        `<div class="reader-spotify-item"><div><strong>${escape(item.title)}</strong><p>${escape(item.feed_title)}</p></div>
+          <button type="button" data-podcast-play="${escape(item.id)}">Play</button>
+          <button type="button" data-podcast-remove="${escape(item.id)}">Remove</button></div>`).join('')
+        : '<p class="reader-muted">No podcast episodes queued.</p>';
       const device = el('[data-device]');
       const chosenDevice = device.value;
       device.innerHTML = '<option value="">Choose a device</option>' + spotifyDevices.map(item =>
@@ -259,28 +323,38 @@
         ? `<section class="reader-ai"><strong>AI-generated ${escape(aiResult.label)}</strong>
           <p>Model: ${escape(aiResult.model)}${aiResult.truncated ? ' · Input was shortened' : ''}</p>
           <div class="reader-copy">${escape(aiResult.text)}</div></section>` : '';
+      const related = relatedResult?.id === selected ? `<section class="reader-ai"><strong>Related story suggestions</strong>
+        <p>Closest among up to ten recent stories, using ${escape(relatedResult.model)}. Suggestions may be unrelated.</p>
+        ${relatedResult.stories.length ? relatedResult.stories.map(item =>
+          `<button type="button" class="reader-entry" data-entry="${escape(item.id)}"><span>${escape(item.feed_title)}</span><strong>${escape(item.title)}</strong></button>`).join('')
+          : '<p>No other recent stories.</p>'}</section>` : '';
       const video = story ? youtubeId(story.url) : '';
       el('[data-story]').innerHTML = story ? `<span class="reader-eyebrow">${escape(story.feed_title)}</span>
         <h4>${escape(story.title)}</h4><div class="reader-actions">
-          <button type="button" data-save="${escape(story.id)}">${story.is_saved ? 'Remove from read later' : 'Save for later'}</button>
+          <button type="button" data-save="${escape(story.id)}">${story.is_saved ? (video ? 'Remove from watch later' : 'Remove from read later') : (video ? 'Save for watch later' : 'Save for later')}</button>
           <button type="button" data-offline-story>Save offline</button>
           <button type="button" data-speak-story>Read aloud</button>
+          ${story.audio_url ? `<button type="button" data-podcast-enqueue="${escape(story.id)}">Add podcast to queue</button>` : ''}
+          <button type="button" data-related>Find related stories</button>
+          ${story.url ? '<button type="button" data-full-text>Fetch publisher text</button>' : ''}
           <button type="button" data-ai="summarize">Summarize</button>
           <label>Translate to <select data-language><option value="en">English</option><option value="nl">Dutch</option>
             <option value="fr">French</option><option value="de">German</option><option value="es">Spanish</option></select></label>
           <button type="button" data-ai="translate">Translate</button>
         </div>${video ? `<button type="button" data-watch-play="${video}">Load YouTube player</button><div data-video></div>` : ''}
-        ${ai}<div class="reader-copy">${escape(story.content || 'This feed does not include article text.')}</div>
-        <label class="reader-progress">Reading progress <input type="range" min="0" max="100" step="1"
+        ${ai}${related}${story.full_content ? '<p class="reader-muted">Text fetched from the publisher.</p>' : ''}
+        <div class="reader-copy">${escape(story.full_content || story.content || 'This feed does not include article text.')}</div>
+        <label class="reader-progress">${video ? 'Video progress (set manually)' : 'Reading progress'} <input type="range" min="0" max="100" step="1"
           value="${Math.round((story.progress || 0) * 100)}" data-progress="${escape(story.id)}"></label>
         ${story.url ? `<a href="${escape(story.url)}" target="_blank" rel="noopener noreferrer">Read the original ↗</a>` : ''}`
         : ai || '<p>Choose a story to start reading.</p>';
     }
     async function load() {
-      const [feedResult, entryResult, editionResult, bookResult] = await Promise.all([
+      const [feedResult, entryResult, editionResult, bookResult, podcastResult] = await Promise.all([
         request('/feeds'), request('/entries' + (search ? '?search=' + encodeURIComponent(search) : '')),
-        request('/edition'), request('/books')]);
+        request('/edition'), request('/books'), request('/podcasts/queue')]);
       feeds = feedResult.feeds; entries = entryResult.entries; edition = editionResult.entries; books = bookResult.books;
+      episodes = podcastResult.episodes;
       el('[data-refresh-status]').textContent = feedResult.refresh?.available ? ''
         : feedResult.refresh?.error || 'Automatic refresh is unavailable.';
       render();
@@ -296,7 +370,7 @@
       for (const entry of [...entries, ...edition]) if (entry.id === id) Object.assign(entry, changes);
     }
     async function act(work) {
-      if (busy) return;
+      if (busy) { el('[data-status]').textContent = 'Another Reader operation is still in progress.'; return; }
       busy = true;
       el('[data-status]').textContent = 'Working…';
       try { el('[data-status]').textContent = await work() || ''; }
@@ -404,12 +478,37 @@
       const openNote = event.target.closest('[data-open-note]');
       const deleteNote = event.target.closest('[data-delete-note]');
       const bookNote = event.target.closest('[data-book-note]');
+      const enqueue = event.target.closest('[data-podcast-enqueue]');
+      const podcastPlay = event.target.closest('[data-podcast-play]');
+      const podcastRemove = event.target.closest('[data-podcast-remove]');
+      if (enqueue) void act(async () => {
+        await request('/podcasts/queue', 'POST', { id: enqueue.dataset.podcastEnqueue });
+        episodes = (await request('/podcasts/queue')).episodes;
+        render();
+        return 'Podcast added to the queue.';
+      });
+      if (podcastPlay) void act(() => playPodcast(episodes.find(row => row.id === podcastPlay.dataset.podcastPlay)));
+      if (podcastRemove) void act(async () => {
+        const id = podcastRemove.dataset.podcastRemove;
+        if (playing?.id === id) {
+          const player = el('[data-podcast-player]'), previous = playing;
+          playing = null;
+          if (!player.paused) { ignoredPauses++; player.pause(); }
+          await saveAudioPosition(previous, player.currentTime);
+          player.removeAttribute('src'); player.load();
+        }
+        await request('/podcasts/queue/' + encodeURIComponent(id), 'DELETE');
+        episodes = (await request('/podcasts/queue')).episodes;
+        render();
+      });
       if (event.target.closest('[data-speech-stop]')) { stopSpeech(); el('[data-status]').textContent = 'Stopped reading aloud.'; }
       if (event.target.closest('[data-speak-story], [data-speak-book]')) {
         const story = [...entries, ...edition].find(row => row.id === selected);
-        const text = event.target.closest('[data-speak-book]') ? book?.chapters[book.chapter]?.text : story?.content;
+        const text = event.target.closest('[data-speak-book]') ? book?.chapters[book.chapter]?.text : story?.full_content || story?.content;
         void readAloud(text).catch(error => {
-          if (error.name !== 'AbortError' && !listeners.signal.aborted) el('[data-status]').textContent = error.message;
+          if (error.name !== 'AbortError' && !listeners.signal.aborted) {
+            el('[data-status]').textContent = error.name === 'TimeoutError' ? 'Speech timed out; it was not retried.' : error.message;
+          }
         });
       }
       if (viewButton || item || openBook || event.target.closest('[data-book-prev], [data-book-next], [data-book-delete]')) stopSpeech();
@@ -423,7 +522,7 @@
         await requireOffline();
         const story = [...entries, ...edition].find(row => row.id === selected);
         if (!story) throw new Error('Choose a story first.');
-        await root.SNFXReaderOffline.save(accountScope, 'story', story);
+        await root.SNFXReaderOffline.save(accountScope, 'story', { ...story, content: story.full_content || story.content });
         return 'Story saved for offline reading.';
       });
       if (event.target.closest('[data-offline-book]')) void act(async () => {
@@ -433,6 +532,7 @@
         return 'Book saved for offline reading.';
       });
       if (viewButton) { view = viewButton.dataset.view; page = 0; render(); }
+      if (event.target.closest('[data-watch-later]')) { watchLater = !watchLater; page = 0; render(); }
       if (event.target.closest('[data-previous]')) { page--; render(); }
       if (event.target.closest('[data-next]')) { page++; render(); }
       if (openBook) void act(async () => {
@@ -526,6 +626,19 @@
         aiResult = { ...result, id: selected, label: action === 'summarize' ? 'summary' : 'translation' };
         render();
       });
+      if (event.target.closest('[data-related]')) void act(async () => {
+        const id = selected;
+        const result = await request('/entries/' + encodeURIComponent(id) + '/related', 'POST');
+        relatedResult = { ...result, id };
+        render();
+      });
+      if (event.target.closest('[data-full-text]')) void act(async () => {
+        const id = selected;
+        const result = await request('/entries/' + encodeURIComponent(id) + '/full-text', 'POST');
+        updateEntry(id, { full_content: result.content });
+        render();
+        return 'Publisher text fetched.';
+      });
       if (remove) void act(async () => {
         if (!root.confirm('Remove this feed and its saved stories?')) return;
         await request('/feeds/' + encodeURIComponent(remove.dataset.remove), 'DELETE');
@@ -535,6 +648,12 @@
       if (item) void act(async () => {
         selected = item.dataset.entry;
         aiResult = null;
+        relatedResult = null;
+        if (![...entries, ...edition].some(row => row.id === selected)) {
+          search = '';
+          el('#reader-search').value = '';
+          entries = (await request('/entries')).entries;
+        }
         render();
         const result = await request('/entries/' + encodeURIComponent(selected) + '/read', 'POST', { read: true });
         updateEntry(selected, { is_read: true, revision: result.revision });
@@ -566,7 +685,35 @@
         mounted?.stop(); mounted = null;
       }
     }, { signal: listeners.signal });
-    mounted = { host, stop() { stopSpeech(); listeners.abort(); host.replaceChildren(); } };
+    const player = el('[data-podcast-player]');
+    player.addEventListener('timeupdate', () => {
+      if (playing && Date.now() - lastAudioSave >= 15000) {
+        lastAudioSave = Date.now();
+        void saveAudioPosition(playing, player.currentTime).catch(reportAudioError);
+      }
+    }, { signal: listeners.signal });
+    player.addEventListener('pause', () => {
+      if (ignoredPauses) { ignoredPauses--; return; }
+      if (playing && !player.ended) void saveAudioPosition(playing, player.currentTime).catch(reportAudioError);
+    }, { signal: listeners.signal });
+    player.addEventListener('ended', () => {
+      const finished = playing;
+      if (!finished) return;
+      void (async () => {
+        await saveAudioPosition(finished, player.currentTime);
+        if (playing !== finished) return;
+        await request('/podcasts/queue/' + encodeURIComponent(finished.id), 'DELETE');
+        episodes = (await request('/podcasts/queue')).episodes;
+        if (playing !== finished) return;
+        playing = null;
+        render();
+        if (episodes[0]) await playPodcast(episodes[0]);
+      })().catch(reportAudioError);
+    }, { signal: listeners.signal });
+    player.addEventListener('error', () => {
+      if (playing && !listeners.signal.aborted) el('[data-status]').textContent = 'Podcast playback failed.';
+    }, { signal: listeners.signal });
+    mounted = { host, stop() { stopSpeech(); player.pause(); listeners.abort(); host.replaceChildren(); } };
     void act(load);
   }
   root.SNFXSocialReader = { mount, stop() { mounted?.stop(); mounted = null; } };

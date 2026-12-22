@@ -1,6 +1,14 @@
 (function (root) {
   'use strict';
   const DB = 'athena-reader-offline-v1';
+  const channel = root.BroadcastChannel ? new root.BroadcastChannel('athena-reader-account') : null;
+  const notify = () => {
+    if (channel) channel.postMessage('changed');
+    else {
+      try { root.localStorage.setItem('athena-reader-account-event', root.crypto.randomUUID()); }
+      catch { console.error('[Reader] Offline account notification failed.'); }
+    }
+  };
   const validScope = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
   const validId = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
   const key = (scope, kind, id) => `${scope}:${kind}:${id}`;
@@ -34,6 +42,7 @@
   async function setActive(scope) {
     if (!validScope(scope)) throw new Error('Sign in before enabling offline reading.');
     await run(['meta'], 'readwrite', tx => tx.objectStore('meta').put({ key: 'active', scope }));
+    notify();
   }
   async function active() {
     return run(['meta'], 'readonly', (tx, set) => {
@@ -42,11 +51,12 @@
     });
   }
   async function clearActiveUnless(scope) {
-    return run(['meta'], 'readwrite', tx => {
+    await run(['meta'], 'readwrite', tx => {
       const store = tx.objectStore('meta');
       const request = store.get('active');
       request.onsuccess = () => { if (request.result && request.result.scope !== scope) store.delete('active'); };
     });
+    notify();
   }
   async function save(scope, kind, data) {
     assertKey(scope, kind, data?.id);
@@ -166,6 +176,7 @@
       const meta = tx.objectStore('meta'), current = meta.get('active');
       current.onsuccess = () => { if (current.result?.scope === scope) meta.delete('active'); };
     });
+    notify();
   }
   async function remove(scope, kind, id) {
     assertKey(scope, kind, id);
@@ -180,7 +191,11 @@
       };
     });
   }
-  root.SNFXReaderOffline = { setActive, active, clearActiveUnless, save, list, update, addNote, acknowledge, clear, remove };
+  function onScopeChange(callback) {
+    if (channel) channel.addEventListener('message', callback);
+    else root.addEventListener('storage', event => { if (event.key === 'athena-reader-account-event') callback(); });
+  }
+  root.SNFXReaderOffline = { setActive, active, clearActiveUnless, save, list, update, addNote, acknowledge, clear, remove, onScopeChange };
   if (root.document) root.document.addEventListener('snfx-auth', event => {
     const scope = event.detail?.authenticated ? event.detail.accountScope : null;
     void clearActiveUnless(scope).catch(() => console.error('[Reader] Offline account lock failed.'));

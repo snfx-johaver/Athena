@@ -39,6 +39,10 @@ CREATE TABLE IF NOT EXISTS reader_entries (
   title TEXT NOT NULL,
   url TEXT NOT NULL DEFAULT '',
   content TEXT NOT NULL DEFAULT '',
+  full_content TEXT NOT NULL DEFAULT '',
+  audio_url TEXT NOT NULL DEFAULT '',
+  audio_position REAL NOT NULL DEFAULT 0 CHECK (audio_position >= 0),
+  audio_revision INTEGER NOT NULL DEFAULT 0,
   published_at TIMESTAMPTZ,
   is_read BOOLEAN NOT NULL DEFAULT false,
   is_saved BOOLEAN NOT NULL DEFAULT false,
@@ -56,6 +60,16 @@ ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS is_saved BOOLEAN NOT NULL DE
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS progress REAL NOT NULL DEFAULT 0
   CHECK (progress >= 0 AND progress <= 1);
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS full_content TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_position REAL NOT NULL DEFAULT 0 CHECK (audio_position >= 0);
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_revision INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS reader_podcast_queue (
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  entry_id UUID NOT NULL REFERENCES reader_entries(id) ON DELETE CASCADE,
+  added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, entry_id)
+);
 CREATE TABLE IF NOT EXISTS reader_editions (
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
   edition_date DATE NOT NULL,

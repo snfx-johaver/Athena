@@ -6,9 +6,23 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   let scope, items = [], selected = '';
+  function lock() {
+    scope = null; items = []; selected = '';
+    list.replaceChildren(); content.replaceChildren();
+    status.textContent = 'Offline access is locked. Sign in to Athena and enable it for this account.';
+    document.getElementById('clear').disabled = true;
+  }
+  storage.onScopeChange(() => {
+    void storage.active().then(value => { if (scope && value !== scope) lock(); })
+      .catch(() => lock());
+  });
   async function refresh() {
-    items = await storage.list(scope);
-    const pending = await storage.list(scope, 'pending');
+    const currentScope = scope;
+    if (!currentScope) return;
+    const nextItems = await storage.list(currentScope);
+    const pending = await storage.list(currentScope, 'pending');
+    if (scope !== currentScope) return;
+    items = nextItems;
     status.textContent = `${pending.length} change${pending.length === 1 ? '' : 's'} waiting to sync.`;
     list.innerHTML = items.length ? items.map(item =>
       `<button type="button" data-item="${escape(item.key)}">${item.kind === 'book' ? 'Book' : 'Story'}: ${escape(item.data.title)}</button>`).join('')
@@ -41,7 +55,7 @@
   }
   async function perform(work) {
     try { await work(); await refresh(); }
-    catch (error) { status.textContent = error.message || 'Offline operation failed.'; }
+    catch (error) { if (scope) status.textContent = error.message || 'Offline operation failed.'; }
   }
   list.addEventListener('click', event => {
     const target = event.target.closest('[data-item]');
@@ -86,13 +100,12 @@
   });
   document.getElementById('clear').addEventListener('click', () => {
     if (!window.confirm('Remove offline copies and all unsynced changes for this account?')) return;
-    void perform(async () => { await storage.clear(scope); selected = ''; });
+    void storage.clear(scope).then(lock).catch(error => { status.textContent = error.message || 'Offline removal failed.'; });
   });
   storage.active().then(value => {
     scope = value;
     if (!scope) {
-      status.textContent = 'Offline access is locked. Sign in to Athena and enable it for this account.';
-      document.getElementById('clear').disabled = true;
+      lock();
       return;
     }
     return refresh();

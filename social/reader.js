@@ -5,6 +5,8 @@ const { lookup } = require('node:dns/promises');
 const { isIP } = require('node:net');
 const { createHash, randomUUID } = require('node:crypto');
 const { Agent } = require('undici');
+const { Readable, Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const { XMLParser, XMLValidator } = require('fast-xml-parser');
 const sanitize = require('sanitize-html');
 const { convert } = require('html-to-text');
@@ -17,6 +19,7 @@ const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_ENTRIES = 100;
 const MAX_OPML_BYTES = 256 * 1024;
 const MAX_OPML_FEEDS = 100;
+const MAX_AUDIO_BYTES = 256 * 1024 * 1024;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const parser = new XMLParser({ ignoreAttributes: false, removeNSPrefix: true, parseTagValue: false });
 const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
@@ -44,6 +47,7 @@ function parseFeed(raw, base) {
     items = json.items.filter(item => item && typeof item === 'object' && !Array.isArray(item)).map(item => ({
       key: item.id, title: item.title, url: item.url || item.external_url,
       content: item.content_text || item.content_html || item.summary, date: item.date_published,
+      audio: list(item.attachments).find(attachment => /^audio\//i.test(attachment?.mime_type || ''))?.url,
     }));
   } else {
     if (/<!DOCTYPE|<!ENTITY/i.test(raw) || XMLValidator.validate(raw) !== true) {
@@ -56,6 +60,7 @@ function parseFeed(raw, base) {
       items = list(channel.item || parsed.RDF?.item).map(item => ({
         key: item.guid?.['#text'] || item.guid || item.link, title: item.title,
         url: item.link, content: item.encoded || item.description, date: item.pubDate,
+        audio: list(item.enclosure).find(enclosure => /^audio\//i.test(enclosure?.['@_type'] || ''))?.['@_url'],
       }));
     } else if (parsed.feed) {
       title = parsed.feed.title;
@@ -63,6 +68,7 @@ function parseFeed(raw, base) {
         key: item.id, title: item.title,
         url: list(item.link).find(link => !link['@_rel'] || link['@_rel'] === 'alternate')?.['@_href'],
         content: item.content || item.summary, date: item.published || item.updated,
+        audio: list(item.link).find(link => link?.['@_rel'] === 'enclosure' && /^audio\//i.test(link['@_type'] || ''))?.['@_href'],
       }));
     } else throw failure(422, 'Only RSS, Atom and JSON feeds are supported.');
   }
@@ -72,9 +78,24 @@ function parseFeed(raw, base) {
     const content = text(item.content, 50000);
     const key = text(item.key, 2000) || url || createHash('sha256').update(name + '\n' + content).digest('hex');
     const date = Date.parse(item.date);
-    return { key, title: name, url, content, published: Number.isFinite(date) ? new Date(date).toISOString() : null };
+    return { key, title: name, url, content, audio: publicUrl(item.audio, base),
+      published: Number.isFinite(date) ? new Date(date).toISOString() : null };
   });
   return { title: text(title, 500) || new URL(base).hostname, entries };
+}
+
+function extractArticle(raw) {
+  const clean = sanitize(raw, {
+    allowedTags: ['article', 'main', 'p', 'br', 'div', 'h1', 'h2', 'h3', 'h4', 'li', 'ul', 'ol', 'blockquote'],
+    allowedAttributes: {},
+  });
+  for (const selector of ['article', 'main']) {
+    const output = convert(clean, { wordwrap: false,
+      baseElements: { selectors: [selector], returnDomByDefault: false },
+      limits: { maxInputLength: MAX_BYTES } }).trim().slice(0, 50000);
+    if (output) return output;
+  }
+  throw failure(422, 'The publisher page does not expose a readable article.');
 }
 
 function parseOpml(raw) {
@@ -128,11 +149,12 @@ function exportOpml(feeds) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<opml version="2.0"><head><title>Reader feeds</title></head><body>\n${body}\n</body></opml>\n`;
 }
 
-async function fetchFeed(raw, { resolve = lookup, fetchImpl = globalThis.fetch, signal } = {}) {
+async function openPublicResource(raw, { resolve = lookup, fetchImpl = globalThis.fetch, signal, headers = {},
+  timeoutMs = 12000 } = {}) {
   let url;
   try { url = normalizeBrowserTaskUrl(raw); } catch { throw failure(400, 'Enter a public HTTP or HTTPS feed URL.'); }
   if (!url) throw failure(400, 'Enter a feed URL.');
-  const timeout = signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000);
+  const timeout = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
   for (let redirects = 0; redirects <= 3; redirects++) {
     timeout.throwIfAborted();
     const target = new URL(url);
@@ -151,20 +173,33 @@ async function fetchFeed(raw, { resolve = lookup, fetchImpl = globalThis.fetch, 
       callback(null, addresses[0].address, addresses[0].family);
     } } });
     try {
-      const response = await fetchImpl(url, { signal: timeout, redirect: 'manual', dispatcher,
-        headers: { Accept: 'application/atom+xml, application/rss+xml, application/feed+json, application/xml, text/xml, application/json' } });
+      const response = await fetchImpl(url, { signal: timeout, redirect: 'manual', dispatcher, headers });
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         const location = response.headers.get('location');
         await response.body?.cancel();
         if (!location || redirects === 3) throw failure(502, 'Feed redirected too many times.');
         try { url = normalizeBrowserTaskUrl(new URL(location, url).href); }
         catch { throw failure(400, 'Feed redirected to an invalid address.'); }
+        await dispatcher.close();
         continue;
       }
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw failure(502, `Feed returned HTTP ${response.status}.`);
-      }
+      return { response, url, close: () => dispatcher.close() };
+    } catch (error) {
+      await dispatcher.close();
+      throw error;
+    }
+  }
+  throw failure(502, 'Resource could not be fetched.');
+}
+
+async function fetchFeed(raw, options = {}) {
+  const { response, url, close } = await openPublicResource(raw, { ...options,
+    headers: { Accept: 'application/atom+xml, application/rss+xml, application/feed+json, application/xml, text/xml, application/json' } });
+  try {
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw failure(502, `Feed returned HTTP ${response.status}.`);
+    }
       const chunks = [];
       let size = 0;
       for await (const chunk of response.body) {
@@ -173,9 +208,7 @@ async function fetchFeed(raw, { resolve = lookup, fetchImpl = globalThis.fetch, 
         chunks.push(chunk);
       }
       return { url, ...parseFeed(Buffer.concat(chunks).toString('utf8'), url) };
-    } finally { await dispatcher.close(); }
-  }
-  throw failure(502, 'Feed could not be fetched.');
+  } finally { await close(); }
 }
 
 async function saveFeed(pool, userId, feed, { feedId, folder = '', active = () => true } = {}) {
@@ -192,10 +225,11 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', active = () =
     if (!result.rows.length) throw failure(404, 'Feed not found.');
     for (const entry of feed.entries) {
       if (!active()) throw new Error('Reader refresh stopped.');
-      await client.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url, content, published_at)
-        VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (feed_id, entry_key)
-        DO UPDATE SET title = EXCLUDED.title, url = EXCLUDED.url, content = EXCLUDED.content, published_at = EXCLUDED.published_at`,
-      [result.rows[0].id, entry.key, entry.title, entry.url, entry.content, entry.published]);
+      await client.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url, content, published_at, audio_url)
+        VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (feed_id, entry_key)
+        DO UPDATE SET title = EXCLUDED.title, url = EXCLUDED.url, content = EXCLUDED.content,
+          published_at = EXCLUDED.published_at, audio_url = EXCLUDED.audio_url`,
+      [result.rows[0].id, entry.key, entry.title, entry.url, entry.content, entry.published, entry.audio || '']);
     }
     if (!active()) throw new Error('Reader refresh stopped.');
     await client.query('COMMIT');
@@ -207,12 +241,27 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', active = () =
 }
 
 function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () => null,
-  getRefreshStatus = () => ({ available: false, error: 'Reader automatic refresh is not running.' }) }) {
+  getRefreshStatus = () => ({ available: false, error: 'Reader automatic refresh is not running.' }),
+  getEmbeddings = () => null, resourceOpener = openPublicResource }) {
   const router = express.Router();
   const aiLimiter = rateLimit({
     windowMs: 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
     message: { error: 'Too many Reader AI requests; try again shortly.' },
   });
+  const articleLimiter = rateLimit({
+    windowMs: 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
+    message: { error: 'Too many publisher requests; try again shortly.' },
+  });
+  const audioLimiter = rateLimit({
+    windowMs: 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
+    message: { error: 'Too many podcast requests; try again shortly.' },
+  });
+  const relatedLimiter = rateLimit({
+    windowMs: 60 * 1000, max: 6, standardHeaders: true, legacyHeaders: false,
+    message: { error: 'Too many related-story requests; try again shortly.' },
+  });
+  const activeAudio = new Map();
+  let relatedActive = false, activeArticles = 0;
   router.use((req, res, next) => {
     res.set({ 'Cache-Control': 'no-store, private', Vary: 'Cookie' });
     next();
@@ -230,10 +279,11 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     const user = await getUser(req.session);
     const search = req.query.search;
     if (search !== undefined && (typeof search !== 'string' || search.length > 200)) throw failure(400, 'Invalid search.');
-    const result = await getPool().query(`SELECT e.id, e.title, e.url, e.content, e.published_at, e.is_read, e.is_saved, e.progress, e.revision,
+    const result = await getPool().query(`SELECT e.id, e.title, e.url, e.content, e.full_content, e.audio_url, e.audio_position, e.audio_revision,
+        e.published_at, e.is_read, e.is_saved, e.progress, e.revision,
         f.title AS feed_title, f.folder, f.url AS feed_url
       FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
-      WHERE f.user_id = $1 AND ($2 = '' OR position(lower($2) in lower(e.title || ' ' || e.content)) > 0)
+      WHERE f.user_id = $1 AND ($2 = '' OR position(lower($2) in lower(e.title || ' ' || e.content || ' ' || e.full_content)) > 0)
       ORDER BY e.published_at DESC NULLS LAST, e.created_at DESC LIMIT 200`, [user.id, search || '']);
     res.json({ entries: result.rows });
   }));
@@ -244,7 +294,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
         WHERE f.user_id = $1 ORDER BY e.published_at DESC NULLS LAST, e.created_at DESC, e.id LIMIT 80) selected
       HAVING COUNT(*) > 0
       ON CONFLICT (user_id, edition_date) DO ${replace ? 'UPDATE SET entry_ids = EXCLUDED.entry_ids' : 'NOTHING'}`, [userId]);
-    const result = await getPool().query(`SELECT e.id, e.title, e.url, e.content, e.published_at, e.is_read,
+    const result = await getPool().query(`SELECT e.id, e.title, e.url, e.content, e.full_content, e.audio_url, e.audio_position, e.audio_revision, e.published_at, e.is_read,
         e.is_saved, e.progress, e.revision, f.title AS feed_title, f.folder, f.url AS feed_url
       FROM reader_editions d CROSS JOIN LATERAL unnest(d.entry_ids) WITH ORDINALITY AS item(id, position)
       JOIN reader_entries e ON e.id = item.id JOIN reader_feeds f ON f.id = e.feed_id
@@ -277,7 +327,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     const user = await getUser(req.session);
     const edition = await snapshotEdition(user.id, false);
     if (!edition.length) throw failure(422, 'Today’s edition has no stories.');
-    const source = edition.slice(0, 10).map(entry => `${entry.title}\n${entry.content}`).join('\n\n');
+    const source = edition.slice(0, 10).map(entry => `${entry.title}\n${entry.full_content || entry.content}`).join('\n\n');
     res.json({ ...await generateReaderText(source,
       'Write a concise digest of these stories. Identify uncertainty and do not invent facts.'), stories: Math.min(edition.length, 10) });
   }));
@@ -289,16 +339,248 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       throw failure(400, 'Invalid Reader AI request.');
     }
     const user = await getUser(req.session);
-    const result = await getPool().query(`SELECT e.title, e.content FROM reader_entries e
+    const result = await getPool().query(`SELECT e.title, e.content, e.full_content FROM reader_entries e
       JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
     if (!result.rows.length) throw failure(404, 'Entry not found.');
     const entry = result.rows[0];
-    if (!entry.content.trim()) throw failure(422, 'This story does not include text to process.');
+    const content = entry.full_content || entry.content;
+    if (!content.trim()) throw failure(422, 'This story does not include text to process.');
     const instruction = action === 'summarize'
       ? 'Summarize this story concisely. Identify uncertainty and do not invent facts.'
       : `Translate this story into ${languages[req.body.language]}. Preserve its meaning.`;
-    res.json(await generateReaderText(`${entry.title}\n\n${entry.content}`, instruction));
+    res.json(await generateReaderText(`${entry.title}\n\n${content}`, instruction));
   }));
+  router.post('/entries/:id/full-text', articleLimiter, handle(async (req, res) => {
+    if (!uuid.test(req.params.id)) throw failure(400, 'Invalid story.');
+    const user = await getUser(req.session);
+    const result = await getPool().query(`SELECT e.url FROM reader_entries e
+      JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
+    if (!result.rows.length) throw failure(404, 'Entry not found.');
+    if (!result.rows[0].url) throw failure(422, 'This story has no publisher link.');
+    if (activeArticles >= 2) throw failure(429, 'Publisher text extraction is busy.');
+    activeArticles++;
+    const controller = new AbortController();
+    const onClose = () => { if (!res.writableEnded) controller.abort(); };
+    res.on('close', onClose);
+    let resource;
+    try {
+      resource = await resourceOpener(result.rows[0].url, {
+        signal: controller.signal, headers: { Accept: 'text/html, application/xhtml+xml' },
+      });
+      const upstream = resource.response;
+      if (!upstream.ok) {
+        await upstream.body?.cancel();
+        throw failure(502, `Publisher returned HTTP ${upstream.status}.`);
+      }
+      const type = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!['text/html', 'application/xhtml+xml'].includes(type) || !upstream.body) {
+        await upstream.body?.cancel();
+        throw failure(422, 'The publisher did not return an HTML article.');
+      }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of upstream.body) {
+        size += chunk.length;
+        if (size > MAX_BYTES) throw failure(413, 'Publisher page is too large.');
+        chunks.push(chunk);
+      }
+      const content = extractArticle(Buffer.concat(chunks).toString('utf8'));
+          controller.signal.throwIfAborted();
+      const saved = await getPool().query(`UPDATE reader_entries e SET full_content = $3 FROM reader_feeds f
+        WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2 RETURNING e.full_content`,
+      [req.params.id, user.id, content]);
+      if (!saved.rows.length) throw failure(404, 'Entry not found.');
+      res.json({ content: saved.rows[0].full_content });
+    } finally {
+      res.off('close', onClose);
+      try {
+        if (resource) await resource.close();
+      } finally { activeArticles--; }
+    }
+  }));
+  router.post('/entries/:id/related', relatedLimiter, handle(async (req, res) => {
+    if (!uuid.test(req.params.id)) throw failure(400, 'Invalid story.');
+    if (relatedActive) throw failure(429, 'Related-story search is busy.');
+    relatedActive = true;
+    try {
+      const user = await getUser(req.session);
+      const source = await getPool().query(`SELECT e.id, e.title, e.content, e.full_content FROM reader_entries e
+        JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
+      if (!source.rows.length) throw failure(404, 'Entry not found.');
+      const embedding = getEmbeddings();
+      if (!embedding || typeof embedding.embed !== 'function') throw failure(503, 'Social embeddings are not enabled.');
+      const candidates = await getPool().query(`SELECT e.id, e.title, e.content, e.full_content, f.title AS feed_title
+        FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
+        WHERE f.user_id = $1 AND e.id <> $2
+        ORDER BY e.published_at DESC NULLS LAST, e.created_at DESC, e.id LIMIT 10`, [user.id, req.params.id]);
+      if (!candidates.rows.length) return res.json({ model: embedding.model, stories: [] });
+      if (res.destroyed) return;
+      const controller = new AbortController();
+      const onClose = () => { if (!res.writableEnded) controller.abort(); };
+      res.on('close', onClose);
+      const rows = [source.rows[0], ...candidates.rows], vectors = new Array(rows.length);
+      let cursor = 0;
+      async function worker() {
+        while (cursor < rows.length) {
+            controller.signal.throwIfAborted();
+          const index = cursor++;
+          const row = rows[index];
+          vectors[index] = await embedding.embed(`${row.title}\n${(row.full_content || row.content).slice(0, 1000)}`, controller.signal);
+        }
+      }
+      const workers = [worker(), worker()];
+      try {
+        await Promise.all(workers);
+        const base = vectors[0];
+        if (!Array.isArray(base) || !base.length || !base.every(Number.isFinite)) throw new Error('Invalid embedding.');
+        const baseLength = Math.hypot(...base);
+        if (!baseLength || !Number.isFinite(baseLength)) throw new Error('Invalid embedding.');
+        const stories = candidates.rows.map((row, index) => {
+          const vector = vectors[index + 1];
+          if (!Array.isArray(vector) || vector.length !== base.length || !vector.every(Number.isFinite)) throw new Error('Invalid embedding.');
+          const length = Math.hypot(...vector);
+          if (!length || !Number.isFinite(length)) throw new Error('Invalid embedding.');
+          const score = vector.reduce((sum, value, i) => sum + value * base[i], 0) / (length * baseLength);
+          if (!Number.isFinite(score)) throw new Error('Invalid embedding.');
+          return { id: row.id, title: row.title, feed_title: row.feed_title, score };
+        }).sort((a, b) => b.score - a.score).slice(0, 5);
+        res.json({ model: embedding.model, stories });
+      } catch (error) {
+        controller.abort();
+        await Promise.allSettled(workers);
+        if (res.destroyed) return;
+        throw failure(502, 'Related-story embeddings are unavailable.');
+      } finally {
+        res.off('close', onClose);
+      }
+    } finally { relatedActive = false; }
+  }));
+  router.get('/podcasts/queue', handle(async (req, res) => {
+    const user = await getUser(req.session);
+    const result = await getPool().query(`SELECT e.id, e.title, e.audio_position, e.audio_revision, f.title AS feed_title
+      FROM reader_podcast_queue q JOIN reader_entries e ON e.id = q.entry_id
+      JOIN reader_feeds f ON f.id = e.feed_id
+      WHERE q.user_id = $1 AND f.user_id = $1 AND e.audio_url <> ''
+      ORDER BY q.added_at, q.entry_id LIMIT 100`, [user.id]);
+    res.json({ episodes: result.rows });
+  }));
+  router.post('/podcasts/queue', handle(async (req, res) => {
+    const id = req.body?.id;
+    if (!uuid.test(id || '')) throw failure(400, 'Invalid episode.');
+    const user = await getUser(req.session);
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT id FROM social_users WHERE id = $1 FOR UPDATE', [user.id]);
+      const valid = await client.query(`SELECT e.id FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
+        WHERE e.id = $1 AND f.user_id = $2 AND e.audio_url <> ''`, [id, user.id]);
+      if (!valid.rows.length) throw failure(404, 'Podcast episode not found.');
+      const result = await client.query(`INSERT INTO reader_podcast_queue (user_id, entry_id)
+        SELECT $1, $2 WHERE (SELECT COUNT(*) FROM reader_podcast_queue WHERE user_id = $1) < 100
+        ON CONFLICT (user_id, entry_id) DO NOTHING RETURNING entry_id`, [user.id, id]);
+      if (!result.rows.length) {
+        const current = await client.query('SELECT entry_id FROM reader_podcast_queue WHERE user_id = $1 AND entry_id = $2', [user.id, id]);
+        if (!current.rows.length) throw failure(409, 'Podcast queue is full.');
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+    res.json({ id });
+  }));
+  router.delete('/podcasts/queue/:id', handle(async (req, res) => {
+    if (!uuid.test(req.params.id)) throw failure(400, 'Invalid episode.');
+    const user = await getUser(req.session);
+    const result = await getPool().query('DELETE FROM reader_podcast_queue WHERE user_id = $1 AND entry_id = $2 RETURNING entry_id',
+      [user.id, req.params.id]);
+    if (!result.rows.length) throw failure(404, 'Queued episode not found.');
+    res.json({ id: result.rows[0].entry_id });
+  }));
+  router.post('/entries/:id/audio-progress', handle(async (req, res) => {
+    const { position, revision } = req.body || {};
+    if (!uuid.test(req.params.id) || typeof position !== 'number' || !Number.isFinite(position)
+        || position < 0 || position > 604800 || !Number.isInteger(revision) || revision < 0) {
+      throw failure(400, 'Invalid podcast progress.');
+    }
+    const user = await getUser(req.session);
+    const result = await getPool().query(`UPDATE reader_entries e SET audio_position = $3, audio_revision = e.audio_revision + 1
+      FROM reader_feeds f WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2
+        AND e.audio_url <> '' AND e.audio_revision = $4 RETURNING e.audio_position, e.audio_revision`,
+    [req.params.id, user.id, position, revision]);
+    if (!result.rows.length) {
+      const current = await getPool().query(`SELECT e.id FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
+        WHERE e.id = $1 AND f.user_id = $2 AND e.audio_url <> ''`, [req.params.id, user.id]);
+      if (!current.rows.length) throw failure(404, 'Podcast episode not found.');
+      throw failure(409, 'Podcast progress changed on another device. Reload before saving.');
+    }
+    res.json(result.rows[0]);
+  }));
+  router.get('/entries/:id/audio', audioLimiter, async (req, res) => {
+    const controller = new AbortController();
+    const onClose = () => { if (!res.writableEnded) controller.abort(); };
+    res.on('close', onClose);
+    let resource, audioUser;
+    try {
+      if (!uuid.test(req.params.id)) throw failure(400, 'Invalid episode.');
+      const range = req.get('Range');
+      if (range && !/^bytes=(?:\d{1,15}-\d{0,15}|-\d{1,15})$/.test(range)) throw failure(416, 'Invalid audio range.');
+      const user = await getUser(req.session);
+      if ((activeAudio.get(user.id) || 0) >= 2) throw failure(429, 'Too many podcast streams for this account.');
+      audioUser = user.id;
+      activeAudio.set(audioUser, (activeAudio.get(audioUser) || 0) + 1);
+      const result = await getPool().query(`SELECT e.audio_url FROM reader_entries e
+        JOIN reader_feeds f ON f.id = e.feed_id WHERE e.id = $1 AND f.user_id = $2`, [req.params.id, user.id]);
+      if (!result.rows[0]?.audio_url) throw failure(404, 'Podcast audio not found.');
+      resource = await resourceOpener(result.rows[0].audio_url, {
+        signal: controller.signal, timeoutMs: 180000, headers: { Accept: 'audio/*', ...(range ? { Range: range } : {}) },
+      });
+      const upstream = resource.response;
+      if (![200, 206].includes(upstream.status)) {
+        await upstream.body?.cancel();
+        throw failure(502, `Podcast host returned HTTP ${upstream.status}.`);
+      }
+      const type = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      const length = upstream.headers.get('content-length');
+      if (!/^audio\/[a-z0-9.+-]+$/.test(type) && type !== 'application/octet-stream') {
+        await upstream.body?.cancel();
+        throw failure(502, 'Podcast host did not return audio.');
+      }
+      if (length && (!/^\d+$/.test(length) || Number(length) > MAX_AUDIO_BYTES)) {
+        await upstream.body?.cancel();
+        throw failure(413, 'Podcast audio is too large.');
+      }
+      if (!upstream.body) throw failure(502, 'Podcast audio is empty.');
+      res.status(upstream.status).set({ 'Content-Type': type, 'X-Content-Type-Options': 'nosniff' });
+      for (const header of ['content-length', 'content-range', 'accept-ranges']) {
+        const value = upstream.headers.get(header);
+        if (value) res.set(header, value);
+      }
+      let total = 0;
+      const limiter = new Transform({ transform(chunk, _encoding, callback) {
+        total += chunk.length;
+        callback(total > MAX_AUDIO_BYTES ? new Error('Podcast audio exceeded its limit.') : null, chunk);
+      } });
+      await pipeline(Readable.fromWeb(upstream.body), limiter, res);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        console.error('[Reader] Podcast playback failed:', error.status ? error.message : 'internal error');
+        if (!res.headersSent && !res.destroyed) res.status(error.status || 502).json({ error: error.status ? error.message : 'Podcast playback failed.' });
+        else res.destroy();
+      }
+    } finally {
+      res.off('close', onClose);
+      if (resource) {
+        try { await resource.close(); }
+        catch { console.error('[Reader] Podcast connection cleanup failed.'); }
+      }
+      if (audioUser) {
+        const remaining = activeAudio.get(audioUser) - 1;
+        if (remaining > 0) activeAudio.set(audioUser, remaining);
+        else activeAudio.delete(audioUser);
+      }
+    }
+  });
   router.get('/opml', handle(async (req, res) => {
     const user = await getUser(req.session);
     const result = await getPool().query('SELECT title, url, folder FROM reader_feeds WHERE user_id = $1 ORDER BY folder, title', [user.id]);

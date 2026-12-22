@@ -19,7 +19,10 @@ Feed fetches do not access private network destinations. Automatic refresh is
 opt-in per feed and uses a bounded worker and queue on the existing Redis
 service, separate from publishing. Refresh errors are shown beside the feed.
 Some feeds contain only a short excerpt; the original article link opens the
-publisher's page.
+publisher's page. **Fetch publisher text** can extract a public page's article
+or main text on demand, subject to the same public-network checks and size
+limit as feeds. Pages without readable article markup cannot be extracted;
+login and paywall bypass are not supported.
 
 On-demand summaries, translation and daily digests use the same local-only
 writing service and exact model selection configured in Admin. Select the
@@ -28,14 +31,25 @@ infer parameter count from an alias. AI output is labelled and bounded inputs
 are marked when shortened. These actions send the chosen feed text to that
 configured service only when requested.
 
+Related-story suggestions are generated on demand with Social's existing
+embedding configuration. They rank up to ten recent stories from the same
+account and may be unrelated; no new embedding service or index is provisioned.
+If the configured embedding service cannot generate vectors, the action
+reports an error instead of substituting another model.
+
 Listen searches shows and episodes through Athena's existing Spotify integration
 and sends explicit playback requests to a selected device. Spotify RSS
-discovery and Spotify offline downloads are not available; podcast RSS feeds
-can be added separately.
+discovery and Spotify offline downloads are not available. RSS, Atom and JSON
+feed audio enclosures can be queued and played through Athena; audio requests
+are bounded, checked against private-network destinations, and are not stored
+for offline playback. Episode positions and queue entries are account-scoped.
+Requests larger than 256 MiB are rejected.
 
 Watch accepts YouTube channel IDs and reads the public channel feed. A video
 player is loaded from YouTube only when explicitly selected; video downloads
-are not supported.
+are not supported. Save videos for watch later and filter the Watch view to see
+them. The progress control is manual; playback does not update it or resume
+automatically.
 
 Books accepts unencrypted EPUB uploads up to 3 MiB. It extracts sanitized
 chapter text rather than rendering active EPUB content; original styling,
