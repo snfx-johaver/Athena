@@ -52,11 +52,13 @@ async function heartSectionContract() {
       this.children = [];
       this.dataset = {};
       this.style = {};
+      this.listeners = {};
       this.classList = { toggle() {} };
     }
     append(...nodes) { this.children.push(...nodes); }
     replaceChildren(...nodes) { this.children = nodes; }
     setAttribute() {}
+    addEventListener(name, callback) { this.listeners[name] = callback; }
     removeAttribute() {}
     scrollIntoView() { this.scrolled = true; }
     querySelector(selector) {
@@ -98,9 +100,13 @@ async function heartSectionContract() {
   doc.querySelector = () => null;
   const win = {
     SNFXAuthenticated: true, navigator: { onLine: true },
+    mountRelocatedBoard(panel, id) { this.lastBoard = { panel, id, url: new URL(this.location.href) }; },
     location: { href: 'https://athena.example.test/?frostTab=hearth&frostBoard=openclaw-hearth-presentation-household-pulse#old-boards',
       search: '?frostTab=hearth&frostBoard=openclaw-hearth-presentation-household-pulse' },
-    history: { replaceState(_state, _title, url) { replaced = new URL(url); } },
+    history: {
+      replaceState(_state, _title, url) { replaced = new URL(url); win.location.href = replaced.href; win.location.search = replaced.search; },
+      pushState(_state, _title, url) { replaced = new URL(url); win.location.href = replaced.href; win.location.search = replaced.search; },
+    },
   };
   const controller = createHeartSections({ doc, win, create() {
     created++;
@@ -127,6 +133,16 @@ async function heartSectionContract() {
   assert.match(controller.open().error, /Home Automation is disabled/);
   win.SNFXProductModules['home-automation'].enabled = true;
   assert.equal(controller.open().ok, true, 'Re-enabling Home restores the retained section');
+  assert.equal(controller.open('wellbeing', 'history').ok, true);
+  assert.equal(win.lastBoard.id, 'wellbeing');
+  assert.equal(replaced.searchParams.get('heartView'), 'wellbeing');
+  assert.equal(replaced.searchParams.get('heartBoardView'), 'history');
+  host.children[0].children[0].children.find(button => button.textContent === 'AI Spend').listeners.click();
+  assert.equal(win.lastBoard.id, 'ai-spend');
+  assert.equal(win.lastBoard.url.searchParams.get('heartView'), 'ai-spend');
+  assert.equal(win.lastBoard.url.searchParams.has('heartBoardView'), false,
+    'switching boards clears the previous report view before mounting the next board');
+  assert.equal(controller.open('unknown').ok, false);
   win.SNFXAuthenticated = false;
   controller.sync();
   assert.equal(host.children.length, 0, 'Logout removes the private household DOM');

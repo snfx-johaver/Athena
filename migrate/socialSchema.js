@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 function socialSchemaSection(name, sql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8')) {
-  if (!['USERS', 'BLOG', 'BLOG UPGRADE', 'EMBEDDINGS', 'EMBEDDINGS INDEXES'].includes(name)) {
+  if (!['USERS', 'READER', 'BLOG', 'BLOG UPGRADE', 'EMBEDDINGS', 'EMBEDDINGS INDEXES'].includes(name)) {
     throw new Error(`Unknown social schema section: ${name}`);
   }
   const begin = `-- >>> SOCIAL ${name} BEGIN`;

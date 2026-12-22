@@ -187,6 +187,14 @@
     return { status, topology: status.topology };
   }
 
+  function gridTabs(topology) {
+    const destinations = window.SNFXBoardProducts?.destinations || {};
+    return [...topology.tabs, ...['risk-watch', 'security-posture', 'ai-health'].map(id => ({
+      id, label: destinations[id].label, icon: '•',
+      html: '<div data-relocated-board="' + id + '"></div>',
+    }))];
+  }
+
   // Same reasoning as tubeqr.js: prefer app.js's live token, fall back to our
   // own fetch, never cache it. A stale token after a re-login fails the POST.
   async function postHeaders() {
@@ -1780,6 +1788,8 @@
     paintExecutive(panel, model);
     const actions = panel.querySelector('[data-architecture-actions]');
     if (actions && window.mountArchitectureActions) window.mountArchitectureActions(actions);
+    const board = panel.querySelector('[data-relocated-board]');
+    if (board && window.mountRelocatedBoard) void window.mountRelocatedBoard(board, board.dataset.relocatedBoard);
     const graphExplorer = panel.querySelector('[data-architecture-graph-explorer]');
     if (graphExplorer) {
       if (typeof window.mountArchitectureGraphExplorer === 'function') {
@@ -1795,7 +1805,7 @@
     const t = state.topology;
     if (!t) return;
     const panel = host.querySelector('.arch-panel');
-    const tab = t.tabs.filter(x => x.id === state.tab)[0] || t.tabs[0];
+    const tab = gridTabs(t).find(x => x.id === state.tab) || t.tabs[0];
     if (!panel || !tab) return;
     host.querySelector('.arch-root')?.classList.toggle('is-viewer-first', tab.id === 'flow');
     if (tab.id !== 'flow' || panel.dataset.archTab !== 'flow') clearUniverses(host);
@@ -1856,7 +1866,7 @@
             + ' title="Expand all sections">⤢</button>'
         + '</div>'
         + '<div class="arch-tabstrip" role="tablist">'
-          + t.tabs.map(x => '<button type="button" class="arch-tab" role="tab"'
+          + gridTabs(t).map(x => '<button type="button" class="arch-tab" role="tab"'
             + ' id="arch-tab-' + esc(x.id) + '" aria-selected="false"'
             + ' data-arch-tab="' + esc(x.id) + '">'
             + '<span class="arch-tab-icon" aria-hidden="true">' + esc(x.icon || '•') + '</span>'
@@ -2137,7 +2147,7 @@
         state.tab = tabBtn.dataset.archTab;
         const url = new URL(window.location.href);
         url.searchParams.set('architectureTab', state.tab);
-        window.history.replaceState(window.history.state, '', url);
+        window.history.pushState(window.history.state, '', url);
         paintTab(host);
         return;
       }
@@ -2206,7 +2216,7 @@
 
     if (!state.tab) {
       const requested = new URLSearchParams(window.location.search).get('architectureTab');
-      state.tab = state.topology.tabs.some(tab => tab.id === requested) ? requested : state.topology.tabs[0]?.id;
+      state.tab = gridTabs(state.topology).some(tab => tab.id === requested) ? requested : state.topology.tabs[0]?.id;
     }
     list.forEach(host => {
       clearGraphExplorers(host);
@@ -2269,6 +2279,33 @@
     });
   }
   window.loadArchitecture = loadArchitecture;
+
+  window.openArchitectureBoard = async function (id, view = 'executive') {
+    const current = state;
+    await loadArchitecture(false);
+    if (state !== current || !state.topology || !['risk-watch', 'security-posture', 'ai-health'].includes(id)) {
+      return { ok: false, error: 'Grid board is unavailable.' };
+    }
+    const host = Array.from(hosts())[0];
+    if (!host) return { ok: false, error: 'Grid board is unavailable.' };
+    const url = new URL(window.location.href);
+    for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
+    url.searchParams.set('architectureTab', id);
+    url.searchParams.set('architectureView', ['executive', 'markdown', 'history'].includes(view) ? view : 'executive');
+    url.hash = host.closest('section[id]')?.id || '';
+    window.history.pushState(null, '', url);
+    state.tab = id;
+    paintTab(host);
+    host.closest('section[id]')?.scrollIntoView({ block: 'start' });
+    return { ok: true };
+  };
+
+  window.addEventListener('popstate', () => {
+    if (!state.topology) return;
+    const requested = new URLSearchParams(window.location.search).get('architectureTab');
+    state.tab = gridTabs(state.topology).some(tab => tab.id === requested) ? requested : state.topology.tabs[0]?.id;
+    hosts().forEach(paintTab);
+  });
 
   window.openArchitectureActions = async function (view = 'executive') {
     const current = state;

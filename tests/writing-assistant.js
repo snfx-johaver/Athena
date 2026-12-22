@@ -11,6 +11,7 @@ const {
   normalizeWritingInput,
   buildWritingMessages,
   extractWritingText,
+  writingConnection,
   createWritingTransformer: makeWritingTransformer,
 } = require('../lib/writingAssistant');
 const WRITING_MODEL = 'synthetic-writing-model';
@@ -52,8 +53,35 @@ console.log('AI writing assistant');
 
 test('canonical endpoint is authenticated, CSRF-protected, rate-limited, and local-only', () => {
   assert.match(server, /app\.post\('\/api\/admin\/writing\/transform', writingLimiter, requireAuth, verifyCsrf/);
-  assert.match(server, /createWritingTransformer\(\{[\s\S]*?getBaseUrl:.*writingUrl[\s\S]*?getModel:.*writingModel[\s\S]*?getApiKey:.*writingApiKey/);
+  assert.match(server, /createWritingTransformer\(\{[\s\S]*?getConnection:.*writingConnection[\s\S]*?getModel:.*writingModel/);
   assert.doesNotMatch(server.match(/app\.post\('\/api\/admin\/writing\/transform'[\s\S]*?\n\}\);/)[0], /openai|anthropic|openclaw|mcp|browser/i);
+});
+
+test('writer reuses the configured llama connection without crossing credential boundaries', () => {
+  const shared = { llamaUrl: 'http://127.0.0.1:8080', llamaKey: 'shared-key', localInferenceProvider: 'llama' };
+  assert.deepStrictEqual(writingConnection(shared, {}), { baseUrl: shared.llamaUrl, apiKey: 'shared-key' });
+  assert.deepStrictEqual(writingConnection({ ...shared, writingUrl: 'http://127.0.0.1:8081',
+    writingApiKey: 'writer-key' }, {}), { baseUrl: 'http://127.0.0.1:8081', apiKey: 'writer-key' });
+  assert.deepStrictEqual(writingConnection({ ...shared, writingUrl: 'http://127.0.0.1:8081' },
+    { WRITING_API_KEY: 'other-endpoint-key' }), { baseUrl: 'http://127.0.0.1:8081', apiKey: '' });
+  assert.deepStrictEqual(writingConnection({ localaiUrl: 'http://127.0.0.1:8082' }, {}), { baseUrl: '', apiKey: '' },
+    'legacy speech-only settings must not be used as a model server');
+});
+
+test('writing route returns the intended error rather than referencing a missing model constant', async () => {
+  const source = server.match(/app\.post\('\/api\/admin\/writing\/transform'[\s\S]*?\n\}\);/)[0];
+  let handler;
+  const context = {
+    app: { post(_path, ...args) { handler = args.at(-1); } },
+    writingLimiter() {}, requireAuth() {}, verifyCsrf() {}, console,
+    writingTransformer: { async transform() { throw new Error('fixture'); } },
+    writingErrorResponse: () => ({ status: 424, error: 'Configure model' }),
+  };
+  vm.runInNewContext(source, context);
+  let status, body;
+  await handler({ body: {} }, { status(value) { status = value; return this; }, json(value) { body = value; } });
+  assert.equal(status, 424);
+  assert.equal(body.error, 'Configure model');
 });
 
 test('configured model and prompt framing treat edited content as untrusted data', () => {

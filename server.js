@@ -113,7 +113,7 @@ const {
   validateLocalChatModelUpdate,
 } = require('./lib/chatModelSelection');
 const {
-  createWritingTransformer,
+  createWritingTransformer, writingConnection,
 } = require('./lib/writingAssistant');
 const { assessTranscription } = require('./lib/speechEvidence');
 const { createVoiceTurnDedup, validVoiceTurnId } = require('./lib/voiceTurnDedup');
@@ -1466,6 +1466,9 @@ app.use(express.static(path.join(__dirname, 'public'), {
   // --- SECURITY: Serve uploaded SVGs as plain data, not executable ---
   setHeaders: (res, filePath) => {
     const assetPath = '/' + path.relative(path.join(__dirname, 'public'), filePath).split(path.sep).join('/');
+    if (assetPath.startsWith('/reader-offline/')) {
+      res.setHeader('Cache-Control', 'no-cache');
+    }
     // The sandboxed renderer has an opaque origin; allow only its public, static dependencies.
     if (calendarFrameAssets.has(assetPath)) res.setHeader('Access-Control-Allow-Origin', 'null');
     if (path.extname(filePath).toLowerCase() === '.html') {
@@ -8446,9 +8449,8 @@ const writingLimiter = rateLimit({
   message: { error: 'Too many writing requests, please slow down' },
 });
 const writingTransformer = createWritingTransformer({
-  getBaseUrl: () => readJSON('settings.json').integrations?.writingUrl || process.env.WRITING_BASE_URL || '',
+  getConnection: () => writingConnection(readJSON('settings.json').integrations || {}, process.env),
   getModel: () => readJSON('settings.json').integrations?.writingModel || process.env.WRITING_MODEL || '',
-  getApiKey: () => readJSON('settings.json').integrations?.writingApiKey || process.env.WRITING_API_KEY || '',
   maxConcurrent: 2,
   timeoutMs: 45000,
 });
@@ -8475,6 +8477,11 @@ function writingErrorResponse(error) {
       return { status: 502, error: 'The local writing model is unavailable' };
   }
 }
+
+social.configureReaderAi({
+  transform: input => writingTransformer.transform(input),
+  errorResponse: writingErrorResponse,
+});
 
 /**
  * A SEPARATE pool for speculative pre-listener transcriptions.
@@ -8637,7 +8644,7 @@ app.post('/api/admin/writing/transform', writingLimiter, requireAuth, verifyCsrf
     if (response.status >= 500) {
       console.error('[Writing] Local transformation failed:', error && error.code ? error.code : 'unknown');
     }
-    res.status(response.status).json({ error: response.error, model: WRITING_MODEL });
+    res.status(response.status).json({ error: response.error });
   }
 });
 
@@ -9463,8 +9470,8 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   // 5.4.24, but whether XTTS itself duplicates or truncates across chunk
   // boundaries is only answerable from the chunk CONTENTS. `previewText` keeps
   // both ends for exactly that reason -- see lib/logPreview.js.
-  console.log('[TTS] Request received:', rawWakeTrace
-    ? { inputLen: input?.length, text: '[wake response redacted]' }
+  console.log('[TTS] Request received:', rawWakeTrace || req.body.redactInput === true
+    ? { inputLen: input?.length, text: '[speech text redacted]' }
     : { voice, inputLen: input?.length, model, text: previewText(input) });
   if (!input) return res.status(400).json({ error: 'Missing input text' });
   let debugEndpoint = '';

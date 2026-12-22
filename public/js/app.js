@@ -6,6 +6,26 @@
   const assistantText = text => window.FrostPersona?.displayText(text) ?? text;
   const { gsap, ScrollTrigger } = window;
   const frostStandalonePage = document.body?.dataset.frostStandalone === 'true';
+  const initialParams = new URLSearchParams(window.location.search);
+  const initialDestination = window.SNFXBoardProducts.destinationFor(initialParams.get('frostTab'), initialParams.get('frostBoard'));
+  if (frostStandalonePage && initialDestination) {
+    const destination = window.SNFXBoardProducts.destinations[initialDestination];
+    const url = new URL('/', window.location.origin);
+    const view = initialParams.get('frostView') || 'executive';
+    if (destination.surface === 'heart') {
+      url.searchParams.set('heartView', initialDestination);
+      url.searchParams.set('heartBoardView', view);
+    } else if (destination.surface === 'architecture') {
+      url.searchParams.set('architectureTab', initialDestination);
+      url.searchParams.set('architectureView', view);
+    } else {
+      url.searchParams.set('socialView', initialDestination);
+      url.searchParams.set('socialDraftView', view);
+      url.hash = 'social';
+    }
+    window.location.replace(url.href);
+    return;
+  }
   if (frostStandalonePage
       && new URLSearchParams(window.location.search).get('frostBoard') === 'openclaw-hearth-presentation-household-pulse') {
     window.location.replace('/?heartView=overview');
@@ -298,7 +318,10 @@
     if (typeof window.resetHeart === 'function') window.resetHeart();
     window.SNFXProductModules = content.productModules || {};
     socialInitialized = false;
-    if (!window.SNFXProductModules.social?.enabled) window.SNFXSocialInsights?.stop();
+    if (!window.SNFXProductModules.social?.enabled) {
+      window.SNFXSocialInsights?.stop();
+      window.SNFXSocialReader?.stop();
+    }
     if (!window.SNFXProductModules.media?.enabled && typeof window.resetKometa === 'function') window.resetKometa();
     if (!window.SNFXProductModules.architecture?.enabled && typeof window.resetArchitecture === 'function') window.resetArchitecture();
     const sections = window.SNFXCommunication.groupSections(requireContentSections(content));
@@ -696,7 +719,8 @@
     const out = [];
     frostAgentTabs(data).forEach(t => {
       const role = frostRoleOf(t);
-      if (!window.SNFXBoardProducts.definitions[role]
+      if (['sentinel', 'atlas', 'nexus', 'echo', 'aureus', 'pulse'].includes(role)
+          || !window.SNFXBoardProducts.definitions[role]
           || window.SNFXBoardProducts.externalRoles.includes(role)) return;
       if (seen.has(role)) return;
       seen.add(role);
@@ -1151,6 +1175,24 @@
 
   function frostBoardViewUrl(board, view) {
     const url = new URL(window.location.href);
+    const destinationId = window.SNFXBoardProducts.destinationFor(board.agent_key, board.slug);
+    if (destinationId) {
+      const destination = window.SNFXBoardProducts.destinations[destinationId];
+      if (frostStandalonePage) url.pathname = '/';
+      for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
+      if (destination.surface === 'social') {
+        url.searchParams.set('socialView', destinationId);
+        url.searchParams.set('socialDraftView', view);
+        url.hash = 'social';
+      } else if (destination.surface === 'heart') {
+        url.searchParams.set('heartView', destinationId);
+        url.searchParams.set('heartBoardView', view);
+      } else {
+        url.searchParams.set('architectureTab', destinationId);
+        url.searchParams.set('architectureView', view);
+      }
+      return url.href;
+    }
     if (board.slug === 'openclaw-envoy-presentation-draft-queue') {
       for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
       url.searchParams.set('socialView', 'draft-queue');
@@ -1734,7 +1776,7 @@
     if (state === frostState && state.forgeView === 'history') frostPaintForge();
   }
 
-  function frostBoardCard(board, activeView) {
+  function frostBoardCard(board, activeView, displayTitle) {
     const when = frostTimeAgo(board.published_at || board.updated_at);
     const parts = board.sourceBoards?.map(source => frostReportParts(source.body_html || ''));
     const report = parts ? {
@@ -1760,7 +1802,7 @@
     // body_html is rendered and sanitised server-side by lib/frostMarkdown.js.
     return '<article class="fcc-board">' +
       '<header class="fcc-board-head">' +
-        '<h3 class="fcc-board-title">' + escapeHtml(window.SNFXBoardProducts.title(board)) + '</h3>' +
+        '<h3 class="fcc-board-title">' + escapeHtml(displayTitle || window.SNFXBoardProducts.title(board)) + '</h3>' +
         '<div class="fcc-board-meta">' + frostBadge(board) +
           (board.status ? '<span>' + escapeHtml(board.status) + '</span>' : '') +
           (when ? '<span class="fcc-board-time" title="Publication age, not proof of source freshness">' + escapeHtml(when) + '</span>' : '') +
@@ -1950,7 +1992,9 @@
 
   function frostRenderOverview(data) {
     const boards = window.SNFXExecutiveBoards.visibleBoards(data.boards || []).filter(board =>
-      !window.SNFXCommunication.requiresModule(board) && !window.SNFXBoardProducts.externalRoles.includes(frostTabOf(board)));
+      !window.SNFXCommunication.requiresModule(board)
+      && !['sentinel', 'atlas', 'nexus', 'echo', 'aureus', 'pulse'].includes(frostTabOf(board))
+      && !window.SNFXBoardProducts.externalRoles.includes(frostTabOf(board)));
     // ONE TILE PER ROLE. Split roles are two agent rows sharing one banner, so
     // rendering per row produced two pixel-identical tiles; the four pairs
     // collapse here and the five unsplit agents are unaffected.
@@ -2041,13 +2085,21 @@
   }
 
   function frostRenderPanel(key, data) {
+    if (frostState.activeSurface?.startsWith('direct:')) {
+      const id = frostState.activeSurface.slice(7);
+      const destination = window.SNFXBoardProducts.destinations[id];
+      const board = window.SNFXExecutiveBoards.visibleBoards(data.boards || []).find(entry =>
+        entry.slug === destination?.slug && entry.visibility === 'private');
+      return board ? frostBoardCard(board, frostState.activeView, destination.label)
+        : '<p role="status">' + escapeHtml(destination?.label || 'Board') + ' has not been published.</p>';
+    }
     if (frostState.activeSurface === 'social') {
       const board = window.SNFXExecutiveBoards.visibleBoards(data.boards || []).find(entry =>
         entry.slug === 'openclaw-envoy-presentation-draft-queue');
       return board ? frostBoardCard(board, frostState.activeView)
         : '<p role="status">No private draft queue has been published.</p>';
     }
-    if (key === 'nexus' && frostState.activeSurface === 'communication') {
+    if (frostState.activeSurface === 'communication') {
       const board = (data.boards || []).find(entry => window.SNFXCommunication.isPersonalBoard(entry)
         && entry.slug === 'openclaw-nexus-presentation-daily-brief');
       return board ? frostBoardCard(board, frostState.activeView)
@@ -2163,13 +2215,18 @@
   function frostSetTab(key, boardSlug, boardView, options) {
     frostPaintArchitectureActions();
     const board = (frostState.data?.boards || []).find(entry => entry.slug === boardSlug);
-    const surface = options?.surface || (frostState.activeSurface === 'social' && key === 'envoy' ? 'social' : ['nexus', 'nexus-life'].includes(key)
+    const surface = options?.surface || (frostState.activeSurface?.startsWith('direct:') ? frostState.activeSurface
+      : frostState.activeSurface === 'social' && key === 'envoy' ? 'social' : ['nexus', 'nexus-life'].includes(key)
       && (window.SNFXCommunication.requiresModule(board)
         || frostState.activeSurface === 'communication' && frostState.activeTab === key)
       ? 'communication' : 'command');
     const communication = surface === 'communication';
     let root;
-    if (surface === 'social') {
+    if (surface.startsWith('direct:')) {
+      const id = surface.slice(7);
+      root = Array.from(document.querySelectorAll('[data-relocated-board]'))
+        .find(node => node.dataset.relocatedBoard === id)?.querySelector('.fcc-cockpit');
+    } else if (surface === 'social') {
       root = document.querySelector('#socialDraftQueue .fcc-cockpit');
     } else if (communication) {
       root = document.querySelector('.custom-body--communication .fcc-cockpit');
@@ -2185,7 +2242,7 @@
     // activity row pointing at a private member would miss the `tabs` lookup
     // below and silently land on Overview -- the blank-pane failure.
     key = frostResolveTab(key, frostState.data) || key;
-    if (surface !== 'social' && !tabs.some(t => t.key === key)) key = 'overview';
+    if (surface !== 'social' && !surface.startsWith('direct:') && !tabs.some(t => t.key === key)) key = 'overview';
     const boardChanged = !!boardSlug && boardSlug !== frostState.activeBoard;
     if (boardChanged || !boardSlug) frostState.employeeViews = {};
     frostState.activeTab = key;
@@ -2200,9 +2257,10 @@
       activeView: frostState.activeView, employeeViews: { ...frostState.employeeViews } };
     if (!frostState.surfaceSelections) frostState.surfaceSelections = {};
     frostState.surfaceSelections[surface] = selection;
-    const selectable = surface === 'social'
+    const selectable = surface === 'social' || surface.startsWith('direct:')
       ? window.SNFXExecutiveBoards.visibleBoards(frostState.data.boards || []) : frostState.data.boards || [];
-    const selectedBoard = selectable.find(board => board.slug === frostState.activeBoard);
+    const selectedBoard = selectable.find(board => board.slug === frostState.activeBoard
+      && (!surface.startsWith('direct:') || board.visibility === 'private'));
 
     root.querySelectorAll('.fcc-tab').forEach(btn => {
       const active = communication ? btn.dataset.fccBoard === frostState.activeBoard : btn.dataset.fccTab === key;
@@ -2230,7 +2288,22 @@
     }
     if (!options || options.updateUrl !== false) {
       const url = new URL(window.location.href);
-      if (surface === 'social') {
+      if (surface.startsWith('direct:')) {
+        const id = surface.slice(7);
+        const destination = window.SNFXBoardProducts.destinations[id];
+        for (const name of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(name);
+        if (destination.surface === 'social') {
+          url.searchParams.set('socialView', id);
+          url.searchParams.set('socialDraftView', frostState.activeView);
+          url.hash = 'social';
+        } else if (destination.surface === 'heart') {
+          url.searchParams.set('heartView', id);
+          url.searchParams.set('heartBoardView', frostState.activeView);
+        } else {
+          url.searchParams.set('architectureTab', id);
+          url.searchParams.set('architectureView', frostState.activeView);
+        }
+      } else if (surface === 'social') {
         for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
         url.searchParams.set('socialView', 'draft-queue');
         url.searchParams.set('socialDraftView', frostState.activeView);
@@ -2264,7 +2337,8 @@
     // Rendering replaces the pressed button. Restore focus without putting
     // untrusted names into a selector (quotes and brackets are valid labels).
     const selector = person !== undefined ? '[data-fcc-person]' : '[data-fcc-view]';
-    const surface = frostState.activeSurface === 'social' ? '#socialDraftQueue'
+    const surface = frostState.activeSurface?.startsWith('direct:') ? '[data-relocated-board="' + frostState.activeSurface.slice(7) + '"]'
+      : frostState.activeSurface === 'social' ? '#socialDraftQueue'
       : frostState.activeSurface === 'communication' ? '.custom-body--communication' : '.custom-body--command';
     const target = Array.from(document.querySelectorAll(surface + ' .fcc-panel ' + selector))
       .find(tab => person !== undefined ? tab.dataset.fccPerson === person : tab.dataset.fccView === view);
@@ -2290,7 +2364,8 @@
     // which is the order the server emits and the order the strip has always
     // had. Static tabs are never agents and are always kept.
     const representative = new Set(frostRoleTabs(data).map(t => t.key));
-    const stripTabs = tabs.filter(t => !window.SNFXBoardProducts.externalRoles.includes(frostRoleOf(t))
+    const stripTabs = tabs.filter(t => !['sentinel', 'atlas', 'nexus', 'echo', 'aureus', 'pulse'].includes(frostRoleOf(t))
+      && !window.SNFXBoardProducts.externalRoles.includes(frostRoleOf(t))
       && (t.static || frostRoleOf(t) === 'overview' || window.SNFXBoardProducts.definitions[frostRoleOf(t)])
       && (t.static || t.key === 'overview' || representative.has(t.key)));
     const strip = stripTabs.map(t => {
@@ -2351,7 +2426,8 @@
     container.dataset.fccBoardWired = '1';
     container.addEventListener('click', () => {
       if (container.matches('[data-architecture-actions], .custom-body--forge')) return;
-      const surface = container.id === 'socialDraftQueue' ? 'social'
+      const surface = container.dataset.relocatedBoard ? 'direct:' + container.dataset.relocatedBoard
+        : container.id === 'socialDraftQueue' ? 'social'
         : container.closest('.custom-body--communication') ? 'communication' : 'command';
       const saved = frostState.surfaceSelections?.[surface];
       if (saved) Object.assign(frostState, saved, { activeSurface: surface, employeeViews: { ...saved.employeeViews } });
@@ -2861,7 +2937,7 @@
   async function loadFrostCommand(force) {
     const hosts = document.querySelectorAll('.custom-body--command');
     const communicationHosts = document.querySelectorAll('.custom-body--communication');
-    if (!hosts.length && !communicationHosts.length && !document.querySelector('[data-architecture-actions], .custom-body--forge, #socialDraftQueue:not([hidden])')) return;
+    if (!hosts.length && !communicationHosts.length && !document.querySelector('[data-architecture-actions], .custom-body--forge, #socialDraftQueue:not([hidden]), [data-relocated-board]')) return;
     if (frostState.loaded && !force) return;
     const requestState = frostState;
     try {
@@ -2920,6 +2996,11 @@
       hosts.forEach(host => frostRenderCockpit(host, data));
       communicationHosts.forEach(host => frostRenderCommunication(host, data));
       frostPaintArchitectureActions();
+      if (window.SNFXBoardProducts.destinationFor(requestedTab, requestedBoard)
+          || ['nexus', 'nexus-life'].includes(requestedTab) && (!requestedBoard
+            || requestedBoard === 'openclaw-nexus-presentation-daily-brief')) {
+        void window.openFrostAgentBoard(requestedTab, requestedBoard, requestedView || 'executive');
+      }
       if (requestedTab === 'forge') void window.openForgeSection(requestedView || 'executive');
       if (requestedTab === 'envoy' && requestedBoard === 'openclaw-envoy-presentation-draft-queue') {
         void window.openFrostAgentBoard('envoy', requestedBoard, requestedView || 'executive');
@@ -2940,6 +3021,31 @@
     }
   }
   window.loadFrostCommand = loadFrostCommand;
+
+  window.mountRelocatedBoard = async function (host, id) {
+    const destination = window.SNFXBoardProducts.destinations[id];
+    if (!destination || window.SNFXAuthenticated !== true || !host) return;
+    host.dataset.relocatedBoard = id;
+    const state = frostState;
+    if (!state.loaded) {
+      host.innerHTML = '<p role="status">Loading ' + escapeHtml(destination.label) + '...</p>';
+      await loadFrostCommand(false);
+    }
+    if (state !== frostState || !host.isConnected || window.SNFXAuthenticated !== true) return;
+    if (!state.loaded) {
+      host.innerHTML = '<p role="alert">Board could not be loaded.</p><button type="button" data-relocated-retry>Retry</button>';
+      host.querySelector('[data-relocated-retry]').addEventListener('click', () => window.mountRelocatedBoard(host, id));
+      return;
+    }
+    host.innerHTML = '<div class="fcc-cockpit"><div class="fcc-panel" role="tabpanel"></div></div>';
+    frostWireBoardEvents(host);
+    const params = new URLSearchParams(window.location.search);
+    const viewKey = destination.surface === 'heart' ? 'heartBoardView'
+      : destination.surface === 'architecture' ? 'architectureView' : 'socialDraftView';
+    const requestedView = params.get(viewKey);
+    const view = ['executive', 'markdown', 'history'].includes(requestedView) ? requestedView : 'executive';
+    frostSetTab(destination.role, destination.slug, view, { surface: 'direct:' + id, updateUrl: false });
+  };
 
   window.mountSocialDraftQueue = async function () {
     const host = document.querySelector('#socialDraftQueue');
@@ -2966,6 +3072,54 @@
     if (typeof key !== 'string' || !key) return { ok: false, error: 'An agent ID is required.' };
     const resolved = window.SNFXBoardProducts.resolveLink(key, boardSlug);
     key = resolved.role; boardSlug = resolved.slug;
+    if (!boardSlug) {
+      const defaults = {
+        atlas: 'openclaw-atlas-presentation-research-learning',
+        aureus: 'openclaw-aureus-presentation-ai-spend',
+        pulse: 'openclaw-pulse-presentation-wellbeing-trends',
+        sentinel: 'openclaw-sentinel-presentation-boundary-watch',
+        echo: 'openclaw-echo-presentation-frost-health',
+        nexus: 'openclaw-nexus-presentation-daily-brief',
+      };
+      boardSlug = defaults[key.replace(/-life$/, '')] || boardSlug;
+    }
+    const destinationId = window.SNFXBoardProducts.destinationFor(key, boardSlug);
+    if (destinationId) {
+      const destination = window.SNFXBoardProducts.destinations[destinationId];
+      if (window.SNFXAuthenticated !== true) return { ok: false, error: 'Board is unavailable.' };
+      if (destination.surface === 'heart') {
+        return typeof window.openHeartSection === 'function' ? window.openHeartSection(destinationId, view)
+          : { ok: false, error: 'Home section is unavailable.' };
+      }
+      if (destination.surface === 'architecture') {
+        return typeof window.openArchitectureBoard === 'function' ? window.openArchitectureBoard(destinationId, view)
+          : { ok: false, error: 'Grid section is unavailable.' };
+      }
+      if (!window.SNFXProductModules?.social?.enabled || !document.querySelector('#socialResearchLearning')) {
+        return { ok: false, error: 'Social is unavailable.' };
+      }
+      const url = new URL(window.location.href);
+      for (const name of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(name);
+      url.searchParams.set('socialView', destinationId);
+      url.searchParams.set('socialDraftView', ['executive', 'markdown', 'history'].includes(view) ? view : 'executive');
+      url.hash = 'social';
+      window.history.pushState(null, '', url);
+      window.SNFXSocialInsights?.mount();
+      document.querySelector('#social').scrollIntoView({ block: 'start' });
+      return { ok: true, key, boardSlug: destination.slug };
+    }
+    if (['nexus', 'nexus-life'].includes(key) && boardSlug === 'openclaw-nexus-presentation-daily-brief') {
+      if (window.SNFXAuthenticated !== true) return { ok: false, error: 'Communication is unavailable.' };
+      const current = frostState;
+      await loadFrostCommand(false);
+      if (current !== frostState) return { ok: false, error: 'The session changed.' };
+      const host = document.querySelector('.custom-body--communication');
+      if (!host?.querySelector('.fcc-cockpit')) return { ok: false, error: 'Communication is unavailable.' };
+      communicationView?.showCommunicationView(host, 'reports');
+      frostSetTab('nexus', boardSlug, view, { surface: 'communication' });
+      host.closest('section[id]')?.scrollIntoView({ block: 'start' });
+      return { ok: true, key: 'nexus', boardSlug };
+    }
     if (key === 'envoy' && (!boardSlug || boardSlug === 'openclaw-envoy-presentation-draft-queue')) {
       if (!window.SNFXProductModules?.social?.enabled || !document.querySelector('#socialDraftQueue')) {
         return { ok: false, error: 'Social is unavailable.' };
@@ -3032,6 +3186,7 @@
     document.querySelectorAll('[data-architecture-actions]').forEach(h => { h.innerHTML = ''; });
     document.querySelectorAll('.custom-body--forge').forEach(h => { h.innerHTML = ''; });
     document.querySelectorAll('#socialDraftQueue').forEach(h => { h.innerHTML = ''; });
+    document.querySelectorAll('[data-relocated-board]').forEach(h => { h.innerHTML = ''; });
   }
   window.resetFrostCommand = resetFrostCommand;
 

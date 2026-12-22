@@ -1467,6 +1467,34 @@ const snapshot = {
       doc: { body: { dataset: { frostStandalone: 'true' } } },
       win: { location: { assign(value) { url = value; } } }, boardSlug: slug, boardView: 'history',
     });
+    await check('relocated board widgets open their actual destination without a Boards section', async () => {
+      for (const [id, destination] of Object.entries(products.destinations)) {
+        let selected, url;
+        const embedded = await openAgentDestination('command', destination.role, {
+          doc: { body: { dataset: {} } }, boardSlug: destination.slug, boardView: 'history',
+          win: { async openFrostAgentBoard(...args) { selected = args; return { ok: true }; } },
+        });
+        assert.equal(embedded.ok, true);
+        assert.deepEqual(selected, [destination.role, destination.slug, 'history']);
+        const section = destination.surface === 'social' ? { id: 'social' }
+          : { id: 'custom-' + destination.surface, template: destination.surface };
+        const options = {
+          doc: { body: { dataset: { frostStandalone: 'true' } } },
+          boardSlug: destination.slug, boardView: 'history',
+          win: { location: { assign(value) { url = value; } } },
+          fetchImpl: async () => ({ ok: true, json: async () => ({ authenticated: true, sections: [section] }) }),
+        };
+        assert.equal((await openAgentDestination('command', destination.role, options)).ok, true);
+        const result = new URL(url, 'https://fixture.invalid');
+        const parameter = destination.surface === 'heart' ? 'heartView'
+          : destination.surface === 'architecture' ? 'architectureTab' : 'socialView';
+        assert.equal(result.searchParams.get(parameter), id);
+        assert.equal(result.hash, '#' + section.id);
+        const denied = await openAgentDestination('command', destination.role, { ...options,
+          fetchImpl: async () => ({ ok: true, json: async () => ({ authenticated: false, sections: [section] }) }) });
+        assert.equal(denied.ok, false);
+      }
+    });
     assert.equal(standalone.ok, true);
     assert.equal(url, '/?socialView=draft-queue&socialDraftView=history#social');
     const embedded = await openAgentDestination('command', 'envoy', {

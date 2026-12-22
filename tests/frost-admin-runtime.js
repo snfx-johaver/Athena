@@ -205,6 +205,11 @@ async function main() {
   vm.runInContext(source.match(/^  function collectFollowUpSettings\([^]*?^  \}/m)[0], loadContext);
   assert.equal(getElement('int-openai-key').value, '', 'Speech key keeps blank-means-unchanged behavior');
   assert.equal(getElement('int-localai-url').value, retained.localaiUrl, 'Writing assistant endpoint remains editable');
+  retained.llamaUrl = 'http://canonical-llama.invalid/';
+  await loadContext.loadIntegrations();
+  assert.equal(getElement('int-localai-url').value, retained.llamaUrl, 'The canonical llama endpoint takes precedence over its migration alias');
+  delete retained.llamaUrl;
+  await loadContext.loadIntegrations();
   assert.equal(getElement('int-tts-provider').value, retained.ttsProvider);
   const selections = source.match(/^  function getCurrentModelSelections\(\) \{[^]*?^  \}/m)?.[0];
   assert.ok(selections);

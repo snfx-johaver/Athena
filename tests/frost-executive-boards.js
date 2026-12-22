@@ -269,6 +269,7 @@ check('executive findings embed their controls and retain unbound commands witho
   const render = executiveRenderer()(
     {
       SNFXExecutiveBoards: executiveBoards,
+      SNFXBoardProducts: require('../public/js/frost/boardProducts'),
       location: {
         origin: 'https://snfx.example',
         href: 'https://snfx.example/frost?frostTab=nexus',

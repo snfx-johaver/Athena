@@ -522,6 +522,39 @@ export async function openAgentDestination(template, component, {
     const resolved = globalThis.SNFXBoardProducts.resolveLink(component, boardSlug);
     component = resolved.role; boardSlug = resolved.slug;
   }
+  const relocated = template === 'command'
+    ? globalThis.SNFXBoardProducts.destinationFor(component, boardSlug) : '';
+  if (relocated) {
+    const destination = globalThis.SNFXBoardProducts.destinations[relocated];
+    const view = ['executive', 'markdown', 'history'].includes(boardView) ? boardView : 'executive';
+    if (doc.body?.dataset.frostStandalone !== 'true') {
+      if (typeof win.openFrostAgentBoard !== 'function') return { ok: false, error: 'Board navigation is unavailable.' };
+      const result = await win.openFrostAgentBoard(component, boardSlug, view);
+      if (result.ok) leave();
+      return result;
+    }
+    try {
+      const response = await fetchImpl('/api/content', { cache: 'no-store', credentials: 'same-origin' });
+      if (!response.ok) throw new Error(`Section lookup returned HTTP ${response.status}`);
+      const content = await response.json();
+      const matches = Array.isArray(content.sections) ? content.sections.filter(section =>
+        (destination.surface === 'social' ? section?.id === 'social' : section?.template === destination.surface)
+        && section.visible !== false && typeof section.id === 'string' && section.id) : [];
+      if (content.authenticated !== true || matches.length !== 1) return { ok: false, error: 'Section is unavailable or ambiguous.' };
+      const params = new URLSearchParams();
+      if (destination.surface === 'heart') {
+        params.set('heartView', relocated); params.set('heartBoardView', view);
+      } else if (destination.surface === 'architecture') {
+        params.set('architectureTab', relocated); params.set('architectureView', view);
+      } else {
+        params.set('socialView', relocated); params.set('socialDraftView', view);
+      }
+      win.location.assign(`/?${params}#${encodeURIComponent(matches[0].id)}`);
+      return { ok: true, navigating: true };
+    } catch (error) {
+      return { ok: false, error: `Could not open section: ${error.message}` };
+    }
+  }
   if (template === 'command' && component === 'envoy'
       && (!boardSlug || boardSlug === 'openclaw-envoy-presentation-draft-queue')) {
     const view = ['executive', 'markdown', 'history'].includes(boardView) ? boardView : 'executive';

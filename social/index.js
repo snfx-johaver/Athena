@@ -7,13 +7,18 @@
  * Exports the router for mounting in server.js.
  */
 
-const { router, getProviders, loadSocialSettings, configureEmbeddingIntegrations } = require('./router');
+const { router, getProviders, loadSocialSettings, configureEmbeddingIntegrations, configureReaderAi,
+  configureReaderRefreshStatus } = require('./router');
 const { getPool, migrate, getOrCreateSocialUser } = require('./db');
 const { startWorker, setWsEmitter, getRedisConfig, close, setActivityGuard } = require('./queue');
 const { runStartupReconcile } = require('./reconcile');
+const { startReaderRefresh } = require('./readerRefresh');
 const socialWs = require('./ws');
 let active = false;
 let prepared = false;
+let readerRefresh = null;
+let readerRefreshError = '';
+configureReaderRefreshStatus(() => ({ available: !!readerRefresh, error: readerRefreshError }));
 let enabled = () => true;
 
 function configureActivity(guard) {
@@ -73,6 +78,13 @@ async function init(server, sessionParser) {
 
     const providers = getProviders();
     startWorker(providers);
+    try {
+      readerRefresh = await startReaderRefresh({ connection: redis, getPool, active: () => active && enabled() });
+      readerRefreshError = '';
+    } catch (error) {
+      readerRefreshError = 'Reader automatic refresh could not start.';
+      console.error('[Reader] Automatic refresh could not start.');
+    }
 
     // Reconcile scheduled posts against live queue jobs. Runs only once both
     // halves of the scheduler's state are actually available — the DB migrate
@@ -90,9 +102,14 @@ async function init(server, sessionParser) {
 
 async function stop() {
   active = false;
+  if (readerRefresh) {
+    const previous = readerRefresh;
+    readerRefresh = null;
+    await previous.close();
+  }
   setWsEmitter(null);
   await socialWs.stop();
   await close();
 }
 
-module.exports = { router, install, init, stop, configureActivity, configureEmbeddingIntegrations };
+module.exports = { router, install, init, stop, configureActivity, configureEmbeddingIntegrations, configureReaderAi };
