@@ -1942,6 +1942,7 @@ snfx-online/
       media-batches.js        Shared bulk selection, queue/history and saved-policy controls
       social-insights.js      Social page navigation, reporting dashboard and Admin setup links
       social-reader.js        Authenticated feed reader and manual refresh controls
+      reader-media.js         Podcast media controls, offline cache and browser capabilities
       site-analytics.js       Existing GA4 reader views and qualified engagement events
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
       chat-history-state.js   Durable conversation resume and model-history reconstruction
@@ -2063,6 +2064,7 @@ snfx-online/
     index.js                  Social module init
     router.js                 Social API routes (auth-gated)
     reader.js                 Feed parsing, guarded fetching and user-scoped reader routes
+    readerMedia.js            Additive per-show settings and validated podcast metadata routes
     db.js                     PostgreSQL pool & schema migrations
     queue.js                  BullMQ worker (concurrency: 3)
     ws.js                     WebSocket handler (rate-limited)
@@ -2244,6 +2246,7 @@ snfx-online/
     social-insights-admin.js  Provider-isolated Admin report settings, failure controls and field help
     social-insights-http.js   Isolated actual-router auth, credential storage and masking controls
     social-reader.js          Feed parsing, guarded fetch and per-user persistence controls
+    reader-media.js           Feed settings, chapter/transcript validation, scoped media cache and TubeQR metadata controls
     social-runtime-honesty.js Concurrent user creation and unavailable Social data stay explicit
     social-reconcile.js       Boot reconciler behaviour
     frost-markdown-dos.js     Markdown renderer DoS guards

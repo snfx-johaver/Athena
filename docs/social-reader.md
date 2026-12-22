@@ -144,3 +144,50 @@ server copy again. Offline note deletion, feed updates, AI, Spotify and
 YouTube playback are not supported.
 
 This is the reader foundation, not full Lighthouse parity.
+
+## Additive media integration contract
+
+The media slice adds `social/readerMedia.js`, whose
+`createReaderMediaRouter({ getPool, getUser, resourceOpener, getTubeQrReadiness })`
+factory is intended to mount at `/social/api/reader/media` inside Social's
+existing authenticated router. Core registration supplies the existing
+PostgreSQL pool, canonical social-user resolver and the same public-resource
+opener used by Reader feeds and audio; it must also supply TubeQR readiness
+from the module lifecycle. This module does not enable TubeQR or own global
+listen/watch preferences.
+
+When mounted, the router exposes per-show rule reads and partial updates at
+`/shows/:id/settings`, episode metadata availability at
+`/episodes/:id/metadata`, checked chapter and transcript reads at
+`/episodes/:id/chapters` and `/episodes/:id/transcript`, and an explicit
+TubeQR video-download availability check at `/watch/download-readiness`.
+Chapter and transcript resources are fetched through the public-resource
+opener with redirect/DNS checks and strict byte limits; private, oversized or
+unreadable responses remain errors rather than empty metadata. When TubeQR is
+enabled, its existing YouTube info response exposes the description and
+validated chapters yt-dlp actually returned. The existing oEmbed fallback
+reports description and chapters unavailable rather than inferring them.
+Show rules use the feed-keyed `reader_show_media_settings` table, not a second
+account-wide preferences store. Shared defaults belong to the revision-checked
+`GET/PATCH /social/api/reader/preferences`; its validated listen/watch
+namespaces are still a core integration dependency.
+
+The additive browser API is `window.SNFXReaderMedia`. It detects Wi-Fi only
+when the browser positively reports it, applies the fourteen-day New window,
+streams podcast downloads through the existing account-scoped audio route,
+and saves Reader artwork only through its account-scoped image route. Both
+return actual IndexedDB byte receipts. Automatic downloads require
+the caller's explicit opt-in, an unmetered known Wi-Fi connection and a
+remaining slot; unavailable connection information disables automation.
+`SNFXReaderOffline` adds account-scoped media Blob storage, quota/usage
+receipts, removal and offline Blob URLs. Its default media quota is 512 MiB
+per account scope, adjustable from 0 to 2 GiB; exceeding it preserves existing
+copies. Data remains in the browser profile and is not encrypted. The helper
+does not replace the shared music player, download Spotify/YouTube DRM media,
+or claim Watch metadata that the configured tools do not return.
+
+The browser helper is additive, not self-loading: the UI integrator must load
+`/reader-offline/storage.js` before `/js/reader-media.js` and update their
+versioned asset references. Core still owns mounting the API router and adding
+the listen/watch preference namespaces; visible controls remain a UI
+integration task.
