@@ -20,6 +20,7 @@ const editions = require('./readerEditions');
 const { createReaderMediaRouter } = require('./readerMedia');
 const { discoverSource } = require('./readerDiscovery');
 const { findEntries } = require('./readerSearch');
+const { evaluateRules, createReaderSourceRouter } = require('./readerSources');
 const { withReaderReceipt } = require('./readerReceipt');
 const podcast = require('./readerPodcast');
 const siteTime = require('../public/utils/siteTime');
@@ -395,20 +396,21 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', kind, active 
     await client.query('SELECT id FROM social_users WHERE id = $1 FOR UPDATE', [userId]);
     if (!active()) throw new Error('Reader refresh stopped.');
     const result = feedId
-      ? await client.query(`UPDATE reader_feeds SET title = $3, updated_at = NOW(), last_error = '',
+      ? await client.query(`UPDATE reader_feeds SET publisher_title = $3, title = COALESCE(title_override, $3), updated_at = NOW(), last_error = '',
           kind = CASE WHEN kind_source <> 'manual' AND $4 <> 'article' THEN $4 ELSE kind END,
           kind_source = CASE WHEN kind_source <> 'manual' AND $4 <> 'article' THEN 'auto' ELSE kind_source END
-          WHERE id = $1 AND user_id = $2 AND source_type = 'feed' RETURNING id`, [feedId, userId, feed.title, feed.kind || 'article'])
-      : await client.query(`INSERT INTO reader_feeds (user_id, url, title, folder, kind, kind_source)
-          VALUES ($1, $2, $3, $4, $5, $6)
-          ON CONFLICT (user_id, url) DO UPDATE SET title = EXCLUDED.title, updated_at = NOW(), last_error = '',
+          WHERE id = $1 AND user_id = $2 AND source_type = 'feed' RETURNING id, source_rules`, [feedId, userId, feed.title, feed.kind || 'article'])
+      : await client.query(`INSERT INTO reader_feeds (user_id, url, title, publisher_title, folder, kind, kind_source)
+          VALUES ($1, $2, $3, $3, $4, $5, $6)
+          ON CONFLICT (user_id, url) DO UPDATE SET publisher_title = EXCLUDED.publisher_title,
+            title = COALESCE(reader_feeds.title_override, EXCLUDED.publisher_title), updated_at = NOW(), last_error = '',
             kind = CASE WHEN EXCLUDED.kind_source = 'manual' OR
               (reader_feeds.kind_source <> 'manual' AND EXCLUDED.kind <> 'article')
               THEN EXCLUDED.kind ELSE reader_feeds.kind END,
             kind_source = CASE WHEN EXCLUDED.kind_source = 'manual' OR
               (reader_feeds.kind_source <> 'manual' AND EXCLUDED.kind <> 'article')
               THEN EXCLUDED.kind_source ELSE reader_feeds.kind_source END
-          WHERE reader_feeds.source_type = 'feed' RETURNING id`,
+          WHERE reader_feeds.source_type = 'feed' RETURNING id, source_rules`,
       [userId, feed.url, feed.title, folder, kind || feed.kind || 'article', kind ? 'manual' : 'auto']);
     if (!result.rows.length) throw failure(feedId ? 404 : 409, feedId ? 'Feed not found.' : 'This URL cannot be used as a subscription.');
     const prior = await client.query('SELECT 1 FROM reader_entries WHERE feed_id = $1 LIMIT 1', [result.rows[0].id]);
@@ -416,13 +418,17 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', kind, active 
     const settings = await client.query('SELECT arrival, play_order FROM reader_show_media_settings WHERE feed_id = $1', [result.rows[0].id]);
     const { arrival = 'new', play_order: playOrder = 'newest' } = settings.rows[0] || {};
     const insertedAudio = [], initialNew = [];
+    let blocked = 0, muted = 0;
     for (const entry of feed.entries) {
       if (!active()) throw new Error('Reader refresh stopped.');
+      const visibility = evaluateRules(result.rows[0].source_rules, entry);
+      if (visibility === 'blocked') blocked++;
+      if (visibility === 'muted') muted++;
       const params = [result.rows[0].id, entry.key, entry.title, entry.url, entry.content, entry.published, entry.audio || '', entry.image || '',
         entry.media_kind || (entry.audio ? 'audio' : 'article'), entry.audio && arrival === 'new' && !initial ? 'new' : 'library',
-        entry.author_name || '', entry.author_url || '', entry.discussion_url || '', entry.rich ? JSON.stringify(entry.rich) : null];
-      const inserted = await client.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url, content, published_at, audio_url, image_url, media_kind, podcast_state, author_name, author_url, discussion_url, content_rich, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, clock_timestamp()) ON CONFLICT (feed_id, entry_key)
+        entry.author_name || '', entry.author_url || '', entry.discussion_url || '', entry.rich ? JSON.stringify(entry.rich) : null, visibility];
+      const inserted = await client.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url, content, published_at, audio_url, image_url, media_kind, podcast_state, author_name, author_url, discussion_url, content_rich, source_visibility, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, clock_timestamp()) ON CONFLICT (feed_id, entry_key)
         DO NOTHING RETURNING id, published_at, created_at`, params);
       if (inserted.rows.length && entry.audio && arrival === 'up_next') insertedAudio.push(inserted.rows[0]);
       if (inserted.rows.length && entry.audio && arrival === 'new' && initial) initialNew.push(inserted.rows[0]);
@@ -431,9 +437,11 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', kind, active 
         fulltext_error = CASE WHEN url IS DISTINCT FROM $4 THEN '' ELSE fulltext_error END,
         fulltext_attempt_at = CASE WHEN url IS DISTINCT FROM $4 THEN NULL ELSE fulltext_attempt_at END,
         published_at = $6, audio_url = $7, image_url = $8, media_kind = $9,
-        author_name = $10, author_url = $11, discussion_url = $12, content_rich = $13::jsonb WHERE feed_id = $1 AND entry_key = $2`,
+        author_name = $10, author_url = $11, discussion_url = $12, content_rich = $13::jsonb, source_visibility = $14 WHERE feed_id = $1 AND entry_key = $2`,
       [...params.slice(0, 9), ...params.slice(10)]);
     }
+    await client.query('UPDATE reader_feeds SET rules_blocked = $2, rules_muted = $3 WHERE id = $1',
+      [result.rows[0].id, blocked, muted]);
     if (initialNew.length) {
       initialNew.sort((a, b) => {
         const left = a.published_at ? new Date(a.published_at).getTime() : -Infinity;
@@ -594,7 +602,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     const { folder, kind } = req.query;
     if (folder !== undefined && (typeof folder !== 'string' || folder.length > 80)
         || kind !== undefined && !['article', 'podcast', 'youtube'].includes(kind)) throw failure(400, 'Invalid source filter.');
-    const result = await getPool().query(`SELECT id, url, title, folder, kind, kind_source, auto_refresh, fulltext_policy, last_attempt_at, last_error, updated_at
+    const result = await getPool().query(`SELECT id, url, title, folder, kind, kind_source, auto_refresh, fulltext_policy, source_color, last_attempt_at, last_error, updated_at
       FROM reader_feeds WHERE user_id = $1 AND source_type = 'feed'
       AND ($2::text IS NULL OR folder = $2) AND ($3::text IS NULL OR kind = $3)
       ORDER BY folder, title, id`, [user.id, folder ?? null, kind ?? null]);
@@ -1410,6 +1418,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   }));
   router.use(createReaderLibraryRouter({ getPool, getUser }));
   router.use(createReaderAnnotationRouter({ getPool, getUser }));
+  router.use(createReaderSourceRouter({ getPool, getUser }));
   router.post('/feeds', handle(async (req, res) => {
     if (req.body?.source_type !== undefined || req.body?.sourceType !== undefined) throw failure(400, 'Source type is not a subscription setting.');
     const channel = req.body?.youtubeChannel;
