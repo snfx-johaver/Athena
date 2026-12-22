@@ -1,14 +1,74 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
 const { PGlite } = require('@electric-sql/pglite');
 const { socialSchemaSection } = require('../migrate/socialSchema');
 const { createReaderRouter, parseFeed, saveFeed } = require('../social/reader');
 
+async function assertEditionHeadline(page) {
+  const result = await page.locator('[data-entries] .reader-headline strong').evaluate(title => {
+    const box = element => {
+      const { left, top, right, bottom } = element.getBoundingClientRect();
+      return { left, top, right, bottom };
+    };
+    const range = document.createRange();
+    range.selectNodeContents(title);
+    const card = title.closest('.reader-headline');
+    const section = title.closest('.reader-section');
+    const bounds = [card, document.querySelector('[data-reading]'), ...(section ? [section] : [])].map(box);
+    bounds.push({ left: 0, top: 0, right: innerWidth, bottom: innerHeight });
+    const overlays = ['.frost-orb', '.frost-orb-label', '#nav .nav-controls']
+      .map(selector => document.querySelector(selector))
+      .filter(element => element && getComputedStyle(element).visibility !== 'hidden'
+        && getComputedStyle(element).display !== 'none').map(box);
+    const lines = [...range.getClientRects()].map(rect => {
+      const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+      return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+        hit: !!hit && (hit === title || title.contains(hit)) };
+    });
+    const image = card.querySelector('.reader-artwork img');
+    const imageBounds = image && box(image);
+    const visibleImage = imageBounds && bounds.every(bound => imageBounds.bottom > bound.top && imageBounds.top < bound.bottom
+      && imageBounds.right > bound.left && imageBounds.left < bound.right);
+    return { text: title.textContent, bounds, overlays, lines,
+      image: image && { complete: image.complete, width: image.naturalWidth, visible: visibleImage } };
+  });
+  assert.ok(result.lines.length > 1, `Expected a multiline headline: ${JSON.stringify(result)}`);
+  for (const line of result.lines) {
+    for (const bound of result.bounds) {
+      assert.ok(line.left >= bound.left - 1 && line.right <= bound.right + 1
+        && line.top >= bound.top - 1 && line.bottom <= bound.bottom + 1,
+      `Headline must fit its card and visible reading area: ${JSON.stringify(result)}`);
+    }
+    for (const overlay of result.overlays) {
+      assert.ok(line.right <= overlay.left || line.left >= overlay.right
+        || line.bottom <= overlay.top || line.top >= overlay.bottom,
+      `Headline must not be covered by host controls: ${JSON.stringify(result)}`);
+    }
+    assert.ok(line.hit, `Headline text must receive pointer hits: ${JSON.stringify(result)}`);
+  }
+  assert.ok(result.image?.complete && result.image.width > 0 && result.image.visible,
+    `Expected loaded artwork on the edition card: ${JSON.stringify(result)}`);
+}
+
+async function revealEditionCard(page) {
+  const section = page.locator('.reader-section');
+  const dimensions = await section.evaluate(element => ({
+    remaining: element.scrollHeight - element.clientHeight - element.scrollTop,
+    top: element.scrollTop,
+  }));
+  if (dimensions.remaining <= 1) return;
+  const rect = await section.boundingBox();
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + 20);
+  await page.mouse.wheel(0, 1000);
+  await page.waitForFunction(previous => document.querySelector('.reader-section').scrollTop > previous, dimensions.top);
+}
+
 async function assertHostLayout(page, today = true) {
-  const result = await page.evaluate(() => {
+  const result = await page.evaluate(checkToday => {
     const box = element => {
       const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
       return { left, top, right, bottom, width, height };
@@ -18,7 +78,7 @@ async function assertHostLayout(page, today = true) {
     const overlays = ['.frost-orb', '.frost-orb-label', '#nav .nav-controls']
       .map(selector => document.querySelector(selector)).filter(visible).map(box);
     const targets = [
-      document.querySelector('.reader-headline strong'),
+      checkToday ? document.querySelector('.reader-headline strong') : null,
       document.querySelector('[data-position]'),
       ...document.querySelectorAll('.reader-mobile-tabs button'),
     ].filter(visible).map(element => {
@@ -34,7 +94,7 @@ async function assertHostLayout(page, today = true) {
           hit: !!hit && (element === hit || element.contains(hit)) };
       });
     return { targets, overlays, controls, width: innerWidth, height: innerHeight };
-  });
+  }, today);
   assert.ok(result.targets.length >= (today ? 7 : 5), JSON.stringify(result));
   for (const target of result.targets) {
     assert.ok(target.hit, `Reader target must receive pointer hits: ${JSON.stringify(target)}`);
@@ -66,11 +126,17 @@ async function main() {
     const pool = { query: (...args) => db.query(...args),
       connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
     const feedUrl = 'https://publisher.example/feed';
+    const longHeadlines = [
+      'Researchers map a changing coastline as communities prepare for stronger storms and rising seas in the decades ahead',
+      'The long road from a promising laboratory result to a treatment that actually helps patients: a conversation about evidence, uncertainty and the next generation of clinical trials',
+      'Inside the international effort to restore fragile forests while protecting the people and wildlife that depend on them',
+    ];
     const feed = parseFeed(JSON.stringify({ version: 'https://jsonfeed.org/version/1.1', title: 'Fixture source',
       items: Array.from({ length: 25 }, (_, i) => ({ id: String(i),
-        title: `Synthetic headline number ${i} about the natural world`,
+        title: longHeadlines[i] || `Synthetic headline number ${i} about the natural world`,
         url: `https://publisher.example/${i}`, content_text: 'A readable story for the edition',
-        date_published: '2026-12-01T10:00:00Z' })) }), feedUrl);
+        image: i < longHeadlines.length ? 'https://publisher.example/landscape.webp' : undefined,
+        date_published: new Date(Date.UTC(2026, 11, 25 - i, 10)).toISOString() })) }), feedUrl);
     await saveFeed(pool, user, { ...feed, url: feedUrl });
     const app = express();
     app.use(express.json());
@@ -83,13 +149,16 @@ async function main() {
     app.get('/api/csrf', (_req, res) => res.json({ token: 'fixture' }));
     app.get('/api/ai/config', (_req, res) => res.json({ nativeAgentModeEnabled: false }));
     app.use('/social/api/reader', (req, _res, next) => { req.session = { username: 'fixture' }; next(); },
-      createReaderRouter({ getPool: () => pool, getUser: async () => ({ id: user }), fetcher: async () => ({ ...feed, url: feedUrl }) }));
+      createReaderRouter({ getPool: () => pool, getUser: async () => ({ id: user }), fetcher: async () => ({ ...feed, url: feedUrl }),
+        resourceOpener: async () => ({ response: new Response(fs.readFileSync(path.join(__dirname, '../public/images/fox-nature.webp')),
+          { headers: { 'content-type': 'image/webp' } }), close: async () => {} }) }));
     app.use(express.static(path.join(__dirname, '../public')));
     app.use('/api', (_req, res) => res.status(404).json({ error: 'fixture unavailable' }));
     server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
     const origin = `http://127.0.0.1:${server.address().port}`;
     const listing = await (await fetch(origin + '/social/api/reader/entries')).json();
     assert.equal(listing.entries.length, 25);
+    assert.equal(listing.entries.filter(entry => entry.has_image).length, longHeadlines.length);
     if (process.argv.includes('--headed-ui')) {
       const { chromium } = require('playwright-core');
       browser = await chromium.launch({ executablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', headless: false });
@@ -131,6 +200,37 @@ async function main() {
         await page.setViewportSize({ width, height: 844 });
         await page.waitForTimeout(600);
         await assertHostLayout(page);
+        await page.locator('[data-reading]').focus();
+        await page.keyboard.press('Home');
+        await page.waitForSelector('.reader-edition-cover .reader-artwork img');
+        await page.waitForFunction(() => document.querySelector('.reader-edition-cover img')?.naturalWidth > 0);
+        await assertEditionHeadline(page);
+        if (width === 390) {
+          await page.locator('.reader-edition-cover .reader-cover strong').evaluate(element => {
+            element.style.position = 'relative'; element.style.top = '400px';
+          });
+          await assert.rejects(assertEditionHeadline(page), /Headline must fit|Headline must not be covered|Headline text/);
+          await page.locator('.reader-edition-cover .reader-cover strong').evaluate(element => {
+            element.style.position = ''; element.style.top = '';
+          });
+          await assertEditionHeadline(page);
+        }
+        await page.locator('[data-reading]').focus();
+        await page.keyboard.press('ArrowRight');
+        await page.waitForSelector('.reader-section-cards .reader-headline');
+        await page.waitForFunction(() => document.querySelector('.reader-section-cards img')?.naturalWidth > 0);
+        await revealEditionCard(page);
+        await assertHostLayout(page);
+        await assertEditionHeadline(page);
+        await page.keyboard.press('ArrowRight');
+        await page.waitForFunction(() => document.querySelector('.reader-section-cards .reader-headline strong')
+          ?.textContent.includes('long road'));
+        await page.waitForFunction(() => document.querySelector('.reader-section-cards img')?.naturalWidth > 0);
+        await revealEditionCard(page);
+        await assertHostLayout(page);
+        await assertEditionHeadline(page);
+        await page.keyboard.press('Home');
+        await page.waitForSelector('.reader-edition-cover');
       }
       await page.setViewportSize({ width: 390, height: 844 });
       await page.locator('.reader-frame').scrollIntoViewIfNeeded();

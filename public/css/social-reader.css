@@ -322,6 +322,10 @@
   body.reader-mobile-visible #socialReader .reader-stage {
     padding-bottom: calc(max(128px + env(safe-area-inset-bottom, 0px) + env(safe-area-inset-bottom, 0px), var(--reader-dock-clearance, 0px)) + var(--reader-viewport-offset, 0px));
   }
+  /* Long spotlight titles must fit the scrollable reading viewport beside the dock. */
+  body.reader-mobile-visible .reader-section--spotlight .reader-headline strong {
+    font-size: max(var(--site-min-font-size), 1.15rem);
+  }
   body.reader-mobile-visible .frost-orb.frost-orb {
     width: 120px; zoom: 1.25; align-items: flex-start;
   }
