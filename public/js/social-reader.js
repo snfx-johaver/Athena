@@ -55,6 +55,7 @@
       <div class="reader-stage"><header class="reader-bar"><div><span class="reader-eyebrow">YOUR READING</span>
         <h3 data-heading>Today</h3><span data-edition-meta></span></div><div class="reader-actions" data-reading-actions><button type="button" data-digest>AI digest</button>
           <div data-today-controls></div>
+          <button type="button" data-legacy-edition-refresh hidden>Refresh today</button>
           <button type="button" data-refresh>Refresh feeds</button></div>
           <button type="button" data-listen-refresh hidden>Refresh listening</button>
           <button type="button" data-speech-stop hidden>Stop reading aloud</button>
@@ -735,6 +736,8 @@
         : '';
       const listening = view === 'listen', readingBooks = view === 'books';
       el('[data-edition-bar]').hidden = view !== 'today' || Boolean(selected);
+      el('[data-legacy-edition-refresh]').hidden = view !== 'today' || Boolean(selected) || Boolean(editionMetadata);
+      el('[data-legacy-edition-refresh]').disabled = root.navigator.onLine === false;
       renderTodayTools();
       el('[data-reading]').hidden = listening || readingBooks;
       el('[data-search]').hidden = listening || readingBooks || Boolean(selected);
@@ -1299,6 +1302,12 @@
         else await today.less(story.feed_id);
       });
       if (event.target.closest('[data-today-undo-less]')) void act(() => today.undoLess());
+      if (event.target.closest('[data-legacy-edition-refresh]')) void act(async () => {
+        if (root.navigator.onLine === false) throw new Error('This edition action is unavailable offline.');
+        const result = await request('/edition/refresh', 'POST');
+        if (result.edition) today.initial(result);
+        else { edition = result.entries; page = 0; failedImages.clear(); render(); }
+      });
       if (mobile?.matches && event.target.closest('[data-edition-current]')) {
         event.preventDefault();
         el('[data-edition-sheet-choices]').innerHTML = el('[data-edition-choices]').innerHTML;
@@ -1700,8 +1709,12 @@
     };
     const todayTimer = root.setInterval?.(pollToday, 60000);
     root.addEventListener?.('focus', pollToday, { signal: listeners.signal });
-    root.addEventListener?.('online', renderTodayTools, { signal: listeners.signal });
-    root.addEventListener?.('offline', renderTodayTools, { signal: listeners.signal });
+    const renderConnectivity = () => {
+      el('[data-legacy-edition-refresh]').disabled = root.navigator.onLine === false;
+      renderTodayTools();
+    };
+    root.addEventListener?.('online', renderConnectivity, { signal: listeners.signal });
+    root.addEventListener?.('offline', renderConnectivity, { signal: listeners.signal });
     document.addEventListener('snfx-auth', event => {
       if (!event.detail.authenticated || event.detail.accountScope !== accountScope) {
         music?.clear();

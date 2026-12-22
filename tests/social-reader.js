@@ -1121,7 +1121,7 @@ async function testReaderNavigation() {
     else if (resource === '/preferences') result = { preferences: { reading: { theme: 'dark', font: 'sans', fontSize: 20,
       lineHeight: 1.5, columns: 'one', pageColor: 'paper', mode: 'pages' },
     listen: { trim_silence: false, voice_boost: false, auto_downloads_enabled: false, auto_download_limit: 3, continue_new: false } }, revision: 1 };
-    else if (resource === '/entries' || resource === '/edition') result = { entries: rows };
+    else if (resource === '/entries' || resource === '/edition' || resource === '/edition/refresh') result = { entries: rows };
     else if (resource === '/books') result = { books: [book] };
     else if (resource === '/books/book') result = book;
     else if (resource === '/podcasts/queue') result = { episodes: podcastQueue, revision: 1 };
@@ -1170,6 +1170,9 @@ async function testReaderNavigation() {
   window.SNFXSocialReader.mount(host);
   await settle();
   assert.equal(label(), 'Cover · page 1 of 5');
+  assert.equal(node('[data-legacy-edition-refresh]').hidden, false);
+  await click('legacy-edition-refresh', '');
+  assert.ok(calls.some(call => call.url.endsWith('/edition/refresh') && call.method === 'POST'));
   assert.match(node('[data-entries]').innerHTML, /\/entries\/story-0\/image/);
   assert.equal((node('[data-position-track]').innerHTML.match(/aria-current="step"/g) || []).length, 1);
   assert.equal(steps[0].disabled, true);
