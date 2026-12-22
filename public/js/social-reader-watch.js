@@ -25,7 +25,7 @@
     const knownVideos = new Map();
     let classifyGeneration = 0, playerGeneration = 0, saveChain = Promise.resolve(), lastSave = 0;
     let currentTime = 0, duration = 0, lastSavedPosition = 0, segments = [], skipped = new Set(), undo = null, poll = null;
-    let floats = false, playerError = false;
+    let floats = false, playerError = false, playerSubscribed = false;
     host.classList.add('reader-watch');
     host.innerHTML = `<section data-watch-browser hidden>
       <header class="reader-watch-heading"><div><p class="reader-watch-kicker">YOUR CHANNELS</p><h3>Watch</h3></div>
@@ -69,7 +69,9 @@
     const status = text => { if (active) el('[data-watch-status]').textContent = text; };
     const playerStatus = text => { if (active) el('[data-watch-player-status]').textContent = text; };
     const send = (func, args = []) => {
-      if (frame?.contentWindow) frame.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), origin);
+      if (frame?.contentWindow && selected) frame.contentWindow.postMessage(JSON.stringify({
+        event: 'command', func, args, id: selected.video_id, channel: 'widget',
+      }), origin);
     };
     const timeLabel = seconds => {
       const value = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -242,7 +244,7 @@
       if (poll) root.clearTimeout(poll);
       poll = null;
       frame?.remove(); frame = null; selected = null; segments = []; undo = null;
-      playerError = false;
+      playerError = false; playerSubscribed = false;
       el('[data-watch-player]').hidden = true;
       el('[data-watch-details]').replaceChildren();
     }
@@ -277,7 +279,7 @@
       frame.setAttribute('allow', 'encrypted-media; picture-in-picture');
       frame.allowFullscreen = true;
       frame.addEventListener('load', () => {
-        frame?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: row.video_id }), origin);
+        frame?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: row.video_id, channel: 'widget' }), origin);
       }, { signal });
       el('[data-watch-frame]').replaceChildren(frame);
     }
@@ -291,6 +293,11 @@
       let data;
       try { data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data; } catch { return; }
       if (!data || typeof data !== 'object') return;
+      if ((data.event === 'initialDelivery' || data.event === 'onReady') && !playerSubscribed) {
+        playerSubscribed = true;
+        send('addEventListener', ['onError']);
+        send('addEventListener', ['onStateChange']);
+      }
       if (data.event === 'onError') {
         playerError = true;
         const messages = {
