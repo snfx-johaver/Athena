@@ -713,6 +713,19 @@ async function tubeqrCases() {
   });
   const mutations = [];
   const spawned = [];
+  let videoInfoPayload = {
+    title: 'Fixture video', thumbnail: 'https://i.ytimg.com/vi/fixture/hqdefault.jpg',
+    duration_string: '2:00', duration: 120, uploader: 'Fixture channel',
+    description: 'Fixture description',
+    chapters: [
+      { start_time: 0, end_time: 30, title: '  Opening  ' },
+      { start_time: 20, end_time: 40, title: 'Overlapping chapter' },
+      { start_time: 30, end_time: 120, title: 'Main section' },
+      { start_time: '90', end_time: 110, title: 'String timestamp' },
+      { start_time: 90, end_time: 80, title: 'Invalid end' },
+    ],
+  };
+  let videoInfoExitCode = 0;
   const fakeFs = { ...fs,
     existsSync: () => false,
     mkdirSync(dir) { mutations.push(['mkdir', dir]); },
@@ -735,6 +748,10 @@ async function tubeqrCases() {
           proc.stdout = new EventEmitter(); proc.stderr = new EventEmitter();
           proc.kill = () => { setImmediate(() => proc.emit('close', null)); return true; };
           spawned.push({ command, args, options, proc });
+          if (args.includes('--dump-single-json')) setImmediate(() => {
+            if (videoInfoExitCode === 0) proc.stdout.emit('data', JSON.stringify(videoInfoPayload));
+            proc.emit('close', videoInfoExitCode);
+          });
           if (command === 'taskkill.exe') setImmediate(() => {
             spawned.find(child => child.proc.pid === Number(args[1])).proc.emit('close', null);
             proc.emit('close', 0);
@@ -756,6 +773,38 @@ async function tubeqrCases() {
   assert.equal(mutations.length, 2);
   const response = { status(code) { this.code = code; return this; }, json(value) { this.value = value; } };
   response.setHeader = () => {};
+  const infoResponse = { status(code) { this.code = code; return this; }, json(value) { this.value = value; } };
+  await routes.get('POST /api/video/info')({ body: { url: 'https://www.youtube.com/watch?v=fixture' } }, infoResponse);
+  assert.equal(infoResponse.value.metadataSource, 'yt-dlp');
+  assert.equal(infoResponse.value.description, 'Fixture description');
+  assert.equal(infoResponse.value.descriptionAvailable, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(infoResponse.value.chapters)), [
+    { startTime: 0, endTime: 30, title: 'Opening' },
+    { startTime: 30, endTime: 120, title: 'Main section' },
+  ], 'only ordered, bounded chapters with valid numeric timestamps are returned');
+  assert.equal(infoResponse.value.chaptersAvailable, true);
+  videoInfoPayload = { title: 'Long description', description: 'x'.repeat(20005), duration: 10, chapters: [] };
+  await routes.get('POST /api/video/info')({ body: { url: 'https://youtu.be/fixture' } }, infoResponse);
+  assert.equal(infoResponse.value.description.length, 20000, 'returned descriptions have a fixed size bound');
+  assert.equal(infoResponse.value.chaptersAvailable, false);
+  assert.equal(infoResponse.value.chaptersUnavailableReason, 'yt-dlp did not return valid chapter metadata.');
+  videoInfoExitCode = 1;
+  let oembedRequest;
+  context.fetch = async (url, options) => {
+    oembedRequest = { url, options };
+    return { ok: true, json: async () => ({ title: 'oEmbed title', author_name: 'oEmbed author' }) };
+  };
+  await routes.get('POST /api/video/info')({ body: { url: 'https://www.youtube.com/watch?v=fixture' } }, infoResponse);
+  assert.equal(oembedRequest.url, 'https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=fixture&format=json');
+  assert.equal(oembedRequest.options.signal.aborted, false, 'oEmbed uses the existing lifecycle-bound timeout signal');
+  assert.equal(infoResponse.value.metadataSource, 'oembed');
+  assert.equal(infoResponse.value.description, '');
+  assert.equal(infoResponse.value.descriptionAvailable, false);
+  assert.match(infoResponse.value.descriptionUnavailableReason, /oEmbed does not provide/);
+  assert.deepEqual(JSON.parse(JSON.stringify(infoResponse.value.chapters)), []);
+  assert.equal(infoResponse.value.chaptersAvailable, false);
+  assert.match(infoResponse.value.chaptersUnavailableReason, /oEmbed does not provide/);
+  videoInfoExitCode = 0;
   const memeRequests = [];
   context.fetch = async (url, options) => {
     memeRequests.push({ url, options });
@@ -783,17 +832,19 @@ async function tubeqrCases() {
   await routes.get('POST /api/video/download/start')({ body: { url: 'https://www.youtube.com/watch?v=test' } }, response);
   assert.ok(response.value.jobId);
   const jobId = response.value.jobId;
-  assert.equal(spawned.length, 1);
-  assert.ok(spawned[0].options.env.TEMP.endsWith(path.join('bin', 'temp')));
+  const downloadProcess = spawned.at(-1);
+  assert.ok(downloadProcess.options.env.TEMP.endsWith(path.join('bin', 'temp')));
   assert.deepEqual({ TEMP: process.env.TEMP, TMP: process.env.TMP }, before);
   await api.stop();
-  assert.deepEqual(Array.from(spawned[1].args), ['/PID', '1000', '/T', '/F'], 'Windows cancellation targets the tracked process tree, never a program name');
+  const killer = spawned.find(child => child.command === 'taskkill.exe');
+  assert.deepEqual(Array.from(killer.args), ['/PID', String(downloadProcess.proc.pid), '/T', '/F'],
+    'Windows cancellation targets the tracked process tree, never a program name');
   let admitted = false;
   middleware[0]({}, response, () => { admitted = true; });
   assert.equal(admitted, false);
   assert.equal(response.code, 409);
   api.start();
-  spawned[0].proc.stdout.emit('data', '[download] 60.0%');
+  downloadProcess.proc.stdout.emit('data', '[download] 60.0%');
   // A retained job is tested directly because public admission deliberately
   // rejects disabled endpoints before reaching this handler.
   routes.get('GET /api/video/download/status/:jobId')({ params: { jobId } }, response);

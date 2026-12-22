@@ -20,6 +20,15 @@ CREATE TABLE IF NOT EXISTS social_users (
 -- <<< SOCIAL USERS END
 
 -- >>> SOCIAL READER BEGIN
+CREATE TABLE IF NOT EXISTS reader_operation_receipts (
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  operation_id UUID NOT NULL,
+  fingerprint TEXT NOT NULL,
+  status INTEGER,
+  response JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, operation_id)
+);
 CREATE TABLE IF NOT EXISTS reader_feeds (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
@@ -54,23 +63,129 @@ CREATE TABLE IF NOT EXISTS reader_entries (
 );
 CREATE INDEX IF NOT EXISTS idx_reader_entries_feed ON reader_entries (feed_id, published_at DESC);
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS folder TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'feed'
+  CHECK (source_type IN ('feed', 'saved'));
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS auto_refresh BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS fulltext_policy TEXT NOT NULL DEFAULT 'on_demand'
+  CHECK (fulltext_policy IN ('rss_only', 'on_demand', 'always'));
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ;
 ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'article'
+  CHECK (kind IN ('article', 'podcast', 'youtube'));
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS kind_source TEXT NOT NULL DEFAULT 'legacy'
+  CHECK (kind_source IN ('auto', 'manual', 'legacy'));
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS publisher_title TEXT NOT NULL DEFAULT '';
+UPDATE reader_feeds SET publisher_title = title WHERE publisher_title = '';
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS title_override TEXT;
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS source_color TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS source_rules JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS source_revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS rules_blocked INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reader_feeds ADD COLUMN IF NOT EXISTS rules_muted INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS is_saved BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS source_visibility TEXT NOT NULL DEFAULT 'normal'
+  CHECK (source_visibility IN ('normal', 'muted', 'blocked'));
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS progress REAL NOT NULL DEFAULT 0
   CHECK (progress >= 0 AND progress <= 1);
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS full_content TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS content_rich JSONB;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS full_content_rich JSONB;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS fulltext_error TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS fulltext_attempt_at TIMESTAMPTZ;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS fulltext_source_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS author_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS author_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS discussion_url TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_reader_entries_search ON reader_entries
+  USING GIN (to_tsvector('simple'::regconfig, title || ' ' || content || ' ' || full_content));
+CREATE INDEX IF NOT EXISTS idx_reader_feeds_search ON reader_feeds
+  USING GIN (to_tsvector('simple'::regconfig, title));
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS media_kind TEXT NOT NULL DEFAULT 'article'
+  CHECK (media_kind IN ('article', 'audio', 'video'));
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_position REAL NOT NULL DEFAULT 0 CHECK (audio_position >= 0);
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS reading_position JSONB;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS position_updated_at TIMESTAMPTZ;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS position_device TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS arrival_seq BIGSERIAL;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS podcast_state TEXT NOT NULL DEFAULT 'library'
+  CHECK (podcast_state IN ('new', 'library', 'played', 'skipped'));
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS podcast_state_revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS podcast_new_until TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_reader_entries_podcast_new ON reader_entries (created_at, feed_id) WHERE podcast_state = 'new';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reader_entries_arrival_seq ON reader_entries (arrival_seq);
+CREATE TABLE IF NOT EXISTS reader_story_annotations (
+  id UUID PRIMARY KEY,
+  entry_id UUID NOT NULL REFERENCES reader_entries(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('bookmark', 'highlight', 'note')),
+  body TEXT NOT NULL DEFAULT '' CHECK (length(body) <= 5000),
+  quote TEXT NOT NULL DEFAULT '' CHECK (length(quote) <= 10000),
+  color TEXT NOT NULL DEFAULT 'yellow',
+  anchor JSONB NOT NULL,
+  creation_hash TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  deleted_at TIMESTAMPTZ
+);
+ALTER TABLE reader_story_annotations ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_reader_story_annotations_entry ON reader_story_annotations (entry_id, created_at DESC, id);
+UPDATE reader_entries SET media_kind = 'audio' WHERE media_kind = 'article' AND audio_url <> '';
+UPDATE reader_entries SET media_kind = 'video' WHERE media_kind = 'article'
+  AND url ~* '^https?://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/';
 CREATE TABLE IF NOT EXISTS reader_podcast_queue (
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
   entry_id UUID NOT NULL REFERENCES reader_entries(id) ON DELETE CASCADE,
   added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (user_id, entry_id)
+);
+ALTER TABLE reader_podcast_queue ADD COLUMN IF NOT EXISTS position BIGINT;
+WITH ranked AS (
+  SELECT user_id, entry_id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY added_at, entry_id) AS position
+  FROM reader_podcast_queue
+)
+UPDATE reader_podcast_queue q SET position = ranked.position FROM ranked
+  WHERE q.user_id = ranked.user_id AND q.entry_id = ranked.entry_id AND q.position IS NULL;
+ALTER TABLE reader_podcast_queue ALTER COLUMN position SET NOT NULL;
+CREATE TABLE IF NOT EXISTS reader_podcast_queue_revisions (
+  user_id UUID PRIMARY KEY REFERENCES social_users(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL DEFAULT 0
+);
+UPDATE reader_entries e SET podcast_state = 'library', podcast_state_revision = podcast_state_revision + 1
+  FROM reader_podcast_queue q WHERE q.entry_id = e.id AND e.podcast_state = 'new';
+CREATE TABLE IF NOT EXISTS reader_podcast_sweeps (
+  user_id UUID PRIMARY KEY REFERENCES social_users(id) ON DELETE CASCADE,
+  id UUID NOT NULL UNIQUE DEFAULT uuid_generate_v4(),
+  changes JSONB NOT NULL,
+  swept_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ NOT NULL,
+  consumed_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS reader_show_media_settings (
+  feed_id UUID PRIMARY KEY REFERENCES reader_feeds(id) ON DELETE CASCADE,
+  arrival TEXT NOT NULL DEFAULT 'new' CHECK (arrival IN ('up_next', 'new', 'library')),
+  play_order TEXT NOT NULL DEFAULT 'newest' CHECK (play_order IN ('newest', 'oldest')),
+  speed REAL NOT NULL DEFAULT 1 CHECK (speed >= 0.5 AND speed <= 3),
+  skip_intro INTEGER NOT NULL DEFAULT 0 CHECK (skip_intro BETWEEN 0 AND 600),
+  skip_outro INTEGER NOT NULL DEFAULT 0 CHECK (skip_outro BETWEEN 0 AND 600),
+  keep_downloads TEXT NOT NULL DEFAULT 'latest2' CHECK (keep_downloads IN ('none', 'latest2', 'queue')),
+  skip_sponsors BOOLEAN NOT NULL DEFAULT true,
+  allow_shorts BOOLEAN NOT NULL DEFAULT false,
+  position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0),
+  trim_silence TEXT NOT NULL DEFAULT '' CHECK (trim_silence IN ('', 'on', 'off')),
+  voice_boost TEXT NOT NULL DEFAULT '' CHECK (voice_boost IN ('', 'on', 'off')),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS reader_watch_state (
+  entry_id UUID PRIMARY KEY REFERENCES reader_entries(id) ON DELETE CASCADE,
+  saved BOOLEAN NOT NULL DEFAULT false,
+  position_seconds DOUBLE PRECISION NOT NULL DEFAULT 0 CHECK (position_seconds BETWEEN 0 AND 604800),
+  duration_seconds DOUBLE PRECISION NOT NULL DEFAULT 0 CHECK (duration_seconds BETWEEN 0 AND 604800),
+  watched_at TIMESTAMPTZ,
+  revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0)
 );
 CREATE TABLE IF NOT EXISTS reader_editions (
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
@@ -78,25 +193,210 @@ CREATE TABLE IF NOT EXISTS reader_editions (
   entry_ids UUID[] NOT NULL,
   PRIMARY KEY (user_id, edition_date)
 );
+CREATE TABLE IF NOT EXISTS reader_issues (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  issue_order BIGSERIAL NOT NULL,
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  edition_date DATE NOT NULL,
+  bound_at TIMESTAMPTZ,
+  timezone TEXT,
+  kind TEXT NOT NULL,
+  seed INTEGER NOT NULL,
+  cover_entry_id UUID,
+  entry_ids UUID[] NOT NULL,
+  sections JSONB NOT NULL,
+  cards JSONB NOT NULL DEFAULT '{}'::jsonb,
+  revision INTEGER NOT NULL DEFAULT 0,
+  arrival_watermark BIGINT,
+  scheduled_key TEXT,
+  legacy_date DATE,
+  UNIQUE (user_id, scheduled_key),
+  UNIQUE (user_id, legacy_date)
+);
+ALTER TABLE reader_issues ADD COLUMN IF NOT EXISTS issue_order BIGSERIAL;
+ALTER TABLE reader_issues ADD COLUMN IF NOT EXISTS cards JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE reader_issues ADD COLUMN IF NOT EXISTS ai_note JSONB;
+ALTER TABLE reader_issues ADD COLUMN IF NOT EXISTS ai_note_attempt_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reader_issues_order ON reader_issues (issue_order);
+CREATE TABLE IF NOT EXISTS reader_edition_periods (
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  period_date DATE NOT NULL,
+  period TEXT NOT NULL CHECK (period IN ('morning', 'evening')),
+  bound_at TIMESTAMPTZ NOT NULL,
+  entry_ids UUID[] NOT NULL,
+  arrival_watermark BIGINT NOT NULL,
+  PRIMARY KEY (user_id, period_date, period)
+);
+ALTER TABLE reader_editions ADD COLUMN IF NOT EXISTS migrated_issue_id UUID;
+INSERT INTO reader_issues
+  (id, user_id, edition_date, bound_at, timezone, kind, seed, cover_entry_id, entry_ids, sections, legacy_date)
+SELECT uuid_generate_v4(), user_id, edition_date, NULL, NULL, 'legacy', 0,
+  entry_ids[1], entry_ids,
+  CASE WHEN cardinality(entry_ids) = 0 THEN '[]'::jsonb
+    ELSE jsonb_build_array(jsonb_build_object('id', 'legacy', 'title', 'Stories',
+      'kind', 'legacy', 'entry_ids', to_jsonb(entry_ids))) END,
+  edition_date
+FROM reader_editions WHERE migrated_issue_id IS NULL
+ON CONFLICT (user_id, legacy_date) DO NOTHING;
+UPDATE reader_editions d SET migrated_issue_id = i.id FROM reader_issues i
+  WHERE d.migrated_issue_id IS NULL AND i.user_id = d.user_id AND i.legacy_date = d.edition_date;
+DELETE FROM reader_issues WHERE id IN (
+  SELECT id FROM (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id
+      ORDER BY bound_at DESC NULLS LAST, edition_date DESC, issue_order DESC) AS position
+    FROM reader_issues
+  ) ranked WHERE position > 15
+);
+CREATE TABLE IF NOT EXISTS reader_held_entries (
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  entry_id UUID NOT NULL REFERENCES reader_entries(id) ON DELETE CASCADE,
+  issue_id UUID NOT NULL,
+  section_id TEXT NOT NULL,
+  section_title TEXT NOT NULL,
+  section_kind TEXT NOT NULL,
+  section_index INTEGER NOT NULL,
+  position INTEGER NOT NULL,
+  release_date DATE NOT NULL,
+  PRIMARY KEY (user_id, entry_id)
+);
+UPDATE reader_feeds f SET kind = 'youtube', kind_source = 'auto'
+  WHERE kind_source = 'legacy' AND url ~* '^https?://(www\.)?youtube\.com/feeds/videos\.xml';
+UPDATE reader_feeds f SET kind = 'podcast', kind_source = 'auto'
+  WHERE kind_source = 'legacy' AND
+    (SELECT COUNT(*) FROM reader_entries e WHERE e.feed_id = f.id AND e.audio_url <> '') >= 3 AND
+    (SELECT COUNT(*) FROM reader_entries e WHERE e.feed_id = f.id AND e.audio_url <> '') * 5 >=
+    (SELECT COUNT(*) FROM reader_entries e WHERE e.feed_id = f.id) * 3;
+CREATE TABLE IF NOT EXISTS reader_read_receipts (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  changes JSONB NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  consumed_at TIMESTAMPTZ
+);
+ALTER TABLE reader_read_receipts ADD COLUMN IF NOT EXISTS receipt_kind TEXT NOT NULL DEFAULT 'read';
+CREATE INDEX IF NOT EXISTS idx_reader_read_receipts_expiry ON reader_read_receipts (expires_at);
+CREATE TABLE IF NOT EXISTS reader_preferences (
+  user_id UUID PRIMARY KEY REFERENCES social_users(id) ON DELETE CASCADE,
+  preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
+  revision INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS reader_ai_clusters (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  model TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_reader_ai_clusters_owner ON reader_ai_clusters (user_id);
+CREATE TABLE IF NOT EXISTS reader_ai_cluster_members (
+  cluster_id UUID NOT NULL REFERENCES reader_ai_clusters(id) ON DELETE CASCADE,
+  entry_id UUID NOT NULL REFERENCES reader_entries(id) ON DELETE CASCADE,
+  fingerprint TEXT NOT NULL,
+  PRIMARY KEY (cluster_id, entry_id)
+);
+CREATE INDEX IF NOT EXISTS idx_reader_ai_cluster_entry ON reader_ai_cluster_members (entry_id);
+CREATE TABLE IF NOT EXISTS reader_ai_group_jobs (
+  user_id UUID PRIMARY KEY REFERENCES social_users(id) ON DELETE CASCADE,
+  last_attempt_at TIMESTAMPTZ,
+  completed_at TIMESTAMPTZ,
+  arrival_watermark BIGINT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS reader_ai_visits (
+  user_id UUID PRIMARY KEY REFERENCES social_users(id) ON DELETE CASCADE,
+  visited_at TIMESTAMPTZ NOT NULL,
+  pending_since TIMESTAMPTZ
+);
+ALTER TABLE reader_ai_visits ADD COLUMN IF NOT EXISTS pending_since TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS reader_ai_digests (
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  since_ms BIGINT NOT NULL,
+  digest JSONB NOT NULL,
+  fingerprints JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, since_ms)
+);
+ALTER TABLE reader_ai_digests ADD COLUMN IF NOT EXISTS fingerprints JSONB NOT NULL DEFAULT '{}'::jsonb;
+CREATE TABLE IF NOT EXISTS reader_saved_views (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  query TEXT NOT NULL,
+  filters JSONB NOT NULL DEFAULT '{}'::jsonb,
+  revision INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE reader_saved_views ADD COLUMN IF NOT EXISTS filters JSONB NOT NULL DEFAULT '{}'::jsonb;
+CREATE INDEX IF NOT EXISTS idx_reader_saved_views_owner ON reader_saved_views (user_id, created_at, id);
 CREATE TABLE IF NOT EXISTS reader_books (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
   chapters JSONB NOT NULL,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
   chapter INTEGER NOT NULL DEFAULT 0,
   progress REAL NOT NULL DEFAULT 0 CHECK (progress >= 0 AND progress <= 1),
   revision INTEGER NOT NULL DEFAULT 0,
+  completed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE reader_books ADD COLUMN IF NOT EXISTS reading_position JSONB;
+ALTER TABLE reader_books ADD COLUMN IF NOT EXISTS position_device TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_books ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE reader_books ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reader_books_owner_id ON reader_books (user_id, id);
 CREATE TABLE IF NOT EXISTS reader_book_notes (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   book_id UUID NOT NULL REFERENCES reader_books(id) ON DELETE CASCADE,
   chapter INTEGER NOT NULL,
   progress REAL NOT NULL CHECK (progress >= 0 AND progress <= 1),
   quote TEXT NOT NULL DEFAULT '',
+  annotation_kind TEXT NOT NULL DEFAULT 'highlight',
+  body TEXT NOT NULL DEFAULT '',
+  anchor JSONB,
+  revision INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE reader_book_notes ADD COLUMN IF NOT EXISTS annotation_kind TEXT;
+UPDATE reader_book_notes SET annotation_kind = CASE WHEN quote = '' THEN 'bookmark' ELSE 'highlight' END
+  WHERE annotation_kind IS NULL;
+ALTER TABLE reader_book_notes ALTER COLUMN annotation_kind SET DEFAULT 'highlight';
+ALTER TABLE reader_book_notes ALTER COLUMN annotation_kind SET NOT NULL;
+ALTER TABLE reader_book_notes ADD COLUMN IF NOT EXISTS body TEXT NOT NULL DEFAULT '';
+ALTER TABLE reader_book_notes ADD COLUMN IF NOT EXISTS anchor JSONB;
+ALTER TABLE reader_book_notes ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS reader_book_assets (
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  book_id UUID NOT NULL,
+  asset_id TEXT NOT NULL CHECK (asset_id ~ '^[0-9a-f]{64}$'),
+  media_type TEXT NOT NULL CHECK (media_type IN ('image/png', 'image/jpeg', 'image/gif', 'image/webp')),
+  data BYTEA NOT NULL CHECK (octet_length(data) <= 2097152),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (book_id, asset_id),
+  FOREIGN KEY (user_id, book_id) REFERENCES reader_books(user_id, id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS reader_book_collections (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  revision INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reader_book_collections_name
+  ON reader_book_collections (user_id, lower(name));
+CREATE TABLE IF NOT EXISTS reader_book_collection_items (
+  user_id UUID NOT NULL,
+  collection_id UUID NOT NULL,
+  book_id UUID NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (collection_id, book_id),
+  FOREIGN KEY (user_id, collection_id) REFERENCES reader_book_collections(user_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id, book_id) REFERENCES reader_books(user_id, id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_reader_book_collection_items_book
+  ON reader_book_collection_items (user_id, book_id);
 -- <<< SOCIAL READER END
 
 -- >>> SOCIAL BLOG BEGIN

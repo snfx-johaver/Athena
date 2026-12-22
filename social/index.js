@@ -8,7 +8,8 @@
  */
 
 const { router, getProviders, loadSocialSettings, configureEmbeddingIntegrations, configureReaderAi,
-  configureReaderRefreshStatus } = require('./router');
+  configureReaderRefreshStatus, configureReaderTimeZone, configureReaderTubeQrReadiness, getReaderTimeZone,
+  getReaderAi, getReaderEmbeddings } = require('./router');
 const { getPool, migrate, getOrCreateSocialUser } = require('./db');
 const { startWorker, setWsEmitter, getRedisConfig, close, setActivityGuard } = require('./queue');
 const { runStartupReconcile } = require('./reconcile');
@@ -79,7 +80,8 @@ async function init(server, sessionParser) {
     const providers = getProviders();
     startWorker(providers);
     try {
-      readerRefresh = await startReaderRefresh({ connection: redis, getPool, active: () => active && enabled() });
+      readerRefresh = await startReaderRefresh({ connection: redis, getPool, getTimeZone: getReaderTimeZone, getAi: getReaderAi, getEmbeddings: getReaderEmbeddings,
+        active: () => active && enabled() });
       readerRefreshError = '';
     } catch (error) {
       readerRefreshError = 'Reader automatic refresh could not start.';
@@ -112,4 +114,5 @@ async function stop() {
   await close();
 }
 
-module.exports = { router, install, init, stop, configureActivity, configureEmbeddingIntegrations, configureReaderAi };
+module.exports = { router, install, init, stop, configureActivity, configureEmbeddingIntegrations,
+  configureReaderAi, configureReaderTimeZone, configureReaderTubeQrReadiness };

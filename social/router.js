@@ -46,6 +46,16 @@ const rateLimit = require('express-rate-limit');
 
 const router = express.Router();
 let readerAi = null;
+let readerTubeQrReadiness = () => ({ available: false, reason: 'TinyTubeQR is unavailable.' });
+function configureReaderTubeQrReadiness(reader) {
+  if (typeof reader !== 'function') throw new TypeError('Reader TinyTubeQR readiness reader required');
+  readerTubeQrReadiness = reader;
+}
+let readerTimeZone = () => 'UTC';
+function configureReaderTimeZone(reader) {
+  if (typeof reader !== 'function') throw new TypeError('Reader timezone reader required');
+  readerTimeZone = reader;
+}
 let readerRefreshStatus = () => ({ available: false, error: 'Reader automatic refresh is not running.' });
 function configureReaderAi(value) {
   if (!value || typeof value.transform !== 'function' || typeof value.errorResponse !== 'function') {
@@ -92,18 +102,21 @@ const embeddingRebuildController = createRebuildController({
 // against /social/* kept refreshing its rolling 8h idle window and never
 // expired. API requests get 401, page requests get redirected. ---
 router.use(sessionGuard.requireAuthOrRedirect);
+function readerEmbeddings() {
+  const settings = loadSocialSettings();
+  if (!settings.embeddings?.enabled) return null;
+  const config = embeddingConfig(settings);
+  return { model: config.embeddingModel || DEFAULT_EMBEDDING_MODEL,
+    embed: (text, signal) => embeddings.generateEmbedding(text, config, { signal }) };
+}
 router.use('/api/reader', require('./reader').createReaderRouter({
   getPool,
   getUser: session => getOrCreateSocialUser(session?.username),
   getAi: () => readerAi,
   getRefreshStatus: () => readerRefreshStatus(),
-  getEmbeddings: () => {
-    const settings = loadSocialSettings();
-    if (!settings.embeddings?.enabled) return null;
-    const config = embeddingConfig(settings);
-    return { model: config.embeddingModel || DEFAULT_EMBEDDING_MODEL,
-      embed: (text, signal) => embeddings.generateEmbedding(text, config, { signal }) };
-  },
+  getTimeZone: () => readerTimeZone(),
+  getTubeQrReadiness: () => readerTubeQrReadiness(),
+  getEmbeddings: readerEmbeddings,
 }));
 
 // ---- Helper: get or create social user from session ----
@@ -1682,9 +1695,14 @@ router.get('/api/admin/queue-stats', async (req, res) => {
 
 module.exports = {
   router,
+  getReaderAi: () => readerAi,
+  getReaderEmbeddings: readerEmbeddings,
   configureEmbeddingIntegrations,
   configureReaderAi,
   configureReaderRefreshStatus,
+  configureReaderTimeZone,
+  configureReaderTubeQrReadiness,
+  getReaderTimeZone: () => readerTimeZone(),
   getProviders,
   loadSocialSettings,
   saveSocialSettings,
