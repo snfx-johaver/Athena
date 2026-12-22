@@ -1,0 +1,371 @@
+(function (root) {
+  'use strict';
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+  const origin = 'https://www.youtube-nocookie.com';
+  const videoId = /^[A-Za-z0-9_-]{11}$/;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const categories = ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'preview', 'music_offtopic', 'filler'];
+
+  function mount(host, { request }) {
+    if (!host || typeof request !== 'function') throw new TypeError('Watch requires a host and Reader request.');
+    const lifetime = new AbortController();
+    const signal = lifetime.signal;
+    let active = true, visible = false, view = 'new', rows = [], channels = [], selected = null, frame = null;
+    const knownVideos = new Map();
+    let classifyGeneration = 0, playerGeneration = 0, saveChain = Promise.resolve(), lastSave = 0;
+    let currentTime = 0, duration = 0, lastSavedPosition = 0, segments = [], skipped = new Set(), undo = null, poll = null;
+    let floats = false;
+    host.classList.add('reader-watch');
+    host.innerHTML = `<section data-watch-browser hidden>
+      <header class="reader-watch-heading"><div><p class="reader-watch-kicker">YOUR CHANNELS</p><h3>Watch</h3></div>
+        <button type="button" data-watch-refresh>Refresh</button></header>
+      <p class="reader-watch-intro">Videos from the channels and playlists you follow, gathered in one quiet place.</p>
+      <nav class="reader-watch-tabs" aria-label="Watch views">
+        <button type="button" data-watch-view="new">New</button><button type="button" data-watch-view="later">Watch later</button>
+        <button type="button" data-watch-view="history">History</button><button type="button" data-watch-view="all">All videos</button></nav>
+      <details class="reader-watch-add"><summary>Follow a channel or playlist</summary>
+        <form data-watch-follow><label>Channel or playlist URL <input name="url" type="url" required maxlength="2048"></label>
+          <button type="submit">Find feed</button></form><div data-watch-discovery></div></details>
+      <details class="reader-watch-add"><summary>Channels and Shorts</summary><div data-watch-channels></div></details>
+      <form class="reader-watch-search" action="https://www.youtube.com/results" target="_blank" rel="noopener noreferrer">
+        <label>Search YouTube <input type="search" name="search_query" maxlength="200" required></label>
+        <button type="submit">Search</button></form>
+      <p data-watch-status role="status" aria-live="polite"></p><div data-watch-list></div>
+    </section>
+    <section class="reader-watch-player" data-watch-player hidden aria-label="Video player">
+      <header><div><p class="reader-watch-kicker">NOW WATCHING</p><h3 data-watch-title></h3></div>
+        <div><button type="button" data-watch-float>Float</button><button type="button" data-watch-close>Close</button></div></header>
+      <div class="reader-watch-screen" data-watch-frame></div>
+      <div class="reader-watch-controls"><button type="button" data-watch-play>Play</button>
+        <button type="button" data-watch-pause>Pause</button>
+        <label>Position <input type="range" min="0" max="0" step="1" value="0" data-watch-seek></label>
+        <span data-watch-time>0:00 / 0:00</span><label>Speed <select data-watch-speed>
+          <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option>
+          <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+        </select></label><button type="button" data-watch-captions>Captions</button></div>
+      <div class="reader-watch-options"><details><summary>Skip segments</summary><p>Segments are supplied by SponsorBlock.</p>
+        ${categories.map(name => `<label><input type="checkbox" value="${name}" data-watch-category${name === 'sponsor' ? ' checked' : ''}> ${name.replace('_', ' ')}</label>`).join('')}
+        <button type="button" data-watch-load-segments>Load segments</button></details>
+        <button type="button" data-watch-undo hidden>Undo skip</button>
+        <button type="button" data-watch-calm>Calm title</button><button type="button" data-watch-info>Video details</button>
+        <button type="button" data-watch-download>Download with TinyTubeQR</button></div>
+      <p data-watch-player-status role="status" aria-live="polite"></p><div data-watch-details></div>
+    </section>`;
+    const el = selector => host.querySelector(selector);
+    const status = text => { if (active) el('[data-watch-status]').textContent = text; };
+    const playerStatus = text => { if (active) el('[data-watch-player-status]').textContent = text; };
+    const send = (func, args = []) => {
+      if (frame?.contentWindow) frame.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), origin);
+    };
+    const timeLabel = seconds => {
+      const value = Math.max(0, Math.floor(Number(seconds) || 0));
+      return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
+    };
+    async function tube(path, method = 'GET', body) {
+      const headers = {};
+      if (method !== 'GET') {
+        headers['Content-Type'] = 'application/json';
+        headers['X-CSRF-Token'] = await root.snfxRefreshCsrfToken?.() || root.snfxCsrfToken?.() || '';
+      }
+      const response = await root.fetch('/tubeqr/api/video' + path, { method, headers, signal,
+        credentials: 'same-origin', ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(`TinyTubeQR request failed (HTTP ${response.status}).`);
+      return data;
+    }
+    function render() {
+      if (!active) return;
+      host.querySelectorAll('[data-watch-view]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.watchView === view));
+      });
+      el('[data-watch-channels]').innerHTML = channels.map(channel =>
+        `<p>${escape(channel.title)} <button type="button" data-watch-shorts="${escape(channel.id)}">${channel.allow_shorts ? 'Exclude Shorts' : 'Allow Shorts'}</button></p>`).join('')
+        || '<p>No followed channels or playlists.</p>';
+      const list = el('[data-watch-list]');
+      list.innerHTML = rows.length ? rows.map(row => `<article class="reader-watch-card" data-watch-card="${escape(row.id)}">
+        <div class="reader-watch-card-art" aria-hidden="true">${row.has_image
+    ? `<img loading="lazy" src="/social/api/reader/entries/${escape(row.id)}/image" alt="">` : '▶'}</div><div><p>${escape(row.feed_title)}</p>
+        <h4>${escape(row.title)}</h4><small>${escape(row.published_at ? new Date(row.published_at).toLocaleDateString() : '')}</small>
+        <p data-watch-classification="${escape(row.id)}">Checking video availability…</p>
+        <div class="reader-watch-card-actions"><button type="button" data-watch-open="${escape(row.id)}" disabled>Watch</button>
+        <button type="button" data-watch-save="${escape(row.id)}">${row.saved ? 'Remove from Watch later' : 'Watch later'}</button></div>
+        </div></article>`).join('') : '<p class="reader-watch-empty">No videos in this view yet.</p>';
+    }
+    async function classify(row, generation) {
+      try {
+        const result = await request(`/media/watch/videos/${encodeURIComponent(row.id)}/classification`);
+        if (!active || generation !== classifyGeneration) return;
+        row.classification = result;
+        row.manual = false;
+        const target = el(`[data-watch-classification="${row.id}"]`), button = el(`[data-watch-open="${row.id}"]`);
+        if (!target || !button) return;
+        if (result.broadcast === 'live' || result.broadcast === 'upcoming') {
+          target.textContent = 'Live or upcoming — held until the normal video is available.';
+        } else if (result.short === true && !row.allow_shorts) {
+          target.textContent = 'Short — excluded by default.';
+          el(`[data-watch-card="${row.id}"]`).hidden = true;
+        } else if (result.broadcast === 'normal' && (result.short === false || result.short === true && row.allow_shorts)) {
+          target.textContent = '';
+          button.disabled = false;
+        } else {
+          target.textContent = 'Video type could not be verified. Open manually only if it is not live or a Short.';
+          button.textContent = 'Open manually';
+          button.disabled = false;
+          row.manual = true;
+        }
+      } catch (error) {
+        if (!active || generation !== classifyGeneration || error.name === 'AbortError') return;
+        const target = el(`[data-watch-classification="${row.id}"]`), button = el(`[data-watch-open="${row.id}"]`);
+        if (target && button) {
+          target.textContent = 'Video type could not be checked. Open manually only if it is not live or a Short.';
+          button.textContent = 'Open manually'; button.disabled = false; row.manual = true;
+        }
+      }
+    }
+    async function load() {
+      const generation = ++classifyGeneration;
+      status('Loading videos…');
+      try {
+        const [result, channelResult] = await Promise.all([
+          request('/media/watch/videos?view=' + encodeURIComponent(view)), request('/media/watch/channels'),
+        ]);
+        if (!active || generation !== classifyGeneration) return;
+        channels = channelResult.channels;
+        rows = result.videos.filter(row => uuid.test(row.id) && videoId.test(row.video_id)).map(row => {
+          const known = knownVideos.get(row.id);
+          if (!known) { knownVideos.set(row.id, row); return row; }
+          if (known.revision > row.revision) {
+            const { saved, position_seconds, duration_seconds, watched_at, revision } = known;
+            Object.assign(known, row, { saved, position_seconds, duration_seconds, watched_at, revision });
+          } else Object.assign(known, row);
+          return known;
+        });
+        render();
+        status('Live videos and Shorts are held. The first 20 videos are checked; unverified videos require manual review.');
+        for (const row of rows.slice(20)) {
+          row.manual = true;
+          el(`[data-watch-classification="${row.id}"]`).textContent = 'Not checked. Open manually only if it is not live or a Short.';
+          const button = el(`[data-watch-open="${row.id}"]`);
+          button.disabled = false;
+          button.textContent = 'Open manually';
+        }
+        for (let index = 0; index < Math.min(rows.length, 20); index += 4) {
+          if (!active || generation !== classifyGeneration) break;
+          await Promise.all(rows.slice(index, index + 4).map(row => classify(row, generation)));
+        }
+      } catch (error) {
+        if (active && generation === classifyGeneration && error.name !== 'AbortError') status(error.message);
+      }
+    }
+    function save(row, changes) {
+      saveChain = saveChain.catch(() => {}).then(async () => {
+        if (!active) return;
+        const result = await request(`/media/watch/videos/${encodeURIComponent(row.id)}/state`, 'PATCH',
+          { revision: row.revision, ...changes });
+        if (active) Object.assign(row, result.state);
+      }).catch(error => {
+        if (active && error.name !== 'AbortError') { playerStatus(error.message); status(error.message); }
+        throw error;
+      });
+      return saveChain;
+    }
+    function closePlayer() {
+      if (active && selected?.watched_at && currentTime > 0 && Math.abs(currentTime - lastSavedPosition) >= 1) {
+        lastSavedPosition = currentTime;
+        void save(selected, { position_seconds: currentTime, duration_seconds: duration }).catch(() => {});
+      }
+      playerGeneration++;
+      if (poll) root.clearTimeout(poll);
+      poll = null;
+      frame?.remove(); frame = null; selected = null; segments = []; undo = null;
+      el('[data-watch-player]').hidden = true;
+      el('[data-watch-details]').replaceChildren();
+    }
+    async function open(row) {
+      if (row.manual && !root.confirm('YouTube did not verify this video. Open it manually?')) return;
+      if (!row.manual && (row.classification?.broadcast !== 'normal'
+          || row.classification?.short !== false && !(row.classification?.short === true && row.allow_shorts))) return;
+      closePlayer();
+      selected = row; currentTime = Number(row.position_seconds) || 0; duration = Number(row.duration_seconds) || 0;
+      lastSavedPosition = currentTime;
+      skipped = new Set(); lastSave = 0;
+      el('[data-watch-title]').textContent = row.title;
+      el('[data-watch-player]').hidden = false;
+      el('[data-watch-player]').classList.toggle('is-floating', floats);
+      playerStatus('Loading YouTube player…');
+      frame = root.document.createElement('iframe');
+      const url = new URL(`${origin}/embed/${row.video_id}`);
+      url.searchParams.set('enablejsapi', '1');
+      url.searchParams.set('origin', root.location.origin);
+      url.searchParams.set('playsinline', '1');
+      if (currentTime > 0) url.searchParams.set('start', String(Math.floor(currentTime)));
+      frame.src = url.href; frame.title = row.title;
+      frame.referrerPolicy = 'no-referrer';
+      frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
+      frame.setAttribute('allow', 'encrypted-media; picture-in-picture');
+      frame.allowFullscreen = true;
+      frame.addEventListener('load', () => {
+        frame?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: row.video_id }), origin);
+      }, { signal });
+      el('[data-watch-frame]').replaceChildren(frame);
+    }
+    function updatePosition() {
+      el('[data-watch-seek]').max = String(Math.floor(duration));
+      el('[data-watch-seek]').value = String(Math.floor(currentTime));
+      el('[data-watch-time]').textContent = `${timeLabel(currentTime)} / ${timeLabel(duration)}`;
+    }
+    root.addEventListener('message', event => {
+      if (!active || !selected || event.origin !== origin || event.source !== frame?.contentWindow) return;
+      let data;
+      try { data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data; } catch { return; }
+      if (!data || typeof data !== 'object') return;
+      if (data.event === 'onReady') playerStatus('Player ready.');
+      if ((data.event === 'onStateChange' && data.info === 1
+          || data.event === 'infoDelivery' && data.info?.playerState === 1)
+          && !selected.watched_at && !selected.startPending) {
+        const row = selected;
+        row.startPending = true;
+        void save(row, { started: true }).finally(() => { row.startPending = false; }).catch(() => {});
+      }
+      if (data.event !== 'infoDelivery' || !data.info || typeof data.info !== 'object') return;
+      if (typeof data.info.currentTime === 'number' && Number.isFinite(data.info.currentTime)
+          && data.info.currentTime >= 0 && data.info.currentTime <= 604800) currentTime = data.info.currentTime;
+      if (typeof data.info.duration === 'number' && Number.isFinite(data.info.duration)
+          && data.info.duration >= 0 && data.info.duration <= 604800) duration = data.info.duration;
+      updatePosition();
+      const segment = segments.find(item => !skipped.has(item.id) && currentTime >= item.start && currentTime < item.end);
+      if (segment) {
+        undo = { time: currentTime, id: segment.id };
+        skipped.add(segment.id);
+        send('seekTo', [segment.end, true]);
+        el('[data-watch-undo]').hidden = false;
+        playerStatus(`Skipped ${segment.category}.`);
+      }
+      if (selected.watched_at && currentTime > 0 && Date.now() - lastSave >= 10000) {
+        lastSave = Date.now();
+        lastSavedPosition = currentTime;
+        void save(selected, { position_seconds: currentTime, duration_seconds: duration }).catch(() => {});
+      }
+    }, { signal });
+    host.addEventListener('submit', event => {
+      if (!event.target.matches('[data-watch-follow]')) return;
+      event.preventDefault();
+      void (async () => {
+        const url = new FormData(event.target).get('url');
+        const result = await request('/discover', 'POST', { url });
+        if (!active) return;
+        el('[data-watch-discovery]').innerHTML = result.feeds.filter(feed => feed.kind === 'youtube').map(feed =>
+          `<button type="button" data-watch-subscribe="${escape(feed.url)}">Follow ${escape(feed.title)}</button>`).join('')
+          || 'No YouTube channel or playlist feed was found.';
+      })().catch(error => { if (active && error.name !== 'AbortError') status(error.message); });
+    }, { signal });
+    host.addEventListener('change', event => {
+      if (event.target.matches('[data-watch-seek]')) send('seekTo', [Number(event.target.value), true]);
+      if (event.target.matches('[data-watch-speed]')) send('setPlaybackRate', [Number(event.target.value)]);
+    }, { signal });
+    host.addEventListener('click', event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      const run = fn => { void Promise.resolve().then(fn).catch(error => {
+        if (active && error.name !== 'AbortError') playerStatus(error.message);
+      }); };
+      if (button.dataset.watchView) { view = button.dataset.watchView; void load(); }
+      else if (button.hasAttribute('data-watch-refresh')) void load();
+      else if (button.dataset.watchSubscribe) run(async () => {
+        await request('/feeds', 'POST', { url: button.dataset.watchSubscribe, folder: 'YouTube' });
+        status('Channel or playlist followed.'); await load();
+      });
+      else if (button.dataset.watchOpen) {
+        const row = rows.find(item => item.id === button.dataset.watchOpen);
+        if (row) void open(row);
+      } else if (button.dataset.watchSave) run(async () => {
+        const row = rows.find(item => item.id === button.dataset.watchSave);
+        if (!row) return;
+        await save(row, { saved: !row.saved }); await load();
+      });
+      else if (button.dataset.watchShorts) run(async () => {
+        const channel = channels.find(item => item.id === button.dataset.watchShorts);
+        if (!channel) return;
+        await request(`/media/shows/${encodeURIComponent(channel.id)}/settings`, 'PUT', { allow_shorts: !channel.allow_shorts });
+        await load();
+      });
+      else if (button.hasAttribute('data-watch-close')) closePlayer();
+      else if (button.hasAttribute('data-watch-float')) {
+        floats = !floats; el('[data-watch-player]').classList.toggle('is-floating', floats);
+        button.textContent = floats ? 'Dock' : 'Float';
+      } else if (button.hasAttribute('data-watch-play')) send('playVideo');
+      else if (button.hasAttribute('data-watch-pause')) send('pauseVideo');
+      else if (button.hasAttribute('data-watch-captions')) send('loadModule', ['captions']);
+      else if (button.hasAttribute('data-watch-undo') && undo) {
+        send('seekTo', [undo.time, true]); undo = null; button.hidden = true; playerStatus('Skip undone.');
+      } else if (button.hasAttribute('data-watch-load-segments') && selected) run(async () => {
+        const row = selected, generation = playerGeneration;
+        const values = [...host.querySelectorAll('[data-watch-category]:checked')].map(node => node.value);
+        if (!values.length) { segments = []; playerStatus('Segment skipping is off.'); return; }
+        const result = await request(`/media/watch/videos/${encodeURIComponent(row.id)}/segments?categories=${encodeURIComponent(values.join(','))}`);
+        if (!active || selected !== row || generation !== playerGeneration) return;
+        segments = result.segments; skipped = new Set(); playerStatus(`${segments.length} segments available.`);
+      });
+      else if (button.hasAttribute('data-watch-calm') && selected) run(async () => {
+        const row = selected, generation = playerGeneration;
+        const result = await request(`/media/watch/videos/${encodeURIComponent(row.id)}/calm-title`, 'POST', {});
+        if (!active || selected !== row || generation !== playerGeneration) return;
+        el('[data-watch-title]').textContent = result.title;
+        playerStatus('Calm title generated by AI; the original title is unchanged.');
+      });
+      else if (button.hasAttribute('data-watch-info') && selected) run(async () => {
+        const row = selected, generation = playerGeneration;
+        const info = await tube('/info', 'POST', { url: row.url });
+        if (!active || selected !== row || generation !== playerGeneration) return;
+        el('[data-watch-details]').innerHTML = `<h4>Description</h4><p>${escape(info.descriptionAvailable ? info.description : info.descriptionUnavailableReason)}</p>
+          <h4>Chapters</h4>${info.chaptersAvailable ? info.chapters.map(chapter =>
+    `<button type="button" data-watch-chapter="${Number(chapter.startTime)}">${escape(chapter.title)}</button>`).join('')
+    : `<p>${escape(info.chaptersUnavailableReason)}</p>`}<p>Comments are not provided by the configured video service.</p>`;
+      });
+      else if (button.dataset.watchChapter && Number.isFinite(Number(button.dataset.watchChapter))) send('seekTo', [Number(button.dataset.watchChapter), true]);
+      else if (button.hasAttribute('data-watch-download') && selected) run(async () => {
+        const row = selected, generation = playerGeneration;
+        const readiness = await request('/media/watch/download-readiness');
+        if (!readiness.videoDownload.available) throw new Error(readiness.videoDownload.reason);
+        const job = await tube('/download/start', 'POST', { url: row.url, type: 'video', quality: 'best', title: row.title });
+        if (!uuid.test(job.jobId || '')) throw new Error('TinyTubeQR returned an invalid download job.');
+        const check = async () => {
+          if (!active || generation !== playerGeneration) return;
+          try {
+            const state = await tube('/download/status/' + encodeURIComponent(job.jobId));
+            if (!active || generation !== playerGeneration) return;
+            if (state.status === 'error') throw new Error('TinyTubeQR download failed.');
+            playerStatus(`Download ${state.status}: ${Math.round(state.progress || 0)}%.`);
+            if (state.status === 'done') {
+              const link = root.document.createElement('a');
+              link.href = '/tubeqr/api/video/download/file/' + encodeURIComponent(job.jobId);
+              link.textContent = 'Save completed video'; el('[data-watch-details]').replaceChildren(link);
+            } else poll = root.setTimeout(check, 1000);
+          } catch (error) { if (active && error.name !== 'AbortError') playerStatus(error.message); }
+        };
+        await check();
+      });
+    }, { signal });
+    root.document.addEventListener('snfx-auth', event => {
+      if (event.detail?.authenticated === false) destroy();
+    }, { signal });
+    function show(value) {
+      value = Boolean(value);
+      if (visible === value) return;
+      visible = value;
+      host.classList.toggle('watch-active', visible);
+      el('[data-watch-browser]').hidden = !visible;
+      el('[data-watch-player]').hidden = !selected || (!visible && !floats);
+      if (!visible && !floats) send('pauseVideo');
+      if (visible) void load();
+    }
+    function destroy() {
+      if (!active) return;
+      active = false; classifyGeneration++; closePlayer(); lifetime.abort();
+      host.replaceChildren();
+    }
+    return { show, stopPlayer: closePlayer, destroy };
+  }
+  root.SNFXReaderWatch = { mount };
+})(window);

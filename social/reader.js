@@ -374,7 +374,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     res.set({ 'Cache-Control': 'no-store, private', Vary: 'Cookie' });
     next();
   });
-  router.use('/media', createReaderMediaRouter({ getPool, getUser, resourceOpener, getTubeQrReadiness }));
+  router.use('/media', createReaderMediaRouter({ getPool, getUser, getAi, resourceOpener, getTubeQrReadiness }));
   const handle = fn => (req, res) => Promise.resolve().then(() => fn(req, res)).catch(error => {
     console.error('[Reader] Request failed:', error.status ? error.message : 'internal error');
     res.status(error.status || 500).json({ error: error.status ? error.message : 'Reader request failed.' });

@@ -1,0 +1,219 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const express = require('express');
+const path = require('node:path');
+const { PGlite } = require('@electric-sql/pglite');
+const { socialSchemaSection } = require('../migrate/socialSchema');
+const { createReaderWatchRouter, youtubeId, playerClassification, normalizeSegments } = require('../social/readerWatch');
+
+const alice = '11111111-1111-4111-8111-111111111111';
+const bob = '22222222-2222-4222-8222-222222222222';
+const feed = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const video = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const id = 'dQw4w9WgXcQ';
+const player = details => `var ytInitialPlayerResponse = ${JSON.stringify({
+  videoDetails: { videoId: id, isLiveContent: false, ...details },
+  playabilityStatus: { status: 'OK' },
+})};`;
+
+async function main() {
+  assert.equal(youtubeId(`https://www.youtube.com/watch?v=${id}`), id);
+  assert.equal(youtubeId(`https://youtube.com.evil.example/watch?v=${id}`), '');
+  assert.equal(youtubeId(`https://user@youtube.com/watch?v=${id}`), '');
+  assert.deepEqual(playerClassification(player({}), `https://www.youtube.com/watch?v=${id}`, id),
+    { broadcast: 'normal', short: false });
+  assert.deepEqual(playerClassification(player({}), `https://www.youtube.com/shorts/${id}`, id),
+    { broadcast: 'normal', short: true });
+  assert.deepEqual(playerClassification(player({ videoId: 'other' }), `https://www.youtube.com/shorts/${id}`, id),
+    { broadcast: 'unknown', short: null });
+  assert.deepEqual(playerClassification('consent page', 'https://www.youtube.com/', id),
+    { broadcast: 'unknown', short: null });
+  const live = `ytInitialPlayerResponse = ${JSON.stringify({ videoDetails: { videoId: id, isLiveContent: true },
+    playabilityStatus: { status: 'OK' }, microformat: { playerMicroformatRenderer: { liveBroadcastDetails: { isLiveNow: true } } } })};`;
+  assert.equal(playerClassification(live, `https://www.youtube.com/watch?v=${id}`, id).broadcast, 'live');
+  assert.throws(() => normalizeSegments([{ category: 'sponsor', UUID: 'x', segment: [5, 1] }]), /invalid metadata/);
+
+  const db = new PGlite();
+  await db.exec(`CREATE FUNCTION uuid_generate_v4() RETURNS uuid LANGUAGE SQL AS 'SELECT gen_random_uuid()';
+    CREATE TABLE social_users (id uuid PRIMARY KEY, session_username text NOT NULL);
+    ${socialSchemaSection('READER')}`);
+  await db.query('INSERT INTO social_users (id, session_username) VALUES ($1, $2), ($3, $4)', [alice, 'alice', bob, 'bob']);
+  await db.query("INSERT INTO reader_feeds (id, user_id, url, title, kind) VALUES ($1, $2, 'https://www.youtube.com/feed', 'Channel', 'youtube')", [feed, alice]);
+  await db.query('INSERT INTO reader_entries (id, feed_id, entry_key, title, url) VALUES ($1, $2, $3, $4, $5)',
+    [video, feed, 'video', 'Video', `https://www.youtube.com/watch?v=${id}`]);
+  let badMetadata = false, calls = 0, aiEnabled = false;
+  const opener = async url => {
+    calls++;
+    if (url.startsWith('https://www.youtube.com/shorts/')) return {
+      url: `https://www.youtube.com/watch?v=${id}`, response: new Response(player({})), close: async () => {},
+    };
+    assert.equal(new URL(url).hostname, 'sponsor.ajay.app');
+    return { response: new Response(JSON.stringify(badMetadata
+      ? [{ category: 'sponsor', UUID: 'abc', segment: [9, 2] }]
+      : [{ category: 'sponsor', UUID: 'abc', segment: [2, 5] }])), close: async () => {} };
+  };
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.session = { user: req.get('x-user') || 'alice' }; next(); });
+  app.use('/watch', createReaderWatchRouter({ getPool: () => db,
+    getUser: async session => ({ id: session.user === 'alice' ? alice : bob }), resourceOpener: opener,
+    getAi: () => aiEnabled ? { transform: async ({ source }) => ({ text: `Calm ${source}` }) } : null }));
+  const server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
+  const base = `http://127.0.0.1:${server.address().port}/watch`;
+  const request = (path, method = 'GET', body, user = 'alice') => fetch(base + path, { method,
+    headers: { 'content-type': 'application/json', 'x-user': user },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  try {
+    assert.equal((await (await request('/videos?view=new')).json()).videos.length, 1);
+    assert.deepEqual((await (await request('/channels')).json()).channels,
+      [{ id: feed, title: 'Channel', allow_shorts: false }]);
+    assert.deepEqual((await (await request('/channels', 'GET', undefined, 'bob')).json()).channels, []);
+    assert.equal((await request(`/videos/${video}/classification`, 'GET', undefined, 'bob')).status, 404);
+    assert.equal(calls, 0);
+    assert.deepEqual(await (await request(`/videos/${video}/classification`)).json(), { broadcast: 'normal', short: false });
+    assert.equal((await request(`/videos/${video}/calm-title`, 'POST', {})).status, 503);
+    aiEnabled = true;
+    assert.equal((await request(`/videos/${video}/calm-title`, 'POST', {}, 'bob')).status, 404);
+    assert.deepEqual(await (await request(`/videos/${video}/calm-title`, 'POST', {})).json(),
+      { title: 'Calm Video', generated: true });
+    assert.equal((await request(`/videos/${video}/state`, 'PATCH', { revision: 0, saved: true })).status, 200);
+    assert.equal((await request(`/videos/${video}/state`, 'PATCH', { revision: 0, started: true })).status, 409);
+    assert.equal((await request(`/videos/${video}/state`, 'PATCH', { revision: 1, started: true, position_seconds: 4 })).status, 200);
+    assert.equal((await (await request('/videos?view=new')).json()).videos.length, 0);
+    assert.equal((await (await request('/videos?view=later')).json()).videos.length, 1);
+    assert.equal((await (await request('/videos?view=history', 'GET', undefined, 'bob')).json()).videos.length, 0);
+    assert.equal((await request(`/videos/${video}/state`, 'PATCH', { revision: 2, position_seconds: -1 })).status, 400);
+    assert.deepEqual((await (await request(`/videos/${video}/segments?categories=sponsor`)).json()).segments,
+      [{ id: 'abc', category: 'sponsor', start: 2, end: 5 }]);
+    badMetadata = true;
+    assert.equal((await request(`/videos/${video}/segments?categories=sponsor`)).status, 502);
+    assert.equal((await request(`/videos/${video}/segments?categories=invalid`)).status, 400);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await db.close();
+  }
+  if (process.argv.includes('--headed-ui')) await headedCases();
+  console.log('Reader Watch contracts passed');
+}
+
+async function headedCases() {
+  const { chromium } = require('playwright-core');
+  const { createReaderRouter } = require('../social/reader');
+  const db = new PGlite();
+  await db.exec(`CREATE FUNCTION uuid_generate_v4() RETURNS uuid LANGUAGE SQL AS 'SELECT gen_random_uuid()';
+    CREATE TABLE social_users (id uuid PRIMARY KEY, session_username text NOT NULL);
+    ${socialSchemaSection('READER')}`);
+  await db.query('INSERT INTO social_users (id, session_username) VALUES ($1, $2)', [alice, 'alice']);
+  await db.query("INSERT INTO reader_feeds (id, user_id, url, title, kind) VALUES ($1, $2, 'https://www.youtube.com/feeds/videos.xml?channel_id=UCabcdefghijklmnopqrstuv', 'Fixture channel', 'youtube')", [feed, alice]);
+  await db.query('INSERT INTO reader_entries (id, feed_id, entry_key, title, url) VALUES ($1, $2, $3, $4, $5)',
+    [video, feed, 'video', 'Fixture video', `https://www.youtube.com/watch?v=${id}`]);
+  const pool = { query: (...args) => db.query(...args),
+    connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
+  const opener = async url => url.startsWith('https://www.youtube.com/shorts/')
+    ? { url: `https://www.youtube.com/watch?v=${id}`, response: new Response(player({})), close: async () => {} }
+    : { response: new Response(JSON.stringify([{ category: 'sponsor', UUID: 'abc', segment: [2, 5] }])), close: async () => {} };
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.session = { username: 'alice' }; next(); });
+  app.use('/social/api/reader', createReaderRouter({ getPool: () => pool, getUser: async () => ({ id: alice }),
+    resourceOpener: opener, getTubeQrReadiness: () => ({ available: true }),
+    getAi: () => ({ transform: async () => ({ text: 'Neutral fixture title' }) }) }));
+  const jobs = [];
+  const jobId = '12345678-1234-4234-8234-123456789abc';
+  app.post('/tubeqr/api/video/info', (req, res) => res.json({ descriptionAvailable: true, description: 'Fixture description',
+    chaptersAvailable: true, chapters: [{ title: 'Chapter', startTime: 9 }] }));
+  app.post('/tubeqr/api/video/download/start', (req, res) => { jobs.push(req.body); res.json({ jobId }); });
+  app.get(`/tubeqr/api/video/download/status/${jobId}`, (_req, res) => res.json({ status: 'done', progress: 100 }));
+  app.get('/js/frost/mediaWidgets.js', (_req, res) => res.type('application/javascript').send(
+    'export function createMediaWidget() { return { element: document.createElement("div"), start(){}, stop(){}, clear(){}, refresh(){} }; }'));
+  app.get('/fixture', (_req, res) => res.type('html').send(`<!doctype html><link rel="stylesheet" href="/css/social-reader.css">
+    <link rel="stylesheet" href="/css/social-reader-watch.css"><div id="reader"></div>
+    <script>window.SNFXAccountScope = '${'a'.repeat(64)}'</script><script src="/js/reader-media.js"></script>
+    <script src="/js/social-reader-edition.js"></script><script src="/js/social-reader-flow.js"></script>
+    <script src="/js/social-reader-watch.js"></script><script src="/js/social-reader.js"></script>
+    <script>SNFXSocialReader.mount(document.querySelector('#reader'))</script>`));
+  app.use(express.static(path.join(__dirname, '../public')));
+  const server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
+  let browser;
+  try {
+    browser = await chromium.launch({ executablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', headless: false });
+    const context = await browser.newContext();
+    await context.route('https://www.youtube-nocookie.com/embed/**', route => route.fulfill({ contentType: 'text/html',
+      body: '<!doctype html><script>window.commands=[];window.addEventListener("message",e=>{try{commands.push(JSON.parse(e.data))}catch{}});parent.postMessage(JSON.stringify({event:"onReady"}),"*")</script>' }));
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}/fixture`);
+    await page.locator('[data-view="watch"]').first().click();
+    await page.locator(`[data-watch-open="${video}"]:not([disabled])`).waitFor();
+    await page.locator(`[data-watch-open="${video}"]`).click();
+    const iframe = page.frameLocator('[data-watch-frame] iframe');
+    await iframe.locator('body').waitFor({ state: 'attached' });
+    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', {
+      origin: 'https://www.youtube-nocookie.com', source: window,
+      data: JSON.stringify({ event: 'infoDelivery', info: { currentTime: 29, duration: 30, playerState: 1 } }),
+    })));
+    assert.equal(await page.locator('[data-watch-time]').textContent(), '0:00 / 0:00', 'unrelated window cannot control player state');
+    await iframe.locator('body').evaluate(() => parent.postMessage(JSON.stringify({ event: 'infoDelivery',
+      info: { playerState: 1, currentTime: 1, duration: 30 } }), '*'));
+    await page.waitForFunction(() => document.querySelector('[data-watch-time]').textContent.includes('0:30'));
+    await page.waitForFunction(async id => {
+      const data = await (await fetch('/social/api/reader/media/watch/videos?view=history')).json();
+      return data.videos.some(row => row.id === id);
+    }, video);
+    await page.locator('summary').filter({ hasText: 'Skip segments' }).click();
+    await page.locator('[data-watch-load-segments]').click();
+    await page.getByText('1 segments available.').waitFor();
+    await iframe.locator('body').evaluate(() => parent.postMessage(JSON.stringify({ event: 'infoDelivery',
+      info: { playerState: 1, currentTime: 3, duration: 30 } }), '*'));
+    await page.getByText('Skipped sponsor.').waitFor();
+    await page.locator('[data-watch-undo]').click();
+    await page.locator('[data-watch-speed]').selectOption('1.5');
+    await page.locator('[data-watch-pause]').click();
+    const commands = await iframe.locator('body').evaluate(() => window.commands);
+    assert.ok(commands.some(command => command.func === 'seekTo' && command.args[0] === 5));
+    assert.ok(commands.some(command => command.func === 'seekTo' && command.args[0] === 3));
+    assert.ok(commands.some(command => command.func === 'setPlaybackRate' && command.args[0] === 1.5));
+    assert.ok(commands.some(command => command.func === 'pauseVideo'));
+    await page.locator('[data-watch-info]').click();
+    await page.getByText('Fixture description').waitFor();
+    await page.locator('[data-watch-chapter="9"]').click();
+    await page.locator('[data-watch-calm]').click();
+    await page.getByText('Neutral fixture title').waitFor();
+    assert.equal((await db.query('SELECT title FROM reader_entries WHERE id = $1', [video])).rows[0].title, 'Fixture video');
+    await page.locator('[data-watch-download]').click();
+    await page.getByText('Save completed video').waitFor();
+    assert.deepEqual(jobs, [{ url: `https://www.youtube.com/watch?v=${id}`, quality: 'best', type: 'video', title: 'Fixture video' }]);
+    assert.equal(await page.getByText('Save completed video').getAttribute('href'), `/tubeqr/api/video/download/file/${jobId}`);
+    await page.locator(`[data-watch-save="${video}"]`).click();
+    await page.waitForFunction(async id => {
+      const data = await (await fetch('/social/api/reader/media/watch/videos?view=later')).json();
+      return data.videos.some(row => row.id === id);
+    }, video);
+    await page.locator('[data-watch-view="later"]').click();
+    await page.getByText('Remove from Watch later').waitFor();
+    await page.locator(`[data-watch-open="${video}"]:not([disabled])`).waitFor();
+    await iframe.locator('body').evaluate(() => parent.postMessage(JSON.stringify({ event: 'infoDelivery',
+      info: { playerState: 1, currentTime: 11, duration: 30 } }), '*'));
+    await page.locator('[data-watch-close]').click();
+    await page.waitForFunction(async id => {
+      const data = await (await fetch('/social/api/reader/media/watch/videos?view=later')).json();
+      return data.videos.some(row => row.id === id && row.position_seconds === 11);
+    }, video);
+    await page.locator(`[data-watch-open="${video}"]`).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.locator('[data-watch-browser]').evaluate(node => node.scrollWidth <= node.clientWidth), true,
+      'Watch content fits the phone viewport');
+    await page.locator('[data-watch-float]').click();
+    await page.locator('[data-view="all"]:visible').first().click();
+    assert.equal(await page.locator('[data-watch-player]').isVisible(), true);
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: false } })));
+    assert.equal(await page.locator('[data-watch-frame] iframe').count(), 0);
+    await context.close();
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
+    await db.close();
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

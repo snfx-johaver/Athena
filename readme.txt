@@ -1918,6 +1918,7 @@ snfx-online/
       admin.css               Admin panel styles
       social-insights.css     Responsive, theme-aware social analytics dashboard
       social-reader.css       Responsive reading pane and feed list
+      social-reader-watch.css Watch player and channel presentation
       media-executive.css     Strictly scoped main Media surfaces, charts and responsive controls
       executive-boards.css    Shared Council executive cards, charts and accessible action icons
       frost-home-automation-widgets.css Native Lights, Energy and Car presentation
@@ -1942,6 +1943,7 @@ snfx-online/
       media-batches.js        Shared bulk selection, queue/history and saved-policy controls
       social-insights.js      Social page navigation, reporting dashboard and Admin setup links
       social-reader.js        Authenticated feed reader and manual refresh controls
+      social-reader-watch.js  Watch views, controlled player and provider actions
       reader-media.js         Podcast media controls, offline cache and browser capabilities
       site-analytics.js       Existing GA4 reader views and qualified engagement events
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
@@ -2065,6 +2067,7 @@ snfx-online/
     router.js                 Social API routes (auth-gated)
     reader.js                 Feed parsing, guarded fetching and user-scoped reader routes
     readerMedia.js            Additive per-show settings and validated podcast metadata routes
+    readerWatch.js            Account-scoped Watch state and bounded provider metadata
     db.js                     PostgreSQL pool & schema migrations
     queue.js                  BullMQ worker (concurrency: 3)
     ws.js                     WebSocket handler (rate-limited)
@@ -2249,6 +2252,7 @@ snfx-online/
     reader-discovery.js       Feed discovery, public-network guard and preview controls
     reader-search.js          Indexed entry search, saved views and folder transactions
     reader-media.js           Feed settings, chapter/transcript validation, scoped media cache and TubeQR metadata controls
+    reader-watch.js           Watch ownership, provider metadata, progress and isolated player controls
     reader-edition-schedule.js  Local-time edition schedule and timezone boundary controls
     reader-editions.js        Bound issue migration, scheduling, controls and ownership
     social-reader-epub-rich.js Rich EPUB metadata, navigation, sanitization and archive controls
