@@ -34,6 +34,7 @@ async function main() {
       <link rel="stylesheet" href="/css/social-reader-books.css"></head><body><main id="reader"></main>
       <script>window.SNFXAccountScope='fixture';window.snfxRefreshCsrfToken=async()=> 'fixture';</script>
       <script src="/js/reader-media.js"></script><script src="/js/social-reader-edition.js"></script>
+      <script src="/js/social-reader-today.js"></script>
       <script src="/js/social-reader-flow.js"></script><script src="/js/social-reader-story.js"></script>
       <script src="/js/social-reader-book-content.js"></script><script src="/js/social-reader-book-tools.js"></script>
       <script src="/js/social-reader-library.js"></script><script src="/js/social-reader.js"></script>

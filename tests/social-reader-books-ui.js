@@ -8,6 +8,47 @@ const { PGlite } = require('@electric-sql/pglite');
 const { socialSchemaSection } = require('../migrate/socialSchema');
 const { createReaderRouter } = require('../social/reader');
 
+async function keyboardMenuCase(page) {
+  await page.locator('[data-edition-count]').waitFor();
+  await page.locator('[data-today-menu] > summary').click();
+  await page.locator('[data-today-group="history"] > summary').click();
+  const beforeMenu = await page.locator('[data-edition-count]').textContent();
+  await page.locator('[data-reading]').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.locator('[data-edition-count]').textContent(), beforeMenu,
+    'visible edition menus inhibit page shortcuts');
+  await page.locator('[data-today-menu] > summary').click();
+  const hiddenDetails = await page.locator('[data-today-group="history"]').evaluate(node => ({
+    open: node.open, ancestorOpen: node.closest('[data-today-menu]').open, rects: node.getClientRects().length,
+  }));
+  assert.equal(hiddenDetails.open, true);
+  assert.equal(hiddenDetails.ancestorOpen, false);
+  assert.ok(hiddenDetails.rects > 0, 'control: Edge reports a rectangle for the hidden nested details');
+  await page.evaluate(() => {
+    const menu = document.createElement('div');
+    menu.id = 'fixture-visible-menu'; menu.setAttribute('role', 'menu'); menu.textContent = 'Visible menu';
+    document.querySelector('[data-reading]').append(menu);
+  });
+  await page.locator('[data-reading]').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.locator('[data-edition-count]').textContent(), beforeMenu,
+    'a visible ARIA menu inhibits page shortcuts');
+  await page.evaluate(() => {
+    document.querySelector('#fixture-visible-menu').remove();
+    const dialog = document.createElement('dialog');
+    dialog.id = 'fixture-open-dialog'; dialog.textContent = 'Open dialog'; document.body.append(dialog); dialog.show();
+  });
+  await page.locator('[data-reading]').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.locator('[data-edition-count]').textContent(), beforeMenu,
+    'a visible dialog inhibits page shortcuts');
+  await page.evaluate(() => document.querySelector('#fixture-open-dialog').remove());
+  await page.locator('[data-reading]').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.notEqual(await page.locator('[data-edition-count]').textContent(), beforeMenu,
+    'a nested open details under a closed menu must not inhibit page shortcuts');
+}
+
 function zip(entries) {
   const local = [], central = [];
   let offset = 0;
@@ -58,9 +99,10 @@ async function main() {
     app.get('/fixture', (_req, res) => res.type('html').send(`<!doctype html><html data-theme="light"><head>
       <meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/ui/styles/tokens.css">
       <link rel="stylesheet" href="/ui/styles/base.css"><link rel="stylesheet" href="/css/social-reader.css">
-      <link rel="stylesheet" href="/css/social-reader-books.css"></head><body><main id="reader"></main>
+      <link rel="stylesheet" href="/css/social-reader-books.css"><link rel="stylesheet" href="/css/social-reader-today.css"></head><body><main id="reader"></main>
       <script>window.SNFXAccountScope='fixture';window.snfxRefreshCsrfToken=async()=> 'fixture';</script>
       <script src="/js/reader-media.js"></script><script src="/js/social-reader-edition.js"></script>
+      <script src="/js/social-reader-today.js"></script>
       <script src="/js/social-reader-flow.js"></script><script src="/js/social-reader-book-content.js"></script>
       <script src="/js/social-reader-book-tools.js"></script><script src="/js/social-reader-library.js"></script>
       <script src="/js/social-reader.js"></script><script>SNFXSocialReader.mount(document.querySelector('#reader'));</script></body></html>`));
@@ -93,6 +135,12 @@ async function main() {
         return route.continue();
       });
       await page.goto(origin + '/fixture');
+      await keyboardMenuCase(page);
+      if (process.argv.includes('--keyboard-only')) {
+        assert.deepEqual(errors, []);
+        console.log('Reader nested-menu keyboard fixture passed');
+        return;
+      }
       await page.locator('[data-view="books"]').first().click();
       await page.locator(`[data-library-open="${book.id}"]`).waitFor();
       if (process.argv.includes('--capture')) await page.screenshot({ path: path.join(__dirname, '../.tmp/books-library.png') });
@@ -227,11 +275,29 @@ async function main() {
       assert.equal((await member).status(), 200);
       assert.equal(Number((await db.query('SELECT COUNT(*) AS count FROM reader_book_collection_items WHERE book_id=$1', [book.id])).rows[0].count), 1);
       await page.locator('[data-books-back]').click();
+      await page.evaluate(async () => {
+        const current = await (await fetch('/social/api/reader/preferences')).json();
+        const response = await fetch('/social/api/reader/preferences', {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'fixture' },
+          body: JSON.stringify({ revision: current.revision, changes: { today: { evening: true } } }),
+        });
+        if (!response.ok) throw new Error(await response.text());
+      });
       await page.locator('[data-library-goal] input').fill('12');
       const goal = page.waitForResponse(result => result.url().endsWith('/preferences') && result.request().method() === 'PATCH');
       await page.locator('[data-library-goal] button').click();
       assert.equal((await goal).status(), 200);
       assert.equal((await db.query('SELECT preferences FROM reader_preferences WHERE user_id=$1', [user])).rows[0].preferences.books.annual_goal, 12);
+      await page.locator('[data-view="today"]').first().click();
+      await page.locator('[data-today-menu] > summary').click();
+      await page.locator('[data-today-group="options"] > summary').click();
+      assert.equal(await page.locator('[data-today-options] [name="evening"]').isChecked(), true,
+        'Books preferences refresh Today values as well as the shared revision');
+      await page.locator('[data-today-options] [name="weekend"]').check();
+      const todaySaved = page.waitForResponse(result => result.url().endsWith('/preferences') && result.request().method() === 'PATCH');
+      await page.locator('[data-today-options] button[type="submit"]').click();
+      assert.equal((await todaySaved).status(), 200);
+      assert.equal((await db.query('SELECT preferences FROM reader_preferences WHERE user_id=$1', [user])).rows[0].preferences.today.evening, true);
       for (let index = 0; index < 25; index++) {
         await db.query(`INSERT INTO reader_books (user_id,title,chapters) VALUES ($1,$2,$3::jsonb)`,
           [user, `Shelf book ${index}`, JSON.stringify([{ title: 'Chapter', text: 'Plain text.' }])]);

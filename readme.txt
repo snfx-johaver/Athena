@@ -1918,6 +1918,7 @@ snfx-online/
       admin.css               Admin panel styles
       social-insights.css     Responsive, theme-aware social analytics dashboard
       social-reader.css       Responsive reading pane and feed list
+      social-reader-today.css Scoped Today edition controls
       social-reader-books.css Responsive book library and rich reading controls
       media-executive.css     Strictly scoped main Media surfaces, charts and responsive controls
       executive-boards.css    Shared Council executive cards, charts and accessible action icons
@@ -1943,6 +1944,7 @@ snfx-online/
       media-batches.js        Shared bulk selection, queue/history and saved-policy controls
       social-insights.js      Social page navigation, reporting dashboard and Admin setup links
       social-reader.js        Authenticated feed reader and manual refresh controls
+      social-reader-today.js  Today edition history, preferences and controls
       social-reader-book-content.js Canonical rich chapter rendering and anchors
       social-reader-book-tools.js Book reader controls and annotation presentation
       social-reader-library.js Book library, collections and goal controls
@@ -2257,6 +2259,7 @@ snfx-online/
     reader-media.js           Feed settings, chapter/transcript validation, scoped media cache and TubeQR metadata controls
     reader-edition-schedule.js  Local-time edition schedule and timezone boundary controls
     reader-editions.js        Bound issue migration, scheduling, controls and ownership
+    reader-today-controls.js  Today issue state, preference revisions and cancellation
     social-reader-epub-rich.js Rich EPUB metadata, navigation, sanitization and archive controls
     social-reader-books-ui.js Book API fixture and optional headed rich reader acceptance
     social-runtime-honesty.js Concurrent user creation and unavailable Social data stay explicit
