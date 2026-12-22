@@ -10,6 +10,7 @@ const vm = require('node:vm');
 const { socialSchemaSection } = require('../migrate/socialSchema');
 const { parseFeed, parseOpml, exportOpml, fetchFeed, createReaderRouter } = require('../social/reader');
 const { parseEpub } = require('../social/readerEpub');
+const { readingContent, validPosition } = require('../social/readerContent');
 const { refreshDueFeeds } = require('../social/readerRefresh');
 const sessionGuard = require('../lib/sessionGuard');
 
@@ -37,6 +38,11 @@ function zip(entries) {
 }
 
 async function main() {
+  const unicodeContent = readingContent('A😀B\n\nAnother');
+  const unicodePosition = { paragraph_id: 'p0', offset: 1, content_revision: unicodeContent.revision };
+  assert.equal(validPosition(unicodePosition, unicodeContent), true);
+  assert.equal(validPosition({ ...unicodePosition, offset: 2 }, unicodeContent), false, 'offset may not split a surrogate pair');
+  assert.equal(validPosition({ ...unicodePosition, content_revision: 'stale' }, unicodeContent), false);
   const rss = parseFeed('<rss><channel><title>News</title><item><guid>one</guid><title>First</title><description><![CDATA[<p>Hello</p><script>bad()</script>]]></description><enclosure url="https://media.example/episode.mp3" type="audio/mpeg"/></item></channel></rss>', 'https://example.com/feed');
   assert.equal(rss.title, 'News');
   assert.equal(rss.entries[0].content, 'Hello');
@@ -121,6 +127,7 @@ async function main() {
   await db.exec(`CREATE FUNCTION uuid_generate_v4() RETURNS uuid LANGUAGE SQL AS 'SELECT gen_random_uuid()';
     CREATE TABLE social_users (id uuid PRIMARY KEY, session_username text NOT NULL);`);
   await db.exec(socialSchemaSection('READER'));
+  await db.exec(socialSchemaSection('READER'));
   const alice = '11111111-1111-4111-8111-111111111111';
   const bob = '22222222-2222-4222-8222-222222222222';
   await db.query('INSERT INTO social_users (id, session_username) VALUES ($1, $2), ($3, $4)', [alice, 'alice', bob, 'bob']);
@@ -190,6 +197,29 @@ async function main() {
     identity = null;
     assert.equal((await request('/feeds')).status, 401);
     identity = 'alice';
+    const defaults = await (await request('/preferences')).json();
+    assert.equal(defaults.revision, 0);
+    assert.equal(defaults.preferences.reading.theme, 'site');
+    const preferenceUpdate = await request('/preferences', 'PATCH',
+      { revision: 0, changes: { reading: { theme: 'eink', fontSize: 21 } } });
+    assert.equal(preferenceUpdate.status, 200);
+    const preferences = await preferenceUpdate.json();
+    assert.equal(preferences.revision, 1);
+    assert.equal(preferences.preferences.reading.theme, 'eink');
+    assert.equal(preferences.preferences.reading.fontSize, 21);
+    assert.equal(preferences.preferences.reading.mode, 'pages');
+    assert.equal((await request('/preferences', 'PATCH',
+      { revision: 0, changes: { reading: { mode: 'scroll' } } })).status, 409);
+    assert.equal((await request('/preferences', 'PATCH',
+      { revision: 1, changes: { reading: { fontSize: 999 } } })).status, 400);
+    assert.equal((await request('/preferences', 'PATCH',
+      { revision: 1, changes: { reading: { unsupported: true } } })).status, 400);
+    assert.equal((await request('/preferences', 'PATCH',
+      { revision: 1, changes: { reading: { mode: 'scroll' } } })).status, 200);
+    assert.equal((await (await request('/preferences')).json()).preferences.reading.theme, 'eink');
+    identity = 'bob';
+    assert.deepEqual(await (await request('/preferences')).json(), defaults);
+    identity = 'alice';
     assert.deepEqual((await (await request('/edition')).json()).entries, []);
     assert.equal((await request('/feeds', 'POST', { url: 'https://example.com/feed' }, false)).status, 403);
     const added = await request('/feeds', 'POST', { url: 'https://example.com/feed', folder: 'News' });
@@ -242,6 +272,9 @@ async function main() {
     const article = await (await request(`/entries/${entry.id}/full-text`, 'POST')).json();
     assert.match(article.content, /Hello from publisher/);
     assert.doesNotMatch(article.content, /Navigation|unsafe/);
+    assert.equal(article.reading_content.revision, readingContent(article.content).revision);
+    assert.equal(article.position, null);
+    assert.equal(article.position_stale, false);
     htmlBody = '<html><body><p>No article markup</p></body></html>';
     assert.equal((await request(`/entries/${entry.id}/full-text`, 'POST')).status, 422);
     htmlType = 'application/json';
@@ -281,6 +314,72 @@ async function main() {
     assert.equal((await (await request('/podcasts/queue')).json()).episodes[0].audio_position, 15);
     assert.equal((await (await request('/edition')).json()).entries.length, 1, 'empty editions are not frozen before a feed is added');
     await db.query(`INSERT INTO reader_entries (feed_id, entry_key, title) VALUES ($1, 'later', 'Later story')`, [feed.id]);
+    const batchItems = (await (await request('/entries')).json()).entries.map(({ id, revision }) => ({ id, revision }));
+    assert.equal(batchItems.length, 2);
+    const stale = batchItems.map(item => ({ ...item }));
+    stale[0].revision++;
+    assert.equal((await request('/entries/read-batch', 'POST', { entries: stale, read: true })).status, 409);
+    assert.ok((await (await request('/entries')).json()).entries.every(row => !row.is_read && row.revision === 0));
+    assert.equal((await request('/entries/read-batch', 'POST', { entries: [batchItems[0], batchItems[0]], read: true })).status, 400);
+    const batchResponse = await request('/entries/read-batch', 'POST', { entries: batchItems, read: true });
+    assert.equal(batchResponse.status, 200);
+    const batch = await batchResponse.json();
+    assert.equal(batch.entries.length, 2);
+    assert.ok(batch.entries.every(row => row.is_read && row.revision === 1 && !row.before.is_read));
+    const unchangedBatch = await (await request('/entries/read-batch', 'POST',
+      { entries: batch.entries.map(({ id, revision }) => ({ id, revision })), read: true })).json();
+    assert.ok(unchangedBatch.entries.every(row => row.revision === 1), 'no-op actions do not rewrite rows');
+    assert.deepEqual((await (await request('/entries/read-batch/undo', 'POST', { token: unchangedBatch.undo.token })).json()).entries, []);
+    identity = 'bob';
+    assert.equal((await request('/entries/read-batch/undo', 'POST', { token: batch.undo.token })).status, 404);
+    assert.equal((await request('/entries/read-batch', 'POST', { entries: batchItems, read: true })).status, 409);
+    identity = 'alice';
+    assert.equal((await request(`/entries/${entry.id}/state`, 'POST', { progress: 0.1, revision: 1 })).status, 200);
+    assert.equal((await request('/entries/read-batch/undo', 'POST', { token: batch.undo.token })).status, 409);
+    assert.ok((await (await request('/entries')).json()).entries.every(row => row.is_read), 'conflicting undo is atomic');
+    const currentBatch = (await (await request('/entries')).json()).entries.map(({ id, revision }) => ({ id, revision }));
+    const reset = await (await request('/entries/read-batch', 'POST', { entries: currentBatch, read: false })).json();
+    const batchRestored = await request('/entries/read-batch/undo', 'POST', { token: reset.undo.token });
+    assert.equal(batchRestored.status, 200);
+    assert.ok((await batchRestored.json()).entries.every(row => row.is_read));
+    assert.equal((await request('/entries/read-batch/undo', 'POST', { token: reset.undo.token })).status, 404);
+    await db.query("UPDATE reader_read_receipts SET expires_at = NOW() - INTERVAL '1 second' WHERE id = $1", [batch.undo.token]);
+    assert.equal((await request('/entries/read-batch/undo', 'POST', { token: batch.undo.token })).status, 404);
+    const afterUndo = (await (await request('/entries')).json()).entries.map(({ id, revision }) => ({ id, revision }));
+    assert.equal((await request('/entries/read-batch', 'POST', { entries: afterUndo, read: false })).status, 200);
+    const storyForPosition = (await (await request('/entries')).json()).entries.find(row => row.id === entry.id);
+    const storyPosition = { paragraph_id: storyForPosition.reading_content.paragraphs[0].id, offset: 1,
+      content_revision: storyForPosition.reading_content.revision };
+    const positioned = await request(`/entries/${entry.id}/state`, 'POST',
+      { revision: storyForPosition.revision, position: storyPosition, device: 'test device' });
+    assert.equal(positioned.status, 200);
+    const positionedStory = await positioned.json();
+    assert.deepEqual(positionedStory.position, storyPosition);
+    assert.equal(positionedStory.position_device, 'test device');
+    assert.equal((await request(`/entries/${entry.id}/state`, 'POST',
+      { revision: positionedStory.revision, position: { ...storyPosition, content_revision: 'stale' } })).status, 409);
+    assert.equal((await request(`/entries/${entry.id}/state`, 'POST',
+      { revision: positionedStory.revision, position: { ...storyPosition, offset: 99999 } })).status, 400);
+    htmlBody = '<article><p>A changed publisher article</p></article>';
+    const extracted = await (await request(`/entries/${entry.id}/full-text`, 'POST')).json();
+    assert.equal(extracted.content, 'A changed publisher article');
+    assert.equal(extracted.reading_content.revision, readingContent(extracted.content).revision);
+    assert.notEqual(extracted.reading_content.revision, storyPosition.content_revision);
+    assert.equal(extracted.revision, positionedStory.revision);
+    assert.equal(extracted.position, null);
+    assert.equal(extracted.position_stale, true);
+    for (const route of ['/entries', '/edition']) {
+      const current = (await (await request(route)).json()).entries.find(row => row.id === entry.id);
+      assert.equal(current.position, null);
+      assert.equal(current.position_stale, true);
+      assert.equal(current.reading_content.revision, extracted.reading_content.revision);
+    }
+    assert.equal((await request(`/entries/${entry.id}/state`, 'POST',
+      { revision: positionedStory.revision, position: storyPosition })).status, 409);
+    await db.query('UPDATE reader_entries SET full_content = $1 WHERE id = $2', [storyForPosition.full_content, entry.id]);
+    const restoredAnchor = (await (await request('/entries')).json()).entries.find(row => row.id === entry.id);
+    assert.deepEqual(restoredAnchor.position, storyPosition);
+    assert.equal(restoredAnchor.position_stale, false);
     const related = await (await request(`/entries/${entry.id}/related`, 'POST')).json();
     assert.equal(related.model, 'fixture-embedding');
     assert.equal(related.stories.length, 1);
@@ -353,6 +452,32 @@ async function main() {
     const progress = await (await request(`/books/${book.id}/progress`, 'POST', { chapter: 0, progress: 0.5, revision: 0 })).json();
     assert.equal(progress.revision, 1);
     assert.equal((await request(`/books/${book.id}/progress`, 'POST', { chapter: 0, progress: 0.8, revision: 0 })).status, 409);
+    const chapterContent = (await (await request(`/books/${book.id}`)).json()).chapters[0].reading_content;
+    const bookPosition = { paragraph_id: chapterContent.paragraphs[0].id, offset: 1, content_revision: chapterContent.revision };
+    const anchoredBook = await request(`/books/${book.id}/progress`, 'POST',
+      { chapter: 0, progress: 0.5, revision: 1, position: bookPosition, device: 'test device' });
+    assert.equal(anchoredBook.status, 200);
+    assert.deepEqual((await anchoredBook.json()).position, bookPosition);
+    let positionBook = await (await request(`/books/${book.id}`)).json();
+    assert.deepEqual(positionBook.position, bookPosition);
+    assert.equal(positionBook.position_stale, false);
+    await db.query('UPDATE reader_books SET reading_position = $2::jsonb WHERE id = $1',
+      [book.id, JSON.stringify({ ...bookPosition, offset: 99999 })]);
+    positionBook = await (await request(`/books/${book.id}`)).json();
+    assert.equal(positionBook.position, null);
+    assert.equal(positionBook.position_stale, true);
+    await db.query('UPDATE reader_books SET reading_position = $2::jsonb WHERE id = $1',
+      [book.id, JSON.stringify(bookPosition)]);
+    const changedChapters = parsedBook.chapters.map(chapter => ({ ...chapter, text: 'Changed book text' }));
+    await db.query('UPDATE reader_books SET chapters = $2::jsonb WHERE id = $1', [book.id, JSON.stringify(changedChapters)]);
+    positionBook = await (await request(`/books/${book.id}`)).json();
+    assert.equal(positionBook.position, null);
+    assert.equal(positionBook.position_stale, true);
+    assert.equal((await request(`/books/${book.id}/progress`, 'POST',
+      { chapter: 0, progress: 0.6, revision: 2, position: bookPosition })).status, 409);
+    await db.query('UPDATE reader_books SET chapters = $2::jsonb WHERE id = $1', [book.id, JSON.stringify(parsedBook.chapters)]);
+    assert.equal((await request(`/books/${book.id}/progress`, 'POST',
+      { chapter: 0, progress: 0.6, revision: 1, position: bookPosition })).status, 409);
     assert.equal((await request(`/books/${book.id}/notes`, 'POST', { chapter: 0, progress: 0.5, quote: 'not in book' })).status, 400);
     const note = await (await request(`/books/${book.id}/notes`, 'POST', { chapter: 0, progress: 0.5, quote: 'Hello book.' })).json();
     const retryId = '33333333-3333-4333-8333-333333333333';
