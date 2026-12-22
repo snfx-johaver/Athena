@@ -2259,6 +2259,7 @@ snfx-online/
     social-reader.js          Feed parsing, guarded fetch and per-user persistence controls
     social-reader-articles.js Rich article anchors, annotations, policies and saved URLs
     social-reader-articles-ui.js Article API fixture and optional headed Reader acceptance
+    social-reader-host-ui.js  Reader host fixture and optional headed floating-controls acceptance
     reader-discovery.js       Feed discovery, public-network guard and preview controls
     reader-search.js          Indexed entry search, saved views and folder transactions
     reader-ai.js              Optional AI citations, ownership, grouping and worker controls

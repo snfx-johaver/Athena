@@ -154,6 +154,36 @@
           <div class="reader-edition-sheet-header"><h4 id="reader-sheet-title">Edition sections</h4>
             <button type="button" data-close-edition-sheet aria-label="Close section picker">Close</button></div>
           <div data-edition-sheet-choices></div></dialog></div></div>`;
+    const frame = host.querySelector('.reader-frame');
+    const mobileHost = root.matchMedia?.('(max-width: 760px)');
+    function syncMobileHostOffset() {
+      if ((mobileHost && !mobileHost.matches) || !document.body.classList.contains('reader-mobile-visible') || !frame.offsetHeight) return;
+      const bounds = frame.getBoundingClientRect();
+      const scale = bounds.height / frame.offsetHeight;
+      if (!scale) return;
+      const viewportBottom = root.visualViewport
+        ? root.visualViewport.offsetTop + root.visualViewport.height : root.innerHeight;
+      const belowViewport = Math.max(0, Math.min(bounds.height, bounds.bottom - viewportBottom));
+      const dockTop = ['.frost-orb', '.frost-orb-label', '#nav .nav-controls']
+        .map(selector => document.querySelector(selector)?.getBoundingClientRect())
+        .filter(rect => rect && rect.height > 0).reduce((top, rect) => Math.min(top, rect.top), viewportBottom);
+      host.style.setProperty('--reader-viewport-offset', `${belowViewport / scale}px`);
+      host.style.setProperty('--reader-dock-clearance', `${Math.max(0, viewportBottom - dockTop + 8) / scale}px`);
+    }
+    const mobileHostObserver = root.IntersectionObserver && new root.IntersectionObserver(entries => {
+      document.body.classList.toggle('reader-mobile-visible', entries[0].isIntersecting);
+      syncMobileHostOffset();
+    });
+    mobileHostObserver?.observe(frame);
+    const mobileDockObserver = root.ResizeObserver ? new root.ResizeObserver(syncMobileHostOffset) : null;
+    for (const selector of ['.frost-orb', '.frost-orb-label', '#nav .nav-controls']) {
+      const control = document.querySelector(selector);
+      if (control) mobileDockObserver?.observe(control);
+    }
+    root.addEventListener?.('scroll', syncMobileHostOffset, { passive: true, signal: listeners.signal });
+    root.addEventListener?.('resize', syncMobileHostOffset, { passive: true, signal: listeners.signal });
+    root.visualViewport?.addEventListener('resize', syncMobileHostOffset, { passive: true, signal: listeners.signal });
+    root.visualViewport?.addEventListener('scroll', syncMobileHostOffset, { passive: true, signal: listeners.signal });
     const el = selector => host.querySelector(selector);
     function invalidateDictionary() {
       dictionaryGeneration++;
@@ -2808,7 +2838,7 @@
     player.addEventListener('error', () => {
       if (playing && !listeners.signal.aborted) el('[data-status]').textContent = 'Podcast playback failed.';
     }, { signal: listeners.signal });
-    mounted = { host, stop() { invalidateDictionary(); if (view === 'today' && today.snapshot) today.remember(); today.stop(); watch?.destroy(); stopSpeech(); music?.stop(); player.pause(); releasePodcastResources(); flow?.destroy(); root.SNFXReaderStory?.clear(); root.SNFXReaderBookContent.clearHighlights(); bookLibrary.destroy(); resizeObserver?.disconnect(); clearPreview(); root.clearTimeout(wheelTimer); root.clearInterval?.(todayTimer); listeners.abort(); host.replaceChildren(); } };
+    mounted = { host, stop() { invalidateDictionary(); if (view === 'today' && today.snapshot) today.remember(); today.stop(); watch?.destroy(); stopSpeech(); music?.stop(); player.pause(); releasePodcastResources(); flow?.destroy(); root.SNFXReaderStory?.clear(); root.SNFXReaderBookContent.clearHighlights(); bookLibrary.destroy(); resizeObserver?.disconnect(); mobileHostObserver?.disconnect(); mobileDockObserver?.disconnect(); document.body.classList.remove('reader-mobile-visible'); host.style.removeProperty('--reader-viewport-offset'); host.style.removeProperty('--reader-dock-clearance'); clearPreview(); root.clearTimeout(wheelTimer); root.clearInterval?.(todayTimer); listeners.abort(); host.replaceChildren(); } };
     void act(load);
   }
   root.SNFXSocialReader = { mount, stop() { mounted?.stop(); mounted = null; } };
