@@ -28,6 +28,8 @@ headlines** returns to the edition page. When the server supplies edition and
 revision-safe batch-read support, the end page can mark remaining stories read
 and undo that operation; conflicting changes are reported. The phone map is
 noninteractive: use the modal section picker above it or the five view tabs below it.
+On phones, search is available in Feeds and Read later rather than occupying
+the Today reading stage.
 Horizontal touch/pen gestures and trackpad input turn edition pages without
 taking over vertical scrolling or text selection. Keyboard shortcuts work while
 the Reader content has focus, rather than while a control is being edited.

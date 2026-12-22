@@ -288,6 +288,7 @@
   .reader-stage { padding: 20px; }
   .reader-layout.reader-beside { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(120px, 30%) minmax(0, 1fr); }
   .reader-bar { flex-wrap: wrap; }
+  .reader-stage:has([data-edition-bar]:not([hidden])) > [data-search] { display: none; }
   .reader-list, .reader-list:has(.reader-cover) { height: 100%; min-height: 280px; grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
   .reader-cover { grid-row: auto; }
   .reader-headline strong { font-size: clamp(1.6rem, 6vw, 2.1rem); }

@@ -21,17 +21,21 @@ async function main() {
     const markup = `<h2>Heading</h2><p>First <em>😀highlight</em><br>line
       <a href="https://publisher.example/related">Related story</a></p><pre>\n\npre text</pre>
       ${Array.from({ length: 60 }, () => '<p>Long readable passage for measured pagination.</p>').join('')}`;
-    const feed = parseFeed(JSON.stringify({ version: 'https://jsonfeed.org/version/1.1', title: 'Source',
+    const feed = parseFeed(JSON.stringify({ version: 'https://jsonfeed.org/version/1.1', title: 'Synthetic Science Journal',
       items: [{ id: 'one', title: 'Article fixture', url: 'https://publisher.example/article', content_html: markup,
         date_published: '2025-02-01T00:00:00Z' },
       { id: 'two', title: 'Next fixture', url: 'https://publisher.example/next', content_text: 'Next body',
-        date_published: '2025-01-01T00:00:00Z' }] }), feedUrl);
+        date_published: '2025-01-01T00:00:00Z' },
+      { id: 'long', title: 'The long road from a promising laboratory result to a treatment that actually helps patients: a conversation about evidence, uncertainty and the next generation of clinical trials',
+        url: 'https://publisher.example/long', content_text: 'A synthetic report.',
+        date_published: '2024-12-01T00:00:00Z' }] }), feedUrl);
     await saveFeed(pool, user, { ...feed, url: feedUrl });
     const app = express();
     app.use(express.json({ limit: '5mb' }));
     app.get('/fixture', (_req, res) => res.type('html').send(`<!doctype html><html data-theme="light"><head>
       <meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/ui/styles/tokens.css">
-      <link rel="stylesheet" href="/ui/styles/base.css"><link rel="stylesheet" href="/css/social-reader.css">
+      <link rel="stylesheet" href="/ui/styles/base.css"><link rel="stylesheet" href="/css/style.css">
+      <link rel="stylesheet" href="/css/social-reader.css"><link rel="stylesheet" href="/css/social-reader-today.css">
       <link rel="stylesheet" href="/css/social-reader-books.css"></head><body><main id="reader"></main>
       <script>window.SNFXAccountScope='fixture';window.snfxRefreshCsrfToken=async()=> 'fixture';</script>
       <script src="/js/reader-media.js"></script><script src="/js/social-reader-edition.js"></script>
@@ -212,11 +216,42 @@ async function main() {
       assert.equal((await (await failedSave).json()).state, 'failed');
       await page.locator('[data-status]').filter({ hasText: /article|extract/i }).waitFor();
       await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator('.reader-mobile-tabs [data-view="today"]').click();
+      await page.waitForFunction(() => document.querySelector('[data-heading]')?.textContent === 'Today'
+        && document.querySelector('[data-entries] [data-entry]'));
+      assert.equal(await page.locator('[data-search]').isVisible(), false,
+        'Phone Today must reserve the reading stage; corpus search remains in Feeds');
+      let longHeadlineVisible = false;
+      for (let index = 0; index < 10; index++) {
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const headline = await page.locator('[data-entries]').evaluate(entries => {
+          const title = [...entries.querySelectorAll('strong')].find(node => node.textContent.startsWith('The long road'));
+          if (!title) return null;
+          const range = document.createRange();
+          range.selectNodeContents(title);
+          const text = range.getBoundingClientRect();
+          const stage = document.querySelector('[data-reading]').getBoundingClientRect();
+          return { top: text.top, bottom: text.bottom, left: text.left, right: text.right,
+            stageTop: stage.top, stageBottom: stage.bottom, stageLeft: stage.left, stageRight: stage.right };
+        });
+        if (headline) {
+          assert.ok(headline.top >= headline.stageTop - 2 && headline.bottom <= headline.stageBottom + 2
+            && headline.left >= headline.stageLeft - 2 && headline.right <= headline.stageRight + 2,
+          `Phone Today must leave room for the complete headline: ${JSON.stringify(headline)}`);
+          longHeadlineVisible = true;
+        }
+        const advance = page.locator('[data-edition-bar] [data-position-step="1"]');
+        if (await advance.isDisabled()) break;
+        await advance.evaluate(button => button.click());
+      }
+      assert.equal(longHeadlineVisible, true, 'The geometry check must encounter the long edition headline');
       await db.query('UPDATE reader_entries SET progress = 0, reading_position = NULL WHERE id = $1', [article.id]);
       await db.query(`INSERT INTO reader_entries (feed_id, entry_key, title, content, published_at)
         SELECT $1, 'touch-' || i, 'Touch fixture ' || i, 'Fixture text', '2024-01-01'::timestamptz - i * interval '1 day'
         FROM generate_series(1, 8) AS i`, [article.feed_id]);
       await page.locator('.reader-mobile-tabs [data-view="all"]').click();
+      assert.equal(await page.locator('[data-search]').isVisible(), true,
+        'Phone Feeds must retain working corpus search');
       const firstRow = page.locator('[data-entries] [data-entry]').first();
       await firstRow.waitFor();
       const pane = await page.locator('[data-reading]').evaluate(element => {
