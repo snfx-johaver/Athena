@@ -2245,6 +2245,7 @@ snfx-online/
     social-insights-http.js   Isolated actual-router auth, credential storage and masking controls
     social-reader.js          Feed parsing, guarded fetch and per-user persistence controls
     reader-edition-schedule.js  Local-time edition schedule and timezone boundary controls
+    reader-editions.js        Bound issue migration, scheduling, controls and ownership
     social-runtime-honesty.js Concurrent user creation and unavailable Social data stay explicit
     social-reconcile.js       Boot reconciler behaviour
     frost-markdown-dos.js     Markdown renderer DoS guards

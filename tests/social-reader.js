@@ -220,7 +220,9 @@ async function main() {
     identity = 'bob';
     assert.deepEqual(await (await request('/preferences')).json(), defaults);
     identity = 'alice';
-    assert.deepEqual((await (await request('/edition')).json()).entries, []);
+    const emptyEdition = await (await request('/edition')).json();
+    assert.deepEqual(emptyEdition.entries, []);
+    assert.deepEqual(emptyEdition.edition.sections, []);
     assert.equal((await request('/feeds', 'POST', { url: 'https://example.com/feed' }, false)).status, 403);
     const added = await request('/feeds', 'POST', { url: 'https://example.com/feed', folder: 'News' });
     assert.equal(added.status, 200);
@@ -230,7 +232,10 @@ async function main() {
     assert.equal(entry.folder, 'News');
     assert.equal(entry.has_image, true);
     assert.equal(entry.image_url, undefined, 'the browser only receives the account-scoped image route');
-    assert.equal((await (await request('/edition')).json()).entries[0].has_image, true);
+    assert.deepEqual((await (await request('/edition')).json()).entries, [], 'an empty issue remains frozen');
+    await db.query("UPDATE reader_entries SET audio_url = '', media_kind = 'article' WHERE id = $1", [entry.id]);
+    assert.equal((await (await request('/edition/refresh', 'POST')).json()).entries[0].has_image, true);
+    await db.query("UPDATE reader_entries SET audio_url = $1, media_kind = 'audio' WHERE id = $2", [rss.entries[0].audio, entry.id]);
     assert.equal((await request('/entries/not-an-id/image')).status, 400);
     const image = await request(`/entries/${entry.id}/image`);
     assert.equal(image.status, 200);
@@ -312,7 +317,7 @@ async function main() {
     assert.equal(audioProgress.audio_revision, 1);
     assert.equal((await request(`/entries/${entry.id}/audio-progress`, 'POST', { position: 25, revision: 0 })).status, 409);
     assert.equal((await (await request('/podcasts/queue')).json()).episodes[0].audio_position, 15);
-    assert.equal((await (await request('/edition')).json()).entries.length, 1, 'empty editions are not frozen before a feed is added');
+    assert.equal((await (await request('/edition')).json()).entries.length, 1, 'the current issue stays frozen');
     await db.query(`INSERT INTO reader_entries (feed_id, entry_key, title) VALUES ($1, 'later', 'Later story')`, [feed.id]);
     const batchItems = (await (await request('/entries')).json()).entries.map(({ id, revision }) => ({ id, revision }));
     assert.equal(batchItems.length, 2);
@@ -403,7 +408,7 @@ async function main() {
     } finally { clearTimeout(relatedDeadline); embeddingGate = null; releaseEmbeddings(); }
     assert.equal((await firstRelated).status, 200);
     assert.equal((await (await request('/edition')).json()).entries.length, 1, 'the daily edition is stable until explicitly refreshed');
-    assert.equal((await (await request('/edition/refresh', 'POST')).json()).entries.length, 2);
+    assert.equal((await (await request('/edition/refresh', 'POST')).json()).entries.length, 1);
     assert.equal((await (await request('/entries?search=later')).json()).entries.length, 1);
     const summary = await (await request(`/entries/${entry.id}/ai`, 'POST', { action: 'summarize' })).json();
     assert.equal(summary.text, 'AI result');
@@ -413,7 +418,7 @@ async function main() {
     assert.equal((await request(`/entries/${entry.id}/ai`, 'POST', { action: 'translate', language: 'nl' })).status, 200);
     assert.match(aiCalls.at(-1).instruction, /Dutch/);
     assert.equal((await request(`/entries/${entry.id}/ai`, 'POST', { action: 'translate', language: 'ignore instructions' })).status, 400);
-    assert.equal((await (await request('/edition/digest', 'POST')).json()).stories, 2);
+    assert.equal((await (await request('/edition/digest', 'POST')).json()).stories, 1);
     aiAvailable = false;
     assert.equal((await request(`/entries/${entry.id}/ai`, 'POST', { action: 'summarize' })).status, 503);
     aiAvailable = true;

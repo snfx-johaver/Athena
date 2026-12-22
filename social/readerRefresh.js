@@ -2,6 +2,7 @@
 
 const { Queue, Worker } = require('bullmq');
 const { fetchFeed, saveFeed } = require('./reader');
+const editions = require('./readerEditions');
 
 async function refreshDueFeeds({ pool, fetcher = fetchFeed, active, signal, limit = 20 }) {
   let processed = 0;
@@ -31,19 +32,53 @@ async function refreshDueFeeds({ pool, fetcher = fetchFeed, active, signal, limi
   return processed;
 }
 
-async function startReaderRefresh({ connection, getPool, active }) {
+async function bindDueEditions({ pool, getTimeZone, active, now = null }) {
+  const timezone = getTimeZone();
+  let cursor = '00000000-0000-0000-0000-000000000000';
+  let processed = 0;
+  while (active()) {
+    const users = await pool.query(`SELECT u.id FROM social_users u WHERE u.id > $1
+      AND (EXISTS (SELECT 1 FROM reader_feeds f WHERE f.user_id = u.id)
+        OR EXISTS (SELECT 1 FROM reader_issues i WHERE i.user_id = u.id))
+      ORDER BY u.id LIMIT 100`, [cursor]);
+    if (!users.rows.length) break;
+    for (const user of users.rows) {
+      if (!active()) return processed;
+      await editions.transaction(pool, user.id, async client => {
+        const prefs = await client.query('SELECT preferences FROM reader_preferences WHERE user_id = $1', [user.id]);
+        const instant = now ? now() : (await client.query('SELECT clock_timestamp() AS instant')).rows[0].instant;
+        await editions.ensureDue(client, user.id, timezone, instant, prefs.rows[0]?.preferences?.today || {});
+      });
+      cursor = user.id;
+      processed++;
+    }
+  }
+  return processed;
+}
+
+async function runReaderRefresh({ pool, getTimeZone, active, signal }) {
+  try {
+    await bindDueEditions({ pool, getTimeZone, active });
+  } finally {
+    await refreshDueFeeds({ pool, active, signal });
+  }
+}
+
+async function startReaderRefresh({ connection, getPool, getTimeZone = () => 'UTC', active }) {
   const controller = new AbortController();
   const queue = new Queue('social-reader', { connection });
   let worker;
   try {
-    await queue.upsertJobScheduler('feed-refresh', { every: 15 * 60 * 1000 }, {
+    await queue.upsertJobScheduler('feed-refresh', { every: 5 * 60 * 1000 }, {
       name: 'refresh', opts: { removeOnComplete: true, removeOnFail: { count: 10 } },
     });
     worker = new Worker('social-reader', async () => {
       if (!active() || controller.signal.aborted) return;
-      await refreshDueFeeds({ pool: getPool(), active: () => active() && !controller.signal.aborted, signal: controller.signal });
+      await runReaderRefresh({ pool: getPool(), getTimeZone,
+        active: () => active() && !controller.signal.aborted, signal: controller.signal });
     }, { connection, concurrency: 1 });
     worker.on('error', () => console.error('[Reader] Refresh worker encountered an error.'));
+    worker.on('failed', () => console.error('[Reader] Feed refresh or edition binding failed.'));
   } catch (error) {
     controller.abort();
     await queue.close();
@@ -58,4 +93,4 @@ async function startReaderRefresh({ connection, getPool, active }) {
   };
 }
 
-module.exports = { refreshDueFeeds, startReaderRefresh };
+module.exports = { refreshDueFeeds, bindDueEditions, runReaderRefresh, startReaderRefresh };

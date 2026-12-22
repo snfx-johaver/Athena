@@ -11,6 +11,10 @@ const due = (instant, zone = 'Europe/Amsterdam', opts = options, current = state
 assert.equal(due('2026-03-28T04:59:59Z'), null);
 assert.deepEqual(due('2026-03-28T05:00:00Z'), { date: '2026-03-28', kind: 'weekend' });
 assert.deepEqual(due('2026-03-29T04:00:00Z'), { date: '2026-03-29', kind: 'morning' });
+assert.deepEqual(due('2026-10-25T05:00:00Z'), { date: '2026-10-25', kind: 'morning' });
+assert.equal(due('2026-12-21T18:30:00Z', 'Asia/Kolkata'), null);
+assert.deepEqual(due('2026-12-22T00:30:00Z', 'Asia/Kolkata'),
+  { date: '2026-12-22', kind: 'morning' });
 assert.equal(due('2026-03-29T14:59:59Z', undefined, options,
   { hasMorning: true, hasEvening: false, newCount: 3 }), null);
 assert.equal(due('2026-03-29T15:00:00Z', undefined, options,
