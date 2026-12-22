@@ -3,6 +3,7 @@
 const { Queue, Worker } = require('bullmq');
 const { fetchFeed, saveFeed } = require('./reader');
 const editions = require('./readerEditions');
+const { sweepStalePodcasts } = require('./readerPodcast');
 
 async function refreshDueFeeds({ pool, fetcher = fetchFeed, active, signal, limit = 20 }) {
   let processed = 0;
@@ -60,7 +61,8 @@ async function runReaderRefresh({ pool, getTimeZone, active, signal }) {
   try {
     await bindDueEditions({ pool, getTimeZone, active });
   } finally {
-    await refreshDueFeeds({ pool, active, signal });
+    try { await sweepStalePodcasts({ pool, active }); }
+    finally { await refreshDueFeeds({ pool, active, signal }); }
   }
 }
 

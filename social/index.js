@@ -8,7 +8,7 @@
  */
 
 const { router, getProviders, loadSocialSettings, configureEmbeddingIntegrations, configureReaderAi,
-  configureReaderRefreshStatus, configureReaderTimeZone, getReaderTimeZone } = require('./router');
+  configureReaderRefreshStatus, configureReaderTimeZone, configureReaderTubeQrReadiness, getReaderTimeZone } = require('./router');
 const { getPool, migrate, getOrCreateSocialUser } = require('./db');
 const { startWorker, setWsEmitter, getRedisConfig, close, setActivityGuard } = require('./queue');
 const { runStartupReconcile } = require('./reconcile');
@@ -114,4 +114,4 @@ async function stop() {
 }
 
 module.exports = { router, install, init, stop, configureActivity, configureEmbeddingIntegrations,
-  configureReaderAi, configureReaderTimeZone };
+  configureReaderAi, configureReaderTimeZone, configureReaderTubeQrReadiness };

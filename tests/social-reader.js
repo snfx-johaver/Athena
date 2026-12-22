@@ -8,10 +8,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { socialSchemaSection } = require('../migrate/socialSchema');
-const { parseFeed, parseOpml, exportOpml, fetchFeed, createReaderRouter } = require('../social/reader');
+const { parseFeed, parseOpml, exportOpml, fetchFeed, saveFeed, createReaderRouter } = require('../social/reader');
+const { tubeQrReadiness } = require('../social/readerMedia');
 const { parseEpub } = require('../social/readerEpub');
 const { readingContent, validPosition } = require('../social/readerContent');
-const { refreshDueFeeds } = require('../social/readerRefresh');
+const { refreshDueFeeds, runReaderRefresh } = require('../social/readerRefresh');
 const sessionGuard = require('../lib/sessionGuard');
 
 function zip(entries) {
@@ -157,6 +158,7 @@ async function main() {
     next();
   });
   app.use('/social/api/reader', createReaderRouter({ getPool: () => pool, getUser: async session => ({ id: session.username === 'alice' ? alice : bob }),
+    getTubeQrReadiness: () => tubeQrReadiness(() => false, () => { throw new Error('disabled module initialized'); }),
     fetcher: async url => { lastFeedUrl = url; return { url: 'https://example.com/feed', ...rss }; }, getAi: () => aiAvailable ? ai : null,
     getEmbeddings: () => embeddingsAvailable ? { model: 'fixture-embedding',
       embed: async input => {
@@ -164,6 +166,13 @@ async function main() {
         return embeddingInvalid ? [0, 0] : input.startsWith('First') ? [1, 0] : [0.8, 0.6];
       } } : null,
     resourceOpener: async (url, options) => {
+      if (url === 'https://podcast.example/feed') return {
+        response: new Response('<rss xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><item><guid>newer</guid><enclosure url="https://podcast.example/new.mp3" type="audio/mpeg"/><podcast:transcript url="https://podcast.example/transcript" type="text/vtt"/></item></channel></rss>'),
+        close: async () => {},
+      };
+      if (url === 'https://podcast.example/transcript') return {
+        response: new Response('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello world\n'), close: async () => {},
+      };
       if (options.headers.Accept.includes('image/jpeg')) {
         assert.equal(url, 'https://images.example/picture.png');
         imageRequests++;
@@ -546,6 +555,174 @@ async function main() {
     assert.equal((await request('/feeds', 'POST', { youtubeChannel: 'UC' + 'a'.repeat(22), url: 'http://example.com' })).status, 400);
     assert.equal((await request('/feeds', 'POST', { youtubeChannel: 'UC' + 'a'.repeat(22) })).status, 200);
     assert.equal(lastFeedUrl, 'https://www.youtube.com/feeds/videos.xml?channel_id=UC' + 'a'.repeat(22));
+    await db.query("UPDATE reader_entries SET podcast_state = 'library' WHERE podcast_state = 'new'");
+
+    const prefsBefore = await (await request('/preferences')).json();
+    assert.equal(prefsBefore.preferences.listen.auto_download_limit, 3);
+    assert.equal(prefsBefore.preferences.books.annual_goal, 0);
+    const prefResult = await request('/preferences', 'PATCH', { revision: prefsBefore.revision,
+      changes: { listen: { voice_boost: true }, books: { annual_goal: 12 } } });
+    const prefSaved = await prefResult.json();
+    assert.equal(prefResult.status, 200);
+    assert.equal(prefSaved.preferences.listen.voice_boost, true);
+    assert.equal(prefSaved.preferences.reading.theme, 'eink');
+    assert.equal(prefSaved.preferences.books.annual_goal, 12);
+    assert.equal((await request('/preferences', 'PATCH', { revision: prefsBefore.revision,
+      changes: { listen: { trim_silence: true } } })).status, 409);
+    for (const changes of [{ listen: { auto_download_limit: 4 } }, { listen: { voice_boost: 'on' } },
+      { books: { annual_goal: 10001 } }, { listen: { unknown: true } }, { unknown: {} }]) {
+      assert.equal((await request('/preferences', 'PATCH', { revision: prefSaved.revision, changes })).status, 400);
+    }
+
+    const podcast = { url: 'https://podcast.example/feed', title: 'Same title', kind: 'podcast', entries: [] };
+    const showId = await saveFeed(pool, alice, podcast);
+    assert.deepEqual((await (await request('/media/watch/download-readiness')).json()).videoDownload,
+      { available: false, reason: 'TinyTubeQR is disabled.' });
+    assert.equal((await request(`/media/shows/${showId}/settings`, 'PUT', { arrival: 'up_next', play_order: 'oldest' })).status, 200);
+    const makeEpisode = (key, published) => parseFeed(`<rss><channel><title>Same title</title><item>
+      <guid>${key}</guid><title>${key}</title><description>content ${key}</description><pubDate>${published}</pubDate>
+      <enclosure url="https://podcast.example/${key === 'newer' ? 'new' : key}.mp3" type="audio/mpeg"/>
+      </item></channel></rss>`, podcast.url).entries[0];
+    const initialShow = { ...podcast, url: 'https://initial.example/feed',
+      entries: [makeEpisode('backlog-old', '2020-01-01T00:00:00Z'), makeEpisode('backlog-new', '2025-01-01T00:00:00Z')] };
+    const initialId = await saveFeed(pool, alice, initialShow);
+    let initialEntries = (await (await request('/entries')).json()).entries.filter(item => item.feed_id === initialId);
+    assert.equal(initialEntries.find(item => item.title === 'backlog-old').podcast_state, 'library');
+    assert.equal(initialEntries.find(item => item.title === 'backlog-new').podcast_state, 'new');
+    const initialNewest = initialEntries.find(item => item.title === 'backlog-new');
+    assert.equal((await request(`/podcasts/episodes/${initialNewest.id}/state`, 'PUT', { state: 'library' })).status, 200);
+    initialShow.entries.push(makeEpisode('later-arrival', '2025-02-01T00:00:00Z'));
+    await saveFeed(pool, alice, initialShow, { feedId: initialId });
+    initialEntries = (await (await request('/entries')).json()).entries.filter(item => item.feed_id === initialId);
+    assert.equal(initialEntries.find(item => item.title === 'backlog-new').podcast_state, 'library');
+    assert.equal(initialEntries.find(item => item.title === 'later-arrival').podcast_state, 'new');
+    assert.equal((await request(`/feeds/${initialId}`, 'DELETE')).status, 200);
+    podcast.entries = [makeEpisode('newer', '2026-02-02T00:00:00Z'), makeEpisode('older', '2026-01-01T00:00:00Z')];
+    await saveFeed(pool, alice, podcast, { feedId: showId });
+    let queue = await (await request('/podcasts/queue')).json();
+    assert.deepEqual(queue.episodes.map(item => item.title), ['older', 'newer']);
+    assert.equal(queue.episodes[0].feed_id, showId);
+    assert.ok(queue.episodes[0].published_at && queue.episodes[0].created_at);
+    assert.equal(queue.episodes[0].media_kind, 'audio');
+    assert.equal(queue.episodes[0].content, 'content older');
+    assert.equal(Object.hasOwn(queue.episodes[0], 'audio_url'), false);
+    const [older, newer] = queue.episodes;
+    assert.equal((await (await request(`/media/episodes/${newer.id}/metadata`)).json()).transcriptAvailable, true);
+    assert.equal((await (await request(`/media/episodes/${newer.id}/transcript`)).json()).segments[0].text, 'Hello world');
+    assert.equal((await request(`/entries/${newer.id}/audio-progress`, 'POST', { position: 13, revision: 0 })).status, 200);
+    await db.query("UPDATE reader_podcast_queue SET added_at = '2020-01-01' WHERE entry_id = $1", [older.id]);
+    await db.query("UPDATE reader_podcast_queue SET added_at = '2020-01-02' WHERE entry_id = $1", [newer.id]);
+    await db.exec('ALTER TABLE reader_podcast_queue DROP COLUMN position');
+    await db.exec(socialSchemaSection('READER'));
+    queue = await (await request('/podcasts/queue')).json();
+    assert.deepEqual(queue.episodes.map(item => item.title), ['older', 'newer']);
+    assert.equal(queue.episodes[1].audio_position, 13);
+    assert.equal((await request('/podcasts/queue', 'PUT', { revision: queue.revision, ids: [newer.id, older.id] })).status, 200);
+    assert.equal((await request('/podcasts/queue', 'PUT', { revision: queue.revision, ids: [older.id, newer.id] })).status, 409);
+    queue = await (await request('/podcasts/queue')).json();
+    assert.deepEqual(queue.episodes.map(item => item.id), [newer.id, older.id]);
+    assert.equal((await request('/podcasts/queue', 'PUT', { revision: queue.revision, ids: [newer.id] })).status, 409);
+    const played = await (await request(`/podcasts/episodes/${newer.id}/state`, 'PUT', { state: 'played' })).json();
+    assert.equal(played.is_read, true);
+    assert.ok(played.read_at);
+    assert.equal(played.revision, 1);
+    assert.equal(played.audio_position, 13);
+    await saveFeed(pool, alice, podcast, { feedId: showId });
+    await db.exec(socialSchemaSection('READER'));
+    assert.equal((await (await request('/podcasts/queue')).json()).episodes.length, 1);
+    const episodeRows = (await (await request('/entries')).json()).entries;
+    assert.equal(episodeRows.find(item => item.id === newer.id).podcast_state, 'played');
+    assert.equal(episodeRows.find(item => item.id === newer.id).audio_position, 13);
+    assert.equal(episodeRows.find(item => item.id === newer.id).audio_url, `/social/api/reader/entries/${newer.id}/audio`);
+    assert.equal((await request(`/media/shows/${showId}/settings`, 'PUT', { play_order: 'newest' })).status, 200);
+    podcast.entries.push(makeEpisode('batch-old', '2026-03-01T00:00:00Z'), makeEpisode('batch-new', '2026-03-02T00:00:00Z'));
+    await saveFeed(pool, alice, podcast, { feedId: showId });
+    queue = await (await request('/podcasts/queue')).json();
+    assert.deepEqual(queue.episodes.map(item => item.title), ['older', 'batch-new', 'batch-old']);
+    const batchNew = queue.episodes[1];
+    assert.equal((await request(`/podcasts/episodes/${batchNew.id}/state`, 'PUT', { state: 'skipped' })).status, 200);
+    await saveFeed(pool, alice, podcast, { feedId: showId });
+    assert.equal((await (await request('/entries')).json()).entries.find(item => item.id === batchNew.id).podcast_state, 'skipped');
+    assert.equal((await request(`/media/shows/${showId}/settings`, 'PUT', { arrival: 'new' })).status, 200);
+    podcast.entries.push(makeEpisode('fresh', '2026-02-03T00:00:00Z'), makeEpisode('expired', '2026-02-04T00:00:00Z'));
+    await saveFeed(pool, alice, podcast, { feedId: showId });
+    let fresh = (await (await request('/podcasts/new')).json()).episodes;
+    assert.equal(fresh.length, 2);
+    const expired = fresh.find(item => item.title === 'expired');
+    const freshId = fresh.find(item => item.title === 'fresh').id;
+    assert.equal((await request('/podcasts/queue', 'POST', { id: freshId })).status, 200);
+    assert.equal((await (await request('/podcasts/new')).json()).episodes.some(item => item.id === freshId), false);
+    assert.equal((await request(`/podcasts/queue/${freshId}`, 'DELETE')).status, 200);
+    assert.equal((await (await request('/entries')).json()).entries.find(item => item.id === freshId).podcast_state, 'library');
+    assert.equal((await request(`/podcasts/episodes/${freshId}/state`, 'PUT', { state: 'new' })).status, 200);
+    assert.equal((await request('/podcasts/queue', 'POST', { id: freshId })).status, 200);
+    const beforeRemove = (await (await request('/podcasts/queue')).json()).revision;
+    assert.equal((await request(`/podcasts/episodes/${freshId}/state`, 'PUT', { state: 'library' })).status, 200);
+    queue = await (await request('/podcasts/queue')).json();
+    assert.equal(queue.episodes.some(item => item.id === freshId), false);
+    assert.equal(queue.revision, beforeRemove + 1);
+    assert.equal((await request('/podcasts/queue', 'POST', { id: freshId })).status, 200);
+    assert.equal((await request(`/podcasts/episodes/${freshId}/state`, 'PUT', { state: 'new' })).status, 200);
+    assert.equal((await (await request('/podcasts/queue')).json()).episodes.some(item => item.id === freshId), false);
+    assert.equal((await (await request('/podcasts/new')).json()).episodes.some(item => item.id === freshId), true);
+    await db.query("UPDATE reader_entries SET created_at = NOW() - INTERVAL '14 days 1 minute' WHERE id = $1", [expired.id]);
+    await db.query("UPDATE reader_entries SET created_at = NOW() - INTERVAL '13 days 23 hours 59 minutes' WHERE id = $1", [freshId]);
+    assert.deepEqual((await (await request('/podcasts/new')).json()).episodes.map(item => item.id), [freshId]);
+    await runReaderRefresh({ pool, getTimeZone: () => 'UTC', active: () => true });
+    const sweepSummary = (await (await request('/podcasts/new/sweep')).json()).last_sweep;
+    assert.equal(sweepSummary.swept, 1);
+    assert.ok(sweepSummary.undo.token);
+    assert.equal((await (await request('/entries')).json()).entries.find(item => item.id === expired.id).podcast_state, 'library');
+    identity = 'bob';
+    assert.equal((await request('/podcasts/new/sweep/undo', 'POST', { token: sweepSummary.undo.token })).status, 404);
+    identity = 'alice';
+    assert.equal((await (await request('/podcasts/new/sweep/undo', 'POST', { token: sweepSummary.undo.token })).json()).restored, 1);
+    assert.equal((await request('/podcasts/new/sweep/undo', 'POST', { token: sweepSummary.undo.token })).status, 404);
+    assert.equal((await (await request('/podcasts/new/sweep')).json()).last_sweep.undo, null);
+    assert.equal((await (await request('/podcasts/new')).json()).episodes.some(item => item.id === expired.id), true);
+    await runReaderRefresh({ pool, getTimeZone: () => 'UTC', active: () => true });
+    assert.equal((await (await request('/podcasts/new')).json()).episodes.some(item => item.id === expired.id), true);
+    assert.equal((await request(`/podcasts/episodes/${expired.id}/state`, 'PUT', { state: 'new' })).status, 200);
+    await db.query("UPDATE reader_entries SET podcast_new_until = NOW() - INTERVAL '1 second' WHERE id = $1", [expired.id]);
+    const secondSweep = await (await request('/podcasts/new/sweep', 'POST', {})).json();
+    assert.equal(secondSweep.swept, 1);
+    assert.equal((await request('/podcasts/queue', 'POST', { id: expired.id })).status, 200);
+    assert.equal((await request(`/podcasts/queue/${expired.id}`, 'DELETE')).status, 200);
+    assert.equal((await request('/podcasts/new/sweep/undo', 'POST', { token: secondSweep.undo.token })).status, 409);
+    await db.query("UPDATE reader_podcast_sweeps SET expires_at = NOW() - INTERVAL '1 second' WHERE user_id = $1", [alice]);
+    assert.equal((await request('/podcasts/new/sweep/undo', 'POST', { token: secondSweep.undo.token })).status, 404);
+    assert.equal((await request(`/podcasts/episodes/${expired.id}/state`, 'PUT', { state: 'library' })).status, 200);
+    assert.equal((await request(`/podcasts/episodes/${freshId}/state`, 'PUT', { state: 'library' })).status, 200);
+    await saveFeed(pool, alice, podcast, { feedId: showId });
+    assert.deepEqual((await (await request('/podcasts/new')).json()).episodes, []);
+    assert.equal((await request(`/media/shows/${showId}/settings`, 'PUT', { arrival: 'library' })).status, 200);
+    podcast.entries.push(makeEpisode('library-only', '2026-04-01T00:00:00Z'));
+    await saveFeed(pool, alice, podcast, { feedId: showId });
+    assert.equal((await (await request('/entries')).json()).entries.find(item => item.title === 'library-only').podcast_state, 'library');
+    identity = 'bob';
+    assert.equal((await request(`/podcasts/episodes/${older.id}/state`, 'PUT', { state: 'skipped' })).status, 404);
+    assert.equal((await request('/podcasts/queue', 'PUT', { revision: 0, ids: [older.id] })).status, 409);
+    assert.equal((await request(`/media/episodes/${newer.id}/metadata`)).status, 404);
+    identity = 'alice';
+    await db.query(`INSERT INTO reader_entries (feed_id, entry_key, title, audio_url)
+      SELECT $1, 'capacity-' || n, 'capacity-' || n, 'https://podcast.example/a.mp3' FROM generate_series(1, 98) AS n`, [showId]);
+    await db.query(`INSERT INTO reader_podcast_queue (user_id, entry_id, position)
+      SELECT $1, id, 1000 + row_number() OVER (ORDER BY entry_key) FROM reader_entries WHERE feed_id = $2 AND entry_key LIKE 'capacity-%'`,
+    [alice, showId]);
+    assert.equal((await (await request('/podcasts/queue')).json()).episodes.length, 100);
+    assert.equal((await request(`/media/shows/${showId}/settings`, 'PUT', { arrival: 'up_next' })).status, 200);
+    podcast.entries.push(makeEpisode('overflow', '2026-04-02T00:00:00Z'));
+    await assert.rejects(saveFeed(pool, alice, podcast, { feedId: showId }), /queue is full/);
+    assert.equal((await db.query("SELECT COUNT(*)::integer AS count FROM reader_entries WHERE feed_id = $1 AND entry_key = 'overflow'", [showId])).rows[0].count, 0);
+    await db.query(`INSERT INTO reader_entries (feed_id, entry_key, title, audio_url, podcast_state, created_at)
+      SELECT $1, 'sweep-bound-' || n, 'Sweep fixture', 'https://podcast.example/a.mp3', 'new', NOW() - INTERVAL '15 days'
+      FROM generate_series(1, 201) AS n`, [showId]);
+    const firstBatch = await (await request('/podcasts/new/sweep', 'POST', {})).json();
+    assert.equal(firstBatch.swept, 200);
+    const secondBatch = await (await request('/podcasts/new/sweep', 'POST', {})).json();
+    assert.equal(secondBatch.swept, 1);
+    assert.equal((await request('/podcasts/new/sweep/undo', 'POST', { token: firstBatch.undo.token })).status, 404);
+    assert.equal((await (await request('/podcasts/new/sweep')).json()).last_sweep.swept, 1);
   } finally {
     await new Promise(resolve => server.close(resolve));
     await db.close();
