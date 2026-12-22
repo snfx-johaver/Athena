@@ -321,12 +321,15 @@ async function installedSchemaCases() {
   const context = {
     module: { exports: {} }, console,
     require(name) {
-      if (name === './router') return { router: {}, loadSocialSettings: () => ({ postgres: {} }) };
+      if (name === './router') return {
+        router: {}, loadSocialSettings: () => ({ postgres: {} }), configureReaderRefreshStatus() {},
+      };
       if (name === './db') return {
         getPool: () => ({ connect: async () => ({ query: async () => calls.push('probe'), release: () => calls.push('release') }) }),
         migrate: async () => calls.push('schema'),
       };
       if (name === './queue') return { setActivityGuard() {}, startWorker: () => calls.push('worker') };
+      if (name === './readerRefresh') return { startReaderRefresh: () => calls.push('reader-worker') };
       if (name === './reconcile') return {};
       if (name === './ws') return { init: () => calls.push('listener') };
       throw new Error('Unexpected install dependency: ' + name);

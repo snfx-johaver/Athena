@@ -1217,7 +1217,7 @@ app.use(helmet({
       mediaSrc: ["'self'", "blob:"],
       connectSrc: ["'self'", "blob:", "data:", "https://i.imgflip.com", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://cdn.quilljs.com", "https://www.linkedin.com", "https://www.facebook.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://analytics.google.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com", "https://www.gstatic.com/maps/", "https://mapsresources-pa.googleapis.com"],
       // --- SECURITY: Allow LinkedIn embed iframes ---
-      frameSrc: ["'self'", "https://www.linkedin.com", "https://login.microsoftonline.com", "https://login.live.com", "https://www.facebook.com"],
+      frameSrc: ["'self'", "https://www.linkedin.com", "https://login.microsoftonline.com", "https://login.live.com", "https://www.facebook.com", "https://www.youtube-nocookie.com"],
       // Only the calendar renderer may be framed, and only by this origin.
       frameAncestors: [req => req.path === '/ui/calendar.html' ? "'self'" : "'none'"],
       // --- SECURITY: Block all form submissions to external origins ---

@@ -1,7 +1,7 @@
 'use strict';
-const CACHE = 'athena-reader-offline-static-v1';
-const ASSETS = ['/reader-offline/index.html', '/reader-offline/offline.css',
-  '/reader-offline/offline.js', '/reader-offline/storage.js'];
+const CACHE = 'athena-reader-offline-static-v2';
+const ASSETS = ['/reader-offline/index.html', '/reader-offline/offline.css?v=1',
+  '/reader-offline/offline.js?v=1', '/reader-offline/storage.js?v=1'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
@@ -12,6 +12,6 @@ self.addEventListener('activate', event => {
 });
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== self.location.origin || !ASSETS.includes(url.pathname)) return;
-  event.respondWith(caches.open(CACHE).then(cache => cache.match(url.pathname)).then(response => response || fetch(event.request)));
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin || !ASSETS.includes(url.pathname + url.search)) return;
+  event.respondWith(caches.open(CACHE).then(cache => cache.match(event.request)).then(response => response || fetch(event.request)));
 });

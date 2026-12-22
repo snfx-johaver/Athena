@@ -28,7 +28,7 @@
           <button type="button" data-view="saved">Read later</button><button type="button" data-view="listen">Listen</button>
           <button type="button" data-view="watch">Watch</button><button type="button" data-view="books">Books</button></nav>
         <div class="reader-pane-label">YOUR FEEDS</div><p data-refresh-status role="status"></p><div data-feeds></div>
-        <form data-add><label for="reader-url">Add a feed</label><input id="reader-url" type="url" placeholder="https://example.com/feed.xml" required>
+        <form data-add><label for="reader-url">Add a feed</label><input id="reader-url" type="url" placeholder="Feed URL" required>
           <label for="reader-folder">Folder (optional)</label><input id="reader-folder" maxlength="80">
           <button type="submit">Add feed</button></form>
         <div class="reader-import"><label for="reader-opml">Import OPML</label>
@@ -83,7 +83,7 @@
         throw new Error('Offline reading is not available in this browser.');
       }
       if (!accountScope || accountScope !== root.SNFXAccountScope) throw new Error('The active account changed.');
-      const registration = await root.navigator.serviceWorker.register('/reader-offline/sw.js', { scope: '/reader-offline/' });
+      const registration = await root.navigator.serviceWorker.register('/reader-offline/sw.js?v=1', { scope: '/reader-offline/' });
       const worker = registration.installing || registration.waiting || registration.active;
       if (!worker) throw new Error('The offline reader could not be installed.');
       if (worker.state !== 'activated') await new Promise((resolve, reject) => {
@@ -412,7 +412,7 @@
       void act(async () => {
         const channel = el('[data-channel]').value.trim();
         if (!/^UC[A-Za-z0-9_-]{22}$/.test(channel)) throw new Error('Enter a valid YouTube channel ID starting with UC.');
-        await request('/feeds', 'POST', { url: 'https://www.youtube.com/feeds/videos.xml?channel_id=' + channel, folder: 'YouTube' });
+        await request('/feeds', 'POST', { youtubeChannel: channel, folder: 'YouTube' });
         el('[data-channel]').value = '';
         await load();
       });
