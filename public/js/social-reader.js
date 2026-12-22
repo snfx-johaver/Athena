@@ -21,13 +21,13 @@
     const accountScope = root.SNFXAccountScope;
     let feeds = [], entries = [], edition = [], books = [], episodes = [], newEpisodes = null, queueRevision = null, book = null, selected = null, busy = false;
     let view = 'today', page = 0, search = '', watchLater = false, aiResult = null, relatedResult = null, speech = null;
-    let discovery = [], savedViews = [], resultTotal = 0, resultOffset = 0;
+    let discovery = [], savedViews = [], resultTotal = 0, resultOffset = 0, sourceDetails = null;
     const selectedEntries = new Set();
     let filters = { feed_id: '', folder: '', kind: '', read: '', saved: '' };
     const resultLimit = 60;
     let music = null, musicLoading = null;
     let visibleEntries = [], position = { kind: 'page', index: 0, count: 0 };
-    let editionLayout = root.SNFXReaderEdition.layout([], 0), editionWidth = 0, editionHeight = 0, editionMetadata = null, undoRead = null;
+    let editionLayout = root.SNFXReaderEdition.layout([], 0), editionWidth = 0, editionHeight = 0, editionMetadata = null, undoRead = null, undoBulk = null;
     let flow = null, flowKey = '', flowAnchor = null;
     const reading = { columns: 'auto', font: 'serif', size: 18, line: 1.7, eink: false, theme: 'site', pageColor: 'default', mode: 'pages' };
     let preferenceRevision = null, preferencesAvailable = null;
@@ -45,6 +45,7 @@
           <button type="button" data-view="saved">Read later</button><button type="button" data-view="listen">Listen</button>
           <button type="button" data-view="watch">Watch</button><button type="button" data-view="books">Books</button></nav>
         <div class="reader-pane-label">YOUR FEEDS</div><p data-refresh-status role="status"></p><div data-feeds></div>
+        <section data-source-details></section>
         <div class="reader-pane-label">SAVED SEARCHES</div><div data-saved-views></div>
         <form data-add><label for="reader-url">Discover a source</label><input id="reader-url" type="url" placeholder="Website, feed, subreddit or YouTube URL" required>
           <label for="reader-folder">Folder (optional)</label><input id="reader-folder" maxlength="80">
@@ -86,7 +87,10 @@
         <div class="reader-search reader-bulk" data-bulk hidden>
           <span data-selection-count></span><button type="button" data-bulk-read="true">Mark selected read</button>
           <button type="button" data-bulk-read="false">Mark selected unread</button>
+          <button type="button" data-bulk-action="saved">Save selected for later</button>
+          <button type="button" data-bulk-action="listen">Add selected audio to queue</button>
           <button type="button" data-bulk-undo hidden>Undo mark read</button>
+          <button type="button" data-bulk-other-undo hidden>Undo save or queue</button>
           <small>Bulk actions require an online connection.</small></div>
         <form class="reader-search" data-youtube hidden><label>YouTube channel ID
           <input type="text" data-channel placeholder="UC…" maxlength="24" required></label><button type="submit">Subscribe</button></form>
@@ -696,7 +700,8 @@
           `<option value="${escape('g:' + folder)}"${filters.folder === 'g:' + folder ? ' selected' : ''}>${escape(folder)}</option>`).join('');
       for (const key of ['kind', 'read', 'saved']) el(`[data-filters] [name="${key}"]`).value = filters[key];
       const feedRow = feed =>
-        `<div class="reader-feed"><button type="button" class="reader-feed-name" data-scope-feed="${escape(feed.id)}">${escape(feed.title)}</button>
+        `<div class="reader-feed"${/^#[0-9a-f]{6}$/i.test(feed.source_color || '') ? ` style="--source-color:${escape(feed.source_color)}"` : ''}><button type="button" class="reader-feed-name" data-scope-feed="${escape(feed.id)}">${escape(feed.title)}</button>
+          <button type="button" data-source-details-open="${escape(feed.id)}" aria-label="Settings for ${escape(feed.title)}">Settings</button>
           <button type="button" data-auto="${escape(feed.id)}" aria-label="${feed.auto_refresh ? 'Disable' : 'Enable'} automatic refresh for ${escape(feed.title)}" title="${feed.auto_refresh ? 'Automatic refresh on' : 'Automatic refresh off'}">${feed.auto_refresh ? '⟳' : '○'}</button>
           <button type="button" data-folder="${escape(feed.id)}" aria-label="Move ${escape(feed.title)} to a folder">✎</button>
           <button type="button" data-remove="${escape(feed.id)}" aria-label="Remove ${escape(feed.title)}">×</button>
@@ -707,6 +712,25 @@
           ${folder ? `<button type="button" data-rename-folder="${escape(folder)}" aria-label="Rename or ungroup ${escape(folder)}">Edit</button>` : ''}</div>
           ${feeds.filter(feed => (feed.folder || '') === folder).map(feedRow).join('')}</div>`).join('')
         : '<p class="reader-muted">No feeds yet.</p>';
+      el('[data-source-details]').innerHTML = sourceDetails ? `<div class="reader-source-details">
+        <h4>${escape(sourceDetails.title)}</h4><button type="button" data-source-details-close>Close</button>
+        <p>Last attempted: ${sourceDetails.last_attempt_at ? escape(new Date(sourceDetails.last_attempt_at).toLocaleString()) : 'Never'}</p>
+        <p>${sourceDetails.last_error ? escape(sourceDetails.last_error) : 'No recorded refresh error.'}</p>
+        <p>Last refresh classified ${sourceDetails.rules_blocked} blocked and ${sourceDetails.rules_muted} muted stories.</p>
+        <button type="button" data-source-retry>Retry refresh</button>
+        ${feeds.find(feed => feed.id === sourceDetails.id)?.fulltext_policy ? `<form data-source-policy>
+          <label>Publisher text <select name="policy">
+            ${[['rss_only', 'Feed text only'], ['on_demand', 'Fetch on demand'], ['always', 'Fetch on refresh']].map(([value, label]) =>
+              `<option value="${value}"${feeds.find(feed => feed.id === sourceDetails.id).fulltext_policy === value ? ' selected' : ''}>${label}</option>`).join('')}
+          </select></label><button type="submit">Save text policy</button></form>` : ''}
+        <form data-source-settings><label>Display name (empty uses publisher name)
+          <input name="title" maxlength="200" value="${escape(sourceDetails.title_override || '')}"></label>
+          <label>Color (optional #RRGGBB)<input name="color" maxlength="7" value="${escape(sourceDetails.source_color)}"></label>
+          <label>Rules, one per line: keep:words, block:words or mute:words
+            <textarea name="rules" rows="5">${escape(sourceDetails.source_rules.map(rule => `${rule.action}:${rule.term}`).join('\n'))}</textarea></label>
+          <p>Literal case-insensitive matches on the first 20,000 characters. Keep wins over block, then mute.
+            Rules apply when the feed next refreshes; no stories are deleted.</p>
+          <button type="submit">Save source settings</button></form></div>` : '';
       let shown = view === 'today' ? edition : entries;
       if (view === 'saved') shown = shown.filter(entry => entry.is_saved);
       if (view === 'watch') shown = shown.filter(entry => {
@@ -745,6 +769,7 @@
       el('[data-bulk]').hidden = !filteredList;
       el('[data-selection-count]').textContent = `${selectedEntries.size} selected`;
       el('[data-bulk-undo]').hidden = !undoRead;
+      el('[data-bulk-other-undo]').hidden = !undoBulk;
       el('[data-filters] [name="saved"]').disabled = view === 'saved';
       el('[data-result-count]').textContent = entries.length
         ? `${resultOffset + 1}–${resultOffset + entries.length} of ${resultTotal} results`
@@ -1162,6 +1187,36 @@
       void act(refreshList);
     }, { signal: listeners.signal });
     host.addEventListener('submit', event => {
+      if (!event.target.matches('[data-source-settings]')) return;
+      event.preventDefault();
+      const form = event.target;
+      void act(async () => {
+        if (!sourceDetails) throw new Error('Open source settings first.');
+        const rules = form.elements.rules.value.split(/\r?\n/).filter(line => line.trim()).map(line => {
+          const separator = line.indexOf(':');
+          if (separator < 0) throw new Error('Each rule needs an action and a colon.');
+          return { action: line.slice(0, separator).trim().toLowerCase(), term: line.slice(separator + 1).trim() };
+        });
+        sourceDetails = await request('/source-settings/' + encodeURIComponent(sourceDetails.id), 'PATCH', {
+          revision: sourceDetails.source_revision, title: form.elements.title.value.trim() || null,
+          color: form.elements.color.value.trim(), rules,
+        });
+        await load();
+        return 'Source settings saved; rules apply on the next refresh.';
+      });
+    }, { signal: listeners.signal });
+    host.addEventListener('submit', event => {
+      if (!event.target.matches('[data-source-policy]')) return;
+      event.preventDefault();
+      const policy = event.target.elements.policy.value;
+      void act(async () => {
+        if (!sourceDetails) throw new Error('Open source settings first.');
+        await request('/feeds/' + encodeURIComponent(sourceDetails.id), 'PATCH', { fulltextPolicy: policy });
+        await load();
+        return 'Publisher text policy saved.';
+      });
+    }, { signal: listeners.signal });
+    host.addEventListener('submit', event => {
       if (!event.target.matches('[data-youtube]')) return;
       event.preventDefault();
       void act(async () => {
@@ -1326,7 +1381,22 @@
       const scopeFeed = event.target.closest('[data-scope-feed]');
       const scopeFolder = event.target.closest('[data-scope-folder]');
       const renameFolder = event.target.closest('[data-rename-folder]');
+      const sourceOpen = event.target.closest('[data-source-details-open]');
+      if (sourceOpen) void act(async () => {
+        sourceDetails = await request('/source-settings/' + encodeURIComponent(sourceOpen.dataset.sourceDetailsOpen));
+        render();
+      });
+      if (event.target.closest('[data-source-details-close]')) { sourceDetails = null; render(); }
+      if (event.target.closest('[data-source-retry]')) void act(async () => {
+        const feed = feeds.find(row => row.id === sourceDetails?.id);
+        if (!feed) throw new Error('Source is unavailable.');
+        await request('/feeds', 'POST', { url: feed.url });
+        sourceDetails = await request('/source-settings/' + encodeURIComponent(feed.id));
+        await load();
+        return 'Source refreshed.';
+      });
       const bulkRead = event.target.closest('[data-bulk-read]');
+      const bulkAction = event.target.closest('[data-bulk-action]');
       if (bulkRead) void act(async () => {
         if (root.navigator.onLine === false) throw new Error('Bulk actions are unavailable offline.');
         const chosen = entries.filter(entry => selectedEntries.has(entry.id));
@@ -1344,6 +1414,26 @@
         undoRead = null;
         await refreshList();
         return 'Mark read undone.';
+      });
+      if (bulkAction) void act(async () => {
+        if (root.navigator.onLine === false) throw new Error('Bulk actions are unavailable offline.');
+        const chosen = entries.filter(entry => selectedEntries.has(entry.id));
+        if (!chosen.length) throw new Error('Select at least one story.');
+        const kind = bulkAction.dataset.bulkAction;
+        const result = await request('/bulk/' + encodeURIComponent(kind), 'POST',
+          { entries: chosen.map(entry => ({ id: entry.id, revision: entry.revision })),
+            ...(kind === 'listen' ? { queueRevision } : {}) });
+        undoBulk = result.undo;
+        await refreshList();
+        return kind === 'listen' ? `${result.changed} episodes added to the Reader queue.`
+          : `${result.changed} stories saved for later.`;
+      });
+      if (event.target.closest('[data-bulk-other-undo]') && undoBulk) void act(async () => {
+        if (root.navigator.onLine === false) throw new Error('Undo is unavailable offline.');
+        await request('/bulk-undo', 'POST', { token: undoBulk.token });
+        undoBulk = null;
+        await refreshList();
+        return 'Bulk action undone.';
       });
       if (scopeFeed || scopeFolder) void act(async () => {
         filters = { feed_id: scopeFeed?.dataset.scopeFeed || '', folder: scopeFolder?.dataset.scopeFolder || '',

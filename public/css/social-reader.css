@@ -16,11 +16,11 @@
   border-radius: 22px;
   overflow: clip;
 }
-.reader-frame button, .reader-frame input, .reader-frame select { font: inherit; }
+.reader-frame button, .reader-frame input, .reader-frame select, .reader-frame textarea { font: inherit; }
 .reader-frame button { cursor: pointer; min-height: 44px; }
 .reader-frame button:disabled { opacity: .5; cursor: default; }
-.reader-frame :is(button, input, select, a):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
-.reader-frame input, .reader-frame select { color: var(--reader-ink); background: var(--surface-control); border: 1px solid var(--reader-line); }
+.reader-frame :is(button, input, select, textarea, a):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.reader-frame input, .reader-frame select, .reader-frame textarea { color: var(--reader-ink); background: var(--surface-control); border: 1px solid var(--reader-line); }
 .reader-pane { min-height: 0; padding: 28px 20px; overflow-y: auto; background: var(--surface-nav); border-right: 1px solid var(--reader-line); }
 .reader-menu > summary { display: none; cursor: pointer; min-height: 44px; align-content: center; font-weight: 600; }
 .reader-brand { font-size: 1.25rem; font-weight: 700; }
@@ -34,9 +34,14 @@
 .reader-feed span { flex: 1; overflow-wrap: anywhere; }
 .reader-feed button { border: 0; background: transparent; color: var(--reader-muted); font-size: 1.2rem; }
 .reader-feed .reader-feed-name { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; color: var(--reader-ink); font-size: inherit; }
+.reader-feed[style] .reader-feed-name::before { content: ''; display: inline-block; width: .65em; height: .65em; margin-right: .4em; border-radius: 50%; background: var(--source-color); }
 .reader-folder-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .reader-folder-heading button { border: 0; background: transparent; color: var(--reader-ink); text-align: left; }
 .reader-folder-heading button:first-child { font-weight: 700; }
+.reader-source-details { padding: 12px; border: 1px solid var(--reader-line); border-radius: 10px; overflow-wrap: anywhere; font-size: max(var(--site-min-font-size), .8rem); }
+.reader-source-details form { margin-top: 12px; }
+.reader-source-details label { display: grid; gap: 5px; }
+.reader-source-details textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 .reader-muted { color: var(--reader-muted); font-size: max(var(--site-min-font-size), .85rem); }
 .reader-pane form { display: grid; gap: 8px; margin-top: 30px; font-size: max(var(--site-min-font-size), .8rem); }
 .reader-pane input { min-width: 0; padding: 10px; border: 1px solid var(--reader-line); border-radius: 8px; color: var(--reader-ink); }

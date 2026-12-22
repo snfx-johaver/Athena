@@ -6,6 +6,7 @@ const { PGlite } = require('@electric-sql/pglite');
 const { socialSchemaSection } = require('../migrate/socialSchema');
 const { createReaderRouter, parseFeed, saveFeed } = require('../social/reader');
 const { bindDueEditions, runReaderRefresh } = require('../social/readerRefresh');
+const { candidates } = require('../social/readerEditions');
 
 async function main() {
   let feedRefreshAttempted = false;
@@ -122,6 +123,12 @@ async function main() {
     const outside = (await db.query(`SELECT id, revision FROM reader_entries WHERE feed_id = $1 AND id <> ALL($2::uuid[]) LIMIT 1`,
       [feedId, ids])).rows[0];
     const selected = issue.entries[0];
+    await db.query("UPDATE reader_entries SET source_visibility = 'muted' WHERE id = $1", [selected.id]);
+    const future = await candidates(pool, alice, { local_date: '2026-03-29' });
+    assert.ok(!future.entries.some(entry => entry.id === selected.id), 'muted stories are excluded from future editions');
+    assert.ok((await (await request(`/edition?issue=${issue.edition.id}`)).json()).entries.some(entry => entry.id === selected.id),
+      'frozen editions keep previously selected stories');
+    await db.query("UPDATE reader_entries SET source_visibility = 'normal' WHERE id = $1", [selected.id]);
     assert.equal(selected.feed_id, feedId);
     assert.equal(selected.card.feed_id, feedId);
     assert.ok(selected.card.image_url);

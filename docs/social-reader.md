@@ -91,6 +91,16 @@ to follow it. Discovery checks public addresses and redirects, reads at most
 15-second overall deadline. An inaccessible or unsupported source returns an
 error rather than an empty success.
 
+Source settings use an optional display-name override and color; clearing the
+name restores the latest publisher title. Up to 50 literal, case-insensitive
+rules of at most 100 characters match the first 20,000 characters of feed title
+and content. Matching `keep` takes precedence over `block`, then `mute`.
+Rules are applied on refresh: blocked stories are hidden from ordinary lists,
+muted stories are excluded from future editions, and neither is deleted.
+Saved stories and explicitly requested entry IDs remain accessible; frozen
+editions are unchanged. The source details display counts from the last
+refresh, not a live count of all matching stories.
+
 In Reader, discovery previews candidates before a separate subscription action;
 already subscribed candidate URLs are labelled. The source rail can scope the
 story list to a source or folder, and rename or ungroup folders without removing
@@ -100,6 +110,10 @@ to the server query; results can move between windows when stories change.
 Saved searches retain the query text, not the filter controls: use query tokens
 to retain those scopes. Selected stories can be marked read or unread together
 and undone using the server receipt; these bulk actions require a connection.
+Save-for-later and podcast-queue bulk operations also use revision-checked,
+ten-minute undo receipts. Queue operations accept audio entries only and fail
+atomically if the queue or story state changed; the Reader queue is separate
+from Spotify. Undo refuses to overwrite subsequent changes.
 
 ### Search and sources API
 

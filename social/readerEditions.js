@@ -68,7 +68,7 @@ async function candidates(client, userId, today = {}, after = null, exclude = []
         ROW_NUMBER() OVER (PARTITION BY f.id ORDER BY e.published_at DESC NULLS LAST, e.created_at DESC, e.id) AS feed_rank,
         COUNT(*) OVER (PARTITION BY f.id) AS feed_total, COUNT(*) OVER () AS total
       FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id LEFT JOIN stats s ON s.feed_id = f.id
-      WHERE f.user_id = $1 AND NOT e.is_read AND f.kind = 'article' AND e.media_kind = 'article' AND e.audio_url = ''
+      WHERE f.user_id = $1 AND NOT e.is_read AND e.source_visibility = 'normal' AND f.kind = 'article' AND e.media_kind = 'article' AND e.audio_url = ''
         AND e.url !~* '^https?://(www\\.|m\\.|music\\.)?(youtube\\.com|youtu\\.be)/'
         AND NOT (f.id = ANY($2::uuid[])) AND NOT (f.folder = ANY($3::text[]))
         AND ($4::bigint IS NULL OR e.arrival_seq > $4)

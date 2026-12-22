@@ -2,6 +2,7 @@
 
 const express = require('express');
 const editions = require('./readerEditions');
+const { createReaderBulkRouter } = require('./readerBulk');
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const failure = (status, message) => Object.assign(new Error(message), { status });
@@ -24,6 +25,7 @@ function evaluateRules(rules, entry) {
 
 function createReaderSourceRouter({ getPool, getUser }) {
   const router = express.Router();
+  router.use(createReaderBulkRouter({ getPool, getUser }));
   const handle = fn => (req, res) => Promise.resolve().then(() => fn(req, res)).catch(error => {
     console.error('[Reader] Source settings failed:', error.status ? error.message : 'internal error');
     res.status(error.status || 500).json({ error: error.status ? error.message : 'Reader source settings failed.' });

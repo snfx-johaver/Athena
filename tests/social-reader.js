@@ -1058,6 +1058,8 @@ function testReaderFlow() {
 async function testReaderNavigation() {
   const nodes = new Map(), calls = [];
   let now = 1000, selection = '', stopped = false, preferencesAvailable = false, podcastQueue = [], playCount = 0, subscriptions = [], savedViews = [], promptValue = '';
+  let sourceSettings = { id: 'feed-1', title: 'Example <News>', title_override: null, source_color: '', source_rules: [],
+    source_revision: 0, rules_blocked: 0, rules_muted: 0, last_attempt_at: null, last_error: '' };
   const node = selector => {
     if (nodes.has(selector)) return nodes.get(selector);
     const handlers = new Map(), attributes = new Map();
@@ -1120,10 +1122,22 @@ async function testReaderNavigation() {
     if (resource === '/preferences' && !preferencesAvailable) return { ok: false, status: 404, json: async () => ({ error: 'Not found' }) };
     if (resource === '/discover') result = { feeds: [{ url: 'https://example.com/feed', title: 'Example <News>', kind: 'article' }] };
     else if (resource === '/feeds' && options.method === 'POST') {
-      subscriptions.push({ id: 'feed-1', title: 'Example <News>', ...JSON.parse(options.body), auto_refresh: true });
+      subscriptions.push({ id: 'feed-1', title: 'Example <News>', ...JSON.parse(options.body), auto_refresh: true, fulltext_policy: 'on_demand' });
       result = { id: 'feed-1' };
     }
     else if (resource === '/feeds') result = { feeds: subscriptions, refresh: { available: true } };
+    else if (resource === '/source-settings/feed-1' && options.method === 'PATCH') {
+      const body = JSON.parse(options.body);
+      assert.equal(body.revision, sourceSettings.source_revision);
+      sourceSettings = { ...sourceSettings, title: body.title || 'Publisher', title_override: body.title,
+        source_color: body.color, source_rules: body.rules, source_revision: body.revision + 1 };
+      result = sourceSettings;
+    }
+    else if (resource === '/source-settings/feed-1') result = sourceSettings;
+    else if (resource === '/feeds/feed-1' && options.method === 'PATCH') {
+      subscriptions[0].fulltext_policy = JSON.parse(options.body).fulltextPolicy;
+      result = subscriptions[0];
+    }
     else if (resource === '/views' && options.method === 'POST') {
       savedViews.push({ id: 'view-1', revision: 1, ...JSON.parse(options.body) });
       result = savedViews[0];
@@ -1162,6 +1176,16 @@ async function testReaderNavigation() {
     else if (resource === '/entries/read-batch/undo') {
       assert.equal(JSON.parse(options.body).token, 'receipt');
       result = { entries: [] };
+    }
+    else if (resource === '/bulk/saved' || resource === '/bulk/listen') {
+      const body = JSON.parse(options.body);
+      assert.equal(body.entries[0].id, 'story-0');
+      if (resource === '/bulk/listen') assert.equal(body.queueRevision, 1);
+      result = { changed: 1, undo: { token: 'bulk-receipt' } };
+    }
+    else if (resource === '/bulk-undo') {
+      assert.equal(JSON.parse(options.body).token, 'bulk-receipt');
+      result = { changed: 1 };
     }
     else if (resource.startsWith('/media/shows/')) result = { settings: showSettings };
     else if (resource.endsWith('/chapters')) result = { available: true, chapters: [{ startTime: 0, title: 'Start' }, { startTime: 35, title: 'Next' }] };
@@ -1290,6 +1314,18 @@ async function testReaderNavigation() {
   assert.match(node('[data-discovery]').innerHTML, /Already subscribed/);
   await click('subscribe', '0');
   assert.equal(subscriptions.length, 1, 'duplicate subscriptions are not submitted');
+  await click('source-details-open', 'feed-1');
+  assert.match(node('[data-source-details]').innerHTML, /No recorded refresh error/);
+  host.emit('submit', { matches: query => query === '[data-source-settings]', elements: {
+    title: { value: 'My source' }, color: { value: '#123abc' }, rules: { value: 'block:sale\nkeep:important' },
+  } });
+  await settle();
+  assert.equal(sourceSettings.source_revision, 1);
+  assert.deepEqual(sourceSettings.source_rules, [{ action: 'block', term: 'sale' }, { action: 'keep', term: 'important' }]);
+  host.emit('submit', { matches: query => query === '[data-source-policy]', elements: { policy: { value: 'rss_only' } } });
+  await settle();
+  assert.equal(subscriptions[0].fulltext_policy, 'rss_only');
+  await click('source-details-close', '');
   host.emit('input', { matches: query => query === '#reader-url' });
   assert.equal(node('[data-discovery]').innerHTML, '', 'editing the URL invalidates the preview');
   node('#reader-search').value = 'climate is:unread';
@@ -1321,6 +1357,15 @@ async function testReaderNavigation() {
   assert.equal(node('[data-bulk-undo]').hidden, false);
   await click('bulk-undo', '');
   assert.equal(node('[data-bulk-undo]').hidden, true);
+  host.emit('change', { matches: query => query === '[data-select-entry]', dataset: { selectEntry: 'story-0' }, checked: true });
+  await click('bulk-action', 'saved');
+  assert.equal(node('[data-bulk-other-undo]').hidden, false);
+  await click('bulk-other-undo', '');
+  assert.equal(node('[data-bulk-other-undo]').hidden, true);
+  host.emit('change', { matches: query => query === '[data-select-entry]', dataset: { selectEntry: 'story-0' }, checked: true });
+  await click('bulk-action', 'listen');
+  assert.equal(node('[data-bulk-other-undo]').hidden, false);
+  await click('bulk-other-undo', '');
   await click('delete-view', 'view-1');
   assert.equal(savedViews.length, 0);
   document.emit('snfx-auth', document, { detail: { authenticated: false } });
