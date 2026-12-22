@@ -395,6 +395,24 @@ comments API; comments are unavailable in Reader.
 The optional calm-title action uses Reader AI and labels generated text; it does
 not replace the stored original.
 
+Live TV is off by default. In Watch, an account can opt in with its own public
+extended M3U lineup URL and, optionally, an uncompressed XMLTV guide URL.
+Reader does not supply or verify a channel catalog. Guide entries are matched
+using `tvg-id`; missing guide information is shown as unavailable. Only HLS
+playlists supported by the browser and the existing HLS player can play. DRM,
+low-latency HLS extensions and provider-required custom headers are unsupported;
+provider, codec and network failures are displayed. Watch and TV are unavailable
+in e-ink mode.
+
+The authenticated TV proxy fetches the configured public resources with the
+same DNS, private-address, redirect and deadline checks as feed fetching. It
+rewrites supported nested HLS resources to account-bound, expiring same-origin
+URLs; it does not accept a client-supplied proxy destination. Lineups, guides,
+manifests, media resources, nesting, active requests and session counts are
+bounded. Disabling TV or changing its lineup invalidates prior stream access.
+Playback stops on leaving Watch, closing TV or signing out. Live TV is not
+stored for offline playback.
+
 Books accepts unencrypted EPUB uploads up to 3 MiB. The library offers search,
 status and collection filters, sorting, metadata editing, collections, and an
 annual goal. The reader provides contents, in-book search, bookmarks, notes,

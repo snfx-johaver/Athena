@@ -192,7 +192,9 @@
       if (!response.ok) throw Object.assign(new Error(result.error || 'Reader request failed.'), { status: response.status });
       return result;
     }
-    const watch = root.SNFXReaderWatch?.mount(el('[data-watch-module]'), { request });
+    const watch = root.SNFXReaderWatch?.mount(el('[data-watch-module]'), {
+      request, onPreferences: result => { preferenceRevision = result.revision; },
+    });
     async function enableOffline() {
       if (!root.SNFXReaderOffline || !root.navigator.serviceWorker || !root.indexedDB) {
         throw new Error('Offline reading is not available in this browser.');

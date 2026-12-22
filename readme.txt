@@ -2074,6 +2074,7 @@ snfx-online/
     reader.js                 Feed parsing, guarded fetching and user-scoped reader routes
     readerMedia.js            Additive per-show settings and validated podcast metadata routes
     readerWatch.js            Account-scoped Watch state and bounded provider metadata
+    readerTv.js               Opt-in account-scoped public TV lineup, guide and HLS proxy
     db.js                     PostgreSQL pool & schema migrations
     queue.js                  BullMQ worker (concurrency: 3)
     ws.js                     WebSocket handler (rate-limited)
@@ -2261,6 +2262,7 @@ snfx-online/
     reader-search.js          Indexed entry search, saved views and folder transactions
     reader-media.js           Feed settings, chapter/transcript validation, scoped media cache and TubeQR metadata controls
     reader-watch.js           Watch ownership, provider metadata, progress and isolated player controls
+    reader-tv.js              Live TV settings, bounded HLS proxy, guide and playback controls
     reader-edition-schedule.js  Local-time edition schedule and timezone boundary controls
     reader-editions.js        Bound issue migration, scheduling, controls and ownership
     reader-today-controls.js  Today issue state, preference revisions and cancellation

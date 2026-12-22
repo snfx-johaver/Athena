@@ -16,7 +16,7 @@
     } catch { return ''; }
   }
 
-  function mount(host, { request }) {
+  function mount(host, { request, onPreferences = () => {} }) {
     if (!host || typeof request !== 'function') throw new TypeError('Watch requires a host and Reader request.');
     const lifetime = new AbortController();
     const signal = lifetime.signal;
@@ -26,6 +26,7 @@
     let classifyGeneration = 0, playerGeneration = 0, saveChain = Promise.resolve(), lastSave = 0;
     let currentTime = 0, duration = 0, lastSavedPosition = 0, segments = [], skipped = new Set(), undo = null, poll = null;
     let floats = false, playerError = false, playerSubscribed = false;
+    let tvHls = null, tvGeneration = 0, tvChannels = [], tvProgrammes = {}, tvPlayerLoad = null, tvStartTimer = null;
     host.classList.add('reader-watch');
     host.innerHTML = `<section data-watch-browser hidden>
       <header class="reader-watch-heading"><div><p class="reader-watch-kicker">YOUR CHANNELS</p><h3>Watch</h3></div>
@@ -38,6 +39,21 @@
         <form data-watch-follow><label>Channel or playlist URL <input name="url" type="url" required maxlength="2048"></label>
           <button type="submit">Find feed</button></form><div data-watch-discovery></div></details>
       <details class="reader-watch-add"><summary>Channels and Shorts</summary><div data-watch-channels></div></details>
+      <details class="reader-watch-add" data-tv-panel><summary>Live TV and guide</summary>
+        <p>Optional public M3U and XMLTV sources. Live TV is off until you enable it.</p>
+        <form data-tv-settings>
+          <label><input type="checkbox" name="enabled"> Enable live TV</label>
+          <label>Public M3U lineup URL <input name="lineup_url" type="url" maxlength="2048"></label>
+          <label>Public XMLTV guide URL (optional) <input name="guide_url" type="url" maxlength="2048"></label>
+          <button type="submit">Save TV settings</button>
+        </form>
+        <button type="button" data-tv-load>Load TV lineup</button>
+        <p data-tv-status role="status" aria-live="polite"></p>
+        <div data-tv-channels></div>
+        <div data-tv-player hidden><h4 data-tv-title></h4>
+          <video data-tv-video controls playsinline></video><button type="button" data-tv-stop>Stop TV</button>
+        </div>
+      </details>
       <form class="reader-watch-search" data-watch-search>
         <label>Search YouTube <input type="search" name="search_query" maxlength="200" required></label>
         <button type="submit">Search</button></form>
@@ -68,6 +84,112 @@
     const el = selector => host.querySelector(selector);
     const status = text => { if (active) el('[data-watch-status]').textContent = text; };
     const playerStatus = text => { if (active) el('[data-watch-player-status]').textContent = text; };
+    const tvStatus = text => { if (active) el('[data-tv-status]').textContent = text; };
+    function stopTv() {
+      tvGeneration++;
+      if (tvStartTimer) root.clearTimeout(tvStartTimer);
+      tvStartTimer = null;
+      tvHls?.destroy(); tvHls = null;
+      const video = el('[data-tv-video]');
+      video.pause(); video.removeAttribute('src'); video.load();
+      el('[data-tv-player]').hidden = true;
+    }
+    async function readTvSettings() {
+      const result = await request('/preferences');
+      if (!active) return;
+      const settings = result.preferences.watch_tv;
+      const form = el('[data-tv-settings]');
+      form.elements.enabled.checked = settings.enabled;
+      form.elements.lineup_url.value = settings.lineup_url;
+      form.elements.guide_url.value = settings.guide_url;
+    }
+    function renderTv() {
+      el('[data-tv-channels]').innerHTML = tvChannels.map((channel, index) => {
+        const now = Date.now(), programmes = Object.hasOwn(tvProgrammes, channel.guideId) ? tvProgrammes[channel.guideId] : [];
+        const current = programmes.find(item => item.start <= now && item.end > now);
+        const next = programmes.find(item => item.start > now);
+        const schedule = [current && `Now: ${current.title}`, next && `Next: ${next.title}`].filter(Boolean).join(' · ')
+          || 'Guide unavailable';
+        return `<p><button type="button" data-tv-channel="${index}">${escape(channel.name)}</button> <small>${escape(schedule)}</small></p>`;
+      }).join('') || '<p>No live TV channels are available.</p>';
+    }
+    async function loadTv() {
+      stopTv(); tvChannels = []; tvProgrammes = {}; el('[data-tv-channels]').replaceChildren();
+      const generation = tvGeneration;
+      tvStatus('Loading TV lineup…');
+      const result = await request('/media/tv/lineup');
+      if (!active || generation !== tvGeneration) return;
+      tvChannels = result.channels; renderTv(); tvStatus('Lineup loaded. Loading guide…');
+      try {
+        const guide = await request('/media/tv/guide');
+        if (!active || generation !== tvGeneration) return;
+        tvProgrammes = guide.programmes; renderTv(); tvStatus('Lineup and guide loaded.');
+      } catch (error) {
+        if (active && generation === tvGeneration && error.name !== 'AbortError') tvStatus(`Lineup loaded; guide unavailable: ${error.message}`);
+      }
+    }
+    function loadTvPlayer() {
+      if (root.Hls) return Promise.resolve(root.Hls);
+      if (!tvPlayerLoad) tvPlayerLoad = new Promise((resolve, reject) => {
+        const script = root.document.createElement('script');
+        script.src = '/social/api/reader/media/tv/player.js';
+        script.onload = () => root.Hls ? resolve(root.Hls) : reject(new Error('TV player did not load.'));
+        script.onerror = () => reject(new Error('TV player could not load.'));
+        root.document.head.appendChild(script);
+      }).catch(error => { tvPlayerLoad = null; throw error; });
+      return tvPlayerLoad;
+    }
+    async function playTv(index) {
+      const channel = tvChannels[index];
+      if (!channel || !/^\/social\/api\/reader\/media\/tv\/stream\/[a-f0-9]{36}\/[a-f0-9]{36}$/.test(channel.stream)) {
+        throw new Error('TV channel is unavailable.');
+      }
+      closePlayer(); stopTv();
+      const generation = tvGeneration, video = el('[data-tv-video]');
+      el('[data-tv-title]').textContent = channel.name;
+      el('[data-tv-player]').hidden = false;
+      tvStatus('Connecting to live TV…');
+      tvStartTimer = root.setTimeout(() => {
+        if (active && generation === tvGeneration) {
+          stopTv(); tvStatus('Live TV could not start; the provider or codec may be unavailable.');
+        }
+      }, 15000);
+      try {
+        const nativeHls = video.canPlayType('application/vnd.apple.mpegurl');
+        const Hls = await loadTvPlayer();
+        if (!active || generation !== tvGeneration) return;
+        if (Hls.isSupported()) {
+          tvHls = new Hls({ enableWorker: false });
+          tvHls.on(Hls.Events.ERROR, (_event, data) => {
+            if (generation === tvGeneration && data.fatal) {
+              stopTv(); tvStatus('Live TV stream failed or this codec is unsupported.');
+            }
+          });
+          tvHls.loadSource(channel.stream);
+          tvHls.attachMedia(video);
+          await video.play();
+        } else if (nativeHls) {
+          video.src = channel.stream;
+          await video.play();
+        } else throw new Error('This browser does not support HLS live TV.');
+        if (active && generation === tvGeneration) {
+          root.clearTimeout(tvStartTimer); tvStartTimer = null;
+          tvStatus('Live TV connected.');
+        }
+      } catch (error) {
+        if (active && generation === tvGeneration) {
+          stopTv();
+          tvStatus(error.message || 'Live TV could not start.');
+        }
+      }
+    }
+    el('[data-tv-video]').addEventListener('error', () => {
+      if (!el('[data-tv-player]').hidden) { stopTv(); tvStatus('Live TV could not be decoded or the provider failed.'); }
+    }, { signal });
+    el('[data-tv-panel]').addEventListener('toggle', event => {
+      if (event.target.open) void readTvSettings().catch(error => { if (active) tvStatus(error.message); });
+      else stopTv();
+    }, { signal });
     const send = (func, args = []) => {
       if (frame?.contentWindow && selected) frame.contentWindow.postMessage(JSON.stringify({
         event: 'command', func, args, id: selected.video_id, channel: 'widget',
@@ -249,6 +371,7 @@
       el('[data-watch-details]').replaceChildren();
     }
     async function open(row) {
+      stopTv();
       if (row.manual && !root.confirm('YouTube did not verify this video. Open it manually?')) return;
       if (!row.manual && (row.classification?.broadcast !== 'normal'
           || row.classification?.short !== false && !(row.classification?.short === true && row.allow_shorts))) return;
@@ -344,6 +467,22 @@
       }
     }, { signal });
     host.addEventListener('submit', event => {
+      if (event.target.matches('[data-tv-settings]')) {
+        event.preventDefault();
+        const form = event.target;
+        void (async () => {
+          const current = await request('/preferences');
+          const saved = await request('/preferences', 'PATCH', { revision: current.revision, changes: { watch_tv: {
+            enabled: form.elements.enabled.checked, lineup_url: form.elements.lineup_url.value.trim(),
+            guide_url: form.elements.guide_url.value.trim(),
+          } } });
+          if (!active) return;
+          onPreferences(saved);
+          stopTv(); tvChannels = []; tvProgrammes = {}; el('[data-tv-channels]').replaceChildren();
+          tvStatus(form.elements.enabled.checked ? 'TV settings saved. Load the lineup to watch.' : 'Live TV is off.');
+        })().catch(error => { if (active && error.name !== 'AbortError') tvStatus(error.message); });
+        return;
+      }
       if (event.target.matches('[data-watch-search]')) {
         event.preventDefault();
         searchQuery = String(new FormData(event.target).get('search_query') || '').trim().slice(0, 200);
@@ -372,6 +511,13 @@
         if (active && error.name !== 'AbortError') { playerStatus(error.message); status(error.message); }
       }); };
       if (button.dataset.watchView) { view = button.dataset.watchView; offset = 0; void load(); }
+      else if (button.hasAttribute('data-tv-load')) void loadTv().catch(error => {
+        if (active && error.name !== 'AbortError') tvStatus(error.message);
+      });
+      else if (button.hasAttribute('data-tv-stop')) { stopTv(); tvStatus('Live TV stopped.'); }
+      else if (button.hasAttribute('data-tv-channel')) void playTv(Number(button.dataset.tvChannel)).catch(error => {
+        if (active && error.name !== 'AbortError') tvStatus(error.message);
+      });
       else if (button.hasAttribute('data-watch-refresh')) {
         if (view === 'search') void searchYouTube(searchQuery);
         else void load();
@@ -468,6 +614,7 @@
       value = Boolean(value);
       if (visible === value) return;
       visible = value;
+      if (!visible) stopTv();
       host.classList.toggle('watch-active', visible);
       el('[data-watch-browser]').hidden = !visible;
       el('[data-watch-player]').hidden = !selected || (!visible && !floats);
@@ -476,10 +623,10 @@
     }
     function destroy() {
       if (!active) return;
-      active = false; classifyGeneration++; closePlayer(); lifetime.abort();
+      stopTv(); active = false; classifyGeneration++; closePlayer(); lifetime.abort();
       host.replaceChildren();
     }
-    return { show, stopPlayer: closePlayer, destroy };
+    return { show, stopPlayer() { stopTv(); closePlayer(); }, destroy };
   }
   root.SNFXReaderWatch = { mount };
 })(window);

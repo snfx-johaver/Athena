@@ -18,6 +18,7 @@ const { createReaderLibraryRouter } = require('./readerLibrary');
 const { createReaderAnnotationRouter } = require('./readerAnnotations');
 const editions = require('./readerEditions');
 const { createReaderMediaRouter } = require('./readerMedia');
+const { publicHttpUrl } = require('./readerTv');
 const { discoverSource } = require('./readerDiscovery');
 const { findEntries } = require('./readerSearch');
 const { evaluateRules, createReaderSourceRouter } = require('./readerSources');
@@ -46,6 +47,7 @@ const todayDefaults = Object.freeze({ evening: false, weekend: false,
 const listenDefaults = Object.freeze({ trim_silence: false, voice_boost: false,
   auto_downloads_enabled: false, auto_download_limit: 3, continue_new: false });
 const booksDefaults = Object.freeze({ annual_goal: 0 });
+const watchTvDefaults = Object.freeze({ enabled: false, lineup_url: '', guide_url: '' });
 const readingOptions = {
   theme: ['site', 'light', 'dark', 'eink'],
   font: ['serif', 'classic', 'sans', 'original'],
@@ -522,7 +524,7 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   const preferenceResponse = row => ({
     preferences: { ...row.preferences, reading: { ...readingDefaults, ...row.preferences.reading },
       today: { ...todayDefaults, ...row.preferences.today }, listen: { ...listenDefaults, ...row.preferences.listen },
-      books: { ...booksDefaults, ...row.preferences.books } },
+      books: { ...booksDefaults, ...row.preferences.books }, watch_tv: { ...watchTvDefaults, ...row.preferences.watch_tv } },
     revision: row.revision,
   });
   const readingEntry = entry => {
@@ -544,10 +546,16 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
     const today = changes?.today;
     const listen = changes?.listen;
     const books = changes?.books;
+    const watchTv = changes?.watch_tv;
     const validObject = value => value && typeof value === 'object' && !Array.isArray(value);
     if (!Number.isInteger(revision) || revision < 0 || revision >= 2147483647
         || !validObject(changes) || !Object.keys(changes).length
-        || Object.keys(changes).some(key => !['reading', 'today', 'listen', 'books'].includes(key))
+        || Object.keys(changes).some(key => !['reading', 'today', 'listen', 'books', 'watch_tv'].includes(key))
+        || watchTv !== undefined && (!validObject(watchTv) || !Object.keys(watchTv).length || Object.entries(watchTv).some(([key, value]) => {
+          if (key === 'enabled') return typeof value !== 'boolean';
+          if (key === 'lineup_url' || key === 'guide_url') return typeof value !== 'string' || value !== '' && !publicHttpUrl(value);
+          return true;
+        }))
         || books !== undefined && (!validObject(books) || !Object.keys(books).length || Object.entries(books).some(([key, value]) =>
           key !== 'annual_goal' || !Number.isInteger(value) || value < 0 || value > 10000))
         || listen !== undefined && (!validObject(listen) || !Object.keys(listen).length || Object.entries(listen).some(([key, value]) => {
@@ -586,12 +594,13 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       }
       await client.query('INSERT INTO reader_preferences (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [user.id]);
       const result = await client.query(`UPDATE reader_preferences SET
-        preferences = jsonb_set(jsonb_set(jsonb_set(jsonb_set(preferences, '{reading}', COALESCE(preferences->'reading', '{}'::jsonb) || $3::jsonb),
+        preferences = jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(preferences, '{reading}', COALESCE(preferences->'reading', '{}'::jsonb) || $3::jsonb),
           '{today}', COALESCE(preferences->'today', '{}'::jsonb) || $4::jsonb),
           '{listen}', COALESCE(preferences->'listen', '{}'::jsonb) || $5::jsonb),
           '{books}', COALESCE(preferences->'books', '{}'::jsonb) || $6::jsonb),
+          '{watch_tv}', COALESCE(preferences->'watch_tv', '{}'::jsonb) || $7::jsonb),
         revision = revision + 1 WHERE user_id = $1 AND revision = $2 RETURNING preferences, revision`,
-      [user.id, revision, JSON.stringify(reading || {}), JSON.stringify(normalizedToday), JSON.stringify(listen || {}), JSON.stringify(books || {})]);
+      [user.id, revision, JSON.stringify(reading || {}), JSON.stringify(normalizedToday), JSON.stringify(listen || {}), JSON.stringify(books || {}), JSON.stringify(watchTv || {})]);
       if (!result.rows.length) throw failure(409, 'Reader preferences changed on another device. Reload before saving.');
       return result.rows[0];
     });
