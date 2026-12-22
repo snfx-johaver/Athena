@@ -6,6 +6,7 @@ const { XMLParser, XMLValidator } = require('fast-xml-parser');
 const sanitize = require('sanitize-html');
 const { convert } = require('html-to-text');
 const { createReaderWatchRouter } = require('./readerWatch');
+const { createReaderTvRouter } = require('./readerTv');
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_FEED_BYTES = 2 * 1024 * 1024;
@@ -271,6 +272,7 @@ function createReaderMediaRouter({ getPool, getUser, resourceOpener, getTubeQrRe
     next();
   });
   router.use('/watch', createReaderWatchRouter({ getPool, getUser, resourceOpener, getAi }));
+  router.use('/tv', createReaderTvRouter({ getPool, getUser, resourceOpener }));
   const withRequestSignal = (res, callback) => {
     const controller = new AbortController();
     const onClose = () => { if (!res.writableEnded) controller.abort(); };

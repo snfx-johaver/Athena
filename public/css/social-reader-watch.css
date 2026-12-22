@@ -14,6 +14,10 @@
 .reader-watch-add, .reader-watch-search { margin: 16px 0; }
 .reader-watch-add summary { cursor: pointer; }
 .reader-watch-add form, .reader-watch-search, .reader-watch-controls label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.reader-watch [data-tv-settings] { align-items: start; flex-direction: column; }
+.reader-watch [data-tv-settings] label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 100%; }
+.reader-watch [data-tv-settings] input[type="url"] { width: min(440px, 85vw); max-width: 100%; }
+.reader-watch [data-tv-video] { display: block; width: min(100%, 800px); aspect-ratio: 16 / 9; background: #000; }
 .reader-watch-card {
   display: grid; grid-template-columns: minmax(100px, 180px) minmax(0, 1fr); gap: 18px;
   padding: 18px 0; border-bottom: 1px solid var(--reader-line);
