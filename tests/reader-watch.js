@@ -170,13 +170,16 @@ async function headedCases() {
   app.use('/social/api/reader', createReaderRouter({ getPool: () => pool, getUser: async () => ({ id: alice }),
     resourceOpener: opener, getTubeQrReadiness: () => ({ available: true }),
     getAi: () => ({ transform: async () => ({ text: 'Neutral fixture title' }) }) }));
-  const jobs = [];
+  const jobs = [], infoRequests = [];
   let searchResults = [], searchStatus = 200;
   app.post('/api/ai/search', (req, res) => res.status(searchStatus).json(searchStatus === 200
     ? { results: searchResults } : { error: 'Search service is not configured' }));
   const jobId = '12345678-1234-4234-8234-123456789abc';
-  app.post('/tubeqr/api/video/info', (req, res) => res.json({ descriptionAvailable: true, description: 'Fixture description',
-    chaptersAvailable: true, chapters: [{ title: 'Chapter', startTime: 9 }] }));
+  app.post('/tubeqr/api/video/info', (req, res) => {
+    infoRequests.push(req.body);
+    res.json({ descriptionAvailable: true, description: 'Fixture description',
+      chaptersAvailable: true, chapters: [{ title: 'Chapter', startTime: 9 }] });
+  });
   app.post('/tubeqr/api/video/download/start', (req, res) => { jobs.push(req.body); res.json({ jobId }); });
   app.get(`/tubeqr/api/video/download/status/${jobId}`, (_req, res) => res.json({ status: 'done', progress: 100 }));
   app.get('/js/frost/mediaWidgets.js', (_req, res) => res.type('application/javascript').send(
@@ -351,6 +354,9 @@ async function headedCases() {
     await page.locator('[data-watch-previous]').click();
     await page.waitForFunction(() => document.querySelector('[data-watch-page]').textContent === 'Page 1');
     const searchId = 'ABCDEFGHIJK';
+    const savedUrl = `https://youtu.be/${searchId}`;
+    const existing = (await db.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url)
+      VALUES ($1, 'existing-search', 'Previously saved video', $2) RETURNING id`, [feed, savedUrl])).rows[0].id;
     searchResults = [
       { title: 'Search result', url: `https://www.youtube.com/watch?v=${searchId}` },
       { title: 'Spoof', url: `https://youtube.com.evil.example/watch?v=${id}` },
@@ -364,7 +370,18 @@ async function headedCases() {
     assert.equal(await page.getByText('Spoof', { exact: true }).count(), 0);
     // Classification fixture returns unknown for a different ID; accept the explicit manual confirmation.
     page.once('dialog', dialog => dialog.accept());
+    const savedItem = page.waitForResponse(response => response.url().endsWith('/media/watch/items')
+      && response.request().method() === 'POST');
     await page.locator(`[data-watch-open="${searchId}"]:not([disabled])`).click();
+    const savedVideo = (await (await savedItem).json()).video;
+    assert.equal(savedVideo.id, existing);
+    assert.equal(savedVideo.url, savedUrl);
+    await page.locator('[data-watch-info]').click();
+    await page.getByText('Fixture description').waitFor();
+    assert.deepEqual(infoRequests.at(-1), { url: savedUrl });
+    await page.locator('[data-watch-download]').click();
+    await page.getByText('Save completed video').waitFor();
+    assert.deepEqual(jobs.at(-1), { url: savedUrl, quality: 'best', type: 'video', title: 'Previously saved video' });
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.locator('[data-watch-float]').click();
     assert.equal(await page.locator('[data-watch-calm]').isDisabled(), false);

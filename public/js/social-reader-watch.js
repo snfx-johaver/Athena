@@ -313,7 +313,7 @@
           if (!id || seen.has(id)) return [];
           seen.add(id);
           return [{ id, video_id: id, title: typeof item.title === 'string' ? item.title.slice(0, 500) : 'YouTube video',
-            feed_title: 'YouTube search', url: `https://www.youtube.com/watch?v=${id}`, ephemeral: true, allow_shorts: false }];
+            feed_title: 'YouTube search', ephemeral: true, allow_shorts: false }];
         });
         view = 'search';
         render();
