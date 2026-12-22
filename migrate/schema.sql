@@ -66,17 +66,48 @@ ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFA
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_position REAL NOT NULL DEFAULT 0 CHECK (audio_position >= 0);
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS reading_position JSONB;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS position_updated_at TIMESTAMPTZ;
+ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS position_device TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS reader_podcast_queue (
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
   entry_id UUID NOT NULL REFERENCES reader_entries(id) ON DELETE CASCADE,
   added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (user_id, entry_id)
 );
+CREATE TABLE IF NOT EXISTS reader_show_media_settings (
+  feed_id UUID PRIMARY KEY REFERENCES reader_feeds(id) ON DELETE CASCADE,
+  arrival TEXT NOT NULL DEFAULT 'new' CHECK (arrival IN ('up_next', 'new', 'library')),
+  play_order TEXT NOT NULL DEFAULT 'newest' CHECK (play_order IN ('newest', 'oldest')),
+  speed REAL NOT NULL DEFAULT 1 CHECK (speed >= 0.5 AND speed <= 3),
+  skip_intro INTEGER NOT NULL DEFAULT 0 CHECK (skip_intro BETWEEN 0 AND 600),
+  skip_outro INTEGER NOT NULL DEFAULT 0 CHECK (skip_outro BETWEEN 0 AND 600),
+  keep_downloads TEXT NOT NULL DEFAULT 'latest2' CHECK (keep_downloads IN ('none', 'latest2', 'queue')),
+  skip_sponsors BOOLEAN NOT NULL DEFAULT true,
+  allow_shorts BOOLEAN NOT NULL DEFAULT false,
+  position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0),
+  trim_silence TEXT NOT NULL DEFAULT '' CHECK (trim_silence IN ('', 'on', 'off')),
+  voice_boost TEXT NOT NULL DEFAULT '' CHECK (voice_boost IN ('', 'on', 'off')),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 CREATE TABLE IF NOT EXISTS reader_editions (
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
   edition_date DATE NOT NULL,
   entry_ids UUID[] NOT NULL,
   PRIMARY KEY (user_id, edition_date)
+);
+CREATE TABLE IF NOT EXISTS reader_read_receipts (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  changes JSONB NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  consumed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_reader_read_receipts_expiry ON reader_read_receipts (expires_at);
+CREATE TABLE IF NOT EXISTS reader_preferences (
+  user_id UUID PRIMARY KEY REFERENCES social_users(id) ON DELETE CASCADE,
+  preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
+  revision INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS reader_books (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -89,6 +120,8 @@ CREATE TABLE IF NOT EXISTS reader_books (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE reader_books ADD COLUMN IF NOT EXISTS reading_position JSONB;
+ALTER TABLE reader_books ADD COLUMN IF NOT EXISTS position_device TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS reader_book_notes (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   book_id UUID NOT NULL REFERENCES reader_books(id) ON DELETE CASCADE,

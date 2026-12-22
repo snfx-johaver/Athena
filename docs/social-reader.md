@@ -37,6 +37,23 @@ normal application schema migration. No additional service or persistent volume
 is provisioned; include the existing Social database in normal backups and
 restores.
 
+The Reader API provides account-scoped reading preferences through
+`GET /social/api/reader/preferences` and revision-checked partial updates to
+`PATCH /social/api/reader/preferences`. The currently supported namespace is
+`reading`; unsupported settings are rejected. Story lists and book chapters
+also expose paragraph text and a content fingerprint. Optional anchored
+positions use paragraph IDs and UTF-16 offsets, reject offsets inside surrogate
+pairs, and require the current content fingerprint and state revision. A
+legacy progress-only update clears its older anchor. These are plain-text
+anchors, not EPUB CFI or original EPUB styling.
+
+`POST /social/api/reader/entries/read-batch` atomically updates up to 200
+owned stories by ID and revision. It returns an owner-bound, ten-minute undo
+token; `/entries/read-batch/undo` consumes that token only when all changed
+stories still have the expected revisions. A conflicting batch or undo returns
+409 without partial changes. An expired, consumed, or foreign token returns
+404. The optional edition-scoped batch parameter is not yet available.
+
 Feed fetches do not access private network destinations. Automatic refresh is
 opt-in per feed and uses a bounded worker and queue on the existing Redis
 service, separate from publishing. Refresh errors are shown beside the feed.
