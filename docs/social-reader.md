@@ -214,6 +214,48 @@ embedded media and DRM are not supported. Reading progress uses a revision
 check so an older device cannot silently overwrite a newer update; bookmarks
 and selected-text highlights are stored per user.
 
+The EPUB parser also produces an additive rich-import format for future
+integration; the current API does not persist its book-level fields or render
+the rich chapter fields. `parseEpub` still returns `title` and spine-ordered
+`chapters` with `title` and legacy `text`. It additionally returns `creators`,
+`authors` and `identifiers` arrays, nullable `language`, nullable `series` (`name` and
+nullable `position`), nullable `cover` asset ID, `assets`, and `toc`. Missing
+optional values are empty arrays or null, not inferred. `creators` contains
+all named Dublin Core creators; `authors` includes only creators explicitly
+marked with the `aut` or `author` role. Metadata and TOC labels
+come from the EPUB; chapter titles retain the existing numbered fallback.
+
+Each chapter has sanitized `html` and `paragraphs` (`id`, `text`). HTML contains
+only passive structural and inline markup; scripts, styles, live image sources
+and live links are removed. Image-only spine chapters remain in the output with
+empty legacy text; the current text-only reader cannot display their image.
+A block's `data-epub-paragraph` matches its
+paragraph ID; its text is that element's DOM `textContent`, with offsets in
+UTF-16 code units. ID 0 is an encompassing chapter wrapper, so even text outside
+ordinary paragraph elements has an anchor. Nested blocks may overlap. These are independent paragraph
+anchors, not EPUB CFIs. Fragment targets are `data-epub-id` attributes; internal
+links carry `data-epub-chapter` (zero-based spine index) and optionally
+`data-epub-fragment`. External HTTP(S) links are inert `data-epub-external`
+values and require a separate user action and URL policy before opening.
+`toc` entries carry `label`, `chapter`, nullable `fragment`, and zero-based
+`depth`; a non-link group label has a null chapter. Navigation to non-spine
+documents is currently rejected rather than silently discarded.
+
+Each asset has a content-derived opaque `id`, declared `type` and base64 `data`.
+Only PNG, JPEG, GIF and WebP manifest images with matching file signatures are
+accepted. This is signature checking, not a complete image decode. HTML images
+carry `data-epub-asset`, never archive paths or `src`. A future integration must
+persist assets per account and book, verify membership on every request, send
+the validated type with `X-Content-Type-Options: nosniff`, and substitute only
+an authenticated same-origin asset route derived from that ID. It must not
+render EPUB URLs, scripts, styles or arbitrary HTML attributes. Cover, metadata,
+TOC, assets and rich rendering need schema, API and UI work before they appear.
+The existing 3 MiB archive, 2 MiB per extracted file, 12 MiB total extracted
+and 1,000-entry limits remain and now apply to every ZIP file entry. The
+200-chapter limit, 12,582,912 UTF-16-code-unit combined rich HTML limit,
+10,000 TOC-entry limit and 64-level TOC depth limit also apply. Raising a parser
+constant alone would not raise the route/body limits.
+
 Read aloud sends story or chapter text to Athena's configured speech provider,
 using the existing speech route and queue. Playback can be stopped; speech
 requests are not automatically retried after a timeout.
