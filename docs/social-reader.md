@@ -367,11 +367,28 @@ individual content or podcast playback; Athena does not substitute previews.
 
 Source: https://developer.spotify.com/personal/documentation/web-playback-sdk/tutorials/getting-started
 
-Watch accepts YouTube channel IDs and reads the public channel feed. A video
-player is loaded from YouTube only when explicitly selected; video downloads
-are not supported. Save videos for watch later and filter the Watch view to see
-them. The progress control is manual; playback does not update it or resume
-automatically.
+Watch follows public YouTube channel and supported playlist feeds. New, Watch
+later and History use per-account state; playback position is revision-checked.
+The embedded `youtube-nocookie.com` player is loaded only when selected.
+Its cross-origin requests identify the Athena origin without sending the page
+path; YouTube playback errors are shown in the player.
+Watch checks YouTube's public video page and Shorts redirect before enabling
+normal playback. Live and upcoming videos are held, Shorts are excluded unless
+enabled for their channel, and unverified videos require explicit manual review.
+YouTube can block or change this metadata, so classification may be unavailable.
+Each library view is paged in batches of 20 and checks every displayed video.
+Search uses the existing configured SearXNG service, returns at most five web
+results and keeps only valid YouTube video links; it is unavailable when that
+service is not configured. Opening or saving a search result stores an
+account-owned Watch item, reusing an existing matching item when possible;
+this does not subscribe to the video's channel.
+SponsorBlock segment requests are optional and selected categories are sent to
+that service. TinyTubeQR can fetch descriptions and chapters, and can dispatch
+downloads when enabled and ready; a completed job is offered as a browser file,
+not as an offline Reader download. The existing video provider exposes no
+comments API; comments are unavailable in Reader.
+The optional calm-title action uses Reader AI and labels generated text; it does
+not replace the stored original.
 
 Books accepts unencrypted EPUB uploads up to 3 MiB. The library offers search,
 status and collection filters, sorting, metadata editing, collections, and an
@@ -469,6 +486,10 @@ and `off` override it. The shared revision-checked `GET/PATCH
 (integer 1–3), and `continue_new:false`; `books.annual_goal` defaults to 0
 (integer 0–10000). Partial updates preserve all other namespaces and use the
 same revision as reading and Today settings. No watch preference is implied.
+Watch uses each channel's existing `allow_shorts` setting rather than a second
+preference. Its `/watch/videos` lists owned video entries, `/watch/videos/:id/state`
+updates saved status and playback position with a revision, and the classification
+and segments endpoints perform bounded public requests only for owned videos.
 
 Podcast endpoints are relative to `/social/api/reader`:
 
