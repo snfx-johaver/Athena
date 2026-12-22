@@ -100,7 +100,7 @@ function parseSegments(raw) {
 
 function createReaderWatchRouter({ getPool, getUser, resourceOpener, getAi = () => null }) {
   const router = express.Router();
-  const limiter = rateLimit({ windowMs: 60000, max: 30, standardHeaders: true, legacyHeaders: false,
+  const limiter = rateLimit({ windowMs: 60000, max: 120, standardHeaders: true, legacyHeaders: false,
     message: { error: 'Too many Watch metadata requests; try again shortly.' } });
   const handle = fn => (req, res) => Promise.resolve().then(() => fn(req, res)).catch(error => {
     console.error('[Reader watch] Request failed:', error.status ? error.message : 'internal error');
@@ -126,7 +126,11 @@ function createReaderWatchRouter({ getPool, getUser, resourceOpener, getAi = () 
   router.get('/videos', handle(async (req, res) => {
     const user = await getUser(req.session);
     const view = req.query.view || 'new';
-    if (!['new', 'later', 'history', 'all'].includes(view)) throw fail(400, 'Invalid Watch view.');
+    const offset = req.query.offset ?? '0';
+    if (!['new', 'later', 'history', 'all'].includes(view)
+        || typeof offset !== 'string' || !/^\d{1,7}$/.test(offset) || Number(offset) > 1000000) {
+      throw fail(400, 'Invalid Watch view or offset.');
+    }
     const result = await getPool().query(`SELECT e.id, e.feed_id, e.title, e.url, e.content, e.published_at,
       (e.image_url <> '') AS has_image,
       f.title AS feed_title, COALESCE(show_settings.allow_shorts, false) AS allow_shorts,
@@ -139,15 +143,13 @@ function createReaderWatchRouter({ getPool, getUser, resourceOpener, getAi = () 
         AND ($2 = 'all' OR $2 = 'new' AND s.watched_at IS NULL
           OR $2 = 'later' AND COALESCE(s.saved, e.is_saved) = true OR $2 = 'history' AND s.watched_at IS NOT NULL)
       ORDER BY CASE WHEN $2 = 'history' THEN s.watched_at END DESC NULLS LAST,
-        COALESCE(e.published_at, e.created_at) DESC, e.id LIMIT 200`, [user.id, view]);
-    res.json({ videos: result.rows.filter(row => youtubeId(row.url)).map(row => ({
+        COALESCE(e.published_at, e.created_at) DESC, e.id LIMIT 21 OFFSET $3`, [user.id, view, Number(offset)]);
+    res.json({ videos: result.rows.slice(0, 20).filter(row => youtubeId(row.url)).map(row => ({
       ...row, video_id: youtubeId(row.url), classification: 'unknown',
-    })), classificationAvailable: false,
+    })), nextOffset: result.rows.length > 20 && Number(offset) + 20 <= 1000000 ? Number(offset) + 20 : null, classificationAvailable: false,
     classificationReason: 'Feed entries require an individual YouTube classification check.' });
   }));
-  router.get('/videos/:id/classification', limiter, handle(async (req, res) => {
-    const user = await getUser(req.session);
-    const row = await entry(req.params.id, user.id), id = youtubeId(row.url);
+  async function classifyVideo(id, res) {
     const controller = new AbortController();
     const close = () => { if (!res.writableEnded) controller.abort(); };
     res.on('close', close);
@@ -163,6 +165,16 @@ function createReaderWatchRouter({ getPool, getUser, resourceOpener, getAi = () 
       res.off('close', close);
       if (resource) await resource.close();
     }
+  }
+  router.get('/videos/:id/classification', limiter, handle(async (req, res) => {
+    const user = await getUser(req.session);
+    const row = await entry(req.params.id, user.id);
+    await classifyVideo(youtubeId(row.url), res);
+  }));
+  router.get('/lookup/:id/classification', limiter, handle(async (req, res) => {
+    await getUser(req.session);
+    if (!videoIdPattern.test(req.params.id)) throw fail(400, 'Invalid video.');
+    await classifyVideo(req.params.id, res);
   }));
   router.post('/videos/:id/calm-title', limiter, handle(async (req, res) => {
     const user = await getUser(req.session);
@@ -214,15 +226,13 @@ function createReaderWatchRouter({ getPool, getUser, resourceOpener, getAi = () 
     if (!result.rows.length) throw fail(409, 'Watch state changed on another device. Reload before saving.');
     res.json({ state: result.rows[0] });
   }));
-  router.get('/videos/:id/segments', limiter, handle(async (req, res) => {
-    const user = await getUser(req.session);
-    const row = await entry(req.params.id, user.id);
+  async function fetchSegments(id, req, res) {
     const selected = typeof req.query.categories === 'string' ? req.query.categories.split(',') : [];
     if (!selected.length || selected.some(value => !categories.has(value)) || new Set(selected).size !== selected.length) {
       throw fail(400, 'Select valid SponsorBlock categories.');
     }
     const url = new URL('https://sponsor.ajay.app/api/skipSegments');
-    url.searchParams.set('videoID', youtubeId(row.url));
+    url.searchParams.set('videoID', id);
     url.searchParams.set('categories', JSON.stringify(selected));
     const controller = new AbortController();
     const close = () => { if (!res.writableEnded) controller.abort(); };
@@ -239,6 +249,16 @@ function createReaderWatchRouter({ getPool, getUser, resourceOpener, getAi = () 
       res.off('close', close);
       if (resource) await resource.close();
     }
+  }
+  router.get('/videos/:id/segments', limiter, handle(async (req, res) => {
+    const user = await getUser(req.session);
+    const row = await entry(req.params.id, user.id);
+    await fetchSegments(youtubeId(row.url), req, res);
+  }));
+  router.get('/lookup/:id/segments', limiter, handle(async (req, res) => {
+    await getUser(req.session);
+    if (!videoIdPattern.test(req.params.id)) throw fail(400, 'Invalid video.');
+    await fetchSegments(req.params.id, req, res);
   }));
   return router;
 }

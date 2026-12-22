@@ -92,6 +92,26 @@ async function main() {
     badMetadata = true;
     assert.equal((await request(`/videos/${video}/segments?categories=sponsor`)).status, 502);
     assert.equal((await request(`/videos/${video}/segments?categories=invalid`)).status, 400);
+    badMetadata = false;
+    assert.deepEqual(await (await request(`/lookup/${id}/classification`)).json(), { broadcast: 'normal', short: false });
+    assert.equal((await request('/lookup/invalid/classification')).status, 400);
+    assert.deepEqual((await (await request(`/lookup/${id}/segments?categories=sponsor`)).json()).segments,
+      [{ id: 'abc', category: 'sponsor', start: 2, end: 5 }]);
+    assert.equal((await request('/lookup/invalid/segments?categories=sponsor')).status, 400);
+    await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, url)
+      SELECT gen_random_uuid(), $1, 'page-' || n, 'Page ' || n, $2 FROM generate_series(1, 21) n`,
+    [feed, `https://www.youtube.com/watch?v=${id}`]);
+    const first = await (await request('/videos?view=all')).json();
+    const second = await (await request('/videos?view=all&offset=20')).json();
+    assert.equal(first.videos.length, 20);
+    assert.equal(first.nextOffset, 20);
+    assert.equal(second.videos.length, 2);
+    assert.equal(second.nextOffset, null);
+    assert.equal(new Set([...first.videos, ...second.videos].map(row => row.id)).size, 22);
+    assert.deepEqual((await (await request('/videos?view=all&offset=20', 'GET', undefined, 'bob')).json()).videos, []);
+    for (const offset of ['-1', '1.5', '1000001']) {
+      assert.equal((await request('/videos?view=all&offset=' + offset)).status, 400);
+    }
   } finally {
     await new Promise(resolve => server.close(resolve));
     await db.close();
@@ -124,6 +144,9 @@ async function headedCases() {
     resourceOpener: opener, getTubeQrReadiness: () => ({ available: true }),
     getAi: () => ({ transform: async () => ({ text: 'Neutral fixture title' }) }) }));
   const jobs = [];
+  let searchResults = [], searchStatus = 200;
+  app.post('/api/ai/search', (req, res) => res.status(searchStatus).json(searchStatus === 200
+    ? { results: searchResults } : { error: 'Search service is not configured' }));
   const jobId = '12345678-1234-4234-8234-123456789abc';
   app.post('/tubeqr/api/video/info', (req, res) => res.json({ descriptionAvailable: true, description: 'Fixture description',
     chaptersAvailable: true, chapters: [{ title: 'Chapter', startTime: 9 }] }));
@@ -149,7 +172,7 @@ async function headedCases() {
       body: '<!doctype html><script>window.commands=[];window.addEventListener("message",e=>{try{commands.push(JSON.parse(e.data))}catch{}});parent.postMessage(JSON.stringify({event:"onReady"}),"*")</script>' }));
     const page = await context.newPage();
     await page.goto(`http://127.0.0.1:${server.address().port}/fixture`);
-    await page.locator('[data-view="watch"]').first().click();
+    await page.locator('[data-view="watch"]:visible').first().click();
     await page.locator(`[data-watch-open="${video}"]:not([disabled])`).waitFor();
     await page.locator(`[data-watch-open="${video}"]`).click();
     const iframe = page.frameLocator('[data-watch-frame] iframe');
@@ -216,6 +239,41 @@ async function headedCases() {
     await page.locator('[data-watch-float]').click();
     await page.locator('[data-view="all"]:visible').first().click();
     assert.equal(await page.locator('[data-watch-player]').isVisible(), true);
+    await page.locator('[data-view="watch"]:visible').first().click();
+    await page.locator('[data-watch-close]').click();
+    await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, url)
+      SELECT gen_random_uuid(), $1, 'page-' || n, 'Page ' || n, $2 FROM generate_series(1, 21) n`,
+    [feed, `https://www.youtube.com/watch?v=${id}`]);
+    await page.locator('[data-watch-view="all"]').click();
+    await page.locator('[data-watch-next]:not([disabled])').waitFor();
+    assert.equal(await page.locator('[data-watch-card]').count(), 20);
+    await page.locator('[data-watch-next]').click();
+    await page.waitForFunction(() => document.querySelector('[data-watch-page]').textContent === 'Page 2');
+    assert.equal(await page.locator('[data-watch-card]').count(), 2);
+    await page.locator('[data-watch-open]:not([disabled])').first().waitFor();
+    await page.locator('[data-watch-previous]').click();
+    await page.waitForFunction(() => document.querySelector('[data-watch-page]').textContent === 'Page 1');
+    searchResults = [
+      { title: 'Search result', url: `https://www.youtube.com/watch?v=${id}` },
+      { title: 'Spoof', url: `https://youtube.com.evil.example/watch?v=${id}` },
+      { title: 'Duplicate', url: `https://youtu.be/${id}` },
+      { title: 'Credential URL', url: `https://bad@youtube.com/watch?v=${id}` },
+    ];
+    await page.locator('[data-watch-search] input').fill('fixture');
+    await page.locator('[data-watch-search] button').click();
+    await page.getByText('Search result', { exact: true }).waitFor();
+    assert.equal(await page.locator('[data-watch-card]').count(), 1);
+    assert.equal(await page.getByText('Spoof', { exact: true }).count(), 0);
+    await page.locator(`[data-watch-open="${id}"]:not([disabled])`).click();
+    assert.equal(await page.locator('[data-watch-calm]').isDisabled(), true);
+    assert.equal(await page.locator('[data-watch-save]').count(), 0);
+    await page.locator('[data-watch-close]').click();
+    searchResults = [];
+    await page.locator('[data-watch-search] button').click();
+    await page.getByText('No videos in this view yet.').waitFor();
+    searchStatus = 424;
+    await page.locator('[data-watch-search] button').click();
+    await page.getByText('Search service is not configured').waitFor();
     await page.evaluate(() => document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: false } })));
     assert.equal(await page.locator('[data-watch-frame] iframe').count(), 0);
     await context.close();

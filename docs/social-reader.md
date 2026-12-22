@@ -284,12 +284,16 @@ Watch checks YouTube's public video page and Shorts redirect before enabling
 normal playback. Live and upcoming videos are held, Shorts are excluded unless
 enabled for their channel, and unverified videos require explicit manual review.
 YouTube can block or change this metadata, so classification may be unavailable.
-Each view currently shows up to 200 videos and automatically checks its first
-20; the rest require manual review. Search opens YouTube's own results.
+Each library view is paged in batches of 20 and checks every displayed video.
+Search uses the existing configured SearXNG service, returns at most five web
+results and keeps only valid YouTube video links; it is unavailable when that
+service is not configured. Search results outside followed feeds are temporary:
+they cannot save Watch later, history or progress, and calm titles are unavailable.
 SponsorBlock segment requests are optional and selected categories are sent to
 that service. TinyTubeQR can fetch descriptions and chapters, and can dispatch
 downloads when enabled and ready; a completed job is offered as a browser file,
-not as an offline Reader download. Comments are not provided by TinyTubeQR.
+not as an offline Reader download. The existing video provider exposes no
+comments API; comments are unavailable in Reader.
 The optional calm-title action uses Reader AI and labels generated text; it does
 not replace the stored original.
 
