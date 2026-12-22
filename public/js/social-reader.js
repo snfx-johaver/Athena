@@ -30,8 +30,8 @@
     const pendingFlowSaves = new Map();
     const failedImages = new Set();
     let playing = null, audioSave = Promise.resolve(), lastAudioSave = 0, ignoredPauses = 0;
-    let listenPreferences = null, showSettings = null, detailsEpisode = null, chapters = [];
-    let audioConfiguration = null, mediaSession = null, sleepTimer = null, offlinePlayback = null, downloadController = null, podcastGeneration = 0;
+    let listenPreferences = null, showSettings = null, detailsEpisode = null, chapters = [], lastSweep = null, sweepAvailable = false;
+    let audioConfiguration = null, activeShowSettings = null, mediaSession = null, sleepTimer = null, offlinePlayback = null, downloadController = null, podcastGeneration = 0;
     host.innerHTML = `<div class="reader-frame">
       <aside class="reader-pane"><details class="reader-menu" data-reader-menu><summary>Reader menu &amp; feeds</summary>
         <div class="reader-brand">Reader <span>your quiet corner</span></div>
@@ -80,7 +80,7 @@
               <option value="chapter">End of chapter</option><option value="episode">End of episode</option></select></label>
             <button type="button" data-media-usage>Offline storage usage</button><div data-media-list></div>
             <p data-listen-status role="status"></p><div data-podcast-detail-panel></div>
-          </div><h4>New episodes</h4><div data-podcast-new></div><h4>Up next</h4><div data-podcast-queue></div>
+          </div><h4>New episodes</h4><div data-podcast-sweep></div><div data-podcast-new></div><h4>Up next</h4><div data-podcast-queue></div>
           <p>Spotify downloads are not available here.</p></section>
         <section data-books hidden><p>Import an unencrypted EPUB up to 3 MiB. Text is extracted for safe reading; original layout and DRM are not supported.</p>
           <label>Upload EPUB <input type="file" data-book-upload accept=".epub,application/epub+zip"></label>
@@ -289,6 +289,7 @@
       podcastGeneration++;
       downloadController?.abort(); downloadController = null;
       audioConfiguration?.destroy(); audioConfiguration = null;
+      activeShowSettings = null;
       mediaSession?.clear?.(); mediaSession = null;
       sleepTimer?.(); sleepTimer = null;
       el('[data-sleep]').value = '';
@@ -304,6 +305,7 @@
       });
       if (listeners.signal.aborted || playing !== current) { config.destroy(); return; }
       audioConfiguration = config;
+      activeShowSettings = settings;
     }
     function claimPodcastSession(item) {
       const player = el('[data-podcast-player]');
@@ -671,6 +673,9 @@
           <button type="button" data-episode-state="played" data-id="${escape(item.id)}">Mark played</button>
           <button type="button" data-episode-state="skipped" data-id="${escape(item.id)}">Skip</button></div>`).join('')
         : '<p class="reader-muted">No new episodes.</p>';
+      el('[data-podcast-sweep]').innerHTML = newEpisodes === null ? '' : !sweepAvailable ? '<p class="reader-muted">New episode sweep is unavailable on this server.</p>' : `<button type="button" data-new-sweep>Move expired new episodes to library</button>
+        ${lastSweep ? `<p>Last sweep moved ${escape(lastSweep.swept)} episodes${lastSweep.swept_at ? ` · ${escape(lastSweep.swept_at)}` : ''}.</p>
+        ${lastSweep.undo ? `<button type="button" data-new-sweep-undo>Undo last sweep (until ${escape(lastSweep.undo.expires_at)})</button>` : ''}` : ''}`;
       el('[data-book-list]').innerHTML = books.length ? books.map(row =>
         `<button type="button" class="reader-entry${book?.id === row.id ? ' is-selected' : ''}" data-open-book="${escape(row.id)}">
           <strong>${escape(row.title)}</strong><span>Chapter ${row.chapter + 1}</span></button>`).join('')
@@ -810,10 +815,11 @@
       else { page = index; render(); el('[data-reading]').scrollTop = 0; }
     }
     async function load() {
-      const [feedResult, entryResult, editionResult, bookResult, podcastResult, newResult] = await Promise.all([
+      const [feedResult, entryResult, editionResult, bookResult, podcastResult, newResult, sweepResult] = await Promise.all([
         request('/feeds'), request('/entries' + (search ? '?search=' + encodeURIComponent(search) : '')),
         request('/edition'), request('/books'), request('/podcasts/queue'),
-        request('/podcasts/new').catch(error => { if (error.status === 404) return null; throw error; })]);
+        request('/podcasts/new').catch(error => { if (error.status === 404) return null; throw error; }),
+        request('/podcasts/new/sweep').catch(error => { if (error.status === 404) return null; throw error; })]);
       feeds = feedResult.feeds; entries = entryResult.entries; edition = editionResult.entries; books = bookResult.books;
       editionMetadata = editionResult.edition || null;
       if (preferencesAvailable === null) {
@@ -833,6 +839,8 @@
       episodes = podcastResult.episodes;
       queueRevision = podcastResult.revision;
       newEpisodes = newResult?.episodes || null;
+      lastSweep = sweepResult?.last_sweep || null;
+      sweepAvailable = sweepResult !== null;
       renderListenPreferences();
       el('[data-refresh-status]').textContent = feedResult.refresh?.available ? ''
         : feedResult.refresh?.error || 'Automatic refresh is unavailable.';
@@ -1120,7 +1128,7 @@
           if (!result.preferences?.listen) throw new Error('The server did not confirm listening preferences.');
           preferenceRevision = result.revision;
           listenPreferences = result.preferences.listen;
-          if (playing && detailsEpisode?.feed_id === playing.feed_id && showSettings) await configurePodcast(showSettings);
+          if (playing && activeShowSettings) await configurePodcast(activeShowSettings);
           renderListenPreferences();
           return 'Listening defaults saved.';
         });
@@ -1182,9 +1190,24 @@
       if (flowTurn && flow && !busy) flow.turn(Number(flowTurn.dataset.flowTurn));
       if (enqueue) void act(async () => {
         await request('/podcasts/queue', 'POST', { id: enqueue.dataset.podcastEnqueue });
-        await refreshPodcastQueue();
+        await Promise.all([refreshPodcastQueue(), refreshNewEpisodes()]);
         render();
         return 'Podcast added to the queue.';
+      });
+      if (event.target.closest('[data-new-sweep]')) void act(async () => {
+        const result = await request('/podcasts/new/sweep', 'POST', {});
+        lastSweep = (await request('/podcasts/new/sweep')).last_sweep;
+        await refreshNewEpisodes();
+        render();
+        return `${result.swept} expired new episodes moved to library.`;
+      });
+      if (event.target.closest('[data-new-sweep-undo]')) void act(async () => {
+        if (!lastSweep?.undo?.token) throw new Error('The sweep undo receipt is unavailable.');
+        const result = await request('/podcasts/new/sweep/undo', 'POST', { token: lastSweep.undo.token });
+        lastSweep = (await request('/podcasts/new/sweep')).last_sweep;
+        await refreshNewEpisodes();
+        render();
+        return `${result.restored} episodes restored to New.`;
       });
       if (queueMove) void act(async () => {
         if (!Number.isInteger(queueRevision)) throw new Error('Queue reordering is unavailable on this server.');
@@ -1209,7 +1232,8 @@
           releasePodcastResources();
           player.removeAttribute('src'); player.load();
         }
-        await request('/podcasts/episodes/' + encodeURIComponent(id) + '/state', 'PUT', { state });
+        const result = await request('/podcasts/episodes/' + encodeURIComponent(id) + '/state', 'PUT', { state });
+        if (state === 'played') updateEntry(id, result);
         await Promise.all([refreshPodcastQueue(), refreshNewEpisodes()]);
         render();
         return `Episode marked ${state}.`;
@@ -1544,7 +1568,8 @@
       void (async () => {
         await saveAudioPosition(finished, player.currentTime);
         if (playing !== finished) return;
-        await request('/podcasts/episodes/' + encodeURIComponent(finished.id) + '/state', 'PUT', { state: 'played' });
+        const completed = await request('/podcasts/episodes/' + encodeURIComponent(finished.id) + '/state', 'PUT', { state: 'played' });
+        updateEntry(finished.id, completed);
         await Promise.all([refreshPodcastQueue(), refreshNewEpisodes()]);
         if (playing !== finished) return;
         playing = null;
@@ -1553,7 +1578,7 @@
         render();
         if (!stopAfterEpisode && !episodes.length && listenPreferences?.continue_new && newEpisodes.length) {
           await request('/podcasts/queue', 'POST', { id: newEpisodes[0].id });
-          await refreshPodcastQueue();
+          await Promise.all([refreshPodcastQueue(), refreshNewEpisodes()]);
           render();
         }
         if (!stopAfterEpisode && generation === podcastGeneration && !playing && episodes[0]) await playPodcast(episodes[0]);

@@ -845,6 +845,7 @@ async function testReaderNavigation() {
     else if (resource === '/books/book') result = book;
     else if (resource === '/podcasts/queue') result = { episodes: podcastQueue, revision: 1 };
     else if (resource === '/podcasts/new') result = { episodes: [] };
+    else if (resource === '/podcasts/new/sweep') result = { last_sweep: null };
     else if (resource.startsWith('/media/shows/')) result = { settings: showSettings };
     else if (resource.endsWith('/chapters')) result = { available: true, chapters: [{ startTime: 0, title: 'Start' }, { startTime: 35, title: 'Next' }] };
     else if (resource.endsWith('/transcript')) result = { available: true, segments: [{ t: 12, text: 'Spoken text' }] };

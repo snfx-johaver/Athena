@@ -637,12 +637,16 @@ async function headedReaderCases() {
   await db.query("INSERT INTO reader_feeds (id, user_id, url, title) VALUES ($1, $2, 'https://podcast.example/feed.xml', 'Fixture show')", [ALICE_FEED, ALICE]);
   const newEntry = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
   const nextNewEntry = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const expiredEntry = '99999999-9999-4999-8999-999999999999';
   await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, audio_url, image_url, podcast_state) VALUES
     ($1, $2, 'ep-key', 'Fixture episode', 'https://media.example/episode.wav', 'https://media.example/image.png', 'library'),
     ($3, $2, 'next-key', 'Next episode', 'https://media.example/next.wav', 'https://media.example/image.png', 'library'),
     ($4, $2, 'new-key', 'New episode', 'https://media.example/new.wav', '', 'new'),
     ($5, $2, 'new-next', 'Next new episode', 'https://media.example/new-next.wav', 'https://media.example/image.png', 'new')`,
   [ALICE_ENTRY, ALICE_FEED, BOB_ENTRY, newEntry, nextNewEntry]);
+  await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, audio_url, podcast_state, created_at)
+    VALUES ($1, $2, 'old-key', 'Expired episode', 'https://media.example/old.wav', 'new', NOW() - INTERVAL '15 days')`,
+  [expiredEntry, ALICE_FEED]);
   await db.query(`INSERT INTO reader_podcast_queue (user_id, entry_id, position) VALUES ($1, $2, 1), ($1, $3, 2)`, [ALICE, ALICE_ENTRY, BOB_ENTRY]);
   const pool = { query: (...args) => db.query(...args), connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
   const feed = `<rss xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><item><guid>ep-key</guid>
@@ -706,6 +710,12 @@ async function headedReaderCases() {
       await window.SNFXReaderOffline.setActive(alice);
     }, { alice: SCOPE_ALICE, bob: SCOPE_BOB, id: BOB_ENTRY });
     await page.locator('[data-view="listen"]').first().click();
+    await page.locator('[data-new-sweep]').click();
+    await page.getByText('1 expired new episodes moved to library.').waitFor();
+    await page.locator('[data-new-sweep-undo]').click();
+    await page.getByText('1 episodes restored to New.').waitFor();
+    await page.locator(`[data-episode-state="library"][data-id="${expiredEntry}"]`).click();
+    await page.getByText('Episode marked library.').waitFor();
     await page.locator(`[data-podcast-enqueue="${newEntry}"]`).click();
     await page.getByText('Podcast added to the queue.').waitFor();
     await page.locator(`[data-queue-move="-1"][data-id="${newEntry}"]`).click();
