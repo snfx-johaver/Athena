@@ -45,6 +45,7 @@ async function main() {
       if (req.method !== 'GET' && req.get('X-CSRF-Token') !== 'fixture') return res.status(403).json({ error: 'CSRF rejected.' });
       next();
     }, createReaderRouter({ getPool: () => pool, getUser: async () => ({ id: user }),
+      fetcher: async url => ({ ...feed, url }),
       resourceOpener: async url => ({ url, response: new Response(
         url.endsWith('/bad') ? '<html><body>No article.</body></html>' : '<article><h1>Saved story</h1><p>Extracted article body.</p></article>',
         { headers: { 'content-type': 'text/html' } }), close: async () => {} }) }));
@@ -58,7 +59,7 @@ async function main() {
     if (process.argv.includes('--headed-ui')) {
       const { chromium } = require('playwright-core');
       browser = await chromium.launch({ executablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', headless: false });
-      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, hasTouch: true });
       const page = await context.newPage(), errors = [], external = [];
       page.on('pageerror', error => errors.push(error.message));
       await context.route('**/*', route => {
@@ -212,7 +213,45 @@ async function main() {
       await page.locator('[data-status]').filter({ hasText: /article|extract/i }).waitFor();
       await page.setViewportSize({ width: 390, height: 844 });
       await db.query('UPDATE reader_entries SET progress = 0, reading_position = NULL WHERE id = $1', [article.id]);
+      await db.query(`INSERT INTO reader_entries (feed_id, entry_key, title, content, published_at)
+        SELECT $1, 'touch-' || i, 'Touch fixture ' || i, 'Fixture text', '2024-01-01'::timestamptz - i * interval '1 day'
+        FROM generate_series(1, 8) AS i`, [article.feed_id]);
       await page.locator('.reader-mobile-tabs [data-view="all"]').click();
+      const firstRow = page.locator('[data-entries] [data-entry]').first();
+      await firstRow.waitFor();
+      const pane = await page.locator('[data-reading]').evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, width: rect.width, height: rect.height,
+          scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, viewportWidth: innerWidth };
+      });
+      assert.ok(pane.width >= 300 && pane.height >= 160 && pane.left >= 0 && pane.right <= pane.viewportWidth,
+        `Rendered phone reading pane must fit: ${JSON.stringify(pane)}`);
+      assert.ok(pane.scrollHeight > pane.clientHeight, `Pull starts in a scrollable pane: ${JSON.stringify(pane)}`);
+      assert.match(await firstRow.evaluate(element => getComputedStyle(element).touchAction), /pan-y/);
+      await firstRow.scrollIntoViewIfNeeded();
+      await page.locator('[data-reading]').evaluate(element => { element.scrollTop = 0; });
+      await page.evaluate(() => {
+        window.touchEvidence = [];
+        for (const type of ['pointercancel', 'touchend']) document.addEventListener(type, event => {
+          if (event.target.closest('[data-entries]')) window.touchEvidence.push({ type, trusted: event.isTrusted });
+        }, true);
+      });
+      const touchBox = await firstRow.boundingBox();
+      const x = touchBox.x + touchBox.width / 2, y = touchBox.y + Math.min(touchBox.height / 2, 30);
+      const cdp = await context.newCDPSession(page);
+      const refreshed = page.waitForResponse(response => response.url().endsWith('/feeds')
+        && response.request().method() === 'POST');
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
+      for (let step = 1; step <= 6; step++) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + step * 20, id: 1 }] });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      assert.equal((await refreshed).status(), 200);
+      await page.getByText('Feeds refreshed.').waitFor();
+      const touchEvidence = await page.evaluate(() => window.touchEvidence);
+      assert.ok(touchEvidence.some(event => event.type === 'pointercancel' && event.trusted), JSON.stringify(touchEvidence));
+      assert.ok(touchEvidence.some(event => event.type === 'touchend' && event.trusted), JSON.stringify(touchEvidence));
+      await cdp.detach();
       await page.locator('#reader-search').fill('Article fixture');
       await page.locator('[data-search] button[type="submit"]').click();
       await page.locator(`[data-entry="${article.id}"]`).first().click();
