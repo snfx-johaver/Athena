@@ -1,0 +1,24 @@
+.reader-today-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--reader-muted); font-size: max(var(--site-min-font-size), .8rem); }
+.reader-today-tools details { position: relative; }
+.reader-today-tools summary { cursor: pointer; padding: 9px 12px; border: 1px solid var(--reader-line); border-radius: 9px; color: var(--reader-ink); background: var(--reader-surface-control); }
+.reader-today-panel { position: absolute; z-index: 20; right: 0; width: min(28rem, 80vw); max-height: min(70vh, 38rem); overflow: auto; display: grid; gap: 8px; padding: 16px; border: 1px solid var(--reader-line); border-radius: 12px; color: var(--reader-ink); background: var(--reader-paper); box-shadow: 0 12px 30px #0003; }
+.reader-today-panel p { margin: 0; overflow-wrap: anywhere; }
+.reader-today-panel > details { border-top: 1px solid var(--reader-line); }
+.reader-today-panel > details > summary { border: 0; border-radius: 0; padding: 10px 0; background: transparent; font-weight: 600; }
+.reader-today-panel > details > :not(summary) { margin-top: 8px; }
+.reader-today-panel > details > button { display: block; width: 100%; text-align: left; }
+.reader-today-summary { display: grid; gap: 7px; }
+.reader-today-summary > span { color: var(--reader-muted); }
+.reader-today-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.reader-today-week span { display: grid; gap: 3px; text-align: center; color: var(--reader-muted); font-variant-numeric: tabular-nums; }
+.reader-today-week b { color: var(--reader-ink); }
+.reader-today-panel form, .reader-today-panel fieldset { display: grid; gap: 6px; }
+.reader-today-panel fieldset { border: 1px solid var(--reader-line); }
+.reader-today-panel label { display: flex; align-items: center; gap: 6px; }
+.reader-today-panel select { min-width: 0; max-width: 100%; }
+@media (min-width: 761px) and (max-width: 1050px) {
+  .reader-today-panel { position: fixed; right: 16px; }
+}
+@media (max-width: 760px) {
+  .reader-today-panel { position: fixed; inset: auto 12px 12px; width: auto; max-height: 75dvh; }
+}

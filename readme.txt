@@ -1789,6 +1789,7 @@ snfx-online/
     githubIntegration.js     Shared GitHub credential selection and repository settings
     markdownWorkspace.js      Native bounded Markdown browsing and revision-checked saves
     mediaWidgets.js           Authenticated native Sonos and Spotify widget bridge
+    spotifyBrowserPlayback.js Session-bound browser Spotify authorization and playback
     nativeBrowser.js          Owner-bound native Browser dashboard UI transport
     nativeBrowserFrame.js     Single-frame native screencast transport and decoder
     nativeAgentProjection.js Native current-session graph and pending approval projection
@@ -1916,6 +1917,10 @@ snfx-online/
       style.css               Main site styles
       admin.css               Admin panel styles
       social-insights.css     Responsive, theme-aware social analytics dashboard
+      social-reader.css       Responsive reading pane and feed list
+      social-reader-today.css Scoped Today edition controls
+      social-reader-watch.css Watch player and channel presentation
+      social-reader-books.css Responsive book library and rich reading controls
       media-executive.css     Strictly scoped main Media surfaces, charts and responsive controls
       executive-boards.css    Shared Council executive cards, charts and accessible action icons
       frost-home-automation-widgets.css Native Lights, Energy and Car presentation
@@ -1939,6 +1944,13 @@ snfx-online/
       media-processing.js     Explicit starts, active-only progress, stop and reviewed output
       media-batches.js        Shared bulk selection, queue/history and saved-policy controls
       social-insights.js      Social page navigation, reporting dashboard and Admin setup links
+      social-reader.js        Authenticated feed reader and manual refresh controls
+      social-reader-today.js  Today edition history, preferences and controls
+      social-reader-watch.js  Watch views, controlled player and provider actions
+      social-reader-book-content.js Canonical rich chapter rendering and anchors
+      social-reader-book-tools.js Book reader controls and annotation presentation
+      social-reader-library.js Book library, collections and goal controls
+      reader-media.js         Podcast media controls, offline cache and browser capabilities
       site-analytics.js       Existing GA4 reader views and qualified engagement events
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
       chat-history-state.js   Durable conversation resume and model-history reconstruction
@@ -1967,6 +1979,7 @@ snfx-online/
         codeWorkspace.js      Native project editor, views and unsaved draft preservation
         markdownWorkspaceWidget.js Agent workspace browser and floating Markdown editor
         mediaWidgets.js       Unified Spotify/Sonos library and device playback
+        spotifyBrowserPlayer.js Shared opt-in Spotify Web Playback SDK player
         floatingWidgets.js    Detachable music widgets with account-owned geometry
         dockedResize.js       Docked pointer sizing, cancellation and keyboard controls
         nativeBrowser.js      Native OpenClaw screenshot window and explicit controls
@@ -2051,12 +2064,18 @@ snfx-online/
     openclaw-gateway.md       Measured gateway protocol and agent integration
     openclaw-searxng-plugin.md Official plugin activation, validation and rollback
     frost-command-center.md   How the three modes work, and how "off" is enforced
+    social-reader.md          Feed reader operation and current limitations
     releases/
       snfx-5.0-rollback.md    Two rollback levels, and which one answers which fault
 
   social/
     index.js                  Social module init
     router.js                 Social API routes (auth-gated)
+    reader.js                 Feed parsing, guarded fetching and user-scoped reader routes
+    readerBookProviders.js    Opt-in OPDS and English dictionary provider routes
+    readerMedia.js            Additive per-show settings and validated podcast metadata routes
+    readerWatch.js            Account-scoped Watch state and bounded provider metadata
+    readerTv.js               Opt-in account-scoped public TV lineup, guide and HLS proxy
     db.js                     PostgreSQL pool & schema migrations
     queue.js                  BullMQ worker (concurrency: 3)
     ws.js                     WebSocket handler (rate-limited)
@@ -2215,6 +2234,7 @@ snfx-online/
     home-automation-ui.js     Personal editor, Security coverage and camera presentation
     markdown-workspace.js    Workspace Markdown boundaries, save conflicts and floating editor
     media-widgets.js         Native music validation, default targets and command contracts
+    spotify-browser-playback.js Browser Spotify PKCE, private token custody and SDK controls
     native-browser.js        Native Browser ownership, HTTP, frames and UI controls
     writing-assistant.js      Local-only model, security, editor wiring and draft behavior
     unraid-metrics.js         GPU/pool parsing and private Compose wiring
@@ -2236,6 +2256,21 @@ snfx-online/
     social-insights.js        Offline provider contracts, identity cache, visuals and reader events
     social-insights-admin.js  Provider-isolated Admin report settings, failure controls and field help
     social-insights-http.js   Isolated actual-router auth, credential storage and masking controls
+    social-reader.js          Feed parsing, guarded fetch and per-user persistence controls
+    social-reader-articles.js Rich article anchors, annotations, policies and saved URLs
+    social-reader-articles-ui.js Article API fixture and optional headed Reader acceptance
+    social-reader-host-ui.js  Reader host fixture and optional headed floating-controls acceptance
+    reader-discovery.js       Feed discovery, public-network guard and preview controls
+    reader-search.js          Indexed entry search, saved views and folder transactions
+    reader-ai.js              Optional AI citations, ownership, grouping and worker controls
+    reader-media.js           Feed settings, chapter/transcript validation, scoped media cache and TubeQR metadata controls
+    reader-watch.js           Watch ownership, provider metadata, progress and isolated player controls
+    reader-tv.js              Live TV settings, bounded HLS proxy, guide and playback controls
+    reader-edition-schedule.js  Local-time edition schedule and timezone boundary controls
+    reader-editions.js        Bound issue migration, scheduling, controls and ownership
+    reader-today-controls.js  Today issue state, preference revisions and cancellation
+    social-reader-epub-rich.js Rich EPUB metadata, navigation, sanitization and archive controls
+    social-reader-books-ui.js Book API fixture and optional headed rich reader acceptance
     social-runtime-honesty.js Concurrent user creation and unavailable Social data stay explicit
     social-reconcile.js       Boot reconciler behaviour
     frost-markdown-dos.js     Markdown renderer DoS guards

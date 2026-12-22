@@ -1,6 +1,6 @@
 {
   "name": "snfx-online",
-  "version": "5.131.5",
+  "version": "5.135.1",
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -57,7 +57,7 @@
     "test:ip": "node tests/trusted-ip.js && node tests/proxy-identity-probe.js",
     "test:origin": "node tests/ws-origin.js",
     "test:social-auth": "node tests/social-auth-boundary.js",
-    "test:insights": "node tests/social-insights.js && node tests/social-insights-admin.js && node tests/social-insights-http.js",
+    "test:insights": "node tests/social-insights.js && node tests/social-insights-admin.js && node tests/social-insights-http.js && node tests/social-reader.js && node tests/social-reader-articles.js && node tests/social-reader-articles-ui.js && node tests/social-reader-host-ui.js && node tests/reader-discovery.js && node tests/reader-search.js && node tests/reader-media.js && node tests/reader-watch.js && node tests/reader-tv.js && node tests/reader-edition-schedule.js && node tests/reader-editions.js && node tests/reader-today-controls.js && node tests/social-reader-epub-rich.js && node tests/social-reader-books-ui.js && node tests/reader-ai.js",
     "test:social-oauth": "node tests/social-oauth-callback.js",
     "test:reconcile": "node tests/social-reconcile.js",
     "test:msauth": "node tests/microsoft-auth.js",
@@ -157,7 +157,7 @@
     "test:lifecycle": "node tests/frost-lifecycle-projections.js",
     "test:executive-boards": "node tests/frost-executive-boards.js && node tests/scout-board-action-consumer.js",
     "test:frost-presentation": "node tests/frost-admin-runtime.js && node tests/installation-defaults.js && node tests/frost-runtime-presentation.js && node tests/frost-presentation-boards.js && node tests/pulse-source-boards.js && node tests/frost-hologram.js && node tests/frost-visual-audio.js && node tests/frost-request-journey.js && node tests/code-rain.js && node tests/athena-instance-defaults.js",
-    "test:media": "node tests/media-widgets.js && npm run test:native-widgets",
+    "test:media": "node tests/media-widgets.js && node tests/spotify-browser-playback.js && npm run test:native-widgets",
     "test:calendar": "node tests/frost-calendar.js",
     "test:native-widgets": "node tests/microsoft-todo.js && node tests/unifi-camera-widget.js && node tests/camera-live-streams.js",
     "test:frost-experiences": "node tests/github-integration.js && node tests/forge-settings.js && node tests/forge-board.js && node tests/frost-experience-context.js && node tests/frost-experiences.cjs && node tests/code-workspace.js && node tests/media-model-policy.js && node tests/media-capture.js && npm run test:calendar",
@@ -195,6 +195,7 @@
     "n3": "^2.13.12",
     "nodemailer": "10.6.1",
     "otpauth": "^9.6.0",
+    "parse5": "8.1.1",
     "pg": "^8.23.1",
     "pngjs": "^7.0.0",
     "qrcode": "^1.5.4",
@@ -202,10 +203,14 @@
     "undici": "^7.30.5",
     "uuid": "^14.0.3",
     "ws": "^8.23.0",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "yauzl": "^3.4.0"
   },
   "overrides": {
     "cross-spawn": "https://codeload.github.com/moxystudio/node-cross-spawn/tar.gz/9bfd202a902078177b7e80d5eed4514ee6efc2d0",
+    "htmlparser2": {
+      "domutils": "4.1.2"
+    },
     "@openclaw/gateway-client": {
       "ws": "^8.23.0"
     }

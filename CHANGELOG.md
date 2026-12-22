@@ -3,6 +3,63 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.135.1](https://github.com/snfx-johaver/Athena/compare/v5.135.0...v5.135.1) (2026-12-22)
+
+
+### Fixed
+
+* **reader:** keep mobile controls unobscured ([#926](https://github.com/snfx-johaver/Athena/issues/926)) ([39ffcd2](https://github.com/snfx-johaver/Athena/commit/39ffcd241f94fd3b73e62ae3bfccd22242c3b5b9))
+
+## [5.135.0](https://github.com/snfx-johaver/Athena/compare/v5.134.0...v5.135.0) (2026-12-22)
+
+
+### Added
+
+* **reader:** complete the integrated Social reading experience ([#921](https://github.com/snfx-johaver/Athena/issues/921)) ([ec6e28d](https://github.com/snfx-johaver/Athena/commit/ec6e28d45ec32701378692ec4767a094eaebd87d))
+
+
+### Fixed
+
+* **deps:** remediate HTML parser advisories ([#925](https://github.com/snfx-johaver/Athena/issues/925)) ([ea28333](https://github.com/snfx-johaver/Athena/commit/ea283339e278fd8d5d2742a4a83e47a750739044))
+* **reader:** apply minimum font sizes ([#922](https://github.com/snfx-johaver/Athena/issues/922)) ([2027b43](https://github.com/snfx-johaver/Athena/commit/2027b437ec6be6a12090f780db88ba05779332d0))
+* **reader:** scope reading theme surfaces ([#924](https://github.com/snfx-johaver/Athena/issues/924)) ([6fa595e](https://github.com/snfx-johaver/Athena/commit/6fa595e63b6b3e517e6b81052245a795ed32b7f1))
+* **reader:** use saved Watch video URLs ([#923](https://github.com/snfx-johaver/Athena/issues/923)) ([f2c1839](https://github.com/snfx-johaver/Athena/commit/f2c18398849b35eb82a8c1a3fb2e3944bba08573))
+
+## [5.134.0](https://github.com/snfx-johaver/Athena/compare/v5.133.0...v5.134.0) (2026-12-22)
+
+
+### Added
+
+* **media:** add browser Spotify playback and clarify inactive queues ([38ba7d2](https://github.com/snfx-johaver/Athena/commit/38ba7d2d43e20ee4c002bdf944fcbcc66302ff49))
+
+## [5.133.0](https://github.com/snfx-johaver/Athena/compare/v5.132.1...v5.133.0) (2026-12-22)
+
+
+### Added
+
+* **social:** theme Reader and add illustrated swipe pages ([#899](https://github.com/snfx-johaver/Athena/issues/899)) ([1362b42](https://github.com/snfx-johaver/Athena/commit/1362b420e98a3d71fbac4895e369778230d27f5e))
+
+## [5.132.1](https://github.com/snfx-johaver/Athena/compare/v5.132.0...v5.132.1) (2026-12-22)
+
+
+### Fixed
+
+* **reader:** inherit themed music surfaces ([#898](https://github.com/snfx-johaver/Athena/issues/898)) ([bc84373](https://github.com/snfx-johaver/Athena/commit/bc84373b6abe7c87e097fd4b6c8936afdb3cf66b))
+* **reader:** integrate Spotify queue and Sonos controls ([#897](https://github.com/snfx-johaver/Athena/issues/897)) ([fa8c238](https://github.com/snfx-johaver/Athena/commit/fa8c238df1098bed9845fab10618e5fccb77b7a5))
+
+## [5.132.0](https://github.com/snfx-johaver/Athena/compare/v5.131.5...v5.132.0) (2026-12-22)
+
+
+### Added
+
+* **social:** add integrated Reader and navigation ([#894](https://github.com/snfx-johaver/Athena/issues/894)) ([66a9ec7](https://github.com/snfx-johaver/Athena/commit/66a9ec7539653eb28a1b718cdf9830b0908322e4))
+
+
+### Fixed
+
+* **social:** correct reader release regressions ([#895](https://github.com/snfx-johaver/Athena/issues/895)) ([47b9c5d](https://github.com/snfx-johaver/Athena/commit/47b9c5df36e13860ba1547493d2e32143780f3f3))
+* **test:** provide board navigation globals to HUB fixture ([#896](https://github.com/snfx-johaver/Athena/issues/896)) ([4638c0d](https://github.com/snfx-johaver/Athena/commit/4638c0d7622256f261f40c7e330d2f8911f60389))
+
 ## [5.131.5](https://github.com/snfx-johaver/Athena/compare/v5.131.4...v5.131.5) (2026-12-22)
 
 

@@ -318,7 +318,10 @@
     if (typeof window.resetHeart === 'function') window.resetHeart();
     window.SNFXProductModules = content.productModules || {};
     socialInitialized = false;
-    if (!window.SNFXProductModules.social?.enabled) window.SNFXSocialInsights?.stop();
+    if (!window.SNFXProductModules.social?.enabled) {
+      window.SNFXSocialInsights?.stop();
+      window.SNFXSocialReader?.stop();
+    }
     if (!window.SNFXProductModules.media?.enabled && typeof window.resetKometa === 'function') window.resetKometa();
     if (!window.SNFXProductModules.architecture?.enabled && typeof window.resetArchitecture === 'function') window.resetArchitecture();
     const sections = window.SNFXCommunication.groupSections(requireContentSections(content));

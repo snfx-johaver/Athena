@@ -165,6 +165,33 @@ function extractVideoId(url) {
   } catch { return ''; }
 }
 
+function normalizeVideoChapters(chapters, duration) {
+  if (!Array.isArray(chapters)) return [];
+  const maxTime = Number.isFinite(duration) && duration > 0 ? Math.min(duration, 604800) : 604800;
+  const result = [];
+  for (const chapter of chapters.slice(0, 500)) {
+    if (!chapter || typeof chapter !== 'object' || Array.isArray(chapter)
+        || typeof chapter.title !== 'string' || !chapter.title.trim()
+        || !Number.isFinite(chapter.start_time) || chapter.start_time < 0 || chapter.start_time > maxTime) continue;
+    const hasEnd = chapter.end_time !== undefined && chapter.end_time !== null;
+    if (hasEnd && (!Number.isFinite(chapter.end_time) || chapter.end_time <= chapter.start_time
+        || chapter.end_time > maxTime)) continue;
+    const previous = result[result.length - 1];
+    if (previous && (chapter.start_time <= previous.startTime
+        || previous.endTime !== null && chapter.start_time < previous.endTime)) continue;
+    result.push({
+      startTime: chapter.start_time,
+      endTime: hasEnd ? chapter.end_time : null,
+      title: chapter.title.trim().slice(0, 500),
+    });
+  }
+  return result;
+}
+
+function videoDescription(info) {
+  return typeof info?.description === 'string' ? info.description.slice(0, 20000) : '';
+}
+
 function listJobFiles(jobId) {
   try {
     return fs.readdirSync(DOWNLOAD_TEMP)
@@ -377,11 +404,20 @@ router.post('/api/video/info', async (req, res) => {
     });
 
     if (!active || generation !== activityGeneration) return res.status(409).json({ error: 'TubeQR disabled during video request' });
+    const description = videoDescription(info);
+    const chapters = normalizeVideoChapters(info.chapters, info.duration);
     res.json({
       title: info.title || '',
       thumbnail: info.thumbnail || `https://i.ytimg.com/vi/${extractVideoId(url)}/hqdefault.jpg`,
       duration: info.duration_string || '',
       uploader: info.uploader || info.channel || '',
+      metadataSource: 'yt-dlp',
+      description,
+      descriptionAvailable: Boolean(description),
+      ...(description ? {} : { descriptionUnavailableReason: 'yt-dlp did not return description metadata.' }),
+      chapters,
+      chaptersAvailable: chapters.length > 0,
+      ...(chapters.length ? {} : { chaptersUnavailableReason: 'yt-dlp did not return valid chapter metadata.' }),
     });
   } catch (err) {
     if (!active || generation !== activityGeneration) return res.status(409).json({ error: 'TubeQR disabled during video request' });
@@ -398,6 +434,13 @@ router.post('/api/video/info', async (req, res) => {
           thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
           duration: '',
           uploader: data.author_name,
+          metadataSource: 'oembed',
+          description: '',
+          descriptionAvailable: false,
+          descriptionUnavailableReason: 'YouTube oEmbed does not provide video description metadata.',
+          chapters: [],
+          chaptersAvailable: false,
+          chaptersUnavailableReason: 'YouTube oEmbed does not provide chapter metadata.',
         });
       }
     } catch {}

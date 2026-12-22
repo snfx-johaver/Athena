@@ -11,13 +11,13 @@ export default definePluginEntry({
     api.registerTool({ contextVersion: 2, create: context => ({
       name: 'music_control',
       description: 'Control music through installed Sonos and Spotify skills, never Home Assistant. '
-        + 'Browse personal playlists/albums with library, search Spotify, inspect devices, or play/control on a chosen target. '
+        + 'Browse personal playlists/albums with library, read Spotify up-next with queue, search Spotify, inspect devices, or play/control on a chosen target. '
         + 'Transfer to Sonos moves the current Spotify track, not its queue; TV/line-in cannot be transferred. '
         + 'Omit deviceId to use the configured default Sonos speaker. Search first and use its exact Spotify URI to play music.',
       parameters: { type: 'object', additionalProperties: false,
         required: ['provider', 'operation'], properties: {
           provider: { type: 'string', enum: ['sonos', 'spotify'] },
-          operation: { type: 'string', enum: ['snapshot', 'search', 'library', 'control'] },
+          operation: { type: 'string', enum: ['snapshot', 'search', 'library', 'queue', 'control'] },
           action: { type: 'string', enum: ['play', 'pause', 'next', 'previous', 'volume', 'mute', 'transfer'] },
           deviceId: { type: 'string' }, sourceDeviceId: { type: 'string' }, uri: { type: 'string' },
           value: { anyOf: [{ type: 'integer', minimum: 0, maximum: 100 }, { type: 'boolean' }] },

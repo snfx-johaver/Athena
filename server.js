@@ -113,7 +113,7 @@ const {
   validateLocalChatModelUpdate,
 } = require('./lib/chatModelSelection');
 const {
-  createWritingTransformer,
+  createWritingTransformer, writingConnection,
 } = require('./lib/writingAssistant');
 const { assessTranscription } = require('./lib/speechEvidence');
 const { createVoiceTurnDedup, validVoiceTurnId } = require('./lib/voiceTurnDedup');
@@ -187,6 +187,7 @@ const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/native
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
 const { createCodeWorkspace, createCodeWorkspaceRouter } = require('./lib/codeWorkspace');
 const { createMediaWidgetsRouter } = require('./lib/mediaWidgets');
+const { createSpotifyBrowserRouter, spotifyBrowserSettingsPatch } = require('./lib/spotifyBrowserPlayback');
 const { createMicrosoftTodoRouter } = require('./lib/microsoftTodo');
 const { createCalendarRouter } = require('./lib/frostCalendar');
 const { createNavigator, createNavigatorRouter, createNavigatorAdminRouter } = require('./lib/navigator');
@@ -1208,16 +1209,16 @@ app.use(helmet({
       // --- SECURITY: Disable upgrade-insecure-requests (no HTTPS on local network) ---
       upgradeInsecureRequests: null,
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "cdn.jsdelivr.net", "cdn.quilljs.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "cdn.jsdelivr.net", "cdn.quilljs.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com", "https://sdk.scdn.co"],
       scriptSrcAttr: ["'unsafe-inline'"],
       styleSrc: ["'self'", "'unsafe-inline'", "fonts.googleapis.com", "cdn.quilljs.com", "cdn.jsdelivr.net"],
       fontSrc: ["'self'", "fonts.gstatic.com"],
-      imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com", "https://i.imgflip.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com", "https://mapsresources-pa.googleapis.com",
+      imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com", "https://i.imgflip.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com", "https://mapsresources-pa.googleapis.com", "https://i.scdn.co",
         req => aboutImageSource(readJSON('content.json'), req.session?.authenticated === true)],
       mediaSrc: ["'self'", "blob:"],
       connectSrc: ["'self'", "blob:", "data:", "https://i.imgflip.com", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://cdn.quilljs.com", "https://www.linkedin.com", "https://www.facebook.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://analytics.google.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com", "https://www.gstatic.com/maps/", "https://mapsresources-pa.googleapis.com"],
       // --- SECURITY: Allow LinkedIn embed iframes ---
-      frameSrc: ["'self'", "https://www.linkedin.com", "https://login.microsoftonline.com", "https://login.live.com", "https://www.facebook.com"],
+      frameSrc: ["'self'", "https://www.linkedin.com", "https://login.microsoftonline.com", "https://login.live.com", "https://www.facebook.com", "https://www.youtube-nocookie.com", "https://sdk.scdn.co"],
       // Only the calendar renderer may be framed, and only by this origin.
       frameAncestors: [req => req.path === '/ui/calendar.html' ? "'self'" : "'none'"],
       // --- SECURITY: Block all form submissions to external origins ---
@@ -1466,6 +1467,9 @@ app.use(express.static(path.join(__dirname, 'public'), {
   // --- SECURITY: Serve uploaded SVGs as plain data, not executable ---
   setHeaders: (res, filePath) => {
     const assetPath = '/' + path.relative(path.join(__dirname, 'public'), filePath).split(path.sep).join('/');
+    if (assetPath.startsWith('/reader-offline/')) {
+      res.setHeader('Cache-Control', 'no-cache');
+    }
     // The sandboxed renderer has an opaque origin; allow only its public, static dependencies.
     if (calendarFrameAssets.has(assetPath)) res.setHeader('Access-Control-Allow-Origin', 'null');
     if (path.extname(filePath).toLowerCase() === '.html') {
@@ -1970,6 +1974,12 @@ app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
 }));
 app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter({
   pool: dal.getPool(),
+}));
+app.use('/api/frost/media/spotify/browser', requireAuth, verifyCsrfUnsafe, createSpotifyBrowserRouter({
+  getClientId: () => readJSON('settings.json')?.integrations?.spotifyBrowserClientId || '',
+  getOrigin: () => process.env.AUTH_ORIGIN || require('./lib/canonicalHost').CANONICAL_ORIGIN,
+  encrypt, decrypt,
+  onError: details => logger.warn('app', 'Spotify browser playback request failed', details),
 }));
 app.use('/api/frost/media', requireAuth, verifyCsrfUnsafe, createMediaWidgetsRouter({
   connect: () => connectGateway({
@@ -4038,6 +4048,9 @@ app.use('/api/communication/calls/history', requireAuth, moduleAdministrator, ve
   }));
 social.configureActivity(() => productModules.isEnabled('social'));
 social.configureEmbeddingIntegrations(() => readJSON('settings.json').integrations || {});
+social.configureReaderTimeZone(() => siteTime.resolve(readJSON('settings.json')).siteTimeZone);
+social.configureReaderTubeQrReadiness(() => require('./social/readerMedia').tubeQrReadiness(
+  () => productModules.isEnabled('tubeqr'), getTubeqrRouter));
 
 const connectionMonitoringEnabled = () => mediaProcessingIntegrations().connectionMonitoring?.enabled === true;
 const sabMonitoringEnabled = () => productModules.isEnabled('media')
@@ -7505,7 +7518,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
     return res.status(409).json({ error: 'GitHub settings moved to Integrations > GitHub.', settingsUrl: '/admin#integrations/github' });
   }
   const updated = { ...current };
-  try { Object.assign(updated, elevenlabsSpeech.settingsPatch(body), azureSpeech.settingsPatch(body)); }
+  try { Object.assign(updated, elevenlabsSpeech.settingsPatch(body), azureSpeech.settingsPatch(body), spotifyBrowserSettingsPatch(body)); }
   catch (error) { return res.status(error.status || 400).json({ error: error.message }); }
 
   if ('writingUrl' in body) {
@@ -8446,9 +8459,8 @@ const writingLimiter = rateLimit({
   message: { error: 'Too many writing requests, please slow down' },
 });
 const writingTransformer = createWritingTransformer({
-  getBaseUrl: () => readJSON('settings.json').integrations?.writingUrl || process.env.WRITING_BASE_URL || '',
+  getConnection: () => writingConnection(readJSON('settings.json').integrations || {}, process.env),
   getModel: () => readJSON('settings.json').integrations?.writingModel || process.env.WRITING_MODEL || '',
-  getApiKey: () => readJSON('settings.json').integrations?.writingApiKey || process.env.WRITING_API_KEY || '',
   maxConcurrent: 2,
   timeoutMs: 45000,
 });
@@ -8475,6 +8487,11 @@ function writingErrorResponse(error) {
       return { status: 502, error: 'The local writing model is unavailable' };
   }
 }
+
+social.configureReaderAi({
+  transform: input => writingTransformer.transform(input),
+  errorResponse: writingErrorResponse,
+});
 
 /**
  * A SEPARATE pool for speculative pre-listener transcriptions.
@@ -8637,7 +8654,7 @@ app.post('/api/admin/writing/transform', writingLimiter, requireAuth, verifyCsrf
     if (response.status >= 500) {
       console.error('[Writing] Local transformation failed:', error && error.code ? error.code : 'unknown');
     }
-    res.status(response.status).json({ error: response.error, model: WRITING_MODEL });
+    res.status(response.status).json({ error: response.error });
   }
 });
 
@@ -9463,8 +9480,8 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   // 5.4.24, but whether XTTS itself duplicates or truncates across chunk
   // boundaries is only answerable from the chunk CONTENTS. `previewText` keeps
   // both ends for exactly that reason -- see lib/logPreview.js.
-  console.log('[TTS] Request received:', rawWakeTrace
-    ? { inputLen: input?.length, text: '[wake response redacted]' }
+  console.log('[TTS] Request received:', rawWakeTrace || req.body.redactInput === true
+    ? { inputLen: input?.length, text: '[speech text redacted]' }
     : { voice, inputLen: input?.length, model, text: previewText(input) });
   if (!input) return res.status(400).json({ error: 'Missing input text' });
   let debugEndpoint = '';

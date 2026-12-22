@@ -1,0 +1,40 @@
+.reader-stage > .reader-watch { flex: 0 0 auto; min-height: 0; }
+.reader-stage > .reader-watch.watch-active { flex: 1; overflow-y: auto; padding: 18px 2px 32px; }
+.reader-watch-heading, .reader-watch-player > header { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+.reader-watch h3 { margin: 4px 0; font: 700 2rem var(--font); }
+.reader-watch-kicker { color: var(--reader-coral); font-size: max(var(--site-min-font-size), .72rem); font-weight: 700; letter-spacing: .1em; }
+.reader-watch-intro, .reader-watch-empty, .reader-watch-card p, .reader-watch-card small { color: var(--reader-muted); }
+.reader-watch-tabs, .reader-watch-card-actions, .reader-watch-controls, .reader-watch-options {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+}
+.reader-watch button, .reader-watch input, .reader-watch select {
+  color: var(--reader-ink); background: var(--reader-surface-control); border: 1px solid var(--reader-line); border-radius: 8px; padding: 8px 10px;
+}
+.reader-watch button[aria-pressed="true"] { border-color: var(--reader-coral); color: var(--reader-coral); }
+.reader-watch-add, .reader-watch-search { margin: 16px 0; }
+.reader-watch-add summary { cursor: pointer; }
+.reader-watch-add form, .reader-watch-search, .reader-watch-controls label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.reader-watch [data-tv-settings] { align-items: start; flex-direction: column; }
+.reader-watch [data-tv-settings] label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 100%; }
+.reader-watch [data-tv-settings] input[type="url"] { width: min(440px, 85vw); max-width: 100%; }
+.reader-watch [data-tv-video] { display: block; width: min(100%, 800px); aspect-ratio: 16 / 9; background: #000; }
+.reader-watch-card {
+  display: grid; grid-template-columns: minmax(100px, 180px) minmax(0, 1fr); gap: 18px;
+  padding: 18px 0; border-bottom: 1px solid var(--reader-line);
+}
+.reader-watch-card-art { aspect-ratio: 16 / 9; display: grid; place-items: center; border-radius: 12px; background: var(--reader-surface-inset); color: var(--reader-coral); font-size: 2rem; }
+.reader-watch-card-art img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.reader-watch-card h4 { margin: 4px 0; font: 600 1.25rem var(--font); overflow-wrap: anywhere; }
+.reader-watch-card p { margin: 4px 0; }
+.reader-watch-player { padding: 18px; border: 1px solid var(--reader-line); border-radius: 16px; background: var(--reader-paper); }
+.reader-watch-player.is-floating { position: fixed; z-index: 20; right: 24px; bottom: 24px; width: min(460px, calc(100vw - 32px)); max-height: 80vh; overflow-y: auto; box-shadow: 0 12px 40px #0004; }
+.reader-watch-screen iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; }
+.reader-watch-controls, .reader-watch-options { margin-top: 12px; }
+.reader-watch-controls label:has(input[type="range"]) { flex: 1 1 160px; }
+.reader-watch-controls input[type="range"] { flex: 1; min-width: 100px; }
+.reader-watch-options details label { display: block; }
+.reader-watch [data-watch-details] p { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .reader-watch-card { grid-template-columns: 90px minmax(0, 1fr); gap: 12px; }
+  .reader-watch-player.is-floating { right: 8px; bottom: 88px; max-height: 45vh; width: min(320px, calc(100vw - 32px)); }
+}

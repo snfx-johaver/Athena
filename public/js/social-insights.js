@@ -252,7 +252,7 @@
     function urlState() {
       const url = new URL(location.href);
       const requestedView = url.searchParams.get('socialView');
-      return { view: ['insights', 'draft-queue', 'research-learning'].includes(requestedView) ? requestedView : 'scheduling',
+      return { view: ['insights', 'draft-queue', 'research-learning', 'reader'].includes(requestedView) ? requestedView : 'scheduling',
         tab: TABS.includes(url.searchParams.get('insightTab')) ? url.searchParams.get('insightTab') : 'overview',
         days: ['7', '28', '90'].includes(url.searchParams.get('insightDays')) ? url.searchParams.get('insightDays') : '28',
         cumulative: url.searchParams.get('insightMode') === 'cumulative' };
@@ -342,7 +342,8 @@
       host.hidden = state.view !== 'insights';
       if (heading) heading.textContent = state.view === 'insights' ? 'Social Insights'
         : state.view === 'draft-queue' ? 'Draft queue'
-          : state.view === 'research-learning' ? 'Research & Learning' : schedulingTitle;
+          : state.view === 'research-learning' ? 'Research & Learning'
+            : state.view === 'reader' ? 'Reader' : schedulingTitle;
       section.querySelector('#socialScheduling').hidden = state.view !== 'scheduling';
       const queue = section.querySelector('#socialDraftQueue');
       queue.hidden = state.view !== 'draft-queue';
@@ -350,6 +351,10 @@
       const research = section.querySelector('#socialResearchLearning');
       research.hidden = state.view !== 'research-learning';
       if (!research.hidden) void window.mountRelocatedBoard(research, 'research-learning');
+      const reader = section.querySelector('#socialReader');
+      reader.hidden = state.view !== 'reader';
+      if (!reader.hidden) window.SNFXSocialReader?.mount(reader);
+      else window.SNFXSocialReader?.stop?.();
       links.forEach(link => {
         if (link.dataset.socialView === state.view) link.setAttribute('aria-current', 'page');
         else link.removeAttribute('aria-current');

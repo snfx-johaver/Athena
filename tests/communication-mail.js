@@ -224,6 +224,24 @@ test('Gmail search/labels are provider backed and HTML preserves formatting with
   assert.doesNotMatch(plain('<iframe src="https://outside.invalid"></iframe><p>Visible &amp; text</p>'), /iframe|outside/);
   assert.match(plain('<p>Visible &amp; text</p>'), /Visible & text/);
 });
+test('HTML-only MIME mail preserves formatted content and produces a safe plain-text quote', async () => {
+  const raw = Buffer.from('From: sender@example.test\r\nTo: owner@example.test\r\n'
+    + 'Subject: HTML message\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n'
+    + '<h2>Hello &amp; welcome</h2><p>Read <a href="https://example.test/story">the story</a>.</p>'
+    + '<script>steal()</script><img src="https://tracking.invalid/pixel">');
+  const parsed = await require('mailparser').simpleParser(raw, {
+    skipImageLinks: true, skipTextToHtml: true, skipHtmlToText: true, maxHtmlLengthToParse: 1024 * 1024,
+  });
+  assert.equal(parsed.subject, 'HTML message');
+  assert.match(plain(parsed.html), /Hello & welcome/i);
+  assert.match(plain(parsed.html), /Read the story/);
+  assert.doesNotMatch(plain(parsed.html), /steal|tracking|example\.test/);
+  assert.match(richMail(parsed.html), /<a href="https:\/\/example.test\/story"/);
+  assert.doesNotMatch(richMail(parsed.html), /steal|tracking/);
+  const generated = await require('mailparser').simpleParser(raw);
+  assert.match(generated.text, /Hello & welcome/i);
+  assert.match(generated.text, /the story/i);
+});
 test('rich mail keeps headings, emphasis, links and tables but drops executable and tracking content', () => {
   const html = richMail('<h2>Invoice</h2><table><tr><td style="color:#123456;text-align:right;background:url(https://tracking.invalid/css)">'
     + '<b>Total</b> <em>42</em></td></tr></table><a href="https://example.test/receipt" onclick="steal()">Receipt</a>'
