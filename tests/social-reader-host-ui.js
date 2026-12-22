@@ -196,6 +196,100 @@ async function main() {
       assert.equal(baselineOverlap, true, 'The fixture must reproduce the original overlap');
       await page.evaluate(() => document.body.classList.add('reader-mobile-visible'));
       await page.waitForTimeout(600);
+      await page.locator('[data-reading]').focus();
+      await page.evaluate(() => {
+        const details = document.createElement('details');
+        details.id = 'reader-keyboard-blocker';
+        details.open = true;
+        details.style.cssText = 'position:fixed;top:12000px;left:10px;width:200px;transition:none';
+        details.innerHTML = '<summary>Unrelated module</summary><p>Open offscreen content</p>';
+        document.body.append(details);
+      });
+      const offscreen = await page.locator('#reader-keyboard-blocker').evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        return { rects: element.getClientRects().length, top: rect.top, viewport: innerHeight };
+      });
+      assert.ok(offscreen.rects && offscreen.top > offscreen.viewport, JSON.stringify(offscreen));
+      assert.equal(await page.evaluate(() => document.activeElement.matches('[data-reading]')), true);
+      await page.keyboard.press('ArrowRight');
+      await page.waitForSelector('.reader-section-cards .reader-headline', { timeout: 3000 });
+      await page.keyboard.press('Home');
+      await page.waitForSelector('.reader-edition-cover', { timeout: 3000 });
+      await page.evaluate(() => {
+        const style = document.querySelector('#reader-keyboard-blocker').style;
+        style.top = '10px'; style.left = '12000px';
+      });
+      await page.keyboard.press('ArrowRight');
+      await page.waitForSelector('.reader-section-cards .reader-headline', { timeout: 3000 });
+      const sectionLabel = await page.locator('[data-position-label]').textContent();
+      await page.evaluate(() => { document.querySelector('#reader-keyboard-blocker').style.left = '10px'; });
+      await page.keyboard.press('Home');
+      assert.equal(await page.locator('[data-position-label]').textContent(), sectionLabel,
+        'An on-screen open details element must block Home');
+      await page.evaluate(() => { document.querySelector('#reader-keyboard-blocker').style.left = '12000px'; });
+      await page.keyboard.press('Home');
+      await page.waitForSelector('.reader-edition-cover', { timeout: 3000 });
+      const labelBeforeBlock = await page.locator('[data-position-label]').textContent();
+      for (const kind of ['details', 'menu', 'dialog', 'summary-details', 'partially-clipped', 'fixed-escape']) {
+        await page.evaluate(value => {
+          document.querySelector('#reader-keyboard-blocker')?.remove();
+          const wrapper = document.createElement('div');
+          wrapper.id = 'reader-keyboard-blocker';
+          wrapper.style.cssText = 'position:fixed;top:10px;left:10px;z-index:99999;transition:none';
+          if (value === 'details') wrapper.innerHTML = '<details open><summary>Visible details</summary>Content</details>';
+          if (value === 'menu') wrapper.innerHTML = '<div role="menu">Visible menu</div>';
+          if (value === 'dialog') wrapper.innerHTML = '<dialog open style="position:static">Visible dialog</dialog>';
+          if (value === 'summary-details') {
+            wrapper.innerHTML = '<details><summary>Closed outer details<details open><summary>Visible nested details</summary>Content</details></summary>Hidden content</details>';
+          }
+          if (value === 'partially-clipped') {
+            wrapper.style.cssText += ';overflow:hidden;width:120px;height:20px';
+            wrapper.innerHTML = '<details open style="position:absolute;top:10px"><summary>Partially visible</summary>Content</details>';
+          }
+          if (value === 'fixed-escape') {
+            wrapper.style.cssText = 'overflow:hidden;width:1px;height:1px';
+            wrapper.innerHTML = '<details open style="position:fixed;top:10px;left:10px;z-index:99999"><summary>Visible fixed details</summary>Content</details>';
+          }
+          document.body.append(wrapper);
+        }, kind);
+        const blocker = page.locator('#reader-keyboard-blocker').locator(
+          kind === 'menu' ? '[role="menu"]' : kind === 'dialog' ? 'dialog' : 'details[open]');
+        assert.equal(await blocker.isVisible(), true, `${kind} control must be visible`);
+        const bounds = await blocker.boundingBox();
+        assert.ok(bounds.x < 390 && bounds.x + bounds.width > 0 && bounds.y < 844 && bounds.y + bounds.height > 0,
+          `${kind} control must intersect the viewport: ${JSON.stringify(bounds)}`);
+        await page.keyboard.press('ArrowRight');
+        assert.equal(await page.locator('[data-position-label]').textContent(), labelBeforeBlock,
+          `Visible ${kind} must block Reader keyboard navigation`);
+      }
+      for (const kind of ['visibility', 'opacity', 'closed-details', 'clipped']) {
+        await page.evaluate(value => {
+          document.querySelector('#reader-keyboard-blocker').remove();
+          const wrapper = document.createElement('div');
+          wrapper.id = 'reader-keyboard-blocker';
+          wrapper.style.cssText = 'position:fixed;top:10px;left:10px;transition:none';
+          if (value === 'visibility') wrapper.style.visibility = 'hidden';
+          if (value === 'opacity') wrapper.style.opacity = '0';
+          if (value === 'clipped') wrapper.style.cssText += ';overflow:hidden;width:20px;height:20px';
+          wrapper.innerHTML = value === 'closed-details'
+            ? '<details><summary>Closed outer details</summary><details open><summary>Hidden nested details</summary>Content</details></details>'
+            : `<details open ${value === 'clipped' ? 'style="position:absolute;top:100px"' : ''}><summary>Hidden details</summary>Content</details>`;
+          document.body.append(wrapper);
+        }, kind);
+        if (kind === 'clipped') {
+          const geometry = await page.locator('#reader-keyboard-blocker details').evaluate(element => {
+            const rect = element.getBoundingClientRect(), parent = element.parentElement.getBoundingClientRect();
+            return { top: rect.top, bottom: rect.bottom, parentBottom: parent.bottom, viewport: innerHeight };
+          });
+          assert.ok(geometry.top < geometry.viewport && geometry.bottom > 0 && geometry.top > geometry.parentBottom,
+            `The clipped control must intersect the viewport but not its parent: ${JSON.stringify(geometry)}`);
+        }
+        await page.keyboard.press('ArrowRight');
+        await page.waitForSelector('.reader-section-cards .reader-headline', { timeout: 3000 });
+        await page.keyboard.press('Home');
+        await page.waitForSelector('.reader-edition-cover', { timeout: 3000 });
+      }
+      await page.evaluate(() => document.querySelector('#reader-keyboard-blocker').remove());
       for (const width of [390, 320, 280]) {
         await page.setViewportSize({ width, height: 844 });
         await page.waitForTimeout(600);
