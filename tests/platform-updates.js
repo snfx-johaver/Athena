@@ -1431,6 +1431,64 @@ async function main() {
       assert(!i.events.includes('restore'));
     }
   });
+  await test('scheduled failure receipts distinguish validation failures without recording private error content', async () => {
+    const secret = 'private-message-and-argument';
+    const cases = [
+      ['signature', () => validateManifest({ ...envelope(release), signature: '' }, trust), 'RELEASE_SIGNATURE_INVALID'],
+      ['manifest', () => validateManifest(envelope({ ...release, version: 'bad' }), trust), 'RELEASE_MANIFEST_INVALID'],
+      ['archive', () => archiveImageId('unused', 'expected', () => Buffer.from('[]')), 'RELEASE_ARCHIVE_INVALID'],
+      ['unknown', () => { throw Object.assign(new Error(secret), { code: secret, stdout: secret, args: [secret] }); },
+        'UNCLASSIFIED_CHECK_RELEASE'],
+    ];
+    for (const [name, fail, reasonCode] of cases) {
+      const i = instance(`reason-scheduled-${name}`);
+      const updater = createHostUpdater({ root: i.root }, i.driver, async () => fail());
+      await assert.rejects(updater.tick({ scheduled: true }));
+      const content = fs.readFileSync(path.join(i.root, 'status', 'operation.json'), 'utf8');
+      assert(!content.includes(secret));
+      const op = JSON.parse(content);
+      assert.deepEqual(op.failure, { step: 'check-release', reasonCode, command: null, exitCode: null });
+      assert.deepEqual(op.lastFailure, op.failure);
+      assert(!i.events.includes('stop'));
+    }
+  });
+  await test('known queued-release and scheduled failures have distinct fixed reason codes', async () => {
+    const cases = [
+      ['invalid-request', release, { id: 'invalid', version: release.version, image: release.image }, 'INVALID_UPDATE_REQUEST'],
+      ['changed', release, { id: crypto.randomUUID(), version: release.version, image: 'changed' }, 'RELEASE_CHANGED'],
+      ['downgrade', { ...release, version: '0.0.1', minimumVersion: '0.0.1' }, null, 'DOWNGRADE_REFUSED'],
+      ['upgrade-floor', { ...release, minimumVersion: release.version }, null, 'UPGRADE_UNSUPPORTED'],
+    ];
+    for (const [name, candidate, suppliedRequest, expected] of cases) {
+      const i = instance(`reason-queued-${name}`, null, { release: candidate });
+      atomicJson(path.join(i.root, 'requests', 'pending.json'), suppliedRequest || {
+        id: crypto.randomUUID(), version: candidate.version, image: candidate.image,
+      });
+      await assert.rejects(i.updater.tick());
+      assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).failure.reasonCode, expected);
+      assert(!i.events.includes('stop'));
+    }
+    const invalidSchedule = instance('reason-invalid-schedule');
+    atomicJson(path.join(invalidSchedule.root, 'status', 'automatic-check.json'), { nextCheckAt: 'invalid' });
+    await assert.rejects(invalidSchedule.updater.tick({ scheduled: true }), /Invalid automatic update schedule/);
+    assert.equal(readJson(path.join(invalidSchedule.root, 'status', 'operation.json')).failure.reasonCode, 'INVALID_UPDATE_SCHEDULE');
+    const invalidImage = instance('reason-invalid-image');
+    invalidImage.driver.imageId = () => 'not-an-image-id';
+    await assert.rejects(invalidImage.updater.tick({ scheduled: true }), /Cannot identify candidate image/);
+    assert.equal(readJson(path.join(invalidImage.root, 'status', 'operation.json')).failure.reasonCode, 'RELEASE_IMAGE_INVALID');
+  });
+  await test('a successful update retains the previous failure code across updater restarts', async () => {
+    const i = instance('reason-retained');
+    const updater = createHostUpdater({ root: i.root }, i.driver, async () => { throw new Error('private error'); });
+    await assert.rejects(updater.tick({ scheduled: true }), /private error/);
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
+    await createHostUpdater({ root: i.root }, i.driver, async () => release).tick();
+    const op = readJson(path.join(i.root, 'status', 'operation.json'));
+    assert.equal(op.state, 'succeeded');
+    assert.equal(op.failure, undefined);
+    assert.equal(op.lastFailure.reasonCode, 'UNCLASSIFIED_CHECK_RELEASE');
+    assert(!JSON.stringify(op).includes('private error'));
+  });
   check('unconfigured and insecure release sources fail closed', () => {
     assert.throws(() => trustFromEnv({}));
     assert.throws(() => trustFromEnv({ ...env, ATHENA_RELEASE_URL: 'http://localhost/manifest' }));
@@ -1642,7 +1700,7 @@ async function main() {
     assert.equal(journal.sourceRevision, undefined);
     assert.equal(journal.state, 'recovery_required');
     assert.equal(journal.phase, 'manual_forward_recovery_required');
-    assert.deepEqual(journal.failure, { step: 'health', command: null, exitCode: null });
+    assert.deepEqual(journal.failure, { step: 'health', reasonCode: 'UNCLASSIFIED_HEALTH', command: null, exitCode: null });
     assert.equal(i.events.includes('restore'), false);
   });
   check('installed identity requires a fresh ready observation and never falls back to historical source fields', () => {
@@ -1681,7 +1739,7 @@ async function main() {
     await assert.rejects(createHostUpdater(f.config, driver, async () => release).tick(), error => error === refusal);
     const journal = readJson(path.join(f.root, 'status', 'operation.json'));
     assert.equal(journal.state, 'failed');
-    assert.deepEqual(journal.failure, { step: 'begin-operation', command: null, exitCode: null });
+    assert.deepEqual(journal.failure, { step: 'begin-operation', reasonCode: 'APP_STATE_UNVERIFIABLE', command: null, exitCode: null });
     assert.equal(journal.reasonCode, undefined);
     assert.equal(fs.existsSync(path.join(f.root, 'recovery', 'existing-operation.json')), false);
     assert.equal(f.calls.some(call => call.args[0] === 'stop'), false);
@@ -1695,7 +1753,7 @@ async function main() {
     const journal = readJson(path.join(f.root, 'status', 'operation.json'));
     assert.equal(journal.state, 'failed');
     assert.equal(journal.phase, 'prevalidation');
-    assert.deepEqual(journal.failure, { step: 'begin-operation', command: null, exitCode: null });
+    assert.deepEqual(journal.failure, { step: 'begin-operation', reasonCode: 'APP_STATE_UNVERIFIABLE', command: null, exitCode: null });
     assert.equal(journal.reasonCode, undefined);
     assert.equal(fs.existsSync(path.join(f.root, 'recovery', 'existing-operation.json')), false);
     assert.equal(f.calls.some(call => call.args[0] === 'stop'), false);
@@ -1726,7 +1784,9 @@ async function main() {
     await assert.rejects(i.updater.tick(), /different image/);
     assert.equal(i.events.includes('stop'), false);
     assert.equal(i.events.includes('backup'), false);
-    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'failed');
+    const op = readJson(path.join(i.root, 'status', 'operation.json'));
+    assert.equal(op.state, 'failed');
+    assert.equal(op.failure.reasonCode, 'SAME_VERSION_IMAGE_UNCHANGED');
   });
   await test('host never restores when the same-version image identity is not active after restart', async () => {
     const i = instance('same-version-image-mismatch', null, {
@@ -1744,6 +1804,7 @@ async function main() {
       await assert.rejects(i.updater.tick());
       const op = readJson(path.join(i.root, 'status', 'operation.json'));
       assert.equal(op.state, failure === 'wrong-version' ? 'failed' : 'recovery_required');
+      if (failure === 'wrong-version') assert.equal(op.failure.reasonCode, 'RELEASE_VERSION_MISMATCH');
       assert.equal(i.events.includes('restore'), false);
       if (failure === 'wrong-version') assert.equal(i.events.includes('stop'), false);
       if (failure === 'backup') assert.equal(i.events.includes('migrate'), false);
@@ -1776,17 +1837,24 @@ async function main() {
     f.onCommand((program, args) => {
       if (program === 'docker' && args.includes('migrate/platform.js')) throw new Error('injected migration failure');
     });
-    await test('failed command receipt contains only step, command name and exit code', async () => {
+    await test('failed command receipt contains only step, reason, command name and exit code', async () => {
       const i = instance('private-command-failure');
       const secret = 'fixture-command-private-output';
-      i.driver.migrate = () => command(process.execPath, ['-e',
-        `process.stdout.write('${secret}');process.stderr.write('${secret}');process.exit(41)`]);
+      i.driver.migrate = () => {
+        try {
+          command(process.execPath, ['-e',
+            `process.stdout.write('${secret}');process.stderr.write('${secret}');process.exit(41)`]);
+        } catch (cause) {
+          throw new Error(secret, { cause });
+        }
+      };
       enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
-      await assert.rejects(i.updater.tick(), /failed \(41\)/);
+      await assert.rejects(i.updater.tick(), error => error.message === secret && /failed \(41\)/.test(error.cause.message));
       const bytes = fs.readFileSync(path.join(i.root, 'status', 'operation.json'), 'utf8');
       assert(!bytes.includes(secret));
       const journal = JSON.parse(bytes);
-      assert.deepEqual(journal.failure, { step: 'migration', command: path.basename(process.execPath), exitCode: 41 });
+      assert.deepEqual(journal.failure, { step: 'migration', reasonCode: 'COMMAND_FAILED',
+        command: path.basename(process.execPath), exitCode: 41 });
       assert.equal(journal.error, undefined);
       assert.equal(journal.stdout, undefined);
       assert.equal(journal.stderr, undefined);
@@ -1825,7 +1893,7 @@ async function main() {
     assert.equal(i.events.includes('pull'), false);
     assert.equal(i.events.includes('stop'), false);
     assert.deepEqual(readJson(path.join(i.root, 'status', 'operation.json')).failure,
-      { step: 'validate-release', command: null, exitCode: null });
+      { step: 'validate-release', reasonCode: 'NATIVE_MAINTENANCE_BUSY', command: null, exitCode: null });
   });
   await test('interrupted operation and exclusive host lock require explicit recovery', async () => {
     const i = instance('interrupted');
@@ -1840,6 +1908,7 @@ async function main() {
     const i = instance('tampered');
     atomicJson(path.join(i.root, 'requests', 'pending.json'), { id: crypto.randomUUID(), version: release.version, image: 'evil/image:latest' });
     await assert.rejects(i.updater.tick(), /no longer valid/);
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).failure.reasonCode, 'RELEASE_CHANGED');
     assert.equal(i.events.includes('stop'), false);
   });
   await test('failed stop preserves the migration error and keeps maintenance active', async () => {
@@ -1855,8 +1924,8 @@ async function main() {
     const journal = readJson(path.join(i.root, 'status/operation.json'));
     assert.equal(journal.state, 'recovery_required');
     assert.equal(journal.phase, 'stop_failed');
-    assert.deepEqual(journal.failure, { step: 'migration', command: null, exitCode: null });
-    assert.deepEqual(journal.stopFailure, { step: 'stop', command: null, exitCode: null });
+    assert.deepEqual(journal.failure, { step: 'migration', reasonCode: 'UNCLASSIFIED_MIGRATION', command: null, exitCode: null });
+    assert.deepEqual(journal.stopFailure, { step: 'stop', reasonCode: 'UNCLASSIFIED_STOP', command: null, exitCode: null });
     assert.equal(i.events.includes('restore'), false);
     let status;
     updateMaintenance({ ATHENA_UPDATE_STATUS_DIR: path.join(i.root, 'status') })({ method: 'POST' }, {
@@ -1893,6 +1962,12 @@ async function main() {
     const invalid = instance('invalid-backup-name');
     await assert.rejects(invalid.updater.backup('../escape'), /new explicit checkpoint name/);
     assert.equal(invalid.events.includes('stop'), false);
+    assert.equal(readJson(path.join(invalid.root, 'status', 'operation.json')).failure.reasonCode, 'CHECKPOINT_INVALID');
+    const guarded = instance('invalid-backup-preserves-recovery');
+    const guardedFile = path.join(guarded.root, 'status', 'operation.json');
+    atomicJson(guardedFile, { state: 'recovery_required', phase: 'manual_forward_recovery_required' });
+    await assert.rejects(createHostUpdater({ root: guarded.root }, guarded.driver).backup('../escape'));
+    assert.equal(readJson(guardedFile).state, 'recovery_required');
   });
   const uiSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'platform-updates.js'), 'utf8');
   async function renderUi(authorized, overrides) {
@@ -1971,6 +2046,25 @@ async function main() {
     ui.listeners.visibilitychange();
     await new Promise(resolve => setImmediate(resolve));
     assert.match(ui.elements['updates-operation'].textContent, /not currently observed/);
+  });
+  await test('Updates UI shows the last failure reason and does not show legacy error output', async () => {
+    const ui = await renderUi(true);
+    ui.status.executor.operation = { state: 'failed', phase: 'prevalidation',
+      failure: { reasonCode: 'RELEASE_CHANGED' }, error: 'private command output' };
+    ui.listeners.visibilitychange();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(ui.elements['updates-operation'].textContent, /Last failure: RELEASE_CHANGED/);
+    assert(!ui.elements['updates-operation'].textContent.includes('private command output'));
+    ui.status.executor.operation = { state: 'succeeded', phase: 'verified',
+      lastFailure: { reasonCode: 'RELEASE_CHANGED' } };
+    ui.listeners.visibilitychange();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(ui.elements['updates-operation'].textContent, /Last failure: RELEASE_CHANGED/);
+    ui.status.executor.operation = { state: 'failed', phase: 'prevalidation', error: 'private command output' };
+    ui.listeners.visibilitychange();
+    await new Promise(resolve => setImmediate(resolve));
+    assert(!ui.elements['updates-operation'].textContent.includes('private command output'));
+    assert(!ui.elements['updates-operation'].textContent.includes('Last failure:'));
   });
   await test('Updates UI displays the privacy-safe deployment refusal code', async () => {
     const ui = await renderUi(true);

@@ -957,8 +957,10 @@ maintenance window. The worker does not prune checkpoints.
 Update failures never automatically restore the database or persistent state.
 After a stop has been attempted, the executor attempts to keep the app stopped
 and records `recovery_required`, including any stop error. Failure details
-contain only the step, command name and exit code; command output and arguments
-are not recorded. Unsafe HTTP writes
+contain only the step, a fixed reason code, command name and exit code; command
+output and arguments are not recorded. Unknown failures use
+`UNCLASSIFIED_<STEP>`. The last failure is retained across later operations and
+shown on the Updates page. Unsafe HTTP writes
 and further updates remain blocked until an operator resolves the failure. A
 named full restore remains an explicit manual operation only. Power
 loss/interruption never auto-replays a migration. A surviving

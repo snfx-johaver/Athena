@@ -54,7 +54,10 @@
         : validated ? 'Pre-update validation passed' : 'Connected; run pre-update validation'));
     const op = data.executor.operation;
     const installed = data.executor.installed;
-    text('updates-operation', (op ? `Last operation: ${op.state} / ${op.phase}${op.checkpoint ? ' / checkpoint ' + op.checkpoint : ''}${op.error ? ' / ' + op.error : ''}` : 'No recorded operation')
+    const failure = op?.lastFailure || op?.failure;
+    const reason = typeof failure?.reasonCode === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(failure.reasonCode)
+      ? ` / Last failure: ${failure.reasonCode}` : '';
+    text('updates-operation', (op ? `Last operation: ${op.state} / ${op.phase}${op.checkpoint ? ' / checkpoint ' + op.checkpoint : ''}${reason}` : 'No recorded operation')
       + (installed ? ` / Observed running image: ${installed.image} / Source revision: ${installed.sourceRevision || 'unknown'}` : ' / Running image/source not currently observed'));
     const preflightText = data.preflight ? data.preflight.ready ? 'Preflight passed; host will revalidate before stopping the app.' : data.preflight.errors.join('; ') : '';
     if (data.checkError || data.preflight) text('updates-message', data.checkError || preflightText);
