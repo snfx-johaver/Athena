@@ -308,21 +308,32 @@ same revision as reading and Today settings. No watch preference is implied.
 Podcast endpoints are relative to `/social/api/reader`:
 
 - `GET /podcasts/queue` returns `{episodes, revision}` in Up next order.
-  `POST /podcasts/queue` with `{id}` appends an owned episode; `DELETE
-  /podcasts/queue/:id` removes it. `PUT /podcasts/queue` with `{revision, ids}`
+  `POST /podcasts/queue` with `{id}` appends an owned episode and moves it
+  out of New; `DELETE /podcasts/queue/:id` removes it to the library. `PUT /podcasts/queue` with `{revision, ids}`
   atomically replaces the complete order; stale revisions or an incomplete,
   foreign or duplicate order are rejected. The queue is capped at 100.
 - `GET /podcasts/new` lists New episodes at most 14 days since ingestion.
   `PUT /podcasts/episodes/:id/state` with `{state:"library"}` dismisses one;
   `"played"`, `"skipped"` and `"new"` are also explicit transitions. Played
-  and skipped remove the episode from Up next without deleting content.
-  `POST /podcasts/new/sweep` moves older New entries to the library and returns
-  `{swept}`; it does not delete episodes.
+  marks the entry read, and every explicit state change removes it from Up next.
+  The existing Reader worker sweeps older New entries to the library in batches
+  of at most 200 per user and preserves the most recent owner-bound receipt.
+  `POST /podcasts/new/sweep` runs the same sweep and returns `{swept, swept_at,
+  undo:{token,expires_at}}` when it changes entries, or `{swept:0}` otherwise.
+  `GET /podcasts/new/sweep` returns `{last_sweep}` with that summary and a
+  nullable undo. `POST /podcasts/new/sweep/undo` with `{token}` restores the
+  batch once, only while the seven-day receipt is unexpired and none of its
+  episodes has changed or been queued. Restored episodes remain in New for 14
+  more days without changing their ingestion dates; explicitly moving an episode
+  to New also grants a fresh 14-day window. A later sweep replaces the
+  previous receipt; no episode content is deleted.
 - Queue and New entries carry `feed_id`, publication and ingestion dates,
-  content, artwork availability and playback progress, without publisher
+  content, artwork availability and `audio_position`/`audio_revision`, without publisher
   audio or image URLs. `/entries` exposes the account-scoped audio proxy.
 
-Only newly inserted audio episodes receive their show's arrival rule. For
+Only newly inserted audio episodes receive their show's arrival rule. On a
+show's first nonempty fetch with the default New rule, only the newest audio
+episode enters New; older backlog remains in the library. For
 `up_next`, each newly ingested batch is appended in the show's newest/oldest
 publication order (ingestion time when undated). A full queue rejects the
 feed transaction rather than silently dropping arrivals. Refresh leaves

@@ -16,6 +16,7 @@ const { MAX_ARCHIVE_BYTES, parseEpub } = require('./readerEpub');
 const { readingContent, validPosition, positionState } = require('./readerContent');
 const editions = require('./readerEditions');
 const { createReaderMediaRouter } = require('./readerMedia');
+const podcast = require('./readerPodcast');
 const siteTime = require('../public/utils/siteTime');
 const { normalizeBrowserTaskUrl, isPrivateIp } = require('../lib/browserTaskUrl');
 
@@ -289,19 +290,30 @@ async function saveFeed(pool, userId, feed, { feedId, folder = '', kind, active 
               THEN EXCLUDED.kind_source ELSE reader_feeds.kind_source END RETURNING id`,
       [userId, feed.url, feed.title, folder, kind || feed.kind || 'article', kind ? 'manual' : 'auto']);
     if (!result.rows.length) throw failure(404, 'Feed not found.');
+    const prior = await client.query('SELECT 1 FROM reader_entries WHERE feed_id = $1 LIMIT 1', [result.rows[0].id]);
+    const initial = !prior.rows.length;
     const settings = await client.query('SELECT arrival, play_order FROM reader_show_media_settings WHERE feed_id = $1', [result.rows[0].id]);
     const { arrival = 'new', play_order: playOrder = 'newest' } = settings.rows[0] || {};
-    const insertedAudio = [];
+    const insertedAudio = [], initialNew = [];
     for (const entry of feed.entries) {
       if (!active()) throw new Error('Reader refresh stopped.');
       const params = [result.rows[0].id, entry.key, entry.title, entry.url, entry.content, entry.published, entry.audio || '', entry.image || '',
-        entry.media_kind || (entry.audio ? 'audio' : 'article'), entry.audio && arrival === 'new' ? 'new' : 'library'];
+        entry.media_kind || (entry.audio ? 'audio' : 'article'), entry.audio && arrival === 'new' && !initial ? 'new' : 'library'];
       const inserted = await client.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url, content, published_at, audio_url, image_url, media_kind, podcast_state, created_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, clock_timestamp()) ON CONFLICT (feed_id, entry_key)
         DO NOTHING RETURNING id, published_at, created_at`, params);
       if (inserted.rows.length && entry.audio && arrival === 'up_next') insertedAudio.push(inserted.rows[0]);
+      if (inserted.rows.length && entry.audio && arrival === 'new' && initial) initialNew.push(inserted.rows[0]);
       if (!inserted.rows.length) await client.query(`UPDATE reader_entries SET title = $3, url = $4, content = $5,
         published_at = $6, audio_url = $7, image_url = $8, media_kind = $9 WHERE feed_id = $1 AND entry_key = $2`, params.slice(0, 9));
+    }
+    if (initialNew.length) {
+      initialNew.sort((a, b) => {
+        const left = a.published_at ? new Date(a.published_at).getTime() : -Infinity;
+        const right = b.published_at ? new Date(b.published_at).getTime() : -Infinity;
+        return right - left || a.id.localeCompare(b.id);
+      });
+      await client.query("UPDATE reader_entries SET podcast_state = 'new' WHERE id = $1", [initialNew[0].id]);
     }
     if (insertedAudio.length) {
       const existing = await client.query('SELECT COUNT(*)::integer AS count, COALESCE(MAX(position), 0)::integer AS last FROM reader_podcast_queue WHERE user_id = $1', [userId]);
@@ -923,7 +935,11 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
         const current = await client.query('SELECT entry_id FROM reader_podcast_queue WHERE user_id = $1 AND entry_id = $2', [user.id, id]);
         if (!current.rows.length) throw failure(409, 'Podcast queue is full.');
       }
-      if (result.rows.length) await bumpQueue(client, user.id);
+      if (result.rows.length) {
+        await client.query(`UPDATE reader_entries SET podcast_state = 'library', podcast_state_revision = podcast_state_revision + 1,
+          podcast_new_until = NULL WHERE id = $1`, [id]);
+        await bumpQueue(client, user.id);
+      }
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -938,6 +954,8 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       const result = await client.query('DELETE FROM reader_podcast_queue WHERE user_id = $1 AND entry_id = $2 RETURNING entry_id',
         [user.id, req.params.id]);
       if (!result.rows.length) throw failure(404, 'Queued episode not found.');
+      await client.query(`UPDATE reader_entries SET podcast_state = 'library', podcast_state_revision = podcast_state_revision + 1,
+        podcast_new_until = NULL WHERE id = $1`, [req.params.id]);
       await bumpQueue(client, user.id);
     });
     res.json({ id: req.params.id });
@@ -968,33 +986,50 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
       e.created_at, e.media_kind, (e.image_url <> '') AS has_image, e.audio_position, e.audio_revision, f.title AS feed_title
       FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
       WHERE f.user_id = $1 AND e.audio_url <> '' AND e.podcast_state = 'new'
-        AND e.created_at >= NOW() - INTERVAL '14 days'
+        AND (e.created_at >= NOW() - INTERVAL '14 days' OR e.podcast_new_until > NOW())
+        AND NOT EXISTS (SELECT 1 FROM reader_podcast_queue q WHERE q.user_id = $1 AND q.entry_id = e.id)
       ORDER BY e.created_at DESC, e.id LIMIT 200`, [user.id]);
     res.json({ episodes: result.rows });
   }));
   router.post('/podcasts/new/sweep', handle(async (req, res) => {
     const user = await getUser(req.session);
-    const result = await editions.transaction(getPool(), user.id, client => client.query(`UPDATE reader_entries e SET podcast_state = 'library' FROM reader_feeds f
-      WHERE e.feed_id = f.id AND f.user_id = $1 AND e.podcast_state = 'new'
-        AND e.created_at < NOW() - INTERVAL '14 days' RETURNING e.id`, [user.id]));
-    res.json({ swept: result.rows.length });
+    res.json(await editions.transaction(getPool(), user.id, client => podcast.sweepUser(client, user.id)));
+  }));
+  router.get('/podcasts/new/sweep', handle(async (req, res) => {
+    const user = await getUser(req.session);
+    const result = await getPool().query(`SELECT id, swept_at, expires_at, consumed_at, jsonb_array_length(changes) AS swept,
+      expires_at > NOW() AS available FROM reader_podcast_sweeps WHERE user_id = $1`, [user.id]);
+    const row = result.rows[0];
+    res.json({ last_sweep: row ? { swept: row.swept, swept_at: row.swept_at,
+      undo: row.available && !row.consumed_at ? { token: row.id, expires_at: row.expires_at } : null } : null });
+  }));
+  router.post('/podcasts/new/sweep/undo', handle(async (req, res) => {
+    const token = req.body?.token;
+    if (typeof token !== 'string' || !uuid.test(token)) throw failure(400, 'Invalid sweep undo token.');
+    const user = await getUser(req.session);
+    res.json(await editions.transaction(getPool(), user.id, client => podcast.undoSweep(client, user.id, token)));
   }));
   router.put('/podcasts/episodes/:id/state', handle(async (req, res) => {
     const state = req.body?.state;
     if (!uuid.test(req.params.id) || !['new', 'library', 'played', 'skipped'].includes(state)) throw failure(400, 'Invalid episode state.');
     const user = await getUser(req.session);
-    await editions.transaction(getPool(), user.id, async client => {
-      const result = await client.query(`UPDATE reader_entries e SET podcast_state = $3 FROM reader_feeds f
-        WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2 AND e.audio_url <> '' RETURNING e.id`,
+    const changed = await editions.transaction(getPool(), user.id, async client => {
+      const result = await client.query(`UPDATE reader_entries e SET podcast_state = $3,
+        podcast_state_revision = e.podcast_state_revision + 1,
+        podcast_new_until = CASE WHEN $3 = 'new' THEN NOW() + INTERVAL '14 days' ELSE NULL END,
+        is_read = CASE WHEN $3 = 'played' THEN true ELSE e.is_read END,
+        read_at = CASE WHEN $3 = 'played' AND NOT e.is_read THEN NOW() ELSE e.read_at END,
+        revision = CASE WHEN $3 = 'played' THEN e.revision + 1 ELSE e.revision END FROM reader_feeds f
+        WHERE e.id = $1 AND e.feed_id = f.id AND f.user_id = $2 AND e.audio_url <> ''
+        RETURNING e.id, e.podcast_state AS state, e.is_read, e.read_at, e.revision, e.audio_position, e.audio_revision`,
       [req.params.id, user.id, state]);
       if (!result.rows.length) throw failure(404, 'Podcast episode not found.');
-      if (state === 'played' || state === 'skipped') {
-        const removed = await client.query('DELETE FROM reader_podcast_queue WHERE user_id = $1 AND entry_id = $2 RETURNING entry_id',
-          [user.id, req.params.id]);
-        if (removed.rows.length) await bumpQueue(client, user.id);
-      }
+      const removed = await client.query('DELETE FROM reader_podcast_queue WHERE user_id = $1 AND entry_id = $2 RETURNING entry_id',
+        [user.id, req.params.id]);
+      if (removed.rows.length) await bumpQueue(client, user.id);
+      return result.rows[0];
     });
-    res.json({ id: req.params.id, state });
+    res.json(changed);
   }));
   router.post('/entries/:id/audio-progress', handle(async (req, res) => {
     const { position, revision } = req.body || {};
