@@ -3,6 +3,21 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.135.0](https://github.com/snfx-johaver/Athena/compare/v5.134.0...v5.135.0) (2026-12-22)
+
+
+### Added
+
+* **reader:** complete the integrated Social reading experience ([#921](https://github.com/snfx-johaver/Athena/issues/921)) ([ec6e28d](https://github.com/snfx-johaver/Athena/commit/ec6e28d45ec32701378692ec4767a094eaebd87d))
+
+
+### Fixed
+
+* **deps:** remediate HTML parser advisories ([#925](https://github.com/snfx-johaver/Athena/issues/925)) ([ea28333](https://github.com/snfx-johaver/Athena/commit/ea283339e278fd8d5d2742a4a83e47a750739044))
+* **reader:** apply minimum font sizes ([#922](https://github.com/snfx-johaver/Athena/issues/922)) ([2027b43](https://github.com/snfx-johaver/Athena/commit/2027b437ec6be6a12090f780db88ba05779332d0))
+* **reader:** scope reading theme surfaces ([#924](https://github.com/snfx-johaver/Athena/issues/924)) ([6fa595e](https://github.com/snfx-johaver/Athena/commit/6fa595e63b6b3e517e6b81052245a795ed32b7f1))
+* **reader:** use saved Watch video URLs ([#923](https://github.com/snfx-johaver/Athena/issues/923)) ([f2c1839](https://github.com/snfx-johaver/Athena/commit/f2c18398849b35eb82a8c1a3fb2e3944bba08573))
+
 ## [5.134.0](https://github.com/snfx-johaver/Athena/compare/v5.133.0...v5.134.0) (2026-12-22)
 
 
