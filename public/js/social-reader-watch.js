@@ -106,8 +106,7 @@
         <h4>${escape(row.title)}</h4><small>${escape(row.published_at ? new Date(row.published_at).toLocaleDateString() : '')}</small>
         <p data-watch-classification="${escape(row.id)}">Checking video availability…</p>
         <div class="reader-watch-card-actions"><button type="button" data-watch-open="${escape(row.id)}" disabled>Watch</button>
-        ${row.ephemeral ? '<span>Follow this video’s channel to save progress.</span>'
-    : `<button type="button" data-watch-save="${escape(row.id)}">${row.saved ? 'Remove from Watch later' : 'Watch later'}</button>`}</div>
+        <button type="button" data-watch-save="${escape(row.id)}">${row.saved ? 'Remove from Watch later' : 'Watch later'}</button></div>
         </div></article>`).join('') : '<p class="reader-watch-empty">No videos in this view yet.</p>';
     }
     async function classify(row, generation) {
@@ -194,7 +193,7 @@
         });
         view = 'search';
         render();
-        status('Search results use the configured web search service; videos outside your feeds do not save Watch progress.');
+        status('Search results use the configured web search service. Opening or saving a result adds it to Watch.');
         await Promise.all(rows.map(row => classify(row, generation)));
       } catch (error) {
         if (active && generation === classifyGeneration && error.name !== 'AbortError') {
@@ -215,6 +214,25 @@
       });
       return saveChain;
     }
+    async function persist(row) {
+      if (!row.ephemeral) return;
+      const oldId = row.id;
+      const result = await request('/media/watch/items', 'POST', { video_id: row.video_id, title: row.title });
+      if (!uuid.test(result.video?.id || '') || result.video.video_id !== row.video_id) {
+        throw new Error('Watch returned an invalid saved video.');
+      }
+      if (!active) return;
+      Object.assign(row, result.video, { ephemeral: false });
+      knownVideos.set(row.id, row);
+      const card = el(`[data-watch-card="${oldId}"]`);
+      if (card) {
+        card.dataset.watchCard = row.id;
+        card.querySelector('[data-watch-open]').dataset.watchOpen = row.id;
+        card.querySelector('[data-watch-save]').dataset.watchSave = row.id;
+        card.querySelector('[data-watch-save]').textContent = row.saved ? 'Remove from Watch later' : 'Watch later';
+        card.querySelector('[data-watch-classification]').dataset.watchClassification = row.id;
+      }
+    }
     function closePlayer() {
       if (active && selected?.watched_at && currentTime > 0 && Math.abs(currentTime - lastSavedPosition) >= 1) {
         lastSavedPosition = currentTime;
@@ -231,9 +249,11 @@
       if (row.manual && !root.confirm('YouTube did not verify this video. Open it manually?')) return;
       if (!row.manual && (row.classification?.broadcast !== 'normal'
           || row.classification?.short !== false && !(row.classification?.short === true && row.allow_shorts))) return;
+      await persist(row);
+      if (!active) return;
       closePlayer();
       selected = row; currentTime = Number(row.position_seconds) || 0; duration = Number(row.duration_seconds) || 0;
-      el('[data-watch-calm]').disabled = !!row.ephemeral;
+      el('[data-watch-calm]').disabled = false;
       lastSavedPosition = currentTime;
       skipped = new Set(); lastSave = 0;
       el('[data-watch-title]').textContent = row.title;
@@ -321,7 +341,7 @@
       const button = event.target.closest('button');
       if (!button) return;
       const run = fn => { void Promise.resolve().then(fn).catch(error => {
-        if (active && error.name !== 'AbortError') playerStatus(error.message);
+        if (active && error.name !== 'AbortError') { playerStatus(error.message); status(error.message); }
       }); };
       if (button.dataset.watchView) { view = button.dataset.watchView; offset = 0; void load(); }
       else if (button.hasAttribute('data-watch-refresh')) {
@@ -337,11 +357,15 @@
       });
       else if (button.dataset.watchOpen) {
         const row = rows.find(item => item.id === button.dataset.watchOpen);
-        if (row) void open(row);
+        if (row) run(() => open(row));
       } else if (button.dataset.watchSave) run(async () => {
         const row = rows.find(item => item.id === button.dataset.watchSave);
         if (!row) return;
-        await save(row, { saved: !row.saved }); await load();
+        await persist(row);
+        if (!active) return;
+        await save(row, { saved: !row.saved });
+        if (view === 'search') button.textContent = row.saved ? 'Remove from Watch later' : 'Watch later';
+        else await load();
       });
       else if (button.dataset.watchShorts) run(async () => {
         const channel = channels.find(item => item.id === button.dataset.watchShorts);

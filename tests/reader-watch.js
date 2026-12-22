@@ -59,7 +59,9 @@ async function main() {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => { req.session = { user: req.get('x-user') || 'alice' }; next(); });
-  app.use('/watch', createReaderWatchRouter({ getPool: () => db,
+  const pool = { query: (...args) => db.query(...args),
+    connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
+  app.use('/watch', createReaderWatchRouter({ getPool: () => pool,
     getUser: async session => ({ id: session.user === 'alice' ? alice : bob }), resourceOpener: opener,
     getAi: () => aiEnabled ? { transform: async ({ source }) => ({ text: `Calm ${source}` }) } : null }));
   const server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
@@ -112,6 +114,24 @@ async function main() {
     for (const offset of ['-1', '1.5', '1000001']) {
       assert.equal((await request('/videos?view=all&offset=' + offset)).status, 400);
     }
+    const searchId = 'ABCDEFGHIJK';
+    const item = { video_id: searchId, title: 'Search video' };
+    assert.equal((await request('/items', 'POST', { ...item, url: 'https://evil.example/' })).status, 400);
+    assert.equal((await request('/items', 'POST', { ...item, video_id: 'invalid' })).status, 400);
+    const saved = (await (await request('/items', 'POST', item)).json()).video;
+    assert.equal(saved.video_id, searchId);
+    assert.equal((await (await request('/items', 'POST', item)).json()).video.id, saved.id);
+    const other = (await (await request('/items', 'POST', item, 'bob')).json()).video;
+    assert.notEqual(other.id, saved.id);
+    assert.equal((await request(`/videos/${saved.id}/state`, 'PATCH', { revision: 0, saved: true, started: true, position_seconds: 12 })).status, 200);
+    assert.equal((await request(`/videos/${saved.id}/state`, 'PATCH', { revision: 1, saved: false }, 'bob')).status, 404);
+    assert.equal((await (await request(`/videos/${saved.id}/calm-title`, 'POST', {})).json()).title, 'Calm Search video');
+    assert.ok((await (await request('/videos?view=later')).json()).videos.some(row => row.id === saved.id));
+    assert.ok((await (await request('/videos?view=history')).json()).videos.some(row => row.id === saved.id && row.position_seconds === 12));
+    assert.ok(!(await (await request('/videos?view=history', 'GET', undefined, 'bob')).json()).videos.some(row => row.id === saved.id));
+    assert.equal((await (await request('/channels')).json()).channels.length, 1, 'saved videos are not subscriptions');
+    const reused = (await (await request('/items', 'POST', { video_id: id, title: 'Existing' })).json()).video.id;
+    assert.ok([...first.videos, ...second.videos].some(row => row.id === reused), 'existing followed videos are reused');
   } finally {
     await new Promise(resolve => server.close(resolve));
     await db.close();
@@ -253,10 +273,11 @@ async function headedCases() {
     await page.locator('[data-watch-open]:not([disabled])').first().waitFor();
     await page.locator('[data-watch-previous]').click();
     await page.waitForFunction(() => document.querySelector('[data-watch-page]').textContent === 'Page 1');
+    const searchId = 'ABCDEFGHIJK';
     searchResults = [
-      { title: 'Search result', url: `https://www.youtube.com/watch?v=${id}` },
+      { title: 'Search result', url: `https://www.youtube.com/watch?v=${searchId}` },
       { title: 'Spoof', url: `https://youtube.com.evil.example/watch?v=${id}` },
-      { title: 'Duplicate', url: `https://youtu.be/${id}` },
+      { title: 'Duplicate', url: `https://youtu.be/${searchId}` },
       { title: 'Credential URL', url: `https://bad@youtube.com/watch?v=${id}` },
     ];
     await page.locator('[data-watch-search] input').fill('fixture');
@@ -264,10 +285,32 @@ async function headedCases() {
     await page.getByText('Search result', { exact: true }).waitFor();
     assert.equal(await page.locator('[data-watch-card]').count(), 1);
     assert.equal(await page.getByText('Spoof', { exact: true }).count(), 0);
-    await page.locator(`[data-watch-open="${id}"]:not([disabled])`).click();
-    assert.equal(await page.locator('[data-watch-calm]').isDisabled(), true);
-    assert.equal(await page.locator('[data-watch-save]').count(), 0);
+    // Classification fixture returns unknown for a different ID; accept the explicit manual confirmation.
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator(`[data-watch-open="${searchId}"]:not([disabled])`).click();
+    assert.equal(await page.locator('[data-watch-calm]').isDisabled(), false);
+    await page.locator('[data-watch-calm]').click();
+    await page.getByText('Neutral fixture title').waitFor();
+    await page.locator('[data-watch-save]').click();
+    await page.getByText('Remove from Watch later').waitFor();
+    const savedId = await page.locator('[data-watch-card]').getAttribute('data-watch-card');
+    await iframe.locator('body').evaluate(() => parent.postMessage(JSON.stringify({ event: 'infoDelivery',
+      info: { playerState: 1, currentTime: 7, duration: 30 } }), '*'));
+    await page.waitForFunction(async videoId => {
+      const data = await (await fetch('/social/api/reader/media/watch/videos?view=history')).json();
+      return data.videos.some(row => row.id === videoId);
+    }, savedId);
     await page.locator('[data-watch-close]').click();
+    await page.waitForFunction(async videoId => {
+      const data = await (await fetch('/social/api/reader/media/watch/videos?view=later')).json();
+      return data.videos.some(row => row.id === videoId && row.position_seconds === 7);
+    }, savedId);
+    searchResults = [{ title: 'Save without opening', url: 'https://youtu.be/ZYXWVUTSRQP' }];
+    await page.locator('[data-watch-search] button').click();
+    await page.getByText('Save without opening').waitFor();
+    await page.locator('[data-watch-save]').click();
+    await page.getByText('Remove from Watch later').waitFor();
+    assert.notEqual(await page.locator('[data-watch-card]').getAttribute('data-watch-card'), 'ZYXWVUTSRQP');
     searchResults = [];
     await page.locator('[data-watch-search] button').click();
     await page.getByText('No videos in this view yet.').waitFor();

@@ -369,8 +369,9 @@ YouTube can block or change this metadata, so classification may be unavailable.
 Each library view is paged in batches of 20 and checks every displayed video.
 Search uses the existing configured SearXNG service, returns at most five web
 results and keeps only valid YouTube video links; it is unavailable when that
-service is not configured. Search results outside followed feeds are temporary:
-they cannot save Watch later, history or progress, and calm titles are unavailable.
+service is not configured. Opening or saving a search result stores an
+account-owned Watch item, reusing an existing matching item when possible;
+this does not subscribe to the video's channel.
 SponsorBlock segment requests are optional and selected categories are sent to
 that service. TinyTubeQR can fetch descriptions and chapters, and can dispatch
 downloads when enabled and ready; a completed job is offered as a browser file,

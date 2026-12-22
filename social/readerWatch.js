@@ -2,11 +2,13 @@
 
 const express = require('express');
 const rateLimit = require('express-rate-limit');
+const { transaction } = require('./readerEditions');
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const videoIdPattern = /^[A-Za-z0-9_-]{11}$/;
 const categories = new Set(['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'preview', 'music_offtopic', 'poi_highlight', 'filler']);
 const fail = (status, message) => Object.assign(new Error(message), { status });
+const watchSource = "f.source_type = 'feed' OR (f.source_type = 'saved' AND f.url = 'urn:athena:reader:watch')";
 
 function youtubeId(value) {
   try {
@@ -111,7 +113,7 @@ function createReaderWatchRouter({ getPool, getUser, resourceOpener, getAi = () 
     if (!uuid.test(id)) throw fail(400, 'Invalid video.');
     const result = await getPool().query(`SELECT e.id, e.url, e.title FROM reader_entries e
       JOIN reader_feeds f ON f.id = e.feed_id
-      WHERE e.id = $1 AND f.user_id = $2 AND f.source_type = 'feed' AND f.kind = 'youtube'`, [id, userId]);
+      WHERE e.id = $1 AND f.user_id = $2 AND (${watchSource}) AND f.kind = 'youtube'`, [id, userId]);
     if (!result.rows.length || !youtubeId(result.rows[0].url)) throw fail(404, 'Video not found.');
     return result.rows[0];
   }
@@ -122,6 +124,47 @@ function createReaderWatchRouter({ getPool, getUser, resourceOpener, getAi = () 
       WHERE f.user_id = $1 AND f.source_type = 'feed' AND f.kind = 'youtube'
       ORDER BY f.title, f.id LIMIT 500`, [user.id]);
     res.json({ channels: result.rows });
+  }));
+  router.post('/items', handle(async (req, res) => {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)
+        || Object.keys(body).some(key => !['video_id', 'title'].includes(key))
+        || typeof body.video_id !== 'string' || !videoIdPattern.test(body.video_id)
+        || typeof body.title !== 'string' || !body.title.trim() || body.title.length > 500) {
+      throw fail(400, 'Invalid YouTube video.');
+    }
+    const user = await getUser(req.session);
+    const row = await transaction(getPool(), user.id, async client => {
+      const candidates = await client.query(`SELECT e.id, e.feed_id, e.title, e.url, e.content, e.published_at,
+        (e.image_url <> '') AS has_image, f.title AS feed_title,
+        COALESCE(settings.allow_shorts, false) AS allow_shorts,
+        COALESCE(s.saved, e.is_saved) AS saved, COALESCE(s.position_seconds, 0) AS position_seconds,
+        COALESCE(s.duration_seconds, 0) AS duration_seconds, s.watched_at, COALESCE(s.revision, 0) AS revision
+        FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
+        LEFT JOIN reader_watch_state s ON s.entry_id = e.id
+        LEFT JOIN reader_show_media_settings settings ON settings.feed_id = f.id
+        WHERE f.user_id = $1 AND (${watchSource}) AND f.kind = 'youtube' AND strpos(e.url, $2) > 0
+        ORDER BY (f.source_type = 'saved') DESC, e.created_at, e.id`, [user.id, body.video_id]);
+      const existing = candidates.rows.find(candidate => youtubeId(candidate.url) === body.video_id);
+      if (existing) return existing;
+      const source = await client.query(`INSERT INTO reader_feeds (user_id, url, title, source_type, kind)
+        VALUES ($1, 'urn:athena:reader:watch', 'YouTube videos', 'saved', 'youtube')
+        ON CONFLICT (user_id, url) DO NOTHING RETURNING id`, [user.id]);
+      const feed = source.rows[0] || (await client.query(`SELECT id FROM reader_feeds
+        WHERE user_id = $1 AND url = 'urn:athena:reader:watch' AND source_type = 'saved' AND kind = 'youtube'`,
+      [user.id])).rows[0];
+      if (!feed) throw fail(409, 'Watch source conflicts with an existing subscription.');
+      const inserted = await client.query(`INSERT INTO reader_entries (feed_id, entry_key, title, url, media_kind)
+        VALUES ($1, $2, $3, $4, 'video')
+        ON CONFLICT (feed_id, entry_key) DO NOTHING RETURNING id`,
+      [feed.id, body.video_id, body.title.trim(), `https://www.youtube.com/watch?v=${body.video_id}`]);
+      if (!inserted.rows.length) throw fail(409, 'Watch item changed; retry.');
+      return { id: inserted.rows[0].id, feed_id: feed.id, title: body.title.trim(),
+        url: `https://www.youtube.com/watch?v=${body.video_id}`, content: '', published_at: null,
+        has_image: false, feed_title: 'YouTube videos', allow_shorts: false, saved: false,
+        position_seconds: 0, duration_seconds: 0, watched_at: null, revision: 0 };
+    });
+    res.json({ video: { ...row, video_id: body.video_id } });
   }));
   router.get('/videos', handle(async (req, res) => {
     const user = await getUser(req.session);
@@ -139,7 +182,7 @@ function createReaderWatchRouter({ getPool, getUser, resourceOpener, getAi = () 
       FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
       LEFT JOIN reader_watch_state s ON s.entry_id = e.id
       LEFT JOIN reader_show_media_settings show_settings ON show_settings.feed_id = f.id
-      WHERE f.user_id = $1 AND f.source_type = 'feed' AND f.kind = 'youtube'
+      WHERE f.user_id = $1 AND (${watchSource}) AND f.kind = 'youtube'
         AND ($2 = 'all' OR $2 = 'new' AND s.watched_at IS NULL
           OR $2 = 'later' AND COALESCE(s.saved, e.is_saved) = true OR $2 = 'history' AND s.watched_at IS NOT NULL)
       ORDER BY CASE WHEN $2 = 'history' THEN s.watched_at END DESC NULLS LAST,
@@ -211,7 +254,7 @@ function createReaderWatchRouter({ getPool, getUser, resourceOpener, getAi = () 
       SELECT e.id, COALESCE($4::boolean, e.is_saved), COALESCE($5::double precision, 0),
         COALESCE($6::double precision, 0), CASE WHEN $7::boolean THEN NOW() END, 1
       FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
-      WHERE e.id = $1 AND f.user_id = $2 AND f.source_type = 'feed' AND f.kind = 'youtube'
+      WHERE e.id = $1 AND f.user_id = $2 AND (${watchSource}) AND f.kind = 'youtube'
         AND ($3 = 0 OR EXISTS (SELECT 1 FROM reader_watch_state WHERE entry_id = e.id))
       ON CONFLICT (entry_id) DO UPDATE SET
         saved = COALESCE($4::boolean, reader_watch_state.saved),
