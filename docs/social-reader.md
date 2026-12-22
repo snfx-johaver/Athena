@@ -26,13 +26,13 @@ Horizontal touch/pen gestures and trackpad input turn edition pages without
 taking over vertical scrolling or text selection. Keyboard shortcuts work while
 the Reader content has focus, rather than while a control is being edited.
 
-Stories and extracted book chapters use a shared, measured column flow with
-page controls, a scroll mode and reading settings. Estimated time is based on available text,
-which may be only a feed excerpt. With the compatible server, preferences and
-content-revision-checked paragraph positions are account-scoped; older servers
-use session-only settings and the existing fractional progress. A new reading
-position is not saved until a page is turned. EPUB styling and rich article
-formatting remain unsupported.
+Stories and book chapters use a shared, measured column flow with page
+controls, a scroll mode and reading settings. Story time estimates use available
+text, which may be only a feed excerpt; book time estimates appear only after
+enough reading activity to estimate a session pace. Preferences and
+content-revision-checked paragraph positions are account-scoped. A new reading
+position is not saved until a page is turned. Original EPUB styling and rich
+article formatting remain unsupported.
 
 Artwork is discovered from RSS/Atom media metadata or embedded feed images and
 JSON Feed image/banner fields when a feed is added or refreshed. Existing
@@ -283,15 +283,15 @@ are not supported. Save videos for watch later and filter the Watch view to see
 them. The progress control is manual; playback does not update it or resume
 automatically.
 
-Books accepts unencrypted EPUB uploads up to 3 MiB. It extracts sanitized
-chapter text rather than rendering active EPUB content; original styling,
-embedded media and DRM are not supported. Reading progress uses a revision
-check so an older device cannot silently overwrite a newer update; bookmarks
-and selected-text highlights are stored per user.
+Books accepts unencrypted EPUB uploads up to 3 MiB. The library offers search,
+status and collection filters, sorting, metadata editing, collections, and an
+annual goal. The reader provides contents, in-book search, bookmarks, notes,
+highlights, chapter and book progress, lights-out, and page or scroll layouts.
+Reading progress and edits use revision checks; stale positions are reported.
+The offline reader remains a separate text-oriented saved copy and does not
+provide rich book images or all online editing features.
 
-The EPUB parser also produces an additive rich-import format for future
-integration; the current API does not persist its book-level fields or render
-the rich chapter fields. `parseEpub` still returns `title` and spine-ordered
+The EPUB parser returns `title` and spine-ordered
 `chapters` with `title` and legacy `text`. It additionally returns `creators`,
 `authors` and `identifiers` arrays, nullable `language`, nullable `series` (`name` and
 nullable `position`), nullable `cover` asset ID, `assets`, and `toc`. Missing
@@ -303,7 +303,7 @@ come from the EPUB; chapter titles retain the existing numbered fallback.
 Each chapter has sanitized `html` and `paragraphs` (`id`, `text`). HTML contains
 only passive structural and inline markup; scripts, styles, live image sources
 and live links are removed. Image-only spine chapters remain in the output with
-empty legacy text; the current text-only reader cannot display their image.
+empty legacy text and render their owned images online.
 A block's `data-epub-paragraph` matches its
 paragraph ID; its text is that element's DOM `textContent`, with offsets in
 UTF-16 code units. ID 0 is an encompassing chapter wrapper, so even text outside
@@ -318,13 +318,11 @@ documents is currently rejected rather than silently discarded.
 
 Each asset has a content-derived opaque `id`, declared `type` and base64 `data`.
 Only PNG, JPEG, GIF and WebP manifest images with matching file signatures are
-accepted. This is signature checking, not a complete image decode. HTML images
-carry `data-epub-asset`, never archive paths or `src`. A future integration must
-persist assets per account and book, verify membership on every request, send
-the validated type with `X-Content-Type-Options: nosniff`, and substitute only
-an authenticated same-origin asset route derived from that ID. It must not
-render EPUB URLs, scripts, styles or arbitrary HTML attributes. Cover, metadata,
-TOC, assets and rich rendering need schema, API and UI work before they appear.
+accepted. This is signature checking, not a complete image decode. Stored HTML
+images carry `data-epub-asset`, never archive paths or `src`. The reader uses
+only the matching authenticated, book-owned asset route and validates DOM text
+against canonical anchors before enabling reading. Publisher resources, scripts,
+styles and arbitrary HTML attributes are not activated.
 The existing 3 MiB archive, 2 MiB per extracted file, 12 MiB total extracted
 and 1,000-entry limits remain and now apply to every ZIP file entry. The
 200-chapter limit, 12,582,912 UTF-16-code-unit combined rich HTML limit,
