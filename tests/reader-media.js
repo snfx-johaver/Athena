@@ -290,6 +290,22 @@ async function browserCases() {
     return new Response('story image', { headers: { 'content-type': 'image/png' } });
   });
   assert.equal(await (await store.getMedia(SCOPE_ALICE, 'story-asset', `${storyId}:${assetId}`)).blob.text(), 'story image');
+  const issueId = '22222222-2222-4222-8222-222222222222';
+  const cardPath = `/social/api/reader/entries/${storyId}/image?edition=${issueId}`;
+  const editionSnapshot = { edition: { id: issueId, date: '2026-01-01', revision: 1,
+    sections: [{ id: 'top', title: 'Top stories', entry_ids: [storyId] }] },
+  entries: [{ id: storyId, title: 'Frozen title', feed_title: 'Feed', has_image: true,
+    card: { excerpt: 'Frozen excerpt', image_url: cardPath } }] };
+  await store.saveEdition(SCOPE_ALICE, editionSnapshot, async url => {
+    assert.equal(url, cardPath);
+    return new Response('card image', { headers: { 'content-type': 'image/png' } });
+  });
+  assert.equal(await (await store.getMedia(SCOPE_ALICE, 'edition-asset', `${issueId}:${storyId}`)).blob.text(), 'card image');
+  await assert.rejects(store.saveEdition(SCOPE_ALICE, { ...editionSnapshot, entries: [{ ...editionSnapshot.entries[0],
+    card: { image_url: 'https://publisher.example/card.png' } }] }, async () => { throw new Error('Unexpected request'); }),
+  /Invalid offline edition artwork/);
+  await store.remove(SCOPE_ALICE, 'edition', issueId);
+  assert.equal(await store.getMedia(SCOPE_ALICE, 'edition-asset', `${issueId}:${storyId}`), null);
   const storyPosition = { paragraph_id: 'rich:0', offset: 6, content_revision: storyReading.revision };
   await store.update(SCOPE_ALICE, 'story', storyId, { saved: true, progress: 0.3, position: storyPosition });
   await assert.rejects(store.update(SCOPE_ALICE, 'story', storyId,
@@ -306,11 +322,17 @@ async function browserCases() {
   await store.mutateStoryNote(SCOPE_ALICE, storyId, storyNoteId, 'delete');
   assert.deepEqual(Array.from((await store.list(SCOPE_ALICE, 'pending')).filter(row => row.kind.startsWith('story-note')),
     row => row.kind).sort(), ['story-note', 'story-note-delete', 'story-note-edit']);
+  await store.markStoryRead(SCOPE_ALICE, storyId, true);
   await store.update(SCOPE_ALICE, 'story', storyId, { saved: true, progress: 0.8, position: storyPosition });
+  const beforeAck = await store.list(SCOPE_ALICE, 'pending');
+  assert.equal(beforeAck.find(row => row.kind === 'story-read').body.revision, 4);
+  assert.equal(beforeAck.find(row => row.kind === 'story' && row.token !== storyChange.token).body.revision, 5);
+  assert.deepEqual(JSON.parse(JSON.stringify(beforeAck.find(row => row.token === storyChange.token).body)),
+    JSON.parse(JSON.stringify(storyChange.body)), 'an in-flight request remains immutable');
   await store.acknowledge(SCOPE_ALICE, storyChange, 4);
   const newerStory = (await store.list(SCOPE_ALICE, 'pending')).find(row => row.kind === 'story');
   assert.equal(newerStory.body.progress, 0.8);
-  assert.equal(newerStory.body.revision, 4);
+  assert.equal(newerStory.body.revision, 5);
   await assert.rejects(store.saveStory(SCOPE_ALICE, story, async () =>
     new Response('image', { headers: { 'content-type': 'image/png' } })), /Sync or resolve/);
   await store.remove(SCOPE_ALICE, 'story', storyId);
@@ -795,8 +817,8 @@ async function headedReaderCases() {
   [expiredEntry, ALICE_FEED]);
   await db.query(`UPDATE reader_entries SET media_kind = 'audio' WHERE feed_id = $1`, [ALICE_FEED]);
   await db.query(`UPDATE reader_entries SET content = 'Start 0:02 and 00:00:04. Invalid 0:75, 1:3:45 and 99:99:99. <script>bad</script>' WHERE id = $1`, [ALICE_ENTRY]);
-  await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, content, content_rich)
-    VALUES ($1, $2, 'offline-story', 'Offline story fixture', 'Story offline 😀', $3::jsonb)`,
+  await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, content, content_rich, image_url)
+    VALUES ($1, $2, 'offline-story', 'Offline story fixture', 'Story offline 😀', $3::jsonb, 'https://media.example/card.png')`,
   [offlineStoryId, ALICE_FEED, JSON.stringify({
     html: `<p>Story offline 😀</p><img data-reader-asset="${offlineStoryAsset}" alt="Illustration" />`,
     images: { [offlineStoryAsset]: 'https://media.example/story.png' },
@@ -900,6 +922,11 @@ async function headedReaderCases() {
       await window.SNFXReaderMedia.downloadEpisode({ scope, episodeId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
         url: '/social/api/reader/entries/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/audio' });
     }, { scope: SCOPE_ALICE, bookId: offlineBookId, storyId: offlineStoryId });
+    await page.locator('[data-offline-edition]').click();
+    await page.getByText('Edition saved with 1 stories.', { exact: false }).waitFor();
+    const savedEditionId = await page.evaluate(async scope =>
+      (await window.SNFXReaderOffline.list(scope)).find(item => item.kind === 'edition').id, SCOPE_ALICE);
+    await db.query("UPDATE reader_entries SET title = 'Changed live title' WHERE id = $1", [offlineStoryId]);
     await context.setOffline(true);
     const offlineRequests = [];
     page.on('request', request => offlineRequests.push(request.url()));
@@ -919,6 +946,20 @@ async function headedReaderCases() {
     await otherTab.evaluate(scope => window.SNFXReaderOffline.setActive(scope), SCOPE_ALICE);
     await otherTab.close();
     await page.reload();
+    await page.getByRole('button', { name: /Edition: Edition/ }).click();
+    await page.getByText('Bound edition saved on this device.').waitFor();
+    await page.waitForFunction(() => document.querySelector('[data-edition-page-content] img')?.src.startsWith('blob:'));
+    await page.evaluate(({ scope, editionId, storyId }) =>
+      window.SNFXReaderOffline.removeMedia(scope, 'edition-asset', `${editionId}:${storyId}`),
+    { scope: SCOPE_ALICE, editionId: savedEditionId, storyId: offlineStoryId });
+    await page.getByRole('button', { name: 'Book: Offline image fixture' }).click();
+    await page.getByRole('button', { name: /Edition: Edition/ }).click();
+    await page.getByText('Image unavailable offline.').waitFor();
+    await page.locator('[data-edition-page="1"]').click();
+    await page.getByRole('button', { name: 'Offline story fixture', exact: true }).click();
+    await page.getByText('Story offline 😀').waitFor();
+    assert.equal(offlineRequests.some(url => url.includes('?edition=')), false,
+      'edition artwork never contacts the network offline');
     await page.getByRole('button', { name: 'Book: Offline image fixture' }).click();
     await page.getByText('Hello offline').waitFor();
     assert.equal(await page.evaluate(async ({ scope, id, asset }) =>
@@ -940,6 +981,8 @@ async function headedReaderCases() {
     await page.getByText('1 story image(s) unavailable offline.').waitFor();
     await page.locator('[data-saved]').check();
     await page.getByText('2 changes waiting to sync.').waitFor();
+    await page.locator('[data-read]').check();
+    await page.getByText('3 changes waiting to sync.').waitFor();
     await page.evaluate(() => {
       const text = document.querySelector('#content [data-paragraph="rich:0"] p').firstChild;
       const range = document.createRange();
@@ -947,21 +990,43 @@ async function headedReaderCases() {
       const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
     });
     await page.locator('[data-story-note="highlight"]').click();
-    await page.getByText('3 changes waiting to sync.').waitFor();
+    await page.getByText('4 changes waiting to sync.').waitFor();
     page.once('dialog', dialog => dialog.accept('Offline story note'));
     await page.locator('[data-story-note-edit]').click();
-    await page.getByText('4 changes waiting to sync.').waitFor();
-    await page.locator('[data-story-note="bookmark"]').click();
     await page.getByText('5 changes waiting to sync.').waitFor();
+    await page.locator('[data-story-note="bookmark"]').click();
+    await page.getByText('6 changes waiting to sync.').waitFor();
     page.once('dialog', dialog => dialog.accept());
     await page.locator('[data-story-note-delete]').last().click();
-    await page.getByText('6 changes waiting to sync.').waitFor();
+    await page.getByText('7 changes waiting to sync.').waitFor();
+    await context.setOffline(false);
+    const sentStory = await page.evaluate(async ({ scope, id }) => {
+      const change = (await window.SNFXReaderOffline.list(scope, 'pending')).find(row => row.kind === 'story');
+      const response = await fetch(`/social/api/reader/entries/${id}/state`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Reader-Operation': change.token },
+        body: JSON.stringify(change.body),
+      });
+      if (!response.ok) throw new Error(`Lost-response fixture failed: ${response.status}`);
+      return change;
+    }, { scope: SCOPE_ALICE, id: offlineStoryId });
+    await context.setOffline(true);
+    const editingTab = await context.newPage();
+    await editingTab.goto(`http://127.0.0.1:${server.address().port}/reader-offline/index.html`);
+    await editingTab.evaluate(({ scope, id }) => window.SNFXReaderOffline.update(scope, 'story', id,
+      { saved: true, progress: 0.25 }), { scope: SCOPE_ALICE, id: offlineStoryId });
+    await page.getByText('8 changes waiting to sync.').waitFor();
+    await editingTab.close();
+    const queued = await page.evaluate(scope => window.SNFXReaderOffline.list(scope, 'pending'), SCOPE_ALICE);
+    assert.deepEqual(queued.find(row => row.token === sentStory.token).body, sentStory.body,
+      'a newer edit does not alter the unacknowledged request');
     await context.setOffline(false);
     await page.goto(`http://127.0.0.1:${server.address().port}/fixture`);
     await page.locator('[data-offline-sync]').click();
-    await page.getByText('6 offline changes synced.').waitFor();
+    await page.getByText('8 offline changes synced.').waitFor();
     assert.equal((await db.query('SELECT progress FROM reader_books WHERE id = $1', [offlineBookId])).rows[0].progress, 0.5);
     assert.equal((await db.query('SELECT is_saved FROM reader_entries WHERE id = $1', [offlineStoryId])).rows[0].is_saved, true);
+    assert.equal((await db.query('SELECT is_read FROM reader_entries WHERE id = $1', [offlineStoryId])).rows[0].is_read, true);
+    assert.equal((await db.query('SELECT progress FROM reader_entries WHERE id = $1', [offlineStoryId])).rows[0].progress, 0.25);
     const storyNotes = (await db.query('SELECT quote, body, anchor, deleted_at FROM reader_story_annotations WHERE entry_id = $1',
       [offlineStoryId])).rows;
     assert.equal(storyNotes.find(note => note.quote === 'Story').body, 'Offline story note');
@@ -979,18 +1044,45 @@ async function headedReaderCases() {
     page.once('dialog', dialog => dialog.accept('Conflicting offline edit'));
     await page.locator('[data-story-note-edit]').click();
     await page.getByText('1 change waiting to sync.').waitFor();
+    await page.locator('[data-read]').uncheck();
+    await page.getByText('2 changes waiting to sync.').waitFor();
+    await page.locator('[data-saved]').uncheck();
+    await page.getByText('3 changes waiting to sync.').waitFor();
+    await db.query('UPDATE reader_entries SET revision = revision + 1 WHERE id = $1', [offlineStoryId]);
     await context.setOffline(false);
     await page.goto(`http://127.0.0.1:${server.address().port}/fixture`);
     await page.locator('[data-offline-sync]').click();
-    await page.getByText('1 retained offline:', { exact: false }).waitFor();
+    await page.getByText('3 retained offline:', { exact: false }).waitFor();
     assert.equal((await db.query("SELECT body FROM reader_story_annotations WHERE entry_id = $1 AND quote = 'Story'",
       [offlineStoryId])).rows[0].body, 'Other device');
     const conflicting = await page.evaluate(scope => window.SNFXReaderOffline.list(scope, 'pending'), SCOPE_ALICE);
     assert.equal(conflicting.find(change => change.kind === 'story-note-edit').body.body, 'Conflicting offline edit');
+    assert.equal(conflicting.filter(change => ['story', 'story-read'].includes(change.kind)).length, 2);
+    const unchangedStory = (await db.query('SELECT is_saved, is_read FROM reader_entries WHERE id = $1', [offlineStoryId])).rows[0];
+    assert.equal(unchangedStory.is_saved, true, 'a later operation must not pass a failed predecessor');
+    assert.equal(unchangedStory.is_read, true);
+    await context.setOffline(true);
+    await page.goto(`http://127.0.0.1:${server.address().port}/reader-offline/index.html`);
+    await page.reload();
+    await page.getByText('An earlier change must be resolved first.', { exact: false }).waitFor();
+    await page.getByText('Story annotation changed on another device.', { exact: false }).waitFor();
+    const conflictTab = await context.newPage();
+    await conflictTab.goto(`http://127.0.0.1:${server.address().port}/reader-offline/index.html`);
+    await conflictTab.evaluate(scope => window.SNFXReaderOffline.setActive(scope), SCOPE_BOB);
+    await page.getByText('Offline access is locked.', { exact: false }).waitFor();
+    assert.equal(await page.locator('#sync-problems').innerText(), '');
+    await conflictTab.evaluate(scope => window.SNFXReaderOffline.setActive(scope), SCOPE_ALICE);
+    await conflictTab.close();
+    await context.setOffline(false);
+    await page.goto(`http://127.0.0.1:${server.address().port}/fixture`);
     await page.evaluate(({ scope, id }) => window.SNFXReaderOffline.remove(scope, 'book', id),
       { scope: SCOPE_ALICE, id: offlineBookId });
     await page.evaluate(({ scope, id }) => window.SNFXReaderOffline.remove(scope, 'story', id),
       { scope: SCOPE_ALICE, id: offlineStoryId });
+    await page.evaluate(async scope => {
+      const edition = (await window.SNFXReaderOffline.list(scope)).find(item => item.kind === 'edition');
+      await window.SNFXReaderOffline.remove(scope, 'edition', edition.id);
+    }, SCOPE_ALICE);
     await page.evaluate(({ scope, id }) => window.SNFXReaderOffline.removeMedia(scope, 'audio', id),
       { scope: SCOPE_ALICE, id: ALICE_ENTRY });
     await page.evaluate(async ({ alice, bob, id }) => {

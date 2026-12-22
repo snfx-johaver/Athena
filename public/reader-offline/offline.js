@@ -7,6 +7,7 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   let scope, items = [], selected = '', audioUrl = '', playing = null, bookFlow = null, bookUrls = [], renderId = 0;
+  let editionPage = 0, editionModel = null;
   function releaseBook() {
     renderId++;
     bookFlow?.destroy();
@@ -28,6 +29,7 @@
     releaseAudio();
     scope = null; items = []; selected = '';
     list.replaceChildren(); content.replaceChildren(); downloads.replaceChildren();
+    document.getElementById('sync-problems').replaceChildren();
     status.textContent = 'Offline access is locked. Sign in to Athena and enable it for this account.';
     document.getElementById('clear').disabled = true;
   }
@@ -47,8 +49,12 @@
     if (scope !== currentScope) return;
     items = nextItems;
     status.textContent = `${pending.length} change${pending.length === 1 ? '' : 's'} waiting to sync.`;
+    const problems = pending.filter(change => change.failure);
+    document.getElementById('sync-problems').innerHTML = problems.length
+      ? `<p>Some changes need attention. Reconnect and sync again; for a conflict, review the server copy before removing the offline copy.</p>
+        <ul>${problems.map(change => `<li>${escape(change.kind)}: ${escape(change.failure.message)}</li>`).join('')}</ul>` : '';
     list.innerHTML = items.length ? items.map(item =>
-      `<button type="button" data-item="${escape(item.key)}">${item.kind === 'book' ? 'Book' : 'Story'}: ${escape(item.data.title)}</button>`).join('')
+      `<button type="button" data-item="${escape(item.key)}">${item.kind === 'book' ? 'Book' : item.kind === 'edition' ? 'Edition' : 'Story'}: ${escape(item.data.title)}</button>`).join('')
       : '<p>No copies saved. Save a story or book from Athena while online.</p>';
     const playable = media.filter(item => item.kind === 'audio' || item.kind === 'speech');
     if (playing && !playable.some(item => item.id === playing.id && item.kind === playing.kind)) releaseAudio();
@@ -79,11 +85,75 @@
     const item = items.find(row => row.key === selected);
     if (!item) { content.innerHTML = '<p>Choose an offline story or book.</p>'; return; }
     const data = item.data;
+    if (item.kind === 'edition') {
+      try {
+        content.innerHTML = `<h2>${escape(data.title)}</h2><p>Bound edition saved on this device.</p>
+          <button type="button" data-remove-copy>Remove offline edition</button>
+          <p>Lead, hold, weights, arrivals, new editions and history require an online connection.</p>
+          <div class="edition-controls"><button type="button" disabled>Change lead</button>
+            <button type="button" disabled>Hold story</button><button type="button" disabled>Change weights</button>
+            <button type="button" disabled>Add arrivals</button><button type="button" disabled>New edition</button>
+            <button type="button" disabled>Edition history</button></div>
+          <div class="edition-controls"><button type="button" data-edition-page="-1">Previous page</button>
+            <span data-edition-count></span><button type="button" data-edition-page="1">Next page</button></div>
+          <nav data-edition-contents aria-label="Edition contents"></nav><div class="edition-page" data-edition-page-content></div>`;
+        const viewport = content.querySelector('[data-edition-page-content]');
+        const probe = document.createElement('div');
+        probe.className = 'edition-measure'; document.body.append(probe);
+        try {
+          editionModel = window.SNFXReaderEdition.layout(data.entries, viewport.clientWidth || 700, data.edition, {
+            height: viewport.clientHeight || 520,
+            measureCard(entry, width) {
+              probe.style.width = `${Math.max(1, width - 24)}px`;
+              probe.textContent = `${entry.feed_title} ${entry.title} ${entry.card.excerpt || ''}`;
+              return probe.getBoundingClientRect().height + 40;
+            },
+            measureHeader: () => 64,
+          });
+        } finally { probe.remove(); }
+        editionPage = Math.max(0, Math.min(editionPage, editionModel.pages.length - 1));
+        content.querySelector('[data-edition-count]').textContent = `${editionPage + 1} / ${editionModel.pages.length}`;
+        content.querySelector('[data-edition-page="-1"]').disabled = editionPage === 0;
+        content.querySelector('[data-edition-page="1"]').disabled = editionPage === editionModel.pages.length - 1;
+        content.querySelector('[data-edition-contents]').innerHTML = editionModel.segments.map(segment =>
+          `<button type="button" data-edition-section="${segment.start}">${escape(segment.name)}</button>`).join('');
+        const page = editionModel.pages[editionPage];
+        const visible = page.kind === 'cover'
+          ? [data.entries.find(entry => entry.id === data.edition.cover_entry_id) || data.entries[0]].filter(Boolean)
+          : page.kind === 'section' ? page.entries : [];
+        viewport.innerHTML = page.kind === 'end' ? '<h3>The end</h3>' :
+          `<h3>${escape(page.kind === 'cover' ? 'Cover' : page.section.name)}</h3><div class="edition-cards">
+          ${visible.map(entry => `<div class="edition-card"><div data-edition-image="${escape(entry.id)}"></div>
+            <p>${escape(entry.feed_title)}</p><button type="button" data-edition-story="${escape(entry.id)}"
+              ${items.some(row => row.kind === 'story' && row.id === entry.id) ? '' : 'disabled'}>
+              ${escape(entry.title)}</button><p>${escape(entry.card.excerpt || '')}</p>
+            ${items.some(row => row.kind === 'story' && row.id === entry.id) ? '' : '<p>Story unavailable offline.</p>'}</div>`).join('')}</div>`;
+        const generation = renderId, currentScope = scope;
+        void (async () => {
+          const allocated = [];
+          try {
+            for (const entry of visible.filter(row => row.has_image)) {
+              const record = await storage.getMedia(currentScope, 'edition-asset', `${data.id}:${entry.id}`);
+              if (generation !== renderId || scope !== currentScope) return;
+              const target = viewport.querySelector(`[data-edition-image="${entry.id}"]`);
+              if (!record) { target.textContent = 'Image unavailable offline.'; continue; }
+              const url = URL.createObjectURL(record.blob), image = document.createElement('img');
+              allocated.push(url); image.alt = ''; image.src = url; target.replaceChildren(image);
+            }
+            if (generation === renderId && scope === currentScope) bookUrls = allocated.splice(0);
+          } catch (error) {
+            if (generation === renderId) status.textContent = error.message || 'Edition images are unavailable.';
+          } finally { for (const url of allocated) URL.revokeObjectURL(url); }
+        })();
+      } catch (error) { content.textContent = error.message || 'This edition is unavailable offline.'; }
+      return;
+    }
     if (item.kind === 'story') {
       if (!data.reading_content) {
         content.innerHTML = `<h2>${escape(data.title)}</h2><p>${escape(data.feed_title)}</p>
           <button type="button" data-remove-copy>Remove offline copy</button>
           <p>Legacy copy: save it again online for anchored reading.</p><div class="copy">${escape(data.content)}</div>
+          <label><input type="checkbox" data-read${data.is_read ? ' checked' : ''}> Mark as read</label>
           <label><input type="checkbox" data-saved${data.is_saved ? ' checked' : ''}> Save for later</label>
           <label>Reading progress <input type="range" min="0" max="100" step="1" data-progress value="${Math.round(data.progress * 100)}"></label>`;
         return;
@@ -94,6 +164,7 @@
           <span data-flow-label></span><button type="button" data-page="1">Next page</button></div>
         <div data-flow-remaining></div><div class="book-viewport" data-flow-viewport data-mode="pages">
           <div class="book-content" data-flow-content></div></div><p data-asset-status role="status"></p>
+        <label><input type="checkbox" data-read${data.is_read ? ' checked' : ''}> Mark as read</label>
         <label><input type="checkbox" data-saved${data.is_saved ? ' checked' : ''}> Save for later</label>
         <label>Reading progress <input type="range" min="0" max="100" step="1" data-progress value="${Math.round(data.progress * 100)}"></label>
         <div class="actions"><button type="button" data-story-note="bookmark">Bookmark</button>
@@ -159,7 +230,7 @@
             const position = change.anchor ? { paragraph_id: change.anchor.paragraph, offset: change.anchor.offset,
               content_revision: reading.revision } : undefined;
             void perform(() => storage.update(currentScope, 'story', data.id,
-              { saved: data.is_saved, progress: change.fraction, ...(position ? { position } : {}) }));
+              { progress: change.fraction, ...(position ? { position } : {}) }));
           });
         } catch (error) {
           if (generation === renderId) status.textContent = error.message || 'Story content is unavailable.';
@@ -226,22 +297,37 @@
   }
   list.addEventListener('click', event => {
     const target = event.target.closest('[data-item]');
-    if (target) { selected = target.dataset.item; render(); }
+    if (target) { selected = target.dataset.item; editionPage = 0; render(); }
   });
   content.addEventListener('change', event => {
     const item = items.find(row => row.key === selected);
+    if (item?.kind === 'story' && event.target.matches('[data-read]')) {
+      void perform(() => storage.markStoryRead(scope, item.id, event.target.checked));
+      return;
+    }
     if (!item || !event.target.matches('[data-progress], [data-saved]')) return;
     const progress = event.target.matches('[data-progress]') ? Number(event.target.value) / 100 : item.data.progress;
     const changes = item.kind === 'book' ? { chapter: item.data.chapter, progress }
-      : { saved: event.target.matches('[data-saved]') ? event.target.checked : item.data.is_saved, progress,
-        ...(event.target.matches('[data-saved]') && item.data.position ? { position: item.data.position } : {}) };
+      : event.target.matches('[data-saved]') ? { saved: event.target.checked } : { progress };
     void perform(() => storage.update(scope, item.kind, item.id, changes));
   });
   content.addEventListener('click', event => {
     const item = items.find(row => row.key === selected);
     if (item && event.target.closest('[data-remove-copy]')) {
-      if (window.confirm('Remove this offline copy and its unsynced changes? The server copy will not be removed.')) {
+      if (window.confirm(item.kind === 'edition' ? 'Remove this offline edition? Saved stories are kept.'
+        : 'Remove this offline copy and its unsynced changes? The server copy will not be removed.')) {
         void perform(async () => { await storage.remove(scope, item.kind, item.id); selected = ''; });
+      }
+      return;
+    }
+    if (item?.kind === 'edition') {
+      const step = event.target.closest('[data-edition-page]'), section = event.target.closest('[data-edition-section]');
+      const story = event.target.closest('[data-edition-story]');
+      if (step) { editionPage += Number(step.dataset.editionPage); render(); }
+      if (section) { editionPage = Number(section.dataset.editionSection); render(); }
+      if (story) {
+        const saved = items.find(row => row.kind === 'story' && row.id === story.dataset.editionStory);
+        if (saved) { selected = saved.key; render(); }
       }
       return;
     }
@@ -281,7 +367,7 @@
       if (open) {
         const note = item.data.annotations?.find(row => row.id === open.dataset.storyNoteOpen);
         if (note && !note.anchor_stale) void perform(() => storage.update(scope, 'story', item.id,
-          { saved: item.data.is_saved, progress: item.data.progress, position: {
+          { position: {
             paragraph_id: note.anchor.paragraph_id, offset: note.anchor.start, content_revision: note.anchor.content_revision,
           } }));
       }

@@ -415,19 +415,24 @@ Read aloud sends story or chapter text to Athena's configured speech provider,
 using the existing speech route and queue. Playback can be stopped; speech
 requests are not automatically retried after a timeout.
 
-Offline reading is opt-in in Reader. Enable it while connected, then save
-individual stories or books and open `/reader-offline/index.html` once while
-online. Copies and pending changes live in this browser profile, not an
+Offline reading is opt-in in Reader. Enable it while connected to save the
+current bound edition, then save individual stories or books as needed and open
+`/reader-offline/index.html` once while online. An edition save that encounters
+an error reports it without replacing the previous saved edition. Copies and
+pending changes live in this browser profile, not an
 encrypted vault: anyone using the profile can access them. Signing out or
 switching accounts locks the offline view, but does not erase the stored data.
 Remove individual copies or all copies in the offline reader when needed.
-Story saved state and progress, book progress, and story and book annotations
-can be changed offline. Saved books and rich stories include their account-owned raster assets;
-unavailable images are identified in the offline reader.
+Story read state, saved state and progress, book progress, and story and book
+annotations can be changed offline. Saved books, rich stories and the bound
+edition include their account-owned raster assets; unavailable images are
+identified in the offline reader. Edition changes, arrivals and history require
+a connection.
 Downloaded audio and available narration can be played from the offline page.
 Reconnect and use **Sync offline changes** in Reader;
 conflicting edits remain on the device rather than overwriting newer server
-state. Dependent annotation changes stay queued if an earlier change conflicts.
+state. Dependent story and annotation changes stay queued if an earlier change
+conflicts, and their sync errors remain visible after reload.
 To discard a conflict, remove that offline copy and save the current server
 copy again. Offline feed updates, AI, Spotify and YouTube playback are not supported.
 

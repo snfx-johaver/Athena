@@ -20,13 +20,16 @@
   const validId = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
   const validBookAssetId = value => typeof value === 'string'
     && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{64}$/i.test(value);
+  const validEditionAssetId = value => typeof value === 'string'
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
   const key = (scope, kind, id) => `${scope}:${kind}:${id}`;
   function assertKey(scope, kind, id) {
-    if (!validScope(scope) || !['story', 'book'].includes(kind) || !validId(id)) throw new Error('Invalid offline account or item.');
+    if (!validScope(scope) || !['story', 'book', 'edition'].includes(kind) || !validId(id)) throw new Error('Invalid offline account or item.');
   }
   function assertMediaKey(scope, kind, id) {
     if (!validScope(scope) || !(MEDIA_KINDS.includes(kind) && validId(id)
-        || ['book-asset', 'story-asset'].includes(kind) && validBookAssetId(id))) throw new Error('Invalid offline media account or item.');
+        || ['book-asset', 'story-asset'].includes(kind) && validBookAssetId(id)
+        || kind === 'edition-asset' && validEditionAssetId(id))) throw new Error('Invalid offline media account or item.');
   }
   function validOffset(text, offset) {
     if (!Number.isInteger(offset) || offset < 0 || offset > text.length) return false;
@@ -145,6 +148,86 @@
     }
     return saveWithAssets(scope, 'story', story, assets, fetchImpl);
   }
+  async function saveEdition(scope, snapshot, fetchImpl = root.fetch) {
+    const issue = snapshot?.edition, entries = snapshot?.entries;
+    assertKey(scope, 'edition', issue?.id);
+    if (!Array.isArray(entries) || entries.length > 200 || typeof fetchImpl !== 'function'
+        || !Array.isArray(issue.sections) || !Number.isInteger(issue.revision)) throw new Error('Invalid offline edition.');
+    const ids = new Set(), records = [], cards = [];
+    let total = 0, unavailable = 0;
+    for (const entry of entries) {
+      if (!validId(entry.id) || ids.has(entry.id) || typeof entry.title !== 'string'
+          || !entry.card || typeof entry.card !== 'object') throw new Error('Invalid offline edition card.');
+      ids.add(entry.id);
+      const card = { id: entry.id, title: entry.title, feed_title: entry.feed_title || '',
+        folder: entry.folder || '', has_image: !!entry.has_image, card: entry.card };
+      cards.push(card);
+      if (!entry.has_image) continue;
+      const url = `/social/api/reader/entries/${entry.id}/image?edition=${issue.id}`;
+      if (entry.card.image_url !== url) throw new Error('Invalid offline edition artwork.');
+      const response = await fetchImpl(url, { credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+      if ([404, 502].includes(response.status)) { unavailable++; continue; }
+      const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (response.status !== 200 || !/^image\/(?:png|jpeg|gif|webp)$/.test(type)
+          || !response.body?.getReader) throw new Error('An edition image is unavailable for offline reading.');
+      const declared = response.headers.get('content-length');
+      if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_BOOK_ASSET)) {
+        throw new Error('An edition image exceeds the offline size limit.');
+      }
+      const reader = response.body.getReader(), chunks = [];
+      let bytes = 0;
+      try {
+        while (true) {
+          const part = await reader.read();
+          if (part.done) break;
+          bytes += part.value.byteLength;
+          if (bytes > MAX_BOOK_ASSET || total + bytes > MAX_BOOK_ASSETS) throw new Error('Edition images exceed the offline size limit.');
+          chunks.push(part.value);
+        }
+      } catch (error) { await reader.cancel(error).catch(() => {}); throw error; }
+      if (!bytes) throw new Error('An edition image is empty.');
+      total += bytes;
+      const id = `${issue.id}:${entry.id}`;
+      records.push({ key: key(scope, 'edition-asset', id), scope, kind: 'edition-asset', id,
+        blob: new root.Blob(chunks, { type }), bytes, mimeType: type, title: entry.title,
+        savedAt: new Date().toISOString() });
+    }
+    const ordered = issue.sections.flatMap(section => Array.isArray(section.entry_ids) ? section.entry_ids : [null]);
+    if (ordered.length !== ids.size || new Set(ordered).size !== ids.size || ordered.some(id => !ids.has(id))) {
+      throw new Error('Edition sections do not match their stories.');
+    }
+    let quotaExceeded = false, missing = false;
+    await runScoped(scope, ['items', 'media'], 'readwrite', tx => {
+      const items = tx.objectStore('items'), media = tx.objectStore('media');
+      const itemsRequest = items.index('scope').getAll(scope), mediaRequest = media.index('scope').getAll(scope);
+      const quotaRequest = tx.objectStore('meta').get(quotaKey(scope));
+      let savedItems, allMedia, quota, count = 0;
+      function finish() {
+        if (++count !== 3) return;
+        if (cards.some(card => !savedItems.some(item => item.kind === 'story' && item.id === card.id))) {
+          missing = true; tx.abort(); return;
+        }
+        const old = allMedia.filter(record => record.kind === 'edition-asset');
+        const used = allMedia.reduce((sum, record) => sum + record.bytes, 0)
+          - old.reduce((sum, record) => sum + record.bytes, 0);
+        if (used + total > (quota?.bytes ?? DEFAULT_MEDIA_QUOTA)) { quotaExceeded = true; tx.abort(); return; }
+        for (const record of old) media.delete(record.key);
+        for (const item of savedItems) if (item.kind === 'edition') items.delete(item.key);
+        for (const record of records) media.put(record);
+        items.put({ key: key(scope, 'edition', issue.id), scope, kind: 'edition', id: issue.id,
+          data: { id: issue.id, title: `Edition ${issue.date}`, edition: issue, entries: cards } });
+      }
+      itemsRequest.onsuccess = () => { savedItems = itemsRequest.result; finish(); };
+      mediaRequest.onsuccess = () => { allMedia = mediaRequest.result; finish(); };
+      quotaRequest.onsuccess = () => { quota = quotaRequest.result; finish(); };
+    }).catch(error => {
+      if (missing) throw new Error('Save all edition stories before saving the edition.');
+      if (quotaExceeded) throw new Error('Offline media quota exceeded; remove downloads or increase the quota.');
+      throw error;
+    });
+    notify();
+    return { stories: cards.length, assets: records.length, unavailable };
+  }
   async function saveWithAssets(scope, kind, data, assets, fetchImpl) {
     const records = [], ids = new Set();
     const assetKind = `${kind}-asset`, route = kind === 'book' ? 'books' : 'entries';
@@ -226,7 +309,9 @@
   }
   async function update(scope, kind, id, changes) {
     assertKey(scope, kind, id);
+    if (kind === 'edition') throw new Error('Edition changes require an online connection.');
     if (!changes || typeof changes !== 'object') throw new Error('Invalid offline change.');
+    if (kind === 'story') return queueStoryChange(scope, id, 'story', changes);
     const itemKey = key(scope, kind, id);
     let missing = false, invalidPosition = false;
     await runScoped(scope, ['items', 'pending'], 'readwrite', tx => {
@@ -237,38 +322,21 @@
         if (++count !== 2) return;
         if (!item) { missing = true; return; }
         const data = item.data;
-        if (kind === 'book') {
-          if (!Number.isInteger(changes.chapter) || changes.chapter < 0 || changes.chapter >= data.chapters.length
-              || typeof changes.progress !== 'number' || !Number.isFinite(changes.progress) || changes.progress < 0 || changes.progress > 1) {
-            tx.abort(); return;
-          }
-          if (changes.position !== undefined) {
-            const paragraph = paragraphFor(data.chapters[changes.chapter].reading_content, changes.position);
-            if (!paragraph || !validOffset(paragraph.text, changes.position.offset)) {
-              invalidPosition = true; tx.abort(); return;
-            }
-          }
-          data.chapter = changes.chapter; data.progress = changes.progress;
-          data.position = changes.position ?? null;
-        } else {
-          if (typeof changes.saved !== 'boolean' || typeof changes.progress !== 'number'
-              || !Number.isFinite(changes.progress) || changes.progress < 0 || changes.progress > 1) {
-            tx.abort(); return;
-          }
-          if (changes.position !== undefined) {
-            const paragraph = paragraphFor(data.reading_content, changes.position);
-            if (!paragraph || !validOffset(paragraph.text, changes.position.offset)) {
-              invalidPosition = true; tx.abort(); return;
-            }
-          }
-          data.is_saved = changes.saved; data.progress = changes.progress;
-          data.position = changes.position ?? null;
+        if (!Number.isInteger(changes.chapter) || changes.chapter < 0 || changes.chapter >= data.chapters.length
+            || typeof changes.progress !== 'number' || !Number.isFinite(changes.progress) || changes.progress < 0 || changes.progress > 1) {
+          tx.abort(); return;
         }
+        if (changes.position !== undefined) {
+          const paragraph = paragraphFor(data.chapters[changes.chapter].reading_content, changes.position);
+          if (!paragraph || !validOffset(paragraph.text, changes.position.offset)) {
+            invalidPosition = true; tx.abort(); return;
+          }
+        }
+        data.chapter = changes.chapter; data.progress = changes.progress;
+        data.position = changes.position ?? null;
         const revision = previous?.body.revision ?? data.revision;
-        const body = kind === 'book' ? { chapter: data.chapter, progress: data.progress, revision,
-          ...(data.position ? { position: data.position } : {}) }
-          : { saved: data.is_saved, progress: data.progress, revision,
-            ...(data.position ? { position: data.position } : {}) };
+        const body = { chapter: data.chapter, progress: data.progress, revision,
+          ...(data.position ? { position: data.position } : {}) };
         items.put(item);
         pending.put({ key: itemKey, scope, kind, id, body, token: root.crypto.randomUUID() });
       }
@@ -281,25 +349,100 @@
     if (missing) throw new Error('Offline copy not found.');
     notify();
   }
+  async function queueStoryChange(scope, id, kind, changes) {
+    assertKey(scope, 'story', id);
+    if (kind === 'story-read' ? typeof changes?.read !== 'boolean'
+      : !changes || changes.saved === undefined && changes.progress === undefined && changes.position === undefined
+        || changes.saved !== undefined && typeof changes.saved !== 'boolean'
+        || changes.progress !== undefined && (typeof changes.progress !== 'number'
+          || !Number.isFinite(changes.progress) || changes.progress < 0 || changes.progress > 1)) {
+      throw new Error('Invalid offline story change.');
+    }
+    let problem = '';
+    await runScoped(scope, ['items', 'pending'], 'readwrite', tx => {
+      const items = tx.objectStore('items'), pending = tx.objectStore('pending');
+      const itemRequest = items.get(key(scope, 'story', id)), pendingRequest = pending.index('scope').getAll(scope);
+      let item, changesPending, count = 0;
+      function finish() {
+        if (++count !== 2) return;
+        if (!item) { problem = 'Offline copy not found.'; tx.abort(); return; }
+        const data = item.data;
+        if (!Number.isInteger(data.revision) || data.revision < 0) {
+          problem = 'Offline story revision is unavailable.'; tx.abort(); return;
+        }
+        if (kind === 'story' && changes.position !== undefined) {
+          const paragraph = paragraphFor(data.reading_content, changes.position);
+          if (!paragraph || !validOffset(paragraph.text, changes.position.offset)) {
+            problem = 'Reading position does not match the saved text.'; tx.abort(); return;
+          }
+        }
+        const revision = changesPending.reduce((latest, row) =>
+          row.id === id && ['story', 'story-read'].includes(row.kind)
+            ? Math.max(latest, row.body.revision + 1) : latest, data.revision);
+        if (!Number.isInteger(revision) || revision >= 2147483647) {
+          problem = 'Offline story revision is unavailable.'; tx.abort(); return;
+        }
+        const token = root.crypto.randomUUID();
+        let body;
+        if (kind === 'story-read') {
+          data.is_read = changes.read;
+          body = { read: changes.read, revision };
+        } else {
+          if (changes.saved !== undefined) data.is_saved = changes.saved;
+          if (changes.progress !== undefined) data.progress = changes.progress;
+          if (changes.position !== undefined) data.position = changes.position;
+          else if (changes.progress !== undefined) data.position = null;
+          body = { revision, ...(changes.saved !== undefined ? { saved: changes.saved } : {}),
+            ...(changes.progress !== undefined ? { progress: changes.progress } : {}),
+            ...(changes.position !== undefined ? { position: changes.position } : {}) };
+        }
+        items.put(item);
+        pending.put({ key: key(scope, kind, token), scope, kind, id, body, token });
+      }
+      itemRequest.onsuccess = () => { item = itemRequest.result; finish(); };
+      pendingRequest.onsuccess = () => { changesPending = pendingRequest.result; finish(); };
+    }).catch(error => { if (problem) throw new Error(problem); throw error; });
+    notify();
+  }
+  async function markStoryRead(scope, id, read) {
+    return queueStoryChange(scope, id, 'story-read', { read });
+  }
   async function acknowledge(scope, change, revision) {
     const bookNote = ['note', 'note-edit', 'note-delete'].includes(change.kind);
     const storyNote = ['story-note', 'story-note-edit', 'story-note-delete'].includes(change.kind);
     const noteChange = bookNote || storyNote;
-    assertKey(scope, bookNote ? 'book' : storyNote ? 'story' : change.kind, change.id);
+    const storyState = ['story', 'story-read'].includes(change.kind);
+    assertKey(scope, bookNote ? 'book' : storyNote || storyState ? 'story' : change.kind, change.id);
     if (!noteChange && (!Number.isInteger(revision) || revision < 0)) throw new Error('Invalid sync receipt.');
     await runScoped(scope, ['items', 'pending'], 'readwrite', tx => {
       const items = tx.objectStore('items'), pending = tx.objectStore('pending');
-      const itemRequest = items.get(change.key), pendingRequest = pending.get(change.key);
+      const itemRequest = items.get(storyState ? key(scope, 'story', change.id) : change.key);
+      const pendingRequest = pending.get(change.key);
       let item, current, count = 0;
       function finish() {
         if (++count !== 2) return;
         if (!current || current.scope !== scope) return;
-        if (!noteChange && item) { item.data.revision = revision; items.put(item); }
+        if (!noteChange && item) { item.data.revision = Math.max(item.data.revision, revision); items.put(item); }
         if (current.token === change.token) pending.delete(change.key);
         else if (!noteChange) { current.body.revision = revision; pending.put(current); }
       }
       itemRequest.onsuccess = () => { item = itemRequest.result; finish(); };
       pendingRequest.onsuccess = () => { current = pendingRequest.result; finish(); };
+    });
+    notify();
+  }
+  async function recordFailure(scope, change, message, status = null) {
+    if (!validScope(scope) || typeof change?.key !== 'string' || typeof change.token !== 'string'
+        || typeof message !== 'string' || !message.trim()) throw new Error('Invalid offline sync failure.');
+    await runScoped(scope, ['pending'], 'readwrite', tx => {
+      const store = tx.objectStore('pending'), request = store.get(change.key);
+      request.onsuccess = () => {
+        const current = request.result;
+        if (current?.scope === scope && current.token === change.token) {
+          current.failure = { message: message.slice(0, 500), status: Number.isInteger(status) ? status : null };
+          store.put(current);
+        }
+      };
     });
     notify();
   }
@@ -438,7 +581,7 @@
             || kind === 'story' && cursor.value.kind.startsWith('story-'))) cursor.delete();
         cursor.continue();
       };
-      if (kind === 'book' || kind === 'story') {
+      if (kind === 'book' || kind === 'story' || kind === 'edition') {
         const media = tx.objectStore('media'), assets = media.index('scope').openCursor(scope);
         assets.onsuccess = () => {
           const cursor = assets.result;
@@ -598,8 +741,8 @@
     else root.addEventListener('storage', event => { if (event.key === 'athena-reader-account-event') callback(); });
   }
   root.SNFXReaderOffline = {
-    setActive, active, clearActiveUnless, save, saveBook, saveStory, list, update, addNote, mutateNote,
-    addStoryNote, mutateStoryNote, acknowledge, clear, remove, onScopeChange,
+    setActive, active, clearActiveUnless, save, saveBook, saveStory, saveEdition, list, update, addNote, mutateNote,
+    addStoryNote, mutateStoryNote, markStoryRead, acknowledge, recordFailure, clear, remove, onScopeChange,
     saveMedia, getMedia, listMedia, mediaUsage, mediaQuota, setMediaQuota, removeMedia,
   };
   if (root.document) root.document.addEventListener('snfx-auth', event => {
