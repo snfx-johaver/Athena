@@ -56,7 +56,8 @@ an authenticated, account-scoped Athena route with the same public-network/DNS
 and redirect checks as feeds, a 2 MiB limit, a deadline and concurrency limits.
 Only PNG, JPEG, WebP and GIF are accepted; SVG and mismatched image data are
 rejected. Missing/broken pictures leave the headline readable. No separate image
-service is installed, and image copies are not stored for offline reading.
+service is installed, and explicitly saved stories can retain their
+account-owned image copies offline.
 
 Stories expose selection-based highlights and notes, bookmarks, editing and
 exact-position navigation. Commonplace filters and exports story annotations
@@ -380,8 +381,8 @@ existing `spogo` must support `queue show`; no new credentials are required.
 Playback changes still require explicit user controls. Spotify RSS
 discovery and Spotify offline downloads are not available. RSS, Atom and JSON
 feed audio enclosures can be queued and played through Athena; audio requests
-are bounded, checked against private-network destinations, and are not stored
-for offline playback. Episode positions and queue entries are account-scoped.
+are bounded and checked against private-network destinations. Explicitly downloaded
+episodes can be played offline. Episode positions and queue entries are account-scoped.
 Requests larger than 256 MiB are rejected.
 
 **This device - Spotify browser player** plays through the current browser's
@@ -441,8 +442,8 @@ status and collection filters, sorting, metadata editing, collections, and an
 annual goal. The reader provides contents, in-book search, bookmarks, notes,
 highlights, chapter and book progress, lights-out, and page or scroll layouts.
 Reading progress and edits use revision checks; stale positions are reported.
-The offline reader remains a separate text-oriented saved copy and does not
-provide rich book images or all online editing features.
+The offline reader is a separate saved copy and does not provide all online
+editing features.
 
 Optional OPDS catalogs and English dictionaries are disabled until configured
 under **Optional book providers** in Books. Configure a public, credential-free
@@ -500,18 +501,28 @@ Read aloud sends story or chapter text to Athena's configured speech provider,
 using the existing speech route and queue. Playback can be stopped; speech
 requests are not automatically retried after a timeout.
 
-Offline reading is opt-in in Reader. Enable it while connected, then save
-individual stories or books and open `/reader-offline/index.html` once while
-online. Copies and pending changes live in this browser profile, not an
+Offline reading is opt-in in Reader. Enable it while connected to save the
+current bound edition, then save individual stories or books as needed and open
+`/reader-offline/index.html` once while online. An edition save that encounters
+an error reports it without replacing the previous saved edition. Copies and
+pending changes live in this browser profile, not an
 encrypted vault: anyone using the profile can access them. Signing out or
 switching accounts locks the offline view, but does not erase the stored data.
 Remove individual copies or all copies in the offline reader when needed.
-Story saved state and progress, book progress, and new bookmarks or highlights
-can be changed offline. Reconnect and use **Sync offline changes** in Reader;
+Story read state, saved state and progress, book progress, and story and book
+annotations can be changed offline. Saved books, rich stories and the bound
+edition include their account-owned raster assets; unavailable images are
+identified in the offline reader. Edition changes, arrivals and history require
+a connection.
+Downloaded audio and available narration can be played from the offline page.
+Podcast positions are saved locally and queued for replay; older downloads without
+revision metadata must be downloaded again to sync. Narration position is not synced.
+Reconnect and use **Sync offline changes** in Reader;
 conflicting edits remain on the device rather than overwriting newer server
-state. To discard a conflict, remove that offline copy and save the current
-server copy again. Offline note deletion, feed updates, AI, Spotify and
-YouTube playback are not supported.
+state. Dependent story, book, podcast and annotation changes stay queued if an earlier change
+conflicts, and their sync errors remain visible after reload.
+To discard a conflict, remove that offline copy or download and its unsynced changes,
+then save the current server copy again. Offline feed updates, AI, Spotify and YouTube playback are not supported.
 
 This is the reader foundation, not full Lighthouse parity.
 
@@ -577,6 +588,9 @@ Podcast endpoints are relative to `/social/api/reader`:
 - Queue and New entries carry `feed_id`, publication and ingestion dates,
   content, artwork availability and `audio_position`/`audio_revision`, without publisher
   audio or image URLs. `/entries` exposes the account-scoped audio proxy.
+- `GET /entries/:id/audio-progress` returns owned episode title and position/revision
+  for offline download. `POST` to the same route accepts `{position, revision}`;
+  optional `X-Reader-Operation` UUID receipts allow safe retry of a committed request.
 
 Only newly inserted audio episodes receive their show's arrival rule. On a
 show's first nonempty fetch with the default New rule, only the newest audio

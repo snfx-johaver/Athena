@@ -4,17 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Athena Reader offline</title>
-  <link rel="stylesheet" href="/reader-offline/offline.css?v=1">
+  <link rel="stylesheet" href="/reader-offline/offline.css?v=4">
 </head>
 <body>
   <main>
     <header><div><h1>Reader</h1><p>Your saved offline copies</p></div><a href="/?socialView=reader#social">Back to Athena</a></header>
     <p>These copies are stored on this browser profile and can be read by anyone using it. Sync changes in Athena after reconnecting.</p>
     <p id="status" role="status" aria-live="polite"></p>
-    <div class="layout"><aside><div id="items"></div><button id="clear" type="button">Remove offline copies</button></aside>
+    <div id="sync-problems" aria-live="polite"></div>
+    <div class="layout"><aside><div id="items"></div><h2>Downloaded audio</h2><div id="downloads"></div>
+      <audio id="player" controls hidden></audio><p id="audio-status" role="status"></p><button id="clear" type="button">Remove offline copies</button></aside>
       <article id="content"><p>Choose an offline story or book.</p></article></div>
   </main>
-  <script src="/reader-offline/storage.js?v=2"></script>
-  <script src="/reader-offline/offline.js?v=1"></script>
+  <script src="/reader-offline/storage.js?v=7"></script>
+  <script src="/js/social-reader-edition.js?v=1"></script>
+  <script src="/js/social-reader-flow.js?v=2"></script>
+  <script src="/js/social-reader-book-content.js?v=2"></script>
+  <script src="/reader-offline/offline.js?v=7"></script>
 </body>
 </html>

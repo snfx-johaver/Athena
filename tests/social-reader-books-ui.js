@@ -9,6 +9,19 @@ const { socialSchemaSection } = require('../migrate/socialSchema');
 const { createReaderRouter, openPublicResource } = require('../social/reader');
 const { parseCatalog, parseDefinitions, providerUrl } = require('../social/readerBookProviders');
 
+function anchorVisible(anchor) {
+  const viewport = document.querySelector('[data-flow-viewport]');
+  const paragraph = [...viewport.querySelectorAll('[data-paragraph]')].find(node => node.dataset.paragraph === anchor.paragraph_id);
+  if (!paragraph) return false;
+  const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+  let remaining = anchor.start, node;
+  while ((node = walker.nextNode())) { if (remaining < node.length) break; remaining -= node.length; }
+  if (!node) return false;
+  const range = document.createRange(); range.setStart(node, remaining); range.setEnd(node, Math.min(remaining + 1, node.length));
+  const rect = range.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();
+  return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 && rect.top < bounds.bottom && rect.bottom > bounds.top;
+}
+
 async function keyboardMenuCase(page) {
   await page.locator('[data-edition-count]').waitFor();
   await page.locator('[data-today-menu] > summary').click();
@@ -161,7 +174,8 @@ async function main() {
       <meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/ui/styles/tokens.css">
       <link rel="stylesheet" href="/ui/styles/base.css"><link rel="stylesheet" href="/css/social-reader.css">
       <link rel="stylesheet" href="/css/social-reader-books.css"><link rel="stylesheet" href="/css/social-reader-today.css"></head><body><main id="reader"></main>
-      <script>window.SNFXAccountScope='fixture';window.snfxRefreshCsrfToken=async()=> 'fixture';</script>
+      <script>window.SNFXAccountScope='${'a'.repeat(64)}';window.snfxRefreshCsrfToken=async()=> 'fixture';</script>
+      <script src="/reader-offline/storage.js"></script>
       <script src="/js/reader-media.js"></script><script src="/js/social-reader-edition.js"></script>
       <script src="/js/social-reader-today.js"></script>
       <script src="/js/social-reader-flow.js"></script><script src="/js/social-reader-book-content.js"></script>
@@ -206,6 +220,138 @@ async function main() {
         console.log('Reader nested-menu keyboard fixture passed');
         return;
       }
+      const secondImport = await fetch(origin + '/social/api/reader/books', { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'fixture' }, body: JSON.stringify({ epub: epub.toString('base64') }) });
+      assert.equal(secondImport.status, 201);
+      const offlineBook = await secondImport.json();
+      const offlineDetail = await (await fetch(`${origin}/social/api/reader/books/${offlineBook.id}`)).json();
+      await page.evaluate(async book => {
+        await window.SNFXReaderOffline.setActive(window.SNFXAccountScope);
+        const registration = await navigator.serviceWorker.register('/reader-offline/sw.js', { scope: '/reader-offline/' });
+        const worker = registration.installing || registration.waiting || registration.active;
+        if (worker.state !== 'activated') await new Promise((resolve, reject) => {
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'activated') resolve();
+            else if (worker.state === 'redundant') reject(new Error('Offline worker installation failed.'));
+          });
+        });
+        await window.SNFXReaderOffline.saveBook(window.SNFXAccountScope, book);
+      }, offlineDetail);
+      await context.setOffline(true);
+      const offlinePage = await context.newPage(), requests = [];
+      offlinePage.on('request', request => requests.push(request.url()));
+      await offlinePage.goto(origin + '/reader-offline/index.html');
+      await offlinePage.reload();
+      await offlinePage.getByRole('button', { name: 'Book: Rich fixture' }).click();
+      await offlinePage.locator('[data-chapter-text] em').waitFor();
+      await offlinePage.waitForFunction(() => document.querySelector('[data-chapter-text] img')?.naturalWidth > 0);
+      assert.match(await offlinePage.locator('[data-chapter-text] img').getAttribute('src'), /^blob:/);
+      assert.equal(requests.some(url => url.includes('/social/api/reader/books/')), false,
+        'offline rich rendering never requests book assets');
+      await offlinePage.evaluate(() => {
+        const node = document.querySelector('[data-chapter-text] em').firstChild;
+        const range = document.createRange();
+        range.setStart(node, 0); range.setEnd(node, node.length);
+        const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      });
+      await offlinePage.locator('[data-note="highlight"]').click();
+      await offlinePage.getByText('1 change waiting to sync.').waitFor();
+      const offlinePending = await offlinePage.evaluate(() => window.SNFXReaderOffline.list('a'.repeat(64), 'pending'));
+      const savedAnchor = offlinePending[0].body.anchor;
+      assert.equal(offlinePending[0].body.quote, '😀world');
+      assert.equal(offlineDetail.chapters[0].reading_content.paragraphs.find(row => row.id === savedAnchor.paragraph_id)
+        .text.slice(savedAnchor.start, savedAnchor.end), '😀world');
+      await offlinePage.waitForFunction(() => CSS.highlights.get('reader-book-highlights')?.size === 1);
+      const highlightStyle = await offlinePage.locator('[data-chapter-text]').evaluate(node => ({
+        background: getComputedStyle(node, '::highlight(reader-book-highlights)').backgroundColor,
+        color: getComputedStyle(node, '::highlight(reader-book-highlights)').color,
+      }));
+      assert.equal(highlightStyle.background, 'rgba(231, 184, 99, 0.533)');
+      assert.equal(highlightStyle.color, 'rgb(41, 42, 41)');
+      offlinePage.once('dialog', dialog => dialog.accept('Offline edit'));
+      await offlinePage.getByRole('button', { name: 'Edit note' }).click();
+      await offlinePage.getByText('2 changes waiting to sync.').waitFor();
+      await offlinePage.getByRole('button', { name: 'Bookmark', exact: true }).click();
+      await offlinePage.getByText('3 changes waiting to sync.').waitFor();
+      offlinePage.once('dialog', dialog => dialog.accept());
+      await offlinePage.getByRole('button', { name: 'Delete note' }).last().click();
+      await offlinePage.getByText('4 changes waiting to sync.').waitFor();
+      await offlinePage.waitForFunction(() => /Page 1 of ([2-9]|[1-9]\d+)/.test(document.querySelector('[data-flow-label]')?.textContent));
+      await offlinePage.getByRole('button', { name: 'Next page' }).click();
+      await offlinePage.getByText('5 changes waiting to sync.').waitFor();
+      let progressChange = (await offlinePage.evaluate(() => window.SNFXReaderOffline.list('a'.repeat(64), 'pending')))
+        .filter(change => change.kind === 'book').sort((a, b) => b.body.revision - a.body.revision)[0];
+      assert.ok(progressChange.body.position?.paragraph_id, 'page turn saves a canonical content anchor');
+      await offlinePage.getByRole('button', { name: 'Bookmark', exact: true }).click();
+      await offlinePage.getByText('6 changes waiting to sync.').waitFor();
+      const bookmark = (await offlinePage.evaluate(() => window.SNFXReaderOffline.list('a'.repeat(64), 'pending')))
+        .find(change => change.kind === 'note' && change.body.kind === 'bookmark' && change.body.anchor?.start > 0).body;
+      assert.ok(bookmark.anchor?.start > 0, 'bookmark captures the visible page anchor');
+      await offlinePage.setViewportSize({ width: 1100, height: 760 });
+      await offlinePage.addStyleTag({ content: '.book-content { font-size: 1.3rem; }' });
+      await offlinePage.locator(`[data-note-open="${bookmark.id}"]`).click();
+      await offlinePage.getByText('7 changes waiting to sync.').waitFor();
+      await offlinePage.waitForFunction(anchorVisible, bookmark.anchor);
+      const restored = (await offlinePage.evaluate(() => window.SNFXReaderOffline.list('a'.repeat(64), 'pending')))
+        .filter(change => change.kind === 'book').sort((a, b) => b.body.revision - a.body.revision)[0];
+      assert.deepEqual(restored.body.position, { paragraph_id: bookmark.anchor.paragraph_id,
+        offset: bookmark.anchor.start, content_revision: bookmark.anchor.content_revision });
+      offlinePage.once('dialog', dialog => dialog.accept());
+      await offlinePage.locator(`[data-note-open="${bookmark.id}"]`).locator('..').getByRole('button', { name: 'Delete note' }).click();
+      await offlinePage.getByText('8 changes waiting to sync.').waitFor();
+      await offlinePage.locator(`[data-note-open="${offlinePending[0].body.id}"]`).click();
+      await offlinePage.getByText('9 changes waiting to sync.').waitFor();
+      await offlinePage.waitForFunction(anchorVisible, savedAnchor);
+      await offlinePage.evaluate(({ bookId, assetId }) =>
+        window.SNFXReaderOffline.removeMedia('a'.repeat(64), 'book-asset', `${bookId}:${assetId}`),
+      { bookId: offlineBook.id, assetId: offlineDetail.assets[0].id });
+      await offlinePage.getByRole('button', { name: 'Book: Rich fixture' }).click();
+      await offlinePage.getByText('1 book image(s) unavailable offline.').waitFor();
+      await offlinePage.locator('[data-epub-chapter="1"]').evaluate(node => node.click());
+      await offlinePage.getByRole('heading', { name: 'Second' }).waitFor();
+      progressChange = (await offlinePage.evaluate(() => window.SNFXReaderOffline.list('a'.repeat(64), 'pending')))
+        .filter(change => change.kind === 'book').sort((a, b) => b.body.revision - a.body.revision)[0];
+      assert.equal(progressChange.body.chapter, 1);
+      assert.equal(progressChange.body.position.content_revision, offlineDetail.chapters[1].reading_content.revision);
+      await context.setOffline(false);
+      await page.locator('[data-offline-sync]').click();
+      await page.getByText('10 offline changes synced.').waitFor();
+      await page.locator('[data-offline-sync]').click();
+      await page.getByText('No offline changes to sync.').waitFor();
+      const persistedRows = (await db.query('SELECT quote, anchor, body FROM reader_book_notes WHERE book_id=$1', [offlineBook.id])).rows;
+      assert.equal(persistedRows.length, 1);
+      const persisted = persistedRows[0];
+      assert.equal(persisted.quote, '😀world');
+      assert.equal(persisted.body, 'Offline edit');
+      assert.deepEqual(persisted.anchor, savedAnchor);
+      assert.deepEqual((await db.query('SELECT reading_position FROM reader_books WHERE id=$1', [offlineBook.id])).rows[0].reading_position,
+        progressChange.body.position);
+      await context.setOffline(true);
+      await offlinePage.reload();
+      await offlinePage.getByRole('button', { name: 'Book: Rich fixture' }).click();
+      offlinePage.once('dialog', dialog => dialog.accept('Conflicting edit'));
+      await offlinePage.getByRole('button', { name: 'Edit note' }).click();
+      await offlinePage.getByText('1 change waiting to sync.').waitFor();
+      offlinePage.once('dialog', dialog => dialog.accept());
+      await offlinePage.getByRole('button', { name: 'Delete note' }).click();
+      await offlinePage.getByText('2 changes waiting to sync.').waitFor();
+      await db.query("UPDATE reader_book_notes SET body='Remote change', revision=revision+1 WHERE book_id=$1", [offlineBook.id]);
+      await context.setOffline(false);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const conflict = page.waitForResponse(response => response.url().includes(`/books/${offlineBook.id}/notes/`)
+          && response.request().method() === 'PATCH');
+        await page.locator('[data-offline-sync]').click();
+        assert.equal((await conflict).status(), 409);
+        await page.getByText('0 synced; 2 retained offline:', { exact: false }).waitFor();
+      }
+      assert.equal((await offlinePage.evaluate(() => window.SNFXReaderOffline.list('a'.repeat(64), 'pending'))).length, 2);
+      assert.equal((await db.query('SELECT body FROM reader_book_notes WHERE book_id=$1', [offlineBook.id])).rows[0].body,
+        'Remote change', 'a conflicting predecessor blocks the dependent delete');
+      await offlinePage.close();
+      assert.equal((await fetch(`${origin}/social/api/reader/books/${offlineBook.id}`, {
+        method: 'DELETE', headers: { 'X-CSRF-Token': 'fixture' },
+      })).status, 200);
+      await page.evaluate(id => window.SNFXReaderOffline.remove('a'.repeat(64), 'book', id), offlineBook.id);
       await page.locator('[data-view="books"]').first().click();
       await page.locator(`[data-library-open="${book.id}"]`).waitFor();
       if (process.argv.includes('--capture')) await page.screenshot({ path: path.join(__dirname, '../.tmp/books-library.png') });

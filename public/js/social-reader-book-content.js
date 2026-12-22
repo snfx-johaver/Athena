@@ -12,7 +12,7 @@
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const assetId = /^[0-9a-f]{64}$/;
 
-  function render(container, chapter, book) {
+  function render(container, chapter, book, options = {}) {
     const content = chapter.reading_content;
     if (!content || !Array.isArray(content.paragraphs) || typeof content.revision !== 'string') {
       throw new Error('Book anchors are unavailable. Reload before reading.');
@@ -52,7 +52,16 @@
         const expected = `/social/api/reader/books/${book.id}/assets/${id}`;
         if (assetId.test(id) && asset?.url === expected
             && ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(asset.type)) {
-          image.src = expected;
+          if (options.resolveAsset) {
+            const resolved = options.resolveAsset(id);
+            if (resolved) {
+              const url = new URL(resolved);
+              if (url.protocol !== 'blob:' || url.origin !== root.location.origin) {
+                throw new Error('Invalid offline book image.');
+              }
+              image.src = resolved;
+            } else image.dataset.offlineUnavailable = 'true';
+          } else image.src = expected;
         }
       }
       fragment.append(template.content);
