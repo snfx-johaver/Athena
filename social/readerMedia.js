@@ -5,6 +5,7 @@ const rateLimit = require('express-rate-limit');
 const { XMLParser, XMLValidator } = require('fast-xml-parser');
 const sanitize = require('sanitize-html');
 const { convert } = require('html-to-text');
+const { createReaderWatchRouter } = require('./readerWatch');
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_FEED_BYTES = 2 * 1024 * 1024;
@@ -256,7 +257,7 @@ function parseTranscript(raw) {
   return segments;
 }
 
-function createReaderMediaRouter({ getPool, getUser, resourceOpener, getTubeQrReadiness } = {}) {
+function createReaderMediaRouter({ getPool, getUser, resourceOpener, getTubeQrReadiness, getAi } = {}) {
   if (typeof getPool !== 'function' || typeof getUser !== 'function' || typeof resourceOpener !== 'function') {
     throw new TypeError('Reader media router requires the existing pool, user resolver, and public resource opener.');
   }
@@ -269,6 +270,7 @@ function createReaderMediaRouter({ getPool, getUser, resourceOpener, getTubeQrRe
     res.set({ 'Cache-Control': 'no-store, private', Vary: 'Cookie' });
     next();
   });
+  router.use('/watch', createReaderWatchRouter({ getPool, getUser, resourceOpener, getAi }));
   const withRequestSignal = (res, callback) => {
     const controller = new AbortController();
     const onClose = () => { if (!res.writableEnded) controller.abort(); };

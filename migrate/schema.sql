@@ -179,6 +179,14 @@ CREATE TABLE IF NOT EXISTS reader_show_media_settings (
   voice_boost TEXT NOT NULL DEFAULT '' CHECK (voice_boost IN ('', 'on', 'off')),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+CREATE TABLE IF NOT EXISTS reader_watch_state (
+  entry_id UUID PRIMARY KEY REFERENCES reader_entries(id) ON DELETE CASCADE,
+  saved BOOLEAN NOT NULL DEFAULT false,
+  position_seconds DOUBLE PRECISION NOT NULL DEFAULT 0 CHECK (position_seconds BETWEEN 0 AND 604800),
+  duration_seconds DOUBLE PRECISION NOT NULL DEFAULT 0 CHECK (duration_seconds BETWEEN 0 AND 604800),
+  watched_at TIMESTAMPTZ,
+  revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0)
+);
 CREATE TABLE IF NOT EXISTS reader_editions (
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
   edition_date DATE NOT NULL,
